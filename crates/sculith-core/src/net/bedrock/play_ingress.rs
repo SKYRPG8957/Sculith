@@ -3156,19 +3156,17 @@ pub(super) mod tests {
             properties: arc_swap::ArcSwap::default(),
             profile_actions: None,
         };
-        let java_client = Arc::new(JavaClient::from_pending(
-            pending,
-            profile.clone(),
-            PlayerConfig::default(),
-        ));
+        let java_client =
+            JavaClient::from_pending(pending, profile.clone(), PlayerConfig::default());
         let java = Arc::new(Player::new(
-            Arc::new(ClientPlatform::Java(java_client.clone())),
+            Arc::new(ClientPlatform::Java(java_client)),
             profile,
             PlayerConfig::default(),
             &world,
             GameMode::Survival,
         ));
 
+        let java_client = java.client.java().unwrap();
         for (player, x) in [(&bedrock, 9.5), (&java, 12.5)] {
             player.initial_spawn_complete.store(true, Relaxed);
             player.set_client_loaded(true);
