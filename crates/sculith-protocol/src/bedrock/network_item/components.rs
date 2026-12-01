@@ -1,9 +1,13 @@
 use pumpkin_data::{
-    data_component_impl::{EnchantmentsImpl, PotionContentsImpl, StoredEnchantmentsImpl},
+    data_component_impl::{
+        DyedColorImpl, EnchantmentsImpl, LoreImpl, PotionContentsImpl, StoredEnchantmentsImpl,
+        TrimImpl,
+    },
     item::Item,
     item_stack::{ItemStack, bedrock},
 };
-use pumpkin_nbt::{Nbt, NbtCompound};
+use pumpkin_nbt::{Nbt, NbtCompound, tag::NbtTag};
+use sculith_util::{text::TextComponent, translation::Locale};
 
 pub use bedrock::potion_contents_from_bedrock;
 
@@ -42,5 +46,41 @@ pub(super) fn item_nbt(stack: &ItemStack) -> Nbt {
             data.put_list("ench", entries);
         }
     }
+    if let Some(color) = stack.get_data_component::<DyedColorImpl>() {
+        // Inventory and equipment use opaque ARGB; the shared stack holds RGB.
+        data.put_int("customColor", (color.rgb & 0x00ff_ffff) | -0x0100_0000);
+    }
+    if let Some(trim) = stack.get_data_component::<TrimImpl>()
+        && let (Some(material), Some(pattern)) = (trim.material_enum(), trim.pattern_enum())
+    {
+        let mut bedrock_trim = NbtCompound::new();
+        bedrock_trim.put_string("Material", material.to_name().into());
+        bedrock_trim.put_string("Pattern", pattern.to_name().into());
+        data.put_compound("Trim", bedrock_trim);
+    }
+    let mut display = NbtCompound::new();
+    if let Some(name) = stack.get_custom_name() {
+        display.put_string("Name", display_text(name));
+    }
+    if let Some(lore) = stack.get_data_component::<LoreImpl>()
+        && !lore.lines.is_empty()
+    {
+        let lines = lore
+            .lines
+            .iter()
+            .map(|line| NbtTag::String(display_text(line).into()))
+            .collect();
+        display.put_list("Lore", lines);
+    }
+    if !display.is_empty() {
+        data.put_compound("display", display);
+    }
     data.into()
+}
+
+fn display_text(component: &TextComponent) -> String {
+    let mut text = component.0.to_bedrock_legacy(Locale::EnUs);
+    // Little-endian inventory NBT uses u16 byte lengths for strings.
+    text.truncate(text.floor_char_boundary(usize::from(u16::MAX)));
+    text
 }

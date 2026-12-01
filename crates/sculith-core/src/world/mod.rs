@@ -3975,6 +3975,10 @@ impl World {
             client.send_game_packet(data).await;
         }
 
+        client
+            .send_packet(&sculith_protocol::bedrock::client::CTrimData)
+            .await;
+
         let (groups, entries) = CREATIVE_CONTENT.get_or_init(|| {
             let groups = pumpkin_data::bedrock_creative::CREATIVE_GROUPS
                 .iter()

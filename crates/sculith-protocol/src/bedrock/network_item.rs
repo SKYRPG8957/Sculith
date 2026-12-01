@@ -909,6 +909,52 @@ mod tests {
     }
 
     #[test]
+    fn writes_armor_appearance_to_bedrock_equipment_and_inventory() {
+        use pumpkin_data::{
+            data_component_impl::{DyedColorImpl, LoreImpl, TrimImpl},
+            trim_material::TrimMaterial,
+            trim_pattern::TrimPattern,
+        };
+        use sculith_util::text::TextComponent;
+
+        let mut leather = ItemStack::new(1, &Item::LEATHER_CHESTPLATE);
+        leather.set_data_component(DyedColorImpl { rgb: 0x0012_3456 });
+        leather.set_custom_name("서리 갑옷".into());
+        leather.set_data_component(LoreImpl {
+            lines: vec![TextComponent::text("첫 번째 줄")],
+        });
+        let mut diamond = ItemStack::new(1, &Item::DIAMOND_CHESTPLATE);
+        diamond.set_data_component(TrimImpl::new(TrimMaterial::Amethyst, TrimPattern::Spire));
+        for stack in [&leather, &diamond] {
+            let mut equipment = Vec::new();
+            NetworkItemDescriptor::from(stack)
+                .write(&mut equipment)
+                .unwrap();
+            let equipment = NetworkItemDescriptor::read(&mut equipment.as_slice()).unwrap();
+            let mut inventory = Vec::new();
+            NetworkItemStackDescriptor::from(stack)
+                .write(&mut inventory)
+                .unwrap();
+            let inventory = NetworkItemDescriptor::read(&mut inventory.as_slice()).unwrap();
+            for nbt in [&equipment.nbt_data, &inventory.nbt_data] {
+                if stack.item == &Item::LEATHER_CHESTPLATE {
+                    assert_eq!(nbt.get_int("customColor"), Some(-0x00ed_cbaa));
+                    let display = nbt.get_compound("display").unwrap();
+                    assert_eq!(display.get_string("Name"), Some("서리 갑옷"));
+                    assert_eq!(
+                        display.get_list("Lore").unwrap()[0].extract_string(),
+                        Some("첫 번째 줄")
+                    );
+                } else {
+                    let trim = nbt.get_compound("Trim").unwrap();
+                    assert_eq!(trim.get_string("Material"), Some("amethyst"));
+                    assert_eq!(trim.get_string("Pattern"), Some("spire"));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn writes_worn_tools_without_changing_the_bedrock_variant() {
         let mut stack = ItemStack::new(1, &Item::WOODEN_PICKAXE);
         let fresh = NetworkItemDescriptor::from(&stack);

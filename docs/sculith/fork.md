@@ -1013,7 +1013,9 @@ splash and lingering Bedrock Decay potions and tipped arrows of Decay retain
 their Wither effect and native Bedrock variant. Java receives the corresponding
 potion or tipped arrow with a custom Wither effect. Supported items retain
 literal custom names, ordered lore, wear within the shared durability range,
-opaque armor dye, and known vanilla armor trims. New imports record storage
+opaque armor dye, and known vanilla armor trims. Bedrock equipment and inventory
+packets carry those shared appearance components. The Bedrock 1.26.63 login
+publishes the 18 vanilla trim patterns and 11 materials. New imports record storage
 version 9 for armor appearance. Previous import versions keep their conversion
 rules during template export. A container with an
 unsupported item variant is skipped as a unit. Paired chests and containers
