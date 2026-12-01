@@ -107,6 +107,8 @@ pub mod arg_flags {
     pub const ARG_FLAG_POSTFIX: u32 = 0x1000000;
     /// Flag indicating the argument symbol references a soft (dynamic) enum index.
     pub const ARG_FLAG_SOFT_ENUM: u32 = 0x4000000;
+    /// Flag indicating the argument points to a chained subcommand definition.
+    pub const ARG_FLAG_CHAINED_COMMAND: u32 = 0x8000000;
 }
 
 /// Identifiers for built-in Bedrock command argument types.
@@ -128,7 +130,16 @@ pub mod arg_types {
     pub const ARG_TYPE_RAW_TEXT: u32 = 0x33;
     pub const ARG_TYPE_JSON: u32 = 0x36;
     pub const ARG_TYPE_MESSAGE: u32 = 0x3c;
-    pub const ARG_TYPE_COMMAND: u32 = 0x46;
+    /// Nested command argument in Bedrock protocol 2225.
+    pub const ARG_TYPE_COMMAND: u32 = 0x5a;
+}
+
+/// Options for Bedrock command parameters.
+pub mod param_options {
+    /// Marks a parameter whose grammar includes a semantic constraint.
+    pub const HAS_SEMANTIC_CONSTRAINT: u8 = 2;
+    /// Treats the parameter as a continuation of the current command.
+    pub const AS_CHAINED_COMMAND: u8 = 4;
 }
 
 /// A dynamic command enumeration whose choices can update without resending all commands.

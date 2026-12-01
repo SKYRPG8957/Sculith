@@ -1,6 +1,6 @@
 use sculith_protocol::{
     bedrock::client::CommandPermissionLevel,
-    codec::var_int::VarInt,
+    codec::{var_int::VarInt, var_uint::VarUInt},
     java::client::play::{
         ArgumentType, CCommands, ProtoNode, ProtoNodeType, StringProtoArgBehavior,
     },
@@ -10,6 +10,7 @@ use std::sync::Arc;
 use crate::command::{
     CommandSource,
     node::{
+        Redirection,
         attached::{AttachedNode, NodeId},
         dispatcher::CommandDispatcher,
         tree::ROOT_NODE_ID,
@@ -18,7 +19,8 @@ use crate::command::{
 use crate::entity::player::Player;
 use crate::server::Server;
 use sculith_protocol::bedrock::client::available_commands::{
-    CAvailableCommands, CommandData, EnumData, OverloadData, ParamData, arg_flags, arg_types,
+    CAvailableCommands, ChainedSubcommandData, ChainedSubcommandRelationship, CommandData,
+    EnumData, OverloadData, ParamData, arg_flags, arg_types, param_options,
 };
 use sculith_protocol::java::client::play::SuggestionProviders;
 
@@ -150,6 +152,9 @@ struct BuilderContext<'a> {
     enum_values: &'a mut Vec<String>,
     enums: &'a mut Vec<EnumData>,
     source: &'a CommandSource,
+    signature_id: NodeId,
+    chain_index: u32,
+    has_chain: bool,
 }
 
 pub fn send_bedrock_commands_packet(
@@ -159,6 +164,8 @@ pub fn send_bedrock_commands_packet(
 ) {
     let mut enum_values: Vec<String> = Vec::new();
     let mut enums: Vec<EnumData> = Vec::new();
+    let mut chained_subcommand_values = Vec::new();
+    let mut chained_subcommand_data = Vec::new();
     let mut commands: Vec<CommandData> = Vec::new();
     let source = &super::CommandSender::Player(player.clone()).into_source(server);
 
@@ -190,6 +197,7 @@ pub fn send_bedrock_commands_packet(
             _ => continue,
         };
         let mut signature = node;
+        let mut signature_id = child_id;
         if let Some(redirect) = node.redirect() {
             let Some(target_id) = dispatcher.tree.resolve(redirect) else {
                 continue;
@@ -197,6 +205,7 @@ pub fn send_bedrock_commands_packet(
             // Aliases parse the target's children. A redirect to the entire command
             // graph has no fixed argument signature.
             if target_id != ROOT_NODE_ID {
+                signature_id = target_id;
                 signature = &dispatcher.tree[target_id];
                 if !signature.requirements().evaluate(source)
                     || dispatcher.is_disabled(&signature.name())
@@ -211,14 +220,27 @@ pub fn send_bedrock_commands_packet(
             enum_values: &mut enum_values,
             enums: &mut enums,
             source,
+            signature_id,
+            chain_index: chained_subcommand_data.len() as u32,
+            has_chain: false,
         };
 
-        let overloads = build_overloads_from_attached_nodes(
+        let mut overloads = build_overloads_from_attached_nodes(
             &tree_nodes,
             &child_ids,
             node.command().is_some(),
             &mut ctx,
         );
+        let mut command_data_chained_subcommand_indexes = Vec::new();
+        if ctx.has_chain {
+            command_data_chained_subcommand_indexes.push(ctx.chain_index);
+            chained_subcommand_data.push(build_chained_subcommand(
+                &name,
+                &mut overloads,
+                &ctx,
+                &mut chained_subcommand_values,
+            ));
+        }
 
         commands.push(CommandData {
             name,
@@ -226,16 +248,16 @@ pub fn send_bedrock_commands_packet(
             flags: 0,
             permission_level: CommandPermissionLevel::Any.into(),
             alias_enum: -1,
-            command_data_chained_subcommand_indexes: Vec::new(),
+            command_data_chained_subcommand_indexes,
             overloads,
         });
     }
 
     let packet = CAvailableCommands {
         enum_values,
-        chained_subcommand_values: Vec::new(),
+        chained_subcommand_values,
         post_fixes: Vec::new(),
-        chained_subcommand_data: Vec::new(),
+        chained_subcommand_data,
         enum_data: enums,
         commands,
         soft_enums: Vec::new(),
@@ -246,6 +268,41 @@ pub fn send_bedrock_commands_packet(
         && let Ok(data) = bedrock_client.serialize_packet(&packet)
     {
         bedrock_client.try_enqueue_packet(data);
+    }
+}
+
+fn build_chained_subcommand(
+    name: &str,
+    overloads: &mut [OverloadData],
+    ctx: &BuilderContext,
+    names: &mut Vec<String>,
+) -> ChainedSubcommandData {
+    let mut relationships: Vec<ChainedSubcommandRelationship> = Vec::new();
+    let enum_flags = arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_ENUM;
+    for overload in overloads {
+        overload.is_chaining = true;
+        let Some(first) = overload.parameter_data.first() else {
+            continue;
+        };
+        if first.parse_symbol & enum_flags != enum_flags {
+            continue;
+        }
+        // Literal parameters map to one fixed enum value. The chain table links
+        // each subcommand name to that parameter's enum index.
+        let enum_index = first.parse_symbol & !enum_flags;
+        let enum_value = ctx.enums[enum_index as usize].values[0];
+        let label = &ctx.enum_values[enum_value as usize];
+        let index = VarUInt(ensure_enum_value(names, label));
+        if relationships.iter().all(|value| value.index != index) {
+            relationships.push(ChainedSubcommandRelationship {
+                index,
+                value: VarUInt(enum_index),
+            });
+        }
+    }
+    ChainedSubcommandData {
+        name: format!("{name}_chained"),
+        subcommand_values: relationships,
     }
 }
 
@@ -286,79 +343,78 @@ fn collect_overloads_from_attached(
             continue;
         }
 
-        match node {
-            AttachedNode::Literal(lit) => {
-                let name = lit.meta.literal.as_ref();
-                let enum_idx = ensure_command_enum(
-                    ctx.enums,
-                    ctx.enum_values,
-                    &format!("SubCommand_{name}"),
-                    &[name.to_string()],
-                );
-                let mut params = current_params.to_vec();
-                params.push(ParamData {
-                    name: name.to_string(),
-                    parse_symbol: arg_flags::ARG_FLAG_VALID
-                        | arg_flags::ARG_FLAG_ENUM
-                        | enum_idx as u32,
-                    is_optional: false,
-                    options: 0,
-                });
-                let grandchild_ids: Vec<NodeId> = node.children_ref().values().copied().collect();
-                if lit.owned.command.is_some() {
-                    overloads.push(OverloadData {
-                        is_chaining: false,
-                        parameter_data: params.clone(),
-                    });
-                }
-                collect_overloads_from_attached(tree, &grandchild_ids, &params, overloads, ctx);
-            }
-            AttachedNode::Command(cmd) => {
-                let name = cmd.meta.literal.as_ref();
-                let enum_idx = ensure_command_enum(
-                    ctx.enums,
-                    ctx.enum_values,
-                    &format!("SubCommand_{name}"),
-                    &[name.to_string()],
-                );
-                let mut params = current_params.to_vec();
-                params.push(ParamData {
-                    name: name.to_string(),
-                    parse_symbol: arg_flags::ARG_FLAG_VALID
-                        | arg_flags::ARG_FLAG_ENUM
-                        | enum_idx as u32,
-                    is_optional: false,
-                    options: 0,
-                });
-                let grandchild_ids: Vec<NodeId> = node.children_ref().values().copied().collect();
-                if cmd.owned.command.is_some() {
-                    overloads.push(OverloadData {
-                        is_chaining: false,
-                        parameter_data: params.clone(),
-                    });
-                }
-                collect_overloads_from_attached(tree, &grandchild_ids, &params, overloads, ctx);
-            }
-            AttachedNode::Argument(arg) => {
-                let parser = arg.meta.argument_type.client_side_parser();
-                let mut params = current_params.to_vec();
-                params.push(ParamData {
-                    name: arg.meta.name.to_string(),
-                    parse_symbol: bedrock_param_type(&parser),
-                    is_optional: false,
-                    options: 0,
-                });
-                let grandchild_ids: Vec<NodeId> = node.children_ref().values().copied().collect();
-                if arg.owned.command.is_some() {
-                    overloads.push(OverloadData {
-                        is_chaining: false,
-                        parameter_data: params.clone(),
-                    });
-                }
-                collect_overloads_from_attached(tree, &grandchild_ids, &params, overloads, ctx);
-            }
-            AttachedNode::Root(_) => {}
+        let param = match node {
+            AttachedNode::Literal(lit) => bedrock_literal_parameter(&lit.meta.literal, ctx),
+            AttachedNode::Command(cmd) => bedrock_literal_parameter(&cmd.meta.literal, ctx),
+            AttachedNode::Argument(arg) => ParamData {
+                name: arg.meta.name.to_string(),
+                parse_symbol: bedrock_param_type(&arg.meta.argument_type.client_side_parser()),
+                is_optional: false,
+                options: 0,
+            },
+            AttachedNode::Root(_) => continue,
+        };
+        let mut params = current_params.to_vec();
+        params.push(param);
+        let executable = node.command().is_some();
+        let redirect = node.redirect();
+        let chains = redirect == Some(Redirection::Local(ctx.signature_id))
+            && params[0].parse_symbol & arg_flags::ARG_FLAG_ENUM != 0;
+        if executable && !chains {
+            overloads.push(OverloadData {
+                is_chaining: false,
+                parameter_data: params.clone(),
+            });
         }
+
+        match redirect {
+            Some(Redirection::Root) => {
+                params.push(ParamData {
+                    name: "command".into(),
+                    parse_symbol: arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_COMMAND,
+                    is_optional: false,
+                    options: param_options::HAS_SEMANTIC_CONSTRAINT,
+                });
+                overloads.push(OverloadData {
+                    is_chaining: false,
+                    parameter_data: params,
+                });
+            }
+            _ if chains => {
+                ctx.has_chain = true;
+                params.push(ParamData {
+                    name: "chainedCommand".into(),
+                    parse_symbol: arg_flags::ARG_FLAG_VALID
+                        | arg_flags::ARG_FLAG_CHAINED_COMMAND
+                        | ctx.chain_index,
+                    is_optional: executable,
+                    options: param_options::AS_CHAINED_COMMAND,
+                });
+                overloads.push(OverloadData {
+                    is_chaining: true,
+                    parameter_data: params,
+                });
+            }
+            _ => {
+                let children: Vec<_> = node.children_ref().values().copied().collect();
+                collect_overloads_from_attached(tree, &children, &params, overloads, ctx);
+            }
+        }
+    }
+}
+
+fn bedrock_literal_parameter(name: &str, ctx: &mut BuilderContext) -> ParamData {
+    let enum_idx = ensure_command_enum(
+        ctx.enums,
+        ctx.enum_values,
+        &format!("SubCommand_{name}"),
+        &[name.to_string()],
+    );
+    ParamData {
+        name: name.to_string(),
+        parse_symbol: arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_ENUM | enum_idx as u32,
+        is_optional: false,
+        options: 0,
     }
 }
 
