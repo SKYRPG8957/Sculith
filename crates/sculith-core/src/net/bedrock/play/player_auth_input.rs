@@ -553,7 +553,11 @@ impl BedrockClient {
     /// Inputs are ignored until the client reaches a pending teleport, so stale
     /// positions (e.g. the death spot before a respawn) never count as movement or a fall.
     /// Returns true while still waiting.
-    fn await_teleport(&self, player: &Arc<Player>, packet: &SPlayerAuthInput) -> bool {
+    pub(in crate::net::bedrock) fn await_teleport(
+        &self,
+        player: &Arc<Player>,
+        packet: &SPlayerAuthInput,
+    ) -> bool {
         let mut awaiting = player
             .awaiting_teleport
             .lock()

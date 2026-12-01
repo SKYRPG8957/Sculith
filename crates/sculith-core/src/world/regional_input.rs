@@ -372,7 +372,7 @@ impl World {
             return true;
         };
         client
-            .with_idle_play_ingress(player, || {
+            .with_idle_play_ingress(|| {
                 player
                     .hunger_manager
                     .regenerate_on_region(player, client, deadline, owns, |data| {
@@ -422,7 +422,7 @@ impl World {
             );
         }
         client
-            .with_idle_play_ingress(player, || {
+            .with_idle_play_ingress(|| {
                 player
                     .living_entity
                     .advance_regional_food_use(player, client, deadline, || {
@@ -534,7 +534,7 @@ impl World {
         };
         // An earlier movement packet might still take the player underwater.
         client
-            .with_idle_play_ingress(player, || {
+            .with_idle_play_ingress(|| {
                 player.breath_manager.advance_on_region(
                     self,
                     player,

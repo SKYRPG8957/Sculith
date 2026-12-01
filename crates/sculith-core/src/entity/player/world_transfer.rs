@@ -1,5 +1,5 @@
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::sync::{Arc, TryLockError};
 
 use pumpkin_inventory::screen_handler::InventoryPlayer;
 use sculith_protocol::java::client::play::CSetSelectedSlot;
@@ -118,7 +118,22 @@ impl WorldTransfer {
     }
 
     /// Publishes one coherent destination membership between simulation ticks.
-    pub(crate) fn apply(self, server: &Server, _reservation: WorldTransferReservation) {
+    pub(crate) fn apply(self, server: &Server, reservation: WorldTransferReservation) {
+        // A region can still be processing this player while both world owners are idle.
+        let bedrock = self.player.client.bedrock().cloned();
+        let _input = match bedrock
+            .as_ref()
+            .map(|client| client.regional_work().try_lock())
+        {
+            Some(Ok(guard)) => Some(guard),
+            Some(Err(TryLockError::Poisoned(error))) => Some(error.into_inner()),
+            Some(Err(TryLockError::WouldBlock)) => {
+                drop(reservation);
+                server.submit_world_transfer(self);
+                return;
+            }
+            None => None,
+        };
         let departure = self.rebind_player(server);
         let _ = self.completion.send(departure);
     }
@@ -191,6 +206,9 @@ impl WorldTransfer {
         }
 
         player.world_change.store(WorldChange::Arriving);
+        if let Some(client) = player.client.bedrock() {
+            client.begin_world_input_epoch();
+        }
         player.reset_mining();
         let entity = player.get_entity();
         if let Some(departure) = &mut departure {
@@ -359,6 +377,10 @@ impl Player {
 
     pub(crate) fn has_stable_world_membership(&self) -> bool {
         self.world_change.load() == WorldChange::Idle
+    }
+
+    pub(crate) fn is_arriving_in_world(&self) -> bool {
+        self.world_change.load() == WorldChange::Arriving
     }
 
     /// Schedules a change of world for this connection.

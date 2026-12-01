@@ -887,7 +887,7 @@ pub struct Player {
     pub score: AtomicI32,
     pub spawn_extra_particles_on_fall: AtomicBool,
     pub post_effects: std::sync::Mutex<Vec<String>>,
-    /// Inbound packets waiting to be processed during player tick.
+    /// Java play packets waiting to be processed during the player tick.
     pub inbound_packets: SegQueue<RawPacket>,
     shoulders: Mutex<shoulders::Shoulders>,
     world_change: AtomicCell<world_transfer::WorldChange>,

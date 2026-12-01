@@ -1,4 +1,7 @@
-use std::sync::{Arc, Weak, atomic::Ordering::Relaxed};
+use std::sync::{
+    Arc, Weak,
+    atomic::Ordering::{AcqRel, Acquire, Relaxed},
+};
 
 use pumpkin_inventory::screen_handler::ScreenHandler;
 use sculith_protocol::{
@@ -31,23 +34,37 @@ use crate::{
     world::{RegionChunks, World},
 };
 
-use super::BedrockClient;
+use super::{
+    BedrockClient, SClientCacheStatus, SLoadingScreen, SPacketViolationWarning,
+    SRequestChunkRadius, SResourcePackChunkRequest, SResourcePackClientResponse, SRespawn,
+    SSetLocalPlayerAsInitialized,
+};
 
 const REGIONAL_PACKET_BUDGET: usize = 8;
 const REGIONAL_MOVEMENT_BYTES: usize = 512;
 const REGIONAL_ATTACK_BYTES: usize = 512;
 
+pub(super) struct ReceivedPlayInput {
+    packet: RawPacket,
+    epoch: u64,
+    arrival_motion: bool,
+}
+
 // The raw packet remains available for translation, hook edits and changes of owner.
 pub(super) struct QueuedPlayInput {
     packet: RawPacket,
+    epoch: u64,
+    arrival_motion: bool,
     movement: Option<PreparedMovement>,
     attack: Option<PreparedAttack>,
 }
 
-impl From<RawPacket> for QueuedPlayInput {
-    fn from(packet: RawPacket) -> Self {
+impl From<ReceivedPlayInput> for QueuedPlayInput {
+    fn from(received: ReceivedPlayInput) -> Self {
         Self {
-            packet,
+            packet: received.packet,
+            epoch: received.epoch,
+            arrival_motion: received.arrival_motion,
             movement: None,
             attack: None,
         }
@@ -129,13 +146,9 @@ impl BedrockClient {
         &self.activity.inventory_edits
     }
 
-    pub(crate) fn with_idle_play_ingress<R>(
-        &self,
-        player: &Player,
-        apply: impl FnOnce() -> R,
-    ) -> Option<R> {
+    pub(crate) fn with_idle_play_ingress<R>(&self, apply: impl FnOnce() -> R) -> Option<R> {
         let head = self.activity.inbound_head.try_lock().ok()?;
-        (head.is_none() && player.inbound_packets.is_empty()).then(apply)
+        (head.is_none() && self.activity.inbound_queue.is_empty()).then(apply)
     }
 
     pub(crate) fn with_idle_player_inventory<R>(
@@ -146,7 +159,7 @@ impl BedrockClient {
         let head = self.activity.inbound_head.try_lock().ok()?;
         let screen = player.current_screen_handler.try_lock().ok()?;
         if head.is_some()
-            || !player.inbound_packets.is_empty()
+            || !self.activity.inbound_queue.is_empty()
             || !player.has_client_loaded()
             || self.inventory_opened.load(Relaxed)
             || !std::ptr::addr_eq(
@@ -161,6 +174,14 @@ impl BedrockClient {
     }
 
     pub(super) fn enqueue_play_input(&self, player: &Arc<Player>, packet: RawPacket) {
+        // Read the epoch before the phase. A concurrent cutover will either
+        // discard the old epoch or make the Arriving phase visible here.
+        let epoch = self.activity.inbound_epoch.load(Acquire);
+        let arriving = player.is_arriving_in_world();
+        let arrival_motion = arriving && packet.id == SPlayerAuthInput::PACKET_ID;
+        if arriving && !arrival_motion && !Self::accepts_arrival_packet(packet.id) {
+            return;
+        }
         let ready = (Self::is_regional_reply(packet.id)
             || Self::can_prepare_movement(&packet)
             || Self::can_prepare_attack(&packet)
@@ -170,10 +191,44 @@ impl BedrockClient {
             || Self::can_route_block_use(&packet)
             || Self::can_route_mining_action(&packet))
             && self.is_current_protocol();
-        player.inbound_packets.push(packet);
+        self.activity.inbound_queue.push(ReceivedPlayInput {
+            packet,
+            epoch,
+            arrival_motion,
+        });
         if ready {
             player.world().offer_regional_input(self.id, player);
         }
+    }
+
+    pub(crate) fn begin_world_input_epoch(&self) {
+        self.activity.inbound_epoch.fetch_add(1, AcqRel);
+    }
+
+    const fn is_connection_packet(id: i32) -> bool {
+        Self::is_regional_reply(id)
+            || matches!(
+                id,
+                SClientCacheStatus::PACKET_ID
+                    | SRequestChunkRadius::PACKET_ID
+                    | SResourcePackClientResponse::PACKET_ID
+                    | SResourcePackChunkRequest::PACKET_ID
+                    | SPacketViolationWarning::PACKET_ID
+            )
+    }
+
+    const fn accepts_arrival_packet(id: i32) -> bool {
+        Self::is_connection_packet(id)
+            || matches!(
+                id,
+                SSetLocalPlayerAsInitialized::PACKET_ID
+                    | SRespawn::PACKET_ID
+                    | SLoadingScreen::PACKET_ID
+            )
+    }
+
+    fn input_is_current(&self, id: i32, epoch: u64) -> bool {
+        Self::is_connection_packet(id) || epoch == self.activity.inbound_epoch.load(Acquire)
     }
 
     pub(crate) fn drain_world_input(
@@ -187,7 +242,7 @@ impl BedrockClient {
         let Ok(mut head) = self.activity.inbound_head.try_lock() else {
             return;
         };
-        if head.is_none() && player.inbound_packets.is_empty() {
+        if head.is_none() && self.activity.inbound_queue.is_empty() {
             return;
         }
         let world = player.world();
@@ -205,16 +260,21 @@ impl BedrockClient {
         for _ in 0..budget {
             let Some(QueuedPlayInput {
                 packet,
+                epoch,
+                arrival_motion,
                 mut movement,
                 attack,
             }) = head
                 .take()
-                .or_else(|| player.inbound_packets.pop().map(Into::into))
+                .or_else(|| self.activity.inbound_queue.pop().map(Into::into))
             else {
                 break;
             };
             if self.is_closed() {
                 break;
+            }
+            if !self.input_is_current(packet.id, epoch) {
+                continue;
             }
             if movement.as_mut().is_some_and(|movement| {
                 self.finish_regional_move_input(
@@ -230,6 +290,16 @@ impl BedrockClient {
             let Some(packet) = self.filter_play_packet(&server, &player, packet) else {
                 continue;
             };
+            if arrival_motion {
+                // Input received while loading may confirm the committed position,
+                // but must not move, mine, or edit inventory after loading finishes.
+                if packet.id == SPlayerAuthInput::PACKET_ID
+                    && let Ok(input) = SPlayerAuthInput::read(&mut packet.payload.as_ref())
+                {
+                    self.await_teleport(&player, &input);
+                }
+                continue;
+            }
             let unchanged = original.is_some_and(|raw| {
                 std::ptr::eq(packet.payload.as_ref(), raw.as_ref()) && self.is_current_protocol()
             });
@@ -272,7 +342,7 @@ impl BedrockClient {
         self.reconcile_spin_attack_prediction(&player, spin_attack_prediction);
         drop(head);
         // A world-only packet can have held the head while regional work was offered.
-        if owned && !player.inbound_packets.is_empty() {
+        if owned && !self.activity.inbound_queue.is_empty() {
             player.world().offer_regional_input(self.id, &player);
         }
     }
@@ -583,10 +653,17 @@ impl BedrockClient {
             let was_waiting = head.is_some();
             let Some(mut queued) = head
                 .take()
-                .or_else(|| player.inbound_packets.pop().map(Into::into))
+                .or_else(|| self.activity.inbound_queue.pop().map(Into::into))
             else {
                 return false;
             };
+            if !self.input_is_current(queued.packet.id, queued.epoch) {
+                continue;
+            }
+            if queued.arrival_motion {
+                *head = Some(queued);
+                return false;
+            }
             // Keep the first world-owned packet ahead of everything behind it.
             if !Self::is_regional_reply(queued.packet.id) {
                 let owns_player = || owns(player.get_entity().chunk_pos.load());
@@ -664,7 +741,7 @@ impl BedrockClient {
             }
             self.handle_regional_reply(player, &queued.packet);
         }
-        !player.inbound_packets.is_empty()
+        !self.activity.inbound_queue.is_empty()
     }
 }
 
@@ -1288,10 +1365,13 @@ mod tests {
             client.mining_prediction_ticks(server, player, world, target, dirt, 1),
             Some(2)
         );
-        player.inbound_packets.push(RawPacket {
-            id: -1,
-            payload: bytes::Bytes::new(),
-        });
+        client.enqueue_play_input(
+            player,
+            RawPacket {
+                id: -1,
+                payload: bytes::Bytes::new(),
+            },
+        );
         let repeated = TickDeadline {
             at: at + TICK_PERIOD,
             period: TICK_PERIOD,
@@ -1300,7 +1380,7 @@ mod tests {
             client.tick_mining_clock(server, player, world, target, dirt, Some(repeated)),
             Some(1)
         );
-        assert!(player.inbound_packets.pop().is_some());
+        assert!(client.activity.inbound_queue.pop().is_some());
         assert_eq!(
             client.tick_mining_clock(server, player, world, target, dirt, Some(repeated)),
             Some(2)
@@ -1825,7 +1905,7 @@ mod tests {
             let head = client.activity.inbound_head.lock().unwrap().take().unwrap();
             assert!(std::ptr::eq(head.packet.payload.as_ref(), payload.as_ref()));
             assert_eq!(head.attack.is_some(), expected);
-            assert!(player.inbound_packets.is_empty());
+            assert!(client.activity.inbound_queue.is_empty());
         };
         advance(false);
         base.set_pos(Vector3::new(9.0, 100.0, 8.0));
@@ -1928,11 +2008,11 @@ mod tests {
         }
         tick_region(world, chunk, at);
         assert_eq!(client.input_tick.load(Relaxed), end - 1);
-        assert_eq!(player.inbound_packets.len(), 1);
+        assert_eq!(client.activity.inbound_queue.len(), 1);
         assert!(client.activity.inbound_head.lock().unwrap().is_none());
         tick_region(world, chunk, at + TICK_PERIOD);
         assert_eq!(client.input_tick.load(Relaxed), end);
-        assert!(player.inbound_packets.is_empty());
+        assert!(client.activity.inbound_queue.is_empty());
 
         // An otherwise identical landing still needs the world's fall processing.
         player.living_entity.fall_distance.store(1.0);
@@ -1940,7 +2020,7 @@ mod tests {
         enqueue(end + 2);
         tick_region(world, chunk, at + TICK_PERIOD * 2);
         assert_eq!(client.input_tick.load(Relaxed), end);
-        assert_eq!(player.inbound_packets.len(), 1);
+        assert_eq!(client.activity.inbound_queue.len(), 1);
         assert!(client.activity.inbound_head.lock().unwrap().is_some());
         assert_eq!(player.living_entity.fall_distance.load(), 1.0);
         client.drain_world_input(player, None, Some(world), 1);
@@ -1948,7 +2028,7 @@ mod tests {
         assert_eq!(player.living_entity.fall_distance.load(), 0.0);
         tick_region(world, chunk, at + TICK_PERIOD * 3);
         assert_eq!(client.input_tick.load(Relaxed), end + 2);
-        assert!(player.inbound_packets.is_empty());
+        assert!(client.activity.inbound_queue.is_empty());
 
         // Flying descent can change the control state without a StartSneaking flag.
         player.abilities.lock().unwrap().flying = true;
@@ -2131,7 +2211,7 @@ mod tests {
         tick_region(world, chunk, at + TICK_PERIOD * 3);
         assert_eq!(entity.yaw.load(), 90.0);
         assert_eq!(client.input_tick.load(Relaxed), start + 3);
-        assert!(player.inbound_packets.is_empty());
+        assert!(client.activity.inbound_queue.is_empty());
         assert!(client.activity.inbound_head.lock().unwrap().is_none());
         world.entity_tracker.remove_entity(player.as_ref(), world);
     }
@@ -2317,7 +2397,7 @@ mod tests {
         assert_eq!(entity.pos.load().x, 8.875);
         assert_eq!(distance(), 87);
         assert!(player.player_input().is_empty());
-        assert!(player.inbound_packets.is_empty());
+        assert!(client.activity.inbound_queue.is_empty());
         assert!(client.activity.inbound_head.lock().unwrap().is_none());
         verify_grounded_sprints(world, player, client, chunk);
         verify_walking_inventory(world, player, client, chunk);
@@ -2963,13 +3043,9 @@ mod tests {
         crate::world::chunker::update_position(player);
     }
 
-    #[tokio::test]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "keeps each ownership transition in one session"
-    )]
-    async fn pending_input_follows_a_merge_split_and_player_crossing() {
-        let directory = tempfile::tempdir().unwrap();
+    async fn play_input_session(
+        directory: &tempfile::TempDir,
+    ) -> (Arc<Server>, Arc<World>, Arc<Player>, Arc<BedrockClient>) {
         let basic = BasicConfiguration {
             default_level_name: directory
                 .path()
@@ -3018,6 +3094,48 @@ mod tests {
         ));
         player.initial_spawn_complete.store(true, Relaxed);
         world.players.store(Arc::new(vec![player.clone()]));
+        (server, world, player, client)
+    }
+
+    #[tokio::test]
+    async fn world_input_epoch_discards_stale_hotbar_selection() {
+        let directory = tempfile::tempdir().unwrap();
+        let (_server, world, player, client) = play_input_session(&directory).await;
+        player.set_client_loaded(true);
+        player.inventory.set_selected_slot(0);
+        let hotbar = |slot| RawPacket {
+            id: SPlayerHotbar::PACKET_ID,
+            payload: vec![slot, 0, 1].into(),
+        };
+        client.enqueue_play_input(&player, hotbar(1));
+        let pending = client.activity.inbound_queue.pop().unwrap();
+        let old_epoch = pending.epoch;
+        *client.activity.inbound_head.lock().unwrap() = Some(pending.into());
+        client.enqueue_play_input(&player, hotbar(2));
+
+        client.begin_world_input_epoch();
+        client.enqueue_play_input(&player, hotbar(3));
+        assert!(client.input_is_current(NetworkStackLatency::PACKET_ID, old_epoch));
+
+        client.drain_world_input(&player, None, Some(&world), 2);
+        assert_eq!(player.inventory.get_selected_slot(), 0);
+        client.drain_world_input(&player, None, Some(&world), 1);
+        assert_eq!(player.inventory.get_selected_slot(), 3);
+        assert!(client.activity.inbound_queue.is_empty());
+
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+    }
+
+    #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keeps each ownership transition in one session"
+    )]
+    async fn pending_input_follows_a_merge_split_and_player_crossing() {
+        let directory = tempfile::tempdir().unwrap();
+        let (server, world, player, client) = play_input_session(&directory).await;
         let west = Vector2::new(0, 0);
         let east = Vector2::new(32, 0);
         // Preload the bridge fixture so generation cannot interrupt an input
@@ -3062,7 +3180,7 @@ mod tests {
             );
         };
         let check = || {
-            assert!(player.inbound_packets.is_empty());
+            assert!(client.activity.inbound_queue.is_empty());
             assert!(player.ping.load(Relaxed) > 0);
         };
 
@@ -3079,17 +3197,17 @@ mod tests {
 
         offer(3);
         player.get_entity().set_pos(Vector3::new(520.0, 100.0, 8.0));
-        assert_eq!(player.inbound_packets.len(), 1);
+        assert_eq!(client.activity.inbound_queue.len(), 1);
         let pending_during_move = {
             let _moving = client.regional_work().lock().unwrap();
             advance(east);
-            player.inbound_packets.len()
+            client.activity.inbound_queue.len()
         };
         assert_eq!(pending_during_move, 1);
         let pending_with_lock = {
             let _draining = client.activity.inbound_head.lock().unwrap();
             advance(east);
-            player.inbound_packets.len()
+            client.activity.inbound_queue.len()
         };
         assert_eq!(pending_with_lock, 1);
         advance(east);
@@ -3125,7 +3243,7 @@ mod tests {
         advance(west);
         offer(5);
         player.start_cooldown("shield".into(), 2);
-        assert_eq!(player.inbound_packets.len(), 2);
+        assert_eq!(client.activity.inbound_queue.len(), 2);
         assert_eq!(player.get_item_cooldown("shield"), Some(2));
 
         refresh(false);
@@ -3142,7 +3260,7 @@ mod tests {
         let owner = before_freeze.owner(waiting).unwrap();
         world.invalidate_region_layout();
         offer(6);
-        assert_eq!(player.inbound_packets.len(), 1);
+        assert_eq!(client.activity.inbound_queue.len(), 1);
 
         refresh(false);
         let resumed = world.region_layout.load_full();

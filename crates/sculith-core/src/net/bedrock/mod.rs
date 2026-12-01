@@ -2,7 +2,7 @@ mod horse_jump;
 pub mod nethernet;
 pub mod play;
 pub(crate) mod recipe;
-use crossbeam::atomic::AtomicCell;
+use crossbeam::{atomic::AtomicCell, queue::SegQueue};
 use std::{
     collections::{HashMap, VecDeque},
     io::{Cursor, Error, Write},
@@ -247,6 +247,8 @@ struct ClientActivity {
     last_seen: AtomicCell<Instant>,
     horse_jump: std::sync::Mutex<horse_jump::HorseJumpInput>,
     packet_observers: std::sync::OnceLock<packet_observers::PacketObservers>,
+    inbound_epoch: AtomicU64,
+    inbound_queue: SegQueue<play_ingress::ReceivedPlayInput>,
     inbound_head: std::sync::Mutex<Option<play_ingress::QueuedPlayInput>>,
     regional_work: std::sync::Mutex<()>,
     inventory_edits: crate::server::PlayerInventoryEdits,
@@ -397,6 +399,8 @@ impl BedrockClient {
                 last_seen: AtomicCell::new(Instant::now()),
                 horse_jump: std::sync::Mutex::default(),
                 packet_observers: std::sync::OnceLock::new(),
+                inbound_epoch: AtomicU64::new(0),
+                inbound_queue: SegQueue::new(),
                 inbound_head: std::sync::Mutex::default(),
                 regional_work: std::sync::Mutex::default(),
                 inventory_edits: crate::server::PlayerInventoryEdits::default(),

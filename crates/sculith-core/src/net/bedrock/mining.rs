@@ -468,7 +468,7 @@ impl BedrockClient {
                     .activity
                     .inbound_head
                     .try_lock()
-                    .is_ok_and(|head| head.is_none() && player.inbound_packets.is_empty())
+                    .is_ok_and(|head| head.is_none() && self.activity.inbound_queue.is_empty())
             {
                 return Some(clock.elapsed);
             }
@@ -702,7 +702,7 @@ impl BedrockClient {
         let head = self.activity.inbound_head.try_lock().ok()?;
         if teleport.is_some()
             || head.is_some()
-            || !player.inbound_packets.is_empty()
+            || !self.activity.inbound_queue.is_empty()
             || !player.has_client_loaded()
             || player.has_delayed_destroy.load(Relaxed)
             || server.tick_rate_manager.is_frozen()
@@ -720,7 +720,7 @@ impl BedrockClient {
                 || {
                     owns(entity.chunk_pos.load())
                         && owns(clock.target.position.chunk_position())
-                        && player.inbound_packets.is_empty()
+                        && self.activity.inbound_queue.is_empty()
                 },
                 apply,
             )
