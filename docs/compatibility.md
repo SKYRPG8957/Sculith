@@ -1,0 +1,26 @@
+# Compatibility
+
+Sculith targets **Bedrock Edition 1.26.63 (protocol 2225)** and unmodified **Java Edition 26.3**. Connected players share one authoritative world, entity set, inventory state, and game rules.
+
+| Area | Bedrock | Java | Current Status |
+| --- | --- | --- | --- |
+| Joining, movement, building | Supported | Supported | Both editions join the same world and synchronize movement and block edits. |
+| World clocks and rules | Shared | Shared | Named worlds keep independent deadlines, time, weather, and game rules across transfers and reconnects. |
+| Ticking areas | Shared | Shared | Operators manage persistent areas with `/tickingarea` to keep columns loaded and simulating. |
+| Region execution | Partial | Partial | Active regions advance eligible block, fluid, entity, and player work on their own deadlines; complex mob AI and selected interactions run in world phases. |
+| Gameplay rules | Partial | Partial | Bedrock-first rules cover natural healing, melee combat, potions, status effects, and equipment; additional mob AI and vanilla edge cases remain incremental. |
+| Shared resource packs | Native | Projected | Mapped PNG textures, bitmap fonts, Ogg sounds, and static cuboid models compile from one Bedrock pack for both editions. |
+| Shared forms | Native | Projected | Simple, modal, and custom forms dispatch natively on Bedrock and project to vanilla Java dialogs. |
+| Raw Bedrock UI JSON | Native | Unavailable | Custom Bedrock UI files travel in the Bedrock pack; use the shared form API for cross-edition UI. |
+| Distant terrain | Limited | Unavailable | Optional pack renders 8-, 16-, and 32-block terrain summaries beyond sent chunk view on Bedrock. |
+| Bedrock world import | Shared | Shared | Imports Bedrock 1.26.63 LevelDB world folders or `.mcworld` files into Anvil storage with terrain, ticking areas, supported containers, entities, and player data. |
+| Bedrock world export | Limited | Limited | Applies selected inventory, dry block, world state, and ticking-area updates into a Bedrock template; standalone export remains open. |
+
+## Plugin & Protocol Support
+
+- **Native Rust plugins**: Build against the deployed server revision.
+- **Wasm plugins**: Stable v0.1 host exposes shared forms, sounds, models, and packet events. Experimental v0.2 (`--features plugin-v0_2`) adds typed decoders for implemented Bedrock protocol 2225 packets. See [Packet Events](packets.md) and [Shared Resources](resources.md).
+
+## Terrain Diagnostics
+
+Set `RUST_LOG=info,sculith::terrain=trace` to inspect shared chunk loading, generation timings, cache hits, Bedrock transport credit wait times, and pre-compression payload bytes.

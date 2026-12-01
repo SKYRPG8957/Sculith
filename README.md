@@ -1,73 +1,77 @@
+<div align="center">
+
 # Sculith
 
-Rust Minecraft server for Bedrock clients with optional Java connectivity. The original foundation is credited in [UPSTREAM.md](UPSTREAM.md).
+**High-performance Minecraft: Bedrock Edition server software written in Rust, with native Java Edition crossplay**
 
-The target remains one Bedrock-based simulation shared by both editions, region
-ownership and parallel simulation, Rust plugins, and translated resources for
-unmodified Java clients. Performance work targets tick latency, chunk throughput,
-memory use and network cost, measured under the same world and client workload.
+[![CI](https://github.com/SKYRPG8957/Sculith/actions/workflows/rust.yml/badge.svg)](https://github.com/SKYRPG8957/Sculith/actions/workflows/rust.yml)
+[![Bedrock](https://img.shields.io/badge/Bedrock-1.26.63_(v2225)-2ea44f)](docs/compatibility.md)
+[![Java](https://img.shields.io/badge/Java-26.3-orange)](docs/compatibility.md)
+[![Rust](https://img.shields.io/badge/Rust-1.97%2B-dea584?logo=rust&logoColor=white)](rust-toolchain.toml)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
 
-This branch is the engine migration. It is not a production release. Java 26.3
-and Bedrock 1.26.63 (protocol 2225) are the initial targets.
-Current behavior and verification coverage are documented in the
-[compatibility matrix](docs/sculith/compatibility.md).
+</div>
 
-## Build
+## Overview
+
+Sculith is a customizable Rust Minecraft server built around a single **Bedrock-first simulation** shared by Bedrock Edition and unmodified Java Edition clients. It is designed for custom multiplayer servers with region-aware parallel execution, Rust native and WebAssembly plugins, and shared cross-edition resources without requiring client mods.
+
+Sculith builds on the foundation of Pumpkin; see [UPSTREAM.md](UPSTREAM.md) for upstream history and attribution.
+
+## Key Features
+
+- **Bedrock-first shared simulation**: One authoritative world, entity, inventory, and game-rule state shared between Bedrock (`1.26.63`, protocol `2225`) and unmodified Java (`26.3`) clients.
+- **Performance-focused Rust architecture**: Synchronous tick execution backed by Tokio async I/O, Rayon parallel chunk generation/lighting, and region-aware execution.
+- **Native Rust & Wasm plugins**: Extend gameplay, commands, forms, sounds, models, and raw/typed packet pipelines using either native Rust plugins or sandboxed WebAssembly (`wasm32-wasip2`) components.
+- **Shared cross-edition resources**: Author one Bedrock resource pack with an explicit mapping to automatically project textures, fonts, sounds, forms, and static models to vanilla Java clients.
+- **Flexible world storage & Bedrock import**: Supports Anvil, Linear, and Pump storage formats plus importing Bedrock LevelDB worlds and `.mcworld` archives.
+
+## Quick Start
+
+### Prerequisites
+
+- Rust `1.97` or newer (`rust-toolchain.toml` pins the recommended toolchain)
+
+### Build from Source
 
 ```sh
+git clone https://github.com/SKYRPG8957/Sculith.git
+cd Sculith
 cargo build --release --locked -p sculith
 ```
 
-Run `sculith` (`sculith.exe` on Windows) from the server directory. A fresh server
-creates `server.properties` for common settings and `sculith.toml` for advanced
-options. Open `Settings.cmd` on Windows or run `sculith --init-server-properties`
-to create the basic file from an existing configuration. Stop with `stop`.
+### Run the Server
 
-Edit `server-name` and `server-port` in `server.properties` for Bedrock, which
-uses NetherNet on TCP and UDP. Set `java-enabled=true` for Java access on
-`java-port`, which defaults to TCP 25565. Authentication is on by default.
-Properties present in the file take precedence over their TOML equivalents.
-`sculith --check` prints the effective listeners and world settings.
-Existing TOML-only installations can keep using `sculith.toml`.
-Write plugins in Rust using the native API or the Wasm SDK. Build native
-plugins against the deployed Sculith revision.
-
-Place a 64×64 PNG named `server-icon.png` in the server directory to set the
-Java server list icon.
-
-Shared resources and their Rust plugin APIs are opt-in. See the
-[resource guide](docs/sculith/resources.md) for sounds, forms and static models.
-Protocol plugins can use the [packet events](docs/sculith/packets.md).
-
-## Worlds
-
-To create a flat world, set `level-name` to a new folder name and
-`level-type=FLAT` in `server.properties`. With TOML, use
-`default_level_name` and `generator = "flat"` in the `[world]` table.
-Sculith records the generator and seed in the world save for later starts.
-
-Sculith supports Anvil, Linear and Pump storage. To bring in saved Bedrock
-1.26.63 Overworld, Nether and End terrain, stop the source server and choose a
-new destination. The import accepts a world folder or an exported `.mcworld`
-file. Run the import from the Sculith server directory.
+Start the binary (`sculith` or `sculith.exe`) from your server directory:
 
 ```sh
-sculith --import-bedrock-terrain "/path/to/bedrock-world" world
+./target/release/sculith
 ```
 
-Start Sculith normally to open the imported `world` from Java and Bedrock. The
-import writes a separate Anvil world with mapped blocks and biomes, the world
-seed, spawn, time of day and supported game rules. Supported chest and barrel inventories retain slots, counts,
-potion variants and enchantments. Supported livestock keep their dimension,
-position, age, health and appearance in the imported world. For a different
-destination, set `level-name` in `server.properties` to that world folder.
-See [the fork notes](docs/sculith/fork.md) for format limits.
+On first launch, Sculith creates `server.properties` for common settings and `sculith.toml` for advanced engine configuration.
+
+- **Bedrock listener**: Configured via `server-name` and `server-port` (NetherNet over TCP/UDP).
+- **Java listener**: Enable with `java-enabled=true` on `java-port` (defaults to TCP `25565`).
+- **Verify effective config**: Run `sculith --check` to print active listeners and world settings.
+- **Server icon**: Place a 64×64 `server-icon.png` in the server directory for the Java server list.
+- **Shutdown**: Type `stop` in the interactive console (with command autocomplete).
+
+## Documentation
+
+| Document | Description |
+| --- | --- |
+| [Compatibility Matrix](docs/compatibility.md) | Supported Bedrock/Java protocol versions, shared features, and current coverage |
+| [Worlds & Storage](docs/worlds.md) | World generators, Anvil/Linear/Pump formats, and Bedrock `.mcworld` / LevelDB import |
+| [Shared Resources & UI](docs/resources.md) | Cross-edition resource packs, custom sounds, shared forms, and static models |
+| [Packet & Inventory Events](docs/packets.md) | Native and Wasm packet interception, inventory pipelines, and protocol hooks |
+| [Examples](examples/) | Reference plugins and packs (`sculith-rpg`, `bedrock-guild`, `bedrock-intro`, `distant-terrain`) |
+
+## Contributing
+
+Contributions, bug reports, and feature discussions are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before submitting changes.
 
 ## License
 
-The server is GPL-3.0. Commercial hosting and distribution are allowed under its
-terms. Distributed modified binaries need the corresponding source. Plugin SDK
-crates keep their own MIT OR Apache-2.0 licenses.
+Sculith is licensed under the **GNU General Public License v3.0** ([LICENSE](LICENSE)). Commercial hosting and distribution are permitted under GPL-3.0; distributed modified binaries must provide corresponding source code.
 
-See [upstream attribution](UPSTREAM.md) and [LICENSE](LICENSE). The previous MIT
-Sculith engine remains in its original history; it has not been relicensed.
+Plugin SDK crates (`pumpkin-plugin-api`, `pumpkin-plugin-wit`, `pumpkin-plugin-utils`) remain permissively licensed under **MIT OR Apache-2.0**. See [UPSTREAM.md](UPSTREAM.md) for upstream attribution and third-party notices.

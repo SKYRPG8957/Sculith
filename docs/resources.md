@@ -1,6 +1,6 @@
-# Shared resources
+# Shared Resources
 
-The fork can compile one authored Bedrock resource pack for both editions at
+Sculith can compile one authored Bedrock resource pack for both editions at
 startup. No pack or server-specific content is enabled by default.
 
 Configure the pack in `sculith.toml`.
