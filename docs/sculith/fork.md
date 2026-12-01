@@ -847,7 +847,11 @@ face, plus the current hotbar slot. A rejection keeps the server's item count.
 Only the requesting player receives these corrections. The shared placement
 path commits only if the destination still matches the state used to choose it.
 A competing edit stays in place, and an attempt that fails the comparison
-does not consume a block item or publish placement effects.
+does not consume a block item or publish placement effects. When the world
+runs placement callbacks, it checks the original hand stack, selected slot,
+game mode, world, reach and clicked block again before applying the request.
+An inventory change made by a callback invalidates the old request in both
+editions, so the next interaction uses the updated stack.
 
 When many viewers are spread out, the entity tracker narrows its candidate
 list using horizontal positions in the tick snapshot. It also checks already

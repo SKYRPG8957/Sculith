@@ -184,7 +184,13 @@ impl BedrockClient {
                         {
                             let placed = server
                                 .block_registry
-                                .place_block(player, placed_block, &server, &placement)
+                                .place_block_from_interaction(
+                                    player,
+                                    placed_block,
+                                    &server,
+                                    &placement,
+                                    &snapshot,
+                                )
                                 .is_ok_and(|result| result.is_some());
                             if !placed {
                                 // Leave callback changes to the player's held stack in place.
@@ -200,6 +206,10 @@ impl BedrockClient {
                                         placed_block,
                                     );
                                 }
+                                return;
+                            }
+                            if !snapshot.unchanged(player) {
+                                snapshot.correct(player);
                                 return;
                             }
                             stack.decrement_unless_creative(player.gamemode.load(), 1);

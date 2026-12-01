@@ -181,7 +181,7 @@ use crate::block::{
     stop_vertical_movement_after_fall,
 };
 use crate::entity::EntityBase;
-use crate::entity::player::Player;
+use crate::entity::player::{ItemUseSnapshot, Player};
 use crate::server::Server;
 use crate::world::World;
 use pumpkin_data::BlockStateId;
@@ -764,7 +764,6 @@ impl BlockRegistry {
         })
     }
 
-    #[expect(clippy::too_many_lines)]
     pub fn place_block(
         &self,
         player: &Arc<Player>,
@@ -772,12 +771,37 @@ impl BlockRegistry {
         server: &Arc<Server>,
         placement: &BlockPlacement,
     ) -> Result<Option<(BlockPos, BlockStateId)>, BlockPlacingError> {
-        let entity = &player.get_entity();
-        let held_stack = player.inventory().get_stack_in_hand(placement.hand);
+        let snapshot = ItemUseSnapshot::new(player, placement.hand);
+        self.place_block_from_interaction(player, placed_block, server, placement, &snapshot)
+    }
+
+    #[expect(clippy::too_many_lines)]
+    pub(crate) fn place_block_from_interaction(
+        &self,
+        player: &Arc<Player>,
+        placed_block: &'static Block,
+        server: &Arc<Server>,
+        placement: &BlockPlacement,
+        snapshot: &ItemUseSnapshot,
+    ) -> Result<Option<(BlockPos, BlockStateId)>, BlockPlacingError> {
+        let held_stack = &snapshot.stack;
         let clicked_block_pos = placement.clicked_pos;
         let face = placement.clicked_face;
-        let world = entity.world.load_full();
-        let clicked_block = world.get_block(&clicked_block_pos);
+        let world = Arc::clone(snapshot.world());
+        let can_use_item = || {
+            snapshot.unchanged(player) && player.can_interact_with_block_at(&clicked_block_pos, 1.0)
+        };
+        if !can_use_item() {
+            return Ok(None);
+        }
+        let Some(clicked_state) = world.get_block_state_id_if_loaded(&clicked_block_pos) else {
+            return Ok(None);
+        };
+        let clicked_block = clicked_state.to_block();
+        let can_commit = || {
+            can_use_item()
+                && world.get_block_state_id_if_loaded(&clicked_block_pos) == Some(clicked_state)
+        };
 
         match player.gamemode.load() {
             sculith_util::GameMode::Spectator => {
@@ -920,7 +944,7 @@ impl BlockRegistry {
         server
             .plugin_manager
             .fire_blocking(server, &mut can_build_event);
-        if can_build_event.cancelled || !can_build_event.buildable {
+        if can_build_event.cancelled || !can_build_event.buildable || !can_commit() {
             return Ok(None);
         }
 
@@ -932,7 +956,7 @@ impl BlockRegistry {
             true,
         );
         server.plugin_manager.fire_blocking(server, &mut event);
-        if event.cancelled {
+        if event.cancelled || !can_commit() {
             return Ok(None);
         }
 
@@ -985,7 +1009,7 @@ impl BlockRegistry {
                 }
             }
             if let Some(block_entity) = world.get_block_entity(&final_block_pos) {
-                block_entity.apply_item_components(&held_stack);
+                block_entity.apply_item_components(held_stack);
             }
         }
 

@@ -109,7 +109,12 @@ impl JavaClient {
             // Check if the item is a block, because not every item can be placed :D
             let item_id = item.item.id;
             if let Some(block) = Block::from_item_id(item_id) {
-                should_try_decrement = Self::run_is_block_place(player, block, server, &placement)?;
+                should_try_decrement =
+                    Self::run_is_block_place(player, block, server, &placement, &snapshot)?;
+                if !snapshot.unchanged(player) {
+                    snapshot.correct(player);
+                    return Ok(());
+                }
             }
         }
 
@@ -139,10 +144,11 @@ impl JavaClient {
         block: &'static Block,
         server: &Arc<Server>,
         placement: &BlockPlacement,
+        snapshot: &ItemUseSnapshot,
     ) -> Result<bool, BlockPlacingError> {
         match server
             .block_registry
-            .place_block(player, block, server, placement)
+            .place_block_from_interaction(player, block, server, placement, snapshot)
         {
             Ok(Some((final_block_pos, new_state))) => {
                 player.try_send_client_packet(&CBlockUpdate::new(

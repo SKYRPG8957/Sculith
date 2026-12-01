@@ -3306,6 +3306,98 @@ pub(super) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn placement_callback_replacing_the_held_stack_invalidates_both_editions() {
+        use crate::plugin::block::block_place::BlockPlaceEvent;
+        use pumpkin_data::BlockStateId;
+        use sculith_protocol::java::server::play::SUseItemOn;
+
+        struct ReplaceGlassStack;
+        impl EventHandler<BlockPlaceEvent> for ReplaceGlassStack {
+            fn handle_blocking<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a mut BlockPlaceEvent,
+            ) -> BoxFuture<'a, ()> {
+                Box::pin(async move {
+                    if event.block_placed == &Block::GLASS {
+                        event
+                            .player
+                            .inventory
+                            .set_held_item(ItemStack::new(4, &Item::GOLD_BLOCK));
+                    }
+                })
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let (server, world, [bedrock, java], bedrock_client) =
+            mixed_block_session(&directory).await;
+        let java_client = java.client.java().unwrap();
+        server.plugin_manager.register::<BlockPlaceEvent, _>(
+            Arc::new(ReplaceGlassStack),
+            EventPriority::Normal,
+            true,
+        );
+
+        for (index, player) in [&bedrock, &java].into_iter().enumerate() {
+            let target = BlockPos::new(10 + index as i32, 100, 8);
+            let support = target.down();
+            world.set_block_state(
+                &support,
+                Block::STONE.default_state.id,
+                BlockFlags::NOTIFY_ALL,
+            );
+            player
+                .inventory
+                .set_held_item(ItemStack::new(2, &Item::GLASS));
+            let place = |sequence: i32| {
+                if Arc::ptr_eq(player, &bedrock) {
+                    queue_block_placement(
+                        player,
+                        &bedrock_client,
+                        support,
+                        &player.inventory.held_item(),
+                    );
+                    bedrock_client.drain_world_input(player, None, Some(&world), 1);
+                } else {
+                    java_client
+                        .handle_use_item_on(
+                            player,
+                            &SUseItemOn {
+                                hand: VarInt(0),
+                                position: support,
+                                face: VarInt(1),
+                                cursor_pos: Vector3::new(0.5, 1.0, 0.5),
+                                inside_block: false,
+                                is_against_world_border: false,
+                                sequence: VarInt(sequence),
+                            },
+                            &server,
+                        )
+                        .unwrap();
+                }
+            };
+            place(1);
+            assert_eq!(world.get_block_state_id(&target), BlockStateId::AIR);
+            let held = player.inventory.held_item();
+            assert_eq!((held.item, held.item_count), (&Item::GOLD_BLOCK, 4));
+
+            place(2);
+            assert_eq!(
+                world.get_block_state_id(&target),
+                Block::GOLD_BLOCK.default_state.id
+            );
+            let held = player.inventory.held_item();
+            assert_eq!((held.item, held.item_count), (&Item::GOLD_BLOCK, 3));
+        }
+
+        world.players.store(Arc::default());
+        java_client.close();
+        bedrock_client.close().await;
+        world.level.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn door_placement_validates_both_halves_before_consuming_the_item() {
         use crate::plugin::block::block_place::BlockPlaceEvent;
         use pumpkin_data::{
