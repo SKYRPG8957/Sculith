@@ -18,9 +18,13 @@ impl BedrockClient {
             .fetch_max(revision, Release);
     }
 
+    pub(crate) fn chunk_view_revision(&self) -> u64 {
+        self.activity.chunk_view_revision.load(Acquire)
+    }
+
     pub(crate) fn chunk_view_published(&self) -> bool {
         let published = self.activity.published_chunk_view.load(Acquire);
-        published != 0 && published == self.activity.chunk_view_revision.load(Acquire)
+        published != 0 && published == self.chunk_view_revision()
     }
 
     /// The chunk sender lock serializes the world and regional callers.

@@ -212,6 +212,47 @@ impl TrackedTerrain<'_> {
     }
 }
 
+#[derive(Clone)]
+struct TerrainPreparation {
+    player: Weak<Player>,
+    activity: Arc<ClientActivity>,
+    epoch: Option<u32>,
+    tracked: Option<(u64, Arc<[TerrainDelivery]>)>,
+}
+
+impl TerrainPreparation {
+    fn is_current(&self) -> bool {
+        self.epoch.is_none_or(|expected| {
+            self.player
+                .upgrade()
+                .is_some_and(|player| player.chunk_send_epoch.load(Ordering::Relaxed) == expected)
+        })
+    }
+
+    fn retains_column(&self, chunk: &SyncChunk) -> bool {
+        let Some((revision, deliveries)) = &self.tracked else {
+            return true;
+        };
+        if self.activity.chunk_view_revision.load(Ordering::Acquire) == *revision {
+            return true;
+        }
+        let Some(player) = self.player.upgrade() else {
+            return false;
+        };
+        // The retained part of an old batch can finish. Re-entering a retired
+        // column assigns a new token even if the published view matches again.
+        let sender = player
+            .chunk_sender
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        TrackedTerrain {
+            sender: &sender,
+            deliveries: Some(deliveries),
+        }
+        .admits(Vector2::new(chunk.x, chunk.z))
+    }
+}
+
 struct PreparedTerrain<P> {
     revision: (u64, u64),
     actor_revision: u64,
@@ -704,9 +745,10 @@ impl BedrockClient {
         &self,
         chunks: &[SyncChunk],
         epoch: u32,
-        deliveries: &[TerrainDelivery],
+        view_revision: u64,
+        deliveries: Arc<[TerrainDelivery]>,
     ) -> ChunkSendOutcome {
-        self.send_chunk_payloads(chunks, Some(epoch), Some(deliveries))
+        self.send_chunk_payloads(chunks, Some(epoch), Some((view_revision, deliveries)))
             .await
     }
 
@@ -714,7 +756,7 @@ impl BedrockClient {
         &self,
         chunks: &[SyncChunk],
         epoch: Option<u32>,
-        deliveries: Option<&[TerrainDelivery]>,
+        tracked: Option<(u64, Arc<[TerrainDelivery]>)>,
     ) -> ChunkSendOutcome {
         let mut outcome = ChunkSendOutcome::default();
         let player = self.player.load_full();
@@ -734,17 +776,13 @@ impl BedrockClient {
             return outcome;
         }
 
-        let current_epoch = {
-            let player = Arc::downgrade(player);
-            move || {
-                epoch.is_none_or(|expected| {
-                    player.upgrade().is_some_and(|player| {
-                        player.chunk_send_epoch.load(Ordering::Relaxed) == expected
-                    })
-                })
-            }
+        let preparation = TerrainPreparation {
+            player: Arc::downgrade(player),
+            activity: self.activity.clone(),
+            epoch,
+            tracked,
         };
-        let current = || !self.closing.is_closed() && current_epoch();
+        let current = || !self.closing.is_closed() && preparation.is_current();
         let world = player.world();
         let valid_chunks = if server.plugin_manager.has_handlers::<ChunkSend>() {
             let Some(valid) = ChunkSend::filter_while(&server, &world, chunks, current).await
@@ -776,14 +814,14 @@ impl BedrockClient {
                 &valid_chunks,
                 bedrock_dimension,
                 cache_enabled,
-                current_epoch.clone(),
+                &preparation,
             )
             .await
         else {
             return outcome;
         };
         let Some(translated_chunks) = self
-            .translate_chunk_payloads(encoded_payloads, &current_epoch)
+            .translate_chunk_payloads(encoded_payloads, &valid_chunks, &preparation)
             .await
         else {
             return outcome;
@@ -812,9 +850,13 @@ impl BedrockClient {
             &world,
             &valid_chunks,
             translated_chunks,
-            sender
-                .as_deref()
-                .map(|sender| TrackedTerrain { sender, deliveries }),
+            sender.as_deref().map(|sender| TrackedTerrain {
+                sender,
+                deliveries: preparation
+                    .tracked
+                    .as_ref()
+                    .map(|(_, deliveries)| deliveries.as_ref()),
+            }),
             &mut outcome,
         );
         outcome
@@ -863,15 +905,20 @@ impl BedrockClient {
         valid_chunks: &[SyncChunk],
         bedrock_dimension: i32,
         cache_enabled: bool,
-        current_epoch: impl Fn() -> bool + Clone + Send + 'static,
+        preparation: &TerrainPreparation,
     ) -> Option<Vec<Option<PreparedTerrain<Bytes>>>> {
-        if self.closing.is_closed() || !current_epoch() {
+        if self.closing.is_closed() || !preparation.is_current() {
             return None;
         }
         let lookup = terrain_trace_start();
         let mut encoded_payloads = Vec::with_capacity(valid_chunks.len());
         let mut misses = Vec::new();
+        let mut cache_hits = 0;
         for chunk in valid_chunks {
+            if !preparation.retains_column(chunk) {
+                encoded_payloads.push(None);
+                continue;
+            }
             let revision = chunk.section.terrain_revision();
             let actor_revision = chunk.block_actor_revision();
             let framed = if cache_enabled {
@@ -884,6 +931,8 @@ impl BedrockClient {
             };
             if framed.is_none() {
                 misses.push((encoded_payloads.len(), chunk.clone()));
+            } else {
+                cache_hits += 1;
             }
             encoded_payloads.push(framed.map(|packet| PreparedTerrain {
                 revision,
@@ -900,7 +949,7 @@ impl BedrockClient {
                 connection = self.id,
                 elapsed_us = lookup.elapsed().as_micros(),
                 columns = valid_chunks.len(),
-                cache_hits = valid_chunks.len() - misses.len(),
+                cache_hits,
                 "Bedrock terrain cache lookup"
             );
         }
@@ -913,14 +962,14 @@ impl BedrockClient {
                     misses,
                     bedrock_dimension,
                     cache_enabled,
-                    current_epoch.clone(),
+                    preparation.clone(),
                 )
                 .await?;
             for (index, terrain) in results {
                 encoded_payloads[index] = Some(terrain);
             }
         }
-        (!self.closing.is_closed() && current_epoch()).then_some(encoded_payloads)
+        (!self.closing.is_closed() && preparation.is_current()).then_some(encoded_payloads)
     }
 
     async fn encode_missing_chunk_payloads(
@@ -930,7 +979,7 @@ impl BedrockClient {
         misses: Vec<(usize, SyncChunk)>,
         bedrock_dimension: i32,
         cache_enabled: bool,
-        current_epoch: impl Fn() -> bool + Send + 'static,
+        preparation: TerrainPreparation,
     ) -> Option<Vec<(usize, PreparedTerrain<Bytes>)>> {
         let (tx, rx) = oneshot::channel();
         let queued = terrain_trace_start();
@@ -940,10 +989,13 @@ impl BedrockClient {
             let requested = misses.len();
             let mut results = Vec::with_capacity(requested);
             let mut cache_hits = 0;
-            let obsolete = || tx.is_closed() || !current_epoch();
+            let obsolete = || tx.is_closed() || !preparation.is_current();
             for (index, chunk) in misses {
                 if obsolete() {
                     return;
+                }
+                if !preparation.retains_column(&chunk) {
+                    continue;
                 }
                 let revision = chunk.section.terrain_revision();
                 let actor_revision = chunk.block_actor_revision();
@@ -1021,12 +1073,17 @@ impl BedrockClient {
     async fn translate_chunk_payloads(
         &self,
         encoded_payloads: Vec<Option<PreparedTerrain<Bytes>>>,
-        current_epoch: &impl Fn() -> bool,
+        chunks: &[SyncChunk],
+        preparation: &TerrainPreparation,
     ) -> Option<Vec<Option<PreparedTerrain<TranslatedPacket>>>> {
         let mut translated_chunks = Vec::with_capacity(encoded_payloads.len());
-        for terrain in encoded_payloads {
-            if self.closing.is_closed() || !current_epoch() {
+        for (terrain, chunk) in encoded_payloads.into_iter().zip(chunks) {
+            if self.closing.is_closed() || !preparation.is_current() {
                 return None;
+            }
+            if !preparation.retains_column(chunk) {
+                translated_chunks.push(None);
+                continue;
             }
             let Some(PreparedTerrain {
                 revision,
@@ -2038,6 +2095,105 @@ impl BedrockClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn queued_terrain_encodes_only_columns_still_in_the_view() {
+        use crate::net::chunk_sender::{PreparedBatch, PreparedChunk};
+        use sculith_world::chunk::ChunkData;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (_server, world, player, client) = play_input_session(&directory).await;
+        let retained = ChunkData::empty_sync(0, 0);
+        let departed = ChunkData::empty_sync(1, 0);
+        let epoch = player.chunk_send_epoch.load(Ordering::Relaxed);
+        let revision = client.begin_chunk_view();
+        let dispatch = |chunks: &[SyncChunk]| -> Arc<[TerrainDelivery]> {
+            let batch = PreparedBatch {
+                chunks: chunks
+                    .iter()
+                    .map(|chunk| PreparedChunk {
+                        position: Vector2::new(chunk.x, chunk.z),
+                        chunk: chunk.clone(),
+                    })
+                    .collect(),
+                epoch_snapshot: epoch,
+                target_version: pumpkin_data::packet::CURRENT_MC_VERSION,
+            };
+            let mut sender = player.chunk_sender.lock().unwrap();
+            for chunk in &batch.chunks {
+                sender.enqueue_chunk(chunk.position);
+            }
+            sender
+                .commit_bedrock_batch(&batch, epoch)
+                .into_iter()
+                .map(|chunk| (chunk.position, chunk.delivery_token))
+                .collect()
+        };
+        let deliveries = dispatch(&[retained.clone(), departed.clone()]);
+        let preparation = TerrainPreparation {
+            player: Arc::downgrade(&player),
+            activity: client.activity.clone(),
+            epoch: Some(epoch),
+            tracked: Some((revision, deliveries.clone())),
+        };
+
+        // Queue the old batch behind a busy worker before replacing its view.
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        let (started_tx, started_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+        pool.spawn(move || {
+            started_tx.send(()).unwrap();
+            let _ = resume_rx.recv();
+        });
+        started_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        let mut result = std::pin::pin!(client.encode_missing_chunk_payloads(
+            &pool,
+            world.clone(),
+            vec![(0, retained), (1, departed.clone())],
+            0,
+            false,
+            preparation,
+        ));
+        assert!(futures::poll!(result.as_mut()).is_pending());
+
+        client.begin_chunk_view();
+        let position = deliveries[1].0;
+        player
+            .chunk_sender
+            .lock()
+            .unwrap()
+            .unload_chunk(&player.client, position);
+        // The same coordinate becomes visible again, now with a new delivery.
+        client.begin_chunk_view();
+        let reentered = dispatch(&[departed]);
+        assert_ne!(deliveries[1].1, reentered[0].1);
+        resume_tx.send(()).unwrap();
+
+        let encoded = tokio::time::timeout(std::time::Duration::from_secs(5), result)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            encoded.iter().map(|(index, _)| *index).collect::<Vec<_>>(),
+            [0]
+        );
+        assert!(
+            player
+                .chunk_sender
+                .lock()
+                .unwrap()
+                .still_awaits_bedrock_delivery(position, reentered[0].1)
+        );
+
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+    }
     use sculith_protocol::bedrock::client::biome_definition_list::CBiomeDefinitionList;
 
     #[tokio::test]

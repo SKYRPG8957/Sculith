@@ -149,6 +149,7 @@ impl Player {
         if !sender.has_bedrock_chunk_work() {
             return false;
         }
+        let view_revision = client.chunk_view_revision();
         let view = self.watched_section.load();
         if regional.is_some_and(|owns| {
             !owns()
@@ -210,7 +211,13 @@ impl Player {
             if regional.is_some() {
                 tracing::trace!(player = %self.gameprofile.name, chunks = chunks.len(), "Dispatched Bedrock terrain on its region");
             }
-            self.send_bedrock_chunk_batch(world.clone(), client.clone(), chunks, epoch);
+            self.send_bedrock_chunk_batch(
+                world.clone(),
+                client.clone(),
+                chunks,
+                epoch,
+                view_revision,
+            );
         }
         pending
     }
@@ -221,6 +228,7 @@ impl Player {
         client: Arc<BedrockClient>,
         chunks: Vec<DispatchedChunk>,
         epoch: u32,
+        view_revision: u64,
     ) {
         let uuid = self.gameprofile.id;
         self.spawn_task(async move {
@@ -228,11 +236,13 @@ impl Player {
                 .into_iter()
                 .map(|chunk| ((chunk.position, chunk.delivery_token), chunk.chunk))
                 .unzip();
+            let deliveries: Arc<[_]> = deliveries.into();
             let outcome = client
-                .send_dispatched_chunks(&chunks, epoch, &deliveries)
+                .send_dispatched_chunks(&chunks, epoch, view_revision, deliveries.clone())
                 .await;
             let (deliveries, dropped): (Vec<_>, Vec<_>) = deliveries
-                .into_iter()
+                .iter()
+                .copied()
                 .partition(|(pos, _)| outcome.sent.contains(pos));
             let dropped: Vec<_> = dropped
                 .into_iter()
