@@ -2,7 +2,10 @@
 use super::*;
 use crate::block::BlockPlacement;
 use crate::{entity::player::ItemUseSnapshot, item::registry::should_try_block_placement};
-use pumpkin_data::item::Item;
+use pumpkin_data::{
+    item::Item,
+    tag::{self, Taggable},
+};
 use sculith_protocol::{
     bedrock::server::inventory_transaction::HandSlot,
     codec::item_stack_seralizer::ItemStackSerializer, java::client::play::CSetPlayerInventory,
@@ -41,12 +44,21 @@ impl BedrockClient {
         world: &Arc<crate::world::World>,
         placement: &BlockPlacement,
         slot: VarInt,
+        placed_block: &pumpkin_data::Block,
     ) {
         let clicked = placement.clicked_pos;
         if Arc::ptr_eq(world, &player.world()) && player.can_interact_with_block_at(&clicked, 1.0) {
             let adjacent = clicked.offset(placement.clicked_face.to_offset());
-            for position in [clicked, adjacent] {
-                if let Some(state) = world.get_block_state_id_if_loaded(&position) {
+            let positions = [clicked, adjacent, clicked.up(), adjacent.up()];
+            let count = if placed_block.has_tag(&tag::Block::MINECRAFT_DOORS) {
+                4
+            } else {
+                2
+            };
+            for (index, &position) in positions[..count].iter().enumerate() {
+                if !positions[..index].contains(&position)
+                    && let Some(state) = world.get_block_state_id_if_loaded(&position)
+                {
                     player.send_block_change(position, state.as_u16());
                 }
             }
@@ -185,6 +197,7 @@ impl BedrockClient {
                                         world,
                                         &placement,
                                         data.hot_bar_slot,
+                                        placed_block,
                                     );
                                 }
                                 return;

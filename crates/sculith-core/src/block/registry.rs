@@ -29,7 +29,7 @@ use crate::block::blocks::coral::coral_plant::CoralPlantBlock;
 use crate::block::blocks::creaking_heart::CreakingHeartBlock;
 use crate::block::blocks::decorated_pot::DecoratedPotBlock;
 use crate::block::blocks::dirt_path::DirtPathBlock;
-use crate::block::blocks::doors::DoorBlock;
+use crate::block::blocks::doors::{DoorBlock, DoorPlacement};
 use crate::block::blocks::dripstone::DripstoneBlock;
 use crate::block::blocks::end_gateway::EndGatewayBlock;
 use crate::block::blocks::end_portal::EndPortalBlock;
@@ -886,18 +886,29 @@ impl BlockRegistry {
                 .to_state_id(placed_block);
         }
 
-        // Mirror vanilla obstruction checks: only entities that block building should prevent
-        // placement. (e.g. arrows/xp orbs/displays/markers should not)
-        let state = BlockState::from_id(new_state);
-        let mut buildable = true;
-        for shape in state.get_block_collision_shapes_at(&final_block_pos) {
-            let placed_box = shape.at_pos(final_block_pos);
+        let door = if placed_block.has_tag(&tag::Block::MINECRAFT_DOORS) {
+            let Some(door) = DoorPlacement::prepare(&world, final_block_pos, expected, new_state)
+            else {
+                return Ok(None);
+            };
+            new_state = door.lower_state();
+            Some(door)
+        } else {
+            None
+        };
 
-            if Self::has_blocking_entity_in_box(world.as_ref(), &placed_box) {
-                buildable = false;
-                break;
-            }
-        }
+        // Only entities that block building can obstruct placement.
+        let buildable = [
+            Some((final_block_pos, new_state)),
+            door.as_ref().map(DoorPlacement::upper),
+        ]
+        .into_iter()
+        .flatten()
+        .all(|(position, state)| {
+            BlockState::from_id(state)
+                .get_block_collision_shapes_at(&position)
+                .all(|shape| !Self::has_blocking_entity_in_box(&world, &shape.at_pos(position)))
+        });
 
         let mut can_build_event = crate::plugin::block::block_can_build::BlockCanBuildEvent {
             block_to_build: placed_block,
@@ -925,17 +936,20 @@ impl BlockRegistry {
             return Ok(None);
         }
 
-        // The target can change while a placement callback or another
-        // player is running. Compare against the state that chose the target.
-        if world
-            .set_block_state_if(
-                &final_block_pos,
-                new_state,
-                BlockFlags::NOTIFY_ALL,
-                |state| state == expected && state != new_state,
-            )
-            .is_none()
-        {
+        // Placement callbacks and other requests can change the destination.
+        let placed = if let Some(door) = door {
+            door.commit(&world)
+        } else {
+            world
+                .set_block_state_if(
+                    &final_block_pos,
+                    new_state,
+                    BlockFlags::NOTIFY_ALL,
+                    |state| state == expected && state != new_state,
+                )
+                .is_some()
+        };
+        if !placed {
             return Ok(None);
         }
 

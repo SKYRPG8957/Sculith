@@ -216,6 +216,75 @@ impl DoorBlock {
     }
 }
 
+pub(crate) struct DoorPlacement {
+    lower: BlockPos,
+    support: BlockStateId,
+    changes: [(BlockStateId, BlockStateId); 2],
+}
+
+impl DoorPlacement {
+    pub(crate) fn prepare(
+        world: &World,
+        lower: BlockPos,
+        previous: BlockStateId,
+        desired: BlockStateId,
+    ) -> Option<Self> {
+        let support = world.get_block_state_id_if_loaded(&lower.down())?;
+        let upper = world.get_block_state_id_if_loaded(&lower.up())?;
+        if !support.to_state().is_side_solid(BlockDirection::Up) || !upper.to_state().replaceable()
+        {
+            return None;
+        }
+        let block = desired.to_block();
+        if !block.has_tag(&tag::Block::MINECRAFT_DOORS) {
+            return None;
+        }
+        let properties = DoorProperties::from_state_id(desired);
+        let lower_door = DoorProperties {
+            half: DoubleBlockHalf::Lower,
+            ..properties
+        }
+        .to_state_id(block);
+        let upper_door = DoorProperties {
+            half: DoubleBlockHalf::Upper,
+            ..properties
+        }
+        .to_state_id(block);
+        Some(Self {
+            lower,
+            support,
+            changes: [(previous, lower_door), (upper, upper_door)],
+        })
+    }
+
+    pub(crate) const fn lower_state(&self) -> BlockStateId {
+        self.changes[0].1
+    }
+
+    pub(crate) fn upper(&self) -> (BlockPos, BlockStateId) {
+        (self.lower.up(), self.changes[1].1)
+    }
+
+    pub(crate) fn commit(&self, world: &Arc<World>) -> bool {
+        let placed = world
+            .level
+            .read_chunk_sync(&self.lower.chunk_position(), |chunk| {
+                chunk.place_vertical_block_pair_if(self.lower, self.support, self.changes)
+            });
+        if placed != Some(true) {
+            return false;
+        }
+
+        // The normal door callback creates an upper half for single-cell writes.
+        // Both halves are already in the palette, so publish each one directly.
+        let flags = BlockFlags::NOTIFY_ALL | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK;
+        for (position, (old, new)) in [self.lower, self.lower.up()].into_iter().zip(self.changes) {
+            world.on_block_state_set(&position, old, new, flags);
+        }
+        true
+    }
+}
+
 impl BlockBehaviour for DoorBlock {
     fn on_place(&self, args: OnPlaceArgs<'_>) -> BlockStateId {
         let mut door_props = DoorProperties::default(args.block);

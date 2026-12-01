@@ -3306,6 +3306,106 @@ pub(super) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn door_placement_validates_both_halves_before_consuming_the_item() {
+        use crate::plugin::block::block_place::BlockPlaceEvent;
+        use pumpkin_data::{
+            BlockStateId,
+            block_properties::{DoubleBlockHalf, OakDoorLikeProperties},
+        };
+        use sculith_protocol::java::server::play::SUseItemOn;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (server, world, [bedrock, java], bedrock_client) =
+            mixed_block_session(&directory).await;
+        let java_client = java.client.java().unwrap();
+        let stone = Block::STONE.default_state.id;
+
+        for (index, player) in [&bedrock, &java].into_iter().enumerate() {
+            let x = 10 + index as i32;
+            player
+                .get_entity()
+                .set_pos(Vector3::new(f64::from(x) + 0.5, 111.0, 10.5));
+            player
+                .inventory
+                .set_held_item(ItemStack::new(2, &Item::OAK_DOOR));
+            // The lower and upper halves straddle two sections.
+            let conflicting = BlockPos::new(x, 111, 8);
+            let clear = BlockPos::new(x, 111, 9);
+            for target in [conflicting, clear] {
+                world.set_block_state(&target.down(), stone, BlockFlags::NOTIFY_ALL);
+            }
+
+            let (entered, parked) = mpsc::channel();
+            let (resume, release) = mpsc::channel();
+            server.plugin_manager.register::<BlockPlaceEvent, _>(
+                Arc::new(PausedBlockAction {
+                    player: player.gameprofile.id,
+                    target: conflicting,
+                    entered,
+                    release: Mutex::new(release),
+                }),
+                EventPriority::Normal,
+                true,
+            );
+
+            let place = |target: BlockPos| {
+                let support = target.down();
+                if Arc::ptr_eq(player, &bedrock) {
+                    queue_block_placement(
+                        player,
+                        &bedrock_client,
+                        support,
+                        &player.inventory.held_item(),
+                    );
+                    bedrock_client.drain_world_input(player, None, Some(&world), 1);
+                } else {
+                    java_client
+                        .handle_use_item_on(
+                            player,
+                            &SUseItemOn {
+                                hand: VarInt(0),
+                                position: support,
+                                face: VarInt(1),
+                                cursor_pos: Vector3::new(0.5, 1.0, 0.5),
+                                inside_block: false,
+                                is_against_world_border: false,
+                                sequence: VarInt(target.0.z),
+                            },
+                            &server,
+                        )
+                        .unwrap();
+                }
+            };
+            std::thread::scope(|scope| {
+                let pending = scope.spawn(|| place(conflicting));
+                parked.recv_timeout(Duration::from_secs(10)).unwrap();
+                world.set_block_state(&conflicting.up(), stone, BlockFlags::NOTIFY_ALL);
+                resume.send(()).unwrap();
+                pending.join().unwrap();
+            });
+            assert_eq!(world.get_block_state_id(&conflicting), BlockStateId::AIR);
+            assert_eq!(world.get_block_state_id(&conflicting.up()), stone);
+            assert_eq!(player.inventory.held_item().item_count, 2);
+
+            place(clear);
+            for (position, half) in [
+                (clear, DoubleBlockHalf::Lower),
+                (clear.up(), DoubleBlockHalf::Upper),
+            ] {
+                let state = world.get_block_state_id(&position);
+                assert_eq!(state.to_block(), &Block::OAK_DOOR);
+                assert_eq!(OakDoorLikeProperties::from_state_id(state).half, half);
+            }
+            assert_eq!(player.inventory.held_item().item_count, 1);
+        }
+
+        world.players.store(Arc::default());
+        java_client.close();
+        bedrock_client.close().await;
+        world.level.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn mixed_break_contenders_publish_one_drop_and_wear_one_tool() {
         use crate::entity::item::ItemEntity;
         use crate::plugin::block::block_break::BlockBreakEvent;

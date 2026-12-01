@@ -816,6 +816,12 @@ same conditional commit. Both editions receive the resulting block states
 and a sound at the activated half. The world handles powered door
 interactions, plugin callbacks, game-event listeners and other neighbor edits.
 
+Java and Bedrock player door placement checks the support and both destinations
+under one chunk palette lock, including across section boundaries. A conflicting
+block or support change rejects the placement before item consumption. When
+Bedrock predicts a rejected door placement, the server resends the candidate
+door cells and the selected hotbar slot.
+
 A manual lever pull can use the same Bedrock region input route when the
 lever, its support and their neighbors can be checked by the owner. A redstone
 receiver beside the lever or behind its support keeps the action on the world

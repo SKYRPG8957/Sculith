@@ -921,6 +921,63 @@ impl ChunkData {
         })
     }
 
+    /// Places two blocks in the same column if both destinations and their
+    /// support still match. World callbacks and lighting run after this write.
+    pub fn place_vertical_block_pair_if(
+        &self,
+        lower: BlockPos,
+        support: BlockStateId,
+        changes: [(BlockStateId, BlockStateId); 2],
+    ) -> bool {
+        let BlockPos(pos) = lower;
+        let (Some(down), Some(up)) = (pos.y.checked_sub(1), pos.y.checked_add(1)) else {
+            return false;
+        };
+        let upper = BlockPos::new(pos.x, up, pos.z);
+        let below = BlockPos::new(pos.x, down, pos.z);
+        let mut sections = self
+            .section
+            .block_sections
+            .palettes
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let positions = [lower, upper];
+        for (position, expected) in [
+            (below, support),
+            (lower, changes[0].0),
+            (upper, changes[1].0),
+        ] {
+            if self.read_block_during_edit(&sections, position, &|_| None) != Some(expected) {
+                return false;
+            }
+        }
+        let mut tick_sections = self
+            .section
+            .random_tick_sections
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.section.block_sections.mark_changed();
+        for (position, (expected, state)) in positions.into_iter().zip(changes) {
+            self.write_regional_block(&mut sections, position, state);
+            let y = (position.0.y - self.section.min_y) as usize;
+            self.section.update_random_tick_cache(
+                &mut tick_sections,
+                y / BlockPalette::SIZE,
+                expected,
+                state,
+            );
+        }
+        self.dirty.store(true, std::sync::atomic::Ordering::Relaxed);
+        drop(tick_sections);
+        drop(sections);
+
+        let local = lower.chunk_relative_position();
+        let y = (local.y - self.section.min_y) as usize;
+        self.update_heightmap(local.x as usize, y, local.z as usize);
+        self.update_heightmap(local.x as usize, y + 1, local.z as usize);
+        true
+    }
+
     pub(crate) fn try_apply_vertical_block_pair(
         &self,
         lower: BlockPos,
