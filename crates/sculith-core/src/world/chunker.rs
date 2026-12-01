@@ -346,7 +346,12 @@ pub fn update_position(player: &Arc<Player>) {
             .chunk_sender
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if publication.is_none() {
+        if publication.is_none() && !unloading_chunks.is_empty() {
+            // A previous Java batch or cancellation may finish after the same
+            // position has been queued again. Retire it before changing demand.
+            player
+                .chunk_send_epoch
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             for pos in unloading_chunks {
                 sender.unload_chunk(&player.client, pos);
             }

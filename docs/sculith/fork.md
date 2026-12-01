@@ -321,6 +321,13 @@ can use up to 16 MiB of the connection's pending payload queue. Chunks that wait
 for room stay eligible on the next world tick. Control packets can still use
 the remaining queue capacity.
 
+Both editions select loaded terrain from the latest published view, while
+Bedrock can still prioritize the player's current chunk inside a retained view.
+Java view retirement expires prepared batches and their plugin cancellations.
+A retry for the same coordinates uses the new view's request. This follows the
+same view check used when the [Dragonfly loader](https://github.com/df-mc/dragonfly/blob/master/server/world/loader.go)
+delivers a completed chunk to its viewer.
+
 Bedrock terrain carries the block and biome palette generations used by its
 encoder across packet observers. Before admitting a chunk to a viewer's
 queue, the sender pins the loaded entry and both palettes and checks those

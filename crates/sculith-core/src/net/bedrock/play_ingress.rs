@@ -3204,6 +3204,47 @@ pub(super) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn java_view_return_keeps_new_demand_when_an_old_batch_is_cancelled() {
+        use crate::world::chunker;
+        use pumpkin_data::packet::CURRENT_MC_VERSION;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (_server, world, [_bedrock, java], bedrock_client) =
+            mixed_block_session(&directory).await;
+        let java_client = java.client.java().unwrap();
+        chunker::update_position(&java);
+        let old_epoch = java.chunk_send_epoch.load(Relaxed);
+        let view = java.watched_section.load();
+        let center = view.center;
+        let prepared = java
+            .chunk_sender
+            .lock()
+            .unwrap()
+            .prepare_visible_batch(&world.level, center, view, old_epoch, CURRENT_MC_VERSION, 1)
+            .unwrap();
+        assert_eq!(prepared.chunks[0].position, center);
+
+        let original_position = java.get_entity().pos.load();
+        java.get_entity().set_pos(Vector3::new(1024.0, 100.0, 0.0));
+        chunker::update_position(&java);
+        java.get_entity().set_pos(original_position);
+        chunker::update_position(&java);
+        let new_epoch = java.chunk_send_epoch.load(Relaxed);
+        assert_ne!(old_epoch, new_epoch);
+        {
+            let mut sender = java.chunk_sender.lock().unwrap();
+            sender.cancel_pending(&prepared, new_epoch, &[center]);
+            assert!(sender.pending_chunks.contains(&center));
+        }
+
+        world.players.store(Arc::default());
+        java.clean_up_chunk_tickets(&world.level);
+        java_client.close();
+        bedrock_client.close().await;
+        world.level.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn mixed_placement_contenders_only_consume_the_committed_block() {
         use sculith_protocol::java::server::play::SUseItemOn;
 

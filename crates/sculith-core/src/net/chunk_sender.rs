@@ -466,7 +466,8 @@ impl ChunkSender {
                 }
             }
 
-            // Fallback for any pending chunks outside the precomputed table
+            // The published Bedrock center can lag the player by a chunk.
+            // Retry its visible edge when the player-centered scan finds no loaded work.
             if ready.is_empty() {
                 for &pos in &self.pending_chunks {
                     if ready.len() >= quota_limit {
@@ -494,19 +495,31 @@ impl ChunkSender {
         version: JavaMinecraftVersion,
         max_chunks: usize,
     ) -> Option<PreparedBatch> {
-        self.prepare_batch_with(
+        self.prepare_visible_batch(
+            level,
             player_chunk,
-            view_distance,
+            Cylindrical::new(player_chunk, view_distance),
             epoch,
             version,
             max_chunks,
-            |pos| {
-                level
-                    .loaded_chunks
-                    .get(&pos)
-                    .map(|chunk| chunk.value().clone())
-            },
         )
+    }
+
+    pub(crate) fn prepare_visible_batch(
+        &mut self,
+        level: &Level,
+        player_chunk: Vector2<i32>,
+        view: Cylindrical,
+        epoch: u32,
+        version: JavaMinecraftVersion,
+        max_chunks: usize,
+    ) -> Option<PreparedBatch> {
+        self.prepare_batch_with(player_chunk, view, epoch, version, max_chunks, |pos| {
+            level
+                .loaded_chunks
+                .get(&pos)
+                .map(|chunk| chunk.value().clone())
+        })
     }
 
     pub(crate) fn prepare_regional_bedrock_batch(
@@ -519,14 +532,11 @@ impl ChunkSender {
     ) -> Option<PreparedBatch> {
         self.prepare_batch_with(
             player_chunk,
-            view.view_distance,
+            view,
             epoch,
             JavaMinecraftVersion::V_1_20_2,
             max_chunks,
             |pos| {
-                if !view.is_within_distance(pos.x, pos.y) {
-                    return None;
-                }
                 level
                     .loaded_chunks
                     .try_get(&pos)
@@ -539,7 +549,7 @@ impl ChunkSender {
     fn prepare_batch_with(
         &mut self,
         player_chunk: Vector2<i32>,
-        view_distance: NonZero<u8>,
+        view: Cylindrical,
         epoch: u32,
         version: JavaMinecraftVersion,
         max_chunks: usize,
@@ -562,8 +572,17 @@ impl ChunkSender {
             return None;
         }
 
-        let candidates =
-            self.collect_sorted_candidates(loaded, player_chunk, view_distance, max_chunks);
+        let load_visible = |pos: Vector2<i32>| {
+            view.is_within_distance(pos.x, pos.y)
+                .then(|| loaded(pos))
+                .flatten()
+        };
+        let candidates = self.collect_sorted_candidates(
+            load_visible,
+            player_chunk,
+            view.view_distance,
+            max_chunks,
+        );
         if candidates.is_empty() {
             return None;
         }
@@ -972,6 +991,34 @@ mod tests {
         );
         assert_eq!(sender.send_quota, 0.0);
         assert!(sender.is_chunk_sent(&second));
+    }
+
+    #[test]
+    fn candidate_selection_keeps_the_published_edge_and_skips_departed_columns() {
+        let view = Cylindrical::new(Vector2::new(0, 0), NonZero::new(2).unwrap());
+        let center = Vector2::new(1, 0);
+        let retained_edge = Vector2::new(-3, 0);
+        let departed = Vector2::new(4, 0);
+
+        for extra in [0, 20] {
+            let mut sender = ChunkSender::new();
+            sender.enqueue_chunk(retained_edge);
+            sender.enqueue_chunk(departed);
+            for x in 16..16 + extra {
+                sender.enqueue_chunk(Vector2::new(x, 0));
+            }
+            let world_reads = std::cell::Cell::new(0);
+            let batch = sender
+                .prepare_batch_with(center, view, 7, CURRENT_MC_VERSION, 2, |pos| {
+                    assert_eq!(pos, retained_edge);
+                    world_reads.set(world_reads.get() + 1);
+                    Some(ChunkData::empty_sync(pos.x, pos.y))
+                })
+                .unwrap();
+            assert_eq!(world_reads.get(), 1);
+            assert_eq!(batch.chunks.len(), 1);
+            assert_eq!(batch.chunks[0].position, retained_edge);
+        }
     }
 
     #[test]

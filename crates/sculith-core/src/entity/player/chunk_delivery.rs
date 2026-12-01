@@ -60,22 +60,17 @@ impl Player {
         if budgeted && client.terrain_queue_room() == 0 {
             return;
         }
-        let player_chunk = self.get_entity().chunk_pos.load();
-        let epoch = self.chunk_send_epoch.load(Relaxed);
-        let view_distance = self.watched_section.load().view_distance;
         let preparing = terrain_trace_start();
-        let Some(mut batch) = self.chunk_sender.try_lock().ok().and_then(|mut sender| {
-            sender.prepare_batch(
-                &world.level,
-                player_chunk,
-                view_distance,
-                epoch,
-                version,
-                usize::MAX,
-            )
+        let Some((mut batch, view)) = self.chunk_sender.try_lock().ok().and_then(|mut sender| {
+            let epoch = self.chunk_send_epoch.load(Relaxed);
+            let view = self.watched_section.load();
+            sender
+                .prepare_visible_batch(&world.level, view.center, view, epoch, version, usize::MAX)
+                .map(|batch| (batch, view))
         }) else {
             return;
         };
+        let epoch = batch.epoch_snapshot;
         if let Some(preparing) = preparing {
             tracing::trace!(
                 target: "sculith::terrain",
@@ -87,7 +82,11 @@ impl Player {
                 "Terrain selected for a batch"
             );
         }
-        let current = || !client.is_closed() && self.chunk_send_epoch.load(Relaxed) == epoch;
+        let current = || {
+            !client.is_closed()
+                && self.chunk_send_epoch.load(Relaxed) == epoch
+                && self.watched_section.load() == view
+        };
         let cancelled = match world.server.upgrade() {
             Some(server) if server.plugin_manager.has_handlers::<ChunkSend>() => {
                 let Some(cancelled) =
@@ -107,6 +106,9 @@ impl Player {
         let sent = self.chunk_sender.try_lock().map_or_else(
             |_| Vec::new(),
             |mut sender| {
+                if !current() {
+                    return Vec::new();
+                }
                 let current_epoch = self.chunk_send_epoch.load(Relaxed);
                 sender.cancel_pending(&batch, current_epoch, &cancelled);
                 if budgeted
@@ -178,10 +180,10 @@ impl Player {
                 max_chunks,
             )
         } else {
-            sender.prepare_batch(
+            sender.prepare_visible_batch(
                 &world.level,
                 player_chunk,
-                view.view_distance,
+                view,
                 epoch,
                 JavaMinecraftVersion::V_1_20_2,
                 max_chunks,
