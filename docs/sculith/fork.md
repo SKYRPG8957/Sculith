@@ -834,7 +834,10 @@ requests and other compound inputs are handled in the world's input order.
 If Bedrock predicted a block-item placement that the shared world rejects,
 the server resends the loaded blocks at the clicked position and the adjacent
 face, plus the current hotbar slot. A rejection keeps the server's item count.
-Only the requesting player receives these corrections.
+Only the requesting player receives these corrections. The shared placement
+path commits only if the destination still matches the state used to choose it.
+A competing edit stays in place, and an attempt that fails the comparison
+does not consume a block item or publish placement effects.
 
 When many viewers are spread out, the entity tracker narrows its candidate
 list using horizontal positions in the tick snapshot. It also checks already

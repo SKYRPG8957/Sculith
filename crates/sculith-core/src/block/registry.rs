@@ -548,6 +548,13 @@ impl RegionalBlockTick {
     }
 }
 
+struct PlacementTarget {
+    position: BlockPos,
+    face: BlockDirection,
+    replacing: BlockIsReplacing,
+    expected: BlockStateId,
+}
+
 pub struct BlockRegistry {
     block_indices: [u16; pumpkin_data::BlockId::COUNT as usize],
     behaviours: Vec<Arc<dyn BlockBehaviour>>,
@@ -676,6 +683,17 @@ impl BlockRegistry {
         placed_block: &Block,
         placement: &BlockPlacement,
     ) -> Option<(BlockPos, BlockDirection, BlockIsReplacing)> {
+        self.resolve_placement_target(world, player, placed_block, placement)
+            .map(|target| (target.position, target.face, target.replacing))
+    }
+
+    fn resolve_placement_target(
+        &self,
+        world: &World,
+        player: &Player,
+        placed_block: &Block,
+        placement: &BlockPlacement,
+    ) -> Option<PlacementTarget> {
         let clicked_block_pos = placement.clicked_pos;
         let face = placement.clicked_face;
         let (clicked_block, clicked_block_state) = world.get_block_and_state(&clicked_block_pos);
@@ -704,7 +722,12 @@ impl BlockRegistry {
         };
 
         if let Some(replacing) = replace_clicked_block {
-            return Some((clicked_block_pos, face.opposite(), replacing));
+            return Some(PlacementTarget {
+                position: clicked_block_pos,
+                face: face.opposite(),
+                replacing,
+                expected: clicked_block_state.id,
+            });
         }
 
         let block_pos = clicked_block_pos.offset(face.to_offset());
@@ -733,7 +756,12 @@ impl BlockRegistry {
             })
         };
 
-        replace_previous_block.map(|replacing| (block_pos, face.opposite(), replacing))
+        replace_previous_block.map(|replacing| PlacementTarget {
+            position: block_pos,
+            face: face.opposite(),
+            replacing,
+            expected: previous_block_state.id,
+        })
     }
 
     #[expect(clippy::too_many_lines)]
@@ -786,8 +814,12 @@ impl BlockRegistry {
             return Err(BlockPlacingError::BlockOutOfWorld);
         }
 
-        let Some((final_block_pos, final_face, replacing)) =
-            self.placement_target(&world, player, placed_block, placement)
+        let Some(PlacementTarget {
+            position: final_block_pos,
+            face: final_face,
+            replacing,
+            expected,
+        }) = self.resolve_placement_target(&world, player, placed_block, placement)
         else {
             return Ok(None);
         };
@@ -893,8 +925,19 @@ impl BlockRegistry {
             return Ok(None);
         }
 
-        let _replaced_id =
-            world.set_block_state(&final_block_pos, new_state, BlockFlags::NOTIFY_ALL);
+        // The target can change while a placement callback or another
+        // player is running. Compare against the state that chose the target.
+        if world
+            .set_block_state_if(
+                &final_block_pos,
+                new_state,
+                BlockFlags::NOTIFY_ALL,
+                |state| state == expected && state != new_state,
+            )
+            .is_none()
+        {
+            return Ok(None);
+        }
 
         world.play_bedrock_level_sound(
             "place",

@@ -3101,6 +3101,180 @@ pub(super) mod tests {
         (server, world, player, client)
     }
 
+    struct PausedPlacement {
+        player: uuid::Uuid,
+        target: BlockPos,
+        entered: mpsc::Sender<()>,
+        release: Mutex<mpsc::Receiver<()>>,
+    }
+
+    impl EventHandler<crate::plugin::block::block_place::BlockPlaceEvent> for PausedPlacement {
+        fn handle_blocking<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut crate::plugin::block::block_place::BlockPlaceEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                if event.player.gameprofile.id == self.player && event.block_position == self.target
+                {
+                    self.entered.send(()).unwrap();
+                    self.release
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(10))
+                        .unwrap();
+                }
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "both transport orders share one test world"
+    )]
+    async fn mixed_placement_contenders_only_consume_the_committed_block() {
+        use crate::net::java::{JavaClient, pending::PendingConnection};
+        use sculith_protocol::java::server::play::SUseItemOn;
+        use sculith_util::permission::PermissionLvl;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (server, world, bedrock, bedrock_client) = play_input_session(&directory).await;
+        let (stream, _peer) = tokio::io::duplex(4096);
+        let (read, write) = tokio::io::split(stream);
+        let pending = PendingConnection::from_transport(
+            Box::new(read),
+            Box::new(write),
+            "127.0.0.1:0".parse().unwrap(),
+            2,
+            PacketRateLimiter::new(false, 0.0, 0.0),
+            Arc::downgrade(&server),
+        );
+        let profile = GameProfile {
+            id: uuid::Uuid::new_v4(),
+            name: "PlacementJava".into(),
+            properties: arc_swap::ArcSwap::default(),
+            profile_actions: None,
+        };
+        let java_client = Arc::new(JavaClient::from_pending(
+            pending,
+            profile.clone(),
+            PlayerConfig::default(),
+        ));
+        let java = Arc::new(Player::new(
+            Arc::new(ClientPlatform::Java(java_client.clone())),
+            profile,
+            PlayerConfig::default(),
+            &world,
+            GameMode::Survival,
+        ));
+
+        for (player, x) in [(&bedrock, 9.5), (&java, 12.5)] {
+            player.initial_spawn_complete.store(true, Relaxed);
+            player.set_client_loaded(true);
+            player.permission_lvl.store(PermissionLvl::Four);
+            player.get_entity().set_pos(Vector3::new(x, 100.0, 10.5));
+        }
+        world
+            .players
+            .store(Arc::new(vec![bedrock.clone(), java.clone()]));
+        world
+            .level
+            .loaded_chunks
+            .entry(Vector2::new(0, 0))
+            .or_insert_with(|| sculith_world::chunk::ChunkData::empty_sync(0, 0));
+
+        for (x, bedrock_paused) in [(10, true), (11, false)] {
+            let target = BlockPos::new(x, 100, 8);
+            let support = BlockPos::new(x, 99, 8);
+            world.set_block_state(
+                &support,
+                Block::STONE.default_state.id,
+                BlockFlags::NOTIFY_ALL,
+            );
+            bedrock
+                .inventory
+                .set_held_item(ItemStack::new(2, &Item::GLASS));
+            java.inventory
+                .set_held_item(ItemStack::new(2, &Item::GOLD_BLOCK));
+
+            // Both requests resolve the same air destination before the first
+            // handler resumes. The second request writes while the first waits.
+            let (entered, parked) = mpsc::channel();
+            let (resume, release) = mpsc::channel();
+            server.plugin_manager.register(
+                Arc::new(PausedPlacement {
+                    player: if bedrock_paused {
+                        bedrock.gameprofile.id
+                    } else {
+                        java.gameprofile.id
+                    },
+                    target,
+                    entered,
+                    release: Mutex::new(release),
+                }),
+                EventPriority::Normal,
+                true,
+            );
+            let place_bedrock = || {
+                queue_block_placement(
+                    &bedrock,
+                    &bedrock_client,
+                    support,
+                    &bedrock.inventory.held_item(),
+                );
+                bedrock_client.drain_world_input(&bedrock, None, Some(&world), 1);
+            };
+            let place_java = || {
+                java_client
+                    .handle_use_item_on(
+                        &java,
+                        &SUseItemOn {
+                            hand: VarInt(0),
+                            position: support,
+                            face: VarInt(1),
+                            cursor_pos: Vector3::new(0.5, 1.0, 0.5),
+                            inside_block: false,
+                            is_against_world_border: false,
+                            sequence: VarInt(x),
+                        },
+                        &server,
+                    )
+                    .unwrap();
+            };
+            std::thread::scope(|scope| {
+                let pending = scope.spawn(|| {
+                    if bedrock_paused {
+                        place_bedrock();
+                    } else {
+                        place_java();
+                    }
+                });
+                parked.recv_timeout(Duration::from_secs(10)).unwrap();
+                if bedrock_paused {
+                    place_java();
+                } else {
+                    place_bedrock();
+                }
+                resume.send(()).unwrap();
+                pending.join().unwrap();
+            });
+            let (expected, bedrock_count, java_count) = if bedrock_paused {
+                (Block::GOLD_BLOCK.default_state.id, 2, 1)
+            } else {
+                (Block::GLASS.default_state.id, 1, 2)
+            };
+            assert_eq!(world.get_block_state_id(&target), expected);
+            assert_eq!(bedrock.inventory.held_item().item_count, bedrock_count);
+            assert_eq!(java.inventory.held_item().item_count, java_count);
+        }
+
+        world.players.store(Arc::default());
+        java_client.close();
+        bedrock_client.close().await;
+        world.level.shutdown().await;
+    }
+
     #[tokio::test]
     async fn world_input_epoch_discards_stale_hotbar_selection() {
         let directory = tempfile::tempdir().unwrap();
