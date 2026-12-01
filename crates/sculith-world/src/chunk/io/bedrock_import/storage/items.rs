@@ -25,7 +25,7 @@ use sculith_util::text::TextComponent;
 use super::super::{Error, invalid, terrain::TerrainRegistry};
 
 const VERSION_FILE: &str = ".sculith-bedrock-storage-version";
-const CURRENT_VERSION: &[u8] = b"9\n";
+const CURRENT_VERSION: &[u8] = b"10\n";
 const RGB_MASK: i32 = 0x00ff_ffff;
 const OPAQUE_ALPHA: i32 = -0x0100_0000;
 
@@ -40,6 +40,7 @@ enum StorageVersion {
     ItemText,
     ItemDurability,
     ArmorAppearance,
+    PairedChests,
 }
 
 pub(in crate::chunk::io::bedrock_import) struct StorageItemRegistry {
@@ -49,6 +50,10 @@ pub(in crate::chunk::io::bedrock_import) struct StorageItemRegistry {
 }
 
 impl StorageItemRegistry {
+    pub(super) fn supports_paired_chests(&self) -> bool {
+        self.version >= StorageVersion::PairedChests
+    }
+
     pub(in crate::chunk::io::bedrock_import) fn supports_named_containers(&self) -> bool {
         self.version >= StorageVersion::NamedContainers
     }
@@ -79,7 +84,7 @@ pub(in crate::chunk::io::bedrock_import) fn item_registry() -> StorageItemRegist
             .iter()
             .map(|item| (item.registry_key, item.id))
             .collect(),
-        version: StorageVersion::ArmorAppearance,
+        version: StorageVersion::PairedChests,
         import_cooking_appliances: true,
     }
 }
@@ -99,7 +104,8 @@ pub(in crate::chunk::io::bedrock_import) fn read_import_registry(
             let mut version = Vec::new();
             file.take(16).read_to_end(&mut version)?;
             match version.as_slice() {
-                CURRENT_VERSION => StorageVersion::ArmorAppearance,
+                CURRENT_VERSION => StorageVersion::PairedChests,
+                b"9\n" => StorageVersion::ArmorAppearance,
                 b"8\n" => StorageVersion::ItemDurability,
                 b"7\n" => StorageVersion::ItemText,
                 b"6\n" => StorageVersion::NamedContainers,

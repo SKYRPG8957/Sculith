@@ -1,7 +1,10 @@
-use std::{collections::HashSet, io::Cursor};
+use std::{
+    collections::{HashMap, HashSet},
+    io::Cursor,
+};
 
 use pumpkin_data::{
-    Block,
+    Block, BlockStateId,
     block_properties::{ChestLikeProperties, ChestType},
     recipes::CookingRecipeKind,
 };
@@ -18,10 +21,12 @@ use crate::chunk::ChunkData;
 
 mod cooking;
 mod items;
+mod paired_chests;
 pub(super) use items::{
     StorageItemRegistry, convert_stack, item_registry, new_bedrock_stack, read_import_registry,
     read_sculith_stack, write_item_version,
 };
+pub(super) use paired_chests::has_pair_fields;
 
 pub(super) const SLOTS: usize = 27;
 
@@ -75,22 +80,62 @@ pub(super) fn import_record(
         return Err(invalid("oversized Bedrock block-entity record"));
     }
     let mut reader = NbtReadHelperBedrockDisk::new(Cursor::new(bytes));
-    let mut positions = HashSet::new();
-    let mut complete = true;
+    let mut positions = HashMap::new();
+    let mut records = Vec::new();
     while reader.reader().position() < bytes.len() as u64 {
         let saved = Nbt::read(&mut reader)?.root_tag;
-        let kind = saved.get_string("id").unwrap_or("<missing id>");
         let position = position(&saved);
         if let Some(position) = position
-            && !positions.insert(position)
+            && positions.insert(position, records.len()).is_some()
         {
             return Err(invalid(format!("duplicate block entity at {position}")));
+        }
+        records.push((saved, position));
+    }
+
+    let mut merged = HashSet::new();
+    let mut complete = true;
+    for (saved, position) in &records {
+        let kind = saved.get_string("id").unwrap_or("<missing id>");
+        let position = *position;
+        if items.supports_paired_chests()
+            && kind == "Chest"
+            && has_pair_fields(saved)
+            && let Some(position) = position
+        {
+            if merged.contains(&position) {
+                continue;
+            }
+            let paired = paired_chests::convert(saved, position, chunk, terrain, items, |pos| {
+                positions.get(&pos).map(|&index| &records[index].0)
+            });
+            match paired {
+                Ok(halves) => {
+                    for half in halves {
+                        let BlockPos(pos) = half.position;
+                        chunk.section.set_block_absolute_y(
+                            pos.x.rem_euclid(16) as usize,
+                            pos.y,
+                            pos.z.rem_euclid(16) as usize,
+                            half.state,
+                        );
+                        insert_container(chunk, half.position, half.entity);
+                        merged.insert(half.position);
+                    }
+                    stats.containers_imported += 2;
+                }
+                Err(reason) => {
+                    stats.skip_block_entity(kind, Some(position), reason);
+                    complete = false;
+                }
+            }
+            continue;
         }
         let container = SavedContainer::from_bedrock_name(kind)
             .filter(|container| container.cooking.is_none() || items.import_cooking_appliances);
         let converted = match (container, position) {
             (Some(container), Some(position)) => {
-                convert_container(&saved, &container, position, chunk, terrain, items)
+                convert_container(saved, &container, position, chunk, terrain, items)
                     .map(|entity| (position, entity))
             }
             (Some(_), None) => Err("invalid container coordinates".into()),
@@ -98,11 +143,7 @@ pub(super) fn import_record(
         };
         match converted {
             Ok((position, entity)) => {
-                chunk
-                    .pending_block_entities
-                    .get_mut()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .insert(position, entity);
+                insert_container(chunk, position, entity);
                 stats.containers_imported += 1;
             }
             Err(reason) => {
@@ -112,6 +153,14 @@ pub(super) fn import_record(
         }
     }
     Ok(complete)
+}
+
+fn insert_container(chunk: &mut ChunkData, position: BlockPos, entity: NbtCompound) {
+    chunk
+        .pending_block_entities
+        .get_mut()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(position, entity);
 }
 
 pub(super) fn position(saved: &NbtCompound) -> Option<BlockPos> {
@@ -129,14 +178,27 @@ pub(super) fn check_container_at(
 ) -> Result<(), String> {
     let container =
         SavedContainer::from_bedrock_name(kind).ok_or("unsupported block entity type")?;
-    check_container_block(chunk, container.block, position)
+    check_single_container(chunk, container.block, position)
 }
 
-fn check_container_block(
+pub(super) fn check_paired_chest_state(
+    original: &ChunkData,
+    shared: &ChunkData,
+    position: BlockPos,
+) -> Result<(), String> {
+    let before = read_container_block(original, &Block::CHEST, position)?;
+    let after = read_container_block(shared, &Block::CHEST, position)?;
+    if before != after {
+        return Err("paired chest state changed".into());
+    }
+    Ok(())
+}
+
+fn read_container_block(
     chunk: &ChunkData,
     expected: &'static Block,
     position: BlockPos,
-) -> Result<(), String> {
+) -> Result<BlockStateId, String> {
     let BlockPos(pos) = position;
     if (pos.x.div_euclid(16), pos.z.div_euclid(16)) != (chunk.x, chunk.z) {
         return Err("container coordinates are outside its chunk".into());
@@ -157,6 +219,15 @@ fn check_container_block(
     if Block::from_state_id(state).id != expected.id {
         return Err("block state does not match the container type".into());
     }
+    Ok(state)
+}
+
+fn check_single_container(
+    chunk: &ChunkData,
+    expected: &'static Block,
+    position: BlockPos,
+) -> Result<(), String> {
+    let state = read_container_block(chunk, expected, position)?;
     if expected.id == Block::CHEST.id
         && ChestLikeProperties::from_state_id(state).r#type != ChestType::Single
     {
@@ -173,7 +244,18 @@ fn convert_container(
     terrain: &TerrainRegistry,
     items: &StorageItemRegistry,
 ) -> Result<NbtCompound, String> {
-    check_container_block(chunk, container.block, position)?;
+    check_single_container(chunk, container.block, position)?;
+    convert_contents(saved, container, position, terrain, items, false)
+}
+
+fn convert_contents(
+    saved: &NbtCompound,
+    container: &SavedContainer,
+    position: BlockPos,
+    terrain: &TerrainRegistry,
+    items: &StorageItemRegistry,
+    paired: bool,
+) -> Result<NbtCompound, String> {
     let BlockPos(pos) = position;
     if let Some(field) = saved
         .child_tags
@@ -183,6 +265,7 @@ fn convert_container(
                 false
             }
             "CustomName" => !items.supports_named_containers(),
+            "pairx" | "pairz" | "pairlead" => !paired,
             "BurnDuration" | "BurnTime" | "CookTime" | "StoredXPInt" => container.cooking.is_none(),
             _ => true,
         })

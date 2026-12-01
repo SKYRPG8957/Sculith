@@ -140,6 +140,115 @@ fn container_at(nbt: &mut Vec<u8>, kind: &str, pos: BlockPos, items: &[(u8, &str
     nbt.push(0);
 }
 
+fn paired_chest(nbt: &mut Vec<u8>, x: i32, pair_x: i32, lead: bool, items: &[(u8, &str, u8)]) {
+    container(nbt, "Chest", x, items);
+    assert_eq!(nbt.pop(), Some(0));
+    named_tag(nbt, pumpkin_nbt::INT_ID, "pairx", &pair_x.to_le_bytes());
+    named_tag(nbt, pumpkin_nbt::INT_ID, "pairz", &0_i32.to_le_bytes());
+    named_tag(nbt, pumpkin_nbt::BYTE_ID, "pairlead", &[u8::from(lead)]);
+    nbt.push(0);
+}
+
+#[test]
+fn imports_and_exports_bedrock_double_chests_by_physical_half() {
+    use pumpkin_data::block_properties::{ChestLikeProperties, ChestType, HorizontalFacing};
+
+    let single = ChestLikeProperties {
+        facing: HorizontalFacing::North,
+        r#type: ChestType::Single,
+        waterlogged: false,
+    }
+    .to_state_id(&Block::CHEST);
+    let new_chunk = || {
+        let chunk = ChunkData::empty(0, 0);
+        for x in [2, 3] {
+            chunk.section.set_block_absolute_y(x, -60, 0, single);
+        }
+        chunk
+    };
+    let terrain = terrain::TerrainRegistry::load().unwrap();
+    let items = storage::item_registry();
+    let mut raw = Vec::new();
+    paired_chest(&mut raw, 3, 2, false, &[(26, "minecraft:gold_ingot", 2)]);
+    paired_chest(&mut raw, 2, 3, true, &[(0, "minecraft:diamond", 3)]);
+    let mut original = new_chunk();
+    let mut stats = ImportStats::default();
+    assert!(storage::import_record(&raw, &mut original, &terrain, &items, &mut stats).unwrap());
+    assert_eq!(stats.containers_imported, 2);
+    {
+        let entities = original.pending_block_entities.lock().unwrap();
+        for (x, kind, slot, item) in [
+            (2, ChestType::Left, 0, "minecraft:diamond"),
+            (3, ChestType::Right, 26, "minecraft:gold_ingot"),
+        ] {
+            let state = original.section.get_block_absolute_y(x, -60, 0).unwrap();
+            assert_eq!(ChestLikeProperties::from_state_id(state).r#type, kind);
+            let entries = entities[&BlockPos::new(x as i32, -60, 0)]
+                .get_list("Items")
+                .unwrap();
+            let [entry] = entries else {
+                panic!("expected one stack per half")
+            };
+            let entry = entry.extract_compound().unwrap();
+            assert_eq!(entry.get_byte("Slot"), Some(slot));
+            assert_eq!(entry.get_string("id"), Some(item));
+        }
+    }
+    let copy =
+        ChunkData::internal_from_bytes(&original.internal_to_bytes(), Vector2::new(0, 0)).unwrap();
+    let (exported, changed) =
+        storage_export::export_record(&raw, &original, &copy, &terrain, &items).unwrap();
+    assert_eq!(changed, 0);
+    assert_eq!(exported, raw);
+
+    {
+        let mut entities = copy.pending_block_entities.lock().unwrap();
+        let chest = entities.get_mut(&BlockPos::new(3, -60, 0)).unwrap();
+        let mut entry = chest.get_list("Items").unwrap()[0]
+            .extract_compound()
+            .unwrap()
+            .clone();
+        entry.put_int("count", 5);
+        chest.put_list("Items", vec![NbtTag::Compound(entry)]);
+    }
+    let (exported, changed) =
+        storage_export::export_record(&raw, &original, &copy, &terrain, &items).unwrap();
+    assert_eq!(changed, 1);
+    let mut exported_chunk = new_chunk();
+    let mut stats = ImportStats::default();
+    assert!(
+        storage::import_record(&exported, &mut exported_chunk, &terrain, &items, &mut stats)
+            .unwrap()
+    );
+    assert_eq!(
+        *exported_chunk.pending_block_entities.lock().unwrap(),
+        *copy.pending_block_entities.lock().unwrap()
+    );
+
+    let mut invalid = Vec::new();
+    paired_chest(
+        &mut invalid,
+        3,
+        2,
+        false,
+        &[(26, "minecraft:unsupported_fixture_item", 1)],
+    );
+    paired_chest(&mut invalid, 2, 3, true, &[(0, "minecraft:diamond", 3)]);
+    let mut rejected = new_chunk();
+    let mut stats = ImportStats::default();
+    assert!(
+        !storage::import_record(&invalid, &mut rejected, &terrain, &items, &mut stats).unwrap()
+    );
+    assert_eq!(stats.containers_imported, 0);
+    assert!(rejected.pending_block_entities.lock().unwrap().is_empty());
+    for x in [2, 3] {
+        assert_eq!(
+            rejected.section.get_block_absolute_y(x, -60, 0),
+            Some(single)
+        );
+    }
+}
+
 #[test]
 fn preserves_valid_slots_without_importing_partial_containers() {
     let mut chunk = ChunkData::empty(-1, 0);

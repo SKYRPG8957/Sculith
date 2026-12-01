@@ -325,6 +325,11 @@ pub(super) fn export_record(
             let current = entities
                 .get(&position)
                 .ok_or_else(|| invalid(format!("missing Sculith container at {position}")))?;
+            if storage::has_pair_fields(&saved) {
+                storage::check_paired_chest_state(original, shared, position).map_err(
+                    |reason| invalid(format!("Sculith container at {position} ({reason})")),
+                )?;
+            }
             let changed = replace_slots(
                 &mut saved.root_tag,
                 previous,
@@ -364,7 +369,9 @@ fn replace_slots(
     let kind = saved
         .get_string("id")
         .ok_or("missing Bedrock container type")?;
-    storage::check_container_at(shared, kind, position)?;
+    if !storage::has_pair_fields(saved) {
+        storage::check_container_at(shared, kind, position)?;
+    }
     if current.get_string("id") != previous.get_string("id") {
         return Err("container type changed".into());
     }

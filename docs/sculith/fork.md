@@ -1015,11 +1015,15 @@ potion or tipped arrow with a custom Wither effect. Supported items retain
 literal custom names, ordered lore, wear within the shared durability range,
 opaque armor dye, and known vanilla armor trims. Bedrock equipment and inventory
 packets carry those shared appearance components. The Bedrock 1.26.63 login
-publishes the 18 vanilla trim patterns and 11 materials. New imports record storage
-version 9 for armor appearance. Previous import versions keep their conversion
+publishes the 18 vanilla trim patterns and 11 materials. Armor appearance is
+supported from storage version 9. Previous import versions keep their conversion
 rules during template export. A container with an
-unsupported item variant is skipped as a unit. Paired chests and containers
-with other unsupported metadata are also skipped. The command reports excluded
+unsupported item variant is skipped as a unit. New imports use storage version
+10 and restore linked ordinary chests in the same chunk. Each half retains its
+inventory at its original position. The shared inventory displays the right
+half first. Pairs crossing a chunk boundary and containers with unsupported
+metadata are skipped. Template exports preserve the original pair links and
+write supported inventory edits back to each half. The command reports excluded
 database records and shows the first 16 skipped block entities with their
 coordinates and reasons.
 
