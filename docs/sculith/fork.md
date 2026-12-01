@@ -239,6 +239,10 @@ ends. During that interval, connection packets remain available and movement
 can confirm the destination teleport. Gameplay inputs resume once the server
 queues the dimension acknowledgement. The local-player initialization packet
 applies once per connection, after the initial spawn notification.
+When a player teleports to another world, the source owner closes any open
+container before changing membership. The ordinary close path returns its
+cursor item and runs the inventory close event in the source world. Admission
+is checked again after the callback before the transfer commits.
 
 Each dimension saves its elapsed ticks, time of day, fractional tick, clock
 rate and pause state in `.sculith-world-clock.json` beside its terrain. The

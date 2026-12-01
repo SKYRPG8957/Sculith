@@ -140,39 +140,61 @@ impl WorldTransfer {
 
     fn rebind_player(&self, server: &Server) -> Option<AppliedWorldChange> {
         let player = &self.player;
-        if self.abandoned()
-            || server.stop_token.is_cancelled()
-            || player.world_change.load() != WorldChange::Preparing
-            || !Arc::ptr_eq(&player.world(), &self.source)
-        {
-            return None;
-        }
         let destination = &self.destination.world;
-        let worlds = server.worlds.load();
-        if !worlds.iter().any(|world| Arc::ptr_eq(world, &self.source))
-            || !worlds.iter().any(|world| Arc::ptr_eq(world, destination))
-        {
-            return None;
-        }
+        let admit = || {
+            if self.abandoned()
+                || server.stop_token.is_cancelled()
+                || player.world_change.load() != WorldChange::Preparing
+                || !Arc::ptr_eq(&player.world(), &self.source)
+            {
+                return None;
+            }
+            let worlds = server.worlds.load();
+            if !worlds.iter().any(|world| Arc::ptr_eq(world, &self.source))
+                || !worlds.iter().any(|world| Arc::ptr_eq(world, destination))
+            {
+                return None;
+            }
 
-        let login_admission = server.player_admission_state();
-        let admission = destination
-            .player_admission
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if *login_admission
-            || !*admission
-            || destination.players.load().iter().any(|other| {
-                other.gameprofile.id == player.gameprofile.id && !Arc::ptr_eq(other, player)
-            })
-            || !self
-                .source
-                .players
-                .load()
-                .iter()
-                .any(|active| Arc::ptr_eq(active, player))
+            let login = server.player_admission_state();
+            let world = destination
+                .player_admission
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if *login
+                || !*world
+                || destination.players.load().iter().any(|other| {
+                    other.gameprofile.id == player.gameprofile.id && !Arc::ptr_eq(other, player)
+                })
+                || !self
+                    .source
+                    .players
+                    .load()
+                    .iter()
+                    .any(|active| Arc::ptr_eq(active, player))
+            {
+                return None;
+            }
+            Some((login, world))
+        };
+        let mut admission = admit()?;
+        if self.respawn.is_none()
+            && !Arc::ptr_eq(&self.source, destination)
+            && !std::ptr::addr_eq(
+                Arc::as_ptr(
+                    &*player
+                        .current_screen_handler
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner),
+                ),
+                Arc::as_ptr(&player.player_screen_handler),
+            )
         {
-            return None;
+            // Close the screen on its source owner so its cursor, inventory and
+            // callbacks still see the departing player in the source world.
+            drop(admission);
+            player.close_handled_screen();
+            admission = admit()?;
         }
 
         let anchor = match &self.respawn {
@@ -229,7 +251,6 @@ impl WorldTransfer {
             respawn.clear_invalid_spawn(player);
         }
         drop(admission);
-        drop(login_admission);
         if let Some(anchor) = anchor {
             anchor.notify(destination);
         }
