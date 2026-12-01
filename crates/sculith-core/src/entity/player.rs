@@ -4120,6 +4120,9 @@ impl Player {
         if sender.ready_chunks_count() <= 4 || self.bedrock_spawned.load(Ordering::Relaxed) {
             return;
         }
+        if !bedrock_client.try_ack_dimension_change(self.entity_id()) {
+            return;
+        }
         let Ok(data) = bedrock_client.serialize_packet(&CPlayStatus::PlayerSpawn) else {
             // Encoder busy -> a later tick tries again
             return;
@@ -5126,7 +5129,7 @@ impl Player {
                         }
                     }
                     ClientPlatform::Bedrock(_) => {
-                        self.send_bedrock_dimension_change(&new_world, position, false).await;
+                        self.send_bedrock_dimension_change(&current_world, &new_world, position, false).await;
                     }
                 }
 
@@ -5154,18 +5157,24 @@ impl Player {
 
     async fn send_bedrock_dimension_change(
         &self,
+        source: &World,
         world: &World,
         position: Vector3<f64>,
         respawn: bool,
     ) {
         if let ClientPlatform::Bedrock(client) = self.client.as_ref() {
+            let dimension_id = respawn::bedrock_dimension_id(&world.dimension);
+            if respawn::bedrock_dimension_id(&source.dimension) == dimension_id {
+                return;
+            }
             let packet = sculith_protocol::bedrock::client::CChangeDimension {
-                dimension_id: respawn::bedrock_dimension_id(&world.dimension).into(),
+                dimension_id: dimension_id.into(),
                 position: position.to_f32_lossy(),
                 respawn,
                 loading_screen_id: None,
             };
             if let Ok(data) = client.serialize_packet(&packet) {
+                client.expect_dimension_ack();
                 client.send_game_packet(data).await;
             }
         }

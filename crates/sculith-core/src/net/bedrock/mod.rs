@@ -291,6 +291,7 @@ struct ClientActivity {
     last_seen: AtomicCell<Instant>,
     // `None` after the client acknowledges its initial spawn.
     join_forms: std::sync::Mutex<Option<Vec<CModalFormRequest>>>,
+    dimension_ack_pending: AtomicBool,
     horse_jump: std::sync::Mutex<horse_jump::HorseJumpInput>,
     packet_observers: std::sync::OnceLock<packet_observers::PacketObservers>,
     pack_stack_sent: Mutex<bool>,
@@ -445,6 +446,7 @@ impl BedrockClient {
             activity: Arc::new(ClientActivity {
                 last_seen: AtomicCell::new(Instant::now()),
                 join_forms: std::sync::Mutex::new(Some(Vec::new())),
+                dimension_ack_pending: AtomicBool::new(false),
                 horse_jump: std::sync::Mutex::default(),
                 packet_observers: std::sync::OnceLock::new(),
                 pack_stack_sent: Mutex::new(false),

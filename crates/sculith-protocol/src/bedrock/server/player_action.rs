@@ -5,11 +5,11 @@ use sculith_util::math::position::BlockPos;
 
 use crate::{
     codec::{var_int::VarInt, var_ulong::VarULong},
-    serial::PacketRead,
+    serial::{PacketRead, PacketWrite},
 };
 
-/// Sent by the client when performing player actions such as mining, sprinting, sneaking, or dimensions changes.
-#[derive(Debug, PacketRead)]
+/// Player actions sent by the client, or a dimension-change acknowledgement sent by the server.
+#[derive(Debug, PacketRead, PacketWrite)]
 #[packet(pumpkin_data::bedrock_packet::PLAYER_ACTION)]
 pub struct SPlayerAction {
     /// Runtime entity ID of the executing player.
@@ -25,7 +25,7 @@ pub struct SPlayerAction {
 }
 
 /// Category of action performed by a player.
-#[derive(Clone, Copy, Debug, PacketRead)]
+#[derive(Clone, Copy, Debug, PacketRead, PacketWrite)]
 #[repr(i32)]
 #[serial(varint)]
 pub enum PlayerActionType {
@@ -71,4 +71,26 @@ pub enum PlayerActionType {
     StartUsingItem,
     InternalUpdate,
     Count,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dimension_change_ack_uses_the_bidirectional_player_action_payload() {
+        // Runtime ID 300, action 14, two zero BlockPos fields and zero face.
+        let payload = [0xac, 0x02, 0x1c, 0, 0, 0, 0, 0, 0, 0];
+        let mut input = payload.as_slice();
+        let packet = SPlayerAction::read(&mut input).unwrap();
+        assert!(input.is_empty());
+        assert_eq!(packet.player_runtime_id.0, 300);
+        assert!(matches!(
+            packet.action,
+            PlayerActionType::ChangeDimensionAck
+        ));
+        let mut bytes = Vec::new();
+        packet.write(&mut bytes).unwrap();
+        assert_eq!(bytes, payload);
+    }
 }

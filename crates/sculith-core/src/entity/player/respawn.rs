@@ -464,7 +464,7 @@ impl Player {
         ))
         .await;
         if !Arc::ptr_eq(source, world) {
-            self.send_bedrock_dimension_change(world, position, true)
+            self.send_bedrock_dimension_change(source, world, position, true)
                 .await;
         }
         let spawn = BlockPos(Vector3::new(

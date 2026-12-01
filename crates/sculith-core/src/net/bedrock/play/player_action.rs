@@ -4,6 +4,37 @@ use crate::net::bedrock::mining::MIN_PREDICTED_BREAK_PROGRESS;
 use pumpkin_data::{BlockState, BlockStateId};
 
 impl BedrockClient {
+    pub(crate) fn expect_dimension_ack(&self) {
+        if self.is_current_protocol() {
+            self.activity
+                .dimension_ack_pending
+                .store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Called under the chunk sender lock once destination chunks are queued.
+    pub(crate) fn try_ack_dimension_change(&self, entity_id: i32) -> bool {
+        let pending = &self.activity.dimension_ack_pending;
+        if !pending.load(Ordering::Relaxed) {
+            return true;
+        }
+        let packet = SPlayerAction {
+            player_runtime_id: VarULong(entity_id as u64),
+            action: PlayerAction::ChangeDimensionAck,
+            block_position: BlockPos::new(0, 0, 0),
+            result_pos: BlockPos::new(0, 0, 0),
+            face: VarInt(0),
+        };
+        if !self
+            .serialize_packet(&packet)
+            .is_ok_and(|bytes| self.try_enqueue_packet_data(bytes))
+        {
+            return false;
+        }
+        pending.store(false, Ordering::Relaxed);
+        true
+    }
+
     pub fn handle_player_action(
         &self,
         player: &Arc<Player>,

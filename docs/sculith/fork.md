@@ -228,6 +228,13 @@ so a busy destination can delay the move while the source serves other players.
 Commands with `PlayerTeleportEvent` handlers and more general selectors use
 the coordinated command path.
 
+For Bedrock protocol 2225, Sculith sends the destination terrain before an
+acknowledgement carrying the player's runtime ID. Bedrock Dedicated Server
+1.26.63.1 uses that order. Sculith queues its spawn notification after the
+acknowledgement. Worlds sharing a Bedrock dimension ID receive terrain and
+position updates. This follows the dimension check in
+[Allay's transfer](https://github.com/AllayMC/Allay/blob/1eb45a6ef8aaf390da4b9143918e622feefa8e3b/server/src/main/java/org/allaymc/server/entity/component/player/EntityPlayerBaseComponentImpl.java).
+
 Each dimension saves its elapsed ticks, time of day, fractional tick, clock
 rate and pause state in `.sculith-world-clock.json` beside its terrain. The
 level writer publishes the snapshot during autosaves and explicit saves.
