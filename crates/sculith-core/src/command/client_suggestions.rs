@@ -177,26 +177,35 @@ pub fn send_bedrock_commands_packet(
 
     for child_id in root_child_ids {
         let idx = child_id.0.get() - 1;
-        let Some(node) = tree_nodes.get(idx) else {
+        let Some(&node) = tree_nodes.get(idx) else {
             continue;
         };
         if !visible_root(node, dispatcher, source) {
             continue;
         }
 
-        let (name, is_executable, child_ids) = match node {
-            AttachedNode::Literal(lit) => (
-                lit.meta.literal.to_string(),
-                lit.owned.command.is_some(),
-                node.children_ref().values().copied().collect::<Vec<_>>(),
-            ),
-            AttachedNode::Command(cmd) => (
-                cmd.meta.literal.to_string(),
-                cmd.owned.command.is_some(),
-                node.children_ref().values().copied().collect::<Vec<_>>(),
-            ),
+        let name = match node {
+            AttachedNode::Literal(lit) => lit.meta.literal.to_string(),
+            AttachedNode::Command(cmd) => cmd.meta.literal.to_string(),
             _ => continue,
         };
+        let mut signature = node;
+        if let Some(redirect) = node.redirect() {
+            let Some(target_id) = dispatcher.tree.resolve(redirect) else {
+                continue;
+            };
+            // Aliases parse the target's children. A redirect to the entire command
+            // graph has no fixed argument signature.
+            if target_id != ROOT_NODE_ID {
+                signature = &dispatcher.tree[target_id];
+                if !signature.requirements().evaluate(source)
+                    || dispatcher.is_disabled(&signature.name())
+                {
+                    continue;
+                }
+            }
+        }
+        let child_ids: Vec<_> = signature.children_ref().values().copied().collect();
 
         let mut ctx = BuilderContext {
             enum_values: &mut enum_values,
@@ -204,8 +213,12 @@ pub fn send_bedrock_commands_packet(
             source,
         };
 
-        let overloads =
-            build_overloads_from_attached_nodes(&tree_nodes, &child_ids, is_executable, &mut ctx);
+        let overloads = build_overloads_from_attached_nodes(
+            &tree_nodes,
+            &child_ids,
+            node.command().is_some(),
+            &mut ctx,
+        );
 
         commands.push(CommandData {
             name,
