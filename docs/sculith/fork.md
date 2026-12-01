@@ -831,6 +831,11 @@ confirmed. If the pose is superseded, the world sends the authoritative
 inventory and corrects reachable blocks in the same world. Combined item
 requests and other compound inputs are handled in the world's input order.
 
+If Bedrock predicted a block-item placement that the shared world rejects,
+the server resends the loaded blocks at the clicked position and the adjacent
+face, plus the current hotbar slot. A rejection keeps the server's item count.
+Only the requesting player receives these corrections.
+
 When many viewers are spread out, the entity tracker narrows its candidate
 list using horizontal positions in the tick snapshot. It also checks already
 paired viewers that may need a removal. The tracker checks delivered terrain

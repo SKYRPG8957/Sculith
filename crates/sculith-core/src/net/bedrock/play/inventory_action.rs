@@ -3,9 +3,13 @@ use super::*;
 use crate::block::BlockPlacement;
 use crate::{entity::player::ItemUseSnapshot, item::registry::should_try_block_placement};
 use pumpkin_data::item::Item;
-use sculith_protocol::bedrock::server::inventory_transaction::HandSlot;
+use sculith_protocol::{
+    bedrock::server::inventory_transaction::HandSlot,
+    codec::item_stack_seralizer::ItemStackSerializer, java::client::play::CSetPlayerInventory,
+};
 
 pub(super) const SIMULATION_TICK_TRIGGER: u8 = 2;
+const PREDICTED_SUCCESS: u8 = 1;
 
 impl BedrockClient {
     fn correct_rejected_food_use(&self, player: &Player) {
@@ -30,6 +34,29 @@ impl BedrockClient {
         }
         player.living_entity.clear_active_hand();
         player.send_health();
+    }
+
+    fn correct_rejected_placement(
+        player: &Player,
+        world: &Arc<crate::world::World>,
+        placement: &BlockPlacement,
+        slot: VarInt,
+    ) {
+        let clicked = placement.clicked_pos;
+        if Arc::ptr_eq(world, &player.world()) && player.can_interact_with_block_at(&clicked, 1.0) {
+            let adjacent = clicked.offset(placement.clicked_face.to_offset());
+            for position in [clicked, adjacent] {
+                if let Some(state) = world.get_block_state_id_if_loaded(&position) {
+                    player.send_block_change(position, state.as_u16());
+                }
+            }
+        }
+
+        let stack = player.inventory().get_slot(slot.0 as usize);
+        player.try_send_slot_set_packet(&CSetPlayerInventory::new(
+            slot,
+            &ItemStackSerializer::from(stack),
+        ));
     }
 
     #[allow(clippy::too_many_lines, clippy::collapsible_if, clippy::unreachable)]
@@ -139,19 +166,30 @@ impl BedrockClient {
                             &server,
                         );
 
-                        if should_try_block_placement(&item_result) {
-                            let item_id = stack.item.id;
-                            if let Some(placed_block) = pumpkin_data::Block::from_item_id(item_id) {
-                                if let Ok(Some(_)) = server.block_registry.place_block(
-                                    player,
-                                    placed_block,
-                                    &server,
-                                    &placement,
-                                ) && player.gamemode.load() != GameMode::Creative
-                                {
-                                    stack.decrement(1);
+                        if should_try_block_placement(&item_result)
+                            && let Some(placed_block) =
+                                pumpkin_data::Block::from_item_id(stack.item.id)
+                        {
+                            let placed = server
+                                .block_registry
+                                .place_block(player, placed_block, &server, &placement)
+                                .is_ok_and(|result| result.is_some());
+                            if !placed {
+                                // Leave callback changes to the player's held stack in place.
+                                if !before.are_equal(&stack) && snapshot.unchanged(player) {
+                                    player.inventory().set_held_item(stack);
                                 }
+                                if data.client_prediction == PREDICTED_SUCCESS {
+                                    Self::correct_rejected_placement(
+                                        player,
+                                        world,
+                                        &placement,
+                                        data.hot_bar_slot,
+                                    );
+                                }
+                                return;
                             }
+                            stack.decrement_unless_creative(player.gamemode.load(), 1);
                         }
                         if before.is_damageable() && stack.is_empty() {
                             player.increment_stat(
