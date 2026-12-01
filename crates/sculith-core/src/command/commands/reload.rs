@@ -3,7 +3,7 @@ use sculith_util::PermissionLvl;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use sculith_util::text::TextComponent;
 
-use crate::command::argument_builder::{ArgumentBuilder, command};
+use crate::command::argument_builder::{ArgumentBuilder, command, literal};
 use crate::command::context::command_context::CommandContext;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
@@ -33,6 +33,31 @@ impl CommandExecutor for ReloadExecutor {
     }
 }
 
+struct ReloadResourcePackExecutor;
+
+impl CommandExecutor for ReloadResourcePackExecutor {
+    fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
+        let server = context.server().clone();
+        let task_server = server.clone();
+        let source = context.source.clone();
+        server.spawn_task(async move {
+            match task_server.reload_shared_resources().await {
+                Ok(pack) => source.send_feedback(
+                    TextComponent::text(format!(
+                        "Shared resource pack reloaded (Bedrock {}, Java {})",
+                        pack.bundle.bedrock_id, pack.bundle.java_id
+                    )),
+                    false,
+                ),
+                Err(error) => source.send_error(TextComponent::text(format!(
+                    "Shared resource pack reload failed: {error}"
+                ))),
+            }
+        });
+        Ok(1)
+    }
+}
+
 pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistry) {
     registry.register_permission_or_panic(Permission::new(
         PERMISSION,
@@ -43,6 +68,7 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
     dispatcher.register(
         command("reload", DESCRIPTION)
             .requires(PERMISSION)
-            .executes(ReloadExecutor),
+            .executes(ReloadExecutor)
+            .then(literal("resourcepack").executes(ReloadResourcePackExecutor)),
     );
 }

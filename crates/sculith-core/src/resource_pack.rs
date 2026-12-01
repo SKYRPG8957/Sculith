@@ -190,6 +190,20 @@ impl SharedResources {
     }
 
     fn apply_edits(&self, edits: Vec<PackEdit>) -> io::Result<Arc<SharedPack>> {
+        self.replace_source(|| {
+            self.revisions
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .source
+                .with_edits(edits)
+                .map_err(invalid_pack)
+        })
+    }
+
+    fn replace_source(
+        &self,
+        load: impl FnOnce() -> io::Result<PackSource>,
+    ) -> io::Result<Arc<SharedPack>> {
         let _editing = match self.editing.try_lock() {
             Ok(guard) => guard,
             Err(TryLockError::Poisoned(error)) => error.into_inner(),
@@ -200,14 +214,17 @@ impl SharedResources {
                 ));
             }
         };
-        let source = self
-            .revisions
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .source
-            .with_edits(edits)
-            .map_err(invalid_pack)?;
+        let source = load()?;
         let bundle = source.compile().map_err(invalid_pack)?;
+        if bundle.report.converted_models != self.models
+            || bundle.report.converted_sounds != self.sounds
+            || bundle.report.form_icons != self.form_icons
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "resource pack bindings changed; restart to apply model, sound or form icon bindings",
+            ));
+        }
         let mut revisions = self
             .revisions
             .write()
@@ -215,6 +232,7 @@ impl SharedResources {
         if bundle.bedrock_id == revisions.active.bundle.bedrock_id
             && bundle.java_id == revisions.active.bundle.java_id
         {
+            revisions.source = source;
             return Ok(revisions.active.clone());
         }
         revisions.retired.retain(|pack| pack.strong_count() > 0);
@@ -254,6 +272,31 @@ impl SharedResources {
 }
 
 impl Server {
+    /// Re-read the configured Bedrock pack and publish both archives for future joins.
+    ///
+    /// # Errors
+    /// Returns an error when the source is invalid, its runtime bindings changed,
+    /// the shared pack is disabled, or the revision limit has been reached.
+    pub async fn reload_shared_resources(&self) -> io::Result<Arc<SharedPack>> {
+        let configuration = self.advanced_config.resource_pack.shared.clone();
+        let (Some(resources), Some(configuration)) = (self.shared_resources.clone(), configuration)
+        else {
+            return Err(io::Error::new(
+                io::ErrorKind::NotFound,
+                "shared resource pack is not configured",
+            ));
+        };
+        self.runtime
+            .spawn_blocking(move || {
+                resources.replace_source(|| {
+                    PackSource::read(&configuration.source, &configuration.mapping)
+                        .map_err(invalid_pack)
+                })
+            })
+            .await
+            .map_err(io::Error::other)?
+    }
+
     /// Compile a batch of Bedrock file edits for future joins.
     ///
     /// Edits are in memory and retain the configured Java bindings. Connections
@@ -524,6 +567,28 @@ mod tests {
         client.read_to_end(&mut response).await.unwrap();
         server.await.unwrap();
         response
+    }
+
+    #[tokio::test]
+    async fn a_reloaded_pack_cannot_change_registered_model_bindings() {
+        let resources = resources().await;
+        let original = resources.snapshot();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../sculith-packs/tests/fixtures");
+        let temporary = tempfile::tempdir().unwrap();
+        let mapping_file = temporary.path().join("mapping.json");
+        let mut mapping: serde_json::Value =
+            sculith_packs::read_json(&root.join("textures.json")).unwrap();
+        mapping["models"][0]["java"] = serde_json::Value::String("sculith:renamed_statue".into());
+        std::fs::write(&mapping_file, serde_json::to_vec(&mapping).unwrap()).unwrap();
+
+        let error = resources
+            .replace_source(|| {
+                PackSource::read(&root.join("pack"), &mapping_file).map_err(invalid_pack)
+            })
+            .err()
+            .unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(Arc::ptr_eq(&original, &resources.snapshot()));
     }
 
     #[tokio::test]

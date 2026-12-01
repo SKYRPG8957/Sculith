@@ -18,8 +18,11 @@ Set `source` to that ZIP and omit `mapping` to use its embedded copy.
 
 Paths are relative to the server's working directory. Disable edition-specific
 pack settings when using `shared`. Source validation finishes before worlds are
-opened. The server reads the source at startup. Native
-plugins can also edit the active source in memory.
+opened. Run `reload resourcepack` from the console to reread the configured
+files and publish both archives for future joins. A successful reload replaces
+in-memory edits with the disk snapshot. Invalid files leave the current pack
+available. Changes to registered model, sound or form icon bindings require a
+restart.
 
 The mapping names the resources to expose to vanilla Java. For example:
 

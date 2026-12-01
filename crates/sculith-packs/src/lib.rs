@@ -80,7 +80,7 @@ pub struct TextureMapping {
     pub java: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SoundMapping {
     /// Existing native event in `sounds/sound_definitions.json`.
@@ -91,7 +91,7 @@ pub struct SoundMapping {
     pub file: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ModelMapping {
     pub bedrock: String,
