@@ -1,6 +1,8 @@
 use crate::entity::living::{EffectSource, LivingEntity};
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_data::item_stack::ItemStack;
+use pumpkin_data::{
+    data_component_impl::PotionContentsImpl, effect::StatusEffect, item_stack::ItemStack,
+    potion::Potion,
+};
 
 /// Utilities for reading potion contents from an `ItemStack` and applying effects.
 pub struct PotionContents;
@@ -38,96 +40,48 @@ impl PotionContents {
     pub fn read_potion_effects(
         stack: &ItemStack,
     ) -> Vec<(&'static StatusEffect, i32, u8, bool, bool, bool)> {
-        // Prefer generated potion id if present, otherwise use custom_effects
-        if let Some(pc) =
-            stack.get_data_component::<pumpkin_data::data_component_impl::PotionContentsImpl>()
+        let Some(contents) = stack.get_data_component::<PotionContentsImpl>() else {
+            return Vec::new();
+        };
+
+        let mut effects = Vec::new();
+        if let Some(potion) = contents
+            .potion_id
+            .and_then(|id| u8::try_from(id).ok())
+            .and_then(Potion::from_id)
         {
-            // Custom effects present
-            let mut out = Vec::new();
-            if let Some(potion_id) = pc.potion_id {
-                // Map potion id to generated Potion if possible
-                macro_rules! try_push_potion {
-                    ($p:expr) => {
-                        if $p.id as i32 == potion_id {
-                            for e in $p.effects {
-                                out.push((
-                                    e.effect_type,
-                                    e.duration,
-                                    e.amplifier,
-                                    e.ambient,
-                                    e.show_particles,
-                                    e.show_icon,
-                                ));
-                            }
-                        }
-                    };
-                }
-                try_push_potion!(pumpkin_data::potion::Potion::AWKWARD);
-                try_push_potion!(pumpkin_data::potion::Potion::FIRE_RESISTANCE);
-                try_push_potion!(pumpkin_data::potion::Potion::HARMING);
-                try_push_potion!(pumpkin_data::potion::Potion::HEALING);
-                try_push_potion!(pumpkin_data::potion::Potion::INFESTED);
-                try_push_potion!(pumpkin_data::potion::Potion::INVISIBILITY);
-                try_push_potion!(pumpkin_data::potion::Potion::LEAPING);
-                try_push_potion!(pumpkin_data::potion::Potion::LONG_FIRE_RESISTANCE);
-                try_push_potion!(pumpkin_data::potion::Potion::LONG_INVISIBILITY);
-                try_push_potion!(pumpkin_data::potion::Potion::LONG_LEAPING);
-                try_push_potion!(pumpkin_data::potion::Potion::LONG_NIGHT_VISION);
-                try_push_potion!(pumpkin_data::potion::Potion::LONG_POISON);
-                try_push_potion!(pumpkin_data::potion::Potion::LONG_REGENERATION);
-                try_push_potion!(pumpkin_data::potion::Potion::LONG_SLOW_FALLING);
-                try_push_potion!(pumpkin_data::potion::Potion::LONG_SLOWNESS);
-                try_push_potion!(pumpkin_data::potion::Potion::LONG_STRENGTH);
-                try_push_potion!(pumpkin_data::potion::Potion::LONG_SWIFTNESS);
-                try_push_potion!(pumpkin_data::potion::Potion::LONG_TURTLE_MASTER);
-                try_push_potion!(pumpkin_data::potion::Potion::LONG_WATER_BREATHING);
-                try_push_potion!(pumpkin_data::potion::Potion::LONG_WEAKNESS);
-                try_push_potion!(pumpkin_data::potion::Potion::LUCK);
-                try_push_potion!(pumpkin_data::potion::Potion::MUNDANE);
-                try_push_potion!(pumpkin_data::potion::Potion::NIGHT_VISION);
-                try_push_potion!(pumpkin_data::potion::Potion::OOZING);
-                try_push_potion!(pumpkin_data::potion::Potion::POISON);
-                try_push_potion!(pumpkin_data::potion::Potion::REGENERATION);
-                try_push_potion!(pumpkin_data::potion::Potion::SLOW_FALLING);
-                try_push_potion!(pumpkin_data::potion::Potion::SLOWNESS);
-                try_push_potion!(pumpkin_data::potion::Potion::STRENGTH);
-                try_push_potion!(pumpkin_data::potion::Potion::STRONG_HARMING);
-                try_push_potion!(pumpkin_data::potion::Potion::STRONG_HEALING);
-                try_push_potion!(pumpkin_data::potion::Potion::STRONG_LEAPING);
-                try_push_potion!(pumpkin_data::potion::Potion::STRONG_POISON);
-                try_push_potion!(pumpkin_data::potion::Potion::STRONG_REGENERATION);
-                try_push_potion!(pumpkin_data::potion::Potion::STRONG_SLOWNESS);
-                try_push_potion!(pumpkin_data::potion::Potion::STRONG_STRENGTH);
-                try_push_potion!(pumpkin_data::potion::Potion::STRONG_SWIFTNESS);
-                try_push_potion!(pumpkin_data::potion::Potion::STRONG_TURTLE_MASTER);
-                try_push_potion!(pumpkin_data::potion::Potion::SWIFTNESS);
-                try_push_potion!(pumpkin_data::potion::Potion::THICK);
-                try_push_potion!(pumpkin_data::potion::Potion::TURTLE_MASTER);
-                try_push_potion!(pumpkin_data::potion::Potion::WATER);
-                try_push_potion!(pumpkin_data::potion::Potion::WATER_BREATHING);
-                try_push_potion!(pumpkin_data::potion::Potion::WEAKNESS);
-                try_push_potion!(pumpkin_data::potion::Potion::WEAVING);
-                try_push_potion!(pumpkin_data::potion::Potion::WIND_CHARGED);
-            }
-
-            // Custom effects appended
-            for ce in &pc.custom_effects {
-                if let Some(se) = StatusEffect::from_minecraft_name(&ce.effect_id) {
-                    out.push((
-                        se,
-                        ce.duration,
-                        ce.amplifier as u8,
-                        ce.ambient,
-                        ce.show_particles,
-                        ce.show_icon,
-                    ));
-                }
-            }
-
-            return out;
+            // Bedrock keeps the longer durations for these built-in variants.
+            // The shared rule applies regardless of the edition using the item.
+            let duration = match potion.name {
+                "long_poison" | "long_regeneration" => Some(2400),
+                "strong_poison" => Some(450),
+                _ => None,
+            };
+            effects.extend(potion.effects.iter().map(|effect| {
+                (
+                    effect.effect_type,
+                    duration.unwrap_or(effect.duration),
+                    effect.amplifier,
+                    effect.ambient,
+                    effect.show_particles,
+                    effect.show_icon,
+                )
+            }));
         }
 
-        Vec::new()
+        for custom in &contents.custom_effects {
+            if let Some(effect_type) = StatusEffect::from_minecraft_name(&custom.effect_id) {
+                effects.push((
+                    effect_type,
+                    custom.duration,
+                    custom.amplifier as u8,
+                    custom.ambient,
+                    custom.show_particles,
+                    custom.show_icon,
+                ));
+            }
+        }
+        effects
     }
 
     /// Apply instant or duration effects to a target living entity.
@@ -172,10 +126,54 @@ impl PotionContents {
 
 #[cfg(test)]
 mod tests {
-    use super::PotionApplicationSource;
+    use super::{
+        Potion, PotionApplicationSource, PotionContents, PotionContentsImpl, StatusEffect,
+    };
     use pumpkin_data::data_component_impl::PotionDurationScaleImpl;
     use pumpkin_data::item::Item;
     use pumpkin_data::item_stack::ItemStack;
+
+    #[test]
+    fn shared_potion_variants_follow_bedrock_durations() {
+        use pumpkin_data::data_component_impl::StatusEffectInstance;
+
+        for (potion, effect, duration, amplifier) in [
+            (&Potion::LONG_POISON, &StatusEffect::POISON, 2400, 0),
+            (
+                &Potion::LONG_REGENERATION,
+                &StatusEffect::REGENERATION,
+                2400,
+                0,
+            ),
+            (&Potion::STRONG_POISON, &StatusEffect::POISON, 450, 1),
+            (&Potion::SWIFTNESS, &StatusEffect::SPEED, 3600, 0),
+        ] {
+            let mut stack = ItemStack::new(1, &Item::POTION);
+            stack.set_data_component(PotionContentsImpl {
+                potion_id: Some(i32::from(potion.id)),
+                custom_color: None,
+                custom_effects: vec![StatusEffectInstance {
+                    effect_id: StatusEffect::POISON.minecraft_name.into(),
+                    duration: 31,
+                    amplifier: 2,
+                    ambient: true,
+                    show_particles: false,
+                    show_icon: false,
+                }],
+                custom_name: None,
+            });
+            let effects = PotionContents::read_potion_effects(&stack);
+            assert_eq!(
+                effects,
+                [
+                    (effect, duration, amplifier, false, true, true),
+                    (&StatusEffect::POISON, 31, 2, true, false, false),
+                ],
+                "{}",
+                potion.name
+            );
+        }
+    }
 
     #[test]
     fn tipped_arrow_scale_shortens_duration_without_reducing_instant_potency() {
