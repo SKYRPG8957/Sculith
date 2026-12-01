@@ -1097,7 +1097,8 @@ impl TrackedEntity {
         player.client.try_enqueue_spawn_packet(&self.entity);
         player.try_restore_vehicle(&self.entity);
 
-        if let Some(target_player) = self.entity.get_player() {
+        let target_player = self.entity.get_player();
+        if let Some(target_player) = target_player {
             let skin_parts = target_player.config.load().skin_parts;
             let target_entity = target_player.get_entity();
             let target_id = target_entity.entity_id;
@@ -1175,7 +1176,12 @@ impl TrackedEntity {
         }
 
         if let Some(living) = self.entity.get_living_entity() {
-            if let Ok(equipment_guard) = living.entity_equipment.try_lock() {
+            // The Bedrock AddPlayer path already queues hands and armor.
+            let equipment_in_player_spawn = target_player.is_some()
+                && matches!(player.client.as_ref(), ClientPlatform::Bedrock(_));
+            if !equipment_in_player_spawn
+                && let Ok(equipment_guard) = living.entity_equipment.try_lock()
+            {
                 let mut equipment_list = Vec::new();
                 for (slot, item_stack) in &equipment_guard.equipment {
                     if !item_stack.is_empty() {
