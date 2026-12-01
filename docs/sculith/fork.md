@@ -957,6 +957,11 @@ Six session regressions cover ownership, validation, expiry and ID exhaustion.
 The official Java 26.3 dialog codec also decoded all four captured definitions.
 See the resource guide for layout differences and limits.
 
+Wasm plugins using the Bedrock-specific `open-form` can request a form from
+the join event. Sculith queues up to ten initial forms of at most 32 KiB each
+until the current Bedrock client acknowledges its spawn. The edition-specific
+form IDs and response event are the same before and after initialization.
+
 An unmodified Java 26.3 GUI client displayed each form. Clicking the simple button
 and the modal's second choice, changing the custom form's checkbox and submitting
 all input values, then dismissing the final form with Escape produced the four

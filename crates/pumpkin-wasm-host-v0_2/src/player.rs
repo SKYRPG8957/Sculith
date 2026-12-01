@@ -41,7 +41,6 @@ use sculith_core::{
     net::DisconnectReason,
 };
 use sculith_protocol::Property;
-use sculith_protocol::bedrock::client::modal_form_request::CModalFormRequest;
 use sculith_protocol::java::client::dialog::DialogNBT;
 use sculith_util::permission::PermissionLvl;
 use sculith_util::translation::Locale;
@@ -4611,10 +4610,6 @@ impl pumpkin::plugin::player::HostBedrockPlayerWithStore<PluginHostState>
         let player = accessor.get_res(&player)?.clone();
 
         if let sculith_core::net::ClientPlatform::Bedrock(client) = player.client.as_ref() {
-            let form_id = client
-                .allocate_form_id()
-                .ok_or_else(|| wasmtime::Error::msg("Form IDs exhausted for this connection"))?;
-
             let locale_str = player.config.load().locale.clone();
             let locale = Locale::from_str(&locale_str).unwrap_or(Locale::EnUs);
 
@@ -4629,13 +4624,9 @@ impl pumpkin::plugin::player::HostBedrockPlayerWithStore<PluginHostState>
                 };
 
             client
-                .send_packet(&CModalFormRequest {
-                    form_id: sculith_protocol::codec::var_uint::VarUInt(form_id),
-                    form_ui_json: CModalFormRequest::encode_plugin_form(form_json),
-                })
-                .await;
-
-            Ok(form_id)
+                .send_plugin_form(form_json)
+                .await
+                .map_err(wasmtime::Error::msg)
         } else {
             Ok(0)
         }

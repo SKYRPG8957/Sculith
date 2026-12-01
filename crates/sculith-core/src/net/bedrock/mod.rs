@@ -26,6 +26,7 @@ use sculith_protocol::{
         client::{
             client_cache_miss_response::{CClientCacheMissResponse, MissingBlobData},
             disconnect::CDisconnect,
+            modal_form_request::CModalFormRequest,
         },
         network_stack_latency::NetworkStackLatency,
         packet_decoder::BedrockBatchDecoder,
@@ -288,6 +289,8 @@ struct CursorDrag {
 
 struct ClientActivity {
     last_seen: AtomicCell<Instant>,
+    // `None` after the client acknowledges its initial spawn.
+    join_forms: std::sync::Mutex<Option<Vec<CModalFormRequest>>>,
     horse_jump: std::sync::Mutex<horse_jump::HorseJumpInput>,
     packet_observers: std::sync::OnceLock<packet_observers::PacketObservers>,
     pack_stack_sent: Mutex<bool>,
@@ -441,6 +444,7 @@ impl BedrockClient {
             closing: CloseSignal::default(),
             activity: Arc::new(ClientActivity {
                 last_seen: AtomicCell::new(Instant::now()),
+                join_forms: std::sync::Mutex::new(Some(Vec::new())),
                 horse_jump: std::sync::Mutex::default(),
                 packet_observers: std::sync::OnceLock::new(),
                 pack_stack_sent: Mutex::new(false),
