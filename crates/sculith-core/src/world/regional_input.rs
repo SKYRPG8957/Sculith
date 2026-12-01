@@ -35,6 +35,7 @@ bitflags::bitflags! {
         const BREATH = 256;
         const FOOD_USE = 512;
         const FOOD_REGENERATION = 1024;
+        const ACTIVE_AREA = 2048;
     }
 }
 
@@ -98,7 +99,7 @@ impl RegionalInput {
         extent: &RegionChunks,
         deadline: TickDeadline,
         owns: &impl Fn(Vector2<i32>) -> bool,
-    ) -> Vec<(Arc<Player>, Vector2<i32>)> {
+    ) -> Vec<Arc<Player>> {
         let ready = self.take_ready();
         if ready.is_empty() {
             return Vec::new();
@@ -121,16 +122,20 @@ impl RegionalInput {
             };
             let owns = |position| player.can_simulate_in(world) && owns(position);
             let mut pending = RegionalWork::empty();
-            let mut entered = None;
+            let mut area_changed = work.contains(RegionalWork::ACTIVE_AREA);
             if work.contains(RegionalWork::INPUT)
-                && client.drain_regional_input(&player, server, extent, deadline, owns, |chunk| {
-                    entered = Some(chunk);
+                && client.drain_regional_input(&player, server, extent, deadline, owns, |_| {
+                    area_changed = true;
                 })
             {
                 pending |= RegionalWork::INPUT;
             }
-            if let Some(chunk) = entered {
-                moved.push((player.clone(), chunk));
+            if area_changed {
+                if owns(player.get_entity().chunk_pos.load()) {
+                    moved.push(player.clone());
+                } else {
+                    pending |= RegionalWork::ACTIVE_AREA;
+                }
             }
             if work.contains(RegionalWork::EXPERIENCE_PICKUP)
                 && client.advance_regional_experience_pickup(&player, deadline, || {
@@ -254,7 +259,7 @@ impl World {
     pub(super) fn refresh_areas_after_regional_moves(
         &self,
         server: &Server,
-        moved: Vec<(Arc<Player>, Vector2<i32>)>,
+        moved: Vec<Arc<Player>>,
     ) {
         if moved.is_empty() {
             return;
@@ -275,21 +280,24 @@ impl World {
             .unwrap_or_else(PoisonError::into_inner);
         let mut activated = Vec::new();
         let spectator_chunks = self.level_info.load().game_rules.spectators_generate_chunks;
-        for (player, center) in moved {
+        for player in moved {
             let Some(client) = player.client.bedrock() else {
                 continue;
             };
             let Ok(_position) = client.regional_work().try_lock() else {
+                player
+                    .world()
+                    .offer_regional_work(client.id, &player, RegionalWork::ACTIVE_AREA);
                 continue;
             };
             let id = player.gameprofile.id;
+            let center = player.get_entity().chunk_pos.load();
             if let Some(&previous) = tracker.players.get(&id)
                 && previous.center != center
                 && layout.active_owner(center).is_some()
                 && player.can_simulate_in(self)
                 && player.has_stable_world_membership()
                 && (!player.is_spectator() || spectator_chunks)
-                && player.get_entity().chunk_pos.load() == center
                 && self
                     .get_player_by_uuid(id)
                     .is_some_and(|current| Arc::ptr_eq(&current, &player))
@@ -739,5 +747,57 @@ impl World {
                 return false;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::net::bedrock::play_input_session;
+    use sculith_util::math::vector3::Vector3;
+    use std::time::{Duration, Instant};
+
+    #[tokio::test]
+    async fn busy_player_area_refresh_retries_at_the_current_chunk() {
+        let directory = tempfile::tempdir().unwrap();
+        let (server, world, player, client) = play_input_session(&directory).await;
+        player.set_client_loaded(true);
+        let entity = player.get_entity();
+        let set_chunk = |x| entity.set_pos(Vector3::new(f64::from(x * 16 + 8), 100.0, 8.0));
+        set_chunk(0);
+        world.update_active_chunks();
+        world.tick_chunks();
+
+        let origin = Vector2::new(0, 0);
+        let first = Vector2::new(1, 0);
+        let latest = Vector2::new(2, 0);
+        let layout = world.region_layout.load_full();
+        let owner = layout.active_owner(origin).unwrap();
+        assert_eq!(layout.active_owner(first), Some(owner));
+        assert_eq!(layout.active_owner(latest), Some(owner));
+        let area_center =
+            || world.active_chunk_tracker.lock().unwrap().players[&player.gameprofile.id].center;
+
+        set_chunk(first.x);
+        {
+            let _busy = client.regional_work().lock().unwrap();
+            world.refresh_areas_after_regional_moves(&server, vec![player.clone()]);
+            assert_eq!(area_center(), origin);
+        }
+        set_chunk(latest.x);
+        // Advance only the region. The world step cannot be the source of the refresh.
+        world.advance_region_time(
+            owner,
+            layout.chunks(owner).unwrap(),
+            TickDeadline {
+                at: Instant::now(),
+                period: Duration::from_millis(50),
+            },
+        );
+        assert_eq!(area_center(), latest);
+
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
     }
 }

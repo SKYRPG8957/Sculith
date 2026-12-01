@@ -746,7 +746,7 @@ impl BedrockClient {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use futures::future::BoxFuture;
     use pumpkin_data::{
@@ -3043,7 +3043,7 @@ mod tests {
         crate::world::chunker::update_position(player);
     }
 
-    async fn play_input_session(
+    pub(crate) async fn play_input_session(
         directory: &tempfile::TempDir,
     ) -> (Arc<Server>, Arc<World>, Arc<Player>, Arc<BedrockClient>) {
         let basic = BasicConfiguration {

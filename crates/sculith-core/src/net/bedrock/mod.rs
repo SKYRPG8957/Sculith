@@ -77,6 +77,8 @@ pub mod login;
 mod mining;
 mod packet_observers;
 mod play_ingress;
+#[cfg(test)]
+pub(crate) use play_ingress::tests::play_input_session;
 pub mod versions;
 use self::close_signal::CloseSignal;
 use self::level_chunk::CLevelChunk;
