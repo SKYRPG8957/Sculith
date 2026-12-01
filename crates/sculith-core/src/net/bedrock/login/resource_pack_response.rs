@@ -38,6 +38,16 @@ impl BedrockClient {
         packet: SResourcePackClientResponse,
         server: &Arc<Server>,
     ) {
+        // Response tasks can overlap on the runtime. Keep the stack and the
+        // transition to play ordered for this connection.
+        let mut stack_sent = self.activity.pack_stack_sent.lock().await;
+        if self.is_closed()
+            || self
+                .initial_spawn_started
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return;
+        }
         let shared = self.shared_pack.load_full();
         if server.shared_resources.is_some() && shared.is_none() {
             return;
@@ -46,13 +56,22 @@ impl BedrockClient {
         match packet.response {
             SResourcePackClientResponse::STATUS_REFUSED => {
                 debug!("Bedrock: SResourcePackResponse::STATUS_REFUSED");
-                self.kick(
-                    DisconnectReason::ResourcePackProblem,
-                    "You must accept resource packs to join this server.".into(),
-                )
-                .await;
+                // Bedrock uses Refused to cancel the join even for optional packs.
+                if server.advanced_config.resource_pack.bedrock.force {
+                    self.kick(
+                        DisconnectReason::ResourcePackProblem,
+                        "You must accept resource packs to join this server.".into(),
+                    )
+                    .await;
+                } else {
+                    self.kick(DisconnectReason::Disconnected, String::new())
+                        .await;
+                }
             }
             SResourcePackClientResponse::STATUS_SEND_PACKS => {
+                if *stack_sent {
+                    return;
+                }
                 debug!(
                     "Bedrock: SResourcePackResponse::STATUS_SEND_PACKS for {} packs: {:?}",
                     packet.pack_ids.len(),
@@ -62,6 +81,9 @@ impl BedrockClient {
                     .await;
             }
             SResourcePackClientResponse::STATUS_HAVE_ALL_PACKS => {
+                if *stack_sent {
+                    return;
+                }
                 debug!("Bedrock: SResourcePackResponse::STATUS_HAVE_ALL_PACKS");
                 let br_config = &server.advanced_config.resource_pack.bedrock;
                 let resource_packs = Self::offered_packs(server, shared.as_deref())
@@ -84,9 +106,13 @@ impl BedrockClient {
                     include_editor_packs: false,
                 })
                 .await;
+                *stack_sent = true;
             }
             SResourcePackClientResponse::STATUS_COMPLETED => {
                 debug!("Bedrock: SResourcePackResponse::STATUS_COMPLETED");
+                if !*stack_sent {
+                    return;
+                }
                 let player = self.player.load_full();
                 if let Some(player) = player.as_ref() {
                     if self.is_closed()
@@ -101,6 +127,7 @@ impl BedrockClient {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .clear();
+                    drop(stack_sent);
                     player
                         .world()
                         .spawn_bedrock_player(&server.basic_config, player.clone(), server)
@@ -267,6 +294,13 @@ impl BedrockClient {
         packet: SResourcePackChunkRequest,
         _server: &Arc<Server>,
     ) {
+        if self.is_closed()
+            || self
+                .initial_spawn_started
+                .load(std::sync::atomic::Ordering::Acquire)
+        {
+            return;
+        }
         debug!(
             "Bedrock: SResourcePackChunkRequest for pack {} chunk {}",
             packet.pack_id, packet.chunk_index
@@ -316,6 +350,49 @@ impl BedrockClient {
 mod tests {
     use super::*;
     use uuid::Uuid;
+
+    #[tokio::test]
+    async fn pack_responses_cannot_restart_pack_exchange_after_spawn() {
+        use crate::net::bedrock::play_input_session;
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (server, world, player, client) = play_input_session(&directory).await;
+        client.set_player(player);
+        let response = |response| SResourcePackClientResponse {
+            response,
+            download_size: 0,
+            pack_ids: Vec::new(),
+        };
+        client
+            .handle_resource_pack_response(
+                response(SResourcePackClientResponse::STATUS_COMPLETED),
+                &server,
+            )
+            .await;
+        assert!(!client.initial_spawn_started.load(Relaxed));
+
+        client
+            .handle_resource_pack_response(
+                response(SResourcePackClientResponse::STATUS_HAVE_ALL_PACKS),
+                &server,
+            )
+            .await;
+        assert!(*client.activity.pack_stack_sent.lock().await);
+        client.initial_spawn_started.store(true, Relaxed);
+        client
+            .handle_resource_pack_response(
+                response(SResourcePackClientResponse::STATUS_REFUSED),
+                &server,
+            )
+            .await;
+        assert!(!client.is_closed());
+
+        client.clear_player();
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+    }
 
     #[test]
     fn resolve_pack_path_custom_file() {
