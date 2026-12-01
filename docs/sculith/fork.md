@@ -185,6 +185,9 @@ Pending transfers are discarded if the connection closes.
 Closed connections detach and clean up their inventory on the owning world. Leave
 callbacks run between those steps. Saving uses the resulting player snapshot, and
 the account can load again when the disconnect save finishes.
+When a Java player respawns, Bedrock viewers receive the same player spawn
+and equipment snapshot used for ordinary tracking, including both hands and
+armor. The snapshot follows the final `AddPlayer` for the respawned actor.
 A bed, respawn anchor or `/spawnpoint` records its world directory and dimension.
 After a restart, respawning uses that owner even if the player died in a different
 world with the same dimension. An unavailable owner sends the player to the current

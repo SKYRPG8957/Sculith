@@ -4812,7 +4812,6 @@ impl World {
             return;
         }
 
-        let (player_list, add_player) = subject.bedrock_spawn_packets();
         let remove = CRemoveActor::new(VarLong(subject.entity_id().into()));
 
         let Some(tracked) = self.entity_tracker.get_tracked_entity(subject.entity_id()) else {
@@ -4823,8 +4822,7 @@ impl World {
                 && let ClientPlatform::Bedrock(client) = recipient.client.as_ref()
             {
                 client.try_enqueue_client_packet(&remove);
-                client.try_enqueue_client_packet(&player_list);
-                client.try_enqueue_client_packet(&add_player);
+                subject.send_bedrock_spawn_packet(client);
             }
         }
     }
