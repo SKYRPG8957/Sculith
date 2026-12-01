@@ -111,7 +111,7 @@ pub mod arg_flags {
     pub const ARG_FLAG_CHAINED_COMMAND: u32 = 0x8000000;
 }
 
-/// Identifiers for built-in Bedrock command argument types.
+/// Identifiers for built-in command argument types in Bedrock protocol 2225.
 pub mod arg_types {
     pub const ARG_TYPE_INT: u32 = 0x01;
     pub const ARG_TYPE_FLOAT: u32 = 0x03;
@@ -121,16 +121,16 @@ pub mod arg_types {
     pub const ARG_TYPE_COMPARE_OPERATOR: u32 = 0x07;
     pub const ARG_TYPE_TARGET: u32 = 0x08;
     pub const ARG_TYPE_WILDCARD_TARGET: u32 = 0x0a;
-    pub const ARG_TYPE_FILE_PATH: u32 = 0x0f;
+    pub const ARG_TYPE_FILE_PATH: u32 = 0x11;
     pub const ARG_TYPE_INT_RANGE: u32 = 0x17;
-    pub const ARG_TYPE_EQUIPMENT_SLOT: u32 = 0x26;
-    pub const ARG_TYPE_STRING: u32 = 0x27;
-    pub const ARG_TYPE_BLOCK_POS: u32 = 0x2d;
-    pub const ARG_TYPE_ENTITY_POS: u32 = 0x2e;
-    pub const ARG_TYPE_RAW_TEXT: u32 = 0x33;
-    pub const ARG_TYPE_JSON: u32 = 0x36;
-    pub const ARG_TYPE_MESSAGE: u32 = 0x3c;
-    /// Nested command argument in Bedrock protocol 2225.
+    pub const ARG_TYPE_EQUIPMENT_SLOT: u32 = 0x2f;
+    pub const ARG_TYPE_STRING: u32 = 0x38;
+    pub const ARG_TYPE_BLOCK_POS: u32 = 0x40;
+    pub const ARG_TYPE_ENTITY_POS: u32 = 0x41;
+    /// An entire message, including selectors, as used by /tell and /say.
+    pub const ARG_TYPE_MESSAGE: u32 = 0x44;
+    pub const ARG_TYPE_RAW_TEXT: u32 = 0x46;
+    pub const ARG_TYPE_JSON: u32 = 0x4a;
     pub const ARG_TYPE_COMMAND: u32 = 0x5a;
 }
 
