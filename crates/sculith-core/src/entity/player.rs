@@ -276,6 +276,7 @@ use pumpkin_data::{
     Block, BlockState, BlockStateId, Enchantment, screen::WindowType, tag, translation,
 };
 use pumpkin_inventory::crafting::crafting_inventory::CraftingInventory;
+use pumpkin_inventory::double::DoubleInventory;
 use pumpkin_inventory::generic_container_screen_handler::GenericContainerScreenHandler;
 use pumpkin_inventory::mount_screen_handler::MountScreenHandler;
 use pumpkin_inventory::player::{
@@ -329,7 +330,7 @@ use sculith_world::cylindrical_chunk_iterator::Cylindrical;
 use sculith_world::world::BlockFlags;
 
 use crate::block;
-use crate::block::blocks::straw_bed::StrawBedBlock;
+use crate::block::blocks::{chests::paired_chest_for_inventory, straw_bed::StrawBedBlock};
 use crate::command::context::command_source::CommandSource;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::{CommandSender, client_suggestions};
@@ -3498,7 +3499,7 @@ impl Player {
             drop(current_screen_handler_guard);
             let is_invalid = current_screen_handler
                 .try_lock()
-                .is_ok_and(|screen_handler| !screen_handler.can_use(self));
+                .is_ok_and(|screen_handler| !self.can_use_screen(&*screen_handler));
 
             if is_invalid {
                 if let Some(p) = self.world().get_player_by_uuid(self.gameprofile.id) {
@@ -7062,6 +7063,29 @@ impl Player {
         self.living_entity.try_hold_effect_edit()
     }
 
+    pub(crate) fn can_use_screen(&self, handler: &dyn ScreenHandler) -> bool {
+        if !handler.can_use(self) {
+            return false;
+        }
+        let Some(position) = self.open_container_pos.load() else {
+            return true;
+        };
+        let Some(inventory) = handler
+            .as_any()
+            .downcast_ref::<GenericContainerScreenHandler>()
+            .and_then(|screen| screen.inventory.as_any().downcast_ref::<DoubleInventory>())
+        else {
+            return true;
+        };
+
+        // An open double chest retains both Arc inventories even if a half
+        // is replaced. Compare the live pair before using or syncing the screen.
+        let world = self.world();
+        world.get_block_entity(&position).is_some_and(|chest| {
+            paired_chest_for_inventory(&world, &position, &chest, inventory).is_some()
+        })
+    }
+
     pub fn close_handled_screen(&self) {
         let _screen_edit = self.hold_bedrock_inventory_edit();
         let (sync_id, bedrock_window_type) = {
@@ -7503,7 +7527,7 @@ impl Player {
 
             let b = screen_handler.get_behaviour();
             let sync_id = b.sync_id;
-            let can_use = screen_handler.can_use(self.as_ref());
+            let can_use = self.can_use_screen(&*screen_handler);
             let is_slot_valid = screen_handler.is_slot_valid(i32::from(packet.slot));
             let available_slots = b.slots.len();
 
@@ -7807,7 +7831,7 @@ impl Player {
 
         let transfer = if let Some(target) = storage_click_target(&*screen_handler, &packet) {
             if i32::from(screen_handler.sync_id()) != packet.sync_id.0
-                || !screen_handler.can_use(self.as_ref())
+                || !self.can_use_screen(&*screen_handler)
             {
                 screen_handler.sync_state();
                 return;

@@ -670,7 +670,7 @@ impl InventoryPlan {
         if mode == GameMode::Spectator || (creative && mode != GameMode::Creative) {
             return Err(());
         }
-        if !handler.can_use(player.as_ref()) {
+        if !player.can_use_screen(&*handler) {
             return Err(());
         }
         let slots = handler.get_behaviour().slots.clone();
@@ -1063,7 +1063,7 @@ impl InventoryPlan {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if handler.get_behaviour().slots.len() != self.slots.len()
-            || !handler.can_use(player.as_ref())
+            || !player.can_use_screen(&*handler)
         {
             return false;
         }

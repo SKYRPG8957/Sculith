@@ -1167,9 +1167,10 @@ When terrain autosave and player saving are enabled, Java quick moves and
 number-key swaps and Bedrock direct slot transfers between a player and a chest,
 trapped chest, barrel, or hopper enter a shared checkpoint. A double chest includes
 both of its live halves in the same checkpoint, including Bedrock direct transfers
-between the halves. A transfer across storage boundaries requires the open
-double chest's backing inventories to match the live pair. A replaced or
-disconnected half closes the stale screen when the player attempts the transfer.
+between the halves. Both editions validate the backing inventories against the
+live pair before processing a transfer. If either half is replaced or the link
+changes, open double-chest screens close on the next player tick that can
+validate the pair.
 
 Java cursor pickup, placement, double-click collection, and drag completion
 enter the same checkpoint when they change a storage container. Bedrock stack
