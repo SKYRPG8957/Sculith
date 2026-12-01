@@ -1,7 +1,7 @@
 use pumpkin_data::{
     data_component_impl::{
-        DyedColorImpl, EnchantmentsImpl, LoreImpl, PotionContentsImpl, StoredEnchantmentsImpl,
-        TrimImpl,
+        DyedColorImpl, EnchantmentGlintOverrideImpl, EnchantmentsImpl, LoreImpl,
+        PotionContentsImpl, StoredEnchantmentsImpl, TrimImpl,
     },
     item::Item,
     item_stack::{ItemStack, bedrock},
@@ -37,6 +37,7 @@ pub(super) fn item_nbt(stack: &ItemStack) -> Nbt {
             .get_data_component::<EnchantmentsImpl>()
             .map(|data| data.enchantment.as_ref())
     };
+    let mut wrote_ench = false;
     if let Some(enchantments) = enchantments {
         let entries: Vec<_> = enchantments
             .iter()
@@ -44,7 +45,16 @@ pub(super) fn item_nbt(stack: &ItemStack) -> Nbt {
             .collect();
         if !entries.is_empty() {
             data.put_list("ench", entries);
+            wrote_ench = true;
         }
+    }
+    if !wrote_ench
+        && stack
+            .get_data_component::<EnchantmentGlintOverrideImpl>()
+            .is_some_and(|override_glint| override_glint.glint)
+    {
+        // Bedrock은 빈 `ench` 목록으로 커스텀 아이템/갑옷의 인챈트 광택을 렌더링한다.
+        data.put_list("ench", Vec::new());
     }
     if let Some(color) = stack.get_data_component::<DyedColorImpl>() {
         // Inventory and equipment use opaque ARGB; the shared stack holds RGB.

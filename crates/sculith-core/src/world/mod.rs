@@ -3991,6 +3991,8 @@ impl World {
             .await;
 
         let (groups, entries) = CREATIVE_CONTENT.get_or_init(|| {
+            use crate::net::bedrock::play::player_inventory::decode_bedrock_creative_nbt;
+
             let groups = pumpkin_data::bedrock_creative::CREATIVE_GROUPS
                 .iter()
                 .map(|g| {
@@ -4008,7 +4010,7 @@ impl World {
                             stack_size: 1,
                             aux_value: VarUInt(g.icon_item_aux_value),
                             block_runtime_id: VarInt(0),
-                            nbt_data: pumpkin_nbt::Nbt::default(),
+                            nbt_data: decode_bedrock_creative_nbt(g.icon_nbt_b64),
                             place_on_blocks: Vec::new(),
                             destroy_blocks: Vec::new(),
                             shield_blocking_tick: 0,
@@ -4035,7 +4037,7 @@ impl World {
                         stack_size: 1,
                         aux_value: VarUInt(e.item_aux_value),
                         block_runtime_id: VarInt(0),
-                        nbt_data: pumpkin_nbt::Nbt::default(),
+                        nbt_data: decode_bedrock_creative_nbt(e.nbt_b64),
                         place_on_blocks: Vec::new(),
                         destroy_blocks: Vec::new(),
                         shield_blocking_tick: 0,

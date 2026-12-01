@@ -4,9 +4,7 @@ use std::{
 };
 
 use pumpkin_data::{
-    data_component_impl::{
-        ConsumableImpl, ConsumeAnimation, EquipmentSlot, EquippableImpl, FoodImpl,
-    },
+    data_component_impl::{ConsumableImpl, ConsumeAnimation, EquipmentSlot, FoodImpl},
     item_stack::ItemStack,
 };
 use pumpkin_inventory::{
@@ -244,7 +242,7 @@ pub mod player_action;
 pub mod player_auth_input;
 pub mod player_block_action;
 pub mod player_hotbar;
-mod player_inventory;
+pub(crate) mod player_inventory;
 mod regional_block_use;
 pub mod request_ability;
 pub mod request_chunk_radius;

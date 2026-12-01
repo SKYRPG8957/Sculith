@@ -1,8 +1,13 @@
-use std::sync::{Arc, Mutex, atomic::Ordering::Relaxed};
+use std::{
+    borrow::Cow,
+    io::Cursor,
+    sync::{Arc, Mutex, atomic::Ordering::Relaxed},
+};
 
+use base64::Engine as _;
 use bytes::Bytes;
 use pumpkin_data::{
-    data_component_impl::BlocksAttacksImpl,
+    data_component_impl::{BlocksAttacksImpl, EnchantmentsImpl, StoredEnchantmentsImpl},
     item::{Item, JavaToBedrockItemMapping},
     item_stack::{ItemStack, bedrock},
     statistic::StatisticCategory,
@@ -617,6 +622,19 @@ fn player_slot(player: &Player, slot: &dyn Slot) -> Option<usize> {
     }
 }
 
+/// 크리에이티브 카탈로그의 Base64 Bedrock 디스크 NBT를 복원한다.
+pub(crate) fn decode_bedrock_creative_nbt(nbt_b64: &str) -> pumpkin_nbt::Nbt {
+    if nbt_b64.is_empty() {
+        return pumpkin_nbt::Nbt::default();
+    }
+    let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(nbt_b64) else {
+        return pumpkin_nbt::Nbt::default();
+    };
+    let mut cursor = Cursor::new(bytes.as_slice());
+    let mut reader = pumpkin_nbt::deserializer::NbtReadHelperBedrockDisk::new(&mut cursor);
+    pumpkin_nbt::Nbt::read(&mut reader).unwrap_or_default()
+}
+
 fn creative_stack(network_id: u32) -> Option<ItemStack> {
     let index = network_id.checked_sub(1)? as usize;
     let entry = pumpkin_data::bedrock_creative::CREATIVE_ENTRIES.get(index)?;
@@ -630,6 +648,21 @@ fn creative_stack(network_id: u32) -> Option<ItemStack> {
     let mut stack = ItemStack::new(limit, item);
     if let Some(contents) = contents {
         stack.set_data_component(contents);
+    }
+    if !entry.nbt_b64.is_empty() {
+        let nbt = decode_bedrock_creative_nbt(entry.nbt_b64);
+        let enchantments = bedrock::enchantments_from_nbt(&nbt);
+        if !enchantments.is_empty() {
+            if item.id == Item::ENCHANTED_BOOK.id {
+                stack.set_data_component(StoredEnchantmentsImpl {
+                    enchantment: Cow::Owned(enchantments),
+                });
+            } else {
+                stack.set_data_component(EnchantmentsImpl {
+                    enchantment: Cow::Owned(enchantments),
+                });
+            }
+        }
     }
     Some(stack)
 }
@@ -1717,6 +1750,42 @@ mod tests {
             assert_eq!(effects[0].2, amplifier);
             assert_eq!((effects[0].1 as f32 * scale.scale) as i32, duration);
         }
+    }
+
+    #[test]
+    fn creative_bedrock_enchanted_books_keep_stored_enchantments() {
+        use pumpkin_data::enchantment::Enchantment;
+
+        let group = pumpkin_data::bedrock_creative::CREATIVE_GROUPS
+            .iter()
+            .find(|group| group.name == "itemGroup.name.enchantedBook")
+            .unwrap();
+        let group_nbt = decode_bedrock_creative_nbt(group.icon_nbt_b64);
+        assert_eq!(
+            bedrock::enchantments_from_nbt(&group_nbt),
+            [(&Enchantment::PROTECTION, 1)]
+        );
+
+        let prot4_index = pumpkin_data::bedrock_creative::CREATIVE_ENTRIES
+            .iter()
+            .position(|entry| {
+                if entry.item_id != BedrockItem::ENCHANTED_BOOK.id {
+                    return false;
+                }
+                let nbt = decode_bedrock_creative_nbt(entry.nbt_b64);
+                bedrock::enchantments_from_nbt(&nbt) == [(&Enchantment::PROTECTION, 4)]
+            })
+            .unwrap();
+        let stack = creative_stack(u32::try_from(prot4_index + 1).unwrap()).unwrap();
+        assert_eq!(stack.item, &Item::ENCHANTED_BOOK);
+        let stored = stack.get_data_component::<StoredEnchantmentsImpl>().unwrap();
+        assert_eq!(stored.enchantment.as_ref(), [(&Enchantment::PROTECTION, 4)]);
+
+        let descriptor = NetworkItemDescriptor::from(&stack);
+        assert_eq!(
+            bedrock::enchantments_from_nbt(&descriptor.nbt_data),
+            [(&Enchantment::PROTECTION, 4)]
+        );
     }
 
     #[test]

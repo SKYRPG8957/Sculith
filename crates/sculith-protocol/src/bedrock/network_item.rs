@@ -909,6 +909,31 @@ mod tests {
     }
 
     #[test]
+    fn writes_glint_override_as_empty_bedrock_ench_list() {
+        use pumpkin_data::data_component_impl::EnchantmentGlintOverrideImpl;
+
+        let mut glowing = ItemStack::new(1, &Item::DIAMOND_CHESTPLATE);
+        glowing.set_data_component(EnchantmentGlintOverrideImpl { glint: true });
+        let mut equipment = Vec::new();
+        NetworkItemDescriptor::from(&glowing)
+            .write(&mut equipment)
+            .unwrap();
+        let equipment = NetworkItemDescriptor::read(&mut equipment.as_slice()).unwrap();
+        let mut inventory = Vec::new();
+        NetworkItemStackDescriptor::from(&glowing)
+            .write(&mut inventory)
+            .unwrap();
+        let inventory = NetworkItemDescriptor::read(&mut inventory.as_slice()).unwrap();
+        for nbt in [&equipment.nbt_data, &inventory.nbt_data] {
+            assert_eq!(nbt.get_list("ench"), Some([].as_slice()));
+        }
+
+        let mut suppressed = ItemStack::new(1, &Item::DIAMOND_CHESTPLATE);
+        suppressed.set_data_component(EnchantmentGlintOverrideImpl { glint: false });
+        assert!(NetworkItemDescriptor::from(&suppressed).nbt_data.is_empty());
+    }
+
+    #[test]
     fn writes_armor_appearance_to_bedrock_equipment_and_inventory() {
         use pumpkin_data::{
             data_component_impl::{DyedColorImpl, LoreImpl, TrimImpl},

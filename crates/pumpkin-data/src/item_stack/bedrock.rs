@@ -208,3 +208,22 @@ pub fn enchantment_tag(enchantment: &Enchantment, level: i32) -> Option<NbtTag> 
     entry.put_short("lvl", level);
     Some(NbtTag::Compound(entry))
 }
+
+/// Bedrock 아이템 NBT의 `ench` 목록에서 인챈트와 레벨을 복원한다.
+#[must_use]
+pub fn enchantments_from_nbt(nbt: &pumpkin_nbt::Nbt) -> Vec<(&'static Enchantment, i32)> {
+    let Some(list) = nbt.get_list("ench") else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter_map(|tag| {
+            let compound = tag.extract_compound()?;
+            let id = compound.get_short("id")?;
+            let level = i32::from(compound.get_short("lvl")?);
+            if level <= 0 {
+                return None;
+            }
+            Some((enchantment_by_id(id)?, level))
+        })
+        .collect()
+}

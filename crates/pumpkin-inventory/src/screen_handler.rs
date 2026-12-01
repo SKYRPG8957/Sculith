@@ -70,6 +70,24 @@ pub const fn player_screen_equipment_slot(screen_slot: usize) -> Option<Equipmen
         _ => None,
     }
 }
+
+fn notify_swap_equipment(
+    player: &dyn InventoryPlayer,
+    slot: &EquipmentSlot,
+    before: &ItemStack,
+    after: &ItemStack,
+) {
+    if !before.are_items_and_components_equal(after) || before.item_count != after.item_count {
+        player.enqueue_equipment_change(
+            slot,
+            if after.is_empty() {
+                ItemStack::EMPTY
+            } else {
+                after
+            },
+        );
+    }
+}
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::{any::Any, collections::HashMap, sync::Arc};
@@ -1379,6 +1397,17 @@ pub trait ScreenHandler: Send + Sync {
                 return;
             }
             let player_inventory = player.get_inventory();
+            let slot_equipment = self
+                .window_type()
+                .is_none()
+                .then(|| player_screen_equipment_slot(slot_index as usize))
+                .flatten();
+            let offhand_slot = PlayerInventory::OFF_HAND_SLOT;
+            let offhand_before = (button == 40 && slot_equipment != Some(EquipmentSlot::OFF_HAND))
+                .then(|| player_inventory.get_stack(offhand_slot));
+            let selected_slot = usize::from(player_inventory.get_selected_slot());
+            let main_hand_before = (button as usize == selected_slot)
+                .then(|| player_inventory.get_stack(selected_slot));
             let mut button_stack = player_inventory.get_stack(button as usize);
             let source_slot = self.get_behaviour().slots[slot_index as usize].clone();
             let source_stack = source_slot.get_cloned_stack();
@@ -1415,7 +1444,7 @@ pub trait ScreenHandler: Send + Sync {
                         player_inventory.set_stack(button as usize, button_stack);
                         source_slot.on_take_item(player, &source_stack);
 
-                        let mut displaced_stack = source_stack;
+                        let mut displaced_stack = source_stack.clone();
                         player_inventory.insert_stack_anywhere(&mut displaced_stack);
                         if !displaced_stack.is_empty() {
                             player.drop_item(displaced_stack, true);
@@ -1425,6 +1454,20 @@ pub trait ScreenHandler: Send + Sync {
                         source_slot.set_stack(button_stack);
                         source_slot.on_take_item(player, &source_stack);
                     }
+                }
+
+                // 숫자키/F 스왑으로 변경된 갑옷·양손 장비를 Bedrock 및 Java 관전자에게 전파한다.
+                if let Some(eq_slot) = slot_equipment {
+                    let after = source_slot.get_cloned_stack();
+                    notify_swap_equipment(player, &eq_slot, &source_stack, &after);
+                }
+                if let Some(before) = offhand_before {
+                    let after = player_inventory.get_stack(offhand_slot);
+                    notify_swap_equipment(player, &EquipmentSlot::OFF_HAND, &before, &after);
+                }
+                if let Some(before) = main_hand_before {
+                    let after = player_inventory.get_stack(selected_slot);
+                    notify_swap_equipment(player, &EquipmentSlot::MAIN_HAND, &before, &after);
                 }
             }
         }

@@ -39,6 +39,8 @@ struct CreativeGroupJson {
 #[derive(Deserialize)]
 struct CreativeIconJson {
     id: String,
+    #[serde(default, rename = "nbt_b64")]
+    nbt_b64: String,
 }
 
 #[derive(Deserialize)]
@@ -48,6 +50,8 @@ struct CreativeItemJson {
     group_id: u32,
     #[serde(default)]
     damage: u32,
+    #[serde(default, rename = "nbt_b64")]
+    nbt_b64: String,
 }
 
 pub fn build() -> TokenStream {
@@ -82,12 +86,14 @@ pub fn build() -> TokenStream {
                 .get(&group.icon.id)
                 .copied()
                 .unwrap_or_default();
+            let icon_nbt_b64 = group.icon.nbt_b64;
             quote! {
                 CreativeGroup {
                     category: #category,
                     name: #name,
                     icon_item_id: #icon_item_id,
                     icon_item_aux_value: 0,
+                    icon_nbt_b64: #icon_nbt_b64,
                 }
             }
         });
@@ -95,11 +101,13 @@ pub fn build() -> TokenStream {
             let item_id = bedrock_items_map.get(&item.id).copied()?;
             let item_aux_value = item.damage;
             let group_index = item.group_id;
+            let nbt_b64 = item.nbt_b64;
             Some(quote! {
                 CreativeEntry {
                     item_id: #item_id,
                     item_aux_value: #item_aux_value,
                     group_index: #group_index,
+                    nbt_b64: #nbt_b64,
                 }
             })
         });
@@ -147,6 +155,7 @@ pub fn build() -> TokenStream {
                         name: #name,
                         icon_item_id: #icon_item_id,
                         icon_item_aux_value: #icon_item_aux_value,
+                        icon_nbt_b64: "",
                     }
                 });
             }
@@ -167,6 +176,7 @@ pub fn build() -> TokenStream {
                                 item_id: #id,
                                 item_aux_value: #item_aux_value,
                                 group_index: #group_index,
+                                nbt_b64: "",
                             }
                         });
                     }
@@ -188,6 +198,7 @@ fn creative_tokens(group_tokens: Vec<TokenStream>, entry_tokens: Vec<TokenStream
             pub name: &'static str,
             pub icon_item_id: i16,
             pub icon_item_aux_value: u32,
+            pub icon_nbt_b64: &'static str,
         }
 
         #[derive(Clone, Copy)]
@@ -195,6 +206,7 @@ fn creative_tokens(group_tokens: Vec<TokenStream>, entry_tokens: Vec<TokenStream
             pub item_id: i16,
             pub item_aux_value: u32,
             pub group_index: u32,
+            pub nbt_b64: &'static str,
         }
 
         pub const CREATIVE_GROUPS: &[CreativeGroup; #groups_len] = &[

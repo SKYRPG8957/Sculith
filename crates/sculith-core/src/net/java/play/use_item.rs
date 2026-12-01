@@ -87,8 +87,6 @@ impl JavaClient {
     }
 
     fn prepare_hand_item_for_use(player: &Arc<Player>, hand: Hand, held: &mut ItemStack) {
-        let inventory = player.inventory();
-
         let group = held
             .get_use_cooldown()
             .and_then(|c| c.cooldown_group.clone())
@@ -118,65 +116,7 @@ impl JavaClient {
                     .set_active_hand(hand, held.clone(), held.get_max_use_time());
             }
         }
-        let equipment_slot = held
-            .get_data_component::<EquippableImpl>()
-            .filter(|equippable| {
-                equippable.swappable
-                    && (equippable.slot.slot_type()
-                        == pumpkin_data::data_component_impl::EquipmentType::HumanoidArmor
-                        || matches!(equippable.slot, EquipmentSlot::OffHand(_)))
-                    && equippable.allowed_entities.as_ref().is_none_or(|allowed| {
-                        allowed.contains(&pumpkin_data::entity::EntityType::PLAYER)
-                    })
-            })
-            .map(|equippable| equippable.slot.clone());
-        if let Some(slot) = equipment_slot {
-            // The equipment lock has to be released before touching the hand again:
-            // the off hand lives in the same map, so holding it here would deadlock.
-            let current_equipped = inventory
-                .entity_equipment
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(&slot);
-            let gamemode = player.gamemode.load();
-            if (current_equipped.has_prevent_armor_change() && gamemode != GameMode::Creative)
-                || current_equipped.are_items_and_components_equal(held)
-            {
-                return;
-            }
-
-            let equipped = if held.item_count <= 1 {
-                let swapped_to_eq = if gamemode == GameMode::Creative {
-                    held.clone()
-                } else {
-                    held.copy_with_count(1)
-                };
-                if gamemode != GameMode::Creative || !current_equipped.is_empty() {
-                    *held = current_equipped;
-                }
-                swapped_to_eq
-            } else {
-                let swapped_to_eq = held.copy_with_count(1);
-                held.decrement_unless_creative(gamemode, 1);
-                if !current_equipped.is_empty() {
-                    inventory.offer(current_equipped, false, player.as_ref());
-                }
-                swapped_to_eq
-            };
-
-            player.enqueue_equipment_change(&slot, &equipped);
-            inventory
-                .entity_equipment
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .put(&slot, equipped);
-            inventory.set_stack_in_hand(hand, held.clone());
-            player
-                .player_screen_handler
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .send_content_updates();
-        }
+        player.try_equip_held_item(hand, held);
     }
 
     fn should_continue_use_after_fish_event(

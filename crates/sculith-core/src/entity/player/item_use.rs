@@ -1,9 +1,15 @@
 use std::sync::Arc;
 
 use pumpkin_data::{
-    Block, BlockStateId, data_component_impl::EquipmentSlot, item_stack::ItemStack,
+    Block, BlockStateId,
+    data_component_impl::{EquipmentSlot, EquipmentType, EquippableImpl},
+    entity::EntityType,
+    item_stack::ItemStack,
 };
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
+use pumpkin_inventory::{
+    player::player_inventory::PlayerInventory,
+    screen_handler::{InventoryPlayer, ScreenHandler},
+};
 use sculith_protocol::{
     codec::item_stack_seralizer::ItemStackSerializer, java::client::play::CSetPlayerInventory,
 };
@@ -113,6 +119,61 @@ impl ItemUseSnapshot {
 }
 
 impl Player {
+    pub(crate) fn try_equip_held_item(&self, hand: Hand, held: &mut ItemStack) {
+        let equipment_slot = held
+            .get_data_component::<EquippableImpl>()
+            .filter(|equippable| {
+                let allowed = equippable.allowed_entities.as_ref();
+                equippable.swappable
+                    && (equippable.slot.slot_type() == EquipmentType::HumanoidArmor
+                        || matches!(equippable.slot, EquipmentSlot::OffHand(_)))
+                    && allowed.is_none_or(|ids| ids.contains(&EntityType::PLAYER))
+            })
+            .map(|equippable| equippable.slot.clone());
+        let Some(slot) = equipment_slot else {
+            return;
+        };
+
+        // 오프핸드도 같은 장비 맵에 있으므로 손 슬롯을 수정하기 전에 락을 해제한다.
+        let current_equipped = self
+            .inventory
+            .entity_equipment
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(&slot);
+        let gamemode = self.gamemode.load();
+        if (current_equipped.has_prevent_armor_change() && gamemode != GameMode::Creative)
+            || current_equipped.are_items_and_components_equal(held)
+        {
+            return;
+        }
+
+        // 크리에이티브 복사 장착 시에도 새 스택 UID를 발급해 Bedrock 요청 ID 충돌을 막는다.
+        let equipped = held.copy_with_count(1);
+        if held.item_count <= 1 {
+            if gamemode != GameMode::Creative || !current_equipped.is_empty() {
+                *held = current_equipped;
+            }
+        } else {
+            held.decrement_unless_creative(gamemode, 1);
+            if !current_equipped.is_empty() {
+                self.inventory.offer(current_equipped, false, self);
+            }
+        }
+
+        self.enqueue_equipment_change(&slot, &equipped);
+        self.inventory
+            .entity_equipment
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .put(&slot, equipped);
+        self.inventory.set_stack_in_hand(hand, held.clone());
+        self.player_screen_handler
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .send_content_updates();
+    }
+
     pub(crate) fn correct_clicked_blocks(
         &self,
         position: BlockPos,

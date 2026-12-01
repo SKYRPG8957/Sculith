@@ -297,6 +297,7 @@ mod tests {
     struct TestPlayer {
         inventory: Arc<PlayerInventory>,
         creative: bool,
+        equipment_changes: Mutex<Vec<(EquipmentSlot, ItemStack)>>,
     }
 
     impl InventoryPlayer for TestPlayer {
@@ -327,7 +328,12 @@ mod tests {
         fn enqueue_property_packet(&self, _: &CSetContainerProperty, _: Option<WindowType>) {}
         fn enqueue_slot_set_packet(&self, _: &CSetPlayerInventory) {}
         fn enqueue_set_held_item_packet(&self, _: &CSetSelectedSlot) {}
-        fn enqueue_equipment_change(&self, _: &EquipmentSlot, _: &ItemStack) {}
+        fn enqueue_equipment_change(&self, slot: &EquipmentSlot, stack: &ItemStack) {
+            self.equipment_changes
+                .lock()
+                .unwrap()
+                .push((slot.clone(), stack.clone()));
+        }
         fn award_experience(&self, _amount: i32) {}
         fn increment_stat(&self, _: StatisticCategory, _: i32, _: i32) {}
         fn play_block_sound(&self, _: Sound, _: f32) {}
@@ -342,6 +348,7 @@ mod tests {
         let player = TestPlayer {
             inventory: inv,
             creative,
+            equipment_changes: Mutex::new(Vec::new()),
         };
         (handler, player)
     }
@@ -379,6 +386,7 @@ mod tests {
         let creative_player = TestPlayer {
             inventory: survival_player.inventory,
             creative: true,
+            equipment_changes: Mutex::new(Vec::new()),
         };
         handler.on_slot_click(5, 0, SlotActionType::QuickMove, &creative_player);
         assert!(handler.get_slot(5).get_stack().is_empty());
@@ -429,5 +437,30 @@ mod tests {
         handler.on_slot_click(-999, 2, SlotActionType::QuickCraft, &player); // end left drag
         assert_eq!(handler.get_slot(12).get_stack().item_count, 1);
         assert_eq!(handler.get_slot(13).get_stack().item_count, 1);
+    }
+
+    #[test]
+    fn swap_key_broadcasts_armor_and_offhand_equipment_changes() {
+        let (mut handler, player) = make_handler(false);
+        let mut chestplate = ItemStack::new(1, &Item::DIAMOND_CHESTPLATE);
+        chestplate.add_enchantment(&Enchantment::PROTECTION, 4);
+        player.inventory.set_stack(2, chestplate);
+
+        handler.on_slot_click(6, 2, SlotActionType::Swap, &player);
+        {
+            let changes = player.equipment_changes.lock().unwrap();
+            assert_eq!(changes.len(), 1);
+            assert_eq!(changes[0].0, EquipmentSlot::CHEST);
+            assert_eq!(changes[0].1.item.id, Item::DIAMOND_CHESTPLATE.id);
+        }
+
+        player.equipment_changes.lock().unwrap().clear();
+        handler.on_slot_click(6, 40, SlotActionType::Swap, &player);
+        let changes = player.equipment_changes.lock().unwrap();
+        assert_eq!(changes.len(), 2);
+        assert_eq!(changes[0].0, EquipmentSlot::CHEST);
+        assert!(changes[0].1.is_empty());
+        assert_eq!(changes[1].0, EquipmentSlot::OFF_HAND);
+        assert_eq!(changes[1].1.item.id, Item::DIAMOND_CHESTPLATE.id);
     }
 }
