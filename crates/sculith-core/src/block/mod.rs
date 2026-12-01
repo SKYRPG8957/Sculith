@@ -520,40 +520,62 @@ pub fn drop_loot(
     experience: bool,
     params: &LootContextParameters,
 ) {
-    if let Some(loot_table) = block.loot_table.and_then(|key| world.get_loot_table(key)) {
-        let seed: i64 = rand::random();
-        let params = LootContextParameters {
-            world: Some(world),
-            tool: Some(
-                params
-                    .tool
-                    .clone()
-                    .unwrap_or_else(|| ItemStack::EMPTY.clone()),
-            ),
-            ..params.clone()
+    let items = roll_block_drops(world, block, params);
+    publish_block_drops(world, block, pos, experience, params, items, || {
+        world.get_block_entity(pos)
+    });
+}
+
+pub(crate) fn roll_block_drops(
+    world: &Arc<World>,
+    block: &Block,
+    params: &LootContextParameters,
+) -> Vec<ItemStack> {
+    let Some(loot_table) = block.loot_table.and_then(|key| world.get_loot_table(key)) else {
+        return Vec::new();
+    };
+    let params = LootContextParameters {
+        world: Some(world),
+        tool: Some(
+            params
+                .tool
+                .clone()
+                .unwrap_or_else(|| ItemStack::EMPTY.clone()),
+        ),
+        ..params.clone()
+    };
+    crate::world::loot::generate_loot_from_handle(&loot_table, rand::random(), &params)
+}
+
+pub(crate) fn publish_block_drops(
+    world: &Arc<World>,
+    block: &Block,
+    pos: &BlockPos,
+    experience: bool,
+    params: &LootContextParameters,
+    items: Vec<ItemStack>,
+    block_entity: impl FnOnce() -> Option<Arc<dyn entities::BlockEntity>>,
+) {
+    if !items.is_empty() {
+        let mut event = crate::plugin::block::block_drop_item::BlockDropItemEvent {
+            block_pos: *pos,
+            world: world.clone(),
+            player: None,
+            items,
+            cancelled: false,
         };
-        let items = crate::world::loot::generate_loot_from_handle(&loot_table, seed, &params);
-        if !items.is_empty() {
-            let mut event = crate::plugin::block::block_drop_item::BlockDropItemEvent {
-                block_pos: *pos,
-                world: world.clone(),
-                player: None,
-                items,
-                cancelled: false,
-            };
-            if let Some(server) = world.server.upgrade() {
-                server.plugin_manager.fire_blocking(&server, &mut event);
-            }
-            if !event.cancelled {
-                let block_entity = world.get_block_entity(pos);
-                for mut stack in event.items {
-                    if let Some(block_entity) = &block_entity
-                        && Block::from_item_id(stack.item.id) == Some(block)
-                    {
-                        block_entity.collect_item_components(&mut stack);
-                    }
-                    world.drop_stack(pos, stack);
+        if let Some(server) = world.server.upgrade() {
+            server.plugin_manager.fire_blocking(&server, &mut event);
+        }
+        if !event.cancelled {
+            let block_entity = block_entity();
+            for mut stack in event.items {
+                if let Some(block_entity) = &block_entity
+                    && Block::from_item_id(stack.item.id) == Some(block)
+                {
+                    block_entity.collect_item_components(&mut stack);
                 }
+                world.drop_stack(pos, stack);
             }
         }
     }

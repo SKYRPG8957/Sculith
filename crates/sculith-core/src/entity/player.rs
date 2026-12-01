@@ -6287,7 +6287,10 @@ impl Player {
             .is_some_and(|tool| !state.tool_required() || tool.is_correct_for_drops(block));
         let mut flags = BlockFlags::NOTIFY_ALL;
         flags.set(BlockFlags::SKIP_DROPS, !harvest);
-        if world.break_block(position, Some(self), flags).is_none() {
+        if world
+            .break_block_if_current(position, Some(self), flags, Some(state.id))
+            .is_none()
+        {
             return false;
         }
 

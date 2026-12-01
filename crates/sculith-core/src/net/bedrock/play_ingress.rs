@@ -3101,45 +3101,64 @@ pub(super) mod tests {
         (server, world, player, client)
     }
 
-    struct PausedPlacement {
+    struct PausedBlockAction {
         player: uuid::Uuid,
         target: BlockPos,
         entered: mpsc::Sender<()>,
         release: Mutex<mpsc::Receiver<()>>,
     }
 
-    impl EventHandler<crate::plugin::block::block_place::BlockPlaceEvent> for PausedPlacement {
+    impl EventHandler<crate::plugin::block::block_place::BlockPlaceEvent> for PausedBlockAction {
         fn handle_blocking<'a>(
             &'a self,
             _: &'a Arc<Server>,
             event: &'a mut crate::plugin::block::block_place::BlockPlaceEvent,
         ) -> BoxFuture<'a, ()> {
             Box::pin(async move {
-                if event.player.gameprofile.id == self.player && event.block_position == self.target
-                {
-                    self.entered.send(()).unwrap();
-                    self.release
-                        .lock()
-                        .unwrap()
-                        .recv_timeout(Duration::from_secs(10))
-                        .unwrap();
+                self.pause(event.player.gameprofile.id, event.block_position);
+            })
+        }
+    }
+
+    impl PausedBlockAction {
+        fn pause(&self, player: uuid::Uuid, target: BlockPos) {
+            if player == self.player && target == self.target {
+                self.entered.send(()).unwrap();
+                self.release
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(10))
+                    .unwrap();
+            }
+        }
+    }
+
+    impl EventHandler<crate::plugin::block::block_break::BlockBreakEvent> for PausedBlockAction {
+        fn handle_blocking<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut crate::plugin::block::block_break::BlockBreakEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                if let Some(player) = &event.player {
+                    self.pause(player.gameprofile.id, event.block_position);
                 }
             })
         }
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "both transport orders share one test world"
-    )]
-    async fn mixed_placement_contenders_only_consume_the_committed_block() {
+    async fn mixed_block_session(
+        directory: &tempfile::TempDir,
+    ) -> (
+        Arc<Server>,
+        Arc<World>,
+        [Arc<Player>; 2],
+        Arc<BedrockClient>,
+    ) {
         use crate::net::java::{JavaClient, pending::PendingConnection};
-        use sculith_protocol::java::server::play::SUseItemOn;
         use sculith_util::permission::PermissionLvl;
 
-        let directory = tempfile::tempdir().unwrap();
-        let (server, world, bedrock, bedrock_client) = play_input_session(&directory).await;
+        let (server, world, bedrock, bedrock_client) = play_input_session(directory).await;
         let (stream, _peer) = tokio::io::duplex(4096);
         let (read, write) = tokio::io::split(stream);
         let pending = PendingConnection::from_transport(
@@ -3166,7 +3185,6 @@ pub(super) mod tests {
             GameMode::Survival,
         ));
 
-        let java_client = java.client.java().unwrap();
         for (player, x) in [(&bedrock, 9.5), (&java, 12.5)] {
             player.initial_spawn_complete.store(true, Relaxed);
             player.set_client_loaded(true);
@@ -3181,6 +3199,18 @@ pub(super) mod tests {
             .loaded_chunks
             .entry(Vector2::new(0, 0))
             .or_insert_with(|| sculith_world::chunk::ChunkData::empty_sync(0, 0));
+
+        (server, world, [bedrock, java], bedrock_client)
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mixed_placement_contenders_only_consume_the_committed_block() {
+        use sculith_protocol::java::server::play::SUseItemOn;
+
+        let directory = tempfile::tempdir().unwrap();
+        let (server, world, [bedrock, java], bedrock_client) =
+            mixed_block_session(&directory).await;
+        let java_client = java.client.java().unwrap();
 
         for (x, bedrock_paused) in [(10, true), (11, false)] {
             let target = BlockPos::new(x, 100, 8);
@@ -3200,20 +3230,22 @@ pub(super) mod tests {
             // handler resumes. The second request writes while the first waits.
             let (entered, parked) = mpsc::channel();
             let (resume, release) = mpsc::channel();
-            server.plugin_manager.register(
-                Arc::new(PausedPlacement {
-                    player: if bedrock_paused {
-                        bedrock.gameprofile.id
-                    } else {
-                        java.gameprofile.id
-                    },
-                    target,
-                    entered,
-                    release: Mutex::new(release),
-                }),
-                EventPriority::Normal,
-                true,
-            );
+            server
+                .plugin_manager
+                .register::<crate::plugin::block::block_place::BlockPlaceEvent, _>(
+                    Arc::new(PausedBlockAction {
+                        player: if bedrock_paused {
+                            bedrock.gameprofile.id
+                        } else {
+                            java.gameprofile.id
+                        },
+                        target,
+                        entered,
+                        release: Mutex::new(release),
+                    }),
+                    EventPriority::Normal,
+                    true,
+                );
             let place_bedrock = || {
                 queue_block_placement(
                     &bedrock,
@@ -3269,6 +3301,83 @@ pub(super) mod tests {
 
         world.players.store(Arc::default());
         java_client.close();
+        bedrock_client.close().await;
+        world.level.shutdown().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mixed_break_contenders_publish_one_drop_and_wear_one_tool() {
+        use crate::entity::item::ItemEntity;
+        use crate::plugin::block::block_break::BlockBreakEvent;
+        use pumpkin_data::{BlockState, BlockStateId};
+
+        let directory = tempfile::tempdir().unwrap();
+        let (server, world, players, bedrock_client) = mixed_block_session(&directory).await;
+        let stone = BlockState::from_id(Block::STONE.default_state.id);
+        let drops = || {
+            world
+                .entities
+                .load()
+                .iter()
+                .filter_map(|entity| {
+                    let item = entity.cast_any().downcast_ref::<ItemEntity>()?;
+                    let stack = item.get_item_stack().lock().unwrap();
+                    Some((stack.item, stack.item_count))
+                })
+                .collect::<Vec<_>>()
+        };
+        for (index, loser) in [0, 1].into_iter().enumerate() {
+            let target = BlockPos::new(10 + index as i32, 100, 8);
+            world.set_block_state(&target, stone.id, BlockFlags::NOTIFY_ALL);
+            for player in &players {
+                player
+                    .inventory
+                    .set_held_item(ItemStack::new(1, &Item::IRON_PICKAXE));
+            }
+            let (entered, parked) = mpsc::channel();
+            let (resume, release) = mpsc::channel();
+            server.plugin_manager.register::<BlockBreakEvent, _>(
+                Arc::new(PausedBlockAction {
+                    player: players[loser].gameprofile.id,
+                    target,
+                    entered,
+                    release: Mutex::new(release),
+                }),
+                EventPriority::Normal,
+                true,
+            );
+            let mine = |index: usize| {
+                players[index].commit_block_break(&world, &target, stone, GameMode::Survival)
+            };
+            std::thread::scope(|scope| {
+                let pending = scope.spawn(|| mine(loser));
+                parked.recv_timeout(Duration::from_secs(10)).unwrap();
+                let won = mine(1 - loser);
+                resume.send(()).unwrap();
+                assert!(won);
+                assert!(!pending.join().unwrap());
+            });
+            assert_eq!(world.get_block_state_id(&target), BlockStateId::AIR);
+            assert_eq!(players[loser].inventory.held_item().get_damage(), 0);
+            assert_eq!(players[1 - loser].inventory.held_item().get_damage(), 1);
+            assert_eq!(drops(), vec![(&Item::COBBLESTONE, 1); index + 1]);
+        }
+
+        let target = BlockPos::new(10, 100, 8);
+        world.set_block_state(
+            &target,
+            Block::DIAMOND_BLOCK.default_state.id,
+            BlockFlags::NOTIFY_ALL,
+        );
+        assert!(!players[0].commit_block_break(&world, &target, stone, GameMode::Survival));
+        assert_eq!(
+            world.get_block_state_id(&target),
+            Block::DIAMOND_BLOCK.default_state.id
+        );
+        assert_eq!(drops(), vec![(&Item::COBBLESTONE, 1); 2]);
+
+        world.players.store(Arc::default());
+        players[1].client.java().unwrap().close();
         bedrock_client.close().await;
         world.level.shutdown().await;
     }

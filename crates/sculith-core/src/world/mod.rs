@@ -6211,6 +6211,16 @@ impl World {
         cause: Option<&Arc<Player>>,
         flags: BlockFlags,
     ) -> Option<BlockStateId> {
+        self.break_block_if_current(position, cause, flags, None)
+    }
+
+    pub(crate) fn break_block_if_current(
+        self: &Arc<Self>,
+        position: &BlockPos,
+        cause: Option<&Arc<Player>>,
+        flags: BlockFlags,
+        expected: Option<BlockStateId>,
+    ) -> Option<BlockStateId> {
         if let Some(player) = cause
             && self.is_in_spawn_protection(player, position)
         {
@@ -6223,7 +6233,9 @@ impl World {
         }
 
         let (broken_block, broken_block_state) = self.get_block_and_state(position);
-        if broken_block_state.is_air() {
+        if broken_block_state.is_air()
+            || expected.is_some_and(|state| state != broken_block_state.id)
+        {
             return None;
         }
 
@@ -6247,7 +6259,7 @@ impl World {
         if let Some(server) = self.server.upgrade() {
             server.plugin_manager.fire_blocking(&server, &mut event);
         }
-        if event.cancelled {
+        if event.cancelled || self.get_block_state_id(position) != broken_block_state.id {
             return None;
         }
 
@@ -6257,38 +6269,54 @@ impl World {
             flags.insert(BlockFlags::SKIP_DROPS);
         }
 
-        let broken_block_state =
-            crate::block::blocks::decorated_pot::DecoratedPotBlock::player_will_destroy(
-                self,
-                position,
-                broken_block,
-                broken_block_state,
-                cause,
-            );
-
-        if !flags.contains(BlockFlags::SKIP_DROPS) {
-            let tool = cause.as_ref().and_then(|p| {
-                let item = p.inventory().held_item();
-                if item.is_empty() { None } else { Some(item) }
-            });
-            let params = crate::world::loot::LootContextParameters {
-                world: Some(self),
-                tool,
-                block_state: Some(broken_block_state),
-                position: Some(position.to_f64()),
-                killed_by_player: Some(cause.is_some()),
-                ..Default::default()
-            };
-            crate::block::drop_loot(self, broken_block, position, true, &params);
-        }
-
-        let new_state_id = if *self.get_fluid(position) == Fluid::WATER {
+        let new_state_id = if *Self::get_fluid_from_state_id(broken_block_state.id) == Fluid::WATER
+        {
             Block::WATER.default_state.id
         } else {
             Block::AIR.default_state.id
         };
 
-        let broken_state_id = self.set_block_state(position, new_state_id, flags);
+        // Custom loot tables can read the terrain and block entity. Roll
+        // while the original block is present, then publish only on commit.
+        let drops = (!flags.contains(BlockFlags::SKIP_DROPS)).then(|| {
+            let tool = cause
+                .map(|player| player.inventory().held_item())
+                .filter(|item| !item.is_empty());
+            let loot_state = crate::block::blocks::decorated_pot::DecoratedPotBlock::loot_state(
+                broken_block,
+                broken_block_state,
+                cause,
+            );
+            let params = crate::world::loot::LootContextParameters {
+                world: Some(self),
+                tool,
+                block_state: Some(loot_state),
+                position: Some(position.to_f64()),
+                killed_by_player: Some(cause.is_some()),
+                ..Default::default()
+            };
+            let items = crate::block::roll_block_drops(self, broken_block, &params);
+            let block_entity = (!items.is_empty())
+                .then(|| self.get_block_entity(position))
+                .flatten();
+            (params, items, block_entity)
+        });
+
+        let broken_state_id =
+            self.set_block_state_if(position, new_state_id, flags, |current| {
+                current == broken_block_state.id && current != new_state_id
+            })?;
+        if let Some((params, items, block_entity)) = drops {
+            crate::block::publish_block_drops(
+                self,
+                broken_block,
+                position,
+                true,
+                &params,
+                items,
+                || block_entity,
+            );
+        }
         self.broadcast_destroy_block_particles(position, broken_state_id, new_state_id, cause);
 
         Some(broken_state_id)

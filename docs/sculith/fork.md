@@ -751,6 +751,10 @@ particles and block update. It corrects the client after an early prediction
 and cancels the session on an early stop. Both owners compare the live
 block state with the state recorded at the beginning of the session.
 Observing a replacement invalidates the previous progress for that session.
+World-handled player breaks also compare the validated block state when
+removing it. A competing break or replacement prevents that request from
+publishing drops or experience, applying tool wear or recording a mined block.
+Loot tables can read the original terrain and block entity before the removal.
 When the player holds a tool, the owner verifies the selected stack used to
 read the mining speed and preflights the built-in loot table with that tool.
 A break that can produce at most one stack and at most seven experience

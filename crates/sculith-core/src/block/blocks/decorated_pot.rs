@@ -9,7 +9,6 @@ use pumpkin_data::statistic::StatisticCategory;
 use pumpkin_data::tag::Taggable;
 use pumpkin_data::{Block, BlockState, BlockStateId};
 use pumpkin_macros::pumpkin_block;
-use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::BlockFlags;
@@ -23,7 +22,6 @@ use crate::block::{
 };
 use crate::entity::player::Player;
 use crate::entity::projectile::{may_break, may_interact};
-use crate::world::World;
 
 const EVENT_POT_WOBBLES: u8 = 1;
 const WOBBLE_POSITIVE: u8 = 0;
@@ -33,9 +31,7 @@ const WOBBLE_NEGATIVE: u8 = 1;
 pub struct DecoratedPotBlock;
 
 impl DecoratedPotBlock {
-    pub fn player_will_destroy(
-        world: &Arc<World>,
-        position: &BlockPos,
+    pub(crate) fn loot_state(
         broken_block: &Block,
         state: &'static BlockState,
         cause: Option<&Arc<Player>>,
@@ -53,13 +49,7 @@ impl DecoratedPotBlock {
         {
             let mut props = DecoratedPotLikeProperties::from_state_id(state.id);
             props.cracked = true;
-            let cracked_id = props.to_state_id(&Block::DECORATED_POT);
-            world.set_block_state(
-                position,
-                cracked_id,
-                BlockFlags::SKIP_BLOCK_ENTITY_REPLACED_CALLBACK | BlockFlags::UPDATE_KNOWN_SHAPE,
-            );
-            return BlockState::from_id(cracked_id);
+            return BlockState::from_id(props.to_state_id(&Block::DECORATED_POT));
         }
         state
     }
