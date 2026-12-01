@@ -2095,6 +2095,7 @@ impl BedrockClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sculith_protocol::bedrock::client::biome_definition_list::CBiomeDefinitionList;
 
     #[tokio::test]
     async fn queued_terrain_encodes_only_columns_still_in_the_view() {
@@ -2194,27 +2195,13 @@ mod tests {
         client.close().await;
         world.level.shutdown().await;
     }
-    use sculith_protocol::bedrock::client::biome_definition_list::CBiomeDefinitionList;
-
     #[tokio::test]
     async fn obsolete_terrain_dispatch_skips_encoding_and_keeps_the_shared_cache_empty()
     -> Result<(), Box<dyn std::error::Error>> {
-        use std::{
-            sync::{atomic::AtomicBool, mpsc},
-            task::{Context, Poll, Waker},
-        };
+        use std::sync::mpsc;
 
-        let address = "127.0.0.1:0".parse()?;
-        let client = BedrockClient::new(
-            1,
-            NetherNetSession::test_session(address).await,
-            address,
-            Arc::new(Mutex::new(HashMap::new())),
-            PacketRateLimiter::new(false, 0.0, 0.0),
-            Weak::new(),
-        );
         let folder = tempfile::tempdir()?;
-        let world = crate::entity::ai::test_support::world(&folder);
+        let (_server, world, player, client) = play_input_session(&folder).await;
         let chunk = sculith_world::chunk::ChunkData::empty_sync(0, 0);
         let chunks = [chunk.clone()];
         let workers = rayon::ThreadPoolBuilder::new().num_threads(1).build()?;
@@ -2226,29 +2213,38 @@ mod tests {
         });
         ready.await?;
 
-        let current = Arc::new(AtomicBool::new(true));
-        let worker_epoch = current.clone();
+        let epoch = player.chunk_send_epoch.load(Ordering::Relaxed);
+        let old = TerrainPreparation {
+            player: Arc::downgrade(&player),
+            activity: client.activity.clone(),
+            epoch: Some(epoch),
+            tracked: None,
+        };
         let mut pending = std::pin::pin!(client.prepare_chunk_payloads(
             &workers,
             world.clone(),
             &chunks,
             0,
             false,
-            move || worker_epoch.load(Ordering::Acquire),
+            &old,
         ));
-        let mut cx = Context::from_waker(Waker::noop());
-        assert!(matches!(pending.as_mut().poll(&mut cx), Poll::Pending));
-        current.store(false, Ordering::Release);
+        assert!(futures::poll!(pending.as_mut()).is_pending());
+        player.chunk_send_epoch.fetch_add(1, Ordering::Relaxed);
         release.send(())?;
         assert!(pending.await.is_none());
         assert!(world.bedrock_chunk_frames.get(&chunk, 0).is_none());
 
+        let current = TerrainPreparation {
+            epoch: Some(epoch.wrapping_add(1)),
+            ..old.clone()
+        };
         let active = client
-            .prepare_chunk_payloads(&workers, world.clone(), &chunks, 0, false, || true)
+            .prepare_chunk_payloads(&workers, world.clone(), &chunks, 0, false, &current)
             .await
             .ok_or("active terrain dispatch was canceled")?;
         assert!(active[0].is_some());
         assert!(world.bedrock_chunk_frames.get(&chunk, 0).is_some());
+        world.players.store(Arc::default());
         client.close().await;
         world.level.shutdown().await;
         Ok(())
