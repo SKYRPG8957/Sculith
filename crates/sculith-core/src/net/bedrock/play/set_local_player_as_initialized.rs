@@ -40,9 +40,21 @@ impl BedrockClient {
         player: &Arc<Player>,
         packet: &SSetLocalPlayerAsInitialized,
     ) {
-        if packet.player_id.0 != player.entity_id() as u64 {
+        if packet.player_id.0 != player.entity_id() as u64
+            || !player.bedrock_spawned.load(Ordering::Acquire)
+        {
             return;
         }
+        let Some(waiting) = self
+            .activity
+            .join_forms
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        else {
+            // Subsequent teleports are confirmed by movement at the destination.
+            return;
+        };
         debug!(
             "Player {} initialized (Runtime ID: {})",
             player.gameprofile.name, packet.player_id.0
@@ -53,17 +65,9 @@ impl BedrockClient {
         // pre-spawn update already populated the server's change-tracking cache.
         player.send_health();
         self.send_latency_probe();
-        let waiting = self
-            .activity
-            .join_forms
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take();
         // Packet observers can open another form, so delivery runs outside the lock.
-        if let Some(waiting) = waiting {
-            for packet in waiting {
-                self.try_enqueue_client_packet(&packet);
-            }
+        for packet in waiting {
+            self.try_enqueue_client_packet(&packet);
         }
         player.deliver_initial_bedrock_form(self);
     }
@@ -104,8 +108,14 @@ mod tests {
         let initialized = SSetLocalPlayerAsInitialized {
             player_id: VarULong(player_id),
         };
+        player.set_client_loaded(false);
         client.handle_set_local_player_as_initialized(&player, &initialized);
+        assert!(!player.has_client_loaded());
+        assert!(outgoing.try_recv().is_err());
+
+        player.bedrock_spawned.store(true, Ordering::Release);
         client.handle_set_local_player_as_initialized(&player, &initialized);
+        assert!(player.has_client_loaded());
         let mut received = Vec::new();
         while let Ok(packet) = outgoing.try_recv() {
             let (id, body) = split_raw_packet(&packet.data).unwrap();
@@ -123,6 +133,10 @@ mod tests {
                 (second, "두 번째".to_owned())
             ]
         );
+        player.set_client_loaded(false);
+        client.handle_set_local_player_as_initialized(&player, &initialized);
+        assert!(!player.has_client_loaded());
+        assert!(outgoing.try_recv().is_err());
         client.close().await;
         world.level.shutdown().await;
     }

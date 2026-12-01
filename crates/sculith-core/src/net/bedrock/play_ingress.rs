@@ -177,7 +177,9 @@ impl BedrockClient {
         // Read the epoch before the phase. A concurrent cutover will either
         // discard the old epoch or make the Arriving phase visible here.
         let epoch = self.world_input_epoch();
-        let arriving = player.is_arriving_in_world();
+        // World ownership can finish moving before the destination terrain is queued.
+        let arriving =
+            player.is_arriving_in_world() || self.activity.dimension_ack_pending.load(Acquire);
         let arrival_motion = arriving && packet.id == SPlayerAuthInput::PACKET_ID;
         if arriving && !arrival_motion && !Self::accepts_arrival_packet(packet.id) {
             return;
@@ -3640,6 +3642,39 @@ pub(super) mod tests {
         client.drain_world_input(&player, None, Some(&world), 1);
         assert_eq!(player.inventory.get_selected_slot(), 3);
         assert!(client.activity.inbound_queue.is_empty());
+
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn dimension_loading_discards_hotbar_input_until_terrain_is_ready() {
+        let directory = tempfile::tempdir().unwrap();
+        let (_server, world, player, client) = play_input_session(&directory).await;
+        player.set_client_loaded(true);
+        player.inventory.set_selected_slot(0);
+        let select = |slot| {
+            client.enqueue_play_input(
+                &player,
+                RawPacket {
+                    id: SPlayerHotbar::PACKET_ID,
+                    payload: vec![slot, 0, 1].into(),
+                },
+            );
+        };
+
+        client.expect_dimension_ack();
+        select(1);
+        {
+            let _sender = player.chunk_sender.lock().unwrap();
+            assert!(client.try_ack_dimension_change(player.entity_id()));
+        }
+        client.drain_world_input(&player, None, Some(&world), 1);
+        assert_eq!(player.inventory.get_selected_slot(), 0);
+        select(2);
+        client.drain_world_input(&player, None, Some(&world), 1);
+        assert_eq!(player.inventory.get_selected_slot(), 2);
 
         world.players.store(Arc::default());
         client.close().await;

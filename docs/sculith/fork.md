@@ -234,6 +234,11 @@ acknowledgement carrying the player's runtime ID. Bedrock Dedicated Server
 acknowledgement. Worlds sharing a Bedrock dimension ID receive terrain and
 position updates. This follows the dimension check in
 [Allay's transfer](https://github.com/AllayMC/Allay/blob/1eb45a6ef8aaf390da4b9143918e622feefa8e3b/server/src/main/java/org/allaymc/server/entity/component/player/EntityPlayerBaseComponentImpl.java).
+The destination terrain can still be loading after the ownership transfer
+ends. During that interval, connection packets remain available and movement
+can confirm the destination teleport. Gameplay inputs resume once the server
+queues the dimension acknowledgement. The local-player initialization packet
+applies once per connection, after the initial spawn notification.
 
 Each dimension saves its elapsed ticks, time of day, fractional tick, clock
 rate and pause state in `.sculith-world-clock.json` beside its terrain. The

@@ -8,7 +8,7 @@ impl BedrockClient {
         if self.is_current_protocol() {
             self.activity
                 .dimension_ack_pending
-                .store(true, Ordering::Relaxed);
+                .store(true, Ordering::Release);
         }
     }
 
@@ -31,7 +31,7 @@ impl BedrockClient {
         {
             return false;
         }
-        pending.store(false, Ordering::Relaxed);
+        pending.store(false, Ordering::Release);
         true
     }
 
