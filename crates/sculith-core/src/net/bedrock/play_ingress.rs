@@ -176,7 +176,7 @@ impl BedrockClient {
     pub(super) fn enqueue_play_input(&self, player: &Arc<Player>, packet: RawPacket) {
         // Read the epoch before the phase. A concurrent cutover will either
         // discard the old epoch or make the Arriving phase visible here.
-        let epoch = self.activity.inbound_epoch.load(Acquire);
+        let epoch = self.world_input_epoch();
         let arriving = player.is_arriving_in_world();
         let arrival_motion = arriving && packet.id == SPlayerAuthInput::PACKET_ID;
         if arriving && !arrival_motion && !Self::accepts_arrival_packet(packet.id) {
@@ -205,6 +205,10 @@ impl BedrockClient {
         self.activity.inbound_epoch.fetch_add(1, AcqRel);
     }
 
+    pub(crate) fn world_input_epoch(&self) -> u64 {
+        self.activity.inbound_epoch.load(Acquire)
+    }
+
     const fn is_connection_packet(id: i32) -> bool {
         Self::is_regional_reply(id)
             || matches!(
@@ -228,7 +232,7 @@ impl BedrockClient {
     }
 
     fn input_is_current(&self, id: i32, epoch: u64) -> bool {
-        Self::is_connection_packet(id) || epoch == self.activity.inbound_epoch.load(Acquire)
+        Self::is_connection_packet(id) || epoch == self.world_input_epoch()
     }
 
     pub(crate) fn drain_world_input(
