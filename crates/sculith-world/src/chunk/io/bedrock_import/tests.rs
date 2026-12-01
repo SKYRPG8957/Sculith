@@ -253,6 +253,93 @@ fn round_trip_storage_item(
 }
 
 #[test]
+fn storage_armor_appearance_round_trips_and_respects_import_versions() {
+    use pumpkin_data::{
+        data_component_impl::{DyedColorImpl, TrimImpl},
+        trim_material::TrimMaterial,
+        trim_pattern::TrimPattern,
+    };
+
+    let directory = tempfile::tempdir().unwrap();
+    let marker = directory.path().join(".sculith-bedrock-storage-version");
+    let terrain = terrain::TerrainRegistry::load().unwrap();
+    let current = storage::item_registry();
+    let mut dye = NbtCompound::new();
+    dye.put_int("customColor", -0x00ed_cbaa);
+    let mut dyed = bedrock_storage_item("leather_chestplate", 0);
+    dyed.put_compound("tag", dye.clone());
+    let (decoded, exported) = round_trip_storage_item(&dyed, &terrain, &current);
+    assert_eq!(
+        decoded.get_data_component::<DyedColorImpl>().unwrap().rgb,
+        0x0012_3456
+    );
+    assert_eq!(exported.get_compound("tag"), Some(&dye));
+
+    let mut trim = NbtCompound::new();
+    trim.put_string("Pattern", "spire".into());
+    trim.put_string("Material", "amethyst".into());
+    let mut tag = NbtCompound::new();
+    tag.put_compound("Trim", trim.clone());
+    let mut trimmed = bedrock_storage_item("diamond_chestplate", 0);
+    trimmed.put_compound("tag", tag.clone());
+    let (decoded, exported) = round_trip_storage_item(&trimmed, &terrain, &current);
+    assert_eq!(
+        decoded.get_data_component::<TrimImpl>(),
+        Some(&TrimImpl::new(TrimMaterial::Amethyst, TrimPattern::Spire))
+    );
+    assert_eq!(exported.get_compound("tag"), Some(&tag));
+
+    for version in [b"6\n", b"7\n", b"8\n"] {
+        std::fs::write(&marker, version).unwrap();
+        let older = storage::read_import_registry(directory.path()).unwrap();
+        assert!(storage::convert_stack(&dyed, &terrain, &older).is_err());
+        assert!(storage::convert_stack(&trimmed, &terrain, &older).is_err());
+        assert!(storage::new_bedrock_stack(&decoded, &older).is_err());
+    }
+
+    trim.put_string("Material", "mod:unknown".into());
+    tag.put_compound("Trim", trim);
+    trimmed.put_compound("tag", tag);
+    assert!(storage::convert_stack(&trimmed, &terrain, &current).is_err());
+    dye.put_int("customColor", 0x0012_3456);
+    dyed.put_compound("tag", dye);
+    assert!(storage::convert_stack(&dyed, &terrain, &current).is_err());
+}
+
+#[test]
+fn storage_restores_text_and_durability_version_gates() {
+    let directory = tempfile::tempdir().unwrap();
+    let marker = directory.path().join(".sculith-bedrock-storage-version");
+    let terrain = terrain::TerrainRegistry::load().unwrap();
+    let mut sword = bedrock_storage_item("iron_sword", 0);
+    let mut display = NbtCompound::new();
+    display.put_string("Name", "은빛 검".into());
+    display.put_list("Lore", vec![NbtTag::String("첫 번째 줄".into())]);
+    let mut tag = NbtCompound::new();
+    tag.put_compound("display", display);
+    sword.put_compound("tag", tag.clone());
+
+    std::fs::write(&marker, b"6\n").unwrap();
+    let v6 = storage::read_import_registry(directory.path()).unwrap();
+    assert!(storage::convert_stack(&sword, &terrain, &v6).is_err());
+    std::fs::write(&marker, b"7\n").unwrap();
+    let v7 = storage::read_import_registry(directory.path()).unwrap();
+    let (decoded, exported) = round_trip_storage_item(&sword, &terrain, &v7);
+    assert_eq!(decoded.get_hover_name(), "은빛 검");
+    assert_eq!(exported.get_compound("tag"), Some(&tag));
+
+    tag.put_int("Damage", 150);
+    sword.put_compound("tag", tag.clone());
+    assert!(storage::convert_stack(&sword, &terrain, &v7).is_err());
+    std::fs::write(&marker, b"8\n").unwrap();
+    let v8 = storage::read_import_registry(directory.path()).unwrap();
+    let (decoded, exported) = round_trip_storage_item(&sword, &terrain, &v8);
+    assert_eq!(decoded.get_damage(), 150);
+    assert_eq!(exported.get_short("Damage"), Some(0));
+    assert_eq!(exported.get_compound("tag"), Some(&tag));
+}
+
+#[test]
 fn storage_item_versions_guard_potion_and_enchantment_round_trips() {
     use pumpkin_data::{
         Enchantment,

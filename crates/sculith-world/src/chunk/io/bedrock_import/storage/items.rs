@@ -10,18 +10,24 @@ use pumpkin_data::{
     Block, Enchantment,
     data_component::DataComponent,
     data_component_impl::{
-        DataComponentImpl, EnchantmentsImpl, MAX_ENCHANTMENT_LEVEL, PotionContentsImpl,
-        StoredEnchantmentsImpl,
+        CustomNameImpl, DataComponentImpl, DyedColorImpl, EnchantmentsImpl, LoreImpl,
+        MAX_ENCHANTMENT_LEVEL, PotionContentsImpl, StoredEnchantmentsImpl, TrimImpl,
     },
     item::{BedrockItem, Item, JavaToBedrockItemMapping},
     item_stack::{ItemStack, bedrock},
+    tag::{self, Taggable},
+    trim_material::TrimMaterial,
+    trim_pattern::TrimPattern,
 };
 use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use sculith_util::text::TextComponent;
 
 use super::super::{Error, invalid, terrain::TerrainRegistry};
 
 const VERSION_FILE: &str = ".sculith-bedrock-storage-version";
-const CURRENT_VERSION: &[u8] = b"6\n";
+const CURRENT_VERSION: &[u8] = b"9\n";
+const RGB_MASK: i32 = 0x00ff_ffff;
+const OPAQUE_ALPHA: i32 = -0x0100_0000;
 
 #[derive(Clone, Copy, PartialEq, PartialOrd)]
 enum StorageVersion {
@@ -31,6 +37,9 @@ enum StorageVersion {
     TippedArrows,
     ThrownDecay,
     NamedContainers,
+    ItemText,
+    ItemDurability,
+    ArmorAppearance,
 }
 
 pub(in crate::chunk::io::bedrock_import) struct StorageItemRegistry {
@@ -70,7 +79,7 @@ pub(in crate::chunk::io::bedrock_import) fn item_registry() -> StorageItemRegist
             .iter()
             .map(|item| (item.registry_key, item.id))
             .collect(),
-        version: StorageVersion::NamedContainers,
+        version: StorageVersion::ArmorAppearance,
         import_cooking_appliances: true,
     }
 }
@@ -90,7 +99,10 @@ pub(in crate::chunk::io::bedrock_import) fn read_import_registry(
             let mut version = Vec::new();
             file.take(16).read_to_end(&mut version)?;
             match version.as_slice() {
-                CURRENT_VERSION => StorageVersion::NamedContainers,
+                CURRENT_VERSION => StorageVersion::ArmorAppearance,
+                b"8\n" => StorageVersion::ItemDurability,
+                b"7\n" => StorageVersion::ItemText,
+                b"6\n" => StorageVersion::NamedContainers,
                 b"5\n" => StorageVersion::ThrownDecay,
                 b"4\n" => StorageVersion::TippedArrows,
                 b"3\n" => StorageVersion::DrinkableDecay,
@@ -174,14 +186,114 @@ pub(in crate::chunk::io::bedrock_import) fn convert_stack(
     } else if damage != 0 {
         return Err("unsupported item Damage value".into());
     }
-    if let Some(tag) = source.get_compound("tag").filter(|tag| !tag.is_empty()) {
-        let entries = tag
-            .get_list("ench")
-            .filter(|_| tag.child_tags.len() == 1)
-            .ok_or("unsupported Bedrock item tag")?;
-        set_enchantments(&mut stack, read_bedrock_enchantments(entries)?)?;
+    if let Some(tag) = source.get_compound("tag") {
+        read_bedrock_item_tag(&mut stack, tag, items.version)?;
     }
     Ok(stack)
+}
+
+fn read_bedrock_item_tag(
+    stack: &mut ItemStack,
+    tag: &NbtCompound,
+    version: StorageVersion,
+) -> Result<(), String> {
+    for (key, value) in &tag.child_tags {
+        match (key.as_ref(), value) {
+            ("ench", NbtTag::List(entries)) => {
+                set_enchantments(stack, read_bedrock_enchantments(entries)?)?;
+            }
+            ("display", NbtTag::Compound(display)) if version >= StorageVersion::ItemText => {
+                for (field, value) in &display.child_tags {
+                    match field.as_ref() {
+                        "Name" => stack.set_custom_name(read_item_text(value)?.to_owned()),
+                        "Lore" => stack.set_data_component(read_item_lore(value)?),
+                        _ => return Err(format!("unsupported item display field {field:?}")),
+                    }
+                }
+            }
+            ("Damage", NbtTag::Int(damage)) if version >= StorageVersion::ItemDurability => {
+                set_item_damage(stack, *damage)?;
+            }
+            ("customColor", NbtTag::Int(argb)) if version >= StorageVersion::ArmorAppearance => {
+                if *argb & !RGB_MASK != OPAQUE_ALPHA {
+                    return Err("Bedrock item dye must be opaque".into());
+                }
+                set_item_color(stack, *argb & RGB_MASK)?;
+            }
+            ("Trim", NbtTag::Compound(trim)) if version >= StorageVersion::ArmorAppearance => {
+                set_item_trim(stack, trim, "Material", "Pattern")?;
+            }
+            _ => return Err(format!("unsupported Bedrock item tag {key:?}")),
+        }
+    }
+    Ok(())
+}
+
+fn read_item_text(value: &NbtTag) -> Result<&str, &'static str> {
+    let text = value.extract_string().ok_or("invalid item text")?;
+    if u16::try_from(pumpkin_nbt::cesu8::to_java_cesu8(text).len()).is_err() {
+        return Err("item text is too long for Java NBT");
+    }
+    Ok(text)
+}
+
+fn read_item_lore(value: &NbtTag) -> Result<LoreImpl, &'static str> {
+    let NbtTag::List(lines) = value else {
+        return Err("invalid item lore");
+    };
+    if lines.len() > 256 {
+        return Err("item lore has too many lines");
+    }
+    let lines = lines
+        .iter()
+        .map(|line| read_item_text(line).map(|text| TextComponent::text(text.to_owned())))
+        .collect::<Result<_, _>>()?;
+    Ok(LoreImpl { lines })
+}
+
+fn set_item_damage(stack: &mut ItemStack, damage: i32) -> Result<(), &'static str> {
+    let max_damage = stack
+        .get_max_damage()
+        .filter(|&max| max > 0)
+        .ok_or("item has no shared durability")?;
+    if !(0..=max_damage).contains(&damage) {
+        return Err("item damage is outside the shared durability range");
+    }
+    stack.set_damage(damage);
+    Ok(())
+}
+
+fn set_item_color(stack: &mut ItemStack, rgb: i32) -> Result<(), &'static str> {
+    if !(0..=RGB_MASK).contains(&rgb)
+        || !stack
+            .item
+            .has_tag(&tag::Item::MINECRAFT_CAULDRON_CAN_REMOVE_DYE)
+    {
+        return Err("unsupported item dye");
+    }
+    stack.set_data_component(DyedColorImpl { rgb });
+    Ok(())
+}
+
+fn set_item_trim(
+    stack: &mut ItemStack,
+    data: &NbtCompound,
+    material_key: &str,
+    pattern_key: &str,
+) -> Result<(), &'static str> {
+    if data.child_tags.len() != 2 || !stack.item.has_tag(&tag::Item::MINECRAFT_TRIMMABLE_ARMOR) {
+        return Err("unsupported armor trim");
+    }
+    let material = data
+        .get_string(material_key)
+        .and_then(TrimMaterial::from_name)
+        .ok_or("unmapped armor trim material")?;
+    let pattern = data
+        .get_string(pattern_key)
+        .and_then(TrimPattern::from_name)
+        .ok_or("unmapped armor trim pattern")?;
+    stack.set_data_component(TrimImpl::new(material, pattern));
+    Ok(())
 }
 
 type EnchantmentLevel = (&'static Enchantment, i32);
@@ -280,11 +392,9 @@ fn read_sculith_components(
     items: &StorageItemRegistry,
 ) -> Result<(), String> {
     for (component, value) in &components.child_tags {
-        let data = value
-            .extract_compound()
-            .ok_or("invalid item component data")?;
         match component.as_ref() {
             "minecraft:potion_contents" => {
+                let data = value.extract_compound().ok_or("invalid potion contents")?;
                 let id = JavaToBedrockItemMapping::from_java_item_id(stack.item.id)
                     .map(|mapping| mapping.bedrock_item.id)
                     .ok_or("unmapped potion item")?;
@@ -310,8 +420,24 @@ fn read_sculith_components(
                 if stored != (stack.item == &Item::ENCHANTED_BOOK) {
                     return Err(format!("unsupported item component {component:?}"));
                 }
-                let enchantment = read_sculith_enchantments(value, data)?;
+                let enchantment = read_sculith_enchantments(value)?;
                 set_enchantments(stack, enchantment)?;
+            }
+            "minecraft:custom_name" if items.version >= StorageVersion::ItemText => {
+                stack.set_custom_name(read_item_text(value)?.to_owned());
+            }
+            "minecraft:lore" if items.version >= StorageVersion::ItemText => {
+                stack.set_data_component(read_item_lore(value)?);
+            }
+            "minecraft:damage" if items.version >= StorageVersion::ItemDurability => {
+                set_item_damage(stack, value.extract_int().ok_or("invalid item damage")?)?;
+            }
+            "minecraft:dyed_color" if items.version >= StorageVersion::ArmorAppearance => {
+                set_item_color(stack, value.extract_int().ok_or("invalid item dye")?)?;
+            }
+            "minecraft:trim" if items.version >= StorageVersion::ArmorAppearance => {
+                let data = value.extract_compound().ok_or("invalid armor trim")?;
+                set_item_trim(stack, data, "material", "pattern")?;
             }
             _ => return Err(format!("unsupported item component {component:?}")),
         }
@@ -319,10 +445,10 @@ fn read_sculith_components(
     Ok(())
 }
 
-fn read_sculith_enchantments(
-    value: &NbtTag,
-    data: &NbtCompound,
-) -> Result<Cow<'static, [EnchantmentLevel]>, String> {
+fn read_sculith_enchantments(value: &NbtTag) -> Result<Cow<'static, [EnchantmentLevel]>, String> {
+    let data = value
+        .extract_compound()
+        .ok_or("invalid item enchantments")?;
     if data.get("levels").is_some() && data.child_tags.len() != 1 {
         return Err("unsupported item enchantment fields".into());
     }
@@ -356,6 +482,7 @@ pub(in crate::chunk::io::bedrock_import) fn new_bedrock_stack(
             0
         };
     entry.put_short("Damage", damage);
+    let mut tag = NbtCompound::new();
     let enchantments = if stack.item == &Item::ENCHANTED_BOOK {
         stack
             .get_data_component::<StoredEnchantmentsImpl>()
@@ -371,8 +498,48 @@ pub(in crate::chunk::io::bedrock_import) fn new_bedrock_stack(
             .map(|(enchantment, level)| bedrock::enchantment_tag(enchantment, *level))
             .collect::<Option<Vec<_>>>()
             .ok_or("unmapped Bedrock enchantment")?;
-        let mut tag = NbtCompound::new();
         tag.put_list("ench", encoded);
+    }
+    let wear = stack.get_damage();
+    if wear > 0 {
+        if items.version < StorageVersion::ItemDurability {
+            return Err("item durability requires storage version 8".into());
+        }
+        tag.put_int("Damage", wear);
+    }
+    let mut display = NbtCompound::new();
+    if let Some(name) = stack.get_data_component::<CustomNameImpl>() {
+        display.put("Name", name.write_data());
+    }
+    if let Some(lore) = stack.get_data_component::<LoreImpl>()
+        && !lore.lines.is_empty()
+    {
+        display.put("Lore", lore.write_data());
+    }
+    if !display.is_empty() {
+        if items.version < StorageVersion::ItemText {
+            return Err("item text requires storage version 7".into());
+        }
+        tag.put_compound("display", display);
+    }
+    if let Some(color) = stack.get_data_component::<DyedColorImpl>() {
+        if items.version < StorageVersion::ArmorAppearance {
+            return Err("item dye requires storage version 9".into());
+        }
+        tag.put_int("customColor", color.rgb | OPAQUE_ALPHA);
+    }
+    if let Some(trim) = stack.get_data_component::<TrimImpl>() {
+        if items.version < StorageVersion::ArmorAppearance {
+            return Err("armor trim requires storage version 9".into());
+        }
+        let material = trim.material_enum().ok_or("unmapped armor trim material")?;
+        let pattern = trim.pattern_enum().ok_or("unmapped armor trim pattern")?;
+        let mut bedrock_trim = NbtCompound::new();
+        bedrock_trim.put_string("Material", material.to_name().into());
+        bedrock_trim.put_string("Pattern", pattern.to_name().into());
+        tag.put_compound("Trim", bedrock_trim);
+    }
+    if !tag.is_empty() {
         entry.put_compound("tag", tag);
     }
     Ok(entry)

@@ -1011,7 +1011,11 @@ splash and lingering potion variants, tipped arrows from the Bedrock creative
 catalogue, and mapped enchantments on items and enchanted books. Drinkable,
 splash and lingering Bedrock Decay potions and tipped arrows of Decay retain
 their Wither effect and native Bedrock variant. Java receives the corresponding
-potion or tipped arrow with a custom Wither effect. A container with an
+potion or tipped arrow with a custom Wither effect. Supported items retain
+literal custom names, ordered lore, wear within the shared durability range,
+opaque armor dye, and known vanilla armor trims. New imports record storage
+version 9 for armor appearance. Previous import versions keep their conversion
+rules during template export. A container with an
 unsupported item variant is skipped as a unit. Paired chests and containers
 with other unsupported metadata are also skipped. The command reports excluded
 database records and shows the first 16 skipped block entities with their
