@@ -625,22 +625,23 @@ impl StatusEffect {
         fade_out_threshold_ticks: 0i32,
     };
     #[must_use]
-    pub const fn to_bedrock_id(&self) -> i32 {
+    pub const fn to_bedrock_id(&self) -> Option<i32> {
         match self.id {
-            0..=22 => self.id as i32 + 1,
-            24 => 24,
-            27 => 27,
-            28 => 26,
-            30 => 28,
-            31 => 29,
-            32 => 30,
-            33 => 31,
-            34 => 32,
-            35 => 33,
-            36 => 34,
-            37 => 35,
-            38 => 36,
-            _ => self.id as i32 + 1,
+            0..=22 => Some(self.id as i32 + 1),
+            24 => Some(24),
+            27 => Some(27),
+            28 => Some(26),
+            30 => Some(28),
+            31 => Some(29),
+            32 => Some(30),
+            33 => Some(31),
+            34 => Some(36),
+            35 => Some(32),
+            36 => Some(33),
+            37 => Some(34),
+            38 => Some(35),
+            39 => Some(37),
+            _ => None,
         }
     }
     #[must_use]

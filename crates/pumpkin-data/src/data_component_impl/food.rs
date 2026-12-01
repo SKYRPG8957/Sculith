@@ -592,6 +592,17 @@ pub struct PotionContentsImpl {
 }
 impl PotionContentsImpl {
     pub fn read_data(tag: &NbtTag) -> Option<Self> {
+        // 문자열 단축 SNBT(`potion_contents="minecraft:swiftness"`) 지원
+        if let Some(name) = tag.extract_string() {
+            let name = name.strip_prefix("minecraft:").unwrap_or(name);
+            let potion = crate::potion::Potion::from_name(name)?;
+            return Some(Self {
+                potion_id: Some(i32::from(potion.id)),
+                custom_color: None,
+                custom_effects: Vec::new(),
+                custom_name: None,
+            });
+        }
         let compound = tag.extract_compound()?;
         let potion_id = if let Some(id) = compound.get_int("potion") {
             Some(id)

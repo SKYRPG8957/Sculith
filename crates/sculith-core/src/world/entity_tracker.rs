@@ -1305,30 +1305,24 @@ impl TrackedEntity {
                             }
                         }
                         ClientPlatform::Bedrock(client) => {
-                            let native_id = living
-                                .entity
-                                .entity_type
-                                .mob
-                                .then(|| {
+                            let effect_id =
+                                if living.entity.entity_type.mob && client.is_current_protocol() {
                                     BedrockEffectParticles::viewer_effect_id(effect.effect_type)
-                                })
-                                .flatten();
-                            if living.entity.entity_type.mob
-                                && client.is_current_protocol()
-                                && native_id.is_none()
-                            {
+                                } else {
+                                    effect.effect_type.to_bedrock_id()
+                                };
+                            let Some(effect_id) = effect_id else {
                                 continue;
-                            }
+                            };
+                            let tick = living.entity.world.load().get_world_age().max(0) as u64;
                             let pkt = sculith_protocol::bedrock::client::CMobEffect {
                                 target_runtime_id: (self.entity_id as u64).into(),
                                 event_id: sculith_protocol::bedrock::client::CMobEffect::EVENT_ADD,
-                                effect_id: native_id
-                                    .unwrap_or_else(|| effect.effect_type.to_bedrock_id())
-                                    .into(),
+                                effect_id: effect_id.into(),
                                 effect_amplifier: i32::from(effect.amplifier).into(),
                                 show_particles: effect.show_particles,
                                 effect_duration_ticks: effect.duration.into(),
-                                tick: 0u64.into(),
+                                tick: tick.into(),
                                 ambient: effect.ambient,
                             };
                             if let Ok(data) = client.serialize_packet(&pkt) {
@@ -2536,10 +2530,12 @@ impl EntityTracker {
         let mut java_packets = Vec::with_capacity(expired.len() + usize::from(data.java.is_some()));
         let mut bedrock_packets = Vec::with_capacity(usize::from(data.bedrock_particles.is_some()));
         for effect in expired {
-            let (java, mut bedrock) = World::mob_effect_removal_packets(entity.entity_id, effect);
+            let (java, bedrock) = World::mob_effect_removal_packets(entity.entity_id, effect, 0);
             let java = JavaClient::serialize_packet_for_version(&java, CURRENT_MC_VERSION).ok()?;
             java_packets.push(java);
-            if World::route_current_mob_effect(entity, effect, &mut bedrock) {
+            if let Some(mut bedrock) = bedrock
+                && World::route_current_mob_effect(entity, effect, &mut bedrock)
+            {
                 let mut bytes = Vec::new();
                 BedrockClient::write_raw_packet(&bedrock, &mut bytes).ok()?;
                 bedrock_packets.push(Bytes::from(bytes));
@@ -2772,8 +2768,11 @@ impl EntityTracker {
         tracked_entities.par_iter().for_each(|tracked| {
             if tracked.entity.get_player().is_none() {
                 tracked.send_changes(world);
-            } else if tracked.entity.get_entity().synched_data.is_dirty() {
-                tracked.entity.get_entity().send_dirty_entity_data();
+            } else {
+                tracked.send_pending_bedrock_mob_particles(world);
+                if tracked.entity.get_entity().synched_data.is_dirty() {
+                    tracked.entity.get_entity().send_dirty_entity_data();
+                }
             }
         });
     }

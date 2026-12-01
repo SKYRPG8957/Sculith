@@ -5,7 +5,7 @@ use pumpkin_data::tracked_data;
 use pumpkin_inventory::build_equipment_slots;
 use pumpkin_inventory::player::player_inventory::PlayerInventory;
 use rustc_hash::FxHashMap;
-use sculith_protocol::bedrock::client::CMobEquipment;
+use sculith_protocol::bedrock::client::{CMobEffect, CMobEquipment};
 use sculith_protocol::bedrock::client::take_item_actor::CTakeItemActor;
 use sculith_protocol::bedrock::server::actor_event::{ActorEventID, SActorEvent};
 use sculith_protocol::codec::var_ulong::VarULong;
@@ -1870,46 +1870,53 @@ impl LivingEntity {
             flag,
         );
 
-        let be_packet = sculith_protocol::bedrock::client::CMobEffect {
-            target_runtime_id: VarULong(self.entity.entity_id as u64),
-            event_id: sculith_protocol::bedrock::client::CMobEffect::EVENT_ADD,
-            effect_id: VarInt(effect.effect_type.to_bedrock_id()),
-            effect_amplifier: VarInt(i32::from(effect.amplifier)),
-            show_particles: effect.show_particles,
-            effect_duration_ticks: VarInt(effect.duration),
-            tick: VarULong(0),
-            ambient: effect.ambient,
+        let world = self.entity.world.load();
+        let effect_type = effect.effect_type;
+        let apply_sound = effect_type.apply_sound;
+        let amplifier = effect.amplifier;
+        let show_particles = effect.show_particles;
+        let duration = effect.duration;
+        let ambient = effect.ambient;
+
+        let (was_absent, offer_clock) = if effect_type.instantaneous {
+            (true, false)
+        } else {
+            let passive =
+                duration > 0 && crate::entity::effect::get_mob_effect(effect_type).is_none();
+            let mut effects = self
+                .active_effects
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let absent = effects.insert(effect_type, effect).is_none();
+            let clock = if self.entity.entity_type.mob {
+                self.refresh_mob_effect_work(&effects)
+            } else {
+                passive
+            };
+            (absent, clock)
         };
 
-        let world = self.entity.world.load();
-        world.broadcast_mob_effect_application(
-            &self.entity,
-            effect.effect_type,
-            &je_packet,
-            be_packet,
-        );
-        let mut offer_clock = false;
-        if !effect.effect_type.instantaneous {
-            let passive = effect.duration > 0
-                && crate::entity::effect::get_mob_effect(effect.effect_type).is_none();
-            let apply_sound = effect.effect_type.apply_sound;
-            let was_absent = {
-                let mut effects = self
-                    .active_effects
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let absent = effects.insert(effect.effect_type, effect).is_none();
-                offer_clock = if self.entity.entity_type.mob {
-                    self.refresh_mob_effect_work(&effects)
-                } else {
-                    passive
-                };
-                absent
-            };
-            if was_absent && let Some(sound) = apply_sound {
-                let category = self.entity.entity_type.sound_source;
-                world.play_sound_fine(sound, category, &self.entity.pos.load(), 1.0, 1.0);
-            }
+        let event_id = if was_absent {
+            CMobEffect::EVENT_ADD
+        } else {
+            CMobEffect::EVENT_MODIFY
+        };
+        let tick = world.get_world_age().max(0) as u64;
+        let be_packet = effect_type.to_bedrock_id().map(|effect_id| CMobEffect {
+            target_runtime_id: VarULong(self.entity.entity_id as u64),
+            event_id,
+            effect_id: VarInt(effect_id),
+            effect_amplifier: VarInt(i32::from(amplifier)),
+            show_particles,
+            effect_duration_ticks: VarInt(duration),
+            tick: VarULong(tick),
+            ambient,
+        });
+
+        world.broadcast_mob_effect_application(&self.entity, effect_type, &je_packet, be_packet);
+        if !effect_type.instantaneous && was_absent && let Some(sound) = apply_sound {
+            let category = self.entity.entity_type.sound_source;
+            world.play_sound_fine(sound, category, &self.entity.pos.load(), 1.0, 1.0);
         }
         self.sync_effect_particles();
         drop(effect_edit);
@@ -1934,7 +1941,7 @@ impl LivingEntity {
             self.entity
                 .set_synced_data(tracked_data::living_entity::EFFECT_AMBIENCE_ID, ambient);
         }
-        if self.entity.entity_type.mob {
+        if self.entity.entity_type.mob || self.entity.entity_type == &EntityType::PLAYER {
             self.bedrock_effect_particles
                 .update(BedrockEffectParticles::pack(effects.values()));
         }
@@ -3626,7 +3633,9 @@ impl LivingEntity {
             .values()
             .any(|effect| effect.duration == 0 && effect.show_particles);
         let remaining = effects.values().filter(|effect| effect.duration != 0);
-        let packed = (self.entity.entity_type.mob && visible_expiration)
+        let tracks_bedrock_particles =
+            self.entity.entity_type.mob || self.entity.entity_type == &EntityType::PLAYER;
+        let packed = (tracks_bedrock_particles && visible_expiration)
             .then(|| BedrockEffectParticles::pack(remaining.clone()));
         let bedrock_particles =
             packed.and_then(|packed| self.bedrock_effect_particles.pending(packed));

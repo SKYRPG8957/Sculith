@@ -8,7 +8,12 @@ use crate::{
 };
 use pumpkin_data::entity::EntityStatus;
 use pumpkin_data::item_stack::ItemStack;
+use sculith_protocol::bedrock::client::level_event::{CLevelEvent, LevelEvent};
+use sculith_protocol::bedrock::client::set_actor_data::{
+    MetadataValue, SyncedActorDataList, entity_data_flag, entity_data_key,
+};
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
+use sculith_protocol::codec::var_int::VarInt;
 use sculith_protocol::java::client::play::CWorldEvent;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector2::{Vector2, to_chunk_pos};
@@ -84,6 +89,18 @@ impl EntityBase for LingeringPotionEntity {
         );
     }
 
+    fn entity_bedrock_spawn_metadata(&self) -> Option<SyncedActorDataList> {
+        let stack = self
+            .item_stack
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let aux = crate::item::potion::PotionContents::bedrock_potion_aux(&stack).unwrap_or(0);
+        let mut meta = SyncedActorDataList::new();
+        meta.set(entity_data_key::AUX_VALUE_DATA, MetadataValue::Short(aux));
+        meta.set_actor_flag(entity_data_flag::LINGERING, true);
+        Some(meta)
+    }
+
     fn tick(&self, caller: &dyn EntityBase, server: &Server) {
         self.thrown.process_tick(caller, server);
     }
@@ -114,53 +131,7 @@ impl EntityBase for LingeringPotionEntity {
         world.send_entity_status(self.get_entity(), EntityStatus::Death, ActorEventID::Death);
 
         let effects = crate::item::potion::PotionContents::read_potion_effects(&stack);
-
-        // If no effects, just splash (like water bottles)
-        if effects.is_empty() {
-            extinguish_fire_if_water_potion(&world, hit_pos, &stack);
-            return;
-        }
-
-        // Play splash/break particles & sound
-        let mut color = 0x385dc6; // default water-like color
-        if let Some(pc) =
-            stack.get_data_component::<pumpkin_data::data_component_impl::PotionContentsImpl>()
-        {
-            if let Some(c) = pc.custom_color {
-                color = c;
-            } else if !effects.is_empty() {
-                let mut r_sum = 0.0;
-                let mut g_sum = 0.0;
-                let mut b_sum = 0.0;
-                let count = effects.len() as f32;
-                for (eff, _, _, _, _, _) in &effects {
-                    let c = eff.color;
-                    r_sum += ((c >> 16) & 0xFF) as f32;
-                    g_sum += ((c >> 8) & 0xFF) as f32;
-                    b_sum += (c & 0xFF) as f32;
-                }
-                let r = (r_sum / count) as i32;
-                let g = (g_sum / count) as i32;
-                let b = (b_sum / count) as i32;
-                color = (r << 16) | (g << 8) | b;
-            }
-        } else if !effects.is_empty() {
-            let mut r_sum = 0.0;
-            let mut g_sum = 0.0;
-            let mut b_sum = 0.0;
-            let count = effects.len() as f32;
-            for (eff, _, _, _, _, _) in &effects {
-                let c = eff.color;
-                r_sum += ((c >> 16) & 0xFF) as f32;
-                g_sum += ((c >> 8) & 0xFF) as f32;
-                b_sum += (c & 0xFF) as f32;
-            }
-            let r = (r_sum / count) as i32;
-            let g = (g_sum / count) as i32;
-            let b = (b_sum / count) as i32;
-            color = (r << 16) | (g << 8) | b;
-        }
-
+        let color = crate::item::potion::PotionContents::blend_color(&stack, &effects);
         let has_instant = effects.iter().any(|(e, _, _, _, _, _)| {
             e.id == pumpkin_data::effect::StatusEffect::INSTANT_DAMAGE.id
                 || e.id == pumpkin_data::effect::StatusEffect::INSTANT_HEALTH.id
@@ -172,10 +143,22 @@ impl EntityBase for LingeringPotionEntity {
             hit_pos.z.floor() as i32,
         ));
         let chunk_pos = to_chunk_pos(&Vector2::new(block_pos.0.x, block_pos.0.z));
-        world.broadcast_to_chunk(
+        let bedrock_splash = CLevelEvent {
+            event_id: VarInt(LevelEvent::ParticlesPotionSplash as i32),
+            position: hit_pos.to_f32_lossy(),
+            data: VarInt(crate::item::potion::PotionContents::to_bedrock_argb(color)),
+        };
+        world.broadcast_to_chunk_editioned(
             chunk_pos,
             &CWorldEvent::new(event_id, block_pos, color, false),
+            &bedrock_splash,
         );
+
+        // If no effects, just splash (like water bottles)
+        if effects.is_empty() {
+            extinguish_fire_if_water_potion(&world, hit_pos, &stack);
+            return;
+        }
 
         // Spawn and configure an `AreaEffectCloud` entity
         extinguish_fire_if_water_potion(&world, hit_pos, &stack);

@@ -35,6 +35,56 @@ impl PotionApplicationSource {
 }
 
 impl PotionContents {
+    /// 기본 물병 색상 (RGB)
+    pub const WATER_COLOR: i32 = 0x385dc6;
+
+    /// 물약 커스텀 색상 또는 효과 가중 평균 색상(RGB)을 계산한다.
+    #[must_use]
+    pub fn blend_color(
+        stack: &ItemStack,
+        effects: &[(&'static StatusEffect, i32, u8, bool, bool, bool)],
+    ) -> i32 {
+        if let Some(color) = stack
+            .get_data_component::<PotionContentsImpl>()
+            .and_then(|contents| contents.custom_color)
+        {
+            return color & 0x00ff_ffff;
+        }
+        if effects.is_empty() {
+            return Self::WATER_COLOR;
+        }
+        let (mut r, mut g, mut b, mut total) = (0i64, 0i64, 0i64, 0i64);
+        for (effect, _, amplifier, _, _, _) in effects {
+            let weight = i64::from(*amplifier) + 1;
+            r += weight * i64::from((effect.color >> 16) & 0xFF);
+            g += weight * i64::from((effect.color >> 8) & 0xFF);
+            b += weight * i64::from(effect.color & 0xFF);
+            total += weight;
+        }
+        if total == 0 {
+            Self::WATER_COLOR
+        } else {
+            (((r / total) as i32) << 16) | (((g / total) as i32) << 8) | ((b / total) as i32)
+        }
+    }
+
+    /// RGB 색상을 Bedrock 패킷용 불투명 ARGB 정수로 변환한다.
+    #[must_use]
+    pub const fn to_bedrock_argb(rgb: i32) -> i32 {
+        (rgb & 0x00ff_ffff) | -0x0100_0000
+    }
+
+    /// 물약 스택에서 Bedrock 투척/잔류/화살용 보조 변형 ID를 반환한다.
+    #[must_use]
+    pub fn bedrock_potion_aux(stack: &ItemStack) -> Option<i16> {
+        let contents = stack.get_data_component::<PotionContentsImpl>()?;
+        let aux = pumpkin_data::item_stack::bedrock::potion_aux_for_contents(
+            pumpkin_data::item::BedrockItem::POTION.id,
+            contents,
+        )?;
+        i16::try_from(aux).ok()
+    }
+
     /// Read effects from an `ItemStack`'s `PotionContents` data component.
     #[must_use]
     pub fn read_potion_effects(
@@ -189,5 +239,32 @@ mod tests {
             20
         );
         assert_eq!(PotionApplicationSource::Arrow.instant_scale(scale), None);
+    }
+
+    #[test]
+    fn bedrock_potion_aux_color_and_shorthand_snbt() {
+        let tag = pumpkin_nbt::tag::NbtTag::String("minecraft:wind_charged".into());
+        let shorthand = PotionContentsImpl::read_data(&tag);
+        assert_eq!(
+            shorthand.as_ref().and_then(|c| c.potion_id),
+            Some(i32::from(Potion::WIND_CHARGED.id))
+        );
+
+        let mut stack = ItemStack::new(1, &Item::SPLASH_POTION);
+        if let Some(contents) = shorthand {
+            stack.set_data_component(contents);
+        }
+        assert_eq!(PotionContents::bedrock_potion_aux(&stack), Some(43));
+
+        let effects = PotionContents::read_potion_effects(&stack);
+        let rgb = PotionContents::blend_color(&stack, &effects);
+        assert_eq!(rgb, StatusEffect::WIND_CHARGED.color & 0x00ff_ffff);
+        assert_eq!(PotionContents::to_bedrock_argb(0x0012_3456), -0x00ed_cbaa);
+
+        let water = ItemStack::new(1, &Item::SPLASH_POTION);
+        assert_eq!(
+            PotionContents::blend_color(&water, &[]),
+            PotionContents::WATER_COLOR
+        );
     }
 }

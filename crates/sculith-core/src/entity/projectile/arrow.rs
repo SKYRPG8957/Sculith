@@ -499,6 +499,33 @@ impl EntityBase for ArrowEntity {
         })
     }
 
+    fn entity_bedrock_spawn_metadata(
+        &self,
+    ) -> Option<sculith_protocol::bedrock::client::set_actor_data::SyncedActorDataList> {
+        use sculith_protocol::bedrock::client::set_actor_data::{
+            MetadataValue, SyncedActorDataList, entity_data_key,
+        };
+
+        let item_stack = self
+            .item_stack
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if item_stack.item != &Item::TIPPED_ARROW {
+            return None;
+        }
+        let aux = crate::item::potion::PotionContents::bedrock_potion_aux(&item_stack)?;
+        // Bedrock 화살은 효과 없는 기본 물약(0..=4)을 제외하고 aux + 1을 CUSTOM_DISPLAY에 기록한다.
+        if aux <= 4 {
+            return None;
+        }
+        let mut meta = SyncedActorDataList::new();
+        meta.set(
+            entity_data_key::CUSTOM_DISPLAY,
+            MetadataValue::Byte((aux + 1) as i8),
+        );
+        Some(meta)
+    }
+
     fn tick(&self, caller: &dyn EntityBase, server: &Server) {
         abstract_arrow::tick(self, caller, server);
     }

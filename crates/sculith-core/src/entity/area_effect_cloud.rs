@@ -6,6 +6,10 @@ use crate::{
     server::Server,
 };
 use pumpkin_data::{effect::StatusEffect, item::Item};
+use sculith_protocol::bedrock::client::set_actor_data::{
+    CSetActorData, MetadataValue, PropertySyncData, SyncedActorDataList, entity_data_key,
+};
+use sculith_protocol::codec::var_ulong::VarULong;
 use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::vector3::Vector3;
 
@@ -151,17 +155,8 @@ impl AreaEffectCloudEntity {
             owner: EntityReference::new(owner),
         })
     }
-}
 
-impl EntityBase for AreaEffectCloudEntity {
-    fn init_data_tracker(&self) {
-        // Send initial radius and particle (color) so clients render correctly
-        let radius = *self
-            .radius
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-
-        // Compute particle color
+    fn bedrock_argb_color(&self) -> i32 {
         let stack = self
             .item_stack
             .lock()
@@ -172,49 +167,40 @@ impl EntityBase for AreaEffectCloudEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
+        let rgb = crate::item::potion::PotionContents::blend_color(&stack, &effects);
+        crate::item::potion::PotionContents::to_bedrock_argb(rgb)
+    }
 
-        // Use ARGB format
-        let mut color: i32 = (0xFFi32 << 24) | 0x385dc6; // default water-like color
+    fn send_bedrock_actor_data(&self, actor_data: SyncedActorDataList) {
+        let world = self.entity.world.load();
+        let tick = world.get_world_age().max(0) as u64;
+        let packet = CSetActorData {
+            target_runtime_id: VarULong(self.entity.entity_id as u64),
+            actor_data,
+            synced_properties: PropertySyncData::default(),
+            tick: VarULong(tick),
+        };
+        world.send_to_tracking_players_bedrock(&self.entity, &packet);
+    }
+}
 
-        if let Some(pc) =
-            stack.get_data_component::<pumpkin_data::data_component_impl::PotionContentsImpl>()
-        {
-            if let Some(c) = pc.custom_color {
-                color = c | (0xFFi32 << 24);
-            } else if !effects.is_empty() {
-                let mut r_sum = 0.0f32;
-                let mut g_sum = 0.0f32;
-                let mut b_sum = 0.0f32;
-                let count = effects.len() as f32;
-                for (eff, _, _, _, _, _) in &effects {
-                    let c = eff.color;
-                    r_sum += ((c >> 16) & 0xFF) as f32;
-                    g_sum += ((c >> 8) & 0xFF) as f32;
-                    b_sum += (c & 0xFF) as f32;
-                }
-                let r = (r_sum / count) as i32;
-                let g = (g_sum / count) as i32;
-                let b = (b_sum / count) as i32;
-                color = (0xFFi32 << 24) | (r << 16) | (g << 8) | b;
-            }
-        } else if !effects.is_empty() {
-            let mut r_sum = 0.0f32;
-            let mut g_sum = 0.0f32;
-            let mut b_sum = 0.0f32;
-            let count = effects.len() as f32;
-            for (eff, _, _, _, _, _) in &effects {
-                let c = eff.color;
-                r_sum += ((c >> 16) & 0xFF) as f32;
-                g_sum += ((c >> 8) & 0xFF) as f32;
-                b_sum += (c & 0xFF) as f32;
-            }
-            let r = (r_sum / count) as i32;
-            let g = (g_sum / count) as i32;
-            let b = (b_sum / count) as i32;
-            color = (0xFFi32 << 24) | (r << 16) | (g << 8) | b;
-        }
+impl EntityBase for AreaEffectCloudEntity {
+    fn init_data_tracker(&self) {
+        // Send initial radius and particle (color) so clients render correctly
+        let radius = *self
+            .radius
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let is_dragon_breath = self
+            .item_stack
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .item
+            .id
+            == Item::DRAGON_BREATH.id;
+        let color = self.bedrock_argb_color();
 
-        let meta = if stack.item.id == pumpkin_data::item::Item::DRAGON_BREATH.id {
+        let meta = if is_dragon_breath {
             ParticleMeta {
                 particle_id: sculith_protocol::codec::var_int::VarInt(
                     pumpkin_data::particle::Particle::DragonBreath as i32,
@@ -254,6 +240,37 @@ impl EntityBase for AreaEffectCloudEntity {
         );
     }
 
+    fn entity_bedrock_spawn_metadata(&self) -> Option<SyncedActorDataList> {
+        let radius = *self
+            .radius
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let wait_time = *self
+            .wait_time
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let color = self.bedrock_argb_color();
+        let mut meta = SyncedActorDataList::new();
+        meta.set(entity_data_key::DATA_RADIUS, MetadataValue::Float(radius));
+        meta.set(
+            entity_data_key::DATA_WAITING,
+            MetadataValue::Byte(i8::from(wait_time > 0)),
+        );
+        // 서버가 반경 축소와 수명을 직접 제어하므로 클라이언트 자동 축소를 비활성화한다.
+        meta.set(entity_data_key::DATA_DURATION, MetadataValue::Int(i32::MAX));
+        meta.set(
+            entity_data_key::DATA_CHANGE_RATE,
+            MetadataValue::Float(f32::from_bits(1)),
+        );
+        meta.set(
+            entity_data_key::DATA_CHANGE_ON_PICKUP,
+            MetadataValue::Float(f32::from_bits(1)),
+        );
+        meta.set(entity_data_key::EFFECT_COLOR, MetadataValue::Int(color));
+        meta.set(entity_data_key::EFFECT_AMBIENCE, MetadataValue::Byte(0));
+        Some(meta)
+    }
+
     #[allow(clippy::too_many_lines)]
     #[allow(clippy::semicolon_outside_block)]
     fn tick(&self, _caller: &dyn EntityBase, _server: &Server) {
@@ -291,6 +308,9 @@ impl EntityBase for AreaEffectCloudEntity {
                 pumpkin_data::tracked_data::area_effect_cloud::WAITING,
                 false,
             );
+            let mut actor_data = SyncedActorDataList::new();
+            actor_data.set(entity_data_key::DATA_WAITING, MetadataValue::Byte(0));
+            self.send_bedrock_actor_data(actor_data);
         }
 
         if age < wait_time {
@@ -321,6 +341,14 @@ impl EntityBase for AreaEffectCloudEntity {
                 pumpkin_data::tracked_data::area_effect_cloud::RADIUS,
                 current_radius,
             );
+            if age % 5 == 0 {
+                let mut actor_data = SyncedActorDataList::new();
+                actor_data.set(
+                    entity_data_key::DATA_RADIUS,
+                    MetadataValue::Float(current_radius),
+                );
+                self.send_bedrock_actor_data(actor_data);
+            }
         }
 
         // Tick down reapplication map
@@ -490,6 +518,12 @@ impl EntityBase for AreaEffectCloudEntity {
                     pumpkin_data::tracked_data::area_effect_cloud::RADIUS,
                     current_radius,
                 );
+                let mut actor_data = SyncedActorDataList::new();
+                actor_data.set(
+                    entity_data_key::DATA_RADIUS,
+                    MetadataValue::Float(current_radius),
+                );
+                self.send_bedrock_actor_data(actor_data);
             }
 
             // Apply duration-on-use (shorten lifespan)

@@ -111,23 +111,7 @@ impl BedrockEffectParticles {
 }
 
 fn visible_effect_id(effect: &StatusEffect) -> Option<u32> {
-    // Use the native visibility catalog for effects whose IDs differ from the
-    // inherited MobEffect mapping.
-    let id = match effect.minecraft_name {
-        "minecraft:glowing"
-        | "minecraft:dolphins_grace"
-        | "minecraft:luck"
-        | "minecraft:unluck" => {
-            return None;
-        }
-        "minecraft:wind_charged" => 32,
-        "minecraft:weaving" => 33,
-        "minecraft:oozing" => 34,
-        "minecraft:infested" => 35,
-        "minecraft:raid_omen" => 36,
-        "minecraft:breath_of_the_nautilus" => 37,
-        _ => effect.to_bedrock_id(),
-    };
+    let id = effect.to_bedrock_id()?;
     (1..(1 << (EFFECT_ENTRY_BITS - 1)))
         .contains(&id)
         .then_some(id as u32)
@@ -218,5 +202,24 @@ mod tests {
         particles.finish_publication(0, true);
         assert_eq!(particles.packed(), 0);
         assert_eq!(particles.take_dirty(), None);
+    }
+
+    #[test]
+    fn status_effect_bedrock_ids_match_bds_catalog() {
+        // 1.21+ 신규 효과 및 오멘 계열 ID가 BDS 카탈로그와 정확히 일치해야 한다.
+        assert_eq!(StatusEffect::WIND_CHARGED.to_bedrock_id(), Some(32));
+        assert_eq!(StatusEffect::WEAVING.to_bedrock_id(), Some(33));
+        assert_eq!(StatusEffect::OOZING.to_bedrock_id(), Some(34));
+        assert_eq!(StatusEffect::INFESTED.to_bedrock_id(), Some(35));
+        assert_eq!(StatusEffect::RAID_OMEN.to_bedrock_id(), Some(36));
+        assert_eq!(
+            StatusEffect::BREATH_OF_THE_NAUTILUS.to_bedrock_id(),
+            Some(37)
+        );
+        // Java 전용 효과는 Bedrock ID와 충돌하지 않고 None을 반환해야 한다.
+        assert_eq!(StatusEffect::GLOWING.to_bedrock_id(), None);
+        assert_eq!(StatusEffect::LUCK.to_bedrock_id(), None);
+        assert_eq!(StatusEffect::UNLUCK.to_bedrock_id(), None);
+        assert_eq!(StatusEffect::DOLPHINS_GRACE.to_bedrock_id(), None);
     }
 }

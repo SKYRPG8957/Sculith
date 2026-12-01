@@ -23,6 +23,8 @@ pub enum LevelEvent {
     // There are hundreds of these, adding only what we need for now
     /// Emits block break particles at the target position.
     ParticlesDestroyBlock = 2001,
+    /// Emits splash potion particles tinted with the ARGB color in `data`.
+    ParticlesPotionSplash = 2002,
     /// Initiates a block cracking animation.
     BlockStartBreak = 3600,
     /// Cancels or completes a block cracking animation.

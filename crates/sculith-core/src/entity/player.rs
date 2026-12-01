@@ -1602,6 +1602,13 @@ impl Player {
         let entity_id = i64::from(self.entity_id());
         let profile = &self.gameprofile;
         let mut entity_data = entity.bedrock_metadata();
+        let packed_effects = self.living_entity.packed_bedrock_effect_particles();
+        if packed_effects != 0 {
+            crate::entity::effect::bedrock_particles::BedrockEffectParticles::write_actor_data(
+                &mut entity_data,
+                packed_effects,
+            );
+        }
         // name tag only shows on the crosshair without this.
         entity_data.set(
             sculith_protocol::bedrock::client::set_actor_data::entity_data_key::ALWAYS_SHOW_NAME_TAG,
@@ -6923,14 +6930,19 @@ impl Player {
             effect.duration.into(),
             flag,
         );
+        let Some(bedrock_effect_id) = effect.effect_type.to_bedrock_id() else {
+            self.try_send_client_packet(&je_packet);
+            return;
+        };
+        let tick = self.world().get_world_age().max(0) as u64;
         let be_packet = sculith_protocol::bedrock::client::CMobEffect {
             target_runtime_id: VarULong(self.entity_id() as u64),
             event_id: sculith_protocol::bedrock::client::CMobEffect::EVENT_ADD,
-            effect_id: VarInt(effect.effect_type.to_bedrock_id()),
+            effect_id: VarInt(bedrock_effect_id),
             effect_amplifier: VarInt(i32::from(effect.amplifier)),
             show_particles: effect.show_particles,
             effect_duration_ticks: VarInt(effect.duration),
-            tick: VarULong(0),
+            tick: VarULong(tick),
             ambient: effect.ambient,
         };
         self.try_enqueue_packet_editioned(&je_packet, &be_packet);

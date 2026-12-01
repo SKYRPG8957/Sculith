@@ -997,26 +997,28 @@ impl World {
     }
 
     pub fn send_remove_mob_effect(&self, entity: &Entity, effect_type: &'static StatusEffect) {
+        let tick = self.get_world_age().max(0) as u64;
         let (je_packet, be_packet) =
-            Self::mob_effect_removal_packets(entity.entity_id, effect_type);
+            Self::mob_effect_removal_packets(entity.entity_id, effect_type, tick);
         self.send_mob_effect_packets(entity, effect_type, &je_packet, be_packet);
     }
 
     fn mob_effect_removal_packets(
         entity_id: i32,
         effect_type: &'static StatusEffect,
-    ) -> (CRemoveMobEffect, CMobEffect) {
+        tick: u64,
+    ) -> (CRemoveMobEffect, Option<CMobEffect>) {
         let java = CRemoveMobEffect::new(entity_id.into(), VarInt(i32::from(effect_type.id)));
-        let bedrock = CMobEffect {
+        let bedrock = effect_type.to_bedrock_id().map(|effect_id| CMobEffect {
             target_runtime_id: VarULong(entity_id as u64),
             event_id: CMobEffect::EVENT_REMOVE,
-            effect_id: VarInt(effect_type.to_bedrock_id()),
+            effect_id: VarInt(effect_id),
             effect_amplifier: VarInt(0),
             show_particles: false,
             effect_duration_ticks: VarInt(0),
-            tick: VarULong(0),
+            tick: VarULong(tick),
             ambient: false,
-        };
+        });
         (java, bedrock)
     }
 
@@ -1040,16 +1042,17 @@ impl World {
             flags,
         );
 
-        let be_packet = sculith_protocol::bedrock::client::CMobEffect {
+        let tick = self.get_world_age().max(0) as u64;
+        let be_packet = effect.effect_type.to_bedrock_id().map(|effect_id| CMobEffect {
             target_runtime_id: VarULong(entity.entity_id as u64),
-            event_id: sculith_protocol::bedrock::client::CMobEffect::EVENT_ADD,
-            effect_id: VarInt(effect.effect_type.to_bedrock_id()),
+            event_id: CMobEffect::EVENT_ADD,
+            effect_id: VarInt(effect_id),
             effect_amplifier: VarInt(i32::from(effect.amplifier)),
             show_particles: effect.show_particles,
             effect_duration_ticks: VarInt(effect.duration),
-            tick: VarULong(0),
+            tick: VarULong(tick),
             ambient: effect.ambient,
-        };
+        });
 
         self.send_mob_effect_packets(entity, effect.effect_type, &je_packet, be_packet);
     }
@@ -1081,8 +1084,12 @@ impl World {
         entity: &Entity,
         effect_type: &StatusEffect,
         java: &J,
-        mut bedrock: CMobEffect,
+        bedrock: Option<CMobEffect>,
     ) {
+        let Some(mut bedrock) = bedrock else {
+            self.send_to_tracking_players_and_self(entity, java);
+            return;
+        };
         if Self::route_current_mob_effect(entity, effect_type, &mut bedrock) {
             self.send_to_tracking_players_and_self_editioned(entity, java, &bedrock);
         } else {
@@ -1100,8 +1107,12 @@ impl World {
         entity: &Entity,
         effect_type: &StatusEffect,
         java: &CUpdateMobEffect,
-        mut bedrock: CMobEffect,
+        bedrock: Option<CMobEffect>,
     ) {
+        let Some(mut bedrock) = bedrock else {
+            self.broadcast_to_chunk(entity.chunk_pos.load(), java);
+            return;
+        };
         let current = Self::route_current_mob_effect(entity, effect_type, &mut bedrock);
         self.broadcast_to_chunk_filtered_editioned(
             entity.chunk_pos.load(),

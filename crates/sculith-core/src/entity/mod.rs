@@ -236,6 +236,9 @@ pub const fn entity_type_to_bedrock_identifier(entity_type: &EntityType) -> &'st
         "minecraft:fireworks_rocket"
     } else if entity_type.id == EntityType::EYE_OF_ENDER.id {
         "minecraft:eye_of_ender_signal"
+    } else if entity_type.id == EntityType::LINGERING_POTION.id {
+        // Bedrock은 잔류 물약도 splash_potion 액터에 LINGERING 플래그로 구분한다.
+        "minecraft:splash_potion"
     } else if entity_type.id == EntityType::ZOMBIE_VILLAGER.id {
         "minecraft:zombie_villager_v2"
     } else if entity_type.id == EntityType::HORSE.id {
@@ -6978,6 +6981,10 @@ mod tests {
         assert_eq!(
             entity_type_to_bedrock_identifier(&EntityType::EYE_OF_ENDER),
             "minecraft:eye_of_ender_signal"
+        );
+        assert_eq!(
+            entity_type_to_bedrock_identifier(&EntityType::LINGERING_POTION),
+            "minecraft:splash_potion"
         );
         assert_eq!(
             entity_type_to_bedrock_identifier(&EntityType::ZOMBIE_VILLAGER),
