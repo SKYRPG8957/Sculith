@@ -14,7 +14,7 @@ use pumpkin_nbt::{
     deserializer::{NbtReadHelper, NbtReadHelperBedrockDisk},
     tag::NbtTag,
 };
-use sculith_util::math::position::BlockPos;
+use sculith_util::math::{position::BlockPos, vector2::Vector2};
 
 use super::{Error, ImportStats, MAX_TABLE_BLOCK_BYTES, invalid, terrain::TerrainRegistry};
 use crate::chunk::ChunkData;
@@ -69,33 +69,64 @@ impl SavedContainer {
     }
 }
 
+struct SavedBlockEntities {
+    records: Vec<(NbtCompound, Option<BlockPos>)>,
+    positions: HashMap<BlockPos, usize>,
+}
+
+impl SavedBlockEntities {
+    fn decode(bytes: &[u8]) -> Result<Self, Error> {
+        if bytes.len() > MAX_TABLE_BLOCK_BYTES {
+            return Err(invalid("oversized Bedrock block-entity record"));
+        }
+        let mut reader = NbtReadHelperBedrockDisk::new(Cursor::new(bytes));
+        let mut positions = HashMap::new();
+        let mut records = Vec::new();
+        while reader.reader().position() < bytes.len() as u64 {
+            let saved = Nbt::read(&mut reader)?.root_tag;
+            let position = position(&saved);
+            if let Some(position) = position
+                && positions.insert(position, records.len()).is_some()
+            {
+                return Err(invalid(format!("duplicate block entity at {position}")));
+            }
+            records.push((saved, position));
+        }
+
+        Ok(Self { records, positions })
+    }
+
+    fn get(&self, position: BlockPos) -> Option<&NbtCompound> {
+        self.positions
+            .get(&position)
+            .map(|&index| &self.records[index].0)
+    }
+}
+
+pub(super) fn block_entity_at(
+    bytes: &[u8],
+    position: BlockPos,
+) -> Result<Option<NbtCompound>, Error> {
+    let mut saved = SavedBlockEntities::decode(bytes)?;
+    Ok(saved
+        .positions
+        .get(&position)
+        .map(|&index| saved.records.swap_remove(index).0))
+}
+
 pub(super) fn import_record(
     bytes: &[u8],
     chunk: &mut ChunkData,
     terrain: &TerrainRegistry,
     items: &StorageItemRegistry,
     stats: &mut ImportStats,
+    mut read_neighbor: impl FnMut(BlockPos) -> Result<Option<(NbtCompound, BlockStateId)>, Error>,
 ) -> Result<bool, Error> {
-    if bytes.len() > MAX_TABLE_BLOCK_BYTES {
-        return Err(invalid("oversized Bedrock block-entity record"));
-    }
-    let mut reader = NbtReadHelperBedrockDisk::new(Cursor::new(bytes));
-    let mut positions = HashMap::new();
-    let mut records = Vec::new();
-    while reader.reader().position() < bytes.len() as u64 {
-        let saved = Nbt::read(&mut reader)?.root_tag;
-        let position = position(&saved);
-        if let Some(position) = position
-            && positions.insert(position, records.len()).is_some()
-        {
-            return Err(invalid(format!("duplicate block entity at {position}")));
-        }
-        records.push((saved, position));
-    }
-
+    let saved_entities = SavedBlockEntities::decode(bytes)?;
     let mut merged = HashSet::new();
     let mut complete = true;
-    for (saved, position) in &records {
+    let own_column = Vector2::new(chunk.x, chunk.z);
+    for (saved, position) in &saved_entities.records {
         let kind = saved.get_string("id").unwrap_or("<missing id>");
         let position = *position;
         if items.supports_paired_chests()
@@ -106,12 +137,51 @@ pub(super) fn import_record(
             if merged.contains(&position) {
                 continue;
             }
-            let paired = paired_chests::convert(saved, position, chunk, terrain, items, |pos| {
-                positions.get(&pos).map(|&index| &records[index].0)
+            let linked = read_container_block(chunk, &Block::CHEST, position).and_then(|state| {
+                paired_chests::paired_position(saved, position).map(|pair| (pair, state))
+            });
+            let neighbor = match linked {
+                Ok((pair, _))
+                    if pair.chunk_position() != own_column
+                        && items.supports_cross_chunk_chests() =>
+                {
+                    read_neighbor(pair)?
+                }
+                _ => None,
+            };
+            let paired = linked.and_then(|(pair, state)| {
+                let (partner, partner_state) = if pair.chunk_position() == own_column {
+                    let partner = saved_entities
+                        .get(pair)
+                        .ok_or("missing paired chest record")?;
+                    (partner, read_container_block(chunk, &Block::CHEST, pair)?)
+                } else {
+                    neighbor
+                        .as_ref()
+                        .map(|(partner, state)| (partner, *state))
+                        .ok_or("missing compatible paired chest in adjacent chunk")?
+                };
+                paired_chests::convert(
+                    paired_chests::SavedHalf {
+                        record: saved,
+                        position,
+                        state,
+                    },
+                    paired_chests::SavedHalf {
+                        record: partner,
+                        position: pair,
+                        state: partner_state,
+                    },
+                    terrain,
+                    items,
+                )
             });
             match paired {
                 Ok(halves) => {
-                    for half in halves {
+                    for half in halves
+                        .into_iter()
+                        .filter(|half| half.position.chunk_position() == own_column)
+                    {
                         let BlockPos(pos) = half.position;
                         chunk.section.set_block_absolute_y(
                             pos.x.rem_euclid(16) as usize,
@@ -121,8 +191,8 @@ pub(super) fn import_record(
                         );
                         insert_container(chunk, half.position, half.entity);
                         merged.insert(half.position);
+                        stats.containers_imported += 1;
                     }
-                    stats.containers_imported += 2;
                 }
                 Err(reason) => {
                     stats.skip_block_entity(kind, Some(position), reason);

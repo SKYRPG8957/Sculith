@@ -5,10 +5,7 @@ use pumpkin_data::{
 use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 
-use super::{
-    SavedContainer, StorageItemRegistry, TerrainRegistry, convert_contents, read_container_block,
-};
-use crate::chunk::ChunkData;
+use super::{SavedContainer, StorageItemRegistry, TerrainRegistry, convert_contents};
 
 pub(in crate::chunk::io::bedrock_import) fn has_pair_fields(saved: &NbtCompound) -> bool {
     ["pairx", "pairz", "pairlead"]
@@ -22,10 +19,16 @@ pub(super) struct Half {
     pub entity: NbtCompound,
 }
 
-fn paired_position(saved: &NbtCompound, y: i32) -> Result<BlockPos, String> {
+pub(super) fn paired_position(saved: &NbtCompound, position: BlockPos) -> Result<BlockPos, String> {
     let x = saved.get_int("pairx").ok_or("missing paired chest x")?;
     let z = saved.get_int("pairz").ok_or("missing paired chest z")?;
-    Ok(BlockPos::new(x, y, z))
+    if !matches!(
+        (x.abs_diff(position.0.x), z.abs_diff(position.0.z)),
+        (1, 0) | (0, 1)
+    ) {
+        return Err("paired chest blocks are not side by side".into());
+    }
+    Ok(BlockPos::new(x, position.0.y, z))
 }
 
 fn leads_pair(saved: &NbtCompound) -> Result<bool, String> {
@@ -36,39 +39,47 @@ fn leads_pair(saved: &NbtCompound) -> Result<bool, String> {
     }
 }
 
-pub(super) fn convert<'a>(
-    saved: &NbtCompound,
-    position: BlockPos,
-    chunk: &ChunkData,
+pub(super) struct SavedHalf<'a> {
+    pub record: &'a NbtCompound,
+    pub position: BlockPos,
+    pub state: BlockStateId,
+}
+
+pub(super) fn convert(
+    first: SavedHalf<'_>,
+    second: SavedHalf<'_>,
     terrain: &TerrainRegistry,
     items: &StorageItemRegistry,
-    lookup: impl FnOnce(BlockPos) -> Option<&'a NbtCompound>,
 ) -> Result<[Half; 2], String> {
-    let pair = paired_position(saved, position.0.y)?;
-    if position.chunk_position() != pair.chunk_position() {
-        return Err("paired chest crosses a chunk boundary".into());
-    }
-    let partner = lookup(pair).ok_or("missing paired chest record")?;
-    if partner.get_string("id") != Some("Chest")
-        || paired_position(partner, position.0.y)? != position
-    {
+    let SavedHalf {
+        record: saved,
+        position,
+        state: first_state,
+    } = first;
+    let SavedHalf {
+        record: partner,
+        position: pair,
+        state: second_state,
+    } = second;
+    if partner.get_string("id") != Some("Chest") || paired_position(partner, pair)? != position {
         return Err("paired chest links are not reciprocal".into());
     }
-    let lead = leads_pair(saved)?;
-    if lead == leads_pair(partner)? {
+    if leads_pair(saved)? == leads_pair(partner)? {
         return Err("paired chest must have one lead".into());
     }
-    let mut first =
-        ChestLikeProperties::from_state_id(read_container_block(chunk, &Block::CHEST, position)?);
-    let mut second =
-        ChestLikeProperties::from_state_id(read_container_block(chunk, &Block::CHEST, pair)?);
+    if first_state.to_block().id != Block::CHEST.id || second_state.to_block().id != Block::CHEST.id
+    {
+        return Err("block state does not match the container type".into());
+    }
+    let mut first = ChestLikeProperties::from_state_id(first_state);
+    let mut second = ChestLikeProperties::from_state_id(second_state);
     if first.r#type != ChestType::Single
         || second.r#type != ChestType::Single
         || first.facing != second.facing
     {
         return Err("paired chest blocks have incompatible states".into());
     }
-    // Both positions are in the same chunk, so horizontal differences fit in i32.
+    // Reciprocal links have already been checked for adjacency.
     let offset = Vector3::new(pair.0.x - position.0.x, 0, pair.0.z - position.0.z);
     (first.r#type, second.r#type) = if offset == first.facing.rotate_clockwise().to_offset() {
         (ChestType::Left, ChestType::Right)

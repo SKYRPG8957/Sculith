@@ -9,7 +9,9 @@ use std::{
     sync::Arc,
 };
 
-use leveldb::{CompactionMode, Compressor, CompressorList, DB, Options, Status, StatusCode};
+use leveldb::{
+    CompactionMode, Compressor, CompressorList, DB, Options, Snapshot, Status, StatusCode,
+};
 use pumpkin_data::{
     Block, BlockStateId,
     bedrock_game_rules::BEDROCK_RULES,
@@ -259,11 +261,12 @@ pub fn inspect_world(source: &Path, options: ImportOptions<'_>) -> Result<Inspec
     {
         inspection.record_blocker(invalid("the source contains no saved Overworld terrain"));
     }
+    let source = TerrainSource::new(&db, &registry, &items);
     for ((dimension, _, _), columns) in regions {
         let before = stats.chunks;
         for ((x, z), sections) in columns {
             let pos = Vector2::new(x, z);
-            match read_chunk(&db, dimension, pos, sections, &registry, &items, &mut stats) {
+            match source.read_chunk(dimension, pos, sections, &mut stats) {
                 Ok(_) => {
                     stats.chunks += 1;
                     if let Err(error) =
@@ -352,6 +355,7 @@ pub fn import_world(
     let players = players::read_selected(&db, options.player_map, &registry, &items, &mut stats)?;
     let output = staging.path().join("world");
     let config = AnvilChunkConfig::default();
+    let source = TerrainSource::new(&db, &registry, &items);
     for ((dimension, rx, rz), columns) in regions {
         let folders = dimension.output_folders(&output);
         fs::create_dir_all(&folders.region_folder)?;
@@ -362,7 +366,8 @@ pub fn import_world(
         let mut entity_region = None;
         for ((x, z), sections) in columns {
             let pos = Vector2::new(x, z);
-            let chunk = read_chunk(&db, dimension, pos, sections, &registry, &items, &mut stats)
+            let chunk = source
+                .read_chunk(dimension, pos, sections, &mut stats)
                 .map_err(|error| dimension.chunk_error(pos, error))?;
             if dimension == SavedDimension::Overworld {
                 update_spawn_height(&mut info, &chunk);
@@ -817,60 +822,138 @@ impl ChunkKey {
     }
 }
 
-fn read_chunk(
-    db: &DB,
-    dimension: SavedDimension,
-    pos: Vector2<i32>,
-    sections: u32,
-    registry: &terrain::TerrainRegistry,
-    items: &storage::StorageItemRegistry,
-    stats: &mut ImportStats,
-) -> Result<ChunkData, Error> {
-    let mut key = [0; 14];
-    let tag = dimension.write_column_prefix(pos, &mut key);
-    key[tag] = VERSION;
-    match db.try_get(&key[..=tag])?.as_deref() {
-        Some([CHUNK_VERSION]) => {}
-        Some(_) => return Err(invalid("unsupported Bedrock chunk version")),
-        None => return Err(invalid("missing Bedrock chunk version")),
-    }
-    key[tag] = BIOMES;
-    let data = db
-        .try_get(&key[..=tag])?
-        .ok_or_else(|| invalid("missing biome record"))?;
-    let target = dimension.target();
-    let disk_sections = dimension.disk_sections();
-    let target_sections = (target.height / 16) as usize;
-    let mut biomes = terrain::biomes(&data, disk_sections, registry)?.into_vec();
-    if disk_sections < target_sections {
-        let roof_biome = biomes[disk_sections - 1].clone();
-        biomes.resize(target_sections, roof_biome);
-    }
-    key[tag] = SUBCHUNK;
-    let mut blocks =
-        vec![BlockPalette::Homogeneous(BlockStateId::AIR); target_sections].into_boxed_slice();
-    for (index, palette) in blocks.iter_mut().take(disk_sections).enumerate() {
-        if sections & (1 << index) != 0 {
-            let y = (target.min_y / 16 + index as i32) as i8;
-            key[tag + 1] = y.cast_unsigned();
-            let bytes = db
-                .try_get(&key[..tag + 2])?
-                .ok_or_else(|| invalid("missing subchunk record"))?;
-            *palette = terrain::subchunk(&bytes, y, registry)?;
+struct TerrainSource<'a> {
+    db: &'a DB,
+    snapshot: Snapshot,
+    registry: &'a terrain::TerrainRegistry,
+    items: &'a storage::StorageItemRegistry,
+}
+
+impl<'a> TerrainSource<'a> {
+    fn new(
+        db: &'a DB,
+        registry: &'a terrain::TerrainRegistry,
+        items: &'a storage::StorageItemRegistry,
+    ) -> Self {
+        Self {
+            db,
+            snapshot: db.get_snapshot(),
+            registry,
+            items,
         }
     }
-    let mut chunk = ChunkData::empty(pos.x, pos.y);
-    chunk.section = ChunkSections::from_palettes(blocks, biomes.into_boxed_slice(), target.min_y);
-    chunk.heightmap = std::sync::Mutex::new(chunk.calculate_heightmap());
-    key[tag] = BLOCK_ENTITY;
-    if let Some(record) = db.try_get(&key[..=tag])? {
-        let mut parsed = ImportStats::default();
-        if storage::import_record(&record, &mut chunk, registry, items, &mut parsed)? {
-            stats.block_entity_records_excluded -= 1;
-        }
-        stats.add_storage_results(parsed);
+
+    // Export can edit an earlier column before examining its neighbor.
+    fn get(&self, key: &[u8]) -> Result<Option<Vec<u8>>, Error> {
+        Ok(self.db.get_at(&self.snapshot, key)?)
     }
-    Ok(chunk)
+
+    fn read_neighbor_chest(
+        &self,
+        dimension: SavedDimension,
+        position: BlockPos,
+    ) -> Result<Option<(NbtCompound, BlockStateId)>, Error> {
+        let column = position.chunk_position();
+        if column.x.unsigned_abs() >= CHUNK_COORDINATE_LIMIT
+            || column.y.unsigned_abs() >= CHUNK_COORDINATE_LIMIT
+        {
+            return Ok(None);
+        }
+        let BlockPos(pos) = position;
+        let Ok(section_y) = i8::try_from(pos.y.div_euclid(16)) else {
+            return Ok(None);
+        };
+        if dimension.section_index(section_y).is_err() {
+            return Ok(None);
+        }
+        let mut key = [0; 14];
+        let tag = dimension.write_column_prefix(column, &mut key);
+        key[tag] = VERSION;
+        if self.get(&key[..=tag])?.as_deref() != Some(&[CHUNK_VERSION]) {
+            return Ok(None);
+        }
+        key[tag] = BLOCK_ENTITY;
+        let Some(records) = self.get(&key[..=tag])? else {
+            return Ok(None);
+        };
+        let Some(record) = storage::block_entity_at(&records, position)? else {
+            return Ok(None);
+        };
+        key[tag] = SUBCHUNK;
+        key[tag + 1] = section_y.cast_unsigned();
+        let Some(bytes) = self.get(&key[..tag + 2])? else {
+            return Ok(None);
+        };
+        let palette = terrain::subchunk(&bytes, section_y, self.registry)?;
+        let state = palette.get(
+            pos.x.rem_euclid(16) as usize,
+            pos.y.rem_euclid(16) as usize,
+            pos.z.rem_euclid(16) as usize,
+        );
+        Ok(Some((record, state)))
+    }
+
+    fn read_chunk(
+        &self,
+        dimension: SavedDimension,
+        pos: Vector2<i32>,
+        sections: u32,
+        stats: &mut ImportStats,
+    ) -> Result<ChunkData, Error> {
+        let mut key = [0; 14];
+        let tag = dimension.write_column_prefix(pos, &mut key);
+        key[tag] = VERSION;
+        match self.get(&key[..=tag])?.as_deref() {
+            Some([CHUNK_VERSION]) => {}
+            Some(_) => return Err(invalid("unsupported Bedrock chunk version")),
+            None => return Err(invalid("missing Bedrock chunk version")),
+        }
+        key[tag] = BIOMES;
+        let data = self
+            .get(&key[..=tag])?
+            .ok_or_else(|| invalid("missing biome record"))?;
+        let target = dimension.target();
+        let disk_sections = dimension.disk_sections();
+        let target_sections = (target.height / 16) as usize;
+        let mut biomes = terrain::biomes(&data, disk_sections, self.registry)?.into_vec();
+        if disk_sections < target_sections {
+            let roof_biome = biomes[disk_sections - 1].clone();
+            biomes.resize(target_sections, roof_biome);
+        }
+        key[tag] = SUBCHUNK;
+        let mut blocks =
+            vec![BlockPalette::Homogeneous(BlockStateId::AIR); target_sections].into_boxed_slice();
+        for (index, palette) in blocks.iter_mut().take(disk_sections).enumerate() {
+            if sections & (1 << index) != 0 {
+                let y = (target.min_y / 16 + index as i32) as i8;
+                key[tag + 1] = y.cast_unsigned();
+                let bytes = self
+                    .get(&key[..tag + 2])?
+                    .ok_or_else(|| invalid("missing subchunk record"))?;
+                *palette = terrain::subchunk(&bytes, y, self.registry)?;
+            }
+        }
+        let mut chunk = ChunkData::empty(pos.x, pos.y);
+        chunk.section =
+            ChunkSections::from_palettes(blocks, biomes.into_boxed_slice(), target.min_y);
+        chunk.heightmap = std::sync::Mutex::new(chunk.calculate_heightmap());
+        key[tag] = BLOCK_ENTITY;
+        if let Some(record) = self.get(&key[..=tag])? {
+            let mut parsed = ImportStats::default();
+            if storage::import_record(
+                &record,
+                &mut chunk,
+                self.registry,
+                self.items,
+                &mut parsed,
+                |position| self.read_neighbor_chest(dimension, position),
+            )? {
+                stats.block_entity_records_excluded -= 1;
+            }
+            stats.add_storage_results(parsed);
+        }
+        Ok(chunk)
+    }
 }
 
 fn read_level_nbt(source: &Path) -> Result<Nbt, Error> {

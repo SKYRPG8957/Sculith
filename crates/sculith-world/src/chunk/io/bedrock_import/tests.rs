@@ -173,7 +173,12 @@ fn imports_and_exports_bedrock_double_chests_by_physical_half() {
     paired_chest(&mut raw, 2, 3, true, &[(0, "minecraft:diamond", 3)]);
     let mut original = new_chunk();
     let mut stats = ImportStats::default();
-    assert!(storage::import_record(&raw, &mut original, &terrain, &items, &mut stats).unwrap());
+    assert!(
+        storage::import_record(&raw, &mut original, &terrain, &items, &mut stats, |_| Ok(
+            None
+        ))
+        .unwrap()
+    );
     assert_eq!(stats.containers_imported, 2);
     {
         let entities = original.pending_block_entities.lock().unwrap();
@@ -217,8 +222,15 @@ fn imports_and_exports_bedrock_double_chests_by_physical_half() {
     let mut exported_chunk = new_chunk();
     let mut stats = ImportStats::default();
     assert!(
-        storage::import_record(&exported, &mut exported_chunk, &terrain, &items, &mut stats)
-            .unwrap()
+        storage::import_record(
+            &exported,
+            &mut exported_chunk,
+            &terrain,
+            &items,
+            &mut stats,
+            |_| Ok(None)
+        )
+        .unwrap()
     );
     assert_eq!(
         *exported_chunk.pending_block_entities.lock().unwrap(),
@@ -237,7 +249,15 @@ fn imports_and_exports_bedrock_double_chests_by_physical_half() {
     let mut rejected = new_chunk();
     let mut stats = ImportStats::default();
     assert!(
-        !storage::import_record(&invalid, &mut rejected, &terrain, &items, &mut stats).unwrap()
+        !storage::import_record(
+            &invalid,
+            &mut rejected,
+            &terrain,
+            &items,
+            &mut stats,
+            |_| Ok(None)
+        )
+        .unwrap()
     );
     assert_eq!(stats.containers_imported, 0);
     assert!(rejected.pending_block_entities.lock().unwrap().is_empty());
@@ -246,6 +266,93 @@ fn imports_and_exports_bedrock_double_chests_by_physical_half() {
             rejected.section.get_block_absolute_y(x, -60, 0),
             Some(single)
         );
+    }
+}
+
+#[test]
+fn cross_chunk_chests_require_both_halves_and_preserve_legacy_exports() {
+    use pumpkin_data::block_properties::{ChestLikeProperties, ChestType, HorizontalFacing};
+
+    let terrain = terrain::TerrainRegistry::load().unwrap();
+    let items = storage::item_registry();
+    let directory = tempfile::tempdir().unwrap();
+    fs::write(
+        directory.path().join(".sculith-bedrock-storage-version"),
+        "10\n",
+    )
+    .unwrap();
+    let legacy = storage::read_import_registry(directory.path()).unwrap();
+
+    let single = ChestLikeProperties {
+        facing: HorizontalFacing::North,
+        r#type: ChestType::Single,
+        waterlogged: false,
+    }
+    .to_state_id(&Block::CHEST);
+    let positions = [BlockPos::new(-1, -60, 0), BlockPos::new(0, -60, 0)];
+    let records = [
+        (&[(0, "minecraft:diamond", 3)][..], true),
+        (&[(26, "minecraft:emerald", 5)][..], false),
+    ];
+    let raw = std::array::from_fn::<_, 2, _>(|index| {
+        let mut bytes = Vec::new();
+        let (entries, lead) = records[index];
+        paired_chest(
+            &mut bytes,
+            positions[index].0.x,
+            positions[1 - index].0.x,
+            lead,
+            entries,
+        );
+        bytes
+    });
+    for index in 0..2 {
+        let position = positions[index];
+        let local_x = position.0.x.rem_euclid(16) as usize;
+        let reader = |other| {
+            assert_eq!(other, positions[1 - index]);
+            storage::block_entity_at(&raw[1 - index], other).map(|nbt| nbt.map(|nbt| (nbt, single)))
+        };
+        for (registry, other_state, imports) in [
+            (&items, single, true),
+            (&items, BlockStateId::AIR, false),
+            (&legacy, single, false),
+        ] {
+            let column = position.chunk_position();
+            let mut chunk = ChunkData::empty(column.x, column.y);
+            chunk.section.set_block_absolute_y(local_x, -60, 0, single);
+            let mut stats = ImportStats::default();
+            let complete = storage::import_record(
+                &raw[index],
+                &mut chunk,
+                &terrain,
+                registry,
+                &mut stats,
+                |other| {
+                    assert!(
+                        !std::ptr::eq(registry, &legacy),
+                        "legacy imports must not inspect neighboring records"
+                    );
+                    reader(other).map(|peer| peer.map(|(record, _)| (record, other_state)))
+                },
+            )
+            .unwrap();
+            assert_eq!(complete, imports);
+            assert_eq!(stats.containers_imported, usize::from(imports));
+            let state = chunk.section.get_block_absolute_y(local_x, -60, 0).unwrap();
+            let entities = chunk.pending_block_entities.lock().unwrap();
+            if imports {
+                assert_eq!(
+                    ChestLikeProperties::from_state_id(state).r#type,
+                    [ChestType::Left, ChestType::Right][index]
+                );
+                assert!(entities.contains_key(&position));
+                assert_eq!(entities.len(), 1);
+            } else {
+                assert_eq!(state, single);
+                assert!(entities.is_empty());
+            }
+        }
     }
 }
 
@@ -293,7 +400,8 @@ fn preserves_valid_slots_without_importing_partial_containers() {
             &mut chunk,
             &terrain::TerrainRegistry::load().unwrap(),
             &storage::item_registry(),
-            &mut stats
+            &mut stats,
+            |_| Ok(None),
         )
         .unwrap()
     );
@@ -660,7 +768,10 @@ fn named_storage_preserves_legacy_export_scope_and_checks_java_name_length() {
         string_tag(&mut raw, "CustomName", name);
         raw.push(pumpkin_nbt::END_ID);
         let mut stats = ImportStats::default();
-        assert!(!storage::import_record(&raw, &mut chunk, &terrain, items, &mut stats).unwrap());
+        assert!(
+            !storage::import_record(&raw, &mut chunk, &terrain, items, &mut stats, |_| Ok(None))
+                .unwrap()
+        );
         assert_eq!(stats.skipped_block_entity_examples[0].reason, expected);
         let (exported, edited) =
             storage_export::export_record(&raw, &chunk, &shared, &terrain, items).unwrap();
@@ -690,6 +801,7 @@ fn storage_export_replaces_slots_and_keeps_unsupported_compound_bytes() {
         &terrain,
         &items,
         &mut ImportStats::default(),
+        |_| Ok(None),
     )
     .unwrap();
 

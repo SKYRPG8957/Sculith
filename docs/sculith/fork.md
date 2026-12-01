@@ -1019,11 +1019,12 @@ publishes the 18 vanilla trim patterns and 11 materials. Armor appearance is
 supported from storage version 9. Previous import versions keep their conversion
 rules during template export. A container with an
 unsupported item variant is skipped as a unit. New imports use storage version
-10 and restore linked ordinary chests in the same chunk. Each half retains its
-inventory at its original position. The shared inventory displays the right
-half first. Pairs crossing a chunk boundary and containers with unsupported
-metadata are skipped. Template exports preserve the original pair links and
-write supported inventory edits back to each half. The command reports excluded
+11 and restore linked ordinary chests within one chunk and across adjacent
+chunks. Each half retains its inventory at its original position. The shared
+inventory displays the right half first. Invalid pair links and containers with
+unsupported metadata are skipped. Template exports preserve the original links
+and write supported inventory edits back to each half. Version 10 imports keep
+their same-chunk export scope. The command reports excluded
 database records and shows the first 16 skipped block entities with their
 coordinates and reasons.
 
