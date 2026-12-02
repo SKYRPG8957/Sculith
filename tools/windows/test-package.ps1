@@ -21,6 +21,10 @@ function Start-SmokeProcess([string] $FilePath, [string] $Arguments, [string] $D
     $startInfo.RedirectStandardError = $true
     $startInfo.Environment['RUST_LOG'] = 'info'
     $startInfo.Environment['NO_COLOR'] = '1'
+    if ([IO.Path]::GetFileName($FilePath) -ieq 'powershell.exe') {
+        # Windows PowerShell initializes its module path when it is absent.
+        [void] $startInfo.Environment.Remove('PSModulePath')
+    }
     $process = [Diagnostics.Process]::Start($startInfo)
     if ($null -eq $process) {
         throw "Failed to start $FilePath"

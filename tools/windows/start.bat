@@ -10,7 +10,11 @@ if /i "%~1"=="--check" goto check
 if not "%~1"=="" goto launch
 if defined SCULITH_NO_UPDATE goto launch
 if exist "check-update.ps1" (
+    rem Let Windows PowerShell initialize its own module path.
+    setlocal
+    set "PSModulePath="
     "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0check-update.ps1"
+    endlocal
 )
 
 :launch
