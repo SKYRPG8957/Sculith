@@ -1,3 +1,4 @@
+use super::live_suggestions::ValueKind;
 use crate::command::argument_types::FromStringReader;
 use crate::command::argument_types::entity_selector::parser::{
     EntitySelectorParser, EntitySelectorParserSuggestions, Flags,
@@ -77,7 +78,8 @@ pub enum EntitySelectorOption {
 }
 
 impl EntitySelectorOption {
-    pub const VALUES: [Self; 20] = [
+    pub const VALUES: [Self; 21] = [
+        Self::Name,
         Self::Distance,
         Self::Level,
         Self::X,
@@ -99,6 +101,14 @@ impl EntitySelectorOption {
         Self::Advancements,
         Self::Predicate,
     ];
+}
+
+const fn suggest_live_value(parser: &mut EntitySelectorParser<'_, '_>, kind: ValueKind) {
+    parser.suggestions = EntitySelectorParserSuggestions::LiveValue {
+        kind,
+        start: parser.reader.cursor(),
+        end: None,
+    };
 }
 
 /// Implements parsing for a coordinate option.
@@ -324,16 +334,13 @@ impl EntitySelectorOption {
             }
             Self::Name => {
                 let start = parser.reader.cursor();
+                suggest_live_value(parser, ValueKind::Name);
                 let invert = parser.consume_inverted_start();
-                if parser.has_flag(if invert {
-                    Flags::NAME_NOT_EQUALS_SET
-                } else {
-                    Flags::NAME_EQUALS_SET
-                }) {
+                if parser.has_flag(Flags::NAME_EQUALS_SET) {
                     parser.reader.set_cursor(start);
                     return Err(self.inapplicable_error(parser.reader));
                 }
-                let string = parser.reader.read_unquoted_string();
+                let string = parser.reader.read_string()?;
                 parser.add_predicate(EntitySelectorPredicate::Name(string, invert));
                 parser.set_flag(
                     if invert {
@@ -346,6 +353,7 @@ impl EntitySelectorOption {
                 Ok(())
             }
             Self::Tag => {
+                suggest_live_value(parser, ValueKind::Tag);
                 let invert = parser.consume_inverted_start();
                 let string = parser.reader.read_unquoted_string();
                 parser.add_predicate(EntitySelectorPredicate::Tag(string, invert));
@@ -353,12 +361,9 @@ impl EntitySelectorOption {
             }
             Self::Team => {
                 let start = parser.reader.cursor();
+                suggest_live_value(parser, ValueKind::Team);
                 let invert = parser.consume_inverted_start();
-                if parser.has_flag(if invert {
-                    Flags::TEAM_NOT_EQUALS_SET
-                } else {
-                    Flags::TEAM_EQUALS_SET
-                }) {
+                if parser.has_flag(Flags::TEAM_EQUALS_SET) {
                     parser.reader.set_cursor(start);
                     return Err(self.inapplicable_error(parser.reader));
                 }
@@ -375,23 +380,31 @@ impl EntitySelectorOption {
                 Ok(())
             }
             Self::Scores => {
+                parser.suggestions = EntitySelectorParserSuggestions::ScoresOpen;
                 parser.reader.expect('{')?;
                 parser.reader.skip_whitespace();
+                suggest_live_value(parser, ValueKind::Objective);
                 let mut scores = std::collections::HashMap::new();
                 while parser.reader.can_read_char() && parser.reader.peek() != Some('}') {
                     parser.reader.skip_whitespace();
+                    suggest_live_value(parser, ValueKind::Objective);
                     let objective = parser.reader.read_unquoted_string();
                     parser.reader.skip_whitespace();
                     parser.reader.expect('=')?;
+                    parser.suggestions = EntitySelectorParserSuggestions::Nothing;
                     parser.reader.skip_whitespace();
                     let bounds = IntBounds::from_reader(parser.reader)?;
                     scores.insert(objective, bounds);
                     parser.reader.skip_whitespace();
+                    parser.suggestions = EntitySelectorParserSuggestions::ScoresNextOrClose;
                     if parser.reader.can_read_char() && parser.reader.peek() == Some(',') {
                         parser.reader.skip(); // Consume ','
+                        parser.reader.skip_whitespace();
+                        suggest_live_value(parser, ValueKind::Objective);
                     }
                 }
                 parser.reader.expect('}')?;
+                parser.suggestions = EntitySelectorParserSuggestions::Nothing;
                 parser.add_predicate(EntitySelectorPredicate::Scores(scores));
                 parser.set_flag(Flags::SCORES_SET, true);
                 Ok(())
@@ -517,5 +530,47 @@ impl EntitySelectorOption {
             }
         }
         builder
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn parse_options(options: &str) -> bool {
+        let selector = format!("@e[{options}]");
+        let mut reader = StringReader::new(selector.as_str());
+        EntitySelectorParser::new(&mut reader, true)
+            .parse_and_consume()
+            .is_ok()
+            && !reader.can_read_char()
+    }
+
+    #[test]
+    fn name_values_support_quotes_and_repeated_exclusions() {
+        assert!(parse_options(r#"name="Fox \"One\" 😀""#));
+        assert!(parse_options("name=!'Fox One',name=!FoxTwo"));
+        assert!(parse_options("name=!FoxOne,name=FoxTwo"));
+        assert!(!parse_options("name=FoxOne,name=!FoxTwo"));
+    }
+
+    #[test]
+    fn team_and_tag_options_keep_unquoted_syntax() {
+        assert!(parse_options("team=!Red,team=!Blue"));
+        assert!(parse_options("team=!Red,team=Blue"));
+        assert!(!parse_options("team=Blue,team=!Red"));
+        assert!(!parse_options(r#"team="Red""#));
+        assert!(parse_options("tag=,tag=!"));
+        assert!(!parse_options(r#"tag="Tag""#));
+    }
+
+    #[test]
+    fn score_options_keep_integer_ranges_and_existing_separators() {
+        assert!(parse_options("scores={first=-2.. second=..7,}"));
+        assert!(parse_options("scores={first=0, }"));
+        assert!(parse_options("scores={}"));
+        assert!(!parse_options("scores={first=9..3}"));
+        assert!(!parse_options("scores={first=!0}"));
+        assert!(!parse_options(r#"scores={"first"=1}"#));
     }
 }

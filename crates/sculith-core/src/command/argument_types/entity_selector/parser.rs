@@ -1,3 +1,6 @@
+use std::collections::BTreeSet;
+
+use super::live_suggestions::{ValueKind, for_each_value};
 use crate::command::argument_types::entity::ENTITY_SELECTOR_PERMISSION;
 use crate::command::argument_types::entity_selector::option::{
     EntitySelectorOption, INAPPLICABLE_OPTION_ERROR_TYPE, UNKNOWN_OPTION_ERROR_TYPE,
@@ -6,11 +9,13 @@ use crate::command::argument_types::entity_selector::{
     EntitySelector, EntitySelectorPredicate, Order, PositionFunction, RotationType,
 };
 use crate::command::context::command_context::CommandContext;
+use crate::command::context::string_range::StringRange;
 use crate::command::errors::command_syntax_error::CommandSyntaxError;
 use crate::command::errors::error_types::CommandErrorType;
 use crate::command::string_reader::StringReader;
-use crate::command::suggestion::SuggestionText;
 use crate::command::suggestion::suggestions::{Suggestions, SuggestionsBuilder};
+use crate::command::suggestion::{Suggestion, SuggestionText};
+use crate::command::{CommandSender, CommandSource};
 use bitflags::bitflags;
 use sculith_data::entity::EntityType;
 use sculith_data::translation;
@@ -159,33 +164,8 @@ impl<'b, 'a> EntitySelectorParser<'b, 'a> {
                 .push(EntitySelectorPredicate::ExperienceLevel(level));
         }
 
-        let bounding_box =
-            if self.delta.x.is_none() && self.delta.y.is_none() && self.delta.z.is_none() {
-                if let Some(distance) = self.distance
-                    && let Some(max) = distance.max()
-                {
-                    Some(BoundingBox::new(
-                        Vector3::new(-max, -max, -max),
-                        Vector3::new(max + 1.0, max + 1.0, max + 1.0),
-                    ))
-                } else {
-                    None
-                }
-            } else {
-                Some(Self::create_bounding_box(Vector3::new(
-                    self.delta.x.unwrap_or(0.0),
-                    self.delta.y.unwrap_or(0.0),
-                    self.delta.z.unwrap_or(0.0),
-                )))
-            };
-
-        let position_function =
-            if self.pos.x.is_none() && self.pos.y.is_none() && self.pos.z.is_none() {
-                PositionFunction::Identity
-            } else {
-                PositionFunction::OverrideWithParser(self.pos)
-            };
-
+        let bounding_box = self.bounding_box();
+        let position_function = self.position_function();
         EntitySelector {
             max_selected: self.max_selected,
             includes_entities: self.includes_entities,
@@ -201,6 +181,44 @@ impl<'b, 'a> EntitySelectorParser<'b, 'a> {
             uses_selector_variable: self.uses_selector_variable,
             is_world_limited: self.flags.contains(Flags::WORLD_LIMITED),
         }
+    }
+
+    fn bounding_box(&self) -> Option<BoundingBox> {
+        if self.delta.x.is_some() || self.delta.y.is_some() || self.delta.z.is_some() {
+            return Some(Self::create_bounding_box(Vector3::new(
+                self.delta.x.unwrap_or(0.0),
+                self.delta.y.unwrap_or(0.0),
+                self.delta.z.unwrap_or(0.0),
+            )));
+        }
+        let max = self.distance?.max()?;
+        Some(BoundingBox::new(
+            Vector3::new(-max, -max, -max),
+            Vector3::new(max + 1.0, max + 1.0, max + 1.0),
+        ))
+    }
+
+    const fn position_function(&self) -> PositionFunction {
+        if self.pos.x.is_none() && self.pos.y.is_none() && self.pos.z.is_none() {
+            PositionFunction::Identity
+        } else {
+            PositionFunction::OverrideWithParser(self.pos)
+        }
+    }
+
+    pub(super) fn live_suggestion_bounds(
+        &self,
+        source_position: Vector3<f64>,
+    ) -> (Vector3<f64>, Option<BoundingBox>) {
+        let origin = self.position_function().apply(source_position);
+        (
+            origin,
+            self.bounding_box().map(|bounds| bounds.shift(origin)),
+        )
+    }
+
+    pub(super) fn live_suggestion_predicates(&self) -> &[EntitySelectorPredicate] {
+        &self.predicates
     }
 
     fn create_bounding_box(pos: Vector3<f64>) -> BoundingBox {
@@ -300,8 +318,6 @@ impl<'b, 'a> EntitySelectorParser<'b, 'a> {
         self.suggestions = EntitySelectorParserSuggestions::OpenOptions;
         if self.reader.peek() == Some('[') {
             self.reader.skip();
-            self.suggestions = EntitySelectorParserSuggestions::OptionsKeyOrClose;
-            //
             self.parse_options()?;
         }
         Ok(())
@@ -333,7 +349,7 @@ impl<'b, 'a> EntitySelectorParser<'b, 'a> {
     }
 
     fn parse_options(&mut self) -> Result<(), CommandSyntaxError> {
-        self.suggestions = EntitySelectorParserSuggestions::OptionsKey;
+        self.suggestions = EntitySelectorParserSuggestions::OptionsKeyOrClose;
         self.reader.skip_whitespace();
         while self.reader.can_read_char() && self.reader.peek() != Some(']') {
             self.reader.skip_whitespace();
@@ -357,8 +373,20 @@ impl<'b, 'a> EntitySelectorParser<'b, 'a> {
                 self.reader.skip_whitespace();
                 self.suggestions = EntitySelectorParserSuggestions::Nothing;
                 option.modify_parser(self)?;
+                let end = self.reader.cursor();
                 self.reader.skip_whitespace();
-                self.suggestions = EntitySelectorParserSuggestions::OptionsNextOrClose;
+                self.suggestions = match self.suggestions {
+                    EntitySelectorParserSuggestions::LiveValue { kind, start, .. }
+                        if !self.reader.can_read_char() && end == self.reader.cursor() =>
+                    {
+                        EntitySelectorParserSuggestions::LiveValue {
+                            kind,
+                            start,
+                            end: Some(end),
+                        }
+                    }
+                    _ => EntitySelectorParserSuggestions::OptionsNextOrClose,
+                };
                 if let Some(peeked) = self.reader.peek() {
                     if peeked != ',' {
                         if peeked != ']' {
@@ -436,14 +464,31 @@ impl<'b, 'a> EntitySelectorParser<'b, 'a> {
         self.includes_entities = value;
     }
 
+    pub(super) const fn includes_entities(&self) -> bool {
+        self.includes_entities
+    }
+
     /// Fills the given builder with suggestions.
     pub fn fill_suggestions(
         &self,
         builder: &SuggestionsBuilder,
         names: impl FnOnce(SuggestionsBuilder) -> SuggestionsBuilder,
     ) -> Suggestions {
-        self.suggestions
-            .fill_suggestions(builder.create_offset(self.reader.cursor()), names, self)
+        self.fill_suggestions_from_source(builder, names, None)
+    }
+
+    fn fill_suggestions_from_source(
+        &self,
+        builder: &SuggestionsBuilder,
+        names: impl FnOnce(SuggestionsBuilder) -> SuggestionsBuilder,
+        source: Option<&CommandSource>,
+    ) -> Suggestions {
+        self.suggestions.fill_suggestions(
+            builder.create_offset(self.reader.cursor()),
+            names,
+            self,
+            source,
+        )
     }
 }
 
@@ -462,6 +507,13 @@ pub(crate) enum EntitySelectorParserSuggestions {
     Sort,
     Gamemode,
     Type,
+    LiveValue {
+        kind: ValueKind,
+        start: usize,
+        end: Option<usize>,
+    },
+    ScoresOpen,
+    ScoresNextOrClose,
 }
 
 impl EntitySelectorParserSuggestions {
@@ -470,6 +522,7 @@ impl EntitySelectorParserSuggestions {
         mut builder: SuggestionsBuilder,
         names: impl FnOnce(SuggestionsBuilder) -> SuggestionsBuilder,
         parser: &EntitySelectorParser,
+        source: Option<&CommandSource>,
     ) -> Suggestions {
         match self {
             Self::Nothing => {}
@@ -482,7 +535,7 @@ impl EntitySelectorParserSuggestions {
                 builder = builder.suggest("[");
             }
             Self::OptionsKeyOrClose => {
-                builder = builder.suggest("]");
+                builder = builder.filter_and_suggest(&["]"]);
                 builder = EntitySelectorOption::suggest_names(parser, builder);
             }
             Self::Name => {
@@ -506,6 +559,11 @@ impl EntitySelectorParserSuggestions {
                     builder.filter_and_suggest(&["nearest", "furthest", "random", "arbitrary"]);
             }
             Self::Type => builder = EntitySelectorOption::suggest_types(parser, builder),
+            Self::LiveValue { kind, start, end } => {
+                return live_value_suggestions(&builder, parser, source, kind, start, end);
+            }
+            Self::ScoresOpen => builder = builder.filter_and_suggest(&["{"]),
+            Self::ScoresNextOrClose => builder = builder.filter_and_suggest(&[",", "}"]),
             Self::Gamemode => {
                 let mut prefix = builder.remaining_lowercase();
                 let mut add_normal = !parser.has_flag(Flags::GAMEMODE_NOT_EQUALS_SET);
@@ -598,7 +656,7 @@ impl EntitySelectorParserSuggestions {
         context: &CommandContext<'_>,
         suggestions_builder: &SuggestionsBuilder,
     ) -> Suggestions {
-        let mut reader = StringReader::new(suggestions_builder.input.clone());
+        let mut reader = StringReader::new(suggestions_builder.input.as_str());
         reader.set_cursor(suggestions_builder.start);
         let mut parser = EntitySelectorParser::new(
             &mut reader,
@@ -607,14 +665,144 @@ impl EntitySelectorParserSuggestions {
 
         let _ = parser.parse();
 
-        parser.fill_suggestions(suggestions_builder, |mut suggestions| {
-            for player in context.server().get_all_players() {
-                suggestions = suggestions.filter_and_suggest_one(player.gameprofile.name.clone());
-            }
-            // ONLY FOR EntityArgumentType: This is server-side, so no other entity will show up.
-            suggestions
-        })
+        let source = context.source.as_ref();
+        parser.fill_suggestions_from_source(
+            suggestions_builder,
+            |mut suggestions| {
+                if let Some(server) = &source.server {
+                    for world in server.worlds.load().iter() {
+                        for player in world.players.load().iter() {
+                            let visible = match &source.output {
+                                CommandSender::Player(requester) => {
+                                    requester.can_see_player(&player.gameprofile.id)
+                                }
+                                _ => true,
+                            };
+                            if visible {
+                                suggestions = suggestions
+                                    .filter_and_suggest_one(player.gameprofile.name.clone());
+                            }
+                        }
+                    }
+                }
+                suggestions
+            },
+            Some(source),
+        )
     }
+}
+
+fn live_value_suggestions(
+    builder: &SuggestionsBuilder,
+    parser: &EntitySelectorParser,
+    source: Option<&CommandSource>,
+    kind: ValueKind,
+    start: usize,
+    end: Option<usize>,
+) -> Suggestions {
+    let raw = &builder.input[start..];
+    let (negated, prefix) = raw
+        .strip_prefix('!')
+        .map_or((false, raw), |prefix| (true, prefix.trim_start()));
+    let objective = matches!(kind, ValueKind::Objective);
+    if objective && negated {
+        return Suggestions::empty();
+    }
+    let can_quote = matches!(kind, ValueKind::Name);
+    let quote = prefix.chars().next().filter(|&character| {
+        can_quote && StringReader::is_allowed_as_quoted_string_start_end(character)
+    });
+    let lowercase_prefix = prefix.to_lowercase();
+    let mut values = BTreeSet::new();
+    if let Some(source) = source {
+        for_each_value(source, parser, kind, |name| {
+            if name.is_empty() && !can_quote {
+                return;
+            }
+            let unquoted = !name.is_empty()
+                && name
+                    .chars()
+                    .all(StringReader::is_allowed_in_unquoted_string);
+            if !can_quote && !unquoted {
+                return;
+            }
+            let value = if let Some(quote) = quote {
+                let escaped = quote_name(name, quote);
+                if !starts_with_lowercase(&escaped, &lowercase_prefix) {
+                    return;
+                }
+                escaped
+            } else {
+                if !starts_with_lowercase(name, &lowercase_prefix) {
+                    return;
+                }
+                if unquoted {
+                    name.to_owned()
+                } else {
+                    quote_name(name, '"')
+                }
+            };
+            if objective {
+                values.insert(format!("{value}="));
+            } else if negated {
+                values.insert(format!("!{value}"));
+            } else {
+                if raw.is_empty() {
+                    values.insert(format!("!{value}"));
+                }
+                values.insert(value);
+            }
+        });
+    }
+    values.remove(raw);
+
+    if end == Some(builder.input.len()) {
+        if values.is_empty() {
+            return builder
+                .create_offset(builder.input.len())
+                .suggest(",")
+                .suggest("]")
+                .build();
+        }
+        values.insert(format!("{raw},"));
+        values.insert(format!("{raw}]"));
+    } else if objective && raw.is_empty() {
+        values.insert("}".to_owned());
+    }
+    if values.is_empty() {
+        return Suggestions::empty();
+    }
+    let range = StringRange::between(start, builder.input.len());
+    Suggestions::new(
+        range,
+        values
+            .into_iter()
+            .map(|value| Suggestion::without_tooltip(range, value))
+            .collect(),
+    )
+}
+
+fn starts_with_lowercase(value: &str, prefix: &str) -> bool {
+    if value.is_ascii() {
+        value
+            .get(..prefix.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
+    } else {
+        value.to_lowercase().starts_with(prefix)
+    }
+}
+
+fn quote_name(name: &str, quote: char) -> String {
+    let mut escaped = String::with_capacity(name.len() + 2);
+    escaped.push(quote);
+    for character in name.chars() {
+        if character == quote || character == '\\' {
+            escaped.push('\\');
+        }
+        escaped.push(character);
+    }
+    escaped.push(quote);
+    escaped
 }
 
 #[cfg(test)]
@@ -651,6 +839,30 @@ mod tests {
         let mut parser = EntitySelectorParser::new(&mut reader, true);
         let _ = parser.parse();
         parser.fill_suggestions(&SuggestionsBuilder::new(input, 0), std::convert::identity)
+    }
+
+    #[test]
+    fn completes_selector_keys_and_score_map_syntax_at_the_cursor() {
+        for (input, offset, values) in [
+            ("@e[na", 3, &["name="][..]),
+            ("@e[scores=", 10, &["{"][..]),
+            ("@e[scores={", 11, &["}"][..]),
+            ("@e[scores={kills=-1..", 21, &[",", "}"][..]),
+            ("@e[scores={kills=-1..}", 22, &[",", "]"][..]),
+        ] {
+            let listed = suggestions(input);
+            assert_eq!(listed.range.start, offset, "{input}");
+            assert_eq!(listed.range.end, input.len(), "{input}");
+            assert_eq!(
+                listed
+                    .suggestions
+                    .iter()
+                    .map(|suggestion| suggestion.text.cached_text().as_str())
+                    .collect::<Vec<_>>(),
+                values,
+                "{input}",
+            );
+        }
     }
 
     #[test]

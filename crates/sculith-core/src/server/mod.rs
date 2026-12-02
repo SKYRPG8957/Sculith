@@ -949,11 +949,16 @@ impl Server {
     }
 
     pub fn schedule_player_command_refresh(self: &Arc<Self>, player: &Arc<Player>) {
-        if player.client.closed()
-            || player
-                .command_catalog_refresh
-                .swap(CommandCatalogRefresh::Requested)
-                != CommandCatalogRefresh::Idle
+        if player.client.closed() {
+            return;
+        }
+        if let crate::net::ClientPlatform::Java(client) = player.client.as_ref() {
+            client.invalidate_command_suggestions();
+        }
+        if player
+            .command_catalog_refresh
+            .swap(CommandCatalogRefresh::Requested)
+            != CommandCatalogRefresh::Idle
         {
             return;
         }

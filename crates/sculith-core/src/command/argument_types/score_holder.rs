@@ -5,7 +5,9 @@ use crate::command::{
         ENTITY_SELECTOR_PERMISSION, NO_ENTITIES_ERROR_TYPE, NOT_SINGLE_ENTITY_ERROR_TYPE,
     },
     argument_types::entity_selector::EntitySelector,
-    argument_types::entity_selector::parser::EntitySelectorParser,
+    argument_types::entity_selector::parser::{
+        EntitySelectorParser, EntitySelectorParserSuggestions,
+    },
     context::command_context::CommandContext,
     errors::command_syntax_error::CommandSyntaxError,
     errors::error_types::CommandErrorType,
@@ -15,6 +17,7 @@ use crate::command::{
 use crate::entity::EntityBase;
 use rustc_hash::FxHashSet;
 use sculith_data::translation;
+use sculith_protocol::java::client::play::SuggestionProviders;
 use sculith_util::text::TextComponent;
 use uuid::Uuid;
 
@@ -116,24 +119,16 @@ impl ArgumentType<CommandSource> for ScoreHolderArgumentType {
         }
     }
 
+    fn override_suggestion_providers(&self) -> Option<SuggestionProviders> {
+        Some(SuggestionProviders::AskServer)
+    }
+
     fn list_suggestions(
         &self,
         context: &CommandContext,
         builder: SuggestionsBuilder,
     ) -> Suggestions {
-        let mut reader = StringReader::new(builder.input.clone());
-        reader.set_cursor(builder.start);
-        let mut parser = EntitySelectorParser::new(
-            &mut reader,
-            context.source.has_permission(ENTITY_SELECTOR_PERMISSION),
-        );
-        let _ = parser.parse();
-        parser.fill_suggestions(&builder, |mut suggestions| {
-            for player in context.server().get_all_players() {
-                suggestions = suggestions.filter_and_suggest_one(player.gameprofile.name.clone());
-            }
-            suggestions
-        })
+        EntitySelectorParserSuggestions::list_suggestions(context, &builder)
     }
 
     fn examples(&self) -> Vec<String> {
@@ -288,10 +283,26 @@ mod tests {
                     .is_ok()
             );
         }
-        assert!(matches!(
-            ScoreHolderArgumentType::Single.client_side_parser(),
-            JavaClientArgumentType::ScoreHolder { flags: 0 }
-        ));
+    }
+
+    #[test]
+    fn score_holder_suggestions_use_the_server_with_native_target_flags() {
+        for (argument, expected_flags) in [
+            (ScoreHolderArgumentType::Single, 0),
+            (
+                ScoreHolderArgumentType::Multiple,
+                JavaClientArgumentType::SCORE_HOLDER_FLAG_ALLOW_MULTIPLE,
+            ),
+        ] {
+            assert!(matches!(
+                argument.client_side_parser(),
+                JavaClientArgumentType::ScoreHolder { flags } if flags == expected_flags
+            ));
+            assert!(matches!(
+                argument.override_suggestion_providers(),
+                Some(SuggestionProviders::AskServer)
+            ));
+        }
     }
 
     #[test]

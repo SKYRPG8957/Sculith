@@ -1,3 +1,4 @@
+mod live_suggestions;
 mod option;
 pub mod parser;
 
@@ -9,6 +10,7 @@ use crate::command::errors::command_syntax_error::CommandSyntaxError;
 use crate::entity::EntityBase;
 use crate::entity::player::Player;
 use crate::world::World;
+use crate::world::scoreboard::Scoreboard;
 use rand::seq::SliceRandom;
 use sculith_data::Advancement;
 use sculith_data::entity::EntityType;
@@ -19,6 +21,7 @@ use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::bounds::{DoubleBounds, FloatDegreeBounds, IntBounds};
 use sculith_util::math::vector3::Vector3;
 use sculith_util::math::wrap_degrees;
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
 use uuid::Uuid;
@@ -459,14 +462,36 @@ fn matches_nbt_compound(expected: &NbtCompound, actual: &NbtCompound) -> bool {
 }
 
 #[allow(clippy::option_if_let_else)]
-fn entity_actual_name(entity: &dyn EntityBase) -> String {
+fn entity_actual_name(entity: &dyn EntityBase) -> Cow<'_, str> {
     if let Some(player) = entity.get_player() {
-        player.gameprofile.name.clone()
+        Cow::Borrowed(&player.gameprofile.name)
     } else if let Some(custom_name) = &**entity.get_entity().custom_name.load() {
-        custom_name.clone().get_text()
+        Cow::Owned(custom_name.clone().get_text())
     } else {
-        entity.get_entity().entity_type.resource_name.to_string()
+        Cow::Borrowed(entity.get_entity().entity_type.resource_name)
     }
+}
+
+fn matches_team(scoreboard: &Scoreboard, holder: &str, expected_team: &str) -> bool {
+    if expected_team.is_empty() {
+        scoreboard.get_entity_team(holder).is_none()
+    } else {
+        scoreboard
+            .get_team(expected_team)
+            .is_some_and(|team| team.players.iter().any(|member| member == holder))
+    }
+}
+
+fn matches_scores(
+    scoreboard: &Scoreboard,
+    holder: &str,
+    expected_scores: &HashMap<String, IntBounds>,
+) -> bool {
+    expected_scores.iter().all(|(objective, bounds)| {
+        scoreboard
+            .get_score_value(holder, objective)
+            .is_some_and(|score| bounds.matches(score))
+    })
 }
 
 impl EntitySelectorPredicate {
@@ -508,47 +533,39 @@ impl EntitySelectorPredicate {
                 (actual_type.id == expected_type.id) ^ invert
             }
             Self::Name(expected_name, invert) => {
-                let actual_name = entity_actual_name(entity);
-                (actual_name == *expected_name) ^ invert
+                (entity_actual_name(entity).as_ref() == expected_name) ^ invert
             }
             Self::Tag(expected_tag, invert) => {
-                let has_tag = entity
+                let tags = entity
                     .get_entity()
                     .scoreboard_tags
                     .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .contains(expected_tag);
-                has_tag ^ invert
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let matches = if expected_tag.is_empty() {
+                    tags.is_empty()
+                } else {
+                    tags.contains(expected_tag)
+                };
+                matches ^ invert
             }
             Self::Team(expected_team, invert) => {
-                let actual_name = entity_actual_name(entity);
+                let holder = entity.get_scoreboard_name();
                 let world = entity.get_entity().world.load();
                 let scoreboard = world
                     .scoreboard
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let has_team = scoreboard.get_teams().iter().any(|(name, team)| {
-                    name == expected_team && team.players.contains(&actual_name)
-                });
-                has_team ^ invert
+                matches_team(&scoreboard, &holder, expected_team) ^ invert
             }
+            Self::Scores(scores_map) if scores_map.is_empty() => true,
             Self::Scores(scores_map) => {
-                let actual_name = entity_actual_name(entity);
+                let holder = entity.get_scoreboard_name();
                 let world = entity.get_entity().world.load();
                 let scoreboard = world
                     .scoreboard
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                let entity_scores = scoreboard.get_scores().get(&actual_name);
-                for (objective, bounds) in scores_map {
-                    let score_val = entity_scores
-                        .and_then(|obj_map| obj_map.get(objective))
-                        .map_or(0, |score| score.value.0);
-                    if !bounds.matches(score_val) {
-                        return false;
-                    }
-                }
-                true
+                matches_scores(&scoreboard, &holder, scores_map)
             }
             Self::Advancements(advancements_map) => {
                 let Some(player) = entity.get_player() else {
@@ -584,5 +601,59 @@ impl EntitySelectorPredicate {
             }
             Self::AllOf(predicates) => predicates.iter().all(|predicate| predicate.test(entity)),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{matches_scores, matches_team};
+    use crate::world::scoreboard::{
+        CollisionRule, NameTagVisibility, NoTarget, ScoreboardBuilder, Team,
+    };
+    use sculith_util::math::bounds::{Bounds, IntBounds};
+    use sculith_util::text::{TextComponent, color::NamedColor};
+    use std::collections::HashMap;
+
+    #[test]
+    fn score_selector_distinguishes_explicit_zero_from_a_missing_entry() {
+        let holder = "9b89dc3b-27fe-409d-8060-b05a9c4ba439";
+        let mut scoreboard = ScoreboardBuilder::new()
+            .objective("quests", TextComponent::text("Quests"))
+            .build();
+        scoreboard.set_score_value(&NoTarget, holder, "quests", 7);
+        let seven = IntBounds::from_bounds(Bounds::<i32>::new(Some(7), Some(7)));
+        let scores = HashMap::from([("quests".to_owned(), seven)]);
+        assert!(matches_scores(&scoreboard, holder, &scores));
+        assert!(!matches_scores(&scoreboard, "Named Pig", &scores));
+
+        scoreboard.set_score_value(&NoTarget, holder, "quests", 0);
+        let zero = IntBounds::from_bounds(Bounds::<i32>::new(Some(0), Some(0)));
+        let scores = HashMap::from([("quests".to_owned(), zero)]);
+        assert!(matches_scores(&scoreboard, holder, &scores));
+        assert!(!matches_scores(&scoreboard, "Named Pig", &scores));
+        let missing = HashMap::from([("unknown".to_owned(), zero)]);
+        assert!(!matches_scores(&scoreboard, holder, &missing));
+    }
+
+    #[test]
+    fn team_selector_matches_membership_and_empty_means_no_team() {
+        let holder = "9b89dc3b-27fe-409d-8060-b05a9c4ba439";
+        let scoreboard = ScoreboardBuilder::new()
+            .team(Team {
+                name: "builders".to_owned(),
+                display_name: TextComponent::text("Builders"),
+                options: Team::ALLOW_FRIENDLY_FIRE | Team::SEE_FRIENDLY_INVISIBLES,
+                nametag_visibility: NameTagVisibility::Always,
+                collision_rule: CollisionRule::Always,
+                color: NamedColor::White,
+                player_prefix: TextComponent::empty(),
+                player_suffix: TextComponent::empty(),
+                players: vec![holder.to_owned()],
+            })
+            .build();
+        assert!(matches_team(&scoreboard, holder, "builders"));
+        assert!(!matches_team(&scoreboard, holder, ""));
+        assert!(!matches_team(&scoreboard, "Named Pig", "builders"));
+        assert!(matches_team(&scoreboard, "Named Pig", ""));
     }
 }

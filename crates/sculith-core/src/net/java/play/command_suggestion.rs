@@ -1,7 +1,29 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use crate::net::ClientPlatform;
 use sculith_command::context::string_range::StringRange;
 use sculith_protocol::java::client::play::CommandSuggestion;
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::PoisonError;
+
+#[derive(Default)]
+pub(in crate::net::java) struct PendingCommandSuggestions {
+    latest: Option<(VarInt, String)>,
+    running: bool,
+    permission_revision: u64,
+}
+
+impl PendingCommandSuggestions {
+    fn submit(&mut self, id: VarInt, command: &str) -> bool {
+        self.latest = Some((id, command.to_owned()));
+        !std::mem::replace(&mut self.running, true)
+    }
+
+    const fn finish(&mut self) -> bool {
+        self.running = self.latest.is_some();
+        self.running
+    }
+}
 
 impl JavaClient {
     pub fn handle_command_suggestion(
@@ -10,19 +32,46 @@ impl JavaClient {
         packet: &SCommandSuggestion<'_>,
         server: &Arc<Server>,
     ) {
-        let cmd = packet.command.strip_prefix('/').unwrap_or(packet.command);
-        let mut suggestions = server
-            .command_dispatcher
-            .load()
-            .suggest_with_range(cmd, &player.get_command_source(server));
-        let offset = packet.command.len() - cmd.len();
-        let (start, length) = java_suggestion_range(packet.command, offset, suggestions.range)
+        // Java cancels the previous completion future when it submits a newer request.
+        let schedule = self
+            .command_suggestions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .submit(packet.id, packet.command);
+        if schedule {
+            schedule_command_suggestion(player.clone(), server.clone());
+        }
+    }
+
+    pub(crate) fn invalidate_command_suggestions(&self) {
+        let mut pending = self
+            .command_suggestions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        pending.permission_revision = pending.permission_revision.wrapping_add(1);
+    }
+
+    fn send_command_suggestion(
+        &self,
+        player: &Arc<Player>,
+        server: &Arc<Server>,
+        id: VarInt,
+        input: String,
+        permission_revision: u64,
+    ) {
+        let cmd = input.strip_prefix('/').unwrap_or(&input);
+        let permission_level = player.permission_lvl.load();
+        let source = player.get_command_source(server);
+        let dispatcher = server.command_dispatcher.load_full();
+        let mut suggestions = dispatcher.suggest_with_range(cmd, &source);
+        let offset = input.len() - cmd.len();
+        let (start, length) = java_suggestion_range(&input, offset, suggestions.range)
             .unwrap_or_else(|| {
                 suggestions.suggestions.clear();
                 (VarInt(0), VarInt(0))
             });
         let response = CCommandSuggestions::new(
-            packet.id,
+            id,
             start,
             length,
             suggestions
@@ -37,8 +86,70 @@ impl JavaClient {
                 .collect(),
         );
 
+        {
+            let mut pending = self
+                .command_suggestions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if pending.latest.is_some() {
+                return;
+            }
+            if permission_revision != pending.permission_revision
+                || permission_level != player.permission_lvl.load()
+                || !Arc::ptr_eq(&dispatcher, &server.command_dispatcher.load())
+                || source
+                    .world
+                    .as_ref()
+                    .is_some_and(|world| !Arc::ptr_eq(world, &player.world()))
+            {
+                pending.latest = Some((id, input));
+                return;
+            }
+        }
         player.try_send_client_packet(&response);
     }
+}
+
+fn schedule_command_suggestion(player: Arc<Player>, server: Arc<Server>) {
+    let pool = server.compute_pool.clone();
+    pool.spawn_fifo(move || {
+        let ClientPlatform::Java(client) = player.client.as_ref() else {
+            return;
+        };
+        let (request, permission_revision) = {
+            let mut pending = client
+                .command_suggestions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            (pending.latest.take(), pending.permission_revision)
+        };
+        if let Some((id, command)) = request
+            && !client.is_closed()
+        {
+            // Wasm suggestion providers use Tokio's handle even when called from Rayon.
+            let _runtime = server.runtime.enter();
+            if catch_unwind(AssertUnwindSafe(|| {
+                client.send_command_suggestion(&player, &server, id, command, permission_revision);
+            }))
+            .is_err()
+            {
+                error!(player = %player.gameprofile.name, "Java command suggestion worker panicked");
+            }
+        }
+        let schedule = {
+            let mut pending = client
+                .command_suggestions
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if client.is_closed() {
+                pending.latest = None;
+            }
+            pending.finish()
+        };
+        if schedule {
+            schedule_command_suggestion(player, server);
+        }
+    });
 }
 
 fn java_suggestion_range(
@@ -59,9 +170,28 @@ fn java_suggestion_range(
 
 #[cfg(test)]
 mod test {
-    use super::java_suggestion_range;
+    use super::{PendingCommandSuggestions, java_suggestion_range};
     use sculith_command::context::string_range::StringRange;
     use sculith_protocol::VarInt;
+
+    #[test]
+    fn pending_completions_keep_the_newest_request() {
+        let mut pending = PendingCommandSuggestions::default();
+        assert!(pending.submit(VarInt(1), "/scoreboard"));
+        assert!(!pending.submit(VarInt(2), "/scoreboard players"));
+        assert_eq!(
+            pending.latest.take(),
+            Some((VarInt(2), "/scoreboard players".to_owned()))
+        );
+        assert!(!pending.submit(VarInt(3), "/scoreboard players list"));
+        assert!(pending.finish());
+        assert_eq!(
+            pending.latest.take(),
+            Some((VarInt(3), "/scoreboard players list".to_owned()))
+        );
+        assert!(!pending.finish());
+        assert!(pending.submit(VarInt(4), "/help"));
+    }
 
     #[test]
     fn java_suggestions_replace_only_the_dispatcher_range() {
