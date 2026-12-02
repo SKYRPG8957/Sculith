@@ -60,12 +60,6 @@ pub struct WorldGenSettingsData {
     pub data_version: i32,
     #[serde(rename = "bonus_chest", default)]
     pub bonus_chest: bool,
-    #[serde(rename = "generate_structures", default = "default_true")]
-    pub generate_structures: bool,
-}
-
-const fn default_true() -> bool {
-    true
 }
 
 impl WorldGenSettingsData {
@@ -75,7 +69,6 @@ impl WorldGenSettingsData {
             settings,
             data_version,
             bonus_chest: false,
-            generate_structures: true,
         }
     }
 }
@@ -352,7 +345,11 @@ fn read_world_gen_settings_file(path: &Path) -> Option<WorldGenSettings> {
                         }
                     }
                 }
-                Some(WorldGenSettings { seed, dimensions })
+                Some(WorldGenSettings {
+                    seed,
+                    generate_structures: c.get_bool("generate_structures").unwrap_or(true),
+                    dimensions,
+                })
             }
             Err(e) => {
                 warn!("Failed to deserialize {}: {e}", path.display());
@@ -385,7 +382,7 @@ pub fn write_world_gen_settings(
 ) -> Result<(), WorldInfoError> {
     let mut inner = NbtCompound::new();
     inner.put_long("seed", settings.seed);
-    inner.put_bool("generate_structures", true);
+    inner.put_bool("generate_structures", settings.generate_structures);
     inner.put_bool("bonus_chest", false);
 
     let mut dims_comp = NbtCompound::new();
@@ -779,6 +776,27 @@ mod tests {
         let saved = read_gzip_compound_tag(File::open(path).unwrap()).unwrap();
         assert_eq!(saved.get_int("DataVersion"), Some(version));
         assert!(!saved.get_compound("data").unwrap().has("DataVersion"));
+    }
+
+    #[test]
+    fn world_gen_settings_round_trip_disabled_structures() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut settings = WorldGenSettings::default();
+        assert!(settings.generate_structures);
+        settings.generate_structures = false;
+        write_world_gen_settings(dir.path(), &settings, crate::CURRENT_MC_DATA_VERSION).unwrap();
+        let reloaded = read_world_gen_settings(dir.path()).unwrap();
+        assert!(!reloaded.generate_structures);
+
+        let path = minecraft_data_dir(dir.path()).join("world_gen_settings.dat");
+        let saved = read_gzip_compound_tag(File::open(path).unwrap()).unwrap();
+        assert_eq!(
+            saved
+                .get_compound("data")
+                .unwrap()
+                .get_bool("generate_structures"),
+            Some(false),
+        );
     }
 
     #[test]

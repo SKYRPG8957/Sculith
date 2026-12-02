@@ -180,8 +180,14 @@ fn default_world_version_series() -> String {
 pub struct WorldGenSettings {
     // the numerical seed of the world
     pub seed: i64,
+    #[serde(default = "default_generate_structures")]
+    pub generate_structures: bool,
     #[serde(default)]
     pub dimensions: Dimensions,
+}
+
+const fn default_generate_structures() -> bool {
+    true
 }
 
 impl Default for WorldGenSettings {
@@ -497,6 +503,7 @@ impl WorldGenSettings {
             Self {
                 dimensions,
                 seed: seed.0 as i64,
+                generate_structures: true,
             }
         })
     }
@@ -506,6 +513,7 @@ impl WorldGenSettings {
         Self {
             dimensions: preset.dimensions.clone(),
             seed: seed.0 as i64,
+            generate_structures: true,
         }
     }
 

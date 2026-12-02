@@ -17,6 +17,7 @@ pub(super) struct WorldOpenings {
 #[derive(Default)]
 struct State {
     opening: FxHashSet<PathBuf>,
+    initialized_spawn_rules: FxHashSet<PathBuf>,
     closed: bool,
 }
 
@@ -83,6 +84,26 @@ impl Drop for Opening<'_> {
         if state.opening.is_empty() {
             self.registry.drained.notify_waiters();
         }
+    }
+}
+
+impl Opening<'_> {
+    pub(super) fn spawn_rules_initialized(&self) -> bool {
+        self.registry
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .initialized_spawn_rules
+            .contains(self.location)
+    }
+
+    pub(super) fn mark_spawn_rules_initialized(&self) {
+        self.registry
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .initialized_spawn_rules
+            .insert(self.location.to_path_buf());
     }
 }
 

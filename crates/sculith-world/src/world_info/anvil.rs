@@ -141,13 +141,18 @@ fn data_packs_to_nbt(packs: &DataPacks) -> NbtCompound {
     compound
 }
 
-fn stored_world_seed(level_folder: &Path, data: &NbtCompound) -> Option<i64> {
-    read_world_gen_settings(level_folder)
-        .map(|settings| settings.seed)
-        .or_else(|| {
-            data.get_compound(WORLD_GEN_SETTINGS_TAG)
-                .and_then(|settings| settings.get_long("seed"))
-        })
+fn legacy_structure_generation(data: &NbtCompound) -> Option<bool> {
+    data.get_compound(WORLD_GEN_SETTINGS_TAG)?
+        .get_bool("generate_features")
+}
+
+pub(crate) fn read_legacy_structure_generation(level_folder: &Path) -> Option<bool> {
+    let root = existing_level_dat_root(&level_folder.join(LEVEL_DAT_FILE_NAME)).ok()?;
+    let data = root.get_compound(LEVEL_DATA_TAG)?;
+    let generate_structures = legacy_structure_generation(data)?;
+    check_data_version(data).ok()?;
+    check_level_version(data).ok()?;
+    Some(generate_structures)
 }
 
 fn put_world_gen_settings_seed(data: &mut NbtCompound, seed: i64) {
@@ -394,14 +399,24 @@ impl WorldInfoReader for AnvilLevelInfo {
         check_data_version(data)?;
         check_level_version(data)?;
 
-        let Some(seed) = stored_world_seed(level_folder, data) else {
+        let saved_settings = read_world_gen_settings(level_folder);
+        let seed = saved_settings
+            .as_ref()
+            .map(|settings| settings.seed)
+            .or_else(|| {
+                data.get_compound(WORLD_GEN_SETTINGS_TAG)
+                    .and_then(|settings| settings.get_long("seed"))
+            });
+        let Some(seed) = seed else {
             return Err(WorldInfoError::MissingWorldSeed);
         };
 
         let mut level_data = level_data_from_nbt(data, seed);
 
-        if let Some(wgs) = read_world_gen_settings(level_folder) {
+        if let Some(wgs) = saved_settings {
             level_data.world_gen_settings = wgs;
+        } else if let Some(generate_structures) = legacy_structure_generation(data) {
+            level_data.world_gen_settings.generate_structures = generate_structures;
         }
 
         // game_rules.dat – prefer the new file; fall back to level.dat values
@@ -727,6 +742,7 @@ mod test {
         let data = AnvilLevelInfo.read_world_info(temp_dir.path()).unwrap();
 
         assert_eq!(data.world_gen_settings.seed, 987_654_321);
+        assert!(data.world_gen_settings.generate_structures);
         assert_eq!((data.spawn_x, data.spawn_y, data.spawn_z), (128, 72, -64));
         assert_eq!(data.spawn_yaw, 90.0);
         assert_eq!(data.level_name, CONVERTED_LEVEL_NAME);
@@ -743,6 +759,50 @@ mod test {
         assert!(!data.world_version.snapshot);
         assert_eq!(data.data_packs.enabled, vec!["vanilla".to_string()]);
         assert!(data.data_packs.disabled.is_empty());
+    }
+
+    #[tokio::test]
+    async fn legacy_inline_disabled_structures_reach_generation_and_current_save() {
+        use sculith_config::world::LevelConfig;
+        use sculith_data::dimension::Dimension;
+
+        use crate::{generation::generator::WorldGenerator, level::Level};
+
+        let folder = TempDir::new().unwrap();
+        let mut root = converted_level_dat(Some(0));
+        let mut data = root.get_compound(super::LEVEL_DATA_TAG).unwrap().clone();
+        let mut settings = data
+            .get_compound(super::WORLD_GEN_SETTINGS_TAG)
+            .unwrap()
+            .clone();
+        settings.put_bool("generate_features", false);
+        data.put_compound(super::WORLD_GEN_SETTINGS_TAG, settings);
+        root.put_compound(super::LEVEL_DATA_TAG, data);
+        write_level_dat(folder.path(), root);
+
+        let level = Level::from_root_folder(
+            &LevelConfig::default(),
+            folder.path().to_path_buf(),
+            0,
+            Dimension::THE_NETHER,
+        );
+        let world_gen = level.world_gen.load_full();
+        let WorldGenerator::Noise(generator) = world_gen.as_ref() else {
+            unreachable!()
+        };
+        assert!(generator.enabled_structure_sets.is_empty());
+        level.shutdown().await;
+
+        let info = AnvilLevelInfo.read_world_info(folder.path()).unwrap();
+        assert!(!info.world_gen_settings.generate_structures);
+        AnvilLevelInfo
+            .write_world_info(&info, folder.path())
+            .unwrap();
+        assert!(
+            !read_world_gen_settings(folder.path())
+                .unwrap()
+                .generate_structures
+        );
     }
 
     #[test]

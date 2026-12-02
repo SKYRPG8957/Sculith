@@ -14,12 +14,31 @@ level-type=FLAT
 Or in `sculith.toml`:
 
 ```toml
-[world]
 default_level_name = "my_flat_world"
+
+[world]
 generator = "flat"
 ```
 
 Sculith persists the generator type and world seed in the world save so subsequent restarts keep the same layout.
+
+Add these settings to `server.properties` and restart to override the saved world settings:
+
+```properties
+spawn-mobs=false
+spawn-monsters=false
+generate-structures=false
+```
+
+| Setting | Effect when `false` |
+| --- | --- |
+| `spawn-mobs` | Stops natural spawning of mobs, including hostile mobs. |
+| `spawn-monsters` | Stops natural hostile mob spawning while `spawn-mobs` is enabled. |
+| `generate-structures` | Stops registered structures such as villages and strongholds from generating in new chunks. |
+
+Each setting accepts `true` or `false`. Leaving a key unset uses the corresponding `[world]` value in `sculith.toml` if present, or the world's saved setting otherwise. At first load during each server run, the spawn settings initialize each world's `spawn_mobs` and `spawn_monsters` gamerules. You can change those rules in-game during the run, and normal world saves persist the resulting values.
+
+Run `sculith --check` to see which overrides will be applied. The same check is available with `start.cmd --check` on Windows.
 
 ## Importing Bedrock Worlds
 

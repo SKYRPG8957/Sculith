@@ -65,6 +65,9 @@ enum Property {
     LevelName(String),
     LevelSeed(Seed),
     LevelType(WorldPreset),
+    SpawnMobs(bool),
+    SpawnMonsters(bool),
+    GenerateStructures(bool),
     GameMode(GameMode),
     ForceGameMode(bool),
     Difficulty(Difficulty),
@@ -129,6 +132,9 @@ impl Properties {
                 "level-seed" if value.is_empty() => continue,
                 "level-seed" => Property::LevelSeed(Seed::from(value)),
                 "level-type" => Property::LevelType(entry.level_type()?),
+                "spawn-mobs" => Property::SpawnMobs(entry.boolean()?),
+                "spawn-monsters" => Property::SpawnMonsters(entry.boolean()?),
+                "generate-structures" => Property::GenerateStructures(entry.boolean()?),
                 "gamemode" => {
                     Property::GameMode(entry.parse("survival, creative, adventure, or spectator")?)
                 }
@@ -172,6 +178,9 @@ impl Properties {
                 Property::LevelName(value) => basic.default_level_name = value,
                 Property::LevelSeed(value) => basic.seed = value,
                 Property::LevelType(value) => world.generator = value,
+                Property::SpawnMobs(value) => world.spawn_mobs = Some(value),
+                Property::SpawnMonsters(value) => world.spawn_monsters = Some(value),
+                Property::GenerateStructures(value) => world.generate_structures = Some(value),
                 Property::GameMode(value) => basic.default_gamemode = value,
                 Property::ForceGameMode(value) => basic.force_gamemode = value,
                 Property::Difficulty(value) => basic.default_difficulty = value,
@@ -296,6 +305,12 @@ fn template(config: &SculithConfig) -> String {
     let _ = writeln!(settings, "gamemode={}", basic.default_gamemode.name());
     let _ = writeln!(settings, "force-gamemode={}", basic.force_gamemode);
     let _ = writeln!(settings, "difficulty={}", basic.default_difficulty.name());
+    settings.push_str(
+        "\n# Optional world overrides. Uncomment a key to apply it at startup.\n\
+         # spawn-mobs=false\n\
+         # spawn-monsters=false\n\
+         # generate-structures=false\n",
+    );
     settings.push_str("\n# Optional Java Edition connections.\n");
     let _ = writeln!(settings, "java-enabled={}", net.java.enabled);
     if net.java.address.port() != 0 {
@@ -359,6 +374,56 @@ threshold = 768
         assert!(net.java.online_mode);
         assert_eq!(fs::read(dir.join("sculith.toml")).unwrap(), advanced);
         assert_eq!(fs::read_to_string(dir.join(FILE_NAME)).unwrap(), raw);
+    }
+
+    #[test]
+    fn optional_world_properties_remain_sparse_and_override_explicitly() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let dir = folder.path();
+        let path = dir.join(FILE_NAME);
+        let mut config = load(dir, LoadMode::InitializeProperties)?;
+        let generated = fs::read_to_string(&path)?;
+        for key in ["spawn-mobs", "spawn-monsters", "generate-structures"] {
+            assert!(generated.contains(&format!("\n# {key}=false\n")));
+        }
+        assert_eq!(config.advanced.world.spawn_mobs, None);
+        assert_eq!(config.advanced.world.spawn_monsters, None);
+        assert_eq!(config.advanced.world.generate_structures, None);
+
+        config.advanced.world.spawn_mobs = Some(false);
+        config.advanced.world.spawn_monsters = Some(true);
+        config.advanced.world.generate_structures = Some(true);
+        let generated = template(&config);
+        Properties::parse(&path, &generated)?.apply(&mut config);
+        assert_eq!(config.advanced.world.spawn_mobs, Some(false));
+        assert_eq!(config.advanced.world.spawn_monsters, Some(true));
+        assert_eq!(config.advanced.world.generate_structures, Some(true));
+
+        let raw = "spawn-mobs=TRUE\nspawn-monsters=false\ngenerate-structures=FALSE\n";
+        fs::write(&path, raw)?;
+        let loaded = load(dir, LoadMode::InitializeProperties)?;
+        assert_eq!(loaded.advanced.world.spawn_mobs, Some(true));
+        assert_eq!(loaded.advanced.world.spawn_monsters, Some(false));
+        assert_eq!(loaded.advanced.world.generate_structures, Some(false));
+        assert_eq!(fs::read_to_string(path)?, raw);
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_optional_world_properties_report_the_key_and_line() -> io::Result<()> {
+        let path = Path::new(FILE_NAME);
+        for key in ["spawn-mobs", "spawn-monsters", "generate-structures"] {
+            let raw = format!("# Optional world overrides\n{key}=yes\n");
+            let error = Properties::parse(path, &raw)
+                .err()
+                .ok_or_else(|| io::Error::other(format!("accepted an invalid value for {key}")))?;
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(
+                error.to_string(),
+                format!("server.properties:2: {key:?} expects true or false"),
+            );
+        }
+        Ok(())
     }
 
     #[test]

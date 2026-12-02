@@ -488,10 +488,22 @@ fn check_settings(dir: &Path, offline: bool, mode: properties::LoadMode) -> i32 
         "Java enabled={} address={} online_mode={}",
         java.enabled, java.address, java.online_mode
     );
+    let world = &config.advanced.world;
     println!(
         "World folder={:?} level-type={}",
         config.basic.default_level_name,
-        properties::level_type(config.advanced.world.generator)
+        properties::level_type(world.generator)
+    );
+    let override_value = |value| match value {
+        Some(true) => "true",
+        Some(false) => "false",
+        None => "unset",
+    };
+    println!(
+        "World overrides spawn-mobs={} spawn-monsters={} generate-structures={}",
+        override_value(world.spawn_mobs),
+        override_value(world.spawn_monsters),
+        override_value(world.generate_structures),
     );
     0
 }

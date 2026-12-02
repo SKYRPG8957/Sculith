@@ -13,6 +13,15 @@ pub struct LevelConfig {
     /// Overworld preset used when creating a new world.
     #[serde(default)]
     pub generator: WorldPreset,
+    /// Initial natural mob spawning rule for loaded worlds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spawn_mobs: Option<bool>,
+    /// Initial natural hostile mob spawning rule for loaded worlds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spawn_monsters: Option<bool>,
+    /// Overrides the saved structure-generation setting for new chunks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generate_structures: Option<bool>,
     /// Configuration for lighting engine propagation mode.
     #[serde(default)]
     pub lighting: LightingEngineConfig,
@@ -94,6 +103,9 @@ impl Default for LevelConfig {
         Self {
             chunk: ChunkConfig::default(),
             generator: WorldPreset::default(),
+            spawn_mobs: None,
+            spawn_monsters: None,
+            generate_structures: None,
             lighting: LightingEngineConfig::default(),
             autosave_ticks: default_autosave_ticks(),
             entity_islands: EntityIslandsConfig::default(),

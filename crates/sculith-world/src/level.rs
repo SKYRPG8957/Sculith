@@ -337,8 +337,18 @@ impl Level {
         let mut biome_source: Option<crate::world_info::BiomeSource> = None;
         let mut structure_overrides: Option<Vec<String>> = None;
 
-        if let Some(wgs) = crate::world_info::data_files::read_world_gen_settings(main_folder)
-            && let Some(dim_settings) = wgs.dimensions.get(dimension.minecraft_name)
+        let saved_settings = crate::world_info::data_files::read_world_gen_settings(main_folder);
+        let generate_structures = level_config.generate_structures.unwrap_or_else(|| {
+            saved_settings
+                .as_ref()
+                .map(|settings| settings.generate_structures)
+                .or_else(|| crate::world_info::anvil::read_legacy_structure_generation(main_folder))
+                .unwrap_or(true)
+        });
+
+        if let Some(dim_settings) = saved_settings
+            .as_ref()
+            .and_then(|settings| settings.dimensions.get(dimension.minecraft_name))
         {
             biome_source.clone_from(&dim_settings.generator.biome_source);
 
@@ -368,6 +378,11 @@ impl Level {
         let dim_min_y = dimension.min_y;
         let dim_height = dimension.height;
         let seed = Seed(seed as u64);
+        let structure_overrides = if generate_structures {
+            structure_overrides.as_deref()
+        } else {
+            Some(&[][..])
+        };
         let world_gen: Arc<WorldGenerator> = Arc::from(get_world_gen_with_all_settings(
             seed,
             dimension,
@@ -376,7 +391,7 @@ impl Level {
             flat_biome,
             generator_settings_name.as_deref(),
             biome_source.as_ref(),
-            structure_overrides.as_deref(),
+            structure_overrides,
         ));
         if let Some(cache) = world_gen.global_structure_cache() {
             cache.ensure_strongholds_generated();
@@ -1912,8 +1927,14 @@ impl Level {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::generation::{
+        generator::structure_finder::find_nearest_structure_start, proto_chunk::ProtoChunk,
+        structure::placement::StrongholdLayout,
+    };
+    use crate::world_info::{WorldGenSettings, data_files::write_world_gen_settings};
     use sculith_config::world::LevelConfig;
     use sculith_data::block_properties::RedstoneOreLikeProperties;
+    use sculith_data::structures::{StructureKeys, StructureSet};
     use std::cell::Cell;
     use tempfile::TempDir;
 
@@ -2224,6 +2245,80 @@ mod tests {
         assert!(Arc::ptr_eq(&one, &two) && Arc::ptr_eq(&one, &entry));
         assert_eq!(entry.data.lock().unwrap().len(), 1);
         level.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn disabled_structure_generation_skips_starts_and_lookup_in_every_dimension() {
+        let folder = TempDir::new().unwrap();
+        let config = LevelConfig {
+            generate_structures: Some(false),
+            ..LevelConfig::default()
+        };
+        for (dimension, x, z) in [
+            (Dimension::OVERWORLD, -100, 38),
+            (Dimension::THE_NETHER, -100, 58),
+            (Dimension::THE_END, -94, -100),
+        ] {
+            let level = Level::from_root_folder(&config, folder.path().to_path_buf(), 0, dimension);
+            let world_gen = level.world_gen.load_full();
+            let WorldGenerator::Noise(generator) = world_gen.as_ref() else {
+                unreachable!()
+            };
+            let mut chunk = ProtoChunk::new(x, z, &world_gen);
+            chunk.step_to_biomes(generator);
+            chunk.set_structure_starts(generator);
+            chunk.set_structure_references(generator);
+            assert!(chunk.structure_starts.is_empty());
+            assert!(generator.enabled_structure_sets.is_empty());
+            assert!(matches!(
+                generator.global_structure_cache.try_get_stronghold_chunks(),
+                StrongholdLayout::Ready([]),
+            ));
+            assert_eq!(
+                find_nearest_structure_start(
+                    BlockPos::new(x * 16, 0, z * 16),
+                    &StructureSet::NETHER_FOSSILS,
+                    &[StructureKeys::NetherFossil],
+                    0,
+                    &world_gen,
+                ),
+                None,
+            );
+            level.shutdown().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn saved_structure_generation_can_be_overridden_per_level() {
+        let folder = TempDir::new().unwrap();
+        let mut settings = WorldGenSettings::new(Seed(0));
+        settings.generate_structures = false;
+        write_world_gen_settings(folder.path(), &settings, crate::CURRENT_MC_DATA_VERSION).unwrap();
+        for (override_structures, expected_start) in [(None, false), (Some(true), true)] {
+            let config = LevelConfig {
+                generate_structures: override_structures,
+                ..LevelConfig::default()
+            };
+            let level = Level::from_root_folder(
+                &config,
+                folder.path().to_path_buf(),
+                0,
+                Dimension::THE_NETHER,
+            );
+            let world_gen = level.world_gen.load_full();
+            let WorldGenerator::Noise(generator) = world_gen.as_ref() else {
+                unreachable!()
+            };
+            // A Nether fossil starts here in the seed-0 vanilla fixture.
+            let mut chunk = ProtoChunk::new(-100, 58, &world_gen);
+            chunk.step_to_biomes(generator);
+            chunk.set_structure_starts(generator);
+            assert_eq!(
+                chunk.has_structure(StructureKeys::NetherFossil),
+                expected_start
+            );
+            level.shutdown().await;
+        }
     }
 
     #[tokio::test]

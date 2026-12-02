@@ -170,6 +170,9 @@ fn search_structure_starts(
     let WorldGenerator::Noise(noise_generator) = generator else {
         return None;
     };
+    if noise_generator.enabled_structure_sets.is_empty() {
+        return None;
+    }
     let chunk_origin_x = origin.0.x >> 4;
     let chunk_origin_z = origin.0.z >> 4;
     let world_seed = noise_generator.random_config.seed as i64;

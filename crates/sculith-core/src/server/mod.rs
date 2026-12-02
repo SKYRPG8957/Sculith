@@ -449,6 +449,7 @@ impl Server {
                 error!("Failed to persist hardcore difficulty fix: {err}");
             }
         }
+        world_metadata::apply_spawn_settings(&mut level_info.game_rules, &advanced_config.world);
 
         let level_info = Arc::new(ArcSwap::new(Arc::new(level_info)));
 
@@ -790,12 +791,18 @@ impl Server {
                 ..WorldClockSnapshot::default()
             }
         });
+        let config = &self.advanced_config.world;
+        // A world can save runtime gamerule changes on unload. Seed its
+        // configured rules only on its first successful opening this run.
+        let initialize_spawn_rules = sibling.is_none()
+            && (config.spawn_mobs.is_some() || config.spawn_monsters.is_some())
+            && !opening.spawn_rules_initialized();
         let (level_info, ticking_areas) = if let Some(world) = sibling {
             (world.level_info.clone(), world.ticking_areas.clone())
         } else {
             let ticking_areas = Arc::new(TickingAreas::read(&world_path)?);
             (
-                self.load_independent_world_info(&world_path)?,
+                self.load_independent_world_info(&world_path, initialize_spawn_rules)?,
                 ticking_areas,
             )
         };
@@ -812,6 +819,9 @@ impl Server {
             new_worlds.push(world.clone());
             new_worlds
         });
+        if initialize_spawn_rules {
+            opening.mark_spawn_rules_initialized();
+        }
         // Plugin hooks may request the same world. Its owner and storage are
         // published before callbacks can attempt another opening.
         drop(opening);

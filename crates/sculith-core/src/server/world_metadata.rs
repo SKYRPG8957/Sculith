@@ -6,7 +6,8 @@ use std::{
 
 use arc_swap::ArcSwap;
 use rustc_hash::FxHashSet;
-use sculith_data::dimension::Dimension;
+use sculith_config::world::LevelConfig;
+use sculith_data::{dimension::Dimension, game_rules::GameRuleRegistry};
 use sculith_util::{Difficulty, world_seed::Seed};
 use sculith_world::{
     level::LevelFolder,
@@ -22,6 +23,15 @@ use tracing::error;
 use crate::world::World;
 
 use super::Server;
+
+pub(super) const fn apply_spawn_settings(rules: &mut GameRuleRegistry, config: &LevelConfig) {
+    if let Some(spawn_mobs) = config.spawn_mobs {
+        rules.spawn_mobs = spawn_mobs;
+    }
+    if let Some(spawn_monsters) = config.spawn_monsters {
+        rules.spawn_monsters = spawn_monsters;
+    }
+}
 
 impl Server {
     pub(crate) fn world_storage_key<'a>(&self, world: &'a World) -> &'a Path {
@@ -53,6 +63,7 @@ impl Server {
     pub(super) fn load_independent_world_info(
         &self,
         root: &Path,
+        initialize_spawn_rules: bool,
     ) -> Result<Arc<ArcSwap<LevelData>>, WorldInfoError> {
         let mut info = match AnvilLevelInfo.read_world_info(root) {
             Ok(info) => info,
@@ -102,6 +113,9 @@ impl Server {
         if self.basic_config.hardcore {
             info.difficulty = Difficulty::Hard;
             info.difficulty_locked = true;
+        }
+        if initialize_spawn_rules {
+            apply_spawn_settings(&mut info.game_rules, &self.advanced_config.world);
         }
         Ok(Arc::new(ArcSwap::from_pointee(info)))
     }
@@ -229,8 +243,66 @@ fn write_snapshots(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::data::VanillaData;
+    use sculith_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig};
+    use sculith_data::game_rules::{GameRule, GameRuleValue};
     use std::sync::{Mutex, mpsc};
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn spawn_properties_seed_world_rules_once_per_server_run()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let main = folder.path().join("world");
+        let arena = main.join("arena");
+        let mut info = LevelData::default_with_preset(Seed(7), "flat");
+        info.game_rules.spawn_mobs = true;
+        info.game_rules.spawn_monsters = true;
+        AnvilLevelInfo.write_world_info(&info, &main)?;
+        info.game_rules.spawn_monsters = false;
+        AnvilLevelInfo.write_world_info(&info, &arena)?;
+
+        let basic = BasicConfiguration {
+            default_level_name: main.to_string_lossy().into_owned(),
+            allow_nether: true,
+            allow_end: false,
+            ..Default::default()
+        };
+        let mut config = AdvancedConfiguration::default();
+        config.networking.bedrock.enabled = false;
+        config.world.spawn_mobs = Some(false);
+        let server = Server::new(
+            basic,
+            config,
+            TelemetryConfig::default(),
+            VanillaData::default(),
+            Vec::new(),
+        )
+        .await?;
+
+        let overworld = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let nether = server.get_world_from_dimension(&Dimension::THE_NETHER);
+        assert!(Arc::ptr_eq(&overworld.level_info, &nether.level_info));
+        assert!(!overworld.level_info.load().game_rules.spawn_mobs);
+        assert!(overworld.level_info.load().game_rules.spawn_monsters);
+
+        let world = server.try_create_world("arena".into(), Dimension::OVERWORLD)?;
+        assert!(!Arc::ptr_eq(&overworld.level_info, &world.level_info));
+        assert!(!world.level_info.load().game_rules.spawn_mobs);
+        assert!(!world.level_info.load().game_rules.spawn_monsters);
+        world.set_game_rule(&GameRule::SpawnMobs, GameRuleValue::Bool(true));
+        server
+            .unload_world("arena")
+            .await
+            .map_err(io::Error::other)?;
+
+        let reopened = server.try_create_world("./arena".into(), Dimension::OVERWORLD)?;
+        assert!(reopened.level_info.load().game_rules.spawn_mobs);
+        assert!(!reopened.level_info.load().game_rules.spawn_monsters);
+        assert!(!overworld.level_info.load().game_rules.spawn_mobs);
+        server.shutdown().await;
+        Ok(())
+    }
 
     struct HeldWriter {
         entered: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,

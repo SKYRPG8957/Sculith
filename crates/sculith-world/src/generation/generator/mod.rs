@@ -287,7 +287,7 @@ impl VanillaGenerator {
                 .then_some(first)
             })
         };
-        let enabled_structure_sets = StructureSet::NAMES
+        let enabled_structure_sets: FxHashSet<usize> = StructureSet::NAMES
             .iter()
             .enumerate()
             .filter_map(|(index, &name)| {
@@ -303,7 +303,10 @@ impl VanillaGenerator {
             })
             .collect();
 
-        let global_structure_cache = if dimension == Dimension::OVERWORLD {
+        let has_strongholds = enabled_structure_sets
+            .iter()
+            .any(|&index| StructureSet::NAMES[index] == "strongholds");
+        let global_structure_cache = if dimension == Dimension::OVERWORLD && has_strongholds {
             let sculith_data::structures::StructurePlacementType::ConcentricRings(rings) =
                 &StructureSet::STRONGHOLDS.placement.placement_type
             else {
