@@ -22,7 +22,8 @@ use sculith_world::generation::proto_chunk::GenerationCache;
 use sculith_world::poi::{PoiStorage, SectionPos};
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, RwLock, Weak};
-use std::{collections::HashMap, path::Path, sync::atomic::Ordering};
+use std::{collections::HashMap, io, path::Path, sync::atomic::Ordering};
+use tokio::sync::OwnedMutexGuard;
 use tracing::{debug, error, info};
 
 mod active_chunks;
@@ -474,6 +475,25 @@ impl World {
         block_registry: Arc<BlockRegistry>,
         server: Weak<Server>,
     ) -> Self {
+        let scoreboard = scoreboard::persistence::read(&level.level_folder.dim_folder);
+        Self::load_with_scoreboard(
+            level,
+            level_info,
+            dimension,
+            block_registry,
+            server,
+            scoreboard,
+        )
+    }
+
+    pub(crate) fn load_with_scoreboard(
+        level: Arc<Level>,
+        level_info: Arc<ArcSwap<LevelData>>,
+        dimension: Dimension,
+        block_registry: Arc<BlockRegistry>,
+        server: Weak<Server>,
+        scoreboard: io::Result<Scoreboard>,
+    ) -> Self {
         // TODO
         let generation_settings = NoiseSettings::from_dimension(&dimension);
 
@@ -506,6 +526,11 @@ impl World {
             Weather::new()
         };
 
+        let open = scoreboard.is_ok();
+        let scoreboard = scoreboard.unwrap_or_else(|err| {
+            error!(%err, dimension = dimension.minecraft_name, "Failed to load world scoreboard");
+            Scoreboard::default()
+        });
         Self {
             uuid: Uuid::new_v4(),
             level,
@@ -514,7 +539,7 @@ impl World {
             entities: ArcSwap::new(Arc::new(Vec::new())),
             entity_index: Arc::default(),
             island_schedule: std::sync::Mutex::default(),
-            scoreboard: std::sync::Mutex::new(Scoreboard::default()),
+            scoreboard: std::sync::Mutex::new(scoreboard),
             worldborder: std::sync::Mutex::new(Worldborder::new(
                 0.0,
                 0.0,
@@ -559,7 +584,7 @@ impl World {
             block_entities: DashMap::new(),
             command_block_tick: std::sync::atomic::AtomicU64::new(0),
             hopper_moves: std::sync::Mutex::default(),
-            player_admission: std::sync::Mutex::new(true),
+            player_admission: std::sync::Mutex::new(open),
             simulation: Arc::default(),
             block_edits: std::sync::OnceLock::new(),
             pending_operations: std::sync::atomic::AtomicUsize::new(0),
@@ -889,6 +914,18 @@ impl World {
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
         self.level.shutdown_with_clock(Some(clock)).await;
+
+        let writer = self.custom_data_file.lock_files().await;
+        // Unload saves before closing admission so a failed write remains retryable.
+        let was_open = std::mem::take(
+            &mut *self
+                .player_admission
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        if was_open && let Err(err) = self.save_scoreboard(writer).await {
+            error!(%err, dimension = self.dimension.minecraft_name, "Failed to save scoreboard on world shutdown");
+        }
     }
 
     /// Writes `entities` into the saved data of the chunks they are in. A live chunk is
@@ -2455,7 +2492,7 @@ impl World {
     }
 
     pub fn tick_environment(self: &Arc<Self>) {
-        let (is_night, time_of_day) = {
+        let (is_night, time_of_day, autosave) = {
             let mut level_time = self
                 .level_time
                 .lock()
@@ -2478,15 +2515,20 @@ impl World {
                     }
                 }
             }
-            if self.level.autosave_ticks > 0 && self.level.save_enabled.load(Relaxed) {
-                let autosave = self.level.autosave_ticks as i64;
-                if autosave > 0 && level_time.world_age % autosave == 0 {
-                    self.level
-                        .queue_autosave(WorldClockSnapshot::from(&*level_time));
-                }
+            let autosave_interval = self.level.autosave_ticks as i64;
+            let autosave = autosave_interval > 0
+                && self.level.save_enabled.load(Relaxed)
+                && level_time.world_age % autosave_interval == 0;
+            if autosave {
+                self.level
+                    .queue_autosave(WorldClockSnapshot::from(&*level_time));
             }
-            (level_time.is_night(), level_time.time_of_day)
+            (level_time.is_night(), level_time.time_of_day, autosave)
         };
+
+        if autosave {
+            self.queue_scoreboard_autosave();
+        }
 
         let (should_reset_weather, weather_cycle_enabled) = self.edit_weather(|weather| {
             let cycle_active = weather.cycle_active(self);
@@ -5380,6 +5422,13 @@ impl World {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         self.check_unload_admission(*admission, name)
+    }
+
+    pub(crate) async fn close_with_scoreboard_save(&self, name: &str) -> Result<(), String> {
+        let writer = self.custom_data_file.lock_files().await;
+        self.check_player_admission_for_unload(name)?;
+        let _writer = self.save_scoreboard(writer).await?;
+        self.close_player_admission(name)
     }
 
     pub(crate) fn close_player_admission(&self, name: &str) -> Result<(), String> {
@@ -8391,6 +8440,10 @@ impl World {
         &self,
         checkpoint_chunks: FxHashSet<Vector2<i32>>,
     ) -> Result<(), String> {
+        let writer = self.custom_data_file.lock_files().await;
+        if !self.is_open() {
+            return Err(format!("World '{}' is closed", self.get_world_name()));
+        }
         let snapshot = self.entity_chunk_changes.snapshot.write().await;
         let entities = self.entities.load_full();
         self.save_entities_by_chunk(&entities, self.level.live_entity_chunk_positions())
@@ -8413,7 +8466,10 @@ impl World {
             .save_all()
             .map_err(|err| format!("Failed to save portal POI: {err}"));
 
-        let custom_data_result = self.custom_data_file.save(&self.custom_data).await;
+        let (writer, custom_data_result) = self
+            .custom_data_file
+            .save(&self.custom_data, writer)
+            .await?;
         let ticking_areas_result = self.save_ticking_areas().await;
 
         let save = {
@@ -8426,10 +8482,16 @@ impl World {
         };
         let regions_result = save.await;
         drop(snapshot);
+        let scoreboard_result = if regions_result.is_ok() {
+            self.save_scoreboard(writer).await.map(drop)
+        } else {
+            Ok(())
+        };
         portal_result
             .and(custom_data_result)
             .and(ticking_areas_result)
-            .and(regions_result)?;
+            .and(regions_result)
+            .and(scoreboard_result)?;
 
         let mut save_event = crate::plugin::api::events::world::world_save::WorldSaveEvent::new(
             format!("{:?}", self.dimension),
@@ -8438,6 +8500,42 @@ impl World {
             server.plugin_manager.fire(&server, &mut save_event).await;
         }
         Ok(())
+    }
+
+    async fn save_scoreboard(
+        &self,
+        writer: OwnedMutexGuard<()>,
+    ) -> Result<OwnedMutexGuard<()>, String> {
+        let board = self
+            .scoreboard
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let folder = self.level.level_folder.dim_folder.clone();
+        tokio::task::spawn_blocking(move || {
+            // Keep this snapshot ordered even when its caller drops the save future.
+            scoreboard::persistence::write(&folder, &board).map_err(|err| {
+                format!("Failed to save scoreboard in {}: {err}", folder.display())
+            })?;
+            Ok(writer)
+        })
+        .await
+        .map_err(|err| format!("World scoreboard save task failed: {err}"))?
+    }
+
+    fn queue_scoreboard_autosave(self: &Arc<Self>) {
+        let (Some(server), Some(writer)) = (
+            self.server.upgrade(),
+            self.custom_data_file.try_lock_files(),
+        ) else {
+            return;
+        };
+        let world = self.clone();
+        server.spawn_task(async move {
+            if world.is_open() && let Err(err) = world.save_scoreboard(writer).await {
+                error!(%err, dimension = world.dimension.minecraft_name, "Failed to autosave world scoreboard");
+            }
+        });
     }
 
     /// Called at the tick boundary while the region writer is paused.

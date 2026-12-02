@@ -57,20 +57,14 @@ impl ClientPacket for CUpdateObjectives {
                 write.write_component(&self.display_name, version)?;
                 write.write_var_int(&self.render_type)?;
                 if *version >= JavaMinecraftVersion::V_1_20_3 {
-                    write.write_option(&self.number_format, |p, v| {
-                        match v {
-                            NumberFormat::Blank => p.write_var_int(&VarInt(0)),
-                            NumberFormat::Styled(_style) => {
-                                p.write_var_int(&VarInt(1))?;
-                                let comp = sculith_nbt::compound::NbtCompound::new();
-                                // Write style properties if any
-                                let bytes = sculith_nbt::Nbt::from(comp).write_unnamed();
-                                p.write_all(&bytes).map_err(WritingError::IoError)
-                            }
-                            NumberFormat::Fixed(text_component) => {
-                                p.write_var_int(&VarInt(2))?;
-                                p.write_component(text_component, version)
-                            }
+                    write.write_option(&self.number_format, |p, v| match v {
+                        NumberFormat::Blank => p.write_var_int(&VarInt(0)),
+                        NumberFormat::Styled(style) => {
+                            NumberFormat::write_styled(p, style, *version)
+                        }
+                        NumberFormat::Fixed(text_component) => {
+                            p.write_var_int(&VarInt(2))?;
+                            p.write_component(text_component, version)
                         }
                     })?;
                 }
@@ -90,4 +84,29 @@ pub enum Mode {
 pub enum RenderType {
     Integer,
     Hearts,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sculith_util::text::style::Style;
+
+    #[test]
+    fn styled_objective_number_writes_unnamed_nbt() -> Result<(), WritingError> {
+        let packet = CUpdateObjectives::new(
+            "kills".into(),
+            Mode::Add,
+            TextComponent::text("Kills"),
+            RenderType::Integer,
+            Some(NumberFormat::Styled(Style::default().bold())),
+        );
+        let mut bytes = Vec::new();
+        packet.write_packet_data(&mut bytes, &JavaMinecraftVersion::V_26_3)?;
+
+        assert_eq!(
+            bytes.as_slice(),
+            b"\x05kills\x00\x08\x00\x05Kills\x00\x01\x01\x0a\x01\x00\x04bold\x01\x00"
+        );
+        Ok(())
+    }
 }

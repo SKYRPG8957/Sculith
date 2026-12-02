@@ -415,17 +415,31 @@ impl NumberFormat {
     pub fn write(&self, write: &mut impl ser::NetworkWriteExt) -> Result<(), ser::WritingError> {
         match self {
             Self::Blank => write.write_var_int(&0.into()),
-            Self::Styled(_style) => {
-                write.write_var_int(&1.into())?;
-                // TODO: Style write
-                Ok(())
-            }
+            Self::Styled(style) => Self::write_styled(write, style, JavaMinecraftVersion::V_26_3),
             Self::Fixed(text) => {
                 write.write_var_int(&2.into())?;
                 write.write_slice(&text.encode())?;
                 Ok(())
             }
         }
+    }
+
+    fn write_styled(
+        write: &mut impl ser::NetworkWriteExt,
+        style: &Style,
+        version: JavaMinecraftVersion,
+    ) -> Result<(), ser::WritingError> {
+        let mut component = TextComponent::text("");
+        component.0.style.as_mut().clone_from(style);
+        let mut style_nbt = component
+            .0
+            .to_translated()
+            .to_nbt_compound_for_version(&version);
+        // The number format carries a style map without the component's content.
+        style_nbt.child_tags.remove("text");
+
+        write.write_var_int(&1.into())?;
+        write.write_slice(&sculith_nbt::Nbt::from(style_nbt).write_unnamed())
     }
 }
 

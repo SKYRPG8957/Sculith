@@ -22,6 +22,8 @@ use super::World;
 use crate::entity::player::Player;
 use crate::net::bedrock::BedrockClient;
 
+pub(crate) mod persistence;
+
 pub trait ScoreboardTarget: Send + Sync {
     fn send_editioned<J: ClientPacket + Sync, B: BClientPacket + Sync>(
         &self,

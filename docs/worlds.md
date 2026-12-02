@@ -31,6 +31,16 @@ Each setting accepts `true` or `false`. Leaving a key unset uses the world's sav
 
 Run `sculith --check` to see which overrides will be applied. The same check is available with `start.bat --check` on Windows. Advanced options use dotted keys such as `engine.world.autosave_ticks=6000` in `server.properties`.
 
+## Scoreboard Saves
+
+Sculith stores shared objectives, scores, display slots, and teams in
+`.sculith-scoreboard.json` in each dimension's storage folder. Autosave,
+`save-all`, and a normal stop save that file. Each named world has its own
+scoreboard, even when several worlds use the same dimension type.
+
+A copied Java world with only `data/minecraft/scoreboard.dat` starts with an
+empty Sculith scoreboard.
+
 ## Importing Bedrock Worlds
 
 Sculith can import saved Bedrock `1.26.63` Overworld, Nether, and End terrain from a world folder or an exported `.mcworld` archive into a new Anvil world.

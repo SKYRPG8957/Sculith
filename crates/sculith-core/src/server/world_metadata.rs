@@ -244,9 +244,10 @@ fn write_snapshots(
 mod tests {
     use super::*;
     use crate::data::VanillaData;
+    use crate::world::scoreboard::{NoTarget, ScoreboardBuilder};
     use sculith_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig};
     use sculith_data::game_rules::{GameRule, GameRuleValue};
-    use std::sync::{Mutex, mpsc};
+    use std::sync::{Mutex, PoisonError, mpsc};
     use std::time::Duration;
 
     #[tokio::test]
@@ -300,6 +301,75 @@ mod tests {
         assert!(reopened.level_info.load().game_rules.spawn_mobs);
         assert!(!reopened.level_info.load().game_rules.spawn_monsters);
         assert!(!overworld.level_info.load().game_rules.spawn_mobs);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_failed_scoreboard_save_keeps_the_world_open_for_retry()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let main = folder.path().join("world");
+        let info = LevelData::default_with_preset(Seed(7), "flat");
+        AnvilLevelInfo.write_world_info(&info, &main)?;
+        let basic = BasicConfiguration {
+            default_level_name: main.to_string_lossy().into_owned(),
+            allow_nether: false,
+            allow_end: false,
+            ..Default::default()
+        };
+        let mut config = AdvancedConfiguration::default();
+        config.networking.bedrock.enabled = false;
+        let server = Server::new(
+            basic,
+            config,
+            TelemetryConfig::default(),
+            VanillaData::default(),
+            Vec::new(),
+        )
+        .await?;
+        let arena = server.try_create_world("arena".into(), Dimension::OVERWORLD)?;
+        let file = arena
+            .level
+            .level_folder
+            .dim_folder
+            .join(".sculith-scoreboard.json");
+        *arena
+            .scoreboard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = ScoreboardBuilder::new()
+            .objective("points", sculith_util::text::TextComponent::text("Points"))
+            .score("#Arena", "points", 82)
+            .build();
+
+        std::fs::create_dir_all(&file)?;
+        assert!(server.unload_world("arena").await.is_err());
+        assert!(arena.is_open());
+        std::fs::remove_dir(&file)?;
+        server
+            .unload_world("arena")
+            .await
+            .map_err(io::Error::other)?;
+
+        let saved = std::fs::read(&file)?;
+        let reopened = server.try_create_world("./arena".into(), Dimension::OVERWORLD)?;
+        assert!(!Arc::ptr_eq(&arena, &reopened));
+        assert_eq!(
+            reopened
+                .scoreboard
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get_score_value("#Arena", "points"),
+            Some(82)
+        );
+        arena
+            .scoreboard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .set_score_value(&NoTarget, "#Arena", "points", 999);
+        assert!(arena.save().await.is_err());
+        assert_eq!(std::fs::read(&file)?, saved);
+
         server.shutdown().await;
         Ok(())
     }

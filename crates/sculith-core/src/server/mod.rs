@@ -16,6 +16,7 @@ use crate::plugin::server::server_broadcast::ServerBroadcastEvent;
 use crate::server::tick_rate_manager::ServerTickRateManager;
 use crate::world::WorldPortal;
 use crate::world::custom_bossbar::CustomBossbars;
+use crate::world::scoreboard::{Scoreboard, persistence as scoreboard_persistence};
 use crate::world::ticking_areas::TickingAreas;
 use crate::{
     command::node::dispatcher::CommandDispatcher, entity::player::Player, world::World,
@@ -333,12 +334,14 @@ impl Server {
         if basic_config.allow_end {
             dimensions.push(Dimension::THE_END);
         }
-        // Validate every clock before level startup can convert terrain or write metadata.
-        let clocks = dimensions
+        // Validate each dimension's saved state before startup converts terrain or writes metadata.
+        let saved_dimensions = dimensions
             .iter()
             .map(|dim| {
                 let folder = LevelFolder::for_dimension(world_path.clone(), dim);
-                WorldClockSnapshot::read(&folder.dim_folder)
+                let clock = WorldClockSnapshot::read(&folder.dim_folder)?;
+                let scoreboard = scoreboard_persistence::read(&folder.dim_folder)?;
+                Ok::<_, io::Error>((clock, scoreboard))
             })
             .collect::<Result<Vec<_>, _>>()?;
 
@@ -616,7 +619,7 @@ impl Server {
 
         let legacy_clocks = read_world_clocks(&world_path);
         let mut worlds_vec = Vec::new();
-        for (dim, clock) in server.dimensions.iter().zip(clocks) {
+        for (dim, (clock, scoreboard)) in server.dimensions.iter().zip(saved_dimensions) {
             info!(
                 "Loading {}",
                 TextComponent::text(dim.minecraft_name.to_string())
@@ -644,6 +647,7 @@ impl Server {
                 server.level_info.clone(),
                 dim.clone(),
                 clock,
+                scoreboard,
                 ticking_areas.clone(),
             ));
         }
@@ -785,6 +789,7 @@ impl Server {
         }
 
         let folder = LevelFolder::for_dimension(world_path.clone(), &dimension);
+        let scoreboard = scoreboard_persistence::read(&folder.dim_folder)?;
         let clock = WorldClockSnapshot::read(&folder.dim_folder)?.unwrap_or_else(|| {
             let legacy = read_world_clocks(&world_path);
             WorldClockSnapshot {
@@ -815,6 +820,7 @@ impl Server {
             level_info,
             retain_dimension_strings(dimension),
             clock,
+            scoreboard,
             ticking_areas,
         );
         let _initializing = world.try_simulation();
@@ -841,6 +847,7 @@ impl Server {
         level_info: Arc<ArcSwap<LevelData>>,
         dimension: Dimension,
         clock: WorldClockSnapshot,
+        scoreboard: Scoreboard,
         ticking_areas: Arc<TickingAreas>,
     ) -> Arc<World> {
         let _runtime = self.runtime.enter();
@@ -851,12 +858,13 @@ impl Server {
             dimension.clone(),
             self.player_data_storage.checkpoint.clone(),
         );
-        let mut world = World::load(
+        let mut world = World::load_with_scoreboard(
             level.clone(),
             level_info,
             dimension,
             self.block_registry.clone(),
             Arc::downgrade(self),
+            Ok(scoreboard),
         );
         world.ticking_areas = ticking_areas;
         world.level_time = std::sync::Mutex::new(clock.into());
@@ -888,7 +896,7 @@ impl Server {
         self.save_independent_world_info(&world_to_unload)
             .await
             .map_err(|error| format!("Failed to save world '{name}': {error}"))?;
-        world_to_unload.close_player_admission(name)?;
+        world_to_unload.close_with_scoreboard_save(name).await?;
         world_to_unload.shutdown().await;
         world_to_unload.unload().await;
         for actor in world_to_unload.entities.load().iter() {

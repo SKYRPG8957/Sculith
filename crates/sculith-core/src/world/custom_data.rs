@@ -11,6 +11,7 @@ use sculith_nbt::{
     serializer::{NbtWriteHelper, NbtWriteHelperJava},
 };
 use sculith_world::level::LevelFolder;
+use tokio::sync::OwnedMutexGuard;
 
 const CUSTOM_DATA_FILE: &str = "sculith_custom_data.nbt";
 const LEGACY_CUSTOM_DATA_FILE: &str = "pumpkin_custom_data.nbt";
@@ -52,25 +53,44 @@ impl CustomDataFile {
         )
     }
 
-    pub(super) async fn save(&self, data: &Mutex<NbtCompound>) -> Result<(), String> {
+    pub(super) async fn lock_files(&self) -> OwnedMutexGuard<()> {
+        self.save_order.clone().lock_owned().await
+    }
+
+    pub(super) fn try_lock_files(&self) -> Option<OwnedMutexGuard<()>> {
+        self.save_order.clone().try_lock_owned().ok()
+    }
+
+    pub(super) async fn save(
+        &self,
+        data: &Mutex<NbtCompound>,
+        save: OwnedMutexGuard<()>,
+    ) -> Result<(OwnedMutexGuard<()>, Result<(), String>), String> {
         if let Some(error) = &self.read_failure {
-            return Err(format!("Failed to save custom world data: {error}"));
+            return Ok((
+                save,
+                Err(format!("Failed to save custom world data: {error}")),
+            ));
         }
-        let save = self.save_order.clone().lock_owned().await;
         let data = data.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let path = self.path.clone();
         let loaded_legacy = self.loaded_legacy;
-        tokio::task::spawn_blocking(move || {
+        let (save, result) = tokio::task::spawn_blocking(move || {
             // Keep the writer slot until the work ends even if the save caller leaves.
-            let _save = save;
-            if data.is_empty() && !loaded_legacy && !path.try_exists()? {
-                return Ok(());
-            }
-            write_to_file(&path, data)
+            let result = (|| {
+                if data.is_empty() && !loaded_legacy && !path.try_exists()? {
+                    return Ok(());
+                }
+                write_to_file(&path, data)
+            })();
+            (save, result)
         })
         .await
-        .map_err(|error| format!("Custom world data save task failed: {error}"))?
-        .map_err(|error| format!("Failed to save {}: {error}", self.path.display()))
+        .map_err(|error| format!("Custom world data save task failed: {error}"))?;
+        Ok((
+            save,
+            result.map_err(|error| format!("Failed to save {}: {error}", self.path.display())),
+        ))
     }
 }
 
@@ -129,7 +149,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn migrates_saved_data_and_keeps_a_removed_value_removed() {
+    async fn migrates_saved_data_and_keeps_a_removed_value_removed() -> Result<(), String> {
         let dir = tempfile::tempdir().unwrap();
         let primary = dir.path().to_path_buf();
         let folder = LevelFolder::new(primary.clone(), primary.join("nether"));
@@ -141,9 +161,12 @@ mod tests {
 
         let (file, loaded) = CustomDataFile::load(&folder);
         assert_eq!(loaded, values);
-        file.save(&Mutex::new(NbtCompound::new())).await.unwrap();
+        let save = file.lock_files().await;
+        let (_save, result) = file.save(&Mutex::new(NbtCompound::new()), save).await?;
+        result?;
         let (_, reloaded) = CustomDataFile::load(&folder);
         assert!(reloaded.is_empty());
         assert_eq!(fs::read(legacy).unwrap().as_slice(), original.as_ref());
+        Ok(())
     }
 }
