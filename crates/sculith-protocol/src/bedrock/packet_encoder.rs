@@ -8,6 +8,8 @@ use std::{
 
 use bytes::Bytes;
 use flate2::{Compression, write::DeflateEncoder};
+#[cfg(not(target_family = "wasm"))]
+use libdeflater::{CompressionLvl, Compressor};
 use pumpkin_data::bedrock_packet::{
     BIOME_DEFINITION_LIST, CLIENT_CACHE_MISS_RESPONSE, CRAFTING_DATA, CREATIVE_CONTENT,
     ITEM_REGISTRY, JIGSAW_STRUCTURE_DATA, LEVEL_CHUNK, PLAYER_LIST, VOXEL_SHAPES,
@@ -23,6 +25,7 @@ use crate::{
 
 // Match the history window to the largest batch retained in the thread-local workspace.
 const BATCH_WINDOW_BITS: i32 = 14;
+const SMALL_BATCH_MAX_SIZE: usize = 8 * 1024;
 const MAX_SHARED_TERRAIN_FRAME: usize = 64 * 1024;
 const MIN_SHARED_FRAME: usize = 8193;
 
@@ -298,50 +301,41 @@ impl BedrockBatchEncoder {
         }
         // Raw DEFLATE streams must restart for every game batch. Reuse the
         // compressor workspace and coalesce small writes from a busy crowd.
+        let small = level > 0 && (256..=SMALL_BATCH_MAX_SIZE).contains(&size);
         thread_local! {
+            #[cfg(not(target_family = "wasm"))]
+            static SMALL_DEFLATER: Cell<Option<BatchDeflater>> = const { Cell::new(None) };
             static DEFLATER: Cell<Option<BatchDeflater>> = const { Cell::new(None) };
             static TERRAIN_DEFLATER: Cell<Option<BatchDeflater>> = const { Cell::new(None) };
         }
         let workspace = if wide { &TERRAIN_DEFLATER } else { &DEFLATER };
+        #[cfg(not(target_family = "wasm"))]
+        let workspace = if small { &SMALL_DEFLATER } else { workspace };
         workspace.with(|cache| {
-            let mut d = cache
-                .take()
-                .filter(|d| d.level == level)
-                .unwrap_or_else(|| BatchDeflater {
+            let mut d = match cache.take().filter(|d| d.level == level) {
+                Some(d) => d,
+                None => BatchDeflater {
                     level,
-                    encoder: Deflate::new_with_config(DeflateConfig {
-                        window_bits: if wide { -15 } else { -BATCH_WINDOW_BITS },
-                        level: level.min(9) as i32,
-                        mem_level: if wide { 8 } else { 6 },
-                        ..DeflateConfig::default()
-                    }),
+                    encoder: BatchCompressor::new(level, wide, small)?,
                     scratch: Vec::new(),
                     output: Vec::new(),
-                });
+                },
+            };
             d.scratch.clear();
             write_frames(&mut d.scratch)?;
             // The negotiated prefix and threshold were applied above. The raw
             // DEFLATE suffix depends only on these bytes and the chosen level.
-            let slot = (share && level > 0 && (256..=8192).contains(&size))
-                .then(|| SHARED_BATCHES.slot(level, &d.scratch));
+            let slot = (share && small).then(|| SHARED_BATCHES.slot(level, &d.scratch));
             if let Some(encoded) = slot.and_then(|s| s.get(level, &d.scratch)) {
                 cache.set(Some(d));
                 return writer.write_all(&encoded);
             }
-            d.output.resize(d.output.len().max(compress_bound(size)), 0);
-            let status = d
-                .encoder
-                .compress(&d.scratch, &mut d.output, DeflateFlush::Finish)
-                .map_err(|e| Error::other(format!("Bedrock DEFLATE failed: {e:?}")))?;
-            if status != Status::StreamEnd {
-                return Err(Error::other("incomplete Bedrock DEFLATE frame"));
-            }
-            let encoded = &d.output[..d.encoder.total_out() as usize];
+            let written = d.compress()?;
+            let encoded = &d.output[..written];
             if let Some(s) = slot {
                 s.store(level, &d.scratch, encoded);
             }
             let result = writer.write_all(encoded);
-            d.encoder.reset();
             cache.set(Some(d));
             result
         })
@@ -377,9 +371,65 @@ impl BedrockBatchEncoder {
 
 struct BatchDeflater {
     level: CompressionLevel,
-    encoder: Deflate,
+    encoder: BatchCompressor,
     scratch: Vec<u8>,
     output: Vec<u8>,
+}
+
+enum BatchCompressor {
+    #[cfg(not(target_family = "wasm"))]
+    WholeBuffer(Compressor),
+    Stream(Deflate),
+}
+
+impl BatchCompressor {
+    fn new(level: CompressionLevel, wide: bool, small: bool) -> Result<Self, Error> {
+        let level = level.min(9) as i32;
+        #[cfg(not(target_family = "wasm"))]
+        if small {
+            let level = CompressionLvl::new(level).map_err(|_| {
+                Error::new(ErrorKind::InvalidInput, "invalid Bedrock compression level")
+            })?;
+            return Ok(Self::WholeBuffer(Compressor::new(level)));
+        }
+        #[cfg(target_family = "wasm")]
+        let _ = small;
+        Ok(Self::Stream(Deflate::new_with_config(DeflateConfig {
+            window_bits: if wide { -15 } else { -BATCH_WINDOW_BITS },
+            level,
+            mem_level: if wide { 8 } else { 6 },
+            ..DeflateConfig::default()
+        })))
+    }
+}
+
+impl BatchDeflater {
+    fn compress(&mut self) -> Result<usize, Error> {
+        let input = &self.scratch;
+        let output = &mut self.output;
+        match &mut self.encoder {
+            #[cfg(not(target_family = "wasm"))]
+            BatchCompressor::WholeBuffer(encoder) => {
+                let bound = encoder.deflate_compress_bound(input.len());
+                output.resize(output.len().max(bound), 0);
+                encoder
+                    .deflate_compress(input, output)
+                    .map_err(Error::other)
+            }
+            BatchCompressor::Stream(encoder) => {
+                output.resize(output.len().max(compress_bound(input.len())), 0);
+                let status = encoder
+                    .compress(input, output, DeflateFlush::Finish)
+                    .map_err(|e| Error::other(format!("Bedrock DEFLATE failed: {e:?}")))?;
+                if status != Status::StreamEnd {
+                    return Err(Error::other("incomplete Bedrock DEFLATE frame"));
+                }
+                let written = encoder.total_out() as usize;
+                encoder.reset();
+                Ok(written)
+            }
+        }
+    }
 }
 
 struct SharedFrame {
@@ -776,7 +826,7 @@ mod batch_tests {
     use std::io::Read;
 
     #[test]
-    fn independent_deflate_streams_round_trip_at_the_batch_window_limit() {
+    fn independent_deflate_streams_round_trip_at_batch_limits() {
         let mut seed = 37u32;
         let noise: Vec<u8> = (0..=MAX_SHARED_TERRAIN_FRAME + 5)
             .map(|_| {
@@ -790,7 +840,10 @@ mod batch_tests {
         for level in 0..=9 {
             enc.set_compression((1, level));
             for (size, share) in [
-                (257, false),
+                (255, false),
+                (256, false),
+                (SMALL_BATCH_MAX_SIZE, true),
+                (SMALL_BATCH_MAX_SIZE + 1, true),
                 (16 * 1024 - 1, false),
                 (16 * 1024, false),
                 (16 * 1024 + 1, true),

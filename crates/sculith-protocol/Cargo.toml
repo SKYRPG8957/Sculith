@@ -36,6 +36,9 @@ zlib-rs.workspace = true
 bitflags.workspace = true
 base64.workspace = true
 
+[target.'cfg(not(target_family = "wasm"))'.dependencies]
+libdeflater.workspace = true
+
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 # Validate correctness
