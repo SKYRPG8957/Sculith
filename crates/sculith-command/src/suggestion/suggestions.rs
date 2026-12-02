@@ -209,7 +209,9 @@ impl SuggestionsBuilder {
         self
     }
 
-    fn matches_substr(pattern: &str, input: &str) -> bool {
+    /// Matches a lowercase prefix at the start of a lowercase name or after a separator.
+    #[must_use]
+    pub fn matches_substr(pattern: &str, input: &str) -> bool {
         let mut current_str = input;
         while !current_str.starts_with(pattern) {
             match current_str.find(['.', '_', '/', ':']) {

@@ -1,5 +1,8 @@
+use std::collections::HashSet;
+use std::sync::PoisonError;
+
 use crate::command::{
-    CommandSource,
+    CommandSender, CommandSource,
     argument_types::argument_type::{ArgumentType, JavaClientArgumentType},
     argument_types::entity::{
         ENTITY_SELECTOR_PERMISSION, NO_ENTITIES_ERROR_TYPE, NOT_SINGLE_ENTITY_ERROR_TYPE,
@@ -126,13 +129,114 @@ impl ArgumentType<CommandSource> for ScoreHolderArgumentType {
     fn list_suggestions(
         &self,
         context: &CommandContext,
-        builder: SuggestionsBuilder,
+        mut builder: SuggestionsBuilder,
     ) -> Suggestions {
-        EntitySelectorParserSuggestions::list_suggestions(context, &builder)
+        let current = EntitySelectorParserSuggestions::list_suggestions(context, &builder);
+        let source = context.source.as_ref();
+        let Some(world) = source.world.as_deref() else {
+            return current;
+        };
+        if builder.remaining().starts_with('@') {
+            return current;
+        }
+
+        let hidden = HiddenScoreHolders::for_source(source);
+        let existing: FxHashSet<&str> = current
+            .suggestions
+            .iter()
+            .map(|suggestion| suggestion.text.cached_text().as_str())
+            .collect();
+        let prefix = builder.remaining_lowercase();
+        let (names, can_use_wildcard) = {
+            let scoreboard = world
+                .scoreboard
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let mut names = FxHashSet::default();
+            let mut visible_scores = false;
+            for name in scoreboard.score_holder_names() {
+                if hidden.contains(name) {
+                    continue;
+                }
+                visible_scores = true;
+                if is_literal_score_holder(name)
+                    && !existing.contains(name)
+                    && (prefix.is_empty()
+                        || SuggestionsBuilder::matches_substr(prefix, &name.to_lowercase()))
+                {
+                    names.insert(name);
+                }
+            }
+            (
+                names.into_iter().map(str::to_owned).collect::<Vec<_>>(),
+                visible_scores,
+            )
+        };
+
+        // The selector provider uses this argument's whole range for bare input.
+        builder.result = current.suggestions;
+        if *self == Self::Multiple && can_use_wildcard && builder.remaining().is_empty() {
+            builder = builder.suggest("*");
+        }
+        for name in names {
+            builder = builder.suggest(name);
+        }
+        builder.build_distinct()
     }
 
     fn examples(&self) -> Vec<String> {
         examples!("detectGen", "#temp", "$x", "*", "@s")
+    }
+}
+
+fn is_literal_score_holder(name: &str) -> bool {
+    !name.is_empty() && name != "*" && !name.starts_with('@') && !name.contains(' ')
+}
+
+#[derive(Default)]
+struct HiddenScoreHolders {
+    uuids: HashSet<Uuid>,
+    names: FxHashSet<String>,
+}
+
+impl HiddenScoreHolders {
+    fn for_source(source: &CommandSource) -> Self {
+        let CommandSender::Player(player) = &source.output else {
+            return Self::default();
+        };
+        let uuids = player
+            .hidden_players
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let mut names = FxHashSet::default();
+        if let Some(server) = &source.server
+            && !uuids.is_empty()
+        {
+            server.for_each_player(|online| {
+                if uuids.contains(&online.gameprofile.id) {
+                    names.insert(online.gameprofile.name.to_ascii_lowercase());
+                }
+            });
+            // Keep names hidden if a previously known player disconnects.
+            let cache = server
+                .data
+                .user_cache
+                .read()
+                .unwrap_or_else(PoisonError::into_inner);
+            names.extend(
+                uuids
+                    .iter()
+                    .filter_map(|uuid| cache.cached_name(uuid).map(str::to_ascii_lowercase)),
+            );
+        }
+        Self { uuids, names }
+    }
+
+    fn contains(&self, name: &str) -> bool {
+        !self.uuids.is_empty()
+            && (self.names.contains(&name.to_ascii_lowercase())
+                || Uuid::try_parse(name).is_ok_and(|uuid| self.uuids.contains(&uuid)))
     }
 }
 
@@ -187,11 +291,9 @@ impl ScoreHolderArgumentType {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let mut names: Vec<String> = Vec::new();
                 let mut seen = FxHashSet::default();
-                for objective_scores in scoreboard.get_scores().values() {
-                    for holder in objective_scores.keys() {
-                        if seen.insert(holder) {
-                            names.push(holder.clone());
-                        }
+                for holder in scoreboard.score_holder_names() {
+                    if seen.insert(holder) {
+                        names.push(holder.to_owned());
                     }
                 }
                 if names.is_empty() {
@@ -225,6 +327,40 @@ impl ScoreHolderArgumentType {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::world::scoreboard::ScoreboardBuilder;
+
+    #[test]
+    fn stored_names_follow_the_objective_to_holder_index() {
+        let board = ScoreboardBuilder::new()
+            .objective("quest", TextComponent::text("Quest"))
+            .objective("wallet", TextComponent::text("Wallet"))
+            .score("#offline", "quest", 0)
+            .score("#offline", "wallet", 12)
+            .score("가상✨", "quest", 8)
+            .build();
+        assert_eq!(board.get_score_value("#offline", "quest"), Some(0));
+        assert_eq!(board.get_score_value("#offline", "wallet"), Some(12));
+        assert_eq!(
+            board.score_holder_names().collect::<FxHashSet<_>>(),
+            ["#offline", "가상✨"].into_iter().collect::<FxHashSet<_>>(),
+        );
+    }
+
+    #[test]
+    fn stored_names_respect_literal_syntax_and_hidden_profiles() {
+        let uuid = Uuid::from_u128(0x4cec_5c3e_a952_41ce_a519_ebae_130c_d9b0);
+        let hidden = HiddenScoreHolders {
+            uuids: std::iter::once(uuid).collect(),
+            names: std::iter::once("privateplayer".to_owned()).collect(),
+        };
+        assert!(hidden.contains("PrivatePlayer"));
+        assert!(hidden.contains(&uuid.to_string()));
+        assert!(hidden.contains(&uuid.simple().to_string()));
+        assert!(!hidden.contains("#PrivatePlayer"));
+        for name in ["", "*", "@literal", "two words"] {
+            assert!(!is_literal_score_holder(name));
+        }
+    }
 
     #[test]
     fn literal_names_parse_as_names() {
@@ -236,6 +372,7 @@ mod tests {
             "*suffix",
             "日本語",
         ] {
+            assert!(is_literal_score_holder(name));
             let input = format!("{name} objective");
             let mut reader = StringReader::new(&input);
             let Ok(ScoreHolder::Name(actual)) =

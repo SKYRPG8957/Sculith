@@ -119,6 +119,12 @@ impl UserCache {
         self.profiles_by_uuid.contains_key(&uuid)
     }
 
+    pub(crate) fn cached_name(&self, uuid: &Uuid) -> Option<&str> {
+        self.profiles_by_uuid
+            .get(uuid)
+            .map(|entry| entry.name.as_str())
+    }
+
     pub fn get_by_uuid(&mut self, uuid: Uuid) -> Option<UserCacheEntry> {
         let mut entry = self.profiles_by_uuid.get(&uuid).cloned()?;
         entry.last_access = self.next_operation();

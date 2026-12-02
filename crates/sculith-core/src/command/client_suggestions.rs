@@ -873,6 +873,11 @@ fn bedrock_param_type(arg: &ArgumentType, ctx: &mut BuilderContext) -> u32 {
         ArgumentType::Time { .. } => return TICKS_POSTFIX,
         ArgumentType::Float { .. } | ArgumentType::Double { .. } => arg_types::ARG_TYPE_FLOAT,
         ArgumentType::Bool => return bedrock_boolean_symbol(ctx),
+        ArgumentType::ScoreHolder { flags }
+            if flags & ArgumentType::SCORE_HOLDER_FLAG_ALLOW_MULTIPLE != 0 =>
+        {
+            arg_types::ARG_TYPE_WILDCARD_TARGET
+        }
         ArgumentType::Entity { .. }
         | ArgumentType::GameProfile
         | ArgumentType::ScoreHolder { .. } => arg_types::ARG_TYPE_TARGET,
@@ -1287,6 +1292,83 @@ mod tests {
         Ok(())
     }
 
+    fn assert_score_holder_targets(stock: &CAvailableCommands) -> io::Result<()> {
+        let target = arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_TARGET;
+        let wildcard = arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_WILDCARD_TARGET;
+        let mut scoreboard_actions = BTreeSet::new();
+        for overload in &advertised(stock, "scoreboard")?.overloads {
+            let [category, action, holder, rest @ ..] = overload.parameter_data.as_slice() else {
+                continue;
+            };
+            if category.name != "players" {
+                continue;
+            }
+            scoreboard_actions.insert(action.name.as_str());
+            assert_eq!(holder.name, "targets");
+            let symbol = if action.name == "get" {
+                target
+            } else {
+                wildcard
+            };
+            assert_eq!(
+                (holder.parse_symbol, holder.is_optional, holder.options),
+                (symbol, false, 0)
+            );
+            if action.name == "operation" {
+                let source = rest
+                    .iter()
+                    .find(|param| param.name == "source")
+                    .ok_or_else(|| io::Error::other("missing scoreboard operation source"))?;
+                assert_eq!(
+                    (source.parse_symbol, source.is_optional, source.options),
+                    (wildcard, false, 0)
+                );
+            }
+        }
+        assert_eq!(
+            scoreboard_actions,
+            BTreeSet::from([
+                "add",
+                "enable",
+                "get",
+                "operation",
+                "remove",
+                "reset",
+                "set"
+            ])
+        );
+
+        let mut execute_actions = BTreeSet::new();
+        for overload in &advertised(stock, "execute")?.overloads {
+            let [action, condition, holder, rest @ ..] = overload.parameter_data.as_slice() else {
+                continue;
+            };
+            if condition.name != "score" {
+                continue;
+            }
+            execute_actions.insert(action.name.as_str());
+            assert_eq!(holder.name, "target");
+            assert_eq!(holder.parse_symbol, target);
+            for source in rest.iter().filter(|param| param.name == "source") {
+                assert_eq!(source.parse_symbol, target);
+            }
+        }
+        assert_eq!(execute_actions, BTreeSet::from(["if", "unless"]));
+        for (root, name, symbol) in [("team", "members", wildcard), ("op", "targets", target)] {
+            let mut parameters = advertised(stock, root)?
+                .overloads
+                .iter()
+                .flat_map(|overload| &overload.parameter_data)
+                .filter(|param| param.name == name);
+            assert_eq!(
+                parameters.next().map(|param| param.parse_symbol),
+                Some(symbol)
+            );
+            assert!(parameters.all(|param| param.parse_symbol == symbol));
+        }
+        Ok(())
+    }
+
     fn assert_stock_catalog(stock: &CAvailableCommands) -> io::Result<()> {
         assert!(
             stock
@@ -1361,6 +1443,7 @@ mod tests {
         assert_place_choices(stock)?;
         assert_dynamic_choices(stock)?;
         assert_tag_suggestions(stock, true)?;
+        assert_score_holder_targets(stock)?;
         Ok(())
     }
 

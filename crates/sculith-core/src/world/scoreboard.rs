@@ -212,6 +212,12 @@ impl Scoreboard {
         &self.scores
     }
 
+    pub(crate) fn score_holder_names(&self) -> impl Iterator<Item = &str> {
+        self.scores
+            .values()
+            .flat_map(|scores| scores.keys().map(String::as_str))
+    }
+
     #[must_use]
     pub fn get_score(&self, entity_name: &str, objective_name: &str) -> Option<&ScoreboardScore> {
         self.scores.get(objective_name)?.get(entity_name)
@@ -1286,9 +1292,9 @@ impl ScoreboardBuilder {
             ScoreboardScore::new(entity_s.clone(), obj_s.clone(), VarInt(value), None, None);
         self.scoreboard
             .scores
-            .entry(entity_s)
+            .entry(obj_s)
             .or_default()
-            .insert(obj_s, score);
+            .insert(entity_s, score);
         self
     }
 
