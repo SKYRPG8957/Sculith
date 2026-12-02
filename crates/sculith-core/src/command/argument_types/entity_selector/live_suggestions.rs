@@ -145,16 +145,7 @@ fn visit_scoreboard(world: &World, kind: ValueKind, visit: &mut impl FnMut(&str)
 fn visit_entity(entity: &dyn EntityBase, kind: ValueKind, visit: &mut impl FnMut(&str)) {
     match kind {
         ValueKind::Name => visit(&entity_actual_name(entity)),
-        ValueKind::Tag => {
-            let tags = entity
-                .get_entity()
-                .scoreboard_tags
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            for tag in tags.iter() {
-                visit(tag);
-            }
-        }
+        ValueKind::Tag => entity.get_entity().visit_scoreboard_tags(visit),
         ValueKind::Team | ValueKind::Objective => {}
     }
 }

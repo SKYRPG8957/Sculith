@@ -79,6 +79,7 @@ pub mod scheduler;
 pub mod seasonal_events;
 pub mod server_test_manager;
 mod storage_checkpoint;
+pub(crate) mod tag_completions;
 pub mod tick_rate_manager;
 pub mod ticker;
 mod transfer_checkpoint;
@@ -190,6 +191,7 @@ pub struct Server {
     branding: CachedBranding,
     /// Saves and dispatches commands to appropriate handlers.
     pub command_dispatcher: ArcSwap<CommandDispatcher>,
+    pub(crate) tag_completions: tag_completions::TagCompletions,
     /// Block behaviour.
     pub block_registry: Arc<BlockRegistry>,
     /// Item behaviour.
@@ -523,6 +525,7 @@ impl Server {
             worlds: ArcSwap::from_pointee(vec![]),
             dimensions,
             command_dispatcher,
+            tag_completions: tag_completions::TagCompletions::default(),
             block_registry,
             item_registry: super::item::items::default_registry(),
             key_store: OnceCell::new(),
@@ -888,6 +891,9 @@ impl Server {
         world_to_unload.close_player_admission(name)?;
         world_to_unload.shutdown().await;
         world_to_unload.unload().await;
+        for actor in world_to_unload.entities.load().iter() {
+            actor.get_entity().detach_scoreboard_tags();
+        }
 
         self.worlds.rcu(|w_list| {
             let mut new_list = (**w_list).clone();

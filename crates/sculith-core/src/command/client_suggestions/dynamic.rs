@@ -3,6 +3,7 @@ use sculith_protocol::java::client::play::ArgumentType;
 
 use crate::command::CommandSource;
 use crate::data::datapack::DatapackManager;
+use crate::server::tag_completions::TAG_VALUES_ENUM_NAME;
 use crate::world::scoreboard::ScoreboardCompletion;
 
 pub(super) const fn completion(argument: &ArgumentType) -> Option<ScoreboardCompletion> {
@@ -33,6 +34,7 @@ pub(super) enum Catalog {
     Recipe,
     LootTable,
     DamageType,
+    TagValues,
 }
 
 pub(super) fn catalog(argument: &ArgumentType) -> Option<Catalog> {
@@ -63,6 +65,7 @@ impl Catalog {
             Self::Recipe => "UnlockableRecipeValues",
             Self::LootTable => "SculithLootTables",
             Self::DamageType => "DamageType",
+            Self::TagValues => TAG_VALUES_ENUM_NAME,
         }
     }
 
@@ -91,6 +94,13 @@ impl Catalog {
                 };
             }
             Self::DamageType => sculith_command::argument_types::resource::damage_type_choices(),
+            Self::TagValues => {
+                return SoftEnumData {
+                    enum_name,
+                    enum_options: server
+                        .map_or_else(Vec::new, |server| server.tag_completions.snapshot()),
+                };
+            }
         };
         let mut enum_options: Vec<_> = identifiers
             .into_iter()

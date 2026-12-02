@@ -20,5 +20,6 @@ pub mod objective;
 pub mod operation;
 pub mod resource_key;
 pub mod score_holder;
+pub(crate) mod tag_name;
 pub mod team;
 pub mod template;

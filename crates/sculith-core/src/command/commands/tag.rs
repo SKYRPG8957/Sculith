@@ -1,4 +1,5 @@
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use sculith_data::translation;
 use sculith_util::PermissionLvl;
@@ -8,10 +9,15 @@ use sculith_util::text::TextComponent;
 use crate::command::argument_builder::{ArgumentBuilder, argument, command, literal};
 use crate::command::argument_types::core::string::StringArgumentType;
 use crate::command::argument_types::entity::EntityArgumentType;
+use crate::command::argument_types::tag_name::TagNameArgumentType;
 use crate::command::context::command_context::CommandContext;
 use crate::command::errors::error_types::CommandErrorType;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
+use crate::command::string_reader::StringReader;
+use crate::command::suggestion::provider::{SuggestionProvider, SuggestionProviderResult};
+use crate::command::suggestion::suggestions::SuggestionsBuilder;
+use crate::entity::EntityBase;
 
 const DESCRIPTION: &str = "Manages the scoreboard tags of entities.";
 
@@ -114,19 +120,14 @@ impl CommandExecutor for ListExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
         let targets = EntityArgumentType::get_entities(context, ARG_TARGETS)?;
 
-        // BTreeSet keeps the output deterministic.
-        let mut all_tags = BTreeSet::new();
-        for target in &targets {
-            let tags = target
-                .get_entity()
-                .scoreboard_tags
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            all_tags.extend(tags.iter().cloned());
-        }
-
-        let tag_list =
-            TextComponent::text(all_tags.iter().cloned().collect::<Vec<String>>().join(", "));
+        let all_tags = collect_tags(&targets);
+        let tag_list = TextComponent::text(
+            all_tags
+                .iter()
+                .map(String::as_str)
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
 
         let msg = if targets.len() == 1 {
             let name = targets[0].get_display_name();
@@ -174,6 +175,32 @@ impl CommandExecutor for ListExecutor {
     }
 }
 
+fn collect_tags(targets: &[Arc<dyn EntityBase>]) -> BTreeSet<String> {
+    targets
+        .iter()
+        .flat_map(|target| target.get_entity().get_scoreboard_tags())
+        .collect()
+}
+
+struct RemoveSuggestionProvider;
+
+impl SuggestionProvider for RemoveSuggestionProvider {
+    fn suggest(
+        &self,
+        context: &CommandContext,
+        builder: SuggestionsBuilder,
+    ) -> SuggestionProviderResult {
+        let Ok(targets) = EntityArgumentType::get_entities(context, ARG_TARGETS) else {
+            return builder.build();
+        };
+        builder
+            .filter_and_suggest_iter(collect_tags(&targets).into_iter().filter(|tag| {
+                !tag.is_empty() && tag.chars().all(StringReader::is_allowed_in_unquoted_string)
+            }))
+            .build()
+    }
+}
+
 pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistry) {
     registry.register_permission_or_panic(Permission::new(
         PERMISSION,
@@ -184,19 +211,54 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
     dispatcher.register(
         command("tag", DESCRIPTION).requires(PERMISSION).then(
             argument(ARG_TARGETS, EntityArgumentType::Entities)
-                .then(
-                    literal("add").then(
-                        argument(ARG_NAME, StringArgumentType::SingleWord)
-                            .executes(ChangeExecutor(Action::Add)),
-                    ),
-                )
+                .then(literal("add").then(
+                    argument(ARG_NAME, TagNameArgumentType).executes(ChangeExecutor(Action::Add)),
+                ))
                 .then(literal("list").executes(ListExecutor))
                 .then(
                     literal("remove").then(
-                        argument(ARG_NAME, StringArgumentType::SingleWord)
+                        argument(ARG_NAME, TagNameArgumentType)
+                            .suggests(RemoveSuggestionProvider)
                             .executes(ChangeExecutor(Action::Remove)),
                     ),
                 ),
         ),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{command::CommandSender, net::bedrock::play_input_session};
+
+    #[tokio::test]
+    async fn tag_remove_suggests_executable_names_of_the_selected_entities()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&directory).await;
+        player.permission_lvl.store(PermissionLvl::Four);
+        for tag in ["LiveOne", "LiveTwo", "Live:Raw", "Elsewhere"] {
+            assert!(player.get_entity().add_scoreboard_tag(tag));
+        }
+        let source = CommandSender::Player(player).into_source(&server);
+        let dispatcher = server.command_dispatcher.load_full();
+        let removed = dispatcher.suggest_with_range("tag @s remove live", &source);
+        let names: BTreeSet<_> = removed
+            .suggestions
+            .iter()
+            .map(|value| value.text.cached_text().as_str())
+            .collect();
+        assert_eq!(names, BTreeSet::from(["LiveOne", "LiveTwo"]));
+        assert!(
+            dispatcher
+                .suggest_with_range("tag @s add live", &source)
+                .suggestions
+                .is_empty()
+        );
+
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
 }

@@ -6,7 +6,7 @@ use tokio::sync::oneshot;
 use uuid::Uuid;
 
 use crate::data::player_server::ServerPlayerData;
-use crate::entity::player::Player;
+use crate::entity::{EntityBase, player::Player};
 use crate::net::{ClientPlatform, GameProfile, PlayerConfig};
 use crate::world::World;
 
@@ -113,6 +113,7 @@ impl Server {
                 session.release_departure_world(world);
                 server.remove_player(&session);
                 ServerPlayerData::close_leave_inventory(&session);
+                session.get_entity().park_scoreboard_tags();
                 server
                     .player_data_storage
                     .is_save_enabled()

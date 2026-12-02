@@ -536,15 +536,11 @@ impl EntitySelectorPredicate {
                 (entity_actual_name(entity).as_ref() == expected_name) ^ invert
             }
             Self::Tag(expected_tag, invert) => {
-                let tags = entity
-                    .get_entity()
-                    .scoreboard_tags
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let base = entity.get_entity();
                 let matches = if expected_tag.is_empty() {
-                    tags.is_empty()
+                    !base.has_scoreboard_tags()
                 } else {
-                    tags.contains(expected_tag)
+                    base.has_scoreboard_tag(expected_tag)
                 };
                 matches ^ invert
             }

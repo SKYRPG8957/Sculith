@@ -225,6 +225,39 @@ pub struct BedrockStreamingPack {
 }
 
 type TranslatedPacket = (Option<Bytes>, Vec<Bytes>);
+
+fn retains_tag_values(mut bytes: &[u8], expected: &[String]) -> bool {
+    use sculith_protocol::bedrock::client::available_commands::{CAvailableCommands, arg_flags};
+
+    if !VarUInt::read(&mut bytes).is_ok_and(|id| id.0 == CAvailableCommands::PACKET_ID as u32) {
+        return false;
+    }
+    let Ok(catalog) = CAvailableCommands::read(&mut bytes) else {
+        return false;
+    };
+    let Some((index, mut tag_values)) =
+        catalog
+            .soft_enums
+            .into_iter()
+            .enumerate()
+            .find(|(_, values)| {
+                values.enum_name == crate::server::tag_completions::TAG_VALUES_ENUM_NAME
+            })
+    else {
+        return false;
+    };
+    tag_values.enum_options.sort_unstable();
+    let symbol = arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_SOFT_ENUM | index as u32;
+    tag_values.enum_options == expected
+        && catalog.commands.iter().any(|command| {
+            command.overloads.iter().any(|overload| {
+                overload
+                    .parameter_data
+                    .iter()
+                    .any(|parameter| parameter.parse_symbol == symbol)
+            })
+        })
+}
 type TerrainDelivery = (Vector2<i32>, u64);
 
 #[derive(Clone, Copy)]
@@ -1472,7 +1505,7 @@ impl BedrockClient {
         !self.is_closed()
     }
 
-    fn queue_translated_packet(&self, packet_data: Bytes, extras: Vec<Bytes>) -> bool {
+    pub(crate) fn queue_translated_packet(&self, packet_data: Bytes, extras: Vec<Bytes>) -> bool {
         let Some(packet_len) = self.reserve_bytes(packet_data.len()) else {
             return false;
         };
@@ -1555,6 +1588,36 @@ impl BedrockClient {
     /// `false` when the packet was dropped instead of queued.
     pub fn try_enqueue_packet_data(&self, packet_data: Bytes) -> bool {
         self.try_enqueue_packet_data_inner(packet_data, true)
+    }
+
+    pub(crate) fn try_enqueue_command_catalog(
+        &self,
+        packet_data: Bytes,
+        server: &Server,
+        connection: &Arc<crate::net::ClientPlatform>,
+        tag_values: Option<&[String]>,
+    ) -> bool {
+        if !self.is_current_protocol() {
+            return self.try_enqueue_packet_data(packet_data);
+        }
+        if self.is_closed() {
+            return false;
+        }
+        let (translated, extras) = self.translate_outgoing(packet_data.clone(), true);
+        let Some(translated) = translated else {
+            server.tag_completions.unsubscribe(self.id);
+            return self.queue_extra_packets(extras);
+        };
+        // A packet observer can replace the catalog or take over the tag choices.
+        let tag_values = tag_values.filter(|values| {
+            (translated.as_ptr() == packet_data.as_ptr() && translated.len() == packet_data.len())
+                || retains_tag_values(translated.as_ref(), values)
+        });
+        server
+            .tag_completions
+            .queue_catalog(connection, self, tag_values, || {
+                self.queue_translated_packet(translated, extras)
+            })
     }
 
     /// Like [`Self::try_enqueue_packet_data`] without firing `PacketSentEvent` on current-version
@@ -1686,6 +1749,9 @@ impl BedrockClient {
     }
 
     async fn finish_close(&self) {
+        if let Some(server) = self.server.upgrade() {
+            server.tag_completions.unsubscribe(self.id);
+        }
         self.session.close().await;
         let mut clients = self.be_clients.lock().await;
         if clients

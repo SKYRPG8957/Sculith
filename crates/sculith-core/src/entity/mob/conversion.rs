@@ -188,18 +188,9 @@ fn convert_common(from: &dyn Mob, to: &dyn Mob, params: ConversionParams) {
         .portal_cooldown
         .store(from_entity.portal_cooldown.load(Relaxed), Relaxed);
     to_entity.set_silent(from_entity.silent.load(Relaxed));
-    to_entity
-        .scoreboard_tags
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .extend(
-            from_entity
-                .scoreboard_tags
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .iter()
-                .cloned(),
-        );
+    let mut tags = to_entity.get_scoreboard_tags();
+    tags.extend(from_entity.get_scoreboard_tags());
+    to_entity.replace_scoreboard_tags(tags);
 
     if let Some(custom_name) = &**from_entity.custom_name.load() {
         to_entity.set_custom_name(custom_name.clone());

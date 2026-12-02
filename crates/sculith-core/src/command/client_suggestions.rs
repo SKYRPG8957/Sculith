@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use crate::command::{
     CommandSource,
-    argument_types::template::TemplateNameArgumentType,
+    argument_types::{tag_name::TagNameArgumentType, template::TemplateNameArgumentType},
     node::{
         Redirection,
         attached::{AttachedNode, NodeId},
@@ -200,8 +200,13 @@ pub fn send_bedrock_commands_packet(
     };
     let source = super::CommandSender::Player(player.clone()).into_source(server);
     let packet = build_bedrock_catalog(dispatcher, &source);
+    let tag_values = packet
+        .soft_enums
+        .iter()
+        .find(|choices| choices.enum_name == crate::server::tag_completions::TAG_VALUES_ENUM_NAME)
+        .map(|choices| choices.enum_options.as_slice());
     if let Ok(data) = bedrock_client.serialize_packet(&packet)
-        && bedrock_client.try_enqueue_packet_data(data)
+        && bedrock_client.try_enqueue_command_catalog(data, server, &player.client, tag_values)
         && let Some(world) = &source.world
     {
         // A scoreboard change can enqueue a delta while the catalog is being built.
@@ -647,23 +652,33 @@ fn collect_overloads_from_attached(
             }
             AttachedNode::Argument(arg) => {
                 let argument = &arg.meta.argument_type;
-                let catalog = if matches!(
-                    argument.override_suggestion_providers(),
-                    Some(SuggestionProviders::AvailableSounds)
-                ) {
-                    Some(("SoundEvent", sound_event_choices()))
-                } else if argument.as_any().is::<TemplateNameArgumentType>() {
-                    Some(("StructureTemplate", registry::structure_templates()))
+                if argument.as_any().is::<TagNameArgumentType>() && supports_tag_values(ctx.source)
+                {
+                    params.push(ParamData {
+                        name: arg.meta.name.to_string(),
+                        parse_symbol: bedrock_catalog_symbol(ctx, dynamic::Catalog::TagValues),
+                        is_optional: false,
+                        options: 0,
+                    });
                 } else {
-                    None
-                };
-                append_bedrock_argument(
-                    &mut params,
-                    &arg.meta.name,
-                    &argument.client_side_parser(),
-                    catalog,
-                    ctx,
-                );
+                    let catalog = if matches!(
+                        argument.override_suggestion_providers(),
+                        Some(SuggestionProviders::AvailableSounds)
+                    ) {
+                        Some(("SoundEvent", sound_event_choices()))
+                    } else if argument.as_any().is::<TemplateNameArgumentType>() {
+                        Some(("StructureTemplate", registry::structure_templates()))
+                    } else {
+                        None
+                    };
+                    append_bedrock_argument(
+                        &mut params,
+                        &arg.meta.name,
+                        &argument.client_side_parser(),
+                        catalog,
+                        ctx,
+                    );
+                }
             }
             AttachedNode::Root(_) => continue,
         }
@@ -711,6 +726,16 @@ fn collect_overloads_from_attached(
                 collect_overloads_from_attached(tree, &children, &params, overloads, ctx);
             }
         }
+    }
+}
+
+fn supports_tag_values(source: &CommandSource) -> bool {
+    if let super::CommandSender::Player(player) = &source.output
+        && let crate::net::ClientPlatform::Bedrock(client) = player.client.as_ref()
+    {
+        client.is_current_protocol()
+    } else {
+        true
     }
 }
 
@@ -763,18 +788,7 @@ fn append_bedrock_argument(
             0,
         )
     } else if let Some(kind) = dynamic::catalog(argument) {
-        let index = ctx
-            .soft_enums
-            .iter()
-            .position(|data| data.enum_name == kind.name())
-            .unwrap_or_else(|| {
-                ctx.soft_enums.push(kind.choices(ctx.source));
-                ctx.soft_enums.len() - 1
-            });
-        (
-            arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_SOFT_ENUM | index as u32,
-            0,
-        )
+        (bedrock_catalog_symbol(ctx, kind), 0)
     } else {
         (bedrock_param_type(argument, ctx), 0)
     };
@@ -784,6 +798,18 @@ fn append_bedrock_argument(
         is_optional: false,
         options,
     }));
+}
+
+fn bedrock_catalog_symbol(ctx: &mut BuilderContext<'_>, kind: dynamic::Catalog) -> u32 {
+    let index = ctx
+        .soft_enums
+        .iter()
+        .position(|data| data.enum_name == kind.name())
+        .unwrap_or_else(|| {
+            ctx.soft_enums.push(kind.choices(ctx.source));
+            ctx.soft_enums.len() - 1
+        });
+    arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_SOFT_ENUM | index as u32
 }
 
 fn bedrock_literal_parameter(name: &str, ctx: &mut BuilderContext) -> ParamData {
@@ -1215,6 +1241,52 @@ mod tests {
         Ok(())
     }
 
+    fn assert_tag_suggestions(
+        stock: &CAvailableCommands,
+        supports_tag_values: bool,
+    ) -> io::Result<()> {
+        let tag = advertised(stock, "tag")?;
+        let mut catalogs = stock.soft_enums.iter().enumerate().filter(|(_, data)| {
+            data.enum_name == crate::server::tag_completions::TAG_VALUES_ENUM_NAME
+        });
+        let symbol = if supports_tag_values {
+            let (index, _) = catalogs
+                .next()
+                .ok_or_else(|| io::Error::other("missing TagValues soft enum"))?;
+            arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_SOFT_ENUM | index as u32
+        } else {
+            TEXT_PARAMETER
+        };
+        assert!(catalogs.next().is_none());
+        let mut actions = BTreeSet::new();
+        for overload in &tag.overloads {
+            let [target, action, rest @ ..] = overload.parameter_data.as_slice() else {
+                return Err(io::Error::other("expected /tag target and action"));
+            };
+            assert_eq!(
+                target.parse_symbol,
+                arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_TARGET
+            );
+            assert!(!target.is_optional && !action.is_optional);
+            let action_choices = choices(stock, action.parse_symbol);
+            assert_eq!(action_choices.len(), 1);
+            if action_choices.contains("list") {
+                assert!(rest.is_empty());
+            } else {
+                let [name] = rest else {
+                    return Err(io::Error::other("expected /tag name"));
+                };
+                assert_eq!(name.name, "name");
+                assert_eq!(name.parse_symbol, symbol);
+                assert!(!name.is_optional);
+            }
+            actions.extend(action_choices);
+        }
+        assert_eq!(tag.overloads.len(), 3);
+        assert_eq!(actions, BTreeSet::from(["add", "list", "remove"]));
+        Ok(())
+    }
+
     fn assert_stock_catalog(stock: &CAvailableCommands) -> io::Result<()> {
         assert!(
             stock
@@ -1288,6 +1360,7 @@ mod tests {
         assert_sound_and_slot_choices(stock)?;
         assert_place_choices(stock)?;
         assert_dynamic_choices(stock)?;
+        assert_tag_suggestions(stock, true)?;
         Ok(())
     }
 
@@ -1391,7 +1464,7 @@ mod tests {
             member_catalog
                 .commands
                 .iter()
-                .all(|command| command.name != "give")
+                .all(|command| command.name != "give" && command.name != "tag")
         );
         assert!(
             member_catalog
@@ -1405,6 +1478,14 @@ mod tests {
             &server.command_dispatcher.load(),
             &source,
         ))?;
+        let previous_protocol = client
+            .protocol_version
+            .swap(1, std::sync::atomic::Ordering::Relaxed);
+        let legacy = build_bedrock_catalog(&server.command_dispatcher.load(), &source);
+        client
+            .protocol_version
+            .store(previous_protocol, std::sync::atomic::Ordering::Relaxed);
+        assert_tag_suggestions(&legacy, false)?;
 
         let mut dispatcher = CommandDispatcher::new();
         for (name, branches) in [

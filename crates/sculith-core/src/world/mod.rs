@@ -4731,6 +4731,9 @@ impl World {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .send_command_completions(client);
+                if let Some(server) = self.server.upgrade() {
+                    server.tag_completions.send_current(client);
+                }
             }
         }
         player.send_difficulty_update();
@@ -5345,6 +5348,7 @@ impl World {
         // Tab-list entries must precede actor pairing and the first simulation tick.
         player.has_played_before.store(true, Ordering::Relaxed);
         player.initial_spawn_complete.store(true, Ordering::Release);
+        player.get_entity().attach_scoreboard_tags();
         self.pair_new_player_with_tracked_entities(player);
         self.entity_tracker
             .add_entity(&(player.clone() as Arc<dyn EntityBase>), self);
@@ -5528,6 +5532,7 @@ impl World {
         if fire_event {
             self.send_player_leave(player).await;
         }
+        player.get_entity().park_scoreboard_tags();
         Some(player.clone())
     }
 
@@ -5622,12 +5627,10 @@ impl World {
         self.entity_tracker.add_entity(&entity, self);
         self.spawn_state.load().add_entity(self, entity.as_ref());
 
-        self.entities.rcu(|current_entities| {
-            let mut new_entities = (**current_entities).clone();
-            new_entities.push(entity.clone());
-            new_entities
-        });
-        self.record_tick_spawn(entity.get_entity().entity_id);
+        self.append_live_entity(&entity);
+        let base = entity.get_entity();
+        base.attach_scoreboard_tags();
+        self.record_tick_spawn(base.entity_id);
         self.add_pending_riders(&entity);
     }
 
@@ -5792,6 +5795,7 @@ impl World {
 
     fn finish_entity_registration(&self, entity: &Arc<dyn EntityBase>) {
         let base = entity.get_entity();
+        base.attach_scoreboard_tags();
         if regional_actors::has_mob_work(base) {
             self.offer_mob_regional_work(base);
         }

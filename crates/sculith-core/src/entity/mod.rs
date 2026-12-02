@@ -1403,6 +1403,12 @@ pub enum RemovalReason {
     ChangedDimension,
 }
 
+#[derive(Default)]
+struct ScoreboardTags {
+    names: HashSet<String>,
+    attached: bool,
+}
+
 impl RemovalReason {
     #[must_use]
     pub const fn should_destroy(&self) -> bool {
@@ -1734,9 +1740,7 @@ pub struct Entity {
     pub silent: AtomicBool,
     pub air_supply: AtomicI32,
     pub has_no_gravity: AtomicBool,
-    /// Scoreboard tags attached to this entity, managed with `/tag`.
-    /// Vanilla allows at most [`MAX_SCOREBOARD_TAGS`] tags per entity.
-    pub scoreboard_tags: std::sync::Mutex<HashSet<String>>,
+    scoreboard_tags: std::sync::Mutex<ScoreboardTags>,
     /// The data send in the Entity Spawn packet
     pub data: AtomicI32,
     /// Stores entity boolean flags (on fire, sneaking, invisible, glowing, etc.)
@@ -2053,7 +2057,7 @@ impl Entity {
             silent: AtomicBool::new(false),
             air_supply: AtomicI32::new(breath::MAX_AIR),
             has_no_gravity: AtomicBool::new(false),
-            scoreboard_tags: std::sync::Mutex::new(HashSet::new()),
+            scoreboard_tags: std::sync::Mutex::default(),
             no_physics: AtomicBool::new(false),
             first_tick: AtomicBool::new(true),
             synched_data: synched_entity_data::SynchedEntityData::new(),
@@ -2330,21 +2334,121 @@ impl Entity {
     /// Returns `false` if the entity already has the tag or already carries
     /// [`MAX_SCOREBOARD_TAGS`] tags.
     pub fn add_scoreboard_tag(&self, tag: &str) -> bool {
-        let mut tags = self
-            .scoreboard_tags
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        tags.len() < MAX_SCOREBOARD_TAGS && tags.insert(tag.to_owned())
+        let mut tags = self.lock_scoreboard_tags();
+        if tags.names.len() >= MAX_SCOREBOARD_TAGS || !tags.names.insert(tag.to_owned()) {
+            return false;
+        }
+        if tags.attached
+            && let Some(server) = self.world.load().server.upgrade()
+        {
+            server.tag_completions.change([], [tag]);
+        }
+        true
     }
 
     /// Removes a scoreboard tag from this entity.
     ///
     /// Returns `false` if the entity did not have the tag.
     pub fn remove_scoreboard_tag(&self, tag: &str) -> bool {
+        let mut tags = self.lock_scoreboard_tags();
+        if !tags.names.remove(tag) {
+            return false;
+        }
+        if tags.attached
+            && let Some(server) = self.world.load().server.upgrade()
+        {
+            server.tag_completions.change([tag], []);
+        }
+        true
+    }
+
+    #[must_use]
+    pub fn get_scoreboard_tags(&self) -> HashSet<String> {
+        self.lock_scoreboard_tags().names.clone()
+    }
+
+    #[must_use]
+    pub fn has_scoreboard_tag(&self, tag: &str) -> bool {
+        self.lock_scoreboard_tags().names.contains(tag)
+    }
+
+    #[must_use]
+    pub fn has_scoreboard_tags(&self) -> bool {
+        !self.lock_scoreboard_tags().names.is_empty()
+    }
+
+    pub(crate) fn visit_scoreboard_tags(&self, mut visit: impl FnMut(&str)) {
+        for tag in &self.lock_scoreboard_tags().names {
+            visit(tag);
+        }
+    }
+
+    fn lock_scoreboard_tags(&self) -> std::sync::MutexGuard<'_, ScoreboardTags> {
         self.scoreboard_tags
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(tag)
+    }
+
+    fn replace_scoreboard_tags(&self, names: HashSet<String>) {
+        let mut tags = self.lock_scoreboard_tags();
+        if tags.attached
+            && let Some(server) = self.world.load().server.upgrade()
+        {
+            server.tag_completions.change(
+                tags.names.difference(&names).map(String::as_str),
+                names.difference(&tags.names).map(String::as_str),
+            );
+        }
+        tags.names = names;
+    }
+
+    pub(crate) fn attach_scoreboard_tags(&self) {
+        let mut tags = self.lock_scoreboard_tags();
+        if tags.attached || self.removal_reason.load().is_some() {
+            return;
+        }
+        let world = self.world.load();
+        if !world.is_open() {
+            return;
+        }
+        tags.attached = true;
+        let is_player = self.entity_type == &EntityType::PLAYER;
+        if (is_player || !tags.names.is_empty())
+            && let Some(server) = world.server.upgrade()
+        {
+            if is_player {
+                server
+                    .tag_completions
+                    .resume_player(self.entity_uuid, &tags.names);
+            } else {
+                server
+                    .tag_completions
+                    .change([], tags.names.iter().map(String::as_str));
+            }
+        }
+    }
+
+    pub(crate) fn detach_scoreboard_tags(&self) {
+        let mut tags = self.lock_scoreboard_tags();
+        if std::mem::take(&mut tags.attached)
+            && !tags.names.is_empty()
+            && let Some(server) = self.world.load().server.upgrade()
+        {
+            server
+                .tag_completions
+                .change(tags.names.iter().map(String::as_str), []);
+        }
+    }
+
+    pub(crate) fn park_scoreboard_tags(&self) {
+        let mut tags = self.lock_scoreboard_tags();
+        if std::mem::take(&mut tags.attached)
+            && let Some(server) = self.world.load().server.upgrade()
+        {
+            server
+                .tag_completions
+                .park_player(self.entity_uuid, &tags.names);
+        }
     }
 
     /// Sets a custom name for the entity, typically used with nametags
@@ -4243,6 +4347,7 @@ impl Entity {
             return false;
         }
         self.removed.store(true, Ordering::Release);
+        self.detach_scoreboard_tags();
         true
     }
 
@@ -4253,6 +4358,7 @@ impl Entity {
             .is_ok()
         {
             self.removed.store(true, Ordering::Release);
+            self.detach_scoreboard_tags();
         }
     }
 
@@ -6620,19 +6726,19 @@ impl Entity {
             nbt.put_bool("HasVisualFire", true);
         }
 
-        let tags = self
-            .scoreboard_tags
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !tags.is_empty() {
-            nbt.put(
-                "Tags",
-                NbtTag::List(
-                    tags.iter()
-                        .map(|tag| NbtTag::String(tag.as_str().into()))
-                        .collect(),
-                ),
-            );
+        {
+            let tags = self.lock_scoreboard_tags();
+            if !tags.names.is_empty() {
+                nbt.put(
+                    "Tags",
+                    NbtTag::List(
+                        tags.names
+                            .iter()
+                            .map(|tag| NbtTag::String(tag.as_str().into()))
+                            .collect(),
+                    ),
+                );
+            }
         }
 
         let custom_data = self
@@ -6757,21 +6863,14 @@ impl Entity {
             .unwrap_or_else(std::sync::PoisonError::into_inner) =
             custom_data.cloned().unwrap_or_default();
 
-        {
-            let mut tags = self
-                .scoreboard_tags
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            tags.clear();
-            if let Some(tag_list) = nbt.get_list("Tags") {
-                tags.extend(
-                    tag_list
-                        .iter()
-                        .filter_map(|tag| tag.extract_string().map(str::to_owned))
-                        .take(MAX_SCOREBOARD_TAGS),
-                );
-            }
-        }
+        self.replace_scoreboard_tags(
+            nbt.get_list("Tags")
+                .into_iter()
+                .flatten()
+                .filter_map(|tag| tag.extract_string().map(str::to_owned))
+                .take(MAX_SCOREBOARD_TAGS)
+                .collect(),
+        );
 
         if let Some(team_name) = nbt.get_string("Team") {
             self.join_team(team_name);
