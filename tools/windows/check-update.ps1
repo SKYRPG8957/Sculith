@@ -1,0 +1,156 @@
+#Requires -Version 5.1
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+
+function Get-InstalledRevision([string] $ServerDirectory) {
+    $work = Join-Path ([IO.Path]::GetTempPath()) "sculith-build-$([guid]::NewGuid().ToString('N'))"
+    [void] [IO.Directory]::CreateDirectory($work)
+    $process = $null
+    try {
+        $info = [Diagnostics.ProcessStartInfo]::new((Join-Path $ServerDirectory 'sculith.exe'))
+        $info.WorkingDirectory = $work
+        $info.Arguments = '--build-revision --check --offline'
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+        $process = [Diagnostics.Process]::Start($info)
+        $output = $process.StandardOutput.ReadToEndAsync()
+        $errors = $process.StandardError.ReadToEndAsync()
+        if (-not $process.WaitForExit(3000)) {
+            $process.Kill()
+            [void] $process.WaitForExit(1000)
+            return
+        }
+        if ($process.ExitCode -eq 0 -and $output.Wait(500) -and $errors.Wait(500)) {
+            $revision = $output.Result.TrimEnd("`r", "`n")
+            if ($revision -cmatch '\A[0-9a-f]{40}\z') {
+                return $revision
+            }
+        }
+    }
+    finally {
+        if ($null -ne $process) {
+            $process.Dispose()
+        }
+        Remove-Item -LiteralPath $work -Recurse -Force
+    }
+}
+
+function Get-OfficialReleases {
+    Add-Type -AssemblyName System.Net.Http
+    $handler = [Net.Http.HttpClientHandler]::new()
+    $handler.AllowAutoRedirect = $false
+    $client = [Net.Http.HttpClient]::new($handler)
+    try {
+        $client.Timeout = [TimeSpan]::FromSeconds(4)
+        $client.MaxResponseContentBufferSize = 4MB
+        $client.DefaultRequestHeaders.UserAgent.ParseAdd('Sculith-Windows-Updater')
+        $client.DefaultRequestHeaders.Add('Accept', 'application/vnd.github+json')
+        $client.DefaultRequestHeaders.Add('X-GitHub-Api-Version', '2022-11-28')
+        $request = $client.GetStringAsync('https://api.github.com/repos/SKYRPG8957/Sculith/releases?per_page=100')
+        if (-not $request.Wait(4500)) {
+            throw 'The release check timed out.'
+        }
+        foreach ($release in ($request.Result | ConvertFrom-Json)) {
+            $release
+        }
+    }
+    finally {
+        $client.Dispose()
+    }
+}
+
+function Find-OfficialUpdate([object[]] $Releases, [string] $InstalledRevision) {
+    $published = foreach ($release in $Releases) {
+        if ($release.draft -or -not $release.prerelease -or -not $release.published_at -or
+            $release.target_commitish -cnotmatch '\A[0-9a-f]{40}\z' -or
+            $release.tag_name -cnotmatch '\Av(\d{1,9})\.(\d{1,9})\.(\d{1,9})-alpha\.([1-9]\d{0,8})\z') {
+            continue
+        }
+        [pscustomobject] @{
+            Release = $release
+            Version = [Version]::new([int] $Matches[1], [int] $Matches[2], [int] $Matches[3], [int] $Matches[4])
+        }
+    }
+    $ordered = @($published | Sort-Object Version -Descending)
+    $installed = $ordered | Where-Object { $_.Release.target_commitish -ceq $InstalledRevision } | Select-Object -First 1
+    if ($null -eq $installed) {
+        return
+    }
+
+    foreach ($candidate in $ordered) {
+        if ($candidate.Version -le $installed.Version) {
+            break
+        }
+        $release = $candidate.Release
+        $name = "sculith-windows-x64-$($release.target_commitish.Substring(0, 12)).zip"
+        $archive = @($release.assets | Where-Object { $_.name -ceq $name })
+        $checksum = @($release.assets | Where-Object { $_.name -ceq "$name.sha256" })
+        if ($archive.Count -ne 1 -or $checksum.Count -ne 1) {
+            continue
+        }
+        $assets = @($archive[0], $checksum[0])
+        $baseUrl = "https://github.com/SKYRPG8957/Sculith/releases/download/$($release.tag_name)"
+        $badAssets = @($assets | Where-Object {
+            $_.state -cne 'uploaded' -or $_.browser_download_url -cne "$baseUrl/$($_.name)" -or
+            $_.digest -cnotmatch '\Asha256:[0-9a-f]{64}\z'
+        })
+        $checksumLength = 64 + 2 + $name.Length
+        if ($badAssets.Count -eq 0 -and $archive[0].size -gt 0 -and $archive[0].size -le 256MB -and
+            $checksum[0].size -ge $checksumLength -and $checksum[0].size -le ($checksumLength + 2)) {
+            return [pscustomobject] @{ Tag = $release.tag_name; Assets = $assets }
+        }
+    }
+}
+
+function Save-OfficialAsset($Asset, [string] $Path) {
+    $ProgressPreference = 'SilentlyContinue'
+    Invoke-WebRequest -UseBasicParsing -TimeoutSec 120 -MaximumRedirection 5 `
+        -Uri $Asset.browser_download_url -OutFile $Path -UserAgent 'Sculith-Windows-Updater'
+}
+
+function Invoke-LaunchUpdate([string] $ServerDirectory) {
+    $revision = Get-InstalledRevision $ServerDirectory
+    if (-not $revision) {
+        return
+    }
+    $update = Find-OfficialUpdate @(Get-OfficialReleases) $revision
+    if ($null -eq $update) {
+        return
+    }
+    $answer = [string] (Read-Host "Sculith $($update.Tag) is available. Install it now? [y/N]")
+    if ($answer.Trim() -notmatch '\Ay(?:es)?\z') {
+        return
+    }
+
+    $work = Join-Path ([IO.Path]::GetTempPath()) "sculith-download-$([guid]::NewGuid().ToString('N'))"
+    [void] [IO.Directory]::CreateDirectory($work)
+    try {
+        $paths = foreach ($asset in $update.Assets) {
+            $path = Join-Path $work $asset.name
+            Save-OfficialAsset $asset $path
+            $digest = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ((Get-Item -LiteralPath $path).Length -ne $asset.size -or "sha256:$digest" -cne $asset.digest) {
+                throw "Downloaded asset did not match GitHub metadata: $($asset.name)"
+            }
+            $path
+        }
+        & (Join-Path $PSScriptRoot 'update.ps1') -ArchivePath $paths[0] -ChecksumPath $paths[1] `
+            -ServerDirectory $ServerDirectory
+    }
+    finally {
+        Remove-Item -LiteralPath $work -Recurse -Force
+    }
+}
+
+if ($MyInvocation.InvocationName -ne '.' -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor `
+            [Net.SecurityProtocolType]::Tls12
+        Invoke-LaunchUpdate $PSScriptRoot
+    }
+    catch {
+        Write-Warning 'The Sculith update could not be completed. Starting the installed server.'
+    }
+}

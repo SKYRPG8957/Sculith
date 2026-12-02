@@ -3,13 +3,12 @@
 Sculith can compile one authored Bedrock resource pack for both editions at
 startup. No pack or server-specific content is enabled by default.
 
-Configure the pack in `sculith.toml`.
+Configure the pack in `server.properties`.
 
-```toml
-[resource_pack.shared]
-source = "resource_packs/authored"
-mapping = "resource_packs/mapping.json"
-required = true
+```properties
+engine.resource_pack.shared.source="resource_packs/authored"
+engine.resource_pack.shared.mapping="resource_packs/mapping.json"
+engine.resource_pack.shared.required=true
 ```
 
 Use a Bedrock `.mcpack` as the source with the same mapping file. A ZIP that

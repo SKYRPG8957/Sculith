@@ -9,7 +9,7 @@ import sys
 import tempfile
 import time
 
-from shared_resources import configure, stop_server
+from shared_resources import stop_server, write_engine_settings
 
 
 def main():
@@ -20,17 +20,14 @@ def main():
         root = Path(directory)
         (root / "plugins").mkdir()
         shutil.copy2(plugin, root / "plugins" / plugin.name)
-        subprocess.run([server, "--init-settings"], cwd=root, env=env, check=True, timeout=20)
-        config = root / "sculith.toml"
-        configure(config, {
+        write_engine_settings(root / "server.properties", {
             ("", "allow_nether"): "false",
             ("", "allow_end"): "false",
             ("networking.java", "enabled"): "false",
             ("networking.bedrock", "enabled"): "false",
             ("world", "generator"): '"flat"',
+            ("plugins.overrides.sculith-interop-connections", "allow_unsigned"): "true",
         })
-        with config.open("a") as output:
-            output.write("\n[plugins.overrides.sculith-interop-connections]\nallow_unsigned=true\n")
 
         log = root / "server.log"
         with log.open("w") as output:

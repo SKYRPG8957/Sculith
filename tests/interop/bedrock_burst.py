@@ -11,7 +11,7 @@ import tempfile
 import threading
 import time
 
-from shared_resources import configure, stop_server
+from shared_resources import configure, stop_server, write_engine_settings
 
 
 CPU_QUOTA_COUNTERS = {
@@ -106,20 +106,18 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
     server_cmd = ([str(args.wine.resolve())] if args.wine else []) + [str(args.server.resolve())]
     env = dict(os.environ, RUST_LOG="info", NO_COLOR="1", RUST_BACKTRACE="1")
     subprocess.run(server_cmd + ["--init-settings"], cwd=root, env=env, check=True, stdout=subprocess.DEVNULL, timeout=90)
-    cfg = root / "sculith.toml"
-    if not cfg.exists():
-        cfg = root / "pumpkin.toml"
-    configure(cfg, {
+    changes = {
         ("", "allow_nether"): "false", ("", "allow_end"): "false", ("", "default_gamemode"): '"Survival"',
-        ("", "force_gamemode"): "true", ("world", "enable_spawn_chunks"): "false",
+        ("", "force_gamemode"): "true",
         ("logging", "color"): "false", ("networking.java", "enabled"): "false",
         ("networking.bedrock", "online_mode"): "false", ("networking.bedrock.authentication", "enabled"): "false",
         ("networking.bedrock.nethernet", "address"): f'"127.0.0.1:{args.port}"', ("networking.bedrock.nethernet","external_ip"): '"127.0.0.1"',
         ("networking.bedrock","view_distance"): "16", ("networking.bedrock","simulation_distance"): "4",
         ("networking.bedrock.compression","threshold"): str(args.threshold),
         ("networking.bedrock.compression","level"): str(args.compression_level),
-        ("networking.lan_broadcast","enabled"): "false", ("networking.rcon","enabled"): "false",
-    })
+        ("networking.lan_broadcast","enabled"): "false",
+    }
+    pack_settings = {}
     pack_test_bytes = 2_304_000
     if args.required_pack:
         fixture = Path(__file__).resolve().parents[2] / "crates/sculith-packs/tests/fixtures"
@@ -137,8 +135,24 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
             mapping["models"].extend(json.loads((assets / "mapping.json").read_text())["models"])
             mapping_path.write_text(json.dumps(mapping))
         (root / "source/credits.bin").write_bytes(hashlib.shake_256(b"Sculith pack burst").digest(pack_test_bytes))
-        with cfg.open("a") as config:
-            config.write('\n[resource_pack.shared]\nsource="source"\nmapping="mapping.json"\nrequired=true\n')
+        pack_settings = {"source": '"source"', "mapping": '"mapping.json"', "required": "true"}
+    properties = root / "server.properties"
+    if properties.is_file() and "config-version=1" in properties.read_text(encoding="utf-8").splitlines():
+        changes.update({("resource_pack.shared", key): value for key, value in pack_settings.items()})
+        write_engine_settings(properties, changes)
+    else:
+        # The benchmark also compares older binaries with legacy TOML settings.
+        cfg = root / "sculith.toml"
+        if not cfg.exists():
+            cfg = root / "pumpkin.toml"
+        changes[("world", "enable_spawn_chunks")] = "false"
+        changes[("networking.rcon", "enabled")] = "false"
+        configure(cfg, changes)
+        if pack_settings:
+            with cfg.open("a") as config:
+                config.write("\n[resource_pack.shared]\n")
+                for key, value in pack_settings.items():
+                    config.write(f"{key}={value}\n")
     log_path = out.with_suffix(".server.log")
     samples = []
     started = threading.Event()

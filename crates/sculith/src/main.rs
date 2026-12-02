@@ -17,7 +17,7 @@ use sculith_world::{
 use std::{
     backtrace::{Backtrace, BacktraceStatus},
     ffi::{OsStr, OsString},
-    io::{self},
+    io::{self, Write as _},
     panic::PanicHookInfo,
     path::Path,
     process::exit,
@@ -37,7 +37,7 @@ use sculith_core::{
 };
 use sculith_core::{SculithServer, stop_server};
 
-use sculith_config::{LoadConfiguration, SculithConfig};
+use sculith_config::SculithConfig;
 use sculith_core::plugin::loader::PluginLoader;
 use sculith_util::text::{
     TextComponent,
@@ -71,6 +71,12 @@ async fn main() {
         .as_deref()
         .and_then(OsStr::to_str)
     {
+        Some("--build-revision") => {
+            if writeln!(io::stdout().lock(), "{}", sculith_core::SOURCE_REVISION).is_err() {
+                exit(1);
+            }
+            return;
+        }
         Some("--import-bedrock-terrain") => {
             exit(import_bedrock_command(std::env::args_os().skip(2)))
         }
@@ -89,12 +95,13 @@ async fn main() {
         || std::env::args_os().skip(1).any(|arg| arg == "--check");
     let initialize_properties = std::env::args_os()
         .nth(1)
-        .is_some_and(|arg| arg == "--init-server-properties");
-    if check || initialize_properties || has_init_settings_arg(std::env::args().skip(1)) {
-        let mode = if initialize_properties {
-            properties::LoadMode::InitializeProperties
-        } else {
+        .is_some_and(|arg| arg == "--init-server-properties")
+        || has_init_settings_arg(std::env::args().skip(1));
+    if check || initialize_properties {
+        let mode = if check {
             properties::LoadMode::Check
+        } else {
+            properties::LoadMode::InitializeProperties
         };
         exit(check_settings(&exec_dir, offline, mode));
     }
@@ -469,14 +476,7 @@ fn check_settings(dir: &Path, offline: bool, mode: properties::LoadMode) -> i32 
         configure_local_session(&mut config);
     }
     let bedrock = &config.advanced.networking.bedrock;
-    println!(
-        "Settings: {}",
-        dir.join(SculithConfig::get_path()).display()
-    );
-    let basic_path = dir.join(properties::FILE_NAME);
-    if basic_path.is_file() {
-        println!("Basic settings: {}", basic_path.display());
-    }
+    println!("Settings: {}", dir.join(properties::FILE_NAME).display());
     println!(
         "Bedrock enabled={} address={} online_mode={}",
         bedrock.enabled && bedrock.nethernet.enabled,

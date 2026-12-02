@@ -28,7 +28,7 @@ Sculith is a customizable Rust Minecraft server built around a single **Bedrock-
 
 ### Run a Windows Package
 
-Download the Windows x64 alpha ZIP and its matching `.zip.sha256` file from [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases). Verify the ZIP, extract it into a server directory, and open `start.cmd`. See the [installation and update guide](docs/distribution.md).
+Download the Windows x64 alpha ZIP and its matching `.zip.sha256` file. Verify the ZIP, extract it into a server directory, and open the included launcher. [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases) · [Installation and updates](docs/distribution.md)
 
 ### Build from Source
 
@@ -48,7 +48,7 @@ Start the binary (`sculith` or `sculith.exe`) from your server directory:
 ./target/release/sculith
 ```
 
-On first launch, Sculith creates `server.properties` for common settings and `sculith.toml` for advanced engine configuration.
+Sculith creates `server.properties` on first launch. The file contains the Bedrock and Java listeners, world settings, and administration options. Add advanced options as `engine.*` properties in the same file.
 
 - **Bedrock listener**: Configured via `server-name` and `server-port` (NetherNet over TCP/UDP).
 - **Java listener**: Enable with `java-enabled=true` on `java-port` (defaults to TCP `25565`).

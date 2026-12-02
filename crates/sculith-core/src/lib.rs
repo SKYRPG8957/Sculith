@@ -70,6 +70,9 @@ pub mod telemetry;
 pub mod update_checker;
 pub mod world;
 
+/// Exact source revision embedded in the server build.
+pub const SOURCE_REVISION: &str = env!("GIT_HASH_FULL");
+
 pub struct LoggingConfig {
     pub color: bool,
     pub threads: bool,

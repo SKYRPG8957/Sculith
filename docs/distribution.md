@@ -4,12 +4,16 @@
 
 1. Download the Windows x64 alpha ZIP and its matching `.zip.sha256` file. Both files are listed under Assets on the release page. [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases)
 2. In PowerShell, run `Get-FileHash -Algorithm SHA256 -LiteralPath 'sculith-windows-x64-<revision>.zip'`. Compare the full hash with the one in the `.sha256` file.
-3. Extract the server ZIP into an empty directory. Open `start.cmd` there to start the server. Use `start-local.cmd` for a local offline test.
-4. Open `Settings.cmd` to edit the common settings. Run `start.cmd --check` from a terminal to see the effective configuration.
+3. Extract the server ZIP into an empty directory and open `start.bat`. Use `start-local.bat` for a local offline test. For Alpha.2 and earlier ZIPs, open `start.cmd`.
+4. Open `Settings.bat` to edit `server.properties`. Run `start.bat --check` from a terminal to see the effective configuration.
 
-The server directory is the working directory for `sculith.toml`, `server.properties`, the world paths, and `plugins/`. Keep it in a location where the account running Sculith can write files.
+The server directory holds `server.properties`, worlds, and `plugins/`. The account running Sculith needs write access. On the first normal startup with a legacy config, Sculith merges the old TOML and properties, saves byte-for-byte backups, and uses the new `server.properties`.
 
 ## Updating a Server
+
+When `start.bat` is opened interactively, it checks the official Windows alpha releases and offers a verified update when a newer version is available. Press `Y` to install it. The launcher verifies the archive and keeps the previous executable. If the check fails or you decline, the current server starts. Set `SCULITH_NO_UPDATE=1` to skip the launcher's update check.
+
+For a manual update, use the following steps.
 
 1. Read the [compatibility information](compatibility.md) for the candidate revision. In the old server console, run `stop` and wait for it to save and exit.
 2. Back up the server directory and any world or plugin directories configured outside it. Test the update on a copy when switching world formats or changing plugins.
@@ -22,7 +26,7 @@ The server directory is the working directory for `sculith.toml`, `server.proper
        -ServerDirectory 'C:\Servers\Sculith'
    ```
 
-4. Run `start.cmd --check` in the server directory, then start the server. Verify that your Java and Bedrock clients can join and that the world and plugins load. Rebuild native Rust plugins against the new server revision when updating their SDK dependencies.
+4. Run `sculith.exe --check` in the server directory, then start the server. Verify that your Java and Bedrock clients can join and that the world and plugins load. Rebuild native Rust plugins against the new server revision when updating their SDK dependencies.
 
 To roll back, stop the new server, put the saved executable back at `sculith.exe`, and restart. If the update migrated data, restore the matching server backup before restarting.
 

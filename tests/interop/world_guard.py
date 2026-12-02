@@ -30,6 +30,7 @@ with tempfile.TemporaryDirectory(prefix="sculith-world-guard-") as directory:
     assert result.returncode == 1, (result.returncode, result.stdout, result.stderr)
     assert "Bedrock terrain import failed" in result.stderr
     assert not imported.exists()
+    assert not (root / "server.properties").exists()
     assert not (root / "sculith.toml").exists()
     assert snapshot() == before, "source world was modified"
 

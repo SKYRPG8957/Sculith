@@ -4228,6 +4228,8 @@ dependencies = [
  "rustls",
  "tempfile",
  "tokio",
+ "toml",
+ "toml_writer",
  "tracing",
 ]
 

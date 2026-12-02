@@ -7,6 +7,13 @@ if not exist "sculith.exe" (
     exit /b 1
 )
 if /i "%~1"=="--check" goto check
+if not "%~1"=="" goto launch
+if defined SCULITH_NO_UPDATE goto launch
+if exist "check-update.ps1" (
+    "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -ExecutionPolicy Bypass -File "%~dp0check-update.ps1"
+)
+
+:launch
 sculith.exe run %*
 set "SCULITH_EXIT=%ERRORLEVEL%"
 if not "%SCULITH_EXIT%"=="0" (

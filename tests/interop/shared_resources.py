@@ -368,6 +368,14 @@ def configure(path, changes):
     path.write_text("\n".join(out) + "\n")
 
 
+def write_engine_settings(path, settings):
+    lines = ["config-version=1"]
+    for (section, key), value in settings.items():
+        name = f"{section}.{key}" if section else key
+        lines.append(f"engine.{name}={value}")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def stop_server(server):
     if server.poll() is None:
         try:
@@ -467,7 +475,6 @@ def main():
     if args.connections_plugin:
         shutil.copy2(args.connections_plugin, root / "plugins" / args.connections_plugin.name)
     env = dict(os.environ, RUST_LOG=os.environ.get("SCULITH_INTEROP_LOG", "info"), NO_COLOR="1")
-    subprocess.run([str(server_path), "--init-settings"], cwd=root, env=env, check=True, capture_output=True)
     java, bedrock = free_port(), free_port()
     changes = {
         ("", "allow_nether"): "false", ("", "allow_end"): "false",
@@ -480,19 +487,20 @@ def main():
         ("networking.bedrock.authentication", "enabled"): "false",
         ("networking.bedrock.nethernet", "address"): json.dumps(f"127.0.0.1:{bedrock}"),
         ("world.chunk", "type"): '"anvil"',
+        ("resource_pack.shared", "source"): '"source"',
+        ("resource_pack.shared", "mapping"): '"mapping.json"',
+        ("resource_pack.shared", "required"): "true",
     }
     if args.building or args.legacy_inventory or args.storage_inventory or args.storage_contention:
         changes[("", "spawn_protection")] = "0"
     for edition in ["java", "bedrock"]:
         for key in ["view_distance", "simulation_distance"]:
             changes[(f"networking.{edition}", key)] = "2"
-    configure(root / "sculith.toml", changes)
-    with (root / "sculith.toml").open("a") as config:
-        config.write('[resource_pack.shared]\nsource="source"\nmapping="mapping.json"\nrequired=true\n')
-        if args.plugin:
-            config.write('[plugins.overrides.sculith-wasm-audio-probe]\nallow_unsigned=true\n')
-        if args.connections_plugin:
-            config.write('[plugins.overrides.sculith-interop-connections]\nallow_unsigned=true\n')
+    if args.plugin:
+        changes[("plugins.overrides.sculith-wasm-audio-probe", "allow_unsigned")] = "true"
+    if args.connections_plugin:
+        changes[("plugins.overrides.sculith-interop-connections", "allow_unsigned")] = "true"
+    write_engine_settings(root / "server.properties", changes)
     log = (root / "server.log").open("w")
     server = subprocess.Popen([str(server_path)], cwd=root, env=env, stdin=subprocess.PIPE, stdout=log, stderr=log, text=True)
     client = None

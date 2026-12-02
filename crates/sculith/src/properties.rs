@@ -1,17 +1,24 @@
-use sculith_config::{LoadConfiguration, SculithConfig, world::WorldPreset};
-use sculith_util::{Difficulty, GameMode, world_seed::Seed};
+use sculith_config::{SculithConfig, world::WorldPreset};
+use sculith_util::{Difficulty, GameMode, PermissionLvl, world_seed::Seed};
+use sculith_world::chunk_system::chunk_loading::ChunkLoading;
 use std::{
     collections::BTreeMap,
     fmt::Write as _,
-    fs,
-    io::{self, Write},
+    io,
     net::{IpAddr, Ipv4Addr},
     num::{NonZeroU8, NonZeroU16},
     path::Path,
     str::FromStr,
 };
 
+mod advanced;
+mod storage;
+
+pub use storage::load;
+
 pub const FILE_NAME: &str = "server.properties";
+const MAX_SIMULATION_DISTANCE: u8 = sculith_data::chunk_view_lut::MAX_CHEBYSHEV_RADIUS
+    - (ChunkLoading::MAX_LEVEL - ChunkLoading::FULL_CHUNK_LEVEL - 1).cast_unsigned();
 
 #[derive(Clone, Copy)]
 pub enum LoadMode {
@@ -20,41 +27,8 @@ pub enum LoadMode {
     InitializeProperties,
 }
 
-pub fn load(dir: &Path, mode: LoadMode) -> io::Result<SculithConfig> {
-    let path = dir.join(FILE_NAME);
-    let mut properties = read(&path)?;
-    let create = properties.is_none()
-        && match mode {
-            LoadMode::Check => false,
-            LoadMode::Run => {
-                !dir.join(SculithConfig::get_path()).try_exists()?
-                    && !dir.join("pumpkin.toml").try_exists()?
-            }
-            LoadMode::InitializeProperties => true,
-        };
-    let mut config = SculithConfig::load_for_check(dir)?;
-    if create {
-        write_if_missing(dir, &path, &config)?;
-        properties = read(&path)?;
-    }
-    if let Some(properties) = properties {
-        properties.apply(&mut config);
-    }
-    Ok(config)
-}
-
-fn read(path: &Path) -> io::Result<Option<Properties>> {
-    match fs::read_to_string(path) {
-        Ok(raw) => Properties::parse(path, &raw).map(Some),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(io::Error::new(
-            error.kind(),
-            format!("{}: {error}", path.display()),
-        )),
-    }
-}
-
 enum Property {
+    BedrockEnabled(bool),
     ServerName(String),
     ServerIp(IpAddr),
     ServerPort(NonZeroU16),
@@ -72,34 +46,61 @@ enum Property {
     ForceGameMode(bool),
     Difficulty(Difficulty),
     AllowList(bool),
+    WhiteListAlias(bool),
+    EnforceWhitelist(bool),
+    OperatorPermissionLevel(PermissionLvl),
+    BroadcastConsoleToOps(bool),
+    AllowNether(bool),
+    AllowEnd(bool),
+    Pvp(bool),
+    SpawnProtection(u32),
+    UpdateChecks(bool),
     JavaEnabled(bool),
+    JavaIp(IpAddr),
     JavaPort(NonZeroU16),
+    JavaMotd(String),
+    JavaMaxPlayers(u32),
+    JavaOnlineMode(bool),
+    JavaViewDistance(NonZeroU8),
+    JavaSimulationDistance(NonZeroU8),
 }
 
 #[derive(Default)]
 struct Properties {
     fields: Vec<Property>,
     ignored: Vec<String>,
+    engine: toml::Table,
+    versioned: bool,
 }
 
 impl Properties {
     fn parse(path: &Path, raw: &str) -> io::Result<Self> {
         let mut entries = BTreeMap::new();
+        let mut engine_lines = Vec::new();
         for (index, line) in raw.trim_start_matches('\u{feff}').lines().enumerate() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
             let number = index + 1;
+            if line.starts_with(advanced::PREFIX) {
+                engine_lines.push((number, line));
+                continue;
+            }
             let (key, value) = line
                 .split_once('=')
                 .map(|(key, value)| (key.trim(), value.trim()))
                 .filter(|(key, _)| !key.is_empty())
                 .ok_or_else(|| invalid(path, number, "expected key=value"))?;
-            entries.insert(key, (number, value));
+            if entries.insert(key, (number, value)).is_some() && key == advanced::VERSION_KEY {
+                return Err(invalid(path, number, "duplicate config-version"));
+            }
         }
 
-        let mut properties = Self::default();
+        let mut properties = Self {
+            engine: advanced::parse_engine(path, &engine_lines)?,
+            ..Self::default()
+        };
         for (key, (line, value)) in entries {
             let entry = Entry {
                 path,
@@ -108,23 +109,22 @@ impl Properties {
                 value,
             };
             let property = match key {
+                advanced::VERSION_KEY => {
+                    if value != advanced::VERSION {
+                        return Err(invalid(path, line, "unsupported config-version"));
+                    }
+                    properties.versioned = true;
+                    continue;
+                }
+                "bedrock-enabled" => Property::BedrockEnabled(entry.boolean()?),
                 "server-name" if valid_server_name(value) => Property::ServerName(value.to_owned()),
                 "server-name" => return Err(entry.invalid("a name without a semicolon")),
-                "server-ip" if value.is_empty() => Property::ServerIp(Ipv4Addr::UNSPECIFIED.into()),
-                "server-ip" => Property::ServerIp(entry.parse("an IPv4 or IPv6 address")?),
+                "server-ip" => Property::ServerIp(entry.ip()?),
                 "server-port" => Property::ServerPort(entry.parse("a port from 1 to 65535")?),
                 "max-players" => Property::MaxPlayers(entry.parse("a nonnegative player limit")?),
                 "online-mode" => Property::OnlineMode(entry.boolean()?),
-                "view-distance" => {
-                    let chunks: NonZeroU8 = entry.parse("a view distance from 2 to 64")?;
-                    if !(2..=64).contains(&chunks.get()) {
-                        return Err(entry.invalid("a view distance from 2 to 64"));
-                    }
-                    Property::ViewDistance(chunks)
-                }
-                "tick-distance" => {
-                    Property::TickDistance(entry.parse("a positive simulation distance")?)
-                }
+                "view-distance" => Property::ViewDistance(entry.view_distance()?),
+                "tick-distance" => Property::TickDistance(entry.simulation_distance()?),
                 "level-name" if !value.is_empty() && valid_line(value) => {
                     Property::LevelName(value.to_owned())
                 }
@@ -143,8 +143,32 @@ impl Properties {
                     Property::Difficulty(entry.parse("peaceful, easy, normal, or hard")?)
                 }
                 "allow-list" => Property::AllowList(entry.boolean()?),
+                "white-list" => Property::WhiteListAlias(entry.boolean()?),
+                "enforce-whitelist" => Property::EnforceWhitelist(entry.boolean()?),
+                "op-permission-level" => {
+                    Property::OperatorPermissionLevel(entry.operator_permission_level()?)
+                }
+                "broadcast-console-to-ops" => Property::BroadcastConsoleToOps(entry.boolean()?),
+                "allow-nether" => Property::AllowNether(entry.boolean()?),
+                "allow-end" => Property::AllowEnd(entry.boolean()?),
+                "pvp" => Property::Pvp(entry.boolean()?),
+                "spawn-protection" => {
+                    Property::SpawnProtection(entry.parse("a nonnegative block radius")?)
+                }
+                "update-checks" => Property::UpdateChecks(entry.boolean()?),
                 "java-enabled" => Property::JavaEnabled(entry.boolean()?),
+                "java-ip" => Property::JavaIp(entry.ip()?),
                 "java-port" => Property::JavaPort(entry.parse("a port from 1 to 65535")?),
+                "java-motd" if valid_line(value) => Property::JavaMotd(value.to_owned()),
+                "java-motd" => return Err(entry.invalid("a single-line message")),
+                "java-max-players" => {
+                    Property::JavaMaxPlayers(entry.parse("a nonnegative player limit")?)
+                }
+                "java-online-mode" => Property::JavaOnlineMode(entry.boolean()?),
+                "java-view-distance" => Property::JavaViewDistance(entry.view_distance()?),
+                "java-simulation-distance" => {
+                    Property::JavaSimulationDistance(entry.simulation_distance()?)
+                }
                 "transport" if value.eq_ignore_ascii_case("nethernet") => continue,
                 "transport" => return Err(entry.invalid("nethernet")),
                 _ => {
@@ -166,8 +190,13 @@ impl Properties {
         let world = &mut config.advanced.world;
         let bedrock = &mut config.advanced.networking.bedrock;
         let java = &mut config.advanced.networking.java;
+        let allow_list_present = self
+            .fields
+            .iter()
+            .any(|field| matches!(field, Property::AllowList(_)));
         for field in self.fields {
             match field {
+                Property::BedrockEnabled(value) => bedrock.enabled = value,
                 Property::ServerName(value) => bedrock.motd = value,
                 Property::ServerIp(value) => bedrock.nethernet.address.set_ip(value),
                 Property::ServerPort(value) => bedrock.nethernet.address.set_port(value.get()),
@@ -185,8 +214,26 @@ impl Properties {
                 Property::ForceGameMode(value) => basic.force_gamemode = value,
                 Property::Difficulty(value) => basic.default_difficulty = value,
                 Property::AllowList(value) => basic.white_list = value,
+                Property::WhiteListAlias(value) if !allow_list_present => basic.white_list = value,
+                Property::WhiteListAlias(_) => {}
+                Property::EnforceWhitelist(value) => basic.enforce_whitelist = value,
+                Property::OperatorPermissionLevel(value) => basic.op_permission_level = value,
+                Property::BroadcastConsoleToOps(value) => {
+                    config.advanced.commands.broadcast_console_to_ops = value;
+                }
+                Property::AllowNether(value) => basic.allow_nether = value,
+                Property::AllowEnd(value) => basic.allow_end = value,
+                Property::Pvp(value) => config.advanced.pvp.enabled = value,
+                Property::SpawnProtection(value) => basic.spawn_protection = value,
+                Property::UpdateChecks(value) => config.advanced.update_checker.enabled = value,
                 Property::JavaEnabled(value) => java.enabled = value,
+                Property::JavaIp(value) => java.address.set_ip(value),
                 Property::JavaPort(value) => java.address.set_port(value.get()),
+                Property::JavaMotd(value) => java.motd = value,
+                Property::JavaMaxPlayers(value) => java.max_players = value,
+                Property::JavaOnlineMode(value) => java.online_mode = value,
+                Property::JavaViewDistance(value) => java.view_distance = value,
+                Property::JavaSimulationDistance(value) => java.simulation_distance = value,
             }
         }
         if !self.ignored.is_empty() {
@@ -228,15 +275,54 @@ impl Entry<'_> {
         }
     }
 
+    fn ip(&self) -> io::Result<IpAddr> {
+        if self.value.is_empty() {
+            Ok(Ipv4Addr::UNSPECIFIED.into())
+        } else {
+            self.parse("an IPv4 or IPv6 address")
+        }
+    }
+
+    fn view_distance(&self) -> io::Result<NonZeroU8> {
+        let expected = "a view distance from 2 to 64";
+        let distance: NonZeroU8 = self.parse(expected)?;
+        if (2..=64).contains(&distance.get()) {
+            Ok(distance)
+        } else {
+            Err(self.invalid(expected))
+        }
+    }
+
+    fn simulation_distance(&self) -> io::Result<NonZeroU8> {
+        let expected = format!("a simulation distance from 1 to {MAX_SIMULATION_DISTANCE}");
+        let distance: NonZeroU8 = self.parse(&expected)?;
+        if distance.get() <= MAX_SIMULATION_DISTANCE {
+            Ok(distance)
+        } else {
+            Err(self.invalid(&expected))
+        }
+    }
+
     fn level_type(&self) -> io::Result<WorldPreset> {
-        if self.value.eq_ignore_ascii_case("flat") {
+        let preset = self.value.strip_prefix("minecraft:").unwrap_or(self.value);
+        if preset.eq_ignore_ascii_case("flat") {
             Ok(WorldPreset::Flat)
-        } else if self.value.eq_ignore_ascii_case("default")
-            || self.value.eq_ignore_ascii_case("normal")
-        {
+        } else if preset.eq_ignore_ascii_case("default") || preset.eq_ignore_ascii_case("normal") {
             Ok(WorldPreset::Normal)
         } else {
-            Err(self.invalid("DEFAULT or FLAT"))
+            Err(self.invalid("DEFAULT, FLAT, minecraft:normal, or minecraft:flat"))
+        }
+    }
+
+    fn operator_permission_level(&self) -> io::Result<PermissionLvl> {
+        let expected = "an operator permission level from 0 to 4";
+        match self.parse::<u8>(expected)? {
+            0 => Ok(PermissionLvl::Zero),
+            1 => Ok(PermissionLvl::One),
+            2 => Ok(PermissionLvl::Two),
+            3 => Ok(PermissionLvl::Three),
+            4 => Ok(PermissionLvl::Four),
+            _ => Err(self.invalid(expected)),
         }
     }
 }
@@ -266,73 +352,178 @@ pub const fn level_type(preset: WorldPreset) -> &'static str {
 fn template(config: &SculithConfig) -> String {
     let basic = &config.basic;
     let net = &config.advanced.networking;
+    let bedrock = &net.bedrock;
+    let java = &net.java;
     let mut settings = String::from(
-        "# Sculith server settings\n\
-         # These keys override the corresponding settings in sculith.toml.\n\
-         # Restart the server after changing this file.\n\n",
+        "config-version=1\n\
+         # Sculith server settings. Restart the server after changing this file.\n\n\
+         # Bedrock Edition (NetherNet uses this port for TCP and UDP).\n",
     );
-    if valid_server_name(&net.bedrock.motd) && net.bedrock.motd.trim() == net.bedrock.motd {
-        let _ = writeln!(settings, "server-name={}", net.bedrock.motd);
-    }
-    if net.bedrock.nethernet.address.port() != 0 {
-        let _ = writeln!(
-            settings,
-            "server-port={}",
-            net.bedrock.nethernet.address.port()
-        );
-    }
-    let _ = writeln!(settings, "online-mode={}", net.bedrock.online_mode);
-    let _ = writeln!(settings, "max-players={}", net.bedrock.max_players);
-    let _ = writeln!(settings, "view-distance={}", net.bedrock.view_distance);
     let _ = writeln!(
         settings,
-        "tick-distance={}",
-        net.bedrock.simulation_distance
+        "bedrock-enabled={}\nserver-ip={}",
+        bedrock.enabled,
+        bedrock.nethernet.address.ip()
     );
-    let _ = writeln!(settings, "allow-list={}", basic.white_list);
-    settings
-        .push_str("\n# Choose a new level-name to create a world with this level-type and seed.\n");
+    if valid_server_name(&bedrock.motd) && bedrock.motd.trim() == bedrock.motd {
+        let _ = writeln!(settings, "server-name={}", bedrock.motd);
+    }
+    if bedrock.nethernet.address.port() != 0 {
+        let _ = writeln!(settings, "server-port={}", bedrock.nethernet.address.port());
+    }
+    let _ = writeln!(
+        settings,
+        "online-mode={}\nmax-players={}\nview-distance={}\ntick-distance={}",
+        bedrock.online_mode,
+        bedrock.max_players,
+        bedrock.view_distance,
+        bedrock.simulation_distance,
+    );
+
+    let _ = writeln!(
+        settings,
+        "\n# Java Edition\njava-enabled={}\njava-ip={}",
+        java.enabled,
+        java.address.ip(),
+    );
+    if java.address.port() != 0 {
+        let _ = writeln!(settings, "java-port={}", java.address.port());
+    }
+    if valid_line(&java.motd) && java.motd.trim() == java.motd {
+        let _ = writeln!(settings, "java-motd={}", java.motd);
+    }
+    let _ = writeln!(
+        settings,
+        "java-online-mode={}\njava-max-players={}\njava-view-distance={}\njava-simulation-distance={}",
+        java.online_mode, java.max_players, java.view_distance, java.simulation_distance,
+    );
+
+    settings.push_str(
+        "\n# Shared world and gameplay. Choose a new level-name to use a new level-type or seed.\n",
+    );
     let name = &basic.default_level_name;
     if valid_line(name) && !name.is_empty() && name.trim() == name {
         let _ = writeln!(settings, "level-name={name}");
     }
     let _ = writeln!(
         settings,
-        "level-type={}",
-        level_type(config.advanced.world.generator)
+        "level-type={}\nlevel-seed={}\ngamemode={}\nforce-gamemode={}\ndifficulty={}\n\
+         allow-nether={}\nallow-end={}\npvp={}\nspawn-protection={}",
+        level_type(config.advanced.world.generator),
+        basic.seed.0 as i64,
+        basic.default_gamemode.name(),
+        basic.force_gamemode,
+        basic.default_difficulty.name(),
+        basic.allow_nether,
+        basic.allow_end,
+        config.advanced.pvp.enabled,
+        basic.spawn_protection,
     );
-    let _ = writeln!(settings, "level-seed={}", basic.seed.0 as i64);
-    let _ = writeln!(settings, "gamemode={}", basic.default_gamemode.name());
-    let _ = writeln!(settings, "force-gamemode={}", basic.force_gamemode);
-    let _ = writeln!(settings, "difficulty={}", basic.default_difficulty.name());
-    settings.push_str(
-        "\n# Optional world overrides. Uncomment a key to apply it at startup.\n\
-         # spawn-mobs=false\n\
-         # spawn-monsters=false\n\
-         # generate-structures=false\n",
-    );
-    settings.push_str("\n# Optional Java Edition connections.\n");
-    let _ = writeln!(settings, "java-enabled={}", net.java.enabled);
-    if net.java.address.port() != 0 {
-        let _ = writeln!(settings, "java-port={}", net.java.address.port());
+    settings.push_str("\n# Optional world overrides applied at startup.\n");
+    for (key, value) in [
+        ("spawn-mobs", config.advanced.world.spawn_mobs),
+        ("spawn-monsters", config.advanced.world.spawn_monsters),
+        (
+            "generate-structures",
+            config.advanced.world.generate_structures,
+        ),
+    ] {
+        if let Some(value) = value {
+            let _ = writeln!(settings, "{key}={value}");
+        } else {
+            let _ = writeln!(settings, "# {key}=false");
+        }
     }
+    let _ = writeln!(
+        settings,
+        "\n# Administration\nallow-list={}\nenforce-whitelist={}\nop-permission-level={}\n\
+         broadcast-console-to-ops={}\nupdate-checks={}",
+        basic.white_list,
+        basic.enforce_whitelist,
+        basic.op_permission_level as u8,
+        config.advanced.commands.broadcast_console_to_ops,
+        config.advanced.update_checker.enabled,
+    );
     settings
-}
-
-fn write_if_missing(dir: &Path, path: &Path, config: &SculithConfig) -> io::Result<()> {
-    let mut pending = tempfile::NamedTempFile::new_in(dir)?;
-    pending.write_all(template(config).as_bytes())?;
-    pending.as_file().sync_all()?;
-    match pending.persist_noclobber(path) {
-        Ok(_) => Ok(()),
-        Err(error) if error.error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-        Err(error) => Err(error.error),
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+
+    fn migration_backup(dir: &Path, filename: &str) -> Vec<u8> {
+        let prefix = format!("{filename}.before-");
+        let backups: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().starts_with(&prefix))
+            .collect();
+        assert_eq!(backups.len(), 1);
+        fs::read(backups[0].path()).unwrap()
+    }
+
+    #[test]
+    fn versioned_template_roundtrips_network_and_gameplay() -> io::Result<()> {
+        let path = Path::new(FILE_NAME);
+        let raw = "config-version=1\n\
+                   bedrock-enabled=false\nserver-ip=127.0.0.1\nserver-port=19400\n\
+                   online-mode=false\nmax-players=20\nview-distance=12\ntick-distance=5\n\
+                   java-enabled=true\njava-ip=::1\njava-port=25400\njava-motd=Java; arena\n\
+                   java-online-mode=true\njava-max-players=30\njava-view-distance=18\n\
+                   java-simulation-distance=7\nlevel-type=minecraft:flat\n\
+                   white-list=true\nallow-list=false\nenforce-whitelist=true\n\
+                   allow-nether=false\nallow-end=false\npvp=false\nspawn-protection=7\n\
+                   op-permission-level=3\nbroadcast-console-to-ops=false\nupdate-checks=true\n";
+        let mut config = SculithConfig::default();
+        Properties::parse(path, raw)?.apply(&mut config);
+        let bedrock = &config.advanced.networking.bedrock;
+        let java = &config.advanced.networking.java;
+        assert!(!bedrock.enabled);
+        assert_eq!(bedrock.nethernet.address.to_string(), "127.0.0.1:19400");
+        assert!(!bedrock.online_mode);
+        assert_eq!(bedrock.max_players, 20);
+        assert_eq!(bedrock.view_distance.get(), 12);
+        assert_eq!(bedrock.simulation_distance.get(), 5);
+        assert!(java.enabled);
+        assert_eq!(java.address.to_string(), "[::1]:25400");
+        assert!(java.online_mode);
+        assert_eq!(java.motd, "Java; arena");
+        assert_eq!(java.max_players, 30);
+        assert_eq!(java.view_distance.get(), 18);
+        assert_eq!(java.simulation_distance.get(), 7);
+        assert_eq!(config.advanced.world.generator, WorldPreset::Flat);
+        assert!(!config.basic.white_list);
+        assert!(config.basic.enforce_whitelist);
+        assert!(!config.basic.allow_nether && !config.basic.allow_end);
+        assert!(!config.advanced.pvp.enabled);
+        assert_eq!(config.basic.spawn_protection, 7);
+        assert_eq!(config.basic.op_permission_level, PermissionLvl::Three);
+        assert!(!config.advanced.commands.broadcast_console_to_ops);
+        assert!(config.advanced.update_checker.enabled);
+
+        let generated = template(&config);
+        assert!(generated.starts_with("config-version=1\n"));
+        let mut reloaded = SculithConfig::default();
+        Properties::parse(path, &generated)?.apply(&mut reloaded);
+        assert_eq!(template(&reloaded), generated);
+        Properties::parse(path, "white-list=true\nlevel-type=minecraft:normal\n")?
+            .apply(&mut reloaded);
+        assert!(reloaded.basic.white_list);
+        assert_eq!(reloaded.advanced.world.generator, WorldPreset::Normal);
+        Ok(())
+    }
+
+    #[test]
+    fn simulation_distances_reject_settings_beyond_supported_chunk_tickets() -> io::Result<()> {
+        let path = Path::new(FILE_NAME);
+        for key in ["tick-distance", "java-simulation-distance"] {
+            Properties::parse(path, &format!("{key}={MAX_SIMULATION_DISTANCE}\n"))?;
+            let invalid = format!("{key}={}\n", u16::from(MAX_SIMULATION_DISTANCE) + 1);
+            assert!(Properties::parse(path, &invalid).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn properties_take_precedence_for_the_selected_fields() {
@@ -372,8 +563,12 @@ threshold = 768
         assert!(net.java.enabled);
         assert_eq!(net.java.address.port(), 25647);
         assert!(net.java.online_mode);
-        assert_eq!(fs::read(dir.join("sculith.toml")).unwrap(), advanced);
-        assert_eq!(fs::read_to_string(dir.join(FILE_NAME)).unwrap(), raw);
+        assert!(!dir.join("sculith.toml").exists());
+        assert_eq!(migration_backup(dir, "sculith.toml"), advanced);
+        assert_eq!(migration_backup(dir, FILE_NAME), raw.as_bytes());
+        let migrated = fs::read_to_string(dir.join(FILE_NAME)).unwrap();
+        assert!(migrated.starts_with("config-version=1\n"));
+        assert!(migrated.contains("engine.networking.bedrock.compression.threshold"));
     }
 
     #[test]
@@ -399,7 +594,8 @@ threshold = 768
         assert_eq!(config.advanced.world.spawn_monsters, Some(true));
         assert_eq!(config.advanced.world.generate_structures, Some(true));
 
-        let raw = "spawn-mobs=TRUE\nspawn-monsters=false\ngenerate-structures=FALSE\n";
+        let raw =
+            "config-version=1\nspawn-mobs=TRUE\nspawn-monsters=false\ngenerate-structures=FALSE\n";
         fs::write(&path, raw)?;
         let loaded = load(dir, LoadMode::InitializeProperties)?;
         assert_eq!(loaded.advanced.world.spawn_mobs, Some(true));
@@ -427,32 +623,36 @@ threshold = 768
     }
 
     #[test]
-    fn legacy_settings_are_copied_only_when_the_operator_initializes_properties() {
+    fn legacy_settings_are_migrated_on_start_and_check_is_read_only() {
         let folder = tempfile::tempdir().unwrap();
         let dir = folder.path();
         let legacy =
             "default_level_name = \"arena\"\nseed = \"-9\"\n[world]\ngenerator = \"flat\"\n";
         fs::write(dir.join("pumpkin.toml"), legacy).unwrap();
-        let ordinary = load(dir, LoadMode::Run).unwrap();
-        assert_eq!(ordinary.basic.default_level_name, "arena");
+        let checked = load(dir, LoadMode::Check).unwrap();
+        assert_eq!(checked.basic.default_level_name, "arena");
         assert!(!dir.join(FILE_NAME).exists());
-        load(dir, LoadMode::InitializeProperties).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir.join("pumpkin.toml")).unwrap(),
+            legacy
+        );
+        load(dir, LoadMode::Run).unwrap();
         let path = dir.join(FILE_NAME);
         let generated = fs::read_to_string(&path).unwrap();
-        assert!(generated.contains("level-name=arena\nlevel-type=FLAT\nlevel-seed=-9"));
+        assert!(generated.contains("level-name=arena"));
+        assert!(generated.contains("level-type=FLAT"));
+        assert!(generated.contains("level-seed=-9"));
         let patched = generated.replace("level-name=arena", "level-name=custom");
         fs::write(&path, &patched).unwrap();
         let configured = load(dir, LoadMode::InitializeProperties).unwrap();
         assert_eq!(configured.basic.default_level_name, "custom");
         assert_eq!(fs::read_to_string(path).unwrap(), patched);
-        assert_eq!(
-            fs::read_to_string(dir.join("pumpkin.toml")).unwrap(),
-            legacy
-        );
+        assert!(!dir.join("pumpkin.toml").exists());
+        assert_eq!(migration_backup(dir, "pumpkin.toml"), legacy.as_bytes());
     }
 
     #[test]
-    fn invalid_properties_fail_before_creating_toml_defaults() {
+    fn invalid_properties_leave_existing_bytes_untouched() {
         let folder = tempfile::tempdir().unwrap();
         let dir = folder.path();
         let contents = "server-name=Test\nview-distance=65\n";
@@ -468,5 +668,50 @@ threshold = 768
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert!(!dir.join("sculith.toml").exists());
         assert_eq!(fs::read_to_string(dir.join(FILE_NAME)).unwrap(), contents);
+    }
+
+    #[test]
+    fn initialization_creates_only_properties_and_checks_never_write() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let dir = folder.path();
+        load(dir, LoadMode::Check)?;
+        assert_eq!(fs::read_dir(dir)?.count(), 0);
+        load(dir, LoadMode::InitializeProperties)?;
+        assert_eq!(fs::read_dir(dir)?.count(), 1);
+        assert!(fs::read_to_string(dir.join(FILE_NAME))?.starts_with("config-version=1\n"));
+        fs::write(
+            dir.join("sculith.toml"),
+            "this legacy input must be ignored",
+        )?;
+        assert_eq!(load(dir, LoadMode::Run)?.basic.default_level_name, "world");
+        Ok(())
+    }
+
+    #[test]
+    fn migration_ignores_an_inactive_older_configuration() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let dir = folder.path();
+        fs::write(dir.join("sculith.toml"), "default_level_name = \"arena\"\n")?;
+        fs::write(dir.join("pumpkin.toml"), [0xff])?;
+        assert_eq!(load(dir, LoadMode::Run)?.basic.default_level_name, "arena");
+        assert_eq!(fs::read(dir.join("pumpkin.toml"))?, [0xff]);
+        Ok(())
+    }
+
+    #[test]
+    fn migration_rejects_an_oversized_result_before_writing_a_file() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let dir = folder.path();
+        let legacy = dir.join("sculith.toml");
+        let raw = format!(
+            "[networking.java]\nmotd = \"\"\"{}\"\"\"\n",
+            "\n".repeat(550_000)
+        );
+        fs::write(&legacy, &raw)?;
+        let result = load(dir, LoadMode::Run);
+        assert!(result.is_err());
+        assert_eq!(fs::read_to_string(legacy)?, raw);
+        assert_eq!(fs::read_dir(dir)?.count(), 1);
+        Ok(())
     }
 }
