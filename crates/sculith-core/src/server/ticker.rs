@@ -86,6 +86,10 @@ impl Ticker {
         Self::run_with_console(server, None);
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the loop owns the tick and reporting schedules"
+    )]
     pub(crate) fn run_with_console(
         server: &Arc<Server>,
         mut commands: Option<mpsc::Receiver<ConsoleCommand>>,

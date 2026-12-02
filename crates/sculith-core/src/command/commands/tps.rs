@@ -59,7 +59,7 @@ fn status(server: &Server, label: &'static str) -> (f64, TextComponent) {
     (tps, message)
 }
 
-pub(crate) fn update_action_bars(server: &Server) {
+pub fn update_action_bars(server: &Server) {
     let mut message = None;
     server.for_each_player(|player| {
         if player.shows_tps_action_bar() && player.has_permission(server, PERMISSION) {

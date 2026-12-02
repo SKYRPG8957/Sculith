@@ -4093,12 +4093,11 @@ impl World {
         if let Ok(data) = client.serialize_packet(&actor_data) {
             client.send_game_packet(data).await;
         }
-        player.send_abilities_update();
-
         {
             let command_dispatcher = server.command_dispatcher.load();
             client_suggestions::send_bedrock_commands_packet(&player, server, &command_dispatcher);
         };
+        player.send_abilities_update();
 
         client
             .enqueue_client_packet(&CUpdateAttributes {

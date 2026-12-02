@@ -689,7 +689,7 @@ impl EntityIndex {
             return;
         };
         if index
-            .candidates(&swept, |_| true)
+            .candidates(&swept, false, |_| true)
             .into_iter()
             .any(|slot| slot != own_slot && index.intersects(slot, &swept))
             || player_index
@@ -732,7 +732,7 @@ impl EntityIndex {
                 actors.rebuild(&entities);
             }
             if actors
-                .candidates(&area, |_| true)
+                .candidates(&area, false, |_| true)
                 .into_iter()
                 .any(|candidate| actors.intersects(candidate, &area))
                 || index

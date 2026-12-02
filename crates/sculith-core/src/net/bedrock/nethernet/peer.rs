@@ -5,6 +5,7 @@ use std::{
 };
 
 use async_trait::async_trait;
+use rtc::peer_connection::configuration::setting_engine::SctpMaxMessageSize;
 use rtc_ice::mdns::MulticastDnsMode;
 use tokio::sync::{Mutex, mpsc};
 use tracing::{debug, trace, warn};
@@ -21,7 +22,7 @@ use webrtc::{
 use super::{
     ice_router::{proxy_answer, proxy_offer},
     identity::{add_server_identity, authenticate_client_offer},
-    session::NetherNetSession,
+    session::{NetherNetSession, VANILLA_SCTP_MESSAGE_SIZE},
     state::NetherNetState,
 };
 
@@ -218,7 +219,8 @@ async fn build_peer(
     } else {
         listen_ip
     };
-    let mut setting_engine_builder = SettingEngineBuilder::default();
+    let mut setting_engine_builder = SettingEngineBuilder::default()
+        .with_sctp_max_message_size(SctpMaxMessageSize::Bounded(VANILLA_SCTP_MESSAGE_SIZE));
     if direct_ip || loopback_peer {
         // The router rewrites direct offers to a numeric address. Local peers
         // use loopback, even on hosts with no multicast-capable interface.

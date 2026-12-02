@@ -3,13 +3,14 @@ use std::{
     net::SocketAddr,
     sync::{
         Arc, Mutex as StdMutex,
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicUsize, Ordering},
     },
     time::Duration,
 };
 
 use bytes::{BufMut, Bytes, BytesMut};
 use sculith_auth::p384::PublicKey;
+use sculith_protocol::MAX_PACKET_DATA_SIZE;
 use tokio::sync::{Mutex, RwLock, mpsc};
 use tracing::{debug, warn};
 use webrtc::{
@@ -22,9 +23,10 @@ use super::ice_router::Registration;
 
 const RELIABLE_CHANNEL: &str = "ReliableDataChannel";
 const UNRELIABLE_CHANNEL: &str = "UnreliableDataChannel";
-// NetherNet splits encoded packets that exceed 10,000 bytes into application-level
-// segments. Larger SCTP messages are rejected by some Bedrock clients.
-const MAX_FRAGMENT_SIZE: usize = 10_000;
+pub(super) const VANILLA_SCTP_MESSAGE_SIZE: u32 = 256 * 1024;
+const MAX_SEGMENTS: usize = 256;
+// The batch decoder limits decoded data separately. Leave room for wire framing and Deflate overhead.
+const MAX_ENCODED_BATCH_SIZE: usize = 2 * MAX_PACKET_DATA_SIZE;
 const RELIABLE_FLUSH_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 pub(super) type IncomingSession = (Arc<NetherNetSession>, SocketAddr);
@@ -58,6 +60,7 @@ pub struct NetherNetSession {
     fragments: Mutex<FragmentBuffer>,
     packets: Mutex<mpsc::Receiver<Bytes>>,
     packet_sender: mpsc::Sender<Bytes>,
+    segment_payload_limit: AtomicUsize,
     open_channels: AtomicU8,
     accepted: AtomicBool,
     closed: CloseSignal,
@@ -82,6 +85,7 @@ impl NetherNetSession {
             fragments: Mutex::new(FragmentBuffer::default()),
             packets: Mutex::new(packets),
             packet_sender,
+            segment_payload_limit: AtomicUsize::new(0),
             open_channels: AtomicU8::new(0),
             accepted: AtomicBool::new(false),
             closed: CloseSignal::default(),
@@ -192,9 +196,19 @@ impl NetherNetSession {
     async fn channel_opened(self: &Arc<Self>, bit: u8) {
         let open = self.open_channels.fetch_or(bit, Ordering::AcqRel) | bit;
         if open == 3 && !self.accepted.swap(true, Ordering::AcqRel) {
+            let payload_limit = match self.negotiated_segment_payload().await {
+                Ok(limit) => limit,
+                Err(error) => {
+                    warn!(address = %self.address, %error, "Invalid NetherNet SCTP message size");
+                    self.close().await;
+                    return;
+                }
+            };
+            self.segment_payload_limit
+                .store(payload_limit, Ordering::Release);
             debug!(
-                "Accepted Bedrock NetherNet connection from {}",
-                self.address
+                address = %self.address, payload_limit,
+                "Accepted Bedrock NetherNet connection"
             );
             if self
                 .incoming
@@ -205,6 +219,19 @@ impl NetherNetSession {
                 self.close().await;
             }
         }
+    }
+
+    async fn negotiated_segment_payload(&self) -> Result<usize, String> {
+        let sctp = self
+            .peer
+            .sctp()
+            .await
+            .ok_or_else(|| "SCTP transport is unavailable after channel open".to_string())?;
+        let message_size = sctp
+            .max_message_size()
+            .await
+            .map_err(|error| error.to_string())?;
+        segment_payload_size(message_size).map_err(str::to_owned)
     }
 
     async fn receive_segment(&self, channel: u8, data: Bytes) -> Result<(), String> {
@@ -258,14 +285,9 @@ impl NetherNetSession {
             .await
             .clone()
             .ok_or_else(|| "reliable channel is not open".to_string())?;
-        let segment_count = data.len().div_ceil(MAX_FRAGMENT_SIZE).max(1);
-        if segment_count > 256 {
-            return Err("Bedrock batch is too large for NetherNet".to_string());
-        }
-        for (index, chunk) in data.chunks(MAX_FRAGMENT_SIZE).enumerate() {
-            let mut segment = BytesMut::with_capacity(chunk.len() + 1);
-            segment.put_u8((segment_count - index - 1) as u8);
-            segment.extend_from_slice(chunk);
+        let payload_limit = self.segment_payload_limit.load(Ordering::Acquire);
+        // The Bedrock outgoing task sends each batch to completion before the next.
+        for segment in reliable_segments(data, payload_limit)? {
             channel
                 .send(segment)
                 .await
@@ -278,7 +300,11 @@ impl NetherNetSession {
         if self.is_closed() {
             return Err("connection is closed".to_string());
         }
-        if data.len() > MAX_FRAGMENT_SIZE {
+        let payload_limit = self.segment_payload_limit.load(Ordering::Acquire);
+        if payload_limit == 0 {
+            return Err("SCTP message size is unavailable".to_string());
+        }
+        if data.len() > payload_limit {
             return Err("unreliable NetherNet packet is too large".to_string());
         }
         let channel = self
@@ -287,13 +313,12 @@ impl NetherNetSession {
             .await
             .clone()
             .ok_or_else(|| "unreliable channel is not open".to_string())?;
-        let mut segment = BytesMut::with_capacity(data.len() + 1);
-        segment.put_u8(0);
-        segment.extend_from_slice(&data);
-        channel
-            .send(segment)
-            .await
-            .map_err(|error| error.to_string())?;
+        if !data.is_empty() {
+            channel
+                .send(encode_segment(0, &data))
+                .await
+                .map_err(|error| error.to_string())?;
+        }
         Ok(())
     }
 
@@ -357,6 +382,38 @@ impl NetherNetSession {
     }
 }
 
+const fn segment_payload_size(message_size: u32) -> Result<usize, &'static str> {
+    // The SCTP message limit includes NetherNet's remaining-segments byte.
+    if message_size <= 1 {
+        return Err("SCTP message size cannot fit a NetherNet packet segment");
+    }
+    Ok(message_size as usize - 1)
+}
+
+fn reliable_segments(
+    data: &[u8],
+    payload_limit: usize,
+) -> Result<impl Iterator<Item = BytesMut> + '_, &'static str> {
+    if payload_limit == 0 {
+        return Err("SCTP message size is unavailable");
+    }
+    let count = data.len().div_ceil(payload_limit);
+    if count > MAX_SEGMENTS {
+        return Err("Bedrock batch is too large for NetherNet");
+    }
+    Ok(data
+        .chunks(payload_limit)
+        .enumerate()
+        .map(move |(index, chunk)| encode_segment((count - index - 1) as u8, chunk)))
+}
+
+fn encode_segment(remaining: u8, payload: &[u8]) -> BytesMut {
+    let mut segment = BytesMut::with_capacity(payload.len() + 1);
+    segment.put_u8(remaining);
+    segment.extend_from_slice(payload);
+    segment
+}
+
 #[derive(Default)]
 struct FragmentBuffer {
     next_remaining: Option<u8>,
@@ -365,6 +422,12 @@ struct FragmentBuffer {
 
 impl FragmentBuffer {
     fn push(&mut self, remaining: u8, payload: Bytes) -> Result<Option<Bytes>, String> {
+        let batch_size = self.data.len() + payload.len();
+        if batch_size > MAX_ENCODED_BATCH_SIZE {
+            self.next_remaining = None;
+            self.data = Vec::new();
+            return Err("encoded NetherNet batch exceeds the size limit".to_string());
+        }
         match self.next_remaining {
             None if remaining > 0 => self.next_remaining = Some(remaining - 1),
             None => return Ok(Some(payload)),
@@ -379,6 +442,12 @@ impl FragmentBuffer {
                 ));
             }
         }
+        if batch_size > self.data.capacity() {
+            let capacity = (self.data.capacity() * 2)
+                .max(batch_size)
+                .min(MAX_ENCODED_BATCH_SIZE);
+            self.data.reserve_exact(capacity - self.data.len());
+        }
         self.data.extend_from_slice(&payload);
         if remaining == 0 {
             self.next_remaining = None;
@@ -392,6 +461,73 @@ impl FragmentBuffer {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn operator_catalog_fits_one_sctp_message_at_the_vanilla_limit() -> Result<(), &'static str> {
+        let payload = vec![0x6e; 10_552];
+        let limit = segment_payload_size(VANILLA_SCTP_MESSAGE_SIZE)?;
+        let segments: Vec<_> = reliable_segments(&payload, limit)?.collect();
+
+        assert_eq!(segments.len(), 1);
+        assert_eq!(segments[0].len(), 10_553);
+        assert_eq!(segments[0][0], 0);
+        assert_eq!(&segments[0][1..], payload.as_slice());
+        Ok(())
+    }
+
+    #[test]
+    fn negotiated_small_limit_includes_the_header() -> Result<(), &'static str> {
+        let payload = vec![0x6e; 10_552];
+        let limit = segment_payload_size(4096)?;
+        let segments: Vec<_> = reliable_segments(&payload, limit)?.collect();
+
+        assert_eq!(
+            segments.iter().map(|s| (s[0], s.len())).collect::<Vec<_>>(),
+            [(2, 4096), (1, 4096), (0, 2363)]
+        );
+        for (segment, original) in segments.iter().zip(payload.chunks(limit)) {
+            assert_eq!(&segment[1..], original);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn segment_count_does_not_wrap_header() -> Result<(), &'static str> {
+        assert!(segment_payload_size(0).is_err());
+        assert!(segment_payload_size(1).is_err());
+        let limit = segment_payload_size(2)?;
+        assert!(reliable_segments(&[0; 257], limit).is_err());
+
+        let mut segments = reliable_segments(&[0; 256], limit)?;
+        assert_eq!(segments.next().as_deref(), Some(&[255, 0][..]));
+        assert_eq!(segments.last().as_deref(), Some(&[0, 0][..]));
+        assert!(reliable_segments(&[], limit)?.next().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn oversized_fragmented_batch_releases_partial_data() -> Result<(), String> {
+        let mut fragments = FragmentBuffer {
+            next_remaining: Some(0),
+            data: vec![0; MAX_ENCODED_BATCH_SIZE - 1],
+        };
+        assert_eq!(
+            fragments
+                .push(0, Bytes::from_static(b"x"))?
+                .as_ref()
+                .map(Bytes::len),
+            Some(MAX_ENCODED_BATCH_SIZE)
+        );
+
+        fragments.next_remaining = Some(0);
+        fragments.data = vec![0; MAX_ENCODED_BATCH_SIZE];
+        assert!(fragments.push(0, Bytes::from_static(b"x")).is_err());
+        assert_eq!(fragments.data.capacity(), 0);
+        assert_eq!(fragments.next_remaining, None);
+        let packet = Bytes::from_static(b"next batch");
+        assert_eq!(fragments.push(0, packet.clone())?, Some(packet));
+        Ok(())
+    }
 
     #[tokio::test]
     async fn reliable_delivery_waits_until_no_bytes_are_outstanding() {

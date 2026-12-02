@@ -157,18 +157,40 @@ struct BuilderContext<'a> {
     has_chain: bool,
 }
 
+// Mojang's protocol 2225 schema bounds command and chained-subcommand data.
+const BEDROCK_MAX_OVERLOADS: usize = 250;
+const BEDROCK_MAX_COMMAND_NAME_BYTES: usize = 1000;
+const BEDROCK_MAX_CHAIN_TABLES: usize = 16;
+const BEDROCK_MAX_CHAIN_RELATIONSHIPS: usize = 32;
+
 pub fn send_bedrock_commands_packet(
     player: &Arc<Player>,
     server: &Arc<Server>,
     dispatcher: &CommandDispatcher,
 ) {
+    let crate::net::ClientPlatform::Bedrock(bedrock_client) = player.client.as_ref() else {
+        return;
+    };
+    let source = super::CommandSender::Player(player.clone()).into_source(server);
+    let packet = build_bedrock_catalog(dispatcher, &source);
+    if let Ok(data) = bedrock_client.serialize_packet(&packet) {
+        bedrock_client.try_enqueue_packet(data);
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "builds command and enum references in one pass"
+)]
+fn build_bedrock_catalog(
+    dispatcher: &CommandDispatcher,
+    source: &CommandSource,
+) -> CAvailableCommands {
     let mut enum_values: Vec<String> = Vec::new();
     let mut enums: Vec<EnumData> = Vec::new();
     let mut chained_subcommand_values = Vec::new();
     let mut chained_subcommand_data = Vec::new();
     let mut commands: Vec<CommandData> = Vec::new();
-    let source = &super::CommandSender::Player(player.clone()).into_source(server);
-
     let tree_nodes: Vec<&AttachedNode> = dispatcher.tree.iter().collect();
 
     let root_child_ids: Vec<NodeId> = tree_nodes
@@ -196,6 +218,9 @@ pub fn send_bedrock_commands_packet(
             AttachedNode::Command(cmd) => cmd.meta.literal.to_string(),
             _ => continue,
         };
+        if name.len() > BEDROCK_MAX_COMMAND_NAME_BYTES {
+            continue;
+        }
         let mut signature = node;
         let mut signature_id = child_id;
         if let Some(redirect) = node.redirect() {
@@ -215,6 +240,9 @@ pub fn send_bedrock_commands_packet(
             }
         }
         let child_ids: Vec<_> = signature.children_ref().values().copied().collect();
+        let enum_value_start = enum_values.len();
+        let enum_start = enums.len();
+        let chained_value_start = chained_subcommand_values.len();
 
         let mut ctx = BuilderContext {
             enum_values: &mut enum_values,
@@ -232,15 +260,32 @@ pub fn send_bedrock_commands_packet(
             name == "gamerule" && child_id == signature_id,
             &mut ctx,
         );
+        let chain = (ctx.has_chain
+            && overloads.len() <= BEDROCK_MAX_OVERLOADS
+            && chained_subcommand_data.len() < BEDROCK_MAX_CHAIN_TABLES
+            && name.len() + "_chained".len() <= BEDROCK_MAX_COMMAND_NAME_BYTES)
+            .then(|| {
+                build_chained_subcommand(
+                    &name,
+                    &mut overloads,
+                    &ctx,
+                    &mut chained_subcommand_values,
+                )
+            });
         let mut command_data_chained_subcommand_indexes = Vec::new();
-        if ctx.has_chain {
+        if overloads.len() > BEDROCK_MAX_OVERLOADS
+            || ctx.has_chain
+                && chain.as_ref().is_none_or(|data| {
+                    data.subcommand_values.len() > BEDROCK_MAX_CHAIN_RELATIONSHIPS
+                })
+        {
+            ctx.enum_values.truncate(enum_value_start);
+            ctx.enums.truncate(enum_start);
+            chained_subcommand_values.truncate(chained_value_start);
+            overloads = vec![raw_bedrock_overload(node.command().is_some())];
+        } else if let Some(chain) = chain {
             command_data_chained_subcommand_indexes.push(ctx.chain_index);
-            chained_subcommand_data.push(build_chained_subcommand(
-                &name,
-                &mut overloads,
-                &ctx,
-                &mut chained_subcommand_values,
-            ));
+            chained_subcommand_data.push(chain);
         }
 
         commands.push(CommandData {
@@ -254,7 +299,7 @@ pub fn send_bedrock_commands_packet(
         });
     }
 
-    let packet = CAvailableCommands {
+    CAvailableCommands {
         enum_values,
         chained_subcommand_values,
         post_fixes: Vec::new(),
@@ -263,12 +308,18 @@ pub fn send_bedrock_commands_packet(
         commands,
         soft_enums: Vec::new(),
         constraints: Vec::new(),
-    };
+    }
+}
 
-    if let crate::net::ClientPlatform::Bedrock(bedrock_client) = player.client.as_ref()
-        && let Ok(data) = bedrock_client.serialize_packet(&packet)
-    {
-        bedrock_client.try_enqueue_packet(data);
+fn raw_bedrock_overload(is_optional: bool) -> OverloadData {
+    OverloadData {
+        is_chaining: false,
+        parameter_data: vec![ParamData {
+            name: "arguments".into(),
+            parse_symbol: arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_RAW_TEXT,
+            is_optional,
+            options: 0,
+        }],
     }
 }
 
@@ -277,8 +328,9 @@ fn build_gamerule_overloads(
     child_ids: &[NodeId],
     ctx: &mut BuilderContext,
 ) -> Option<Vec<OverloadData>> {
-    const VALUE_SYMBOL: u32 = arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_INT;
     let mut names = Vec::with_capacity(child_ids.len());
+    let mut boolean_names = Vec::new();
+    let mut integer_names = Vec::new();
     for id in child_ids {
         let branch = *tree.get(id.0.get() - 1)?;
         if !branch.requirements().evaluate(ctx.source) {
@@ -298,7 +350,6 @@ fn build_gamerule_overloads(
             || rule.redirect.is_some()
             || rule.owned.command.is_none()
             || argument.meta.name != "value"
-            || bedrock_param_type(&argument.meta.argument_type.client_side_parser()) != VALUE_SYMBOL
             || value.redirect().is_some()
             || value.command().is_none()
             || !value.children_ref().is_empty()
@@ -306,39 +357,57 @@ fn build_gamerule_overloads(
         {
             return None;
         }
-        names.push(rule.meta.literal.to_string());
+        let setter_names = match argument.meta.argument_type.client_side_parser() {
+            ArgumentType::Bool => &mut boolean_names,
+            ArgumentType::Integer { .. } => &mut integer_names,
+            _ => return None,
+        };
+        let name = rule.meta.literal.to_string();
+        setter_names.push(name.clone());
+        names.push(name);
     }
     if names.is_empty() {
         return None;
     }
 
-    // All permitted rules have the same two Bedrock signatures. A shared enum
-    // advertises every name without a separate pair of overloads per rule.
-    let index = ensure_command_enum(ctx.enums, ctx.enum_values, "GameRule", &names) as u32;
-    let rule = ParamData {
+    // Query any permitted rule. Group setters by the argument that their parser accepts.
+    let rule = |parse_symbol| ParamData {
         name: "rule".into(),
-        parse_symbol: arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_ENUM | index,
+        parse_symbol,
         is_optional: false,
         options: 0,
     };
-    Some(vec![
-        OverloadData {
-            is_chaining: false,
-            parameter_data: vec![rule.clone()],
-        },
-        OverloadData {
+    let mut overloads = vec![OverloadData {
+        is_chaining: false,
+        parameter_data: vec![rule(bedrock_enum_symbol(ctx, "GameRule", &names))],
+    }];
+    for (name, rules, boolean) in [
+        ("BooleanGameRule", boolean_names, true),
+        ("IntegerGameRule", integer_names, false),
+    ] {
+        if rules.is_empty() {
+            continue;
+        }
+        let rule_symbol = bedrock_enum_symbol(ctx, name, &rules);
+        let value_symbol = if boolean {
+            bedrock_boolean_symbol(ctx)
+        } else {
+            arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_INT
+        };
+        overloads.push(OverloadData {
             is_chaining: false,
             parameter_data: vec![
-                rule,
+                rule(rule_symbol),
                 ParamData {
                     name: "value".into(),
-                    parse_symbol: VALUE_SYMBOL,
+                    parse_symbol: value_symbol,
                     is_optional: false,
                     options: 0,
                 },
             ],
-        },
-    ])
+        });
+    }
+    Some(overloads)
 }
 
 fn build_chained_subcommand(
@@ -348,18 +417,16 @@ fn build_chained_subcommand(
     names: &mut Vec<String>,
 ) -> ChainedSubcommandData {
     let mut relationships: Vec<ChainedSubcommandRelationship> = Vec::new();
-    let enum_flags = arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_ENUM;
     for overload in overloads {
         overload.is_chaining = true;
         let Some(first) = overload.parameter_data.first() else {
             continue;
         };
-        if first.parse_symbol & enum_flags != enum_flags {
+        let Some(enum_index) = bedrock_literal_enum_index(first, ctx) else {
             continue;
-        }
+        };
         // Literal parameters map to one fixed enum value. The chain table links
         // each subcommand name to that parameter's enum index.
-        let enum_index = first.parse_symbol & !enum_flags;
         let enum_value = ctx.enums[enum_index as usize].values[0];
         let label = &ctx.enum_values[enum_value as usize];
         let index = VarUInt(ensure_enum_value(names, label));
@@ -415,6 +482,9 @@ fn collect_overloads_from_attached(
     ctx: &mut BuilderContext,
 ) {
     for &child_id in child_ids {
+        if overloads.len() > BEDROCK_MAX_OVERLOADS {
+            return;
+        }
         let idx = child_id.0.get() - 1;
         let Some(node) = tree.get(idx) else { continue };
         if !node.requirements().evaluate(ctx.source) {
@@ -426,7 +496,7 @@ fn collect_overloads_from_attached(
             AttachedNode::Command(cmd) => bedrock_literal_parameter(&cmd.meta.literal, ctx),
             AttachedNode::Argument(arg) => ParamData {
                 name: arg.meta.name.to_string(),
-                parse_symbol: bedrock_param_type(&arg.meta.argument_type.client_side_parser()),
+                parse_symbol: bedrock_param_type(&arg.meta.argument_type.client_side_parser(), ctx),
                 is_optional: false,
                 options: 0,
             },
@@ -437,7 +507,7 @@ fn collect_overloads_from_attached(
         let executable = node.command().is_some();
         let redirect = node.redirect();
         let chains = redirect == Some(Redirection::Local(ctx.signature_id))
-            && params[0].parse_symbol & arg_flags::ARG_FLAG_ENUM != 0;
+            && bedrock_literal_enum_index(&params[0], ctx).is_some();
         if executable && !chains {
             overloads.push(OverloadData {
                 is_chaining: false,
@@ -482,18 +552,31 @@ fn collect_overloads_from_attached(
 }
 
 fn bedrock_literal_parameter(name: &str, ctx: &mut BuilderContext) -> ParamData {
-    let enum_idx = ensure_command_enum(
-        ctx.enums,
-        ctx.enum_values,
-        &format!("SubCommand_{name}"),
-        &[name.to_string()],
-    );
     ParamData {
         name: name.to_string(),
-        parse_symbol: arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_ENUM | enum_idx as u32,
+        parse_symbol: bedrock_enum_symbol(ctx, &format!("SubCommand_{name}"), &[name]),
         is_optional: false,
         options: 0,
     }
+}
+
+fn bedrock_literal_enum_index(param: &ParamData, ctx: &BuilderContext) -> Option<u32> {
+    let flags = arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_ENUM;
+    if param.parse_symbol & flags != flags {
+        return None;
+    }
+    let index = param.parse_symbol & !flags;
+    let data = ctx.enums.get(index as usize)?;
+    (data.name.starts_with("SubCommand_") && data.values.len() == 1).then_some(index)
+}
+
+fn bedrock_boolean_symbol(ctx: &mut BuilderContext) -> u32 {
+    bedrock_enum_symbol(ctx, "Boolean", &["true", "false"])
+}
+
+fn bedrock_enum_symbol(ctx: &mut BuilderContext, name: &str, values: &[impl AsRef<str>]) -> u32 {
+    let index = ensure_command_enum(ctx.enums, ctx.enum_values, name, values);
+    arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_ENUM | index as u32
 }
 
 fn ensure_enum_value(enum_values: &mut Vec<String>, value: &str) -> u32 {
@@ -511,7 +594,7 @@ fn ensure_command_enum(
     enums: &mut Vec<EnumData>,
     enum_values: &mut Vec<String>,
     name: &str,
-    values: &[String],
+    values: &[impl AsRef<str>],
 ) -> usize {
     if let Some(pos) = enums.iter().position(|e| e.name == name) {
         return pos;
@@ -521,20 +604,20 @@ fn ensure_command_enum(
         name: name.to_string(),
         values: values
             .iter()
-            .map(|val| ensure_enum_value(enum_values, val))
+            .map(|val| ensure_enum_value(enum_values, val.as_ref()))
             .collect(),
     });
 
     enums.len() - 1
 }
 
-const fn bedrock_param_type(arg: &ArgumentType) -> u32 {
+fn bedrock_param_type(arg: &ArgumentType, ctx: &mut BuilderContext) -> u32 {
     let base = match arg {
         ArgumentType::Integer { .. } | ArgumentType::Long { .. } | ArgumentType::Time { .. } => {
             arg_types::ARG_TYPE_INT
         }
         ArgumentType::Float { .. } | ArgumentType::Double { .. } => arg_types::ARG_TYPE_FLOAT,
-        ArgumentType::Bool => arg_types::ARG_TYPE_INT,
+        ArgumentType::Bool => return bedrock_boolean_symbol(ctx),
         ArgumentType::Entity { .. }
         | ArgumentType::GameProfile
         | ArgumentType::ScoreHolder { .. } => arg_types::ARG_TYPE_TARGET,
@@ -556,4 +639,183 @@ const fn bedrock_param_type(arg: &ArgumentType) -> u32 {
         _ => arg_types::ARG_TYPE_STRING,
     };
     base | arg_flags::ARG_FLAG_VALID
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+    use std::io;
+
+    use sculith_command::{
+        argument_builder::{ArgumentBuilder, argument, command, literal},
+        argument_types::core::bool::BoolArgumentType,
+        context::command_context::CommandContext,
+    };
+    use sculith_util::PermissionLvl;
+
+    use crate::{
+        command::CommandSender,
+        net::bedrock::{BedrockClient, play_input_session},
+    };
+
+    use super::*;
+
+    fn advertised<'a>(catalog: &'a CAvailableCommands, name: &str) -> io::Result<&'a CommandData> {
+        catalog
+            .commands
+            .iter()
+            .find(|command| command.name == name)
+            .ok_or_else(|| io::Error::other(format!("missing Bedrock command {name}")))
+    }
+
+    fn choices(catalog: &CAvailableCommands, symbol: u32) -> BTreeSet<&str> {
+        let flags = arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_ENUM;
+        assert_eq!(symbol & flags, flags);
+        catalog.enum_data[(symbol & !flags) as usize]
+            .values
+            .iter()
+            .map(|&value| catalog.enum_values[value as usize].as_str())
+            .collect()
+    }
+
+    fn assert_stock_catalog(stock: &CAvailableCommands) -> io::Result<()> {
+        assert!(
+            stock
+                .commands
+                .iter()
+                .all(|command| command.overloads.len() <= BEDROCK_MAX_OVERLOADS)
+        );
+        let mut wire = Vec::new();
+        BedrockClient::write_raw_packet(stock, &mut wire)?;
+        assert!(wire.len() > 8 * 1024);
+
+        let execute = advertised(stock, "execute")?;
+        assert!(execute.overloads.len() > 1);
+        assert!(
+            execute
+                .overloads
+                .iter()
+                .any(|overload| overload.is_chaining)
+        );
+        let [chain] = execute.command_data_chained_subcommand_indexes.as_slice() else {
+            return Err(io::Error::other("expected the execute chain"));
+        };
+        let subcommands = &stock.chained_subcommand_data[*chain as usize].subcommand_values;
+        for name in ["as", "run"] {
+            assert!(subcommands.iter().any(|relationship| {
+                stock.chained_subcommand_values[relationship.index.0 as usize] == name
+            }));
+        }
+
+        let gamerule = advertised(stock, "gamerule")?;
+        let [query, set_boolean, set_integer] = gamerule.overloads.as_slice() else {
+            return Err(io::Error::other(
+                "expected query and two typed gamerule setters",
+            ));
+        };
+        let [rule] = query.parameter_data.as_slice() else {
+            return Err(io::Error::other("expected the rule enum argument"));
+        };
+        let [boolean_rule, boolean_value] = set_boolean.parameter_data.as_slice() else {
+            return Err(io::Error::other(
+                "expected boolean rule and value arguments",
+            ));
+        };
+        let [integer_rule, integer_value] = set_integer.parameter_data.as_slice() else {
+            return Err(io::Error::other(
+                "expected integer rule and value arguments",
+            ));
+        };
+        let all_names = choices(stock, rule.parse_symbol);
+        let boolean_names = choices(stock, boolean_rule.parse_symbol);
+        let integer_names = choices(stock, integer_rule.parse_symbol);
+        assert!(boolean_names.is_disjoint(&integer_names));
+        assert_eq!(
+            all_names,
+            boolean_names.union(&integer_names).copied().collect()
+        );
+        assert!(boolean_names.contains("spawn_mobs") && boolean_names.contains("spawn_monsters"));
+        assert!(integer_names.contains("random_tick_speed"));
+        assert_eq!(
+            choices(stock, boolean_value.parse_symbol),
+            BTreeSet::from(["true", "false"])
+        );
+        assert_eq!(
+            integer_value.parse_symbol,
+            arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_INT
+        );
+        assert!(advertised(stock, "give")?.overloads.iter().any(|overload| {
+            overload.parameter_data.first().is_some_and(|param| {
+                param.parse_symbol == arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_TARGET
+            })
+        }));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn operator_catalog_preserves_stock_arguments_and_bounds_individual_overloads()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&directory).await;
+        player.permission_lvl.store(PermissionLvl::Four);
+        let source = CommandSender::Player(player).into_source(&server);
+        assert_stock_catalog(&build_bedrock_catalog(
+            &server.command_dispatcher.load(),
+            &source,
+        ))?;
+
+        let mut dispatcher = CommandDispatcher::new();
+        for (name, branches) in [
+            ("within_limit", BEDROCK_MAX_OVERLOADS),
+            ("over_limit", BEDROCK_MAX_OVERLOADS + 1),
+        ] {
+            let mut root = command::<CommandSource>(name, "test overload limits");
+            for index in 0..branches {
+                root = root.then(
+                    literal(format!("{name}_{index}"))
+                        .executes(|_: &CommandContext<'_, CommandSource>| Ok(1)),
+                );
+            }
+            dispatcher.register(root);
+        }
+        let toggle = NodeId::from(
+            dispatcher.register(
+                command::<CommandSource>("toggle", "test boolean values").then(
+                    argument("enabled", BoolArgumentType)
+                        .executes(|_: &CommandContext<'_, CommandSource>| Ok(1)),
+                ),
+            ),
+        );
+        for child in dispatcher.tree.get_children(toggle) {
+            dispatcher.tree[child].set_redirect(Some(Redirection::Local(toggle)));
+        }
+        let custom = build_bedrock_catalog(&dispatcher, &source);
+        let valid = advertised(&custom, "within_limit")?;
+        assert_eq!(valid.overloads.len(), BEDROCK_MAX_OVERLOADS);
+        assert_eq!(custom.enum_values.len(), BEDROCK_MAX_OVERLOADS + 2);
+        let toggle = advertised(&custom, "toggle")?;
+        assert!(toggle.command_data_chained_subcommand_indexes.is_empty());
+        assert!(!toggle.overloads[0].is_chaining);
+        assert_eq!(
+            choices(&custom, toggle.overloads[0].parameter_data[0].parse_symbol),
+            BTreeSet::from(["true", "false"])
+        );
+        let overflow = advertised(&custom, "over_limit")?;
+        let [overload] = overflow.overloads.as_slice() else {
+            return Err(io::Error::other("expected one bounded overload").into());
+        };
+        let [argument] = overload.parameter_data.as_slice() else {
+            return Err(io::Error::other("expected one raw argument").into());
+        };
+        assert_eq!(
+            argument.parse_symbol,
+            arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_RAW_TEXT
+        );
+        assert!(!argument.is_optional);
+
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
 }
