@@ -229,6 +229,7 @@ pub fn send_bedrock_commands_packet(
             &tree_nodes,
             &child_ids,
             node.command().is_some(),
+            name == "gamerule" && child_id == signature_id,
             &mut ctx,
         );
         let mut command_data_chained_subcommand_indexes = Vec::new();
@@ -271,6 +272,75 @@ pub fn send_bedrock_commands_packet(
     }
 }
 
+fn build_gamerule_overloads(
+    tree: &[&AttachedNode],
+    child_ids: &[NodeId],
+    ctx: &mut BuilderContext,
+) -> Option<Vec<OverloadData>> {
+    const VALUE_SYMBOL: u32 = arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_INT;
+    let mut names = Vec::with_capacity(child_ids.len());
+    for id in child_ids {
+        let branch = *tree.get(id.0.get() - 1)?;
+        if !branch.requirements().evaluate(ctx.source) {
+            continue;
+        }
+        let AttachedNode::Literal(rule) = branch else {
+            return None;
+        };
+        let mut children = rule.children.values();
+        let value = *tree.get(children.next()?.0.get() - 1)?;
+        let AttachedNode::Argument(argument) = value else {
+            return None;
+        };
+        // Let the general builder advertise extended rule branches and custom
+        // setter permissions when they differ from the stock getter/setter shape.
+        if children.next().is_some()
+            || rule.redirect.is_some()
+            || rule.owned.command.is_none()
+            || argument.meta.name != "value"
+            || bedrock_param_type(&argument.meta.argument_type.client_side_parser()) != VALUE_SYMBOL
+            || value.redirect().is_some()
+            || value.command().is_none()
+            || !value.children_ref().is_empty()
+            || !value.requirements().evaluate(ctx.source)
+        {
+            return None;
+        }
+        names.push(rule.meta.literal.to_string());
+    }
+    if names.is_empty() {
+        return None;
+    }
+
+    // All permitted rules have the same two Bedrock signatures. A shared enum
+    // advertises every name without a separate pair of overloads per rule.
+    let index = ensure_command_enum(ctx.enums, ctx.enum_values, "GameRule", &names) as u32;
+    let rule = ParamData {
+        name: "rule".into(),
+        parse_symbol: arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_ENUM | index,
+        is_optional: false,
+        options: 0,
+    };
+    Some(vec![
+        OverloadData {
+            is_chaining: false,
+            parameter_data: vec![rule.clone()],
+        },
+        OverloadData {
+            is_chaining: false,
+            parameter_data: vec![
+                rule,
+                ParamData {
+                    name: "value".into(),
+                    parse_symbol: VALUE_SYMBOL,
+                    is_optional: false,
+                    options: 0,
+                },
+            ],
+        },
+    ])
+}
+
 fn build_chained_subcommand(
     name: &str,
     overloads: &mut [OverloadData],
@@ -310,8 +380,16 @@ fn build_overloads_from_attached_nodes(
     tree: &[&AttachedNode],
     child_ids: &[NodeId],
     is_root_executable: bool,
+    is_gamerule: bool,
     ctx: &mut BuilderContext,
 ) -> Vec<OverloadData> {
+    if is_gamerule
+        && !is_root_executable
+        && let Some(overloads) = build_gamerule_overloads(tree, child_ids, ctx)
+    {
+        return overloads;
+    }
+
     let mut overloads = Vec::new();
     if is_root_executable {
         overloads.push(OverloadData {

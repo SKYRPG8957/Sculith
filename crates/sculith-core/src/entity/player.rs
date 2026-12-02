@@ -4615,8 +4615,10 @@ impl Player {
         command_dispatcher: &CommandDispatcher,
     ) {
         if let ClientPlatform::Bedrock(_) = self.client.as_ref() {
-            self.send_abilities_update();
             client_suggestions::send_bedrock_commands_packet(self, server, command_dispatcher);
+            // Bedrock refreshes the command catalog before the ability update
+            // that exposes newly unlocked commands to the client.
+            self.send_abilities_update();
         } else {
             self.send_permission_lvl_update();
             client_suggestions::send_c_commands_packet(self, server, command_dispatcher);
