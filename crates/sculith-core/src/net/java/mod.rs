@@ -1402,3 +1402,109 @@ impl JavaClient {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::data::VanillaData;
+    use pumpkin_data::dimension::Dimension;
+    use sculith_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig};
+    use sculith_protocol::java::client::play::CUpdateTime;
+    use sculith_util::GameMode;
+
+    #[tokio::test]
+    async fn coordinated_ticks_publish_the_clients_world_age()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let basic = BasicConfiguration {
+            default_level_name: folder.path().join("world").to_string_lossy().into_owned(),
+            allow_nether: false,
+            allow_end: false,
+            ..Default::default()
+        };
+        let mut advanced = AdvancedConfiguration::default();
+        advanced.world.generator = sculith_config::world::WorldPreset::Flat;
+        let server = Server::new(
+            basic,
+            advanced,
+            TelemetryConfig::default(),
+            VanillaData::default(),
+            Vec::new(),
+        )
+        .await?;
+        let main = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let named = server.try_create_world("copy".into(), Dimension::OVERWORLD)?;
+        let mut queues = Vec::new();
+        for (id, world, age) in [(1, &main, 91), (2, &named, 691)] {
+            world
+                .level_time
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .world_age = age;
+            let pending = PendingConnection::from_transport(
+                Box::new(tokio::io::empty()),
+                Box::new(tokio::io::sink()),
+                std::net::SocketAddr::from(([127, 0, 0, 1], 0)),
+                id,
+                PacketRateLimiter::new(false, 0.0, 0.0),
+                Arc::downgrade(&server),
+            );
+            pending.connection_state.store(ConnectionState::Play);
+            let profile = GameProfile {
+                id: uuid::Uuid::new_v4(),
+                name: format!("Clock{id}"),
+                properties: ArcSwap::default(),
+                profile_actions: None,
+            };
+            let config = PlayerConfig::default();
+            let mut client = JavaClient::from_pending(pending, profile.clone(), config.clone());
+            queues.push(
+                client
+                    .outgoing_packet_queue_recv
+                    .take()
+                    .ok_or("Java packet queue missing")?,
+            );
+            let player = Arc::new(Player::new(
+                Arc::new(ClientPlatform::Java(client)),
+                profile,
+                config,
+                world,
+                GameMode::Survival,
+            ));
+            world.players.store(Arc::new(vec![player]));
+        }
+
+        server.tick_rate_manager.set_frozen(&server, true);
+        let mut updates = Vec::new();
+        for stepping in [false, true] {
+            if stepping {
+                assert!(server.tick_rate_manager.step_game_if_paused(&server, 1));
+            }
+            server.tick_rate_manager.tick();
+            server.tick_count.store(19, Ordering::Relaxed);
+            server.tick();
+            for queue in &mut queues {
+                let mut clock_packets = Vec::new();
+                while let Ok(packet) = queue.try_recv() {
+                    if let OutgoingPacket::Data { data, .. } = packet {
+                        let mut payload = data.as_ref();
+                        if payload.get_var_int()?.0 == CUpdateTime::to_id(CURRENT_MC_VERSION) {
+                            clock_packets.push((payload.get_i64_be()?, payload.get_var_int()?.0));
+                        }
+                    }
+                }
+                updates.push(clock_packets);
+            }
+        }
+        for world in [&main, &named] {
+            world.players.store(Arc::default());
+        }
+        server.shutdown().await;
+
+        assert_eq!(
+            updates,
+            [vec![(91, 0)], vec![(691, 0)], vec![(91, 0)], vec![(691, 0)]]
+        );
+        Ok(())
+    }
+}

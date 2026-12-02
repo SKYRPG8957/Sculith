@@ -1764,16 +1764,13 @@ impl Server {
         world.flush_block_updates();
     }
 
-    /// Vanilla `tickChildren` "timeSync": every 20 ticks, also while frozen.
-    /// Sync before `tickTime()`. `tick_count + 1` is this vanilla tick.
+    /// Publishes each world's clock before advancing a coordinated tick, including while frozen.
+    /// `tick_count + 1` is the tick being processed.
     fn sync_game_time(&self) {
-        if self.tick_count.load(Ordering::Relaxed).wrapping_add(1) % 20 == 0
-            && let Some(overworld) =
-                self.worlds.load().iter().find(|world| {
-                    world.dimension.minecraft_name == Dimension::OVERWORLD.minecraft_name
-                })
-        {
-            overworld.force_game_time_synchronization(self);
+        if self.tick_count.load(Ordering::Relaxed).wrapping_add(1) % 20 == 0 {
+            for world in self.worlds.load().iter().filter(|world| world.is_open()) {
+                world.synchronize_local_time();
+            }
         }
     }
 
