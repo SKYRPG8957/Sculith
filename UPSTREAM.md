@@ -27,3 +27,7 @@ storage version. [Dragonfly chest serialization](https://github.com/df-mc/dragon
 Sculith's Bedrock plugin particle mapping follows the simple particle events
 used by Dragonfly and the legacy particle event mask defined by Gophertunnel.
 Both projects use the MIT license. [Dragonfly mapping](https://github.com/df-mc/dragonfly/blob/0f9a3a5736267db60bf46e92d408f81be1de9a64/server/session/world.go#L437-L512) · [Dragonfly license](https://github.com/df-mc/dragonfly/blob/0f9a3a5736267db60bf46e92d408f81be1de9a64/LICENSE) · [Gophertunnel event mask](https://github.com/Sandertv/gophertunnel/blob/e2251a60f71d/minecraft/protocol/packet/level_event.go#L247) · [Gophertunnel license](https://github.com/Sandertv/gophertunnel/blob/e2251a60f71d/LICENSE)
+
+Bedrock template export follows Dragonfly's representation of source water in
+the second storage layer when a waterloggable block occupies the foreground.
+[Dragonfly liquid placement](https://github.com/df-mc/dragonfly/blob/0f9a3a5736267db60bf46e92d408f81be1de9a64/server/world/world.go#L599-L635) · [Subchunk disk encoding](https://github.com/df-mc/dragonfly/blob/0f9a3a5736267db60bf46e92d408f81be1de9a64/server/world/chunk/encode.go#L57-L73) · [MIT license](https://github.com/df-mc/dragonfly/blob/0f9a3a5736267db60bf46e92d408f81be1de9a64/LICENSE)

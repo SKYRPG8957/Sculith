@@ -1177,6 +1177,200 @@ fn exports_native_block_changes_and_keeps_the_template_copy_safe() {
     assert_eq!(snapshot(&shared), before);
 }
 
+type LocalBlock = (usize, i32, usize);
+const WATERLOGGING_CELLS: [LocalBlock; 4] = [(3, -60, 11), (7, -60, 13), (10, -59, 1), (8, -44, 5)];
+
+fn single_block_layer(entry: &[u8], cells: &[LocalBlock]) -> Vec<u8> {
+    let mut words = [0u32; 128];
+    for &(x, y, z) in cells {
+        let index = (x * 16 + z) * 16 + y.rem_euclid(16) as usize;
+        words[index / 32] |= 1 << (index % 32);
+    }
+    let mut layer = vec![2]; // One bit per block in a disk palette.
+    for word in words {
+        layer.extend_from_slice(&word.to_le_bytes());
+    }
+    layer.extend_from_slice(&2u32.to_le_bytes());
+    block_entry(&mut layer, "minecraft:air", &[0]);
+    layer.extend_from_slice(entry);
+    layer
+}
+
+struct WaterloggingFixture {
+    primary: [Vec<u8>; 2],
+    source_water: Vec<u8>,
+    biomes: Vec<u8>,
+}
+
+impl WaterloggingFixture {
+    fn write(template: &Path, pos: Vector2<i32>) -> Result<Self, Error> {
+        write_world(template, false, FLAT_LAYERS);
+        let [drain, retain, fill, create] = WATERLOGGING_CELLS;
+        let slab_layer = |half, cells: &[LocalBlock]| {
+            let mut states = Vec::new();
+            string_tag(&mut states, "minecraft:vertical_half", half);
+            states.push(0);
+            let mut entry = Vec::new();
+            block_entry(&mut entry, "minecraft:oak_slab", &states);
+            assert_eq!(entry.pop(), Some(0));
+            named_tag(
+                &mut entry,
+                sculith_nbt::INT_ID,
+                "version",
+                &17959425i32.to_le_bytes(),
+            );
+            entry.push(0);
+            single_block_layer(&entry, cells)
+        };
+        let primary = [
+            slab_layer("bottom", &[drain, retain, fill]),
+            slab_layer("top", &[create]),
+        ];
+        let mut states = Vec::new();
+        named_tag(&mut states, sculith_nbt::INT_ID, "liquid_depth", &[0; 4]);
+        states.push(0);
+        let mut source_water = Vec::new();
+        block_entry(&mut source_water, "minecraft:flowing_water", &states);
+        let secondary = single_block_layer(&source_water, &[drain, retain]);
+
+        let db = DB::open(template.join("db"), bedrock_db_options())?;
+        let mut key = [0; 14];
+        let tag = SavedDimension::Overworld.write_column_prefix(pos, &mut key);
+        key[tag] = BIOMES;
+        let biomes = db
+            .try_get(&key[..=tag])?
+            .ok_or_else(|| invalid("missing fixture biomes"))?;
+        key[tag] = SUBCHUNK;
+        for (i, y) in [-4i8, -3].into_iter().enumerate() {
+            key[tag + 1] = y.cast_unsigned();
+            let mut raw = vec![9, if i == 0 { 2 } else { 1 }, y.cast_unsigned()];
+            raw.extend_from_slice(&primary[i]);
+            if i == 0 {
+                raw.extend_from_slice(&secondary);
+            }
+            db.put(&key[..tag + 2], &raw)?;
+        }
+        db.close()?;
+        Ok(Self {
+            primary,
+            source_water,
+            biomes,
+        })
+    }
+
+    fn assert_export(&self, output: &Path, pos: Vector2<i32>) -> Result<(), Error> {
+        let db = DB::open(output.join("db"), bedrock_db_options())?;
+        let mut key = [0; 14];
+        let tag = SavedDimension::Overworld.write_column_prefix(pos, &mut key);
+        key[tag] = BIOMES;
+        assert_eq!(
+            db.try_get(&key[..=tag])?.as_deref(),
+            Some(self.biomes.as_slice())
+        );
+        key[tag] = SUBCHUNK;
+        for (i, y) in [-4i8, -3].into_iter().enumerate() {
+            key[tag + 1] = y.cast_unsigned();
+            let raw = db
+                .try_get(&key[..tag + 2])?
+                .ok_or_else(|| invalid("missing exported subchunk"))?;
+            assert_eq!(&raw[..3], &[9, 2, y.cast_unsigned()]);
+            let end_of_primary = 3 + self.primary[i].len();
+            assert_eq!(&raw[3..end_of_primary], self.primary[i].as_slice());
+            if i == 0 {
+                assert!(
+                    raw[end_of_primary..]
+                        .windows(self.source_water.len())
+                        .any(|entry| entry == self.source_water.as_slice())
+                );
+            }
+        }
+        db.close()?;
+        Ok(())
+    }
+}
+
+#[test]
+fn exports_waterlogging_changes_in_secondary_layers() -> Result<(), Box<dyn std::error::Error>> {
+    use sculith_data::{Property, block_properties::SlabType};
+
+    let directory = tempfile::tempdir()?;
+    let template = directory.path().join("bedrock");
+    let shared = directory.path().join("sculith");
+    let output = directory.path().join("exported");
+    let reimported = directory.path().join("reimported");
+    let pos = Vector2::new(-1, 0);
+    let fixture = WaterloggingFixture::write(&template, pos)?;
+    let template_before = snapshot(&template);
+    import_terrain(&template, &shared)?;
+
+    let slab = |half, waterlogged| {
+        Block::OAK_SLAB
+            .state_from_properties(&[Property::SlabType(half), Property::Waterlogged(waterlogged)])
+            .map(|state| state.id)
+            .ok_or("missing fixture slab state")
+    };
+    let dry = slab(SlabType::Bottom, false)?;
+    let wet = slab(SlabType::Bottom, true)?;
+    let dry_top = slab(SlabType::Top, false)?;
+    let wet_top = slab(SlabType::Top, true)?;
+    let changes = [(wet, dry), (wet, wet), (dry, wet), (dry_top, wet_top)];
+    let region_pos = region_of(pos);
+    let index = region_chunk_index(pos);
+    let open_chunk = |world: &Path| -> Result<_, Box<dyn std::error::Error>> {
+        let path = world
+            .join("region")
+            .join(AnvilRegion::file_name(region_pos));
+        let region = AnvilRegion::open(&path, region_pos)?;
+        let raw = region.read_chunk(index)?.ok_or("missing imported chunk")?;
+        let chunk = ChunkData::internal_from_bytes(&AnvilRegion::decode_chunk(raw)?, pos)?;
+        Ok((region, chunk))
+    };
+    let (mut region, chunk) = open_chunk(&shared)?;
+    for ((x, y, z), (before, after)) in WATERLOGGING_CELLS.into_iter().zip(changes) {
+        assert_eq!(chunk.section.set_block_absolute_y(x, y, z, after), before);
+    }
+    let mut save_edits = || -> Result<(), Box<dyn std::error::Error>> {
+        let raw =
+            AnvilRegion::encode_chunk(chunk.internal_to_bytes(), &AnvilChunkConfig::default())?;
+        region.stage_chunk(index, raw);
+        region.flush(true)?;
+        Ok(())
+    };
+    save_edits()?;
+    let shared_before = snapshot(&shared);
+    assert_eq!(
+        export_world_edits(&template, &shared, &output)?.block_columns_updated,
+        1
+    );
+    assert_eq!(snapshot(&template), template_before);
+    assert_eq!(snapshot(&shared), shared_before);
+
+    fixture.assert_export(&output, pos)?;
+    import_terrain(&output, &reimported)?;
+    let (_, roundtrip) = open_chunk(&reimported)?;
+    for ((x, y, z), (_, expected)) in WATERLOGGING_CELLS.into_iter().zip(changes) {
+        assert_eq!(
+            roundtrip.section.get_block_absolute_y(x, y, z),
+            Some(expected)
+        );
+    }
+
+    let (x, y, z) = WATERLOGGING_CELLS[0];
+    chunk.section.set_block_absolute_y(x, y, z, wet_top);
+    save_edits()?;
+    let rejected = directory.path().join("rejected");
+    let shared_before_rejection = snapshot(&shared);
+    let result = export_world_edits(&template, &shared, &rejected);
+    assert!(
+        matches!(&result, Err(error) if error.to_string().contains("unsupported terrain edit")),
+        "{result:?}"
+    );
+    assert!(!rejected.exists());
+    assert_eq!(snapshot(&template), template_before);
+    assert_eq!(snapshot(&shared), shared_before_rejection);
+    Ok(())
+}
+
 #[test]
 fn distinguishes_saved_dimensions_at_the_same_coordinates() {
     let directory = tempfile::tempdir().unwrap();

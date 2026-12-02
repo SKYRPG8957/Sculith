@@ -192,8 +192,9 @@ fn export_columns(
             let shared = read_storage_chunk(&mut region, &folders.region_folder, region_pos, pos)
                 .map_err(|error| dimension.chunk_error(pos, error))?;
             if let Some(states) = block_states {
-                let edited = export_column_blocks(db, dimension, &original, &shared, states)
-                    .map_err(|error| dimension.chunk_error(pos, error))?;
+                let edited =
+                    export_column_blocks(db, dimension, &original, &shared, states, terrain)
+                        .map_err(|error| dimension.chunk_error(pos, error))?;
                 block_columns_updated += usize::from(edited);
             }
             if has_storage && let Some(record) = record {

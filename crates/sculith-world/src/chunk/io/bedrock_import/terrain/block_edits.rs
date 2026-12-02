@@ -11,12 +11,12 @@ use crate::chunk::{ChunkData, palette::BlockPalette};
 
 use super::super::{BIOMES, DB, Error, SUBCHUNK, SavedDimension, invalid};
 use super::{
-    bedrock_index,
-    disk_write::{DiskBlockStates, rewrite_subchunk},
+    TerrainRegistry, bedrock_index,
+    disk_write::{BlockEdit, DiskBlockStates, rewrite_subchunk},
 };
 
 const PENDING_TICKS: u8 = 0x33;
-type SectionChanges = Vec<(usize, BlockStateId)>;
+type SectionChanges = Vec<(usize, BlockEdit)>;
 
 struct ColumnChanges {
     sections: Vec<SectionChanges>,
@@ -65,15 +65,19 @@ impl ColumnChanges {
             .ok_or_else(|| invalid("block edits outside the native dimension height"))?;
         let old_block = old.to_state();
         let new_block = new.to_state();
-        if !plain_edit(old_block) || !plain_edit(new_block) {
-            return Err(invalid(format!(
-                "unsupported terrain edit from {} to {}",
-                old.to_block().name,
-                new.to_block().name
-            )));
-        }
-        self.changes_height[z * 16 + x] |= old_block.opacity != new_block.opacity;
-        section.push((bedrock_index(x, y, z), new));
+        let edit = if plain_edit(old_block) && plain_edit(new_block) {
+            self.changes_height[z * 16 + x] |= old_block.opacity != new_block.opacity;
+            BlockEdit::ReplaceDry(new)
+        } else {
+            waterlogging_edit(old_block, new_block).ok_or_else(|| {
+                invalid(format!(
+                    "unsupported terrain edit from {} to {}",
+                    old.to_block().name,
+                    new.to_block().name
+                ))
+            })?
+        };
+        section.push((bedrock_index(x, y, z), edit));
         Ok(())
     }
 
@@ -116,6 +120,26 @@ const fn plain_edit(block: &BlockState) -> bool {
         && !block.is_liquid()
 }
 
+fn waterlogging_edit(old: &BlockState, new: &BlockState) -> Option<BlockEdit> {
+    if old.is_waterlogged() == new.is_waterlogged() {
+        return None;
+    }
+
+    let waterlogged = new.is_waterlogged();
+    let (dry, wet) = if waterlogged { (old, new) } else { (new, old) };
+    // The combined Java state includes the liquid's opacity and flags.
+    // The unchanged Bedrock foreground controls eligibility and height.
+    if !plain_edit(dry) || dry.opacity != 0 || wet.block_entity_type != u16::MAX {
+        return None;
+    }
+    wet.set_waterlogged(false)
+        .is_some_and(|state| state.id == dry.id)
+        .then_some(BlockEdit::Waterlogging {
+            dry: dry.id,
+            waterlogged,
+        })
+}
+
 fn native_height(palettes: &[BlockPalette], x: usize, z: usize) -> Result<u16, Error> {
     for (index, palette) in palettes.iter().enumerate().rev() {
         for y in (0..16).rev() {
@@ -149,6 +173,7 @@ pub(in crate::chunk::io::bedrock_import) fn export_column_blocks(
     original: &ChunkData,
     shared: &ChunkData,
     states: &DiskBlockStates,
+    registry: &TerrainRegistry,
 ) -> Result<bool, Error> {
     let old = original
         .section
@@ -199,7 +224,7 @@ pub(in crate::chunk::io::bedrock_import) fn export_column_blocks(
         key[tag + 1] = y.cast_unsigned();
         let section_key = &key[..tag + 2];
         let old = db.try_get(section_key)?;
-        let updated = rewrite_subchunk(old.as_deref(), y, changes, states)?;
+        let updated = rewrite_subchunk(old.as_deref(), y, changes, states, registry)?;
         db.put(section_key, &updated)?;
     }
     Ok(true)

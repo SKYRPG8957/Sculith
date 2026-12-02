@@ -1,6 +1,6 @@
 use std::{collections::HashMap, io::Cursor};
 
-use sculith_data::{BlockState, BlockStateId};
+use sculith_data::{Block, BlockState, BlockStateId};
 use sculith_nbt::{
     Nbt, NbtCompound,
     deserializer::{NbtReadHelper, NbtReadHelperBedrock, NbtReadHelperBedrockDisk},
@@ -13,6 +13,15 @@ use super::{
 };
 
 type DiskReader<'a> = NbtReadHelperBedrockDisk<Cursor<&'a [u8]>>;
+
+#[derive(Clone, Copy)]
+pub(super) enum BlockEdit {
+    ReplaceDry(BlockStateId),
+    Waterlogging {
+        dry: BlockStateId,
+        waterlogged: bool,
+    },
+}
 
 struct DiskState {
     preference: (bool, bool),
@@ -122,6 +131,13 @@ impl<'a> NativeLayer<'a> {
         Ok(Self { indices, palette })
     }
 
+    fn entry(&self, index: usize) -> Result<&'a [u8], Error> {
+        self.indices
+            .get(index)
+            .map(|&value| self.palette[value])
+            .ok_or_else(|| invalid("invalid edited block index"))
+    }
+
     fn replace(&mut self, index: usize, state: &'a [u8]) -> Result<(), Error> {
         let cell = self
             .indices
@@ -171,14 +187,16 @@ impl<'a> NativeLayer<'a> {
 }
 
 /// Rewrites selected block cells while retaining the native entries of other cells.
-pub(in crate::chunk::io::bedrock_import) fn rewrite_subchunk<'a>(
+pub(super) fn rewrite_subchunk<'a>(
     raw: Option<&'a [u8]>,
     y: i8,
-    changes: &[(usize, BlockStateId)],
+    changes: &[(usize, BlockEdit)],
     states: &'a DiskBlockStates,
+    registry: &TerrainRegistry,
 ) -> Result<Vec<u8>, Error> {
     let air = states.get(BlockStateId::AIR)?;
     let mut primary = NativeLayer::uniform(air);
+    let mut encoded_primary = None;
     let mut secondary = None;
     if let Some(raw) = raw {
         let mut reader = NbtReadHelperBedrockDisk::new(Cursor::new(raw));
@@ -188,7 +206,9 @@ pub(in crate::chunk::io::bedrock_import) fn rewrite_subchunk<'a>(
             return Err(invalid("invalid disk subchunk header"));
         }
         if layers > 0 {
+            let start = reader.reader().position() as usize;
             primary = NativeLayer::read(&mut reader)?;
+            encoded_primary = Some(&raw[start..reader.reader().position() as usize]);
         }
         if layers == 2 {
             secondary = Some(NativeLayer::read(&mut reader)?);
@@ -197,10 +217,38 @@ pub(in crate::chunk::io::bedrock_import) fn rewrite_subchunk<'a>(
             return Err(invalid("trailing data in subchunk"));
         }
     }
-    for &(index, value) in changes {
-        primary.replace(index, states.get(value)?)?;
-        if let Some(layer) = &mut secondary {
-            layer.replace(index, air)?;
+    for &(index, change) in changes {
+        match change {
+            BlockEdit::ReplaceDry(value) => {
+                primary.replace(index, states.get(value)?)?;
+                encoded_primary = None;
+                if let Some(layer) = &mut secondary {
+                    layer.replace(index, air)?;
+                }
+            }
+            BlockEdit::Waterlogging { dry, waterlogged } => {
+                let mut reader = DiskReader::new(Cursor::new(primary.entry(index)?));
+                // Import can promote a secondary block into an empty primary cell.
+                // A water-only edit requires the geometry to be in layer 0.
+                if registry.block(&Nbt::read(&mut reader)?.root_tag)? != dry {
+                    return Err(invalid(
+                        "Bedrock primary layer does not match the dry block state",
+                    ));
+                }
+                if waterlogged {
+                    let water = states.get(Block::WATER.default_state.id)?;
+                    secondary
+                        .get_or_insert_with(|| NativeLayer::uniform(air))
+                        .replace(index, water)?;
+                } else {
+                    secondary
+                        .as_mut()
+                        .ok_or_else(|| {
+                            invalid("missing Bedrock water layer for a waterlogged block")
+                        })?
+                        .replace(index, air)?;
+                }
+            }
         }
     }
     let mut written = vec![
@@ -208,7 +256,11 @@ pub(in crate::chunk::io::bedrock_import) fn rewrite_subchunk<'a>(
         1 + u8::from(secondary.is_some()),
         y.cast_unsigned(),
     ];
-    primary.write(&mut written);
+    if let Some(bytes) = encoded_primary {
+        written.extend_from_slice(bytes);
+    } else {
+        primary.write(&mut written);
+    }
     if let Some(layer) = secondary {
         layer.write(&mut written);
     }
@@ -218,7 +270,6 @@ pub(in crate::chunk::io::bedrock_import) fn rewrite_subchunk<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sculith_data::Block;
 
     #[test]
     fn imports_unspecified_standing_torches_and_writes_the_top_direction() {
