@@ -23,7 +23,9 @@ use crate::crafting::crafting_inventory::CraftingInventory;
 use crate::crafting::crafting_screen_handler::CraftingScreenHandler;
 use crate::crafting::recipes::RecipeFinderScreenHandler;
 use crate::inventory::Inventory;
-use crate::screen_handler::{InventoryPlayer, ScreenHandler, ScreenHandlerBehaviour};
+use crate::screen_handler::{
+    InventoryPlayer, ScreenHandler, ScreenHandlerBehaviour, sync_cursor_and_properties, sync_slots,
+};
 use crate::slot::{ArmorSlot, NormalSlot, Slot};
 use pumpkin_data::data_component_impl::{EquipmentSlot, EquipmentType, EquippableImpl};
 use pumpkin_data::item_stack::ItemStack;
@@ -40,6 +42,8 @@ pub struct PlayerScreenHandler {
     behaviour: ScreenHandlerBehaviour,
     /// The 2x2 crafting grid inventory.
     crafting_inventory: Arc<CraftingInventory>,
+    player_inventory: Arc<PlayerInventory>,
+    main_slots: Box<[Arc<dyn Slot>]>,
 }
 
 impl RecipeFinderScreenHandler for PlayerScreenHandler {}
@@ -48,6 +52,9 @@ impl CraftingScreenHandler<CraftingInventory> for PlayerScreenHandler {}
 
 // TODO: Fully implement this
 impl PlayerScreenHandler {
+    const MAIN_SLOT_START: usize = 9;
+    const MAIN_SLOT_END: usize = Self::MAIN_SLOT_START + PlayerInventory::MAIN_SIZE;
+
     /// Equipment slot order for armor display.
     const EQUIPMENT_SLOT_ORDER: [EquipmentSlot; 4] = [
         EquipmentSlot::HEAD,
@@ -98,6 +105,8 @@ impl PlayerScreenHandler {
         let mut player_screen_handler = Self {
             behaviour: ScreenHandlerBehaviour::new(sync_id, window_type),
             crafting_inventory: crafting_inventory.clone(),
+            player_inventory: player_inventory.clone(),
+            main_slots: Box::default(),
         };
 
         player_screen_handler.add_recipe_slots(crafting_inventory, provider);
@@ -115,12 +124,48 @@ impl PlayerScreenHandler {
 
         // Add main inventory and hotbar
         player_screen_handler.add_player_slots(&player_inventory);
+        player_screen_handler.main_slots = (&player_screen_handler.behaviour.slots
+            [Self::MAIN_SLOT_START..Self::MAIN_SLOT_END])
+            .into();
 
         // Offhand slot (index 40 in player inventory, 45 in screen handler)
         // TODO: onEquipStack callback for offhand
         player_screen_handler.add_slot(Arc::new(NormalSlot::new(player_inventory.clone(), 40)));
 
         player_screen_handler
+    }
+
+    fn main_slots_are_synchronized(&self) -> bool {
+        let behaviour = &self.behaviour;
+        let Some(slots) = behaviour
+            .slots
+            .get(Self::MAIN_SLOT_START..Self::MAIN_SLOT_END)
+        else {
+            return false;
+        };
+        if !slots
+            .iter()
+            .zip(self.main_slots.iter())
+            .all(|(current, original)| Arc::ptr_eq(current, original))
+        {
+            return false;
+        }
+        let Ok(stacks) = self.player_inventory.main_inventory.try_read() else {
+            return false;
+        };
+        let (hotbar, main) = stacks.split_at(PlayerInventory::HOTBAR_SIZE);
+        main.iter()
+            .chain(hotbar)
+            .enumerate()
+            .all(|(offset, stack)| {
+                let screen_slot = Self::MAIN_SLOT_START + offset;
+                behaviour.tracked_stacks[screen_slot].are_equal(stack)
+                    && (behaviour.disable_sync
+                        || behaviour.previous_tracked_stacks[screen_slot]
+                            .received_stack
+                            .as_ref()
+                            .is_some_and(|previous| previous.are_equal(stack)))
+            })
     }
 }
 
@@ -139,6 +184,21 @@ impl ScreenHandler for PlayerScreenHandler {
 
     fn get_behaviour_mut(&mut self) -> &mut ScreenHandlerBehaviour {
         &mut self.behaviour
+    }
+
+    fn send_content_updates(&mut self) {
+        let end = self.behaviour.slots.len();
+        let prefix_end = Self::MAIN_SLOT_START.min(end);
+        sync_slots(self, 0..prefix_end);
+        // Compare the settled inventory under one read guard. Changed or hash-only
+        // slots still run through the ordered callbacks after releasing that guard.
+        let start = if self.main_slots_are_synchronized() {
+            Self::MAIN_SLOT_END
+        } else {
+            prefix_end
+        };
+        sync_slots(self, start..end);
+        sync_cursor_and_properties(self);
     }
 
     fn on_closed(&mut self, player: &dyn InventoryPlayer) {
@@ -354,6 +414,26 @@ mod tests {
     }
 
     #[test]
+    fn personal_inventory_rescans_changed_contents_and_replaced_slots() {
+        let (mut handler, player) = make_handler(false);
+        assert!(!handler.main_slots_are_synchronized());
+        handler.send_content_updates();
+        assert!(handler.main_slots_are_synchronized());
+
+        let item = ItemStack::new(4, &Item::STONE);
+        player.inventory.set_slot(0, item.clone());
+        assert!(!handler.main_slots_are_synchronized());
+        handler.send_content_updates();
+        assert!(handler.behaviour.tracked_stacks[36].are_equal(&item));
+        assert!(handler.main_slots_are_synchronized());
+
+        handler.behaviour.slots[9] = Arc::new(NormalSlot::new(player.inventory, 0));
+        assert!(!handler.main_slots_are_synchronized());
+        handler.send_content_updates();
+        assert!(handler.behaviour.tracked_stacks[9].are_equal(&item));
+    }
+
+    #[test]
     fn binding_curse_blocks_non_creative_unequip_and_ctrl_q_hang() {
         let (mut handler, survival_player) = make_handler(false);
         let mut cursed_helmet = ItemStack::new(1, &Item::DIAMOND_HELMET);
@@ -447,20 +527,22 @@ mod tests {
         player.inventory.set_stack(2, chestplate);
 
         handler.on_slot_click(6, 2, SlotActionType::Swap, &player);
-        {
-            let changes = player.equipment_changes.lock().unwrap();
-            assert_eq!(changes.len(), 1);
-            assert_eq!(changes[0].0, EquipmentSlot::CHEST);
-            assert_eq!(changes[0].1.item.id, Item::DIAMOND_CHESTPLATE.id);
-        }
+        let mut changes = player
+            .equipment_changes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(changes.len(), 1);
+        assert!(changes[0].0 == EquipmentSlot::CHEST);
+        assert_eq!(changes[0].1.item.id, Item::DIAMOND_CHESTPLATE.id);
+        changes.clear();
+        drop(changes);
 
-        player.equipment_changes.lock().unwrap().clear();
         handler.on_slot_click(6, 40, SlotActionType::Swap, &player);
         let changes = player.equipment_changes.lock().unwrap();
         assert_eq!(changes.len(), 2);
-        assert_eq!(changes[0].0, EquipmentSlot::CHEST);
+        assert!(changes[0].0 == EquipmentSlot::CHEST);
         assert!(changes[0].1.is_empty());
-        assert_eq!(changes[1].0, EquipmentSlot::OFF_HAND);
+        assert!(changes[1].0 == EquipmentSlot::OFF_HAND);
         assert_eq!(changes[1].1.item.id, Item::DIAMOND_CHESTPLATE.id);
     }
 }

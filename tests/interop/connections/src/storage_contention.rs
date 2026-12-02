@@ -16,7 +16,12 @@ use sculith_core::{
     },
     server::Server,
 };
-use sculith_protocol::{RawPacket, java::server::play::SClickSlot, packet::MultiVersionJavaPacket};
+use sculith_protocol::{
+    RawPacket,
+    bedrock::{SubClient, packet_encoder::BedrockBatchEncoder},
+    java::server::play::SClickSlot,
+    packet::MultiVersionJavaPacket,
+};
 
 pub fn register(context: &Arc<Context>) {
     let probe = Arc::new(Probe {
@@ -90,7 +95,7 @@ impl EventHandler<PacketReceivedEvent> for Probe {
 impl EventHandler<ServerTickStartEvent> for Probe {
     fn handle_blocking<'a>(
         &'a self,
-        _server: &'a Arc<Server>,
+        server: &'a Arc<Server>,
         event: &'a mut ServerTickStartEvent,
     ) -> BoxFuture<'a, ()> {
         Box::pin(async move {
@@ -107,23 +112,50 @@ impl EventHandler<ServerTickStartEvent> for Probe {
             };
             let gate = Arc::new(ReadGate::default());
             for ((player, packet), wait_at) in requests.into_iter().flatten().zip([3, 2]) {
-                let screen = player
-                    .current_screen_handler
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .clone();
-                let mut screen = screen
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                if let Some(slot) = screen.get_behaviour_mut().slots.first_mut() {
-                    *slot = Arc::new(ContendedSlot {
-                        inner: slot.clone(),
-                        gate: gate.clone(),
-                        reads: AtomicUsize::new(0),
-                        wait_at,
-                    });
+                {
+                    let screen = player
+                        .current_screen_handler
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .clone();
+                    let mut screen = screen
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if let Some(slot) = screen.get_behaviour_mut().slots.first_mut() {
+                        *slot = Arc::new(ContendedSlot {
+                            inner: slot.clone(),
+                            gate: gate.clone(),
+                            reads: AtomicUsize::new(0),
+                            wait_at,
+                        });
+                    }
                 }
-                player.inbound_packets.push(packet);
+                let Some(client) = player.client.bedrock() else {
+                    player.inbound_packets.push(packet);
+                    continue;
+                };
+                // Feed Bedrock back through its production decoder and world-input queue.
+                let Ok(id) = u16::try_from(packet.id) else {
+                    continue;
+                };
+                let mut encoder = BedrockBatchEncoder::default();
+                encoder.set_compression((usize::MAX, 0));
+                encoder.set_prefixed_compression(true);
+                let mut wire = Vec::new();
+                if encoder
+                    .write_game_packets(
+                        &[(id, packet.payload)],
+                        SubClient::Main,
+                        SubClient::Main,
+                        &mut wire,
+                    )
+                    .is_ok()
+                    && let Some(batch) = wire.get(1..)
+                {
+                    client
+                        .process_nethernet_packet(server, batch.to_vec().into())
+                        .await;
+                }
             }
             if let Some(ctx) = self.context.upgrade() {
                 ctx.log(format!(

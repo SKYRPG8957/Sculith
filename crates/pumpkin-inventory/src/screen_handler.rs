@@ -25,6 +25,8 @@
 //! - `-1` - Cursor slot (held item)
 //! - `-999` - Outside inventory (drop to world)
 
+use std::ops::Range;
+
 use crate::{
     container_click::MouseClick,
     player::player_inventory::PlayerInventory,
@@ -666,30 +668,8 @@ pub trait ScreenHandler: Send + Sync {
     /// Sends all content updates to listeners and sync handler.
     fn send_content_updates(&mut self) {
         let slots_len = self.get_behaviour().slots.len();
-
-        for i in 0..slots_len {
-            let slot = self.get_behaviour().slots[i].clone();
-            let stack = slot.get_cloned_stack();
-
-            self.update_tracked_slot(i, stack.clone());
-            self.check_slot_updates(i, stack);
-        }
-
-        self.check_cursor_stack_updates();
-
-        let behaviour = self.get_behaviour_mut();
-        let mut prop_vec = vec![];
-        for (idx, prop) in behaviour.properties.iter_mut().enumerate() {
-            let value = prop.get();
-            if prop.has_changed() {
-                prop_vec.push((idx, value));
-            }
-        }
-
-        for (idx, value) in prop_vec {
-            self.update_tracked_properties(idx as i32, value);
-            self.check_property_updates(idx as i32, value);
-        }
+        sync_slots(self, 0..slots_len);
+        sync_cursor_and_properties(self);
     }
 
     /// Checks if a slot index is valid.
@@ -1501,6 +1481,32 @@ pub trait ScreenHandlerFactory: Send + Sync {
         player: &dyn InventoryPlayer,
     ) -> Option<SharedScreenHandler>;
     fn get_display_name(&self) -> TextComponent;
+}
+
+pub(crate) fn sync_slots(handler: &mut (impl ScreenHandler + ?Sized), slots: Range<usize>) {
+    for i in slots {
+        let stack = handler.get_behaviour().slots[i].get_cloned_stack();
+        handler.update_tracked_slot(i, stack.clone());
+        handler.check_slot_updates(i, stack);
+    }
+}
+
+pub(crate) fn sync_cursor_and_properties(handler: &mut (impl ScreenHandler + ?Sized)) {
+    handler.check_cursor_stack_updates();
+
+    let behaviour = handler.get_behaviour_mut();
+    let mut changed = Vec::new();
+    for (idx, prop) in behaviour.properties.iter_mut().enumerate() {
+        let value = prop.get();
+        if prop.has_changed() {
+            changed.push((idx, value));
+        }
+    }
+
+    for (idx, value) in changed {
+        handler.update_tracked_properties(idx as i32, value);
+        handler.check_property_updates(idx as i32, value);
+    }
 }
 
 pub struct ScreenHandlerBehaviour {
