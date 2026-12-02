@@ -299,11 +299,7 @@ impl BedrockClient {
             if arrival_motion {
                 // Input received while loading may confirm the committed position,
                 // but must not move, mine, or edit inventory after loading finishes.
-                if packet.id == SPlayerAuthInput::PACKET_ID
-                    && let Ok(input) = SPlayerAuthInput::read(&mut packet.payload.as_ref())
-                {
-                    self.await_teleport(&player, &input);
-                }
+                self.confirm_arrival_motion(&player, &packet);
                 continue;
             }
             let unchanged = original.is_some_and(|raw| {
@@ -350,6 +346,14 @@ impl BedrockClient {
         // A world-only packet can have held the head while regional work was offered.
         if owned && !self.activity.inbound_queue.is_empty() {
             player.world().offer_regional_input(self.id, &player);
+        }
+    }
+
+    fn confirm_arrival_motion(&self, player: &Arc<Player>, packet: &RawPacket) {
+        if packet.id == SPlayerAuthInput::PACKET_ID
+            && let Ok(input) = SPlayerAuthInput::read(&mut packet.payload.as_ref())
+        {
+            self.await_teleport(player, &input);
         }
     }
 
@@ -729,25 +733,36 @@ impl BedrockClient {
                 }
                 // The world can take the raw packet while the region decodes its copy.
                 drop(head);
-                if let Some(payload) = payload
-                    && let Some(movement) = Self::prepare_movement(player, &payload, extent, &owns)
-                    && let Ok(mut head) = self.activity.inbound_head.try_lock()
-                    && let Some(pending) = head.as_mut()
-                    && pending.packet.id == SPlayerAuthInput::PACKET_ID
-                    && std::ptr::eq(pending.packet.payload.as_ref(), payload.as_ref())
-                {
-                    tracing::trace!(
-                        player = %player.gameprofile.name,
-                        input_tick = movement.input.tick.0,
-                        "Prepared Bedrock movement on its region"
-                    );
-                    pending.movement = Some(movement);
+                if let Some(payload) = payload {
+                    self.prepare_pending_movement(player, &payload, extent, &owns);
                 }
                 return false;
             }
             self.handle_regional_reply(player, &queued.packet);
         }
         !self.activity.inbound_queue.is_empty()
+    }
+
+    fn prepare_pending_movement(
+        &self,
+        player: &Player,
+        payload: &bytes::Bytes,
+        extent: &RegionChunks,
+        owns: &impl Fn(Vector2<i32>) -> bool,
+    ) {
+        if let Some(movement) = Self::prepare_movement(player, payload, extent, owns)
+            && let Ok(mut head) = self.activity.inbound_head.try_lock()
+            && let Some(pending) = head.as_mut()
+            && pending.packet.id == SPlayerAuthInput::PACKET_ID
+            && std::ptr::eq(pending.packet.payload.as_ref(), payload.as_ref())
+        {
+            tracing::trace!(
+                player = %player.gameprofile.name,
+                input_tick = movement.input.tick.0,
+                "Prepared Bedrock movement on its region"
+            );
+            pending.movement = Some(movement);
+        }
     }
 }
 

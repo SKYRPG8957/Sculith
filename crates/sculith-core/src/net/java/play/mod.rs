@@ -43,7 +43,7 @@ use pumpkin_data::{Advancement, Block, BlockDirection, translation};
 use pumpkin_inventory::InventoryError;
 use pumpkin_inventory::merchant::merchant_screen_handler::MerchantScreenHandler;
 use pumpkin_inventory::player::player_inventory::PlayerInventory;
-use pumpkin_inventory::screen_handler::{InventoryPlayer, ScreenHandler};
+use pumpkin_inventory::screen_handler::ScreenHandler;
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_protocol::java::client::play::{

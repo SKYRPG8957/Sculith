@@ -623,7 +623,7 @@ fn player_slot(player: &Player, slot: &dyn Slot) -> Option<usize> {
 }
 
 /// 크리에이티브 카탈로그의 Base64 Bedrock 디스크 NBT를 복원한다.
-pub(crate) fn decode_bedrock_creative_nbt(nbt_b64: &str) -> pumpkin_nbt::Nbt {
+pub fn decode_bedrock_creative_nbt(nbt_b64: &str) -> pumpkin_nbt::Nbt {
     if nbt_b64.is_empty() {
         return pumpkin_nbt::Nbt::default();
     }
@@ -1761,10 +1761,7 @@ mod tests {
             .find(|group| group.name == "itemGroup.name.enchantedBook")
             .unwrap();
         let group_nbt = decode_bedrock_creative_nbt(group.icon_nbt_b64);
-        assert_eq!(
-            bedrock::enchantments_from_nbt(&group_nbt),
-            [(&Enchantment::PROTECTION, 1)]
-        );
+        assert!(bedrock::enchantments_from_nbt(&group_nbt) == [(&Enchantment::PROTECTION, 1)]);
 
         let prot4_index = pumpkin_data::bedrock_creative::CREATIVE_ENTRIES
             .iter()
@@ -1781,12 +1778,11 @@ mod tests {
         let stored = stack
             .get_data_component::<StoredEnchantmentsImpl>()
             .unwrap();
-        assert_eq!(stored.enchantment.as_ref(), [(&Enchantment::PROTECTION, 4)]);
+        assert!(stored.enchantment.as_ref() == [(&Enchantment::PROTECTION, 4)]);
 
         let descriptor = NetworkItemDescriptor::from(&stack);
-        assert_eq!(
-            bedrock::enchantments_from_nbt(&descriptor.nbt_data),
-            [(&Enchantment::PROTECTION, 4)]
+        assert!(
+            bedrock::enchantments_from_nbt(&descriptor.nbt_data) == [(&Enchantment::PROTECTION, 4)]
         );
     }
 

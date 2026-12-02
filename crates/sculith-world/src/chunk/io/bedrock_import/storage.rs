@@ -38,9 +38,16 @@ struct SavedContainer {
 }
 
 impl SavedContainer {
+    const CHEST: Self = Self {
+        block: &Block::CHEST,
+        id: "minecraft:chest",
+        slots: SLOTS,
+        cooking: None,
+    };
+
     fn from_bedrock_name(name: &str) -> Option<Self> {
         let (block, id, cooking) = match name {
-            "Chest" => (&Block::CHEST, "minecraft:chest", None),
+            "Chest" => return Some(Self::CHEST),
             "Barrel" => (&Block::BARREL, "minecraft:barrel", None),
             "Furnace" => (
                 &Block::FURNACE,
@@ -201,17 +208,7 @@ pub(super) fn import_record(
             }
             continue;
         }
-        let container = SavedContainer::from_bedrock_name(kind)
-            .filter(|container| container.cooking.is_none() || items.import_cooking_appliances);
-        let converted = match (container, position) {
-            (Some(container), Some(position)) => {
-                convert_container(saved, &container, position, chunk, terrain, items)
-                    .map(|entity| (position, entity))
-            }
-            (Some(_), None) => Err("invalid container coordinates".into()),
-            _ => Err("unsupported block entity type".into()),
-        };
-        match converted {
+        match convert_single_record(saved, kind, position, chunk, terrain, items) {
             Ok((position, entity)) => {
                 insert_container(chunk, position, entity);
                 stats.containers_imported += 1;
@@ -223,6 +220,22 @@ pub(super) fn import_record(
         }
     }
     Ok(complete)
+}
+
+fn convert_single_record(
+    saved: &NbtCompound,
+    kind: &str,
+    position: Option<BlockPos>,
+    chunk: &ChunkData,
+    terrain: &TerrainRegistry,
+    items: &StorageItemRegistry,
+) -> Result<(BlockPos, NbtCompound), String> {
+    let container = SavedContainer::from_bedrock_name(kind)
+        .filter(|container| container.cooking.is_none() || items.import_cooking_appliances)
+        .ok_or("unsupported block entity type")?;
+    let position = position.ok_or("invalid container coordinates")?;
+    let entity = convert_container(saved, &container, position, chunk, terrain, items)?;
+    Ok((position, entity))
 }
 
 fn insert_container(chunk: &mut ChunkData, position: BlockPos, entity: NbtCompound) {

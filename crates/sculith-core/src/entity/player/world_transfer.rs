@@ -227,26 +227,7 @@ impl WorldTransfer {
             return None;
         }
 
-        player.world_change.store(WorldChange::Arriving);
-        if let Some(client) = player.client.bedrock() {
-            client.begin_world_input_epoch();
-        }
-        player.reset_mining();
-        let entity = player.get_entity();
-        if let Some(departure) = &mut departure {
-            departure.unwatched = player.release_world_watchers(&self.source);
-            player.change_world_chunks(&self.source.level, destination);
-            player.bedrock_spawned.store(false, Ordering::Relaxed);
-            entity.set_world(destination.clone());
-        } else {
-            player.set_client_loaded(false);
-        }
-        entity.set_pos(self.destination.position);
-        entity.set_rotation(self.destination.yaw, self.destination.pitch);
-        entity.last_pos.store(self.destination.position);
-        if departure.is_some() {
-            destination.register_player(player);
-        }
+        self.commit_destination(departure.as_mut());
         if let Some(respawn) = &self.respawn {
             respawn.clear_invalid_spawn(player);
         }
@@ -261,6 +242,32 @@ impl WorldTransfer {
                 AppliedWorldChange::Moved(departure)
             },
         ))
+    }
+
+    fn commit_destination(&self, departure: Option<&mut WorldDeparture>) {
+        let player = &self.player;
+        let destination = &self.destination.world;
+        player.world_change.store(WorldChange::Arriving);
+        if let Some(client) = player.client.bedrock() {
+            client.begin_world_input_epoch();
+        }
+        player.reset_mining();
+        let entity = player.get_entity();
+        let moved = departure.is_some();
+        if let Some(departure) = departure {
+            departure.unwatched = player.release_world_watchers(&self.source);
+            player.change_world_chunks(&self.source.level, destination);
+            player.bedrock_spawned.store(false, Ordering::Relaxed);
+            entity.set_world(destination.clone());
+        } else {
+            player.set_client_loaded(false);
+        }
+        entity.set_pos(self.destination.position);
+        entity.set_rotation(self.destination.yaw, self.destination.pitch);
+        entity.last_pos.store(self.destination.position);
+        if moved {
+            destination.register_player(player);
+        }
     }
 }
 

@@ -85,27 +85,7 @@ impl BedrockClient {
                     return;
                 }
                 debug!("Bedrock: SResourcePackResponse::STATUS_HAVE_ALL_PACKS");
-                let br_config = &server.advanced_config.resource_pack.bedrock;
-                let resource_packs = Self::offered_packs(server, shared.as_deref())
-                    .iter()
-                    .map(|pack| PackInstanceId {
-                        pack_id: pack.uuid.to_string(),
-                        version: pack.version.clone(),
-                        sub_pack_name: String::new(),
-                    })
-                    .collect();
-
-                self.enqueue_client_packet(&CResourcePackStackPacket {
-                    texture_pack_required: br_config.force,
-                    texture_pack_list: resource_packs,
-                    base_game_version: CURRENT_BEDROCK_MC_VERSION.to_string(),
-                    experiments: Experiments {
-                        toggles: Vec::new(),
-                        experiments_ever_toggled: false,
-                    },
-                    include_editor_packs: false,
-                })
-                .await;
+                self.send_pack_stack(server, shared.as_deref()).await;
                 *stack_sent = true;
             }
             SResourcePackClientResponse::STATUS_COMPLETED => {
@@ -146,6 +126,30 @@ impl BedrockClient {
                     .await;
             }
         }
+    }
+
+    async fn send_pack_stack(&self, server: &Server, shared: Option<&SharedPack>) {
+        let br_config = &server.advanced_config.resource_pack.bedrock;
+        let resource_packs = Self::offered_packs(server, shared)
+            .iter()
+            .map(|pack| PackInstanceId {
+                pack_id: pack.uuid.to_string(),
+                version: pack.version.clone(),
+                sub_pack_name: String::new(),
+            })
+            .collect();
+
+        self.enqueue_client_packet(&CResourcePackStackPacket {
+            texture_pack_required: br_config.force,
+            texture_pack_list: resource_packs,
+            base_game_version: CURRENT_BEDROCK_MC_VERSION.to_string(),
+            experiments: Experiments {
+                toggles: Vec::new(),
+                experiments_ever_toggled: false,
+            },
+            include_editor_packs: false,
+        })
+        .await;
     }
 
     async fn handle_status_send_packs(

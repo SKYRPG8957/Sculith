@@ -961,18 +961,19 @@ impl BlockRegistry {
         }
 
         // Placement callbacks and other requests can change the destination.
-        let placed = if let Some(door) = door {
-            door.commit(&world)
-        } else {
-            world
-                .set_block_state_if(
-                    &final_block_pos,
-                    new_state,
-                    BlockFlags::NOTIFY_ALL,
-                    |state| state == expected && state != new_state,
-                )
-                .is_some()
-        };
+        let placed = door.map_or_else(
+            || {
+                world
+                    .set_block_state_if(
+                        &final_block_pos,
+                        new_state,
+                        BlockFlags::NOTIFY_ALL,
+                        |state| state == expected && state != new_state,
+                    )
+                    .is_some()
+            },
+            |door| door.commit(&world),
+        );
         if !placed {
             return Ok(None);
         }

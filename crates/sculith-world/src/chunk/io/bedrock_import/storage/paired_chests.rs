@@ -39,6 +39,7 @@ fn leads_pair(saved: &NbtCompound) -> Result<bool, String> {
     }
 }
 
+#[derive(Clone, Copy)]
 pub(super) struct SavedHalf<'a> {
     pub record: &'a NbtCompound,
     pub position: BlockPos,
@@ -89,9 +90,16 @@ pub(super) fn convert(
         return Err("paired chest blocks are not side by side".into());
     };
 
-    let container = SavedContainer::from_bedrock_name("Chest").expect("chest container definition");
-    let first_entity = convert_contents(saved, &container, position, terrain, items, true)?;
-    let second_entity = convert_contents(partner, &container, pair, terrain, items, true)?;
+    let first_entity = convert_contents(
+        saved,
+        &SavedContainer::CHEST,
+        position,
+        terrain,
+        items,
+        true,
+    )?;
+    let second_entity =
+        convert_contents(partner, &SavedContainer::CHEST, pair, terrain, items, true)?;
     Ok([
         Half {
             position,
