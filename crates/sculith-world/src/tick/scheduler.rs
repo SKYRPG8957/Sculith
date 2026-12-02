@@ -200,6 +200,29 @@ impl<'a, T: std::hash::Hash + Eq> ChunkTickScheduler<&'a T> {
         }
     }
 
+    /// Promotes the saved zero-delay token, keeps a ready token, or inserts a new one.
+    pub(crate) fn ensure_ready_tick(&self, tick: OrderedTick<&'a T>) {
+        let mut inner_guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let inner = inner_guard.get_or_insert_with(Box::default);
+        if inner.queued_ticks.insert((tick.position, tick.value)) {
+            inner.ready.push(tick);
+            return;
+        }
+
+        // Persistence encodes ready work as delay zero, which restores into the
+        // current ring slot. Other scheduled delays retain their timing.
+        let due = &mut inner.tick_queue[self.offset.load(Ordering::Relaxed)];
+        if let Some(index) = due
+            .iter()
+            .position(|queued| queued.position == tick.position && queued.value == tick.value)
+        {
+            inner.ready.push(due.remove(index));
+        }
+    }
+
     pub(crate) fn try_schedule_new_with(
         &self,
         tick: &ScheduledTick<&'a T>,
@@ -358,6 +381,61 @@ impl<T> Default for ChunkTickScheduler<T> {
 mod tests {
     use super::*;
     use crate::tick::TickPriority;
+
+    #[test]
+    fn ready_token_restores_without_advancing_unrelated_work() {
+        let position = BlockPos::new(12, 64, -3);
+        let neighbour = BlockPos::new(13, 64, -3);
+        let scheduler: ChunkTickScheduler<_> = [
+            ScheduledTick {
+                delay: 0,
+                priority: TickPriority::High,
+                position,
+                value: &7,
+            },
+            ScheduledTick {
+                delay: 0,
+                priority: TickPriority::Low,
+                position: neighbour,
+                value: &7,
+            },
+            ScheduledTick {
+                delay: 1,
+                priority: TickPriority::Normal,
+                position,
+                value: &8,
+            },
+        ]
+        .into_iter()
+        .collect();
+        let replacement = || OrderedTick {
+            sub_tick_order: 42,
+            ..OrderedTick::new(position, &7)
+        };
+
+        scheduler.ensure_ready_tick(replacement());
+        scheduler.ensure_ready_tick(replacement());
+        scheduler.ensure_ready_tick(OrderedTick::new(position, &8));
+        let ready = scheduler.take_ready();
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0].position, position);
+        assert_eq!(ready[0].value, &7);
+        assert_eq!(ready[0].priority, TickPriority::High);
+        assert_eq!(ready[0].sub_tick_order, 0);
+
+        let neighbour_tick = scheduler.step_tick();
+        assert_eq!(neighbour_tick.len(), 1);
+        assert_eq!(neighbour_tick[0].position, neighbour);
+        let delayed_tick = scheduler.step_tick();
+        assert_eq!(delayed_tick.len(), 1);
+        assert_eq!(delayed_tick[0].value, &8);
+
+        scheduler.ensure_ready_tick(replacement());
+        let inserted = scheduler.take_ready();
+        assert_eq!(inserted.len(), 1);
+        assert_eq!(inserted[0].sub_tick_order, 42);
+        assert!(!scheduler.has_ticks());
+    }
 
     #[test]
     fn ready_continuation_drains_once_without_advancing_delayed_work() {

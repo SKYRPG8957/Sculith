@@ -5,7 +5,10 @@ use sculith_protocol::bedrock::server::command_block_update::{
 use sculith_util::GameMode;
 
 use crate::{
-    block::blocks::command::{CommandBlock, CommandBlockEdit},
+    block::{
+        blocks::command::{CommandBlock, CommandBlockEdit},
+        entities::command_block::CommandBlockTiming,
+    },
     entity::player::Player,
 };
 
@@ -42,6 +45,10 @@ pub(in crate::net::bedrock) fn apply_update(player: &Player, packet: &SCommandBl
             conditional,
             automatic: !needs_redstone,
             track_output: packet.track_output,
+            timing: Some(CommandBlockTiming::new(
+                packet.tick_delay,
+                packet.execute_on_first_tick,
+            )),
         },
     ) {
         player.update_last_action_time();

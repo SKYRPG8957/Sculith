@@ -1,4 +1,8 @@
-use crate::block::entities::{BlockEntity, block_entity_from_nbt, campfire::CampfireBlockEntity};
+use crate::block::entities::{
+    BlockEntity, block_entity_from_nbt,
+    campfire::CampfireBlockEntity,
+    command_block::{CommandBlockEntity, REPEAT_COUNTDOWN_TAG},
+};
 use crossbeam::channel::Receiver;
 use dashmap::DashMap;
 use rayon::prelude::*;
@@ -339,6 +343,7 @@ pub struct World {
     /// Block entities indexed by chunk, so ticking only visits the currently
     /// active chunks instead of scanning every loaded block entity each tick.
     pub block_entities: DashMap<Vector2<i32>, FxHashMap<BlockPos, Arc<dyn BlockEntity>>>,
+    command_block_tick: std::sync::atomic::AtomicU64,
     /// Orders hopper mutations whose source or destination inventories can overlap.
     pub(crate) hopper_moves: std::sync::Mutex<()>,
     pub(crate) player_admission: std::sync::Mutex<bool>,
@@ -552,6 +557,7 @@ impl World {
             game_test_chunk_forces: std::sync::Mutex::new(FxHashMap::default()),
             server,
             block_entities: DashMap::new(),
+            command_block_tick: std::sync::atomic::AtomicU64::new(0),
             hopper_moves: std::sync::Mutex::default(),
             player_admission: std::sync::Mutex::new(true),
             simulation: Arc::default(),
@@ -930,6 +936,9 @@ impl World {
     fn block_entity_save_data(&self, block_entity: &dyn BlockEntity) -> NbtCompound {
         let mut nbt = NbtCompound::new();
         block_entity.write_internal(&mut nbt);
+        if let Some(command) = block_entity.as_any().downcast_ref::<CommandBlockEntity>() {
+            command.write_countdown(&mut nbt);
+        }
         if let Some(custom_data) = self
             .custom_block_entity_data
             .get(&block_entity.get_position())
@@ -2511,8 +2520,13 @@ impl World {
         self.tick_chunks_inner(true);
     }
 
+    pub(crate) fn command_block_tick(&self) -> u64 {
+        self.command_block_tick.load(Ordering::Acquire)
+    }
+
     #[expect(clippy::too_many_lines)]
     fn tick_chunks_inner(self: &Arc<Self>, coordinated: bool) {
+        self.command_block_tick.fetch_add(1, Ordering::AcqRel);
         let random_tick_speed = self.level_info.load().game_rules.random_tick_speed;
 
         let active_chunks = self
@@ -7378,6 +7392,7 @@ impl World {
         existing.write_nbt(&mut before);
 
         let mut load_nbt = tag.clone();
+        load_nbt.child_tags.remove(REPEAT_COUNTDOWN_TAG);
         load_nbt.put_string("id", existing.resource_location().to_string());
         load_nbt.put_int("x", pos.0.x);
         load_nbt.put_int("y", pos.0.y);
@@ -7390,8 +7405,7 @@ impl World {
 
         reloaded.set_world(Arc::downgrade(self));
         self.add_block_entity(reloaded.clone());
-        let mut full_nbt = NbtCompound::new();
-        reloaded.write_internal(&mut full_nbt);
+        let full_nbt = self.block_entity_save_data(reloaded.as_ref());
         self.add_block_entity_nbt(pos, &full_nbt);
 
         reloaded.on_nbt_loaded(self, Some(existing.as_ref()));
@@ -7723,14 +7737,58 @@ impl World {
             })
             .unwrap_or_default();
         for pos in positions {
-            let already_loaded = self
+            let live = self
                 .block_entities
                 .get(&chunk_pos)
-                .is_some_and(|m| m.contains_key(&pos));
-            if !already_loaded && let Some(entity) = self.get_block_entity(&pos) {
+                .and_then(|entities| entities.get(&pos).cloned());
+            let Some(entity) = live.or_else(|| {
+                let entity = self.get_block_entity(&pos)?;
                 self.update_block_entity(&entity);
+                Some(entity)
+            }) else {
+                continue;
+            };
+            if let Some(command) = entity.as_any().downcast_ref::<CommandBlockEntity>() {
+                CommandBlock::restore_repeating_tick(self, command);
             }
         }
+    }
+
+    /// Keeps the save copy current while a delayed command waits without publishing an actor update.
+    pub(crate) fn persist_command_block_countdown(&self, command: &CommandBlockEntity) -> bool {
+        let pos = command.position;
+        let chunk_pos = pos.chunk_position();
+        self.level
+            .read_chunk_sync(&chunk_pos, |chunk| {
+                let mut pending = chunk
+                    .pending_block_entities
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let Some(saved) = pending.get_mut(&pos) else {
+                    return false;
+                };
+                let Some(entities) = self.block_entities.get(&chunk_pos) else {
+                    return false;
+                };
+                let current = entities
+                    .get(&pos)
+                    .and_then(|entity| entity.as_any().downcast_ref::<CommandBlockEntity>());
+                if !current.is_some_and(|current| std::ptr::eq(current, command)) {
+                    return false;
+                }
+                command.write_countdown(saved);
+                let powered = command.powered.load(Relaxed);
+                if saved.get_bool("powered") != Some(powered) {
+                    saved.put_bool("powered", powered);
+                }
+                let condition_met = command.condition_met.load(Relaxed);
+                if saved.get_bool("conditionMet") != Some(condition_met) {
+                    saved.put_bool("conditionMet", condition_met);
+                }
+                chunk.mark_dirty(true);
+                true
+            })
+            .unwrap_or(false)
     }
 
     pub fn update_block_entity(&self, block_entity: &Arc<dyn BlockEntity>) {
@@ -7744,6 +7802,9 @@ impl World {
             full_nbt.put_int("x", block_pos.0.x);
             full_nbt.put_int("y", block_pos.0.y);
             full_nbt.put_int("z", block_pos.0.z);
+            if let Some(command) = block_entity.as_any().downcast_ref::<CommandBlockEntity>() {
+                command.write_countdown(&mut full_nbt);
+            }
             self.add_block_entity_nbt(block_pos, &full_nbt);
             self.broadcast_to_chunk(
                 chunk_pos,

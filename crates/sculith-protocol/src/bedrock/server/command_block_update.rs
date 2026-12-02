@@ -38,7 +38,7 @@ pub struct SCommandBlockUpdate<'a> {
     pub name: &'a str,
     pub filtered_name: &'a str,
     pub track_output: bool,
-    pub tick_delay: u32,
+    pub tick_delay: i32,
     pub execute_on_first_tick: bool,
 }
 
@@ -73,7 +73,7 @@ impl<'a> PacketReadSlice<'a> for SCommandBlockUpdate<'a> {
             name: read_str_slice(body)?,
             filtered_name: read_str_slice(body)?,
             track_output: bool::read(body)?,
-            tick_delay: u32::read(body)?,
+            tick_delay: i32::read(body)?,
             execute_on_first_tick: bool::read(body)?,
         })
     }
@@ -102,6 +102,20 @@ mod tests {
         assert!(packet.track_output);
         assert_eq!(packet.tick_delay, 300);
         assert!(packet.execute_on_first_tick);
+        assert!(body.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn reads_signed_fixed_width_delay_before_the_first_tick_flag() -> Result<(), Error> {
+        // Mojang's protocol 2225 schema puts a fixed-width int32 before the boolean.
+        let mut body =
+            b"\x01\x05\x77\x08\x01\x00\x01\x07say foo\x00\x00\x00\x01\xd4\xfe\xff\xff\x00"
+                .as_slice();
+        let packet = SCommandBlockUpdate::read_slice(&mut body)?;
+        assert_eq!(i64::from(packet.tick_delay), -300);
+        assert!(packet.track_output);
+        assert!(!packet.execute_on_first_tick);
         assert!(body.is_empty());
         Ok(())
     }

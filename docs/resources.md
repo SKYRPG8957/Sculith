@@ -207,7 +207,7 @@ Closing a modal is distinct from choosing its second button.
 On the current Bedrock protocol, a shared form opened from `PlayerJoinEvent`
 waits for the client to acknowledge its first spawn. This uses the regular
 pending form and its existing expiry. Later shared forms can open immediately.
-This server revision uses native plugin ABI 58. Build native plugins against
+This server revision uses native plugin ABI 59. Build native plugins against
 the server revision you deploy.
 
 Shared forms support at most 64 buttons or elements, 32 KiB per definition or

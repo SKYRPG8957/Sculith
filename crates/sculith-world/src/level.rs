@@ -1885,6 +1885,17 @@ impl Level {
         });
     }
 
+    /// Ensures a repeating command has a ready world callback after loading its chunk.
+    pub fn ensure_repeating_command_block_ready(&self, block_pos: BlockPos) {
+        let sub_tick_order = self.next_scheduled_tick_order();
+        self.schedule_chunk_tick(block_pos, |chunk| {
+            chunk.block_ticks.ensure_ready_tick(OrderedTick {
+                sub_tick_order,
+                ..OrderedTick::new(block_pos, &Block::REPEATING_COMMAND_BLOCK)
+            });
+        });
+    }
+
     pub fn schedule_fluid_tick(
         &self,
         fluid: &Fluid,

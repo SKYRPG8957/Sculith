@@ -31,6 +31,7 @@ impl JavaClient {
                 conditional: command.is_conditional(),
                 automatic: command.is_automatic(),
                 track_output: command.track_output(),
+                timing: None,
             },
         ) {
             player.send_system_message(&TextComponent::text(format!(

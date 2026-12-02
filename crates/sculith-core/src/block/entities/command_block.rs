@@ -8,6 +8,85 @@ use sculith_util::math::position::BlockPos;
 
 use super::BlockEntity;
 
+pub(crate) const REPEAT_COUNTDOWN_TAG: &str = "SculithRepeatCountdown";
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct CommandBlockTiming {
+    delay: u32,
+    execute_on_first_tick: bool,
+}
+
+impl CommandBlockTiming {
+    pub(crate) const fn new(delay: i32, execute_on_first_tick: bool) -> Self {
+        Self {
+            delay: if delay > 0 { delay as u32 } else { 0 },
+            execute_on_first_tick,
+        }
+    }
+
+    pub(crate) const fn has_delay(self) -> bool {
+        self.delay != 0
+    }
+
+    fn read(nbt: &NbtCompound) -> Self {
+        Self::new(
+            nbt.get_int("TickDelay").unwrap_or_default(),
+            nbt.get_bool("ExecuteOnFirstTick").unwrap_or(false),
+        )
+    }
+
+    fn write(self, nbt: &mut NbtCompound) {
+        nbt.put_int("TickDelay", self.delay.cast_signed());
+        nbt.put_bool("ExecuteOnFirstTick", self.execute_on_first_tick);
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct RepeatCountdown {
+    remaining: u32,
+    last_world_tick: u64,
+}
+
+pub(crate) enum RepeatWake {
+    Idle,
+    Waiting,
+    Due,
+}
+
+impl RepeatCountdown {
+    pub(crate) const fn start(timing: CommandBlockTiming, tick: u64) -> Self {
+        Self {
+            remaining: if timing.execute_on_first_tick {
+                1
+            } else {
+                timing.delay
+            },
+            last_world_tick: tick,
+        }
+    }
+
+    pub(crate) const fn is_armed(self) -> bool {
+        self.remaining != 0
+    }
+
+    const fn advance(&mut self, timing: CommandBlockTiming, tick: u64) -> RepeatWake {
+        if !self.is_armed() {
+            return RepeatWake::Idle;
+        }
+        if self.last_world_tick == tick {
+            return RepeatWake::Waiting;
+        }
+        self.last_world_tick = tick;
+        self.remaining -= 1;
+        if self.remaining != 0 {
+            return RepeatWake::Waiting;
+        }
+
+        self.remaining = timing.delay;
+        RepeatWake::Due
+    }
+}
+
 // todo: CustomName, LastExecution, UpdateLastExecution
 pub struct CommandBlockEntity {
     pub position: BlockPos,
@@ -19,6 +98,8 @@ pub struct CommandBlockEntity {
     pub last_output: StdMutex<String>,
     pub track_output: AtomicBool,
     pub success_count: AtomicU32,
+    pub(crate) timing: CommandBlockTiming,
+    pub(crate) repeat_countdown: StdMutex<RepeatCountdown>,
 }
 
 impl CommandBlockEntity {
@@ -35,10 +116,56 @@ impl CommandBlockEntity {
             last_output: StdMutex::new(String::new()),
             track_output: AtomicBool::new(track_output),
             success_count: AtomicU32::new(0),
+            timing: CommandBlockTiming::new(0, false),
+            repeat_countdown: StdMutex::new(RepeatCountdown {
+                remaining: 0,
+                last_world_tick: 0,
+            }),
+        }
+    }
+
+    pub(crate) fn is_active(&self) -> bool {
+        self.powered.load(Ordering::Relaxed) || self.auto.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn countdown(&self) -> RepeatCountdown {
+        *self
+            .repeat_countdown
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn set_countdown(&self, countdown: RepeatCountdown) {
+        *self
+            .repeat_countdown
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = countdown;
+    }
+
+    pub(crate) fn advance_repeat(&self, tick: u64) -> RepeatWake {
+        let mut countdown = self
+            .repeat_countdown
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !self.is_active() {
+            *countdown = RepeatCountdown::default();
+        }
+        countdown.advance(self.timing, tick)
+    }
+
+    pub(crate) fn write_countdown(&self, nbt: &mut NbtCompound) {
+        if self.timing.has_delay() {
+            let remaining = self.countdown().remaining.cast_signed();
+            if let Some(tag) = nbt.child_tags.get_mut(REPEAT_COUNTDOWN_TAG) {
+                *tag = sculith_nbt::tag::NbtTag::Int(remaining);
+            } else {
+                nbt.put_int(REPEAT_COUNTDOWN_TAG, remaining);
+            }
         }
     }
 
     fn write_sync_nbt(&self, nbt: &mut NbtCompound) {
+        self.timing.write(nbt);
         nbt.put_bool("auto", self.auto.load(Ordering::SeqCst));
         nbt.put_string(
             "Command",
@@ -91,6 +218,12 @@ impl BlockEntity for CommandBlockEntity {
         let track_output = AtomicBool::new(track_output_val);
         let success_count =
             AtomicU32::new(nbt.get_int("SuccessCount").unwrap_or(0).cast_unsigned());
+        let timing = CommandBlockTiming::read(nbt);
+        let remaining = nbt
+            .get_int(REPEAT_COUNTDOWN_TAG)
+            .and_then(|value| u32::try_from(value).ok())
+            .filter(|&remaining| remaining <= timing.delay)
+            .unwrap_or_default();
 
         Self {
             position,
@@ -102,6 +235,11 @@ impl BlockEntity for CommandBlockEntity {
             track_output,
             success_count,
             dirty: AtomicBool::new(false),
+            timing,
+            repeat_countdown: StdMutex::new(RepeatCountdown {
+                remaining,
+                last_world_tick: 0,
+            }),
         }
     }
 
@@ -132,7 +270,7 @@ impl BlockEntity for CommandBlockEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        Some(build_command_block_actor(
+        let mut actor = build_command_block_actor(
             self.position,
             &command,
             None,
@@ -143,7 +281,9 @@ impl BlockEntity for CommandBlockEntity {
             self.success_count.load(Ordering::Relaxed),
             self.track_output.load(Ordering::Relaxed),
             &last_output,
-        ))
+        );
+        self.timing.write(&mut actor);
+        Some(actor)
     }
 
     fn is_dirty(&self) -> bool {
@@ -155,14 +295,12 @@ impl BlockEntity for CommandBlockEntity {
         world: &std::sync::Arc<crate::world::World>,
         previous: Option<&dyn BlockEntity>,
     ) {
-        let previous_auto = previous
-            .and_then(|prev| prev.as_any().downcast_ref::<Self>())
-            .is_some_and(|prev| prev.auto.load(Ordering::Relaxed));
-        crate::block::blocks::command::CommandBlock::schedule_auto_if_needed(
+        let previous = previous.and_then(|prev| prev.as_any().downcast_ref::<Self>());
+        crate::block::blocks::command::CommandBlock::on_entity_loaded(
             world,
             self,
             &self.position,
-            previous_auto,
+            previous,
         );
     }
 
@@ -203,6 +341,65 @@ pub fn build_command_block_actor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeating_countdown_preserves_first_execution_and_period() {
+        for (first_tick, first_due) in [(false, 300), (true, 1)] {
+            let timing = CommandBlockTiming::new(300, first_tick);
+            let mut timer = RepeatCountdown::start(timing, 7);
+            for step in 0..=first_due + 300 {
+                let wake = timer.advance(timing, step + 7);
+                assert_eq!(
+                    matches!(wake, RepeatWake::Due),
+                    step == first_due || step == first_due + 300
+                );
+                assert!(matches!(
+                    timer.advance(timing, step + 7),
+                    RepeatWake::Waiting
+                ));
+            }
+        }
+    }
+
+    #[test]
+    fn repeating_timing_loads_old_worlds_and_keeps_countdown_out_of_actor_data()
+    -> Result<(), std::io::Error> {
+        let pos = BlockPos::new(6, 64, 6);
+        let old = CommandBlockEntity::from_nbt(&NbtCompound::new(), pos);
+        assert_eq!(old.timing, CommandBlockTiming::default());
+        assert!(!old.countdown().is_armed());
+
+        let mut nbt = NbtCompound::new();
+        nbt.put_int("TickDelay", 300);
+        nbt.put_bool("ExecuteOnFirstTick", true);
+        nbt.put_int(REPEAT_COUNTDOWN_TAG, 200);
+        let block = CommandBlockEntity::from_nbt(&nbt, pos);
+        let mut save = NbtCompound::new();
+        block.write_nbt(&mut save);
+        assert!(!save.child_tags.contains_key(REPEAT_COUNTDOWN_TAG));
+        block.write_countdown(&mut save);
+        assert_eq!(save, {
+            block.write_nbt(&mut nbt);
+            nbt
+        });
+
+        let actor = block
+            .bedrock_block_actor_data(
+                sculith_data::Block::REPEATING_COMMAND_BLOCK
+                    .default_state
+                    .id,
+            )
+            .ok_or_else(|| std::io::Error::other("missing command block actor"))?;
+        assert_eq!(actor.get_int("TickDelay"), Some(300));
+        assert_eq!(actor.get_byte("ExecuteOnFirstTick"), Some(1));
+        assert!(!actor.child_tags.contains_key(REPEAT_COUNTDOWN_TAG));
+
+        save.put_int("TickDelay", -300);
+        let invalid = CommandBlockEntity::from_nbt(&save, pos);
+        assert!(!invalid.timing.has_delay());
+        assert!(!invalid.countdown().is_armed());
+        Ok(())
+    }
 
     #[test]
     fn command_block_actor_builder() {

@@ -1,4 +1,5 @@
 use super::util::write_compound_nbt;
+use crate::block::entities::command_block::REPEAT_COUNTDOWN_TAG;
 use crate::world::BLOCK_ENTITY_CUSTOM_DATA_TAG;
 use sculith_protocol::codec::bit_set::BitSet;
 use sculith_protocol::codec::var_int::VarInt;
@@ -208,6 +209,7 @@ pub fn write_chunk_data(
         client_nbt.child_tags.remove("z");
         client_nbt.child_tags.remove("LootTable");
         client_nbt.child_tags.remove("LootTableSeed");
+        client_nbt.child_tags.remove(REPEAT_COUNTDOWN_TAG);
         client_nbt.child_tags.remove(BLOCK_ENTITY_CUSTOM_DATA_TAG);
         client_nbt.child_tags.remove("PumpkinCustomData");
         client_nbt.child_tags.remove("BukkitValues");
