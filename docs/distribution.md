@@ -30,6 +30,8 @@ To roll back, stop the new server, put the saved executable back at `sculith.exe
 
 For other revisions, the manual GitHub Actions workflow builds the selected revision on Windows with the locked Rust dependencies. It smoke-tests the extracted archive and uploads a CI artifact for 14 days. Extract the Actions download to get the server ZIP and checksum. The server archive includes the source revision, corresponding source link, and license notices. [Package Windows workflow](https://github.com/SKYRPG8957/Sculith/actions/workflows/package-windows.yml)
 
+To prepare an alpha, create a draft prerelease targeting the successful build's exact commit. Run [Attach Windows Alpha](https://github.com/SKYRPG8957/Sculith/actions/workflows/attach-windows-alpha.yml) with the package run ID and draft tag. Publish the draft once the verified ZIP and checksum appear under Assets.
+
 ### References for This Layout
 
 - Endstone distributes a Windows archive with a launcher. Sculith packages its executable with the existing launchers and checks the extracted package on Windows. [Endstone package launcher](https://github.com/EndstoneMC/endstone/blob/23cb5758bdc070888cb89ecd1541ef25c4305b5c/.github/bundle/start.cmd)

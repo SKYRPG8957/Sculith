@@ -51,7 +51,13 @@ try {
     # Hash and extract through the same open file handle.
     $archiveStream = [IO.File]::OpenRead($archive.FullName)
     try {
-        $actual = (Get-FileHash -InputStream $archiveStream -Algorithm SHA256).Hash
+        $sha256 = [Security.Cryptography.SHA256]::Create()
+        try {
+            $actual = [BitConverter]::ToString($sha256.ComputeHash($archiveStream)).Replace('-', '')
+        }
+        finally {
+            $sha256.Dispose()
+        }
         if ($actual -ine $expected.Groups[1].Value) {
             throw "SHA-256 mismatch for $($archive.Name)"
         }

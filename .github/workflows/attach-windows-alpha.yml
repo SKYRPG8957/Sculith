@@ -130,7 +130,7 @@ jobs:
           }
 
           $packager = 'packaged-source/tools/windows'
-          foreach ($script in @('package.ps1', 'test-package.ps1')) {
+          foreach ($script in @('package.ps1', 'test-package.ps1', 'update.ps1')) {
               Copy-Item -LiteralPath "tools/windows/$script" -Destination (Join-Path $packager $script)
           }
           & (Join-Path $packager 'package.ps1') -BinaryPath $binary -Revision $revision `
