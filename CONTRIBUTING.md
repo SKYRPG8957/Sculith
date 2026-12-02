@@ -19,6 +19,24 @@ cargo clippy --locked -p sculith-core -p sculith-protocol -p sculith-world --all
 cargo test --locked -p sculith-protocol -p sculith-core --lib
 ```
 
+## Repository Layout
+
+| Path | Responsibility |
+| --- | --- |
+| `crates/sculith` | Server executable and command-line entry points |
+| `crates/sculith-core` and `crates/sculith-world` | Shared gameplay, world execution, and storage |
+| `crates/sculith-protocol` | Java and Bedrock packet formats and codec tests |
+| `crates/sculith-plugin-api` and `crates/sculith-plugin-wit` | Public plugin APIs and Wasm interfaces |
+| `crates/sculith-wasm-host*` | Versioned Wasm host implementations |
+| `tools/sculith-codegen` and `tools/windows` | Data generators and Windows packaging |
+| `examples` and `tests/interop` | Example plugins, protocol clients, and cross-edition fixtures |
+
+The separate API and runtime modules make it possible to test plugin-facing changes without moving server implementation into the SDK. Paper separates the same responsibilities and includes a test plugin alongside its server modules. [Paper module layout](https://github.com/PaperMC/Paper/blob/d03ab77e914d61aa060b81646b40ac4221391ba9/settings.gradle.kts#L32-L42)
+
+## Adapting Existing Implementations
+
+Identify the feature and the Java and Bedrock behavior it needs. Find the relevant upstream implementation, record its repository, commit, and file, and verify its license. Record reused code and its notices in [UPSTREAM.md](UPSTREAM.md). Land a working implementation with a focused regression fixture, then measure the affected path and simplify or optimize it as needed. Purpur records the version of its Paper dependency in the repository. [Purpur upstream pin](https://github.com/PurpurMC/Purpur/blob/86a804a61427a8a194a52971a4bdcf78f908450a/gradle.properties#L3-L6)
+
 ## Code Standards
 
 - **Formatting & Lints**: Code must pass `cargo fmt --all --check` and strict workspace Clippy rules (`-D warnings`). `unwrap()`, `expect()`, `panic!()`, `todo!()`, and `println!()` are denied in workspace lints; handle errors explicitly and log with `tracing`.

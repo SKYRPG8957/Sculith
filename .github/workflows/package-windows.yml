@@ -1,0 +1,40 @@
+name: Package Windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    env:
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - name: Build Sculith
+        run: cargo build --release --locked -p sculith --target x86_64-pc-windows-msvc
+      - name: Verify and package
+        shell: pwsh
+        run: |
+          ./tools/windows/package.ps1 `
+            -BinaryPath target/x86_64-pc-windows-msvc/release/sculith.exe `
+            -OutputDirectory "$env:RUNNER_TEMP/sculith-package" `
+            -Revision $env:GITHUB_SHA
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: sculith-windows-x64-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/sculith-package/*.zip
+            ${{ runner.temp }}/sculith-package/*.sha256
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0

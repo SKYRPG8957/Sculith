@@ -26,11 +26,13 @@ Sculith is a customizable Rust Minecraft server built around a single **Bedrock-
 
 ## Quick Start
 
-### Prerequisites
+### Run a Windows Package
 
-- Rust `1.97` or newer (`rust-toolchain.toml` pins the recommended toolchain)
+Use the Windows x64 ZIP and matching SHA-256 from [Package Windows](https://github.com/SKYRPG8957/Sculith/actions/workflows/package-windows.yml). Extract the ZIP into a server directory and open `start.cmd`. See the [installation and update guide](docs/distribution.md) for download, verification, and backup steps.
 
 ### Build from Source
+
+Install the toolchain pinned by `rust-toolchain.toml`.
 
 ```sh
 git clone https://github.com/SKYRPG8957/Sculith.git
@@ -62,6 +64,7 @@ On first launch, Sculith creates `server.properties` for common settings and `sc
 | [Worlds & Storage](docs/worlds.md) | World generators, Anvil/Linear/Pump formats, and Bedrock `.mcworld` / LevelDB import |
 | [Shared Resources & UI](docs/resources.md) | Cross-edition resource packs, custom sounds, shared forms, and static models |
 | [Packet & Inventory Events](docs/packets.md) | Native and Wasm packet interception, inventory pipelines, and protocol hooks |
+| [Installation and Updates](docs/distribution.md) | Windows packages, configuration, backup, and binary replacement |
 | [Examples](examples/) | Reference plugins and packs (`sculith-rpg`, `bedrock-guild`, `bedrock-intro`, `distant-terrain`) |
 
 ## Contributing
