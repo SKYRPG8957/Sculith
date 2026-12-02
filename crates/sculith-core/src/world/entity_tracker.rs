@@ -1920,10 +1920,17 @@ impl EntityTracker {
 
     // Packet callbacks may add or remove tracked entities.
     fn tracked_entities(&self) -> Vec<Arc<TrackedEntity>> {
-        self.entity_map
-            .iter()
-            .map(|entry| entry.value().clone())
-            .collect()
+        let mut tracked = Vec::new();
+        for shard in self.entity_map.shards() {
+            let entries = shard.read();
+            tracked.reserve(entries.len());
+            // SAFETY: The read guard pins the shard's buckets through the entire
+            // iteration. Only cloned Arcs leave the guard's scope.
+            unsafe {
+                tracked.extend(entries.iter().map(|bucket| bucket.as_ref().1.get().clone()));
+            }
+        }
+        tracked
     }
 
     pub fn for_each_entity_tracked_by<F: FnMut(&Arc<dyn EntityBase>)>(
@@ -2102,11 +2109,17 @@ impl EntityTracker {
         if chunks.is_empty() {
             return;
         }
-        let chunks: FxHashSet<_> = chunks.iter().copied().collect();
+        let chunk_set: Option<FxHashSet<_>> =
+            (chunks.len() > 4).then(|| chunks.iter().copied().collect());
+        let contains = |chunk| {
+            chunk_set
+                .as_ref()
+                .map_or_else(|| chunks.contains(&chunk), |set| set.contains(&chunk))
+        };
         let entity_id = player.get_entity().entity_id;
         for tracked in self.tracked_entities() {
             if tracked.entity_id != entity_id
-                && chunks.contains(&tracked.entity.get_entity().chunk_pos.load())
+                && contains(tracked.entity.get_entity().chunk_pos.load())
             {
                 tracked.update_player(player, world);
             }

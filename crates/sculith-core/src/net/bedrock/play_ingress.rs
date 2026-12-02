@@ -3221,6 +3221,79 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn chunk_delivery_pairs_only_actors_in_ready_batch_chunks()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use pumpkin_data::packet::CURRENT_MC_VERSION;
+        use sculith_protocol::bedrock::client::add_actor::CAddActor;
+        use sculith_world::cylindrical_chunk_iterator::Cylindrical;
+        use std::{io::Error, num::NonZero, sync::PoisonError};
+
+        let directory = tempfile::tempdir()?;
+        let (_server, world, [bedrock, java], bedrock_client) =
+            mixed_block_session(&directory).await;
+        java.client
+            .java()
+            .ok_or_else(|| Error::other("missing Java viewer"))?
+            .version
+            .store(CURRENT_MC_VERSION);
+        let home = Vector2::new(0, 0);
+        let next = Vector2::new(1, 0);
+        let radius = NonZero::new(4).ok_or_else(|| Error::other("invalid fixture view radius"))?;
+        let viewers = [&bedrock, &java];
+        for viewer in viewers {
+            viewer.watched_section.store(Cylindrical::new(home, radius));
+        }
+        let tracker = &world.entity_tracker;
+        let track_pig = |x| {
+            let entity = crate::entity::r#type::from_type(
+                &EntityType::PIG,
+                Vector3::new(x, 100.0, 10.5),
+                &world,
+                uuid::Uuid::new_v4(),
+            );
+            tracker.add_entity(&entity, &world);
+            tracker
+                .get_tracked_entity(entity.get_entity().entity_id)
+                .ok_or_else(|| Error::other("pig was not tracked"))
+        };
+        let first = track_pig(10.5)?;
+        let second = track_pig(17.5)?;
+        for viewer in viewers {
+            tracker.update_player_chunks(viewer, &world, &[home]);
+            assert!(!first.is_seen_by(&viewer.gameprofile.id));
+            let mut sender = viewer
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            sender.mark_sent_out_of_band(home);
+            sender.mark_sent_out_of_band(next);
+            drop(sender);
+            tracker.update_player_chunks(viewer, &world, &[home]);
+            assert!(first.is_seen_by(&viewer.gameprofile.id));
+            assert!(!second.is_seen_by(&viewer.gameprofile.id));
+            tracker.update_player_chunks(viewer, &world, &[home, next, next, home, home]);
+            assert!(second.is_seen_by(&viewer.gameprofile.id));
+        }
+
+        let mut queued = bedrock_client.outgoing_packet_queue_recv.lock().await;
+        let receiver = queued
+            .as_mut()
+            .ok_or_else(|| Error::other("missing Bedrock queue"))?;
+        let mut spawns = Vec::new();
+        while let Ok(packet) = receiver.try_recv() {
+            if let Some((id, payload)) = super::super::split_raw_packet(&packet.data)
+                && i32::from(id) == CAddActor::PACKET_ID
+            {
+                spawns.push(CAddActor::read(&mut payload.as_ref())?.target_runtime_id.0);
+            }
+        }
+        assert_eq!(spawns, [first.entity_id as u64, second.entity_id as u64]);
+        drop(queued);
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
     #[expect(
         clippy::too_many_lines,
         reason = "follows the same viewers across several sends"

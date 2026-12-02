@@ -27,7 +27,7 @@ sculith-protocol = { workspace = true, features = ["default"] }
 pumpkin-macros.workspace = true
 pumpkin-gametest = { path = "../pumpkin-gametest" }
 
-dashmap.workspace = true
+dashmap = { workspace = true, features = ["raw-api"] }
 socket2.workspace = true
 crossbeam.workspace = true
 uuid.workspace = true
