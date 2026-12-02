@@ -74,6 +74,10 @@ struct Properties {
 }
 
 impl Properties {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "standard keys map directly to typed settings"
+    )]
     fn parse(path: &Path, raw: &str) -> io::Result<Self> {
         let mut entries = BTreeMap::new();
         let mut engine_lines = Vec::new();

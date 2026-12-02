@@ -71,9 +71,9 @@ pub(super) fn render(tree: &Table) -> io::Result<String> {
 
 fn row_at(text: &str, byte_offset: usize) -> usize {
     text.as_bytes()[..byte_offset.min(text.len())]
-        .iter()
-        .filter(|&&byte| byte == b'\n')
+        .split(|&byte| byte == b'\n')
         .count()
+        - 1
 }
 
 fn invalid(path: &Path, line: usize, reason: &str) -> io::Error {
@@ -232,9 +232,7 @@ newline = "first\nsecond"
     fn typed_decode_rejects_invalid_values_without_substituting_defaults() {
         let path = Path::new("sculith.toml");
         let tree = parse_legacy(path, r#"networking.java.enabled="sensitive-secret""#).unwrap();
-        let Err(error) = decode(path, &tree) else {
-            unreachable!("invalid Java enabled option must be rejected");
-        };
+        let error = decode(path, &tree).err().unwrap();
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert!(!error.to_string().contains("sensitive-secret"));
         assert!(parse_legacy(path, "networking.java.enabled =").is_err());
