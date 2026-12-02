@@ -88,7 +88,7 @@ pub(crate) struct CommittedPlayerMove {
     from: Vector3<f64>,
     movement: ClientMove,
     rotation_changed: bool,
-    received: FxHashSet<i32>,
+    received: Option<Arc<FxHashSet<i32>>>,
 }
 
 pub(crate) enum RegionalClientMove {
@@ -666,9 +666,8 @@ impl Player {
             && !server.plugin_manager.has_handlers::<PacketSentEvent>()
         {
             self.try_publish_regional_pose(&world, to, movement.on_ground, pose)
-                .unwrap_or_default()
         } else {
-            (FxHashSet::default(), false)
+            (None, false)
         };
         if all_viewers_queued
             && (pose.stationary_settled
@@ -790,7 +789,7 @@ impl Player {
         position: Vector3<f64>,
         on_ground: bool,
         pose: RegionalPose,
-    ) -> Option<(FxHashSet<i32>, bool)> {
+    ) -> (Option<Arc<FxHashSet<i32>>>, bool) {
         let entity = self.get_entity();
         let head = pose.rotation_changed.then(|| self.head_rotation_packet());
         let bedrock = self.bedrock_move_packet(CMovePlayer::MODE_NORMAL, on_ground, 0);
@@ -829,8 +828,8 @@ impl Player {
             );
             return true;
         }
-        if !committed.received.is_empty() {
-            self.reconcile_regional_move(&world, committed);
+        if let Some(received) = &committed.received {
+            self.reconcile_regional_move(&world, committed, received);
         }
         false
     }
@@ -855,7 +854,12 @@ impl Player {
         apply()
     }
 
-    fn reconcile_regional_move(&self, world: &World, committed: &CommittedPlayerMove) {
+    fn reconcile_regional_move(
+        &self,
+        world: &World,
+        committed: &CommittedPlayerMove,
+        received: &FxHashSet<i32>,
+    ) {
         let entity = self.get_entity();
         let pos = entity.pos.load();
         if entity.is_removed()
@@ -869,7 +873,7 @@ impl Player {
         let same_chunk = chunk == BlockPos::floored_v(committed.stamp.position).chunk_position();
         let on_ground = entity.on_ground.load(Ordering::Relaxed);
         let already_received = |viewer: &Self| {
-            committed.received.contains(&viewer.entity_id())
+            received.contains(&viewer.entity_id())
                 && (same_chunk
                     || viewer.can_simulate_in(world)
                         && viewer
@@ -1147,10 +1151,8 @@ impl Player {
         let entity_id = entity.entity_id;
         let delta = pos - last_pos;
         let received = match publication {
-            MovePublication::Committed(committed) if !committed.received.is_empty() => {
-                Some(&committed.received)
-            }
-            _ => None,
+            MovePublication::Committed(committed) => committed.received.as_deref(),
+            MovePublication::Delta => None,
         };
         let outstanding =
             |viewer: &Self| received.is_none_or(|ids| !ids.contains(&viewer.entity_id()));

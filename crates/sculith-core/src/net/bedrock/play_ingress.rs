@@ -3220,6 +3220,140 @@ pub(super) mod tests {
         (server, world, [bedrock, java], bedrock_client)
     }
 
+    #[tokio::test]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "follows the same viewers across several sends"
+    )]
+    async fn regional_movement_shares_only_the_viewers_that_received_packets()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use pumpkin_data::packet::CURRENT_MC_VERSION;
+        use sculith_protocol::java::client::play::CUpdateEntityRot;
+        use sculith_world::cylindrical_chunk_iterator::Cylindrical;
+        use std::{io::Error, num::NonZero, sync::PoisonError};
+
+        let directory = tempfile::tempdir()?;
+        let (server, world, [bedrock, java], bedrock_client) =
+            mixed_block_session(&directory).await;
+        java.client
+            .java()
+            .ok_or_else(|| Error::other("missing Java viewer"))?
+            .version
+            .store(CURRENT_MC_VERSION);
+        bedrock_client.set_player(bedrock.clone());
+
+        let chunk = Vector2::new(0, 0);
+        let radius = NonZero::new(4).ok_or_else(|| Error::other("invalid fixture view radius"))?;
+        for viewer in [&bedrock, &java] {
+            viewer
+                .watched_section
+                .store(Cylindrical::new(chunk, radius));
+            viewer
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .mark_sent_out_of_band(chunk);
+        }
+
+        let address = "127.0.0.1:0".parse()?;
+        let mover_client = Arc::new(BedrockClient::new(
+            3,
+            super::super::NetherNetSession::test_session(address).await,
+            address,
+            Arc::default(),
+            PacketRateLimiter::new(false, 0.0, 0.0),
+            Arc::downgrade(&server),
+        ));
+        let mover = Arc::new(Player::new(
+            Arc::new(ClientPlatform::Bedrock(mover_client)),
+            GameProfile {
+                id: uuid::Uuid::new_v4(),
+                name: "RegionalMover".into(),
+                properties: arc_swap::ArcSwap::default(),
+                profile_actions: None,
+            },
+            PlayerConfig::default(),
+            &world,
+            GameMode::Survival,
+        ));
+        mover.get_entity().set_pos(Vector3::new(10.5, 100.0, 10.5));
+        let tracker = &world.entity_tracker;
+        tracker.add_entity(&(mover.clone() as Arc<dyn EntityBase>), &world);
+        let subject = mover.get_entity();
+        let tracked = tracker
+            .get_tracked_entity(subject.entity_id)
+            .ok_or_else(|| Error::other("mover was not tracked"))?;
+        let mut queued = bedrock_client.outgoing_packet_queue_recv.lock().await;
+        let receiver = queued
+            .as_mut()
+            .ok_or_else(|| Error::other("missing Bedrock queue"))?;
+        while receiver.try_recv().is_ok() {}
+        let rotation = CUpdateEntityRot::new(subject.entity_id.into(), 1, 2, true);
+        let movement = CMovePlayer::new(
+            VarULong(subject.entity_id as u64),
+            mover.bedrock_pos().to_f32_lossy(),
+            2.0,
+            1.0,
+            1.0,
+            CMovePlayer::MODE_NORMAL,
+            true,
+            VarULong(0),
+            0,
+            0,
+            VarULong(0),
+        );
+        let publish = || -> Result<_, Error> {
+            let (received, all) = tracker
+                .try_publish_regional_player_move(&world, subject, &rotation, None, &movement);
+            Ok((
+                received.ok_or_else(|| Error::other("no movement viewer received a packet"))?,
+                all,
+            ))
+        };
+        let (first, all) = publish()?;
+        assert!(all);
+        assert_eq!(first.len(), 2);
+        assert!(first.contains(&bedrock.entity_id()) && first.contains(&java.entity_id()));
+        let (second, all) = publish()?;
+        assert!(all);
+        assert!(Arc::ptr_eq(&first, &second));
+
+        let (partial, all) = {
+            let _blocked = java
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            publish()?
+        };
+        assert!(!all);
+        assert_eq!(partial.len(), 1);
+        assert!(partial.contains(&bedrock.entity_id()));
+        let (ready_again, all) = publish()?;
+        assert!(all);
+        assert!(Arc::ptr_eq(&first, &ready_again));
+
+        tracked.forget_player(&bedrock);
+        let (remaining, all) = publish()?;
+        assert!(all);
+        assert_eq!(remaining.len(), 1);
+        assert!(remaining.contains(&java.entity_id()));
+        assert!(first.contains(&bedrock.entity_id()));
+
+        let mut positions = Vec::new();
+        while let Ok(packet) = receiver.try_recv() {
+            if let Some((id, payload)) = super::super::split_raw_packet(&packet.data)
+                && i32::from(id) == CMovePlayer::PACKET_ID
+            {
+                positions.push(CMovePlayer::read(&mut payload.as_ref())?.position);
+            }
+        }
+        assert_eq!(positions, [movement.position; 4]);
+        drop(queued);
+        bedrock_client.clear_player();
+        world.level.shutdown().await;
+        Ok(())
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn java_view_return_keeps_new_demand_when_an_old_batch_is_cancelled() {
         use crate::world::chunker;

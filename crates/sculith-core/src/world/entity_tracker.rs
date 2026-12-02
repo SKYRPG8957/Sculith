@@ -210,13 +210,14 @@ pub(super) enum RegionalPickup {
 struct Viewers {
     players: FxHashMap<Uuid, Arc<Player>>,
     snapshot: OnceLock<Arc<[Arc<Player>]>>,
+    movement_recipients: OnceLock<Arc<FxHashSet<i32>>>,
 }
 
 impl Viewers {
     fn insert(&mut self, id: Uuid, player: Arc<Player>) -> bool {
         if let std::collections::hash_map::Entry::Vacant(slot) = self.players.entry(id) {
             slot.insert(player);
-            self.snapshot.take();
+            self.invalidate_snapshots();
             return true;
         }
         false
@@ -224,7 +225,7 @@ impl Viewers {
 
     fn remove(&mut self, id: &Uuid) -> bool {
         if self.players.remove(id).is_some() {
-            self.snapshot.take();
+            self.invalidate_snapshots();
             return true;
         }
         false
@@ -234,6 +235,45 @@ impl Viewers {
         self.snapshot
             .get_or_init(|| self.players.values().cloned().collect())
             .clone()
+    }
+
+    fn invalidate_snapshots(&mut self) {
+        self.snapshot.take();
+        self.movement_recipients.take();
+    }
+
+    fn publish_movement(
+        &self,
+        mut send: impl FnMut(&Player) -> bool,
+    ) -> (Option<Arc<FxHashSet<i32>>>, bool) {
+        let players = self.players.values();
+        let mut partial: Option<FxHashSet<i32>> = None;
+        for (index, player) in players.clone().enumerate() {
+            let sent = send(player);
+            if let Some(received) = &mut partial {
+                if sent {
+                    received.insert(player.entity_id());
+                }
+            } else if !sent {
+                // The unchanged map iterates in the same order. Every earlier send succeeded.
+                partial = Some(players.clone().take(index).map(|p| p.entity_id()).collect());
+            }
+        }
+
+        let received = partial.map_or_else(
+            || {
+                (!self.players.is_empty()).then(|| {
+                    self.movement_recipients
+                        .get_or_init(|| {
+                            Arc::new(self.players.values().map(|p| p.entity_id()).collect())
+                        })
+                        .clone()
+                })
+            },
+            |partial| (!partial.is_empty()).then(|| Arc::new(partial)),
+        );
+        let all_queued = received.as_deref().map_or(0, FxHashSet::len) == self.players.len();
+        (received, all_queued)
     }
 }
 
@@ -1654,7 +1694,7 @@ impl TrackedEntity {
             !queued
         });
         if sent != 0 {
-            viewers.snapshot.take();
+            viewers.invalidate_snapshots();
             tracing::trace!(
                 entity = self.entity_id,
                 actor_type = self.entity.get_entity().entity_type.resource_name,
@@ -2597,28 +2637,29 @@ impl EntityTracker {
         movement: &J,
         head: Option<&CHeadRot>,
         bedrock_move: &CMovePlayer,
-    ) -> Option<(FxHashSet<i32>, bool)> {
+    ) -> (Option<Arc<FxHashSet<i32>>>, bool) {
         let TryResult::Present(entry) = self.entity_map.try_get(&entity.entity_id) else {
-            return None;
+            return (None, false);
         };
         let tracked = entry.value().clone();
         drop(entry);
         if entity.is_removed() || !std::ptr::eq(tracked.entity.get_entity(), entity) {
-            return None;
+            return (None, false);
         }
         let chunk = entity.chunk_pos.load();
         // Player steps use absolute positions. An existing pairing can receive
         // them before the world refreshes the tracked section, once terrain is ready.
-        let viewers = tracked.try_regional_pairings()?;
+        let Some(viewers) = tracked.try_regional_pairings() else {
+            return (None, false);
+        };
 
-        let mut received = FxHashSet::default();
         let mut java_packet = None;
         let mut bedrock_packet = None;
-        for viewer in viewers.players.values() {
+        viewers.publish_movement(|viewer| {
             let Some(_chunk) = try_ready_regional_viewer(viewer, world, chunk) else {
-                continue;
+                return false;
             };
-            let queued = match viewer.client.as_ref() {
+            match viewer.client.as_ref() {
                 ClientPlatform::Java(client) if client.version.load() == CURRENT_MC_VERSION => {
                     let Some(packets) = java_packet
                         .get_or_insert_with(|| {
@@ -2642,7 +2683,7 @@ impl EntityTracker {
                         })
                         .as_ref()
                     else {
-                        continue;
+                        return false;
                     };
                     let queued = client.try_enqueue_current_packet_batch(packets);
                     if queued {
@@ -2655,13 +2696,8 @@ impl EntityTracker {
                     .as_ref()
                     .is_ok_and(|data| client.try_enqueue_packet_data_unobserved(data.clone())),
                 _ => false,
-            };
-            if queued {
-                received.insert(viewer.entity_id());
             }
-        }
-        let delivered = received.len() == viewers.players.len();
-        Some((received, delivered))
+        })
     }
 
     pub(super) fn flush_regional_java_packets(
