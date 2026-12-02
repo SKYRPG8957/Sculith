@@ -779,11 +779,12 @@ mod tests {
             || world.active_chunk_tracker.lock().unwrap().players[&player.gameprofile.id].center;
 
         set_chunk(first.x);
-        {
+        let busy_center = {
             let _busy = client.regional_work().lock().unwrap();
             world.refresh_areas_after_regional_moves(&server, vec![player.clone()]);
-            assert_eq!(area_center(), origin);
-        }
+            area_center()
+        };
+        assert_eq!(busy_center, origin);
         set_chunk(latest.x);
         // Advance only the region. The world step cannot be the source of the refresh.
         world.advance_region_time(

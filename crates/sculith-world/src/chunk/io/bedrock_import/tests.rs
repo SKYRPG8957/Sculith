@@ -144,9 +144,37 @@ fn paired_chest(nbt: &mut Vec<u8>, x: i32, pair_x: i32, lead: bool, items: &[(u8
     container(nbt, "Chest", x, items);
     assert_eq!(nbt.pop(), Some(0));
     named_tag(nbt, pumpkin_nbt::INT_ID, "pairx", &pair_x.to_le_bytes());
-    named_tag(nbt, pumpkin_nbt::INT_ID, "pairz", &0_i32.to_le_bytes());
+    named_tag(nbt, pumpkin_nbt::INT_ID, "pairz", &0i32.to_le_bytes());
     named_tag(nbt, pumpkin_nbt::BYTE_ID, "pairlead", &[u8::from(lead)]);
     nbt.push(0);
+}
+
+fn assert_imported_chest_halves(chunk: &ChunkData) {
+    use pumpkin_data::block_properties::{ChestLikeProperties, ChestType};
+
+    let entities = chunk
+        .pending_block_entities
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for (x, kind, slot, item) in [
+        (2, ChestType::Left, 0, "minecraft:diamond"),
+        (3, ChestType::Right, 26, "minecraft:gold_ingot"),
+    ] {
+        assert_eq!(
+            chunk
+                .section
+                .get_block_absolute_y(x, -60, 0)
+                .map(|state| ChestLikeProperties::from_state_id(state).r#type),
+            Some(kind)
+        );
+        let entries = entities[&BlockPos::new(x as i32, -60, 0)].get_list("Items");
+        assert_eq!(entries.map(<[NbtTag]>::len), Some(1));
+        let entry = entries
+            .and_then(<[NbtTag]>::first)
+            .and_then(NbtTag::extract_compound);
+        assert_eq!(entry.and_then(|entry| entry.get_byte("Slot")), Some(slot));
+        assert_eq!(entry.and_then(|entry| entry.get_string("id")), Some(item));
+    }
 }
 
 #[test]
@@ -180,25 +208,7 @@ fn imports_and_exports_bedrock_double_chests_by_physical_half() {
         .unwrap()
     );
     assert_eq!(stats.containers_imported, 2);
-    {
-        let entities = original.pending_block_entities.lock().unwrap();
-        for (x, kind, slot, item) in [
-            (2, ChestType::Left, 0, "minecraft:diamond"),
-            (3, ChestType::Right, 26, "minecraft:gold_ingot"),
-        ] {
-            let state = original.section.get_block_absolute_y(x, -60, 0).unwrap();
-            assert_eq!(ChestLikeProperties::from_state_id(state).r#type, kind);
-            let entries = entities[&BlockPos::new(x as i32, -60, 0)]
-                .get_list("Items")
-                .unwrap();
-            let [entry] = entries else {
-                panic!("expected one stack per half")
-            };
-            let entry = entry.extract_compound().unwrap();
-            assert_eq!(entry.get_byte("Slot"), Some(slot));
-            assert_eq!(entry.get_string("id"), Some(item));
-        }
-    }
+    assert_imported_chest_halves(&original);
     let copy =
         ChunkData::internal_from_bytes(&original.internal_to_bytes(), Vector2::new(0, 0)).unwrap();
     let (exported, changed) =
@@ -206,16 +216,15 @@ fn imports_and_exports_bedrock_double_chests_by_physical_half() {
     assert_eq!(changed, 0);
     assert_eq!(exported, raw);
 
-    {
-        let mut entities = copy.pending_block_entities.lock().unwrap();
-        let chest = entities.get_mut(&BlockPos::new(3, -60, 0)).unwrap();
-        let mut entry = chest.get_list("Items").unwrap()[0]
-            .extract_compound()
-            .unwrap()
-            .clone();
-        entry.put_int("count", 5);
-        chest.put_list("Items", vec![NbtTag::Compound(entry)]);
-    }
+    let mut entities = copy.pending_block_entities.lock().unwrap();
+    let chest = entities.get_mut(&BlockPos::new(3, -60, 0)).unwrap();
+    let mut entry = chest.get_list("Items").unwrap()[0]
+        .extract_compound()
+        .unwrap()
+        .clone();
+    entry.put_int("count", 5);
+    chest.put_list("Items", vec![NbtTag::Compound(entry)]);
+    drop(entities);
     let (exported, changed) =
         storage_export::export_record(&raw, &original, &copy, &terrain, &items).unwrap();
     assert_eq!(changed, 1);
@@ -330,7 +339,7 @@ fn cross_chunk_chests_require_both_halves_and_preserve_legacy_exports() {
                 &mut stats,
                 |other| {
                     assert!(
-                        !std::ptr::eq(registry, &legacy),
+                        !std::ptr::eq(registry, &raw const legacy),
                         "legacy imports must not inspect neighboring records"
                     );
                     reader(other).map(|peer| peer.map(|(record, _)| (record, other_state)))

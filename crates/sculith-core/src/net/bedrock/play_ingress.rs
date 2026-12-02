@@ -3064,7 +3064,7 @@ pub(super) mod tests {
         crate::world::chunker::update_position(player);
     }
 
-    pub(crate) async fn play_input_session(
+    pub async fn play_input_session(
         directory: &tempfile::TempDir,
     ) -> (Arc<Server>, Arc<World>, Arc<Player>, Arc<BedrockClient>) {
         let basic = BasicConfiguration {
@@ -3248,11 +3248,12 @@ pub(super) mod tests {
         chunker::update_position(&java);
         let new_epoch = java.chunk_send_epoch.load(Relaxed);
         assert_ne!(old_epoch, new_epoch);
-        {
+        let center_is_pending = {
             let mut sender = java.chunk_sender.lock().unwrap();
             sender.cancel_pending(&prepared, new_epoch, &[center]);
-            assert!(sender.pending_chunks.contains(&center));
-        }
+            sender.pending_chunks.contains(&center)
+        };
+        assert!(center_is_pending);
 
         world.players.store(Arc::default());
         java.clean_up_chunk_tickets(&world.level);
@@ -3681,10 +3682,11 @@ pub(super) mod tests {
 
         client.expect_dimension_ack();
         select(1);
-        {
+        let acknowledged = {
             let _sender = player.chunk_sender.lock().unwrap();
-            assert!(client.try_ack_dimension_change(player.entity_id()));
-        }
+            client.try_ack_dimension_change(player.entity_id())
+        };
+        assert!(acknowledged);
         client.drain_world_input(&player, None, Some(&world), 1);
         assert_eq!(player.inventory.get_selected_slot(), 0);
         select(2);
