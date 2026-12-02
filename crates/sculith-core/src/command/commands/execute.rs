@@ -32,7 +32,7 @@ use crate::command::argument_types::objective::ObjectiveArgumentType;
 use crate::command::argument_types::range::{FloatRangeArgumentType, IntRangeArgumentType};
 use crate::command::argument_types::resource::{ENTITY_TYPE_ARGUMENT, ResourceArgument};
 use crate::command::argument_types::resource_key::{
-    BIOME_REGISTRY, DIMENSION_REGISTRY, ResourceKeyArgument,
+    BIOME_REGISTRY, DIMENSION_REGISTRY, ERROR_INVALID_DIMENSION, ResourceKeyArgument,
 };
 use crate::command::argument_types::resource_or_tag::{ResourceOrTag, ResourceOrTagArgument};
 use crate::command::argument_types::score_holder::ScoreHolderArgumentType;
@@ -66,9 +66,6 @@ use uuid::Uuid;
 
 const DESCRIPTION: &str = "Execute a command with a modified context.";
 const PERMISSION: &str = "minecraft:command.execute";
-
-static ERROR_INVALID_DIMENSION: CommandErrorType<1> =
-    CommandErrorType::new("argument.dimension.invalid", "argument.dimension.invalid");
 
 const ERROR_CONDITIONAL_FAILED: CommandErrorType<0> = CommandErrorType::new(
     translation::java::COMMANDS_EXECUTE_CONDITIONAL_FAIL,
@@ -110,27 +107,10 @@ fn execute_at_modifier(context: &CommandContext) -> crate::command::node::Redire
 }
 
 fn execute_in_modifier(context: &CommandContext) -> crate::command::node::RedirectModifierResult {
-    let dimension_key = ResourceKeyArgument::get_registry_key(
-        context,
-        "dimension",
-        &Identifier::vanilla_static("dimension"),
-        &ERROR_INVALID_DIMENSION,
-    )?;
-    let dimension_name = dimension_key.identifier.to_string();
-    let server = context.server();
-    let worlds = server.worlds.load();
-    let target_world = worlds
-        .iter()
-        .find(|w| w.dimension.minecraft_name == dimension_name);
-
-    target_world.map_or_else(
-        || Err(ERROR_INVALID_DIMENSION.create_without_context(TextComponent::text(dimension_name))),
-        |target_world| {
-            let mut source = context.source.as_ref().clone();
-            source.world = Some(target_world.clone());
-            Ok(vec![Arc::new(source)])
-        },
-    )
+    let target_world = ResourceKeyArgument::get_dimension_world(context, "dimension")?;
+    let mut source = context.source.as_ref().clone();
+    source.world = Some(target_world);
+    Ok(vec![Arc::new(source)])
 }
 
 fn execute_positioned_modifier(
@@ -349,7 +329,7 @@ fn execute_if_dimension_modifier(
     let dimension_key = ResourceKeyArgument::get_registry_key(
         context,
         "dimension",
-        &Identifier::vanilla_static("dimension"),
+        DIMENSION_REGISTRY,
         &ERROR_INVALID_DIMENSION,
     )?;
     let dimension_name = dimension_key.identifier.to_string();
@@ -368,7 +348,7 @@ fn execute_unless_dimension_modifier(
     let dimension_key = ResourceKeyArgument::get_registry_key(
         context,
         "dimension",
-        &Identifier::vanilla_static("dimension"),
+        DIMENSION_REGISTRY,
         &ERROR_INVALID_DIMENSION,
     )?;
     let dimension_name = dimension_key.identifier.to_string();
@@ -1711,9 +1691,85 @@ fn set_redirects_to_execute(tree: &mut Tree, parent: NodeId, execute_id: Command
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::CommandSource;
+    use crate::command::{CommandSender, CommandSource};
+    use crate::data::VanillaData;
+    use crate::server::Server;
     use crate::world::scoreboard::{NoTarget, ScoreboardObjective};
+    use pumpkin_data::{Block, dimension::Dimension};
+    use sculith_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig, world};
     use sculith_protocol::java::client::play::RenderType;
+    use sculith_world::world::BlockFlags;
+
+    #[tokio::test]
+    async fn explicit_dimensions_stay_in_the_command_world_family()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let basic = BasicConfiguration {
+            default_level_name: folder.path().join("world").to_string_lossy().into_owned(),
+            allow_nether: false,
+            allow_end: false,
+            ..Default::default()
+        };
+        let mut advanced = AdvancedConfiguration::default();
+        advanced.world.generator = world::WorldPreset::Flat;
+        let server = Server::new(
+            basic,
+            advanced,
+            TelemetryConfig::default(),
+            VanillaData::default(),
+            Vec::new(),
+        )
+        .await?;
+        let main = CommandSender::Console.into_source(&server);
+        let named = server.try_create_world("copy".into(), Dimension::OVERWORLD)?;
+        let nether = server.try_create_world("copy".into(), Dimension::THE_NETHER)?;
+        let source = main.clone().with_world(named.clone());
+        let chunk = Vector2::new(0, 0);
+        for world in [main.world(), &named, &nether] {
+            world.set_force_loaded_chunks([chunk], true);
+            world.level.get_or_fetch_chunk(chunk, |_| ()).await;
+        }
+
+        let origin = BlockPos::new(1, 64, 1);
+        let destination = BlockPos::new(2, 64, 1);
+        let diamond = Block::DIAMOND_BLOCK.default_state.id;
+        let emerald = Block::EMERALD_BLOCK.default_state.id;
+        main.world()
+            .set_block_state(&origin, diamond, BlockFlags::empty());
+        let dispatcher = server.command_dispatcher.load_full();
+
+        dispatcher
+            .execute_input(
+                "execute in overworld run setblock 1 64 1 emerald_block strict",
+                &source,
+            )
+            .map_err(|error| error.message.get_text())?;
+        assert_eq!(named.get_block_state_id(&origin), emerald);
+        assert_eq!(main.world().get_block_state_id(&origin), diamond);
+
+        let clone = "clone from overworld 1 64 1 1 64 1 to the_nether 2 64 1 strict";
+        assert_eq!(
+            dispatcher
+                .execute_input(clone, &source)
+                .map_err(|error| error.message.get_text())?,
+            1
+        );
+        assert_eq!(nether.get_block_state_id(&destination), emerald);
+
+        for command in [
+            "execute in the_nether run setblock 2 64 1 diamond_block strict",
+            clone,
+        ] {
+            assert!(
+                dispatcher
+                    .execute_input(command, &main)
+                    .is_err_and(|error| error.is(&ERROR_INVALID_DIMENSION))
+            );
+        }
+        assert_eq!(nether.get_block_state_id(&destination), emerald);
+        server.shutdown().await;
+        Ok(())
+    }
 
     #[test]
     fn score_lookup_distinguishes_missing_objectives_and_scores() {

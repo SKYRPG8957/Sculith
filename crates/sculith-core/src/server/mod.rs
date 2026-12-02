@@ -676,11 +676,19 @@ impl Server {
         source: &World,
         dimension: &Dimension,
     ) -> Option<Arc<World>> {
+        self.find_sibling_dimension_by_name(source, dimension.minecraft_name)
+    }
+
+    pub(crate) fn find_sibling_dimension_by_name(
+        &self,
+        source: &World,
+        dimension_name: &str,
+    ) -> Option<Arc<World>> {
         self.worlds
             .load()
             .iter()
             .find(|world| {
-                world.dimension.minecraft_name == dimension.minecraft_name
+                world.dimension.minecraft_name == dimension_name
                     && Arc::ptr_eq(&world.level_info, &source.level_info)
                     && world.is_open()
             })

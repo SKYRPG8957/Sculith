@@ -6,11 +6,13 @@ use crate::command::errors::command_syntax_error::CommandSyntaxError;
 use crate::command::errors::error_types::CommandErrorType;
 use crate::command::string_reader::StringReader;
 use crate::command::suggestion::suggestions::{Suggestions, SuggestionsBuilder};
+use crate::world::World;
 use pumpkin_data::{Advancement, translation};
 use sculith_util::identifier::Identifier;
 use sculith_util::resource::ResourceKey;
 use sculith_util::text::TextComponent;
 use std::string::ToString;
+use std::sync::Arc;
 
 pub static ADVANCEMENT_REGISTRY: &Identifier = &Identifier::vanilla_static("advancement");
 pub static DIMENSION_REGISTRY: &Identifier = &Identifier::vanilla_static("dimension");
@@ -23,6 +25,9 @@ pub const ERROR_INVALID_ADVANCEMENT: CommandErrorType<1> = CommandErrorType::new
 
 pub const ERROR_INVALID_BIOME: CommandErrorType<1> =
     CommandErrorType::new("commands.fillbiome.invalid", "commands.fillbiome.invalid");
+
+pub const ERROR_INVALID_DIMENSION: CommandErrorType<1> =
+    CommandErrorType::new("argument.dimension.invalid", "argument.dimension.invalid");
 
 pub const ERROR_NOT_SUMMONABLE_ENTITY: CommandErrorType<1> = CommandErrorType::new(
     translation::java::ENTITY_NOT_SUMMONABLE,
@@ -129,6 +134,22 @@ impl ResourceKeyArgument {
             ERROR_INVALID_BIOME
                 .create_without_context(TextComponent::text(resource_key.identifier.to_string()))
         })
+    }
+
+    /// Resolves a dimension in the command source's world family.
+    pub fn get_dimension_world(
+        context: &CommandContext,
+        name: &str,
+    ) -> Result<Arc<World>, CommandSyntaxError> {
+        let key =
+            Self::get_registry_key(context, name, DIMENSION_REGISTRY, &ERROR_INVALID_DIMENSION)?;
+        let dimension_name = key.identifier.to_string();
+        context
+            .server()
+            .find_sibling_dimension_by_name(context.source.world(), &dimension_name)
+            .ok_or_else(|| {
+                ERROR_INVALID_DIMENSION.create_without_context(TextComponent::text(dimension_name))
+            })
     }
 
     /// Returns a [`CommandContext`]'s parsed resource key argument in the form of a [`ResourceKey`].

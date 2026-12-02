@@ -14,7 +14,6 @@ use crate::world::World;
 use pumpkin_data::{Block, BlockState, BlockStateId, translation};
 use pumpkin_nbt::compound::NbtCompound;
 use sculith_util::PermissionLvl;
-use sculith_util::identifier::Identifier;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector2::Vector2;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};
@@ -30,9 +29,6 @@ const ARG_BEGIN: &str = "begin";
 const ARG_END: &str = "end";
 const ARG_DEST: &str = "destination";
 const ARG_FILTER: &str = "filter";
-
-static ERROR_INVALID_DIMENSION: CommandErrorType<1> =
-    CommandErrorType::new("argument.dimension.invalid", "argument.dimension.invalid");
 
 const OVERLAP_ERROR: CommandErrorType<0> = CommandErrorType::new(
     translation::java::COMMANDS_CLONE_OVERLAP,
@@ -102,27 +98,6 @@ struct CloneBlockInfo {
     previous_dest_state_id: BlockStateId,
 }
 
-fn resolve_dimension(
-    context: &CommandContext,
-    arg_name: &str,
-) -> Result<Arc<World>, CommandSyntaxError> {
-    let dimension_key = ResourceKeyArgument::get_registry_key(
-        context,
-        arg_name,
-        &Identifier::vanilla_static("dimension"),
-        &ERROR_INVALID_DIMENSION,
-    )?;
-    let dimension_name = dimension_key.identifier.to_string();
-    let worlds = context.server().worlds.load();
-    worlds
-        .iter()
-        .find(|w| w.dimension.minecraft_name == dimension_name)
-        .cloned()
-        .ok_or_else(|| {
-            ERROR_INVALID_DIMENSION.create_without_context(TextComponent::text(dimension_name))
-        })
-}
-
 fn check_region_loaded(
     world: &World,
     min_x: i32,
@@ -152,12 +127,12 @@ impl CommandExecutor for CloneExecutor {
     #[expect(clippy::too_many_lines)]
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
         let from_world = if self.has_source_dim {
-            resolve_dimension(context, ARG_SOURCE_DIM)?
+            ResourceKeyArgument::get_dimension_world(context, ARG_SOURCE_DIM)?
         } else {
             context.source.world().clone()
         };
         let to_world = if self.has_target_dim {
-            resolve_dimension(context, ARG_TARGET_DIM)?
+            ResourceKeyArgument::get_dimension_world(context, ARG_TARGET_DIM)?
         } else {
             context.source.world().clone()
         };
