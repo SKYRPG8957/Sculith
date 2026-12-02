@@ -67877,6 +67877,9 @@ static LOOT_TABLES_BY_KEY: [(&str, &LootTable); 2894usize] = [
     ("spawners/trial_chamber/key", &SPAWNERS_TRIAL_CHAMBER_KEY),
     ("till/rooted_dirt", &TILL_ROOTED_DIRT),
 ];
+pub fn loot_table_names() -> impl Iterator<Item = &'static str> {
+    LOOT_TABLES_BY_KEY.iter().map(|&(name, _)| name)
+}
 #[must_use]
 pub fn get_loot_table(key: &str) -> Option<&'static LootTable> {
     LOOT_TABLES_BY_KEY

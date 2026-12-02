@@ -1308,9 +1308,13 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
         let player = self.get(&player)?;
         let server = self.require_server()?;
 
-        server
+        if server
             .permission_manager
-            .set_permission(player.gameprofile.id, node, value);
+            .replace_permission(player.gameprofile.id, node, value)
+            != Some(value)
+        {
+            server.schedule_player_command_refresh(player);
+        }
 
         Ok(())
     }
@@ -1319,9 +1323,13 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
         let player = self.get(&player)?;
         let server = self.require_server()?;
 
-        server
+        if server
             .permission_manager
-            .unset_permission(&player.gameprofile.id, &node);
+            .remove_permission(&player.gameprofile.id, &node)
+            .is_some()
+        {
+            server.schedule_player_command_refresh(player);
+        }
 
         Ok(())
     }

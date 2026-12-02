@@ -37,36 +37,17 @@ pub const ERROR_MACRO: CommandErrorType<0> = CommandErrorType::new(
     translation::java::COMMANDS_SCHEDULE_MACRO,
 );
 
-struct FunctionSuggestionProvider;
-
-impl SuggestionProvider for FunctionSuggestionProvider {
-    fn suggest(
-        &self,
-        context: &CommandContext,
-        mut builder: SuggestionsBuilder,
-    ) -> SuggestionProviderResult {
-        let server = context.server();
-        let function_names = server.datapack_manager.get_function_names();
-        for name in function_names {
-            builder = builder.suggest(name);
-        }
-        builder.build()
-    }
-}
-
 struct ScheduleSuggestionProvider;
 
 impl SuggestionProvider for ScheduleSuggestionProvider {
     fn suggest(
         &self,
         context: &CommandContext,
-        mut builder: SuggestionsBuilder,
+        builder: SuggestionsBuilder,
     ) -> SuggestionProviderResult {
-        let server = context.server();
-        for id in server.scheduled_functions.get_event_ids() {
-            builder = builder.suggest(id);
-        }
-        builder.build()
+        builder
+            .filter_and_suggest_iter(context.server().scheduled_functions.get_event_ids())
+            .build()
     }
 }
 
@@ -174,7 +155,7 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
             .then(
                 literal("function").then(
                     argument("function", FunctionArgumentType)
-                        .suggests(FunctionSuggestionProvider)
+                        .suggests(super::function::FunctionSuggestionProvider)
                         .then(
                             argument("time", TimeArgumentType::any())
                                 .executes(ScheduleExecutor { replace: true })

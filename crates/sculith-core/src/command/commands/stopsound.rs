@@ -6,7 +6,7 @@ use sculith_util::text::TextComponent;
 
 use crate::command::argument_builder::{ArgumentBuilder, argument, command, literal};
 use crate::command::argument_types::entity::EntityArgumentType;
-use crate::command::argument_types::identifier::IdentifierArgumentType;
+use crate::command::argument_types::sound_event::SoundEventArgumentType;
 use crate::command::context::command_context::CommandContext;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
@@ -46,11 +46,11 @@ impl CommandExecutor for StopSoundExecutor {
             StopSoundMode::All => (None, None),
             StopSoundMode::Category(cat) => (Some(cat), None),
             StopSoundMode::Sound => {
-                let snd = IdentifierArgumentType::get(context, "sound")?;
+                let snd = SoundEventArgumentType::get(context, "sound")?;
                 (None, Some(snd.to_string()))
             }
             StopSoundMode::CategoryAndSound(cat) => {
-                let snd = IdentifierArgumentType::get(context, "sound")?;
+                let snd = SoundEventArgumentType::get(context, "sound")?;
                 (Some(cat), Some(snd.to_string()))
             }
         };
@@ -104,7 +104,7 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
                     .executes(StopSoundExecutor(StopSoundMode::All))
                     .then(
                         literal("*").then(
-                            argument("sound", IdentifierArgumentType)
+                            argument("sound", SoundEventArgumentType)
                                 .executes(StopSoundExecutor(StopSoundMode::Sound)),
                         ),
                     ),
@@ -112,7 +112,7 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
                     targets.then(
                         literal(name)
                             .executes(StopSoundExecutor(StopSoundMode::Category(category)))
-                            .then(argument("sound", IdentifierArgumentType).executes(
+                            .then(argument("sound", SoundEventArgumentType).executes(
                                 StopSoundExecutor(StopSoundMode::CategoryAndSound(category)),
                             )),
                     )

@@ -237,7 +237,9 @@ mod tests {
     use indexmap::IndexSet;
     use rustc_hash::FxHashSet;
 
-    use super::super::{CommandSource, ROOT_NODE_ID, arg_types, bedrock_literal_parameter};
+    use super::super::{
+        CommandSource, ROOT_NODE_ID, SoftEnumData, arg_types, bedrock_literal_parameter,
+    };
     use super::*;
 
     fn literals(ctx: &mut BuilderContext<'_>, values: &[&str], is_chaining: bool) -> OverloadData {
@@ -263,12 +265,14 @@ mod tests {
     fn context<'a>(
         enums: &'a mut Vec<EnumData>,
         enum_values: &'a mut IndexSet<String, FxBuildHasher>,
+        soft_enums: &'a mut Vec<SoftEnumData>,
         source: &'a CommandSource,
         has_chain: bool,
     ) -> BuilderContext<'a> {
         BuilderContext {
             enum_values,
             enums,
+            soft_enums,
             text_registry_symbols: FxHashSet::default(),
             source,
             signature_id: ROOT_NODE_ID,
@@ -282,7 +286,8 @@ mod tests {
         let source = CommandSource::dummy();
         let mut enums = Vec::new();
         let mut values = IndexSet::default();
-        let mut ctx = context(&mut enums, &mut values, &source, false);
+        let mut soft_enums = Vec::new();
+        let mut ctx = context(&mut enums, &mut values, &mut soft_enums, &source, false);
         let names: Vec<_> = (0..300).map(|i| format!("choice_{i:03}")).collect();
         let mut overloads: Vec<_> = names
             .iter()
@@ -306,7 +311,8 @@ mod tests {
         let source = CommandSource::dummy();
         let mut enums = Vec::new();
         let mut values = IndexSet::default();
-        let mut ctx = context(&mut enums, &mut values, &source, false);
+        let mut soft_enums = Vec::new();
+        let mut ctx = context(&mut enums, &mut values, &mut soft_enums, &source, false);
         let pairs = [["a", "x"], ["b", "x"], ["a", "y"], ["c", "z"]];
         let mut overloads = pairs
             .iter()
@@ -334,7 +340,8 @@ mod tests {
         let source = CommandSource::dummy();
         let mut enums = Vec::new();
         let mut values = IndexSet::default();
-        let mut ctx = context(&mut enums, &mut values, &source, true);
+        let mut soft_enums = Vec::new();
+        let mut ctx = context(&mut enums, &mut values, &mut soft_enums, &source, true);
         let mut overloads = [["if", "x"], ["if", "y"], ["unless", "x"], ["unless", "y"]]
             .iter()
             .map(|pair| literals(&mut ctx, pair, true))
@@ -357,7 +364,8 @@ mod tests {
         let source = CommandSource::dummy();
         let mut enums = Vec::new();
         let mut values = IndexSet::default();
-        let mut ctx = context(&mut enums, &mut values, &source, false);
+        let mut soft_enums = Vec::new();
+        let mut ctx = context(&mut enums, &mut values, &mut soft_enums, &source, false);
         let names: Vec<_> = (0..300).map(|i| format!("head_{i:03}")).collect();
         let mut overloads: Vec<_> = names
             .iter()

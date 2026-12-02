@@ -5,6 +5,7 @@ use sculith_util::text::TextComponent;
 use std::sync::Arc;
 
 use crate::argument_types::entity_anchor::EntityAnchor;
+use crate::context::command_context::CommandContextBuilder;
 use crate::errors::command_syntax_error::CommandSyntaxError;
 
 pub trait ReturnValueCallable: Send + Sync {
@@ -81,6 +82,15 @@ pub trait CommandSource: Clone + Send + Sync + 'static {
     /// Checks if this command source has the specified permission.
     fn has_permission(&self, _permission: &str) -> bool {
         true
+    }
+
+    /// Projects a parsed redirect for completion without executing the command or its modifier.
+    /// Returns `None` when the redirect has no available target for suggestions.
+    fn suggestion_redirect_source(
+        self: &Arc<Self>,
+        _context: &CommandContextBuilder<'_, Self>,
+    ) -> Option<Arc<Self>> {
+        Some(self.clone())
     }
 
     /// Returns the position of this command source in the world.

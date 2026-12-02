@@ -1,9 +1,12 @@
 use crate::command::CommandSender;
 use crate::command::argument_types::entity_anchor::{EntityAnchor, EntityAnchorExt};
+use crate::command::argument_types::resource_key::DIMENSION_REGISTRY;
+use crate::command::commands::execute_dimension_path;
 use crate::entity::EntityBase;
 use crate::entity::player::Player;
 use crate::server::Server;
 use crate::world::World;
+use sculith_command::context::command_context::CommandContextBuilder;
 use sculith_command::errors::command_syntax_error::CommandSyntaxError;
 use sculith_command::errors::error_types::CommandErrorType;
 pub use sculith_command::source::{
@@ -14,6 +17,7 @@ use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector2::Vector2;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::math::wrap_degrees;
+use sculith_util::resource::ResourceKey;
 use sculith_util::text::TextComponent;
 use sculith_util::text::color::{Color, NamedColor};
 use std::sync::Arc;
@@ -485,6 +489,36 @@ impl sculith_command::source::CommandSource for CommandSource {
 
     fn has_permission(&self, permission: &str) -> bool {
         self.has_permission(permission)
+    }
+
+    fn suggestion_redirect_source(
+        self: &Arc<Self>,
+        context: &CommandContextBuilder<'_, Self>,
+    ) -> Option<Arc<Self>> {
+        // Only the verified built-in dimension redirect has a read-only projection.
+        let Some(node) = context.nodes.last() else {
+            return Some(self.clone());
+        };
+        if execute_dimension_path(context.dispatcher) != Some(node.node) {
+            return Some(self.clone());
+        }
+        let dimension = context
+            .arguments
+            .get("dimension")?
+            .result
+            .downcast_ref::<ResourceKey>()?
+            .cast(DIMENSION_REGISTRY)?;
+        let previous = self.world.as_ref()?;
+        let world = self
+            .server
+            .as_ref()?
+            .find_sibling_dimension_by_name(previous, &dimension.identifier.to_string())?;
+        if Arc::ptr_eq(previous, &world) {
+            return Some(self.clone());
+        }
+        let mut projected = self.as_ref().clone();
+        projected.world = Some(world);
+        Some(Arc::new(projected))
     }
 
     fn position(&self) -> Vector3<f64> {

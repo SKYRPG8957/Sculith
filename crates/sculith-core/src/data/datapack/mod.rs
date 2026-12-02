@@ -567,6 +567,20 @@ impl DatapackManager {
         names
     }
 
+    pub(crate) fn loot_table_choices(manager: Option<&Self>) -> Vec<String> {
+        let loaded = manager.map_or_else(Vec::new, Self::get_loot_table_names);
+        let mut names: Vec<_> = sculith_data::loot_table::loot_table_names()
+            .map(str::to_owned)
+            .chain(loaded.into_iter().flat_map(|name| {
+                let shorthand = name.strip_prefix("minecraft:").map(str::to_owned);
+                std::iter::once(name).chain(shorthand)
+            }))
+            .collect();
+        names.sort_unstable();
+        names.dedup();
+        names
+    }
+
     pub fn insert_loot_table(&self, key: String, table: Arc<DynamicLootTable>) {
         self.loot_tables
             .write()

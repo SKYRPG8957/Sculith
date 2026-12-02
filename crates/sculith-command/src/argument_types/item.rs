@@ -8,6 +8,7 @@ use sculith_util::text::TextComponent;
 
 use crate::argument_types::FromStringReader;
 use crate::argument_types::argument_type::{ArgumentType, JavaClientArgumentType};
+use crate::argument_types::registry_choices::{item_identifiers, suggest_registry};
 use crate::context::command_context::CommandContext;
 use crate::errors::command_syntax_error::CommandSyntaxError;
 use crate::errors::error_types::CommandErrorType;
@@ -140,7 +141,7 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for ItemStackArgumentType 
         _context: &CommandContext<S>,
         builder: SuggestionsBuilder,
     ) -> Suggestions {
-        builder.build()
+        suggest_registry(builder, item_identifiers())
     }
 }
 

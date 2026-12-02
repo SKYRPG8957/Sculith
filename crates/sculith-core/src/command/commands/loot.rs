@@ -49,14 +49,18 @@ impl SuggestionProvider for LootTableSuggestionProvider {
     fn suggest(
         &self,
         context: &CommandContext,
-        mut builder: SuggestionsBuilder,
+        builder: SuggestionsBuilder,
     ) -> SuggestionProviderResult {
-        let server = context.server();
-        let custom_names = server.datapack_manager.get_loot_table_names();
-        for name in custom_names {
-            builder = builder.suggest(name);
-        }
-        builder.build()
+        let manager = context
+            .source
+            .server
+            .as_ref()
+            .map(|server| server.datapack_manager.as_ref());
+        builder
+            .filter_and_suggest_iter(crate::data::datapack::DatapackManager::loot_table_choices(
+                manager,
+            ))
+            .build()
     }
 }
 

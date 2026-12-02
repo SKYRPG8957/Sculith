@@ -14,6 +14,7 @@ use crate::argument_types::block::{
     parse_nbt_compound,
 };
 use crate::argument_types::nbt_path::compare_nbt;
+use crate::argument_types::registry_choices::{block_predicate_identifiers, suggest_registry};
 use crate::context::command_context::CommandContext;
 use crate::errors::command_syntax_error::CommandSyntaxError;
 use crate::errors::error_types::CommandErrorType;
@@ -251,7 +252,7 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for BlockPredicateArgument
         _context: &CommandContext<S>,
         builder: SuggestionsBuilder,
     ) -> Suggestions {
-        builder.build()
+        suggest_registry(builder, block_predicate_identifiers())
     }
 }
 

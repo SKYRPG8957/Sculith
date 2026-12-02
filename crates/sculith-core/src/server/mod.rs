@@ -4,6 +4,7 @@ use crate::command::commands::defaultgamemode::DefaultGamemode;
 use crate::data::VanillaData;
 use crate::data::player_server::{SAVED_WORLD_ROOT, ServerPlayerData};
 use crate::entity::NBTStorage;
+use crate::entity::player::CommandCatalogRefresh;
 use crate::entity::player::world_transfer::{WorldTransfer, WorldTransferReservation};
 use crate::item::registry::ItemRegistry;
 use crate::net::authentication::fetch_mojang_public_keys;
@@ -909,16 +910,74 @@ impl Server {
 
         let dynamic_recipes = self.recipe_manager.get_dynamic_recipes_internal();
         for player in self.get_all_players() {
-            if let crate::net::ClientPlatform::Java(java_client) = player.client.as_ref() {
-                let add_packet = sculith_protocol::java::client::play::CRecipeBookAdd::new(
-                    true,
-                    &dynamic_recipes,
-                );
-                if let Ok(data) = java_client.serialize_packet(&add_packet) {
-                    java_client.try_enqueue_packet(data);
+            match player.client.as_ref() {
+                crate::net::ClientPlatform::Java(java_client) => {
+                    let add_packet = sculith_protocol::java::client::play::CRecipeBookAdd::new(
+                        true,
+                        &dynamic_recipes,
+                    );
+                    if let Ok(data) = java_client.serialize_packet(&add_packet) {
+                        java_client.try_enqueue_packet(data);
+                    }
+                }
+                // Bedrock snapshots the names of pack resources in its command catalog.
+                crate::net::ClientPlatform::Bedrock(_) => {
+                    server.schedule_player_command_refresh(&player);
                 }
             }
         }
+    }
+
+    pub fn send_player_commands(self: &Arc<Self>, player: &Arc<Player>) {
+        let dispatcher = self.command_dispatcher.load();
+        match player.client.as_ref() {
+            crate::net::ClientPlatform::Java(_) => {
+                crate::command::client_suggestions::send_c_commands_packet(
+                    player,
+                    self,
+                    &dispatcher,
+                );
+            }
+            crate::net::ClientPlatform::Bedrock(_) => {
+                crate::command::client_suggestions::send_bedrock_commands_packet(
+                    player,
+                    self,
+                    &dispatcher,
+                );
+            }
+        }
+    }
+
+    pub fn schedule_player_command_refresh(self: &Arc<Self>, player: &Arc<Player>) {
+        if player.client.closed()
+            || player
+                .command_catalog_refresh
+                .swap(CommandCatalogRefresh::Requested)
+                != CommandCatalogRefresh::Idle
+        {
+            return;
+        }
+
+        let server = Arc::clone(self);
+        let player = Arc::clone(player);
+        // Sending a catalog can fire packet listeners, including the plugin
+        // whose host callback requested the permission change.
+        self.spawn_task(async move {
+            let refresh = &player.command_catalog_refresh;
+            loop {
+                refresh.store(CommandCatalogRefresh::Sending);
+                if !player.client.closed() {
+                    server.send_player_commands(&player);
+                }
+                if refresh
+                    .compare_exchange(CommandCatalogRefresh::Sending, CommandCatalogRefresh::Idle)
+                    .is_ok()
+                {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        });
     }
 
     #[must_use]

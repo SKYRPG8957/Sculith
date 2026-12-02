@@ -1,44 +1,29 @@
 use std::sync::{Arc, LazyLock};
 
+use sculith_command::argument_types::registry_choices::{
+    block_identifiers, block_predicate_identifiers, item_identifiers, item_predicate_identifiers,
+};
 use sculith_data::{
-    BlockId, Enchantment,
+    Enchantment,
     attributes::Attributes,
     biome::Biome,
     data_component_impl::IDSetContent,
     dimension::Dimension,
     effect::StatusEffect,
     entity::EntityType,
-    item::Item,
     particle::Particle,
+    placed_feature::PlacedFeature,
+    poi_type::PoiType,
+    slot_ranges::{SLOT_RANGE_ALL_NAMES, SLOT_RANGE_SINGLE_SLOT_NAMES},
     structures::StructureKeys,
     tag::{RegistryKey, get_latest_map},
 };
 use sculith_protocol::java::client::play::ArgumentType;
 use sculith_util::GameMode;
+use sculith_world::generation::structure::template::{all_pool_names, all_template_names};
 
 use crate::command::CommandSource;
 
-static ITEMS: LazyLock<Vec<String>> = LazyLock::new(|| {
-    identifiers(
-        (0..=u16::MAX)
-            .filter_map(Item::from_id)
-            .map(|item| item.registry_key),
-    )
-});
-static ITEM_PREDICATES: LazyLock<Vec<String>> = LazyLock::new(|| {
-    let mut names = ITEMS.to_vec();
-    names.push("*".to_owned());
-    with_tags(names, RegistryKey::Item)
-});
-static BLOCKS: LazyLock<Vec<String>> = LazyLock::new(|| {
-    identifiers(
-        (0..BlockId::COUNT)
-            .filter_map(BlockId::new)
-            .map(|id| id.to_block().name),
-    )
-});
-static BLOCK_PREDICATES: LazyLock<Vec<String>> =
-    LazyLock::new(|| with_tags(BLOCKS.to_vec(), RegistryKey::Block));
 static ENTITIES: LazyLock<Vec<String>> = LazyLock::new(|| {
     identifiers(
         EntityType::ALL
@@ -86,12 +71,38 @@ static BIOME_PREDICATES: LazyLock<Vec<String>> =
     LazyLock::new(|| with_tags(BIOMES.to_vec(), RegistryKey::WorldgenBiome));
 static STRUCTURES: LazyLock<Vec<String>> =
     LazyLock::new(|| identifiers(StructureKeys::all_names().iter().copied()));
+static PLACED_FEATURES: LazyLock<Vec<String>> =
+    LazyLock::new(|| identifiers(PlacedFeature::all_names().iter().copied()));
+static TEMPLATE_POOLS: LazyLock<Vec<String>> =
+    LazyLock::new(|| identifiers(all_pool_names().iter().copied()));
+static STRUCTURE_TEMPLATES: LazyLock<Vec<String>> =
+    LazyLock::new(|| identifiers(all_template_names().iter().copied()));
 static STRUCTURE_PREDICATES: LazyLock<Vec<String>> =
     LazyLock::new(|| with_tags(STRUCTURES.to_vec(), RegistryKey::WorldgenStructure));
 static ATTRIBUTES: LazyLock<Vec<String>> =
     LazyLock::new(|| identifiers(Attributes::ALL.iter().map(|attribute| attribute.name)));
 static ANCHORS: LazyLock<Vec<String>> =
     LazyLock::new(|| ["eyes", "feet"].into_iter().map(str::to_owned).collect());
+static ITEM_SLOTS: LazyLock<Vec<String>> = LazyLock::new(|| {
+    SLOT_RANGE_SINGLE_SLOT_NAMES
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+});
+static ITEM_SLOT_RANGES: LazyLock<Vec<String>> = LazyLock::new(|| {
+    SLOT_RANGE_ALL_NAMES
+        .into_iter()
+        .map(str::to_owned)
+        .collect()
+});
+static POINTS_OF_INTEREST: LazyLock<Vec<String>> =
+    LazyLock::new(|| identifiers(PoiType::ALL.iter().map(|poi| poi.name())));
+static POINT_OF_INTEREST_PREDICATES: LazyLock<Vec<String>> = LazyLock::new(|| {
+    with_tags(
+        POINTS_OF_INTEREST.to_vec(),
+        RegistryKey::PointOfInterestType,
+    )
+});
 
 pub(super) fn dimensions(source: &CommandSource) -> Vec<String> {
     let mut choices = DIMENSIONS.to_vec();
@@ -112,40 +123,57 @@ pub(super) fn dimensions(source: &CommandSource) -> Vec<String> {
     choices
 }
 
+pub(super) fn structure_templates() -> &'static [String] {
+    STRUCTURE_TEMPLATES.as_slice()
+}
+
 pub(super) fn choices(argument: &ArgumentType) -> Option<(&'static str, &'static [String])> {
     let (name, values) = match argument {
-        ArgumentType::ItemStack => ("Item", &ITEMS),
-        ArgumentType::ItemPredicate => ("ItemPredicate", &ITEM_PREDICATES),
-        ArgumentType::BlockState => ("Block", &BLOCKS),
-        ArgumentType::BlockPredicate => ("BlockPredicate", &BLOCK_PREDICATES),
-        ArgumentType::Particle => ("Particle", &PARTICLES),
-        ArgumentType::Gamemode => ("GameMode", &GAMEMODES),
-        ArgumentType::Dimension => ("Dimension", &DIMENSIONS),
-        ArgumentType::EntityAnchor => ("EntityAnchor", &ANCHORS),
+        ArgumentType::ItemStack => ("Item", item_identifiers()),
+        ArgumentType::ItemPredicate => ("ItemPredicate", item_predicate_identifiers()),
+        ArgumentType::BlockState => ("Block", block_identifiers()),
+        ArgumentType::BlockPredicate => ("BlockPredicate", block_predicate_identifiers()),
+        ArgumentType::ItemSlot | ArgumentType::SlotSource => ("ItemSlot", ITEM_SLOTS.as_slice()),
+        ArgumentType::ItemSlots => ("ItemSlotRange", ITEM_SLOT_RANGES.as_slice()),
+        ArgumentType::Particle => ("Particle", PARTICLES.as_slice()),
+        ArgumentType::Gamemode => ("GameMode", GAMEMODES.as_slice()),
+        ArgumentType::Dimension => ("Dimension", DIMENSIONS.as_slice()),
+        ArgumentType::EntityAnchor => ("EntityAnchor", ANCHORS.as_slice()),
+        ArgumentType::Feature => ("PlacedFeature", PLACED_FEATURES.as_slice()),
         ArgumentType::Resource { identifier } | ArgumentType::ResourceKey { identifier } => {
             match (identifier.namespace(), identifier.path()) {
-                ("minecraft", "entity_type") => ("EntityType", &ENTITIES),
-                ("minecraft", "mob_effect") => ("Effect", &EFFECTS),
-                ("minecraft", "enchantment") => ("Enchant", &ENCHANTMENTS),
-                ("minecraft", "worldgen/biome") => ("Biome", &BIOMES),
-                ("minecraft", "worldgen/structure") => ("Structure", &STRUCTURES),
-                ("minecraft", "attribute") => ("Attribute", &ATTRIBUTES),
+                ("minecraft", "entity_type") => ("EntityType", ENTITIES.as_slice()),
+                ("minecraft", "mob_effect") => ("Effect", EFFECTS.as_slice()),
+                ("minecraft", "enchantment") => ("Enchant", ENCHANTMENTS.as_slice()),
+                ("minecraft", "worldgen/biome") => ("Biome", BIOMES.as_slice()),
+                ("minecraft", "worldgen/structure") => ("Structure", STRUCTURES.as_slice()),
+                ("minecraft", "worldgen/template_pool") => {
+                    ("TemplatePool", TEMPLATE_POOLS.as_slice())
+                }
+                ("minecraft", "attribute") => ("Attribute", ATTRIBUTES.as_slice()),
+                ("minecraft", "point_of_interest_type") => {
+                    ("PointOfInterest", POINTS_OF_INTEREST.as_slice())
+                }
                 _ => return None,
             }
         }
         ArgumentType::ResourceOrTag { identifier }
         | ArgumentType::ResourceOrTagKey { identifier } => {
             match (identifier.namespace(), identifier.path()) {
-                ("minecraft", "worldgen/biome") => ("BiomePredicate", &BIOME_PREDICATES),
+                ("minecraft", "worldgen/biome") => ("BiomePredicate", BIOME_PREDICATES.as_slice()),
                 ("minecraft", "worldgen/structure") => {
-                    ("StructurePredicate", &STRUCTURE_PREDICATES)
+                    ("StructurePredicate", STRUCTURE_PREDICATES.as_slice())
                 }
+                ("minecraft", "point_of_interest_type") => (
+                    "PointOfInterestPredicate",
+                    POINT_OF_INTEREST_PREDICATES.as_slice(),
+                ),
                 _ => return None,
             }
         }
         _ => return None,
     };
-    Some((name, values.as_slice()))
+    Some((name, values))
 }
 
 fn identifiers(names: impl Iterator<Item = &'static str>) -> Vec<String> {

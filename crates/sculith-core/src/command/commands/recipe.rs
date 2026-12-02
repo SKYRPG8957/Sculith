@@ -8,6 +8,7 @@ use crate::command::node::{CommandExecutor, CommandExecutorResult};
 use crate::command::suggestion::provider::{SuggestionProvider, SuggestionProviderResult};
 use crate::command::suggestion::suggestions::SuggestionsBuilder;
 use crate::entity::EntityBase;
+use crate::server::recipe::command_recipe_id;
 use sculith_data::recipes::{CraftingRecipeTypes, RECIPES_COOKING, RECIPES_CRAFTING};
 use sculith_data::translation;
 use sculith_protocol::codec::recipe::DynamicRecipe;
@@ -24,35 +25,22 @@ const PERMISSION: &str = "minecraft:command.recipe";
 static ERROR_RECIPE_NOT_FOUND: CommandErrorType<1> =
     CommandErrorType::new(translation::java::RECIPE_NOTFOUND, "Unknown recipe: %s");
 
-fn get_recipe_id(recipe: &DynamicRecipe) -> String {
-    recipe.recipe_id().map_or_else(
-        || match recipe {
-            DynamicRecipe::Crafting(
-                sculith_protocol::codec::recipe::OwnedCraftingRecipe::Shaped { result, .. }
-                | sculith_protocol::codec::recipe::OwnedCraftingRecipe::Shapeless { result, .. },
-            ) => result.item_id.clone(),
-            _ => String::new(),
-        },
-        str::to_string,
-    )
-}
-
 struct RecipeSuggestionProvider;
 
 impl SuggestionProvider for RecipeSuggestionProvider {
     fn suggest(
         &self,
         context: &CommandContext,
-        mut builder: SuggestionsBuilder,
+        builder: SuggestionsBuilder,
     ) -> SuggestionProviderResult {
-        if let Some(server) = &context.source.server {
-            let recipes = server.recipe_manager.get_dynamic_recipes_internal();
-            for recipe in recipes {
-                let id = get_recipe_id(&recipe);
-                builder = builder.suggest(id);
-            }
-        }
-        builder.build()
+        let recipes = context
+            .source
+            .server
+            .as_ref()
+            .map_or_else(Vec::new, |server| {
+                server.recipe_manager.command_recipe_ids()
+            });
+        builder.filter_and_suggest_iter(recipes).build()
     }
 }
 
@@ -82,8 +70,10 @@ impl CommandExecutor for RecipeGiveExecutor {
             all_recipes
                 .iter()
                 .filter(|r| {
-                    let id = get_recipe_id(r);
-                    id == recipe_str || id.strip_prefix("minecraft:").unwrap_or(&id) == recipe_str
+                    command_recipe_id(r).is_some_and(|id| {
+                        id == recipe_str
+                            || id.strip_prefix("minecraft:").unwrap_or(id) == recipe_str
+                    })
                 })
                 .cloned()
                 .collect::<Vec<_>>()
@@ -175,9 +165,10 @@ impl CommandExecutor for RecipeTakeExecutor {
                 .iter()
                 .enumerate()
                 .filter_map(|(idx, r)| {
-                    let id = get_recipe_id(r);
-                    let is_match = id == recipe_str
-                        || id.strip_prefix("minecraft:").unwrap_or(&id) == recipe_str;
+                    let is_match = command_recipe_id(r).is_some_and(|id| {
+                        id == recipe_str
+                            || id.strip_prefix("minecraft:").unwrap_or(id) == recipe_str
+                    });
 
                     is_match.then_some(VarInt((dynamic_recipe_offset + idx) as i32))
                 })

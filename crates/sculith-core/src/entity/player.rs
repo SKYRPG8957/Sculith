@@ -734,6 +734,13 @@ pub struct HeldChunkTickets {
     pub(crate) simulation: Option<(Vector2<i32>, i8)>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CommandCatalogRefresh {
+    Idle,
+    Requested,
+    Sending,
+}
+
 #[repr(C)]
 pub struct Player {
     /// The underlying living entity object that represents the player.
@@ -828,6 +835,7 @@ pub struct Player {
     pub last_food_saturation: AtomicBool,
     /// The player's permission level.
     pub permission_lvl: AtomicCell<PermissionLvl>,
+    pub(crate) command_catalog_refresh: AtomicCell<CommandCatalogRefresh>,
     pub subscribed_debug_sample: AtomicBool,
     /// Whether the client has reported that it has loaded.
     pub client_loaded: AtomicBool,
@@ -1190,6 +1198,7 @@ impl Player {
                     AtomicCell::new(server.advanced_config.commands.default_op_level),
                     |op| AtomicCell::new(op.level),
                 ),
+            command_catalog_refresh: AtomicCell::new(CommandCatalogRefresh::Idle),
             inventory,
             ender_chest_inventory,
             experience: Mutex::default(),
@@ -4629,6 +4638,12 @@ impl Player {
         server: &Arc<Server>,
         command_dispatcher: &CommandDispatcher,
     ) {
+        // If an attachment refresh already captured the old permission level,
+        // make its worker send the updated catalog again after that pass.
+        let _ = self.command_catalog_refresh.compare_exchange(
+            CommandCatalogRefresh::Sending,
+            CommandCatalogRefresh::Requested,
+        );
         if let ClientPlatform::Bedrock(_) = self.client.as_ref() {
             client_suggestions::send_bedrock_commands_packet(self, server, command_dispatcher);
             // Bedrock refreshes the command catalog before the ability update

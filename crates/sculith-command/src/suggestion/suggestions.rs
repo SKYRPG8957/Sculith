@@ -1,7 +1,7 @@
 use crate::context::string_range::StringRange;
 use crate::suggestion::{Suggestion, SuggestionText};
 use sculith_util::text::TextComponent;
-use std::borrow::Borrow;
+use std::borrow::{Borrow, Cow};
 use std::cmp::Ordering;
 
 /// Represents a builder of [`Suggestion`]s.
@@ -129,10 +129,14 @@ impl SuggestionsBuilder {
     ///   as `boat` and `blue` start with the letter `b`.
     /// - If the builder has `bl` instead, only `blue` will get counted.
     #[must_use]
-    pub fn filter_and_suggest_lowercase(mut self, values: Vec<String>) -> Self {
+    pub fn filter_and_suggest_lowercase<'a>(
+        mut self,
+        values: impl IntoIterator<Item = impl Into<Cow<'a, str>>>,
+    ) -> Self {
         for value in values {
-            if Self::matches_substr(self.remaining_lowercase(), &value) {
-                self = self.suggest(value);
+            let value = value.into();
+            if Self::matches_substr(self.remaining_lowercase(), value.as_ref()) {
+                self = self.suggest(value.into_owned());
             }
         }
         self

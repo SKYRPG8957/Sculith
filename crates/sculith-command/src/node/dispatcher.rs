@@ -638,17 +638,59 @@ impl<S: CommandSource> CommandDispatcher<S> {
         self.get_completion_suggestions(parsing_result, length)
     }
 
-    /// Returns a new [`Suggestions`] structure
-    /// from the given parsing result, which was a command that was parsed.
-    ///
-    /// This is useful to tell the client on what suggestions are there next.
+    fn suggestion_stage<'a>(
+        &self,
+        mut context: CommandContextBuilder<'a, S>,
+        original_source: &Arc<S>,
+        cursor: usize,
+    ) -> Option<CommandContextBuilder<'a, S>> {
+        // Providers need the parsed arguments from the same redirect stage as the cursor.
+        loop {
+            if !Arc::ptr_eq(original_source, &context.source)
+                && (!self.can_use_node(context.root, &context.source)
+                    || context
+                        .nodes
+                        .iter()
+                        .take_while(|node| node.range.end < cursor)
+                        .any(|node| !self.can_use_node(node.node, &context.source)))
+            {
+                return None;
+            }
+            if context.range.end >= cursor {
+                break;
+            }
+            let Some(node) = context.nodes.last() else {
+                break;
+            };
+            if self.tree[node.node].redirect().is_none() {
+                break;
+            }
+            let source = context.source.suggestion_redirect_source(&context)?;
+            let Some(mut child) = context.child.take() else {
+                context.with_source(source);
+                break;
+            };
+            if !self.can_use_node(child.root, original_source) {
+                return None;
+            }
+            child.with_source(source);
+            context = *child;
+        }
+        Some(context)
+    }
+
+    /// Returns a new [`Suggestions`] structure at a cursor in the parsed command.
     #[must_use]
     pub fn get_completion_suggestions(
         &self,
         parsing_result: ParsingResult<'_, S>,
         cursor: usize,
     ) -> Suggestions {
-        let context = parsing_result.context;
+        let original_source = parsing_result.context.source.clone();
+        let Some(context) = self.suggestion_stage(parsing_result.context, &original_source, cursor)
+        else {
+            return Suggestions::empty();
+        };
         let (parent, start) = {
             let node_before_cursor = context.find_suggestion_context(cursor);
             (
@@ -670,15 +712,20 @@ impl<S: CommandSource> CommandDispatcher<S> {
             .redirect()
             .and_then(|redirect| self.tree.resolve(redirect))
             .unwrap_or(parent);
-        if !self.can_use_node(suggestion_parent, &context.source) {
+        let context = context.build(truncated_input);
+        let is_projected = !Arc::ptr_eq(&original_source, &context.source);
+        let can_suggest = |node| {
+            self.can_use_node(node, &original_source)
+                && (!is_projected || self.can_use_node(node, &context.source))
+        };
+        if !can_suggest(suggestion_parent) {
             return Suggestions::empty();
         }
         let children = self.tree.get_children(suggestion_parent);
-        let context = context.build(truncated_input);
         let mut suggestions = Vec::with_capacity(children.len());
 
         for child in children {
-            if !self.can_use_node(child, &context.source) {
+            if !can_suggest(child) {
                 continue;
             }
             let builder = SuggestionsBuilder::new(truncated_input, start);
@@ -697,6 +744,14 @@ impl<S: CommandSource> CommandDispatcher<S> {
                 }
                 NodeIdClassification::Command(command_node_id) => {
                     let node = &self.tree[command_node_id];
+                    if suggestion_parent == ROOT_NODE_ID
+                        && node
+                            .redirect
+                            .and_then(|redirect| self.tree.resolve(redirect))
+                            .is_some_and(|target| target != ROOT_NODE_ID && !can_suggest(target))
+                    {
+                        continue;
+                    }
                     if node
                         .meta
                         .literal_lowercase
@@ -999,6 +1054,10 @@ impl<S: CommandSource> CommandDispatcher<S> {
 #[cfg(test)]
 mod test {
     use sculith_util::text::TextComponent;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
 
     use crate::argument_builder::{
         ArgumentBuilder, CommandArgumentBuilder, LiteralArgumentBuilder, RequiredArgumentBuilder,
@@ -1009,8 +1068,12 @@ mod test {
     use crate::context::string_range::StringRange;
     use crate::errors::error_types::DISPATCHER_UNKNOWN_COMMAND;
     use crate::node::dispatcher::CommandDispatcher;
-    use crate::node::{CommandExecutor, CommandExecutorResult, Redirection};
+    use crate::node::{CommandExecutor, CommandExecutorResult, RedirectModifier, Redirection};
     use crate::source::{CommandSource, DummySource};
+    use crate::suggestion::{
+        provider::SuggestionProvider,
+        suggestions::{Suggestions, SuggestionsBuilder},
+    };
 
     #[test]
     fn unknown_command() {
@@ -1138,6 +1201,87 @@ mod test {
         ] {
             assert!(suggest(input).is_empty());
         }
+    }
+
+    struct SuggestPreviousArgument;
+
+    impl SuggestionProvider for SuggestPreviousArgument {
+        fn suggest(&self, context: &CommandContext, builder: SuggestionsBuilder) -> Suggestions {
+            match context.get_argument::<String>("value") {
+                Ok(value) => builder.filter_and_suggest_one(value.as_str()).build(),
+                Err(_) => builder.build(),
+            }
+        }
+    }
+
+    #[test]
+    fn argument_dependent_suggestions_use_the_cursor_redirect_stage() {
+        let mut dispatcher = CommandDispatcher::new();
+        let modifier_ran = Arc::new(AtomicBool::new(false));
+        let ran = modifier_ran.clone();
+        dispatcher.register(
+            CommandArgumentBuilder::new("execute", "Redirect to another command").then(
+                LiteralArgumentBuilder::new("run").redirect_with_modifier(
+                    Redirection::Root,
+                    RedirectModifier::Custom(Arc::new(
+                        move |context: &CommandContext<'_, DummySource>| {
+                            ran.store(true, Ordering::Relaxed);
+                            Ok(vec![context.source.clone()])
+                        },
+                    )),
+                ),
+            ),
+        );
+        dispatcher.register_with_aliases(
+            CommandArgumentBuilder::new("lookup", "Suggest a value from a prior argument").then(
+                RequiredArgumentBuilder::new("value", StringArgumentType::SingleWord).then(
+                    RequiredArgumentBuilder::new("search", StringArgumentType::SingleWord)
+                        .suggests(SuggestPreviousArgument),
+                ),
+            ),
+            &["alias"],
+        );
+
+        let source = DummySource::dummy();
+        for input in [
+            "lookup example ex",
+            "alias example ex",
+            "execute run lookup example ex",
+            "execute run execute run alias example ex",
+        ] {
+            let result = dispatcher.suggest_with_range(input, &source);
+            assert_eq!(
+                result.range,
+                StringRange::between(input.len() - 2, input.len())
+            );
+            assert_eq!(result.suggestions.len(), 1, "{input}");
+            assert_eq!(
+                result.suggestions[0].text.cached_text(),
+                "example",
+                "{input}"
+            );
+        }
+        assert!(!modifier_ran.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn suggestions_cannot_traverse_a_redirect_to_a_restricted_command() {
+        let mut dispatcher = CommandDispatcher::new();
+        let restricted = dispatcher.register(
+            CommandArgumentBuilder::new("restricted", "Require permission")
+                .requires(|_: &DummySource| false)
+                .then(
+                    LiteralArgumentBuilder::new("child").then(LiteralArgumentBuilder::new("leaf")),
+                ),
+        );
+        dispatcher.register(
+            CommandArgumentBuilder::new("alias", "Redirect to the restricted command")
+                .redirect(Redirection::Local(restricted.into())),
+        );
+        let source = DummySource::dummy();
+        assert!(dispatcher.suggest("ali", &source).is_empty());
+        assert!(dispatcher.suggest("alias ", &source).is_empty());
+        assert!(dispatcher.suggest("alias child l", &source).is_empty());
     }
 
     #[test]

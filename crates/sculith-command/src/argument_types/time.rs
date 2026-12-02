@@ -78,13 +78,18 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for TimeArgumentType {
         suggestions_builder: SuggestionsBuilder,
     ) -> Suggestions {
         let mut reader = StringReader::new(suggestions_builder.remaining());
-        if reader.read_float().is_err() {
-            suggestions_builder.build()
-        } else {
-            suggestions_builder
-                .filter_and_suggest(&["t", "s", "d"])
-                .build()
+        let Ok(value) = reader.read_float() else {
+            return suggestions_builder.build();
+        };
+        let prefix_length = suggestions_builder.start + reader.cursor();
+        let units = [("t", 1.0), ("s", 20.0), ("d", 24_000.0)];
+        let mut offset = suggestions_builder.create_offset(prefix_length);
+        for (unit, ticks_per_unit) in units {
+            if (ticks_per_unit * value).round() as i32 >= self.min {
+                offset = offset.filter_and_suggest_one(unit);
+            }
         }
+        offset.build()
     }
 
     fn examples(&self) -> Vec<String> {
@@ -106,9 +111,32 @@ impl TimeArgumentType {
 #[cfg(test)]
 mod test {
     use crate::{
+        CommandDispatcher,
+        argument_builder::{ArgumentBuilder, CommandArgumentBuilder, RequiredArgumentBuilder},
         argument_types::{time, time::TimeArgumentType},
+        context::string_range::StringRange,
+        source::DummySource,
         string_reader::StringReader,
     };
+
+    #[test]
+    fn suggests_valid_time_suffixes_after_the_number() {
+        let mut dispatcher = CommandDispatcher::new();
+        dispatcher.register(
+            CommandArgumentBuilder::new("wait", "Wait for a duration").then(
+                RequiredArgumentBuilder::new("duration", TimeArgumentType::new(2)),
+            ),
+        );
+        let input = "wait 1";
+        let suggestions = dispatcher.suggest_with_range(input, &DummySource::dummy());
+        assert_eq!(suggestions.range, StringRange::at(input.len()));
+        let suffixes: Vec<_> = suggestions
+            .suggestions
+            .iter()
+            .map(|suggestion| suggestion.text.cached_text().as_str())
+            .collect();
+        assert_eq!(suffixes, ["d", "s"]);
+    }
 
     #[test]
     fn parse_ticks() {

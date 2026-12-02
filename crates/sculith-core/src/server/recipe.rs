@@ -3,6 +3,16 @@ use std::sync::RwLock;
 use sculith_inventory::crafting::recipe_provider::RecipeProvider;
 pub use sculith_protocol::codec::recipe::DynamicRecipe;
 
+pub(crate) fn command_recipe_id(recipe: &DynamicRecipe) -> Option<&str> {
+    recipe.recipe_id().or(match recipe {
+        DynamicRecipe::Crafting(
+            sculith_protocol::codec::recipe::OwnedCraftingRecipe::Shaped { result, .. }
+            | sculith_protocol::codec::recipe::OwnedCraftingRecipe::Shapeless { result, .. },
+        ) => Some(result.item_id.as_str()),
+        _ => None,
+    })
+}
+
 pub struct RecipeManager {
     dynamic_recipes: RwLock<Vec<DynamicRecipe>>,
 }
@@ -58,6 +68,17 @@ impl RecipeManager {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
+    }
+
+    pub(crate) fn command_recipe_ids(&self) -> Vec<String> {
+        self.dynamic_recipes
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter_map(command_recipe_id)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned)
+            .collect()
     }
 }
 

@@ -391,6 +391,9 @@ pub fn build() -> TokenStream {
         #predicates
         #declarations
         static LOOT_TABLES_BY_KEY: [(&str, &LootTable); #count] = [#(#rows),*];
+        pub fn loot_table_names() -> impl Iterator<Item = &'static str> {
+            LOOT_TABLES_BY_KEY.iter().map(|&(name, _)| name)
+        }
         #[must_use]
         pub fn get_loot_table(key: &str) -> Option<&'static LootTable> {
             LOOT_TABLES_BY_KEY.binary_search_by_key(&key, |&(key, _)| key).ok().map(|index| LOOT_TABLES_BY_KEY[index].1)

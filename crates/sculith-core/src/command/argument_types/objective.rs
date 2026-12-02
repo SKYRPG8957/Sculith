@@ -9,6 +9,7 @@ use crate::command::{
 };
 use crate::world::scoreboard::{Scoreboard, ScoreboardObjective};
 use sculith_data::translation;
+use sculith_protocol::java::client::play::SuggestionProviders;
 use sculith_util::text::TextComponent;
 
 pub(crate) const OBJECTIVE_NOT_FOUND_ERROR: CommandErrorType<1> = CommandErrorType::new(
@@ -35,6 +36,10 @@ impl ArgumentType<CommandSource> for ObjectiveArgumentType {
 
     fn client_side_parser(&'_ self) -> JavaClientArgumentType {
         JavaClientArgumentType::Objective
+    }
+
+    fn override_suggestion_providers(&self) -> Option<SuggestionProviders> {
+        Some(SuggestionProviders::AskServer)
     }
 
     fn list_suggestions(

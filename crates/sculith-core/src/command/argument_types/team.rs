@@ -6,6 +6,7 @@ use crate::command::{
     string_reader::StringReader,
     suggestion::suggestions::{Suggestions, SuggestionsBuilder},
 };
+use sculith_protocol::java::client::play::SuggestionProviders;
 
 /// Represents an argument type parsing a team name.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
@@ -21,6 +22,10 @@ impl ArgumentType<CommandSource> for TeamArgumentType {
 
     fn client_side_parser(&'_ self) -> JavaClientArgumentType {
         JavaClientArgumentType::Team
+    }
+
+    fn override_suggestion_providers(&self) -> Option<SuggestionProviders> {
+        Some(SuggestionProviders::AskServer)
     }
 
     fn list_suggestions(

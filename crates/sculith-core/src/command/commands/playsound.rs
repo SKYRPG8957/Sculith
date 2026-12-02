@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use sculith_data::sound::{Sound, SoundCategory};
 use sculith_data::translation;
-use sculith_protocol::IdOr;
 use sculith_protocol::java::client::play::CSoundEffect;
+use sculith_protocol::{IdOr, SoundEvent};
 use sculith_util::PermissionLvl;
 use sculith_util::identifier::Identifier;
 use sculith_util::math::vector3::Vector3;
@@ -16,7 +16,7 @@ use crate::command::argument_builder::{
 use crate::command::argument_types::coordinates::vec3::Vec3ArgumentType;
 use crate::command::argument_types::core::float::FloatArgumentType;
 use crate::command::argument_types::entity::EntityArgumentType;
-use crate::command::argument_types::identifier::IdentifierArgumentType;
+use crate::command::argument_types::sound_event::SoundEventArgumentType;
 use crate::command::context::command_context::CommandContext;
 use crate::command::context::command_source::CommandSource;
 use crate::command::errors::command_syntax_error::CommandSyntaxError;
@@ -46,6 +46,21 @@ const SOUND_SOURCES: [(&str, SoundCategory); 10] = [
     ("voice", SoundCategory::Voice),
 ];
 
+fn sound_holder(sound: &Identifier) -> IdOr<SoundEvent> {
+    sound
+        .is_vanilla_then()
+        .and_then(Sound::from_name)
+        .map_or_else(
+            || {
+                IdOr::Value(SoundEvent {
+                    sound_name: sound.to_string(),
+                    range: None,
+                })
+            },
+            |sound_enum| IdOr::Id(sound_enum as u16),
+        )
+}
+
 #[allow(clippy::too_many_arguments)]
 fn play_sound(
     source: &CommandSource,
@@ -63,17 +78,7 @@ fn play_sound(
     let seed = rand::random::<i64>();
     let mut played_for = Vec::new();
 
-    let sound_event = Sound::from_name(sound.path())
-        .or_else(|| Sound::from_name(&sound.to_string()))
-        .map_or_else(
-            || {
-                IdOr::Value(sculith_protocol::SoundEvent {
-                    sound_name: sound.to_string(),
-                    range: None,
-                })
-            },
-            |sound_enum| IdOr::Id(sound_enum as u16),
-        );
+    let sound_event = sound_holder(sound);
 
     for player in players {
         if !Arc::ptr_eq(&player.world(), &world) {
@@ -170,7 +175,7 @@ struct PlaySoundExecutor {
 impl CommandExecutor for PlaySoundExecutor {
     #[allow(clippy::too_many_lines)]
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
-        let sound = IdentifierArgumentType::get(context, "sound")?;
+        let sound = SoundEventArgumentType::get(context, "sound")?;
         let caller_players = context
             .source
             .output
@@ -321,7 +326,7 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
         PermissionDefault::Op(PermissionLvl::Two),
     ));
 
-    let mut sound_arg = argument("sound", IdentifierArgumentType).executes(PlaySoundExecutor {
+    let mut sound_arg = argument("sound", SoundEventArgumentType).executes(PlaySoundExecutor {
         step: PlaySoundStep::SoundOnly,
     });
 
@@ -334,4 +339,25 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
             .requires(PERMISSION)
             .then(sound_arg),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sculith_util::identifier::IdentifierError;
+
+    #[test]
+    fn keeps_custom_sound_namespaces_when_the_path_matches_a_builtin() -> Result<(), IdentifierError>
+    {
+        let builtin = Identifier::new("minecraft", "entity.allay.death")?;
+        let custom = Identifier::new("custom", "entity.allay.death")?;
+
+        assert!(
+            matches!(sound_holder(&builtin), IdOr::Id(id) if id == Sound::EntityAllayDeath as u16)
+        );
+        assert!(
+            matches!(sound_holder(&custom), IdOr::Value(event) if event.sound_name == "custom:entity.allay.death")
+        );
+        Ok(())
+    }
 }

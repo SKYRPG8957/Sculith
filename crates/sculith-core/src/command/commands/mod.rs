@@ -99,7 +99,7 @@ pub(crate) use whitelist::kick_non_whitelisted_players;
 mod worldborder;
 
 mod world_commands;
-pub(crate) use world_commands::is_world_command;
+pub(crate) use world_commands::{execute_dimension_path, is_world_command};
 
 #[allow(clippy::too_many_lines)]
 #[must_use]

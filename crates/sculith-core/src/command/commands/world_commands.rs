@@ -111,7 +111,7 @@ fn execute_literal<'a>(
         .then_some((live, expected))
 }
 
-fn execute_dimension_path(dispatcher: &CommandDispatcher) -> Option<()> {
+pub fn execute_dimension_path(dispatcher: &CommandDispatcher) -> Option<NodeId> {
     let (execute, root) = command_root(dispatcher, "execute")?;
     if root.redirect().is_some()
         || !matches_node(root.owned_node_data_ref(), &EXECUTE_COMMAND.owned)
@@ -120,8 +120,8 @@ fn execute_dimension_path(dispatcher: &CommandDispatcher) -> Option<()> {
     }
     let (run, _) = execute_literal(dispatcher, root, "run")?;
     let (dimension, expected) = execute_literal(dispatcher, root, "in")?;
-    let AttachedNode::Argument(live) = &dispatcher.tree[*dimension.children.get("dimension")?]
-    else {
+    let dimension_argument = *dimension.children.get("dimension")?;
+    let AttachedNode::Argument(live) = &dispatcher.tree[dimension_argument] else {
         return None;
     };
     let DetachedNode::Argument(expected) = expected.children.get("dimension")? else {
@@ -136,7 +136,7 @@ fn execute_dimension_path(dispatcher: &CommandDispatcher) -> Option<()> {
         && live.meta.name == expected.meta.name
         && Arc::ptr_eq(&live.meta.argument_type, &expected.meta.argument_type)
         && matches_node(&live.owned, &expected.owned))
-    .then_some(())
+    .then_some(dimension_argument)
 }
 
 fn verified_teleport(dispatcher: &CommandDispatcher, verb: &str) -> Option<()> {

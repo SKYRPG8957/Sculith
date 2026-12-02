@@ -6,7 +6,10 @@ use crate::errors::error_types::{CommandErrorType, DISPATCHER_PARSE_EXCEPTION};
 use crate::node::attached::AttachedNode;
 use crate::string_reader::StringReader;
 use crate::suggestion::suggestions::{Suggestions, SuggestionsBuilder};
+use sculith_data::data_component_impl::IDSetContent;
+use sculith_data::effect::StatusEffect;
 use sculith_data::entity::EntityType;
+use sculith_data::registry::REGISTRY_V_26_3;
 use sculith_data::translation;
 use sculith_protocol::java::client::play::SuggestionProviders;
 use sculith_util::identifier::Identifier;
@@ -124,6 +127,29 @@ pub fn register_dynamic_damage_types(resolver: DynamicDamageTypeResolver, names:
     }
 }
 
+/// Identifiers accepted by the stock registry and the currently loaded datapacks.
+#[must_use]
+pub fn damage_type_choices() -> Vec<String> {
+    let mut names = DYNAMIC_DAMAGE_TYPE_NAMES
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    if let Some(registry) = REGISTRY_V_26_3
+        .iter()
+        .find(|registry| registry.registry_id == "damage_type")
+    {
+        names.extend(
+            registry
+                .entries
+                .iter()
+                .map(|entry| format!("minecraft:{}", entry.name)),
+        );
+    }
+    names.sort_unstable();
+    names.dedup();
+    names
+}
+
 pub static DAMAGE_TYPE_ARGUMENT: ResourceArgument =
     ResourceArgument(DAMAGE_TYPE_REGISTRY, &|id: Identifier| {
         if let Ok(guard) = DYNAMIC_DAMAGE_TYPE_RESOLVER.read()
@@ -175,71 +201,25 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for ResourceArgument {
                 .filter(|entity_type| entity_type.summonable)
                 .map(|entity_type| format!("minecraft:{}", entity_type.resource_name));
             suggestions_builder
-                .filter_and_suggest_iter(entity_types)
+                .filter_and_suggest_lowercase(entity_types)
                 .build()
         } else if self.0 == ENCHANTMENT_REGISTRY {
             let enchantments = sculith_data::Enchantment::ALL
                 .iter()
-                .map(|e| format!("minecraft:{}", e.name));
+                .map(|enchantment| enchantment.name)
+                .collect::<Vec<_>>();
             suggestions_builder
-                .filter_and_suggest_iter(enchantments)
+                .filter_and_suggest(&enchantments)
                 .build()
         } else if self.0 == MOB_EFFECT_REGISTRY {
-            let effects = [
-                &sculith_data::effect::StatusEffect::ABSORPTION,
-                &sculith_data::effect::StatusEffect::BAD_OMEN,
-                &sculith_data::effect::StatusEffect::BLINDNESS,
-                &sculith_data::effect::StatusEffect::BREATH_OF_THE_NAUTILUS,
-                &sculith_data::effect::StatusEffect::CONDUIT_POWER,
-                &sculith_data::effect::StatusEffect::DARKNESS,
-                &sculith_data::effect::StatusEffect::DOLPHINS_GRACE,
-                &sculith_data::effect::StatusEffect::FIRE_RESISTANCE,
-                &sculith_data::effect::StatusEffect::GLOWING,
-                &sculith_data::effect::StatusEffect::HASTE,
-                &sculith_data::effect::StatusEffect::HEALTH_BOOST,
-                &sculith_data::effect::StatusEffect::HERO_OF_THE_VILLAGE,
-                &sculith_data::effect::StatusEffect::HUNGER,
-                &sculith_data::effect::StatusEffect::INFESTED,
-                &sculith_data::effect::StatusEffect::INSTANT_DAMAGE,
-                &sculith_data::effect::StatusEffect::INSTANT_HEALTH,
-                &sculith_data::effect::StatusEffect::INVISIBILITY,
-                &sculith_data::effect::StatusEffect::JUMP_BOOST,
-                &sculith_data::effect::StatusEffect::LEVITATION,
-                &sculith_data::effect::StatusEffect::LUCK,
-                &sculith_data::effect::StatusEffect::MINING_FATIGUE,
-                &sculith_data::effect::StatusEffect::NAUSEA,
-                &sculith_data::effect::StatusEffect::NIGHT_VISION,
-                &sculith_data::effect::StatusEffect::OOZING,
-                &sculith_data::effect::StatusEffect::POISON,
-                &sculith_data::effect::StatusEffect::RAID_OMEN,
-                &sculith_data::effect::StatusEffect::REGENERATION,
-                &sculith_data::effect::StatusEffect::RESISTANCE,
-                &sculith_data::effect::StatusEffect::SATURATION,
-                &sculith_data::effect::StatusEffect::SLOW_FALLING,
-                &sculith_data::effect::StatusEffect::SLOWNESS,
-                &sculith_data::effect::StatusEffect::SPEED,
-                &sculith_data::effect::StatusEffect::STRENGTH,
-                &sculith_data::effect::StatusEffect::TRIAL_OMEN,
-                &sculith_data::effect::StatusEffect::UNLUCK,
-                &sculith_data::effect::StatusEffect::WATER_BREATHING,
-                &sculith_data::effect::StatusEffect::WEAKNESS,
-                &sculith_data::effect::StatusEffect::WEAVING,
-                &sculith_data::effect::StatusEffect::WIND_CHARGED,
-                &sculith_data::effect::StatusEffect::WITHER,
-            ]
-            .iter()
-            .map(|e| e.minecraft_name.to_string());
-            suggestions_builder.filter_and_suggest_iter(effects).build()
+            let effects = (0..=u16::from(u8::MAX))
+                .filter_map(StatusEffect::from_id)
+                .map(|effect| effect.minecraft_name)
+                .collect::<Vec<_>>();
+            suggestions_builder.filter_and_suggest(&effects).build()
         } else if self.0 == DAMAGE_TYPE_REGISTRY {
-            let types = DAMAGE_TYPES
-                .iter()
-                .map(|dt| format!("minecraft:{}", dt.message_id));
-            let extra = DYNAMIC_DAMAGE_TYPE_NAMES
-                .read()
-                .map(|g| g.clone())
-                .unwrap_or_default();
             suggestions_builder
-                .filter_and_suggest_iter(types.chain(extra))
+                .filter_and_suggest_lowercase(damage_type_choices())
                 .build()
         } else {
             Suggestions::empty()

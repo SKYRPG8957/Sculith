@@ -290,17 +290,34 @@ impl PermissionManager {
 
     /// Sets a player's explicit permission.
     pub fn set_permission(&self, player_id: uuid::Uuid, node: impl Into<String>, value: bool) {
+        let _ = self.replace_permission(player_id, node, value);
+    }
+
+    /// Sets a player's explicit permission and returns the previous value.
+    #[must_use]
+    pub fn replace_permission(
+        &self,
+        player_id: uuid::Uuid,
+        node: impl Into<String>,
+        value: bool,
+    ) -> Option<bool> {
         self.attachments
             .entry(player_id)
             .or_default()
-            .insert(node.into(), value);
+            .insert(node.into(), value)
     }
 
     /// Unsets a player's explicit permission.
     pub fn unset_permission(&self, player_id: &uuid::Uuid, node: &str) {
-        if let Some(player_perms) = self.attachments.get(player_id) {
-            player_perms.remove(node);
-        }
+        let _ = self.remove_permission(player_id, node);
+    }
+
+    /// Unsets a player's explicit permission and returns the previous value.
+    #[must_use]
+    pub fn remove_permission(&self, player_id: &uuid::Uuid, node: &str) -> Option<bool> {
+        self.attachments
+            .get(player_id)
+            .and_then(|player_perms| player_perms.remove(node).map(|(_, value)| value))
     }
 
     /// Checks if a permission is explicitly set for a player.

@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use crate::command::{
     CommandSource,
+    argument_types::template::TemplateNameArgumentType,
     node::{
         Redirection,
         attached::{AttachedNode, NodeId},
@@ -20,6 +21,7 @@ use crate::command::{
 };
 use crate::entity::player::Player;
 use crate::server::Server;
+use sculith_command::argument_types::sound_event::sound_event_choices;
 use sculith_protocol::bedrock::client::available_commands::{
     CAvailableCommands, ChainedSubcommandData, ChainedSubcommandRelationship, CommandData,
     EnumData, OverloadData, ParamData, SoftEnumData, arg_flags, arg_types, param_options,
@@ -43,6 +45,12 @@ fn visible_root(
     !dispatcher.is_disabled(lowercase)
         && node.requirements().evaluate(source)
         && (!name.starts_with("//") || dispatcher.tree.get(&name[1..]).is_none())
+        && node
+            .redirect()
+            .and_then(|redirect| dispatcher.tree.resolve(redirect))
+            .is_none_or(|target| {
+                target == ROOT_NODE_ID || dispatcher.tree[target].requirements().evaluate(source)
+            })
 }
 
 #[allow(clippy::too_many_lines)]
@@ -157,6 +165,7 @@ pub fn send_c_commands_packet(
 struct BuilderContext<'a> {
     enum_values: &'a mut IndexSet<String, FxBuildHasher>,
     enums: &'a mut Vec<EnumData>,
+    soft_enums: &'a mut Vec<SoftEnumData>,
     text_registry_symbols: FxHashSet<u32>,
     source: &'a CommandSource,
     signature_id: NodeId,
@@ -169,6 +178,17 @@ const BEDROCK_MAX_OVERLOADS: usize = 250;
 const BEDROCK_MAX_COMMAND_NAME_BYTES: usize = 1000;
 const BEDROCK_MAX_CHAIN_TABLES: usize = 16;
 const BEDROCK_MAX_CHAIN_RELATIONSHIPS: usize = 32;
+
+// The Bedrock schedule grammar uses a postfix table index without ARG_FLAG_VALID.
+const TIME_SUFFIXES: [&str; 3] = ["t", "s", "d"];
+const TICKS_POSTFIX: u32 = arg_flags::ARG_FLAG_POSTFIX;
+const TEXT_PARAMETER: u32 = arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_STRING;
+const TIME_ALTERNATIVES: [u32; 4] = [
+    arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_INT,
+    TICKS_POSTFIX | 1,
+    TICKS_POSTFIX | 2,
+    TEXT_PARAMETER,
+];
 
 pub fn send_bedrock_commands_packet(
     player: &Arc<Player>,
@@ -248,9 +268,7 @@ fn build_bedrock_catalog(
             if target_id != ROOT_NODE_ID {
                 signature_id = target_id;
                 signature = &dispatcher.tree[target_id];
-                if !signature.requirements().evaluate(source)
-                    || dispatcher.is_disabled(&signature.name())
-                {
+                if dispatcher.is_disabled(&signature.name()) {
                     continue;
                 }
             }
@@ -262,6 +280,7 @@ fn build_bedrock_catalog(
         let mut ctx = BuilderContext {
             enum_values: &mut enum_values,
             enums: &mut enums,
+            soft_enums: &mut soft_enums,
             text_registry_symbols: FxHashSet::default(),
             source,
             signature_id,
@@ -289,7 +308,7 @@ fn build_bedrock_catalog(
                 overloads = vec![raw_bedrock_overload(node.command().is_some())];
             }
         } else {
-            add_text_registry_overloads(&mut overloads, &ctx, &mut soft_enums);
+            add_parameter_overloads(&mut overloads, &mut ctx);
             if ctx.has_chain {
                 let chained_value_start = chained_subcommand_values.len();
                 let chain = (chained_subcommand_data.len() < BEDROCK_MAX_CHAIN_TABLES
@@ -337,7 +356,7 @@ fn build_bedrock_catalog(
     CAvailableCommands {
         enum_values: enum_values.into_iter().collect(),
         chained_subcommand_values: chained_subcommand_values.into_iter().collect(),
-        post_fixes: Vec::new(),
+        post_fixes: TIME_SUFFIXES.into_iter().map(str::to_owned).collect(),
         chained_subcommand_data,
         enum_data: enums,
         commands,
@@ -346,78 +365,85 @@ fn build_bedrock_catalog(
     }
 }
 
-fn add_text_registry_overloads(
-    overloads: &mut Vec<OverloadData>,
-    ctx: &BuilderContext<'_>,
-    soft_enums: &mut Vec<SoftEnumData>,
-) {
-    let registry_symbols = &ctx.text_registry_symbols;
-    if registry_symbols.is_empty() {
-        return;
+fn parameter_alternatives(symbol: u32, registry_symbols: &FxHashSet<u32>) -> &'static [u32] {
+    if symbol == TICKS_POSTFIX {
+        // The free-text form also accepts a fractional value before a suffix.
+        &TIME_ALTERNATIVES
+    } else if registry_symbols.contains(&symbol) {
+        &[TEXT_PARAMETER]
+    } else {
+        &[]
     }
+}
+
+fn add_parameter_overloads(overloads: &mut Vec<OverloadData>, ctx: &mut BuilderContext<'_>) {
     let overload_count = overloads.iter().try_fold(0usize, |count, overload| {
-        let slots = overload
+        let variants = overload
             .parameter_data
             .iter()
-            .filter(|param| registry_symbols.contains(&param.parse_symbol))
-            .count();
-        let variants = 1usize.checked_shl(u32::try_from(slots).ok()?)?;
+            .try_fold(1usize, |variants, param| {
+                variants.checked_mul(
+                    1 + parameter_alternatives(param.parse_symbol, &ctx.text_registry_symbols)
+                        .len(),
+                )
+            })?;
         let total = count.checked_add(variants)?;
         (total <= BEDROCK_MAX_OVERLOADS).then_some(total)
     });
     let Some(overload_count) = overload_count else {
-        use_open_registry_arguments(overloads, ctx, soft_enums);
+        use_open_parameters(overloads, ctx);
         return;
     };
+    if overload_count == overloads.len() {
+        return;
+    }
 
-    // Block properties, item components and inline particle data extend the identifier grammar.
-    let mut text_overloads = Vec::with_capacity(overload_count - overloads.len());
+    let mut extra_overloads = Vec::with_capacity(overload_count - overloads.len());
     for overload in overloads.iter() {
-        let start = text_overloads.len();
+        let start = extra_overloads.len();
         for (index, param) in overload.parameter_data.iter().enumerate() {
-            if !registry_symbols.contains(&param.parse_symbol) {
-                continue;
-            }
-            let end = text_overloads.len();
-            let as_text = |params: &[ParamData]| {
+            let end = extra_overloads.len();
+            let alternate = |params: &[ParamData], parse_symbol| {
                 let mut parameter_data = params.to_vec();
-                parameter_data[index].parse_symbol =
-                    arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_STRING;
+                parameter_data[index].parse_symbol = parse_symbol;
                 parameter_data[index].options = 0;
                 OverloadData {
                     is_chaining: overload.is_chaining,
                     parameter_data,
                 }
             };
-            text_overloads.push(as_text(&overload.parameter_data));
-            for variant in start..end {
-                text_overloads.push(as_text(&text_overloads[variant].parameter_data));
+            for &symbol in parameter_alternatives(param.parse_symbol, &ctx.text_registry_symbols) {
+                extra_overloads.push(alternate(&overload.parameter_data, symbol));
+                for variant in start..end {
+                    extra_overloads
+                        .push(alternate(&extra_overloads[variant].parameter_data, symbol));
+                }
             }
         }
     }
-    overloads.extend(text_overloads);
+    overloads.extend(extra_overloads);
 }
 
-fn use_open_registry_arguments(
-    overloads: &mut [OverloadData],
-    ctx: &BuilderContext<'_>,
-    soft_enums: &mut Vec<SoftEnumData>,
-) {
-    // A soft enum offers the same names alongside free-form input when
-    // separate overloads for both grammars would exceed the protocol limit.
+fn use_open_parameters(overloads: &mut [OverloadData], ctx: &mut BuilderContext<'_>) {
     let hard_flags = arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_ENUM;
     for overload in overloads {
         for param in &mut overload.parameter_data {
+            if param.parse_symbol == TICKS_POSTFIX {
+                param.parse_symbol = TEXT_PARAMETER;
+                continue;
+            }
             if !ctx.text_registry_symbols.contains(&param.parse_symbol) {
                 continue;
             }
+            // Soft enums keep all registry suggestions and allow free-form input.
             let registry = &ctx.enums[(param.parse_symbol & !hard_flags) as usize];
             let enum_name = format!("SculithOpen_{}", registry.name);
-            let index = soft_enums
+            let index = ctx
+                .soft_enums
                 .iter()
                 .position(|data| data.enum_name == enum_name)
                 .unwrap_or_else(|| {
-                    soft_enums.push(SoftEnumData {
+                    ctx.soft_enums.push(SoftEnumData {
                         enum_name,
                         enum_options: registry
                             .values
@@ -425,7 +451,7 @@ fn use_open_registry_arguments(
                             .map(|&value| ctx.enum_values[value as usize].clone())
                             .collect(),
                     });
-                    soft_enums.len() - 1
+                    ctx.soft_enums.len() - 1
                 });
             param.parse_symbol =
                 arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_SOFT_ENUM | index as u32;
@@ -619,12 +645,26 @@ fn collect_overloads_from_attached(
             AttachedNode::Command(cmd) => {
                 params.push(bedrock_literal_parameter(&cmd.meta.literal, ctx));
             }
-            AttachedNode::Argument(arg) => append_bedrock_argument(
-                &mut params,
-                &arg.meta.name,
-                &arg.meta.argument_type.client_side_parser(),
-                ctx,
-            ),
+            AttachedNode::Argument(arg) => {
+                let argument = &arg.meta.argument_type;
+                let catalog = if matches!(
+                    argument.override_suggestion_providers(),
+                    Some(SuggestionProviders::AvailableSounds)
+                ) {
+                    Some(("SoundEvent", sound_event_choices()))
+                } else if argument.as_any().is::<TemplateNameArgumentType>() {
+                    Some(("StructureTemplate", registry::structure_templates()))
+                } else {
+                    None
+                };
+                append_bedrock_argument(
+                    &mut params,
+                    &arg.meta.name,
+                    &argument.client_side_parser(),
+                    catalog,
+                    ctx,
+                );
+            }
             AttachedNode::Root(_) => continue,
         }
         let executable = node.command().is_some();
@@ -678,14 +718,16 @@ fn append_bedrock_argument(
     params: &mut Vec<ParamData>,
     name: &str,
     argument: &ArgumentType,
+    catalog: Option<(&'static str, &'static [String])>,
     ctx: &mut BuilderContext,
 ) {
     let names: &[&str] = match argument {
         ArgumentType::Rotation => &["yaw", "pitch"],
-        ArgumentType::Vec2 => &["x", "z"],
+        ArgumentType::ColumnPos | ArgumentType::Vec2 => &["x", "z"],
         _ => std::slice::from_ref(&name),
     };
-    let (parse_symbol, options) = if let Some((name, choices)) = registry::choices(argument) {
+    let fixed = catalog.or_else(|| registry::choices(argument));
+    let (parse_symbol, options) = if let Some((name, choices)) = fixed {
         let symbol = if matches!(argument, ArgumentType::Dimension)
             && ctx.enums.iter().all(|entry| entry.name != name)
         {
@@ -700,7 +742,12 @@ fn append_bedrock_argument(
                 | ArgumentType::ItemStack
                 | ArgumentType::ItemPredicate
         );
-        if is_block_or_item || matches!(argument, ArgumentType::Particle | ArgumentType::Dimension)
+        if is_block_or_item
+            || matches!(
+                name,
+                "SoundEvent" | "PlacedFeature" | "TemplatePool" | "StructureTemplate"
+            )
+            || matches!(argument, ArgumentType::Particle | ArgumentType::Dimension)
         {
             ctx.text_registry_symbols.insert(symbol);
         }
@@ -713,6 +760,19 @@ fn append_bedrock_argument(
     } else if let Some(kind) = dynamic::completion(argument) {
         (
             arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_SOFT_ENUM | kind as u32,
+            0,
+        )
+    } else if let Some(kind) = dynamic::catalog(argument) {
+        let index = ctx
+            .soft_enums
+            .iter()
+            .position(|data| data.enum_name == kind.name())
+            .unwrap_or_else(|| {
+                ctx.soft_enums.push(kind.choices(ctx.source));
+                ctx.soft_enums.len() - 1
+            });
+        (
+            arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_SOFT_ENUM | index as u32,
             0,
         )
     } else {
@@ -783,23 +843,22 @@ fn ensure_command_enum(
 
 fn bedrock_param_type(arg: &ArgumentType, ctx: &mut BuilderContext) -> u32 {
     let base = match arg {
-        ArgumentType::Integer { .. } | ArgumentType::Long { .. } | ArgumentType::Time { .. } => {
-            arg_types::ARG_TYPE_INT
-        }
+        ArgumentType::Integer { .. } | ArgumentType::Long { .. } => arg_types::ARG_TYPE_INT,
+        ArgumentType::Time { .. } => return TICKS_POSTFIX,
         ArgumentType::Float { .. } | ArgumentType::Double { .. } => arg_types::ARG_TYPE_FLOAT,
         ArgumentType::Bool => return bedrock_boolean_symbol(ctx),
         ArgumentType::Entity { .. }
         | ArgumentType::GameProfile
         | ArgumentType::ScoreHolder { .. } => arg_types::ARG_TYPE_TARGET,
-        ArgumentType::BlockPos | ArgumentType::ColumnPos => arg_types::ARG_TYPE_BLOCK_POS,
+        ArgumentType::BlockPos => arg_types::ARG_TYPE_BLOCK_POS,
         ArgumentType::Vec3 => arg_types::ARG_TYPE_ENTITY_POS,
-        ArgumentType::Vec2 | ArgumentType::Rotation | ArgumentType::Angle => {
-            arg_types::ARG_TYPE_VALUE
-        }
+        ArgumentType::ColumnPos
+        | ArgumentType::Vec2
+        | ArgumentType::Rotation
+        | ArgumentType::Angle => arg_types::ARG_TYPE_VALUE,
         ArgumentType::String(StringProtoArgBehavior::GreedyPhrase) => arg_types::ARG_TYPE_RAW_TEXT,
         ArgumentType::Message => arg_types::ARG_TYPE_MESSAGE,
         ArgumentType::IntRange | ArgumentType::FloatRange => arg_types::ARG_TYPE_INT_RANGE,
-        ArgumentType::ItemSlot | ArgumentType::ItemSlots => arg_types::ARG_TYPE_EQUIPMENT_SLOT,
         ArgumentType::Component
         | ArgumentType::Style
         | ArgumentType::NbtCompound
@@ -927,6 +986,70 @@ mod tests {
                     && x.parse_symbol == relative_value && z.parse_symbol == relative_value
                     && !x.is_optional && !z.is_optional)
         }));
+        let forceload = advertised(stock, "forceload")?;
+        for (subcommand, axes) in [
+            ("query", &["x", "z"][..]),
+            ("add", &["x", "z", "x", "z"][..]),
+        ] {
+            assert!(forceload.overloads.iter().any(|overload| {
+                let [literal, coordinates @ ..] = overload.parameter_data.as_slice() else {
+                    return false;
+                };
+                literal.name == subcommand
+                    && coordinates
+                        .iter()
+                        .map(|param| param.name.as_str())
+                        .eq(axes.iter().copied())
+                    && coordinates
+                        .iter()
+                        .all(|param| param.parse_symbol == relative_value)
+            }));
+        }
+        Ok(())
+    }
+
+    fn assert_time_suggestions(stock: &CAvailableCommands) -> io::Result<()> {
+        assert_eq!(stock.post_fixes, ["t", "s", "d"]);
+        let expected = BTreeSet::from([
+            arg_flags::ARG_FLAG_POSTFIX,
+            arg_flags::ARG_FLAG_POSTFIX | 1,
+            arg_flags::ARG_FLAG_POSTFIX | 2,
+            arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_INT,
+            arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_STRING,
+        ]);
+        let schedule = advertised(stock, "schedule")?;
+        let time_symbols = schedule
+            .overloads
+            .iter()
+            .flat_map(|overload| &overload.parameter_data)
+            .filter(|param| param.name == "time")
+            .map(|param| param.parse_symbol)
+            .collect::<BTreeSet<_>>();
+        assert_eq!(time_symbols, expected);
+
+        let title = advertised(stock, "title")?;
+        let combinations: BTreeSet<_> = title
+            .overloads
+            .iter()
+            .filter_map(|overload| {
+                let [.., fade_in, stay, fade_out] = overload.parameter_data.as_slice() else {
+                    return None;
+                };
+                (fade_in.name == "fadeIn" && stay.name == "stay" && fade_out.name == "fadeOut")
+                    .then_some([
+                        fade_in.parse_symbol,
+                        stay.parse_symbol,
+                        fade_out.parse_symbol,
+                    ])
+            })
+            .collect();
+        assert_eq!(combinations.len(), expected.len().pow(3));
+        assert!(
+            combinations
+                .iter()
+                .flatten()
+                .all(|symbol| expected.contains(symbol))
+        );
         Ok(())
     }
 
@@ -939,6 +1062,25 @@ mod tests {
             ("effect", "Effect", "speed", "minecraft:speed"),
             ("enchant", "Enchant", "sharpness", "minecraft:sharpness"),
             ("execute", "Dimension", "the_end", "minecraft:the_end"),
+            ("item", "ItemSlot", "container.0", "weapon.mainhand"),
+            (
+                "locate",
+                "PointOfInterestPredicate",
+                "home",
+                "#minecraft:village",
+            ),
+            (
+                "playsound",
+                "SoundEvent",
+                "block.note_block.harp",
+                "minecraft:block.note_block.harp",
+            ),
+            (
+                "stopsound",
+                "SoundEvent",
+                "block.note_block.harp",
+                "minecraft:block.note_block.harp",
+            ),
         ] {
             let command = advertised(stock, name)?;
             let symbol = command
@@ -954,6 +1096,110 @@ mod tests {
                 .ok_or_else(|| io::Error::other(format!("missing {enum_name} in /{name}")))?;
             let names = choices(stock, symbol);
             assert!(names.contains(short) && names.contains(qualified), "{name}");
+        }
+        Ok(())
+    }
+
+    fn assert_sound_and_slot_choices(stock: &CAvailableCommands) -> io::Result<()> {
+        let flags = arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_ENUM;
+        let plain_text = arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_STRING;
+        for name in ["playsound", "stopsound"] {
+            let sound_types: BTreeSet<_> = advertised(stock, name)?
+                .overloads
+                .iter()
+                .flat_map(|overload| &overload.parameter_data)
+                .filter(|param| param.name == "sound")
+                .map(|param| param.parse_symbol)
+                .collect();
+            assert_eq!(sound_types.len(), 2);
+            assert!(sound_types.contains(&plain_text));
+            let symbol = sound_types
+                .into_iter()
+                .find(|symbol| symbol & flags == flags)
+                .ok_or_else(|| io::Error::other("missing sound choices"))?;
+            assert_eq!(
+                choices(stock, symbol),
+                sound_event_choices().iter().map(String::as_str).collect()
+            );
+        }
+
+        let (_, singles) = registry::choices(&ArgumentType::SlotSource)
+            .ok_or_else(|| io::Error::other("missing single item slots"))?;
+        let (_, ranges) = registry::choices(&ArgumentType::ItemSlots)
+            .ok_or_else(|| io::Error::other("missing item slot ranges"))?;
+        assert!(singles.iter().all(|slot| ranges.contains(slot)));
+        assert!(singles.iter().all(|slot| !slot.contains('*')));
+        assert!(ranges.iter().any(|slot| slot == "enderchest.*"));
+        Ok(())
+    }
+
+    fn assert_place_choices(stock: &CAvailableCommands) -> io::Result<()> {
+        let flags = arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_ENUM;
+        let place = advertised(stock, "place")?;
+        for (parameter, catalog, example) in [
+            ("feature", "PlacedFeature", "acacia"),
+            ("pool", "TemplatePool", "village/plains/houses"),
+            ("template", "StructureTemplate", "igloo/top"),
+        ] {
+            let symbols: BTreeSet<_> = place
+                .overloads
+                .iter()
+                .flat_map(|overload| overload.parameter_data.iter().skip(1))
+                .filter(|param| param.name == parameter)
+                .map(|param| param.parse_symbol)
+                .collect();
+            assert_eq!(symbols.len(), 2);
+            assert!(symbols.contains(&TEXT_PARAMETER));
+            let symbol = symbols
+                .into_iter()
+                .find(|symbol| symbol & flags == flags)
+                .ok_or_else(|| io::Error::other(format!("missing /place {catalog}")))?;
+            assert_eq!(stock.enum_data[(symbol & !flags) as usize].name, catalog);
+            let names = choices(stock, symbol);
+            assert!(names.contains(example));
+            assert!(names.contains(format!("minecraft:{example}").as_str()));
+        }
+        assert!(
+            place
+                .overloads
+                .iter()
+                .flat_map(|overload| &overload.parameter_data)
+                .all(|param| { param.name != "target" || param.parse_symbol == TEXT_PARAMETER })
+        );
+        Ok(())
+    }
+
+    fn assert_dynamic_choices(stock: &CAvailableCommands) -> io::Result<()> {
+        let flags = arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_SOFT_ENUM;
+        for (root, parameter, catalog) in [
+            ("function", "name", "FunctionName"),
+            ("schedule", "function", "FunctionName"),
+            ("advancement", "advancement", "SculithAdvancements"),
+            ("recipe", "recipe", "UnlockableRecipeValues"),
+            ("loot", "loot_table", "SculithLootTables"),
+            ("damage", "damageType", "DamageType"),
+        ] {
+            let index = stock
+                .soft_enums
+                .iter()
+                .position(|data| data.enum_name == catalog)
+                .ok_or_else(|| io::Error::other(format!("missing soft enum {catalog}")))?;
+            let symbol = flags | index as u32;
+            assert!(advertised(stock, root)?.overloads.iter().any(|overload| {
+                overload
+                    .parameter_data
+                    .iter()
+                    .any(|param| param.name == parameter && param.parse_symbol == symbol)
+            }));
+            if root == "damage" {
+                let choices = &stock.soft_enums[index].enum_options;
+                assert!(
+                    choices
+                        .iter()
+                        .any(|name| name == "minecraft:bad_respawn_point")
+                );
+                assert!(choices.iter().any(|name| name == "minecraft:generic"));
+            }
         }
         Ok(())
     }
@@ -1025,8 +1271,40 @@ mod tests {
             arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_INT
         );
         assert_coordinate_suggestions(stock, execute)?;
+        assert_time_suggestions(stock)?;
         assert_give_item_suggestions(stock)?;
         assert_registry_suggestions(stock)?;
+        assert_sound_and_slot_choices(stock)?;
+        assert_place_choices(stock)?;
+        assert_dynamic_choices(stock)?;
+        Ok(())
+    }
+
+    #[test]
+    fn root_hides_a_manual_alias_to_a_restricted_target() -> io::Result<()> {
+        let mut dispatcher = CommandDispatcher::new();
+        for (name, alias, allowed) in [
+            ("restricted", "restricted_alias", false),
+            ("open", "open_alias", true),
+        ] {
+            let target = dispatcher.register(
+                command::<CommandSource>(name, "test permission")
+                    .requires(move |_: &CommandSource| allowed),
+            );
+            dispatcher.register(
+                command::<CommandSource>(alias, "test alias")
+                    .redirect(Redirection::Local(target.into())),
+            );
+            let node = dispatcher
+                .tree
+                .get(alias)
+                .map(NodeId::from)
+                .ok_or_else(|| io::Error::other("missing test alias"))?;
+            assert_eq!(
+                visible_root(&dispatcher.tree[node], &dispatcher, &CommandSource::dummy()),
+                allowed
+            );
+        }
         Ok(())
     }
 
@@ -1035,9 +1313,11 @@ mod tests {
         let source = CommandSource::dummy();
         let mut enum_values = IndexSet::default();
         let mut enums = Vec::new();
+        let mut soft_enums = dynamic::scoreboard_choices(&source);
         let mut ctx = BuilderContext {
             enum_values: &mut enum_values,
             enums: &mut enums,
+            soft_enums: &mut soft_enums,
             text_registry_symbols: FxHashSet::default(),
             source: &source,
             signature_id: ROOT_NODE_ID,
@@ -1045,15 +1325,27 @@ mod tests {
             has_chain: false,
         };
         let mut params = Vec::new();
-        append_bedrock_argument(&mut params, "item", &ArgumentType::ItemStack, &mut ctx);
+        append_bedrock_argument(
+            &mut params,
+            "item",
+            &ArgumentType::ItemStack,
+            None,
+            &mut ctx,
+        );
+        append_bedrock_argument(
+            &mut params,
+            "time",
+            &ArgumentType::Time { min: 0 },
+            None,
+            &mut ctx,
+        );
         let mut overloads: Vec<_> = (0..BEDROCK_MAX_OVERLOADS)
             .map(|_| OverloadData {
                 is_chaining: false,
                 parameter_data: params.clone(),
             })
             .collect();
-        let mut soft_enums = dynamic::scoreboard_choices(&source);
-        add_text_registry_overloads(&mut overloads, &ctx, &mut soft_enums);
+        add_parameter_overloads(&mut overloads, &mut ctx);
 
         let (_, items) = registry::choices(&ArgumentType::ItemStack)
             .ok_or_else(|| io::Error::other("missing item registry"))?;
@@ -1063,6 +1355,7 @@ mod tests {
         assert!(overloads.iter().all(|overload| {
             overload.parameter_data[0].parse_symbol
                 == arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_SOFT_ENUM | 2
+                && overload.parameter_data[1].parse_symbol == TEXT_PARAMETER
         }));
         Ok(())
     }

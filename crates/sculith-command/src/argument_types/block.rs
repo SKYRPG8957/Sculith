@@ -8,6 +8,7 @@ use crate::{
         FromStringReader,
         argument_type::{ArgumentType, JavaClientArgumentType},
         nbt::NbtCompoundArgumentType,
+        registry_choices::{block_identifiers, suggest_registry},
     },
     context::command_context::CommandContext,
     errors::command_syntax_error::CommandSyntaxError,
@@ -248,7 +249,7 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for BlockArgumentType {
         _context: &CommandContext<S>,
         builder: SuggestionsBuilder,
     ) -> Suggestions {
-        builder.build()
+        suggest_registry(builder, block_identifiers())
     }
 }
 

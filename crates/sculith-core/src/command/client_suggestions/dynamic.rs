@@ -2,6 +2,7 @@ use sculith_protocol::bedrock::client::SoftEnumData;
 use sculith_protocol::java::client::play::ArgumentType;
 
 use crate::command::CommandSource;
+use crate::data::datapack::DatapackManager;
 use crate::world::scoreboard::ScoreboardCompletion;
 
 pub(super) const fn completion(argument: &ArgumentType) -> Option<ScoreboardCompletion> {
@@ -23,4 +24,92 @@ pub(super) fn scoreboard_choices(source: &CommandSource) -> Vec<SoftEnumData> {
         .iter()
         .map(|kind| kind.choices(scoreboard.as_deref()))
         .collect()
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum Catalog {
+    Function,
+    Advancement,
+    Recipe,
+    LootTable,
+    DamageType,
+}
+
+pub(super) fn catalog(argument: &ArgumentType) -> Option<Catalog> {
+    match argument {
+        ArgumentType::Function => Some(Catalog::Function),
+        ArgumentType::LootTable => Some(Catalog::LootTable),
+        ArgumentType::ResourceKey { identifier } if identifier.namespace() == "minecraft" => {
+            match identifier.path() {
+                "advancement" => Some(Catalog::Advancement),
+                "recipe" => Some(Catalog::Recipe),
+                _ => None,
+            }
+        }
+        ArgumentType::Resource { identifier }
+            if identifier.namespace() == "minecraft" && identifier.path() == "damage_type" =>
+        {
+            Some(Catalog::DamageType)
+        }
+        _ => None,
+    }
+}
+
+impl Catalog {
+    pub(super) const fn name(self) -> &'static str {
+        match self {
+            Self::Function => "FunctionName",
+            Self::Advancement => "SculithAdvancements",
+            Self::Recipe => "UnlockableRecipeValues",
+            Self::LootTable => "SculithLootTables",
+            Self::DamageType => "DamageType",
+        }
+    }
+
+    pub(super) fn choices(self, source: &CommandSource) -> SoftEnumData {
+        let server = source.server.as_ref();
+        let enum_name = self.name().to_owned();
+        let identifiers: Vec<_> = match self {
+            Self::Function => server.map_or_else(Vec::new, |server| {
+                server.datapack_manager.get_function_names()
+            }),
+            // The command resolves the built-in advancement registry. Datapack
+            // advancement progress is not currently addressable through this argument.
+            Self::Advancement => sculith_data::Advancement::get_identifier_list()
+                .iter()
+                .map(ToString::to_string)
+                .collect(),
+            Self::Recipe => server.map_or_else(Vec::new, |server| {
+                server.recipe_manager.command_recipe_ids()
+            }),
+            Self::LootTable => {
+                return SoftEnumData {
+                    enum_name,
+                    enum_options: DatapackManager::loot_table_choices(
+                        server.map(|server| server.datapack_manager.as_ref()),
+                    ),
+                };
+            }
+            Self::DamageType => sculith_command::argument_types::resource::damage_type_choices(),
+        };
+        let mut enum_options: Vec<_> = identifiers
+            .into_iter()
+            .flat_map(|name| {
+                let alias = name
+                    .strip_prefix("minecraft:")
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        name.strip_prefix("#minecraft:")
+                            .map(|tag| format!("#{tag}"))
+                    });
+                std::iter::once(name).chain(alias)
+            })
+            .collect();
+        enum_options.sort_unstable();
+        enum_options.dedup();
+        SoftEnumData {
+            enum_name,
+            enum_options,
+        }
+    }
 }
