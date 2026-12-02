@@ -169,16 +169,49 @@ fn ordinary_pose(packet: &OutgoingPacket, own_runtime_id: Option<u64>) -> bool {
     }
 }
 
+fn is_level_chunk(packet: &OutgoingPacket) -> bool {
+    packet
+        .data
+        .first()
+        .is_some_and(|&id| i32::from(id) == pumpkin_data::bedrock_packet::LEVEL_CHUNK)
+}
+
 fn outgoing_frame_len(packets: &[OutgoingPacket]) -> usize {
+    let mut frame_len = packets.len();
     let mut size = 0;
     for (index, packet) in packets.iter().enumerate() {
         let len = packet.data.len() + VarUInt::MAX_SIZE.get();
         if packet.completion.is_some() || len > 8192 - size {
-            return index.max(1);
+            frame_len = index.max(1);
+            break;
         }
         size += len;
     }
-    packets.len()
+    let group = &packets[..frame_len];
+    let [first, .., last] = group else {
+        return frame_len;
+    };
+    let terrain_first = is_level_chunk(first);
+    if terrain_first == is_level_chunk(last) {
+        return frame_len;
+    }
+    let Some(split) = group
+        .iter()
+        .position(|packet| is_level_chunk(packet) != terrain_first)
+    else {
+        return frame_len;
+    };
+    let (leading, trailing) = group.split_at(split);
+    let terrain = if terrain_first { leading } else { trailing };
+    // A single transition lets viewers reuse terrain while gameplay stays in one frame.
+    if terrain.len() >= 4
+        && trailing
+            .iter()
+            .all(|packet| is_level_chunk(packet) != terrain_first)
+    {
+        return split;
+    }
+    frame_len
 }
 
 /// Active resource pack staged for chunk streaming to this client.
@@ -577,8 +610,7 @@ impl BedrockClient {
         encoded.clear();
         // Broadcasts already share the complete header and payload across viewers.
         // A single pack chunk can reuse its separately cached compressed frame below.
-        let single_chunk = matches!(group, [packet] if packet.data.first().is_some_and(|&id|
-            i32::from(id) == pumpkin_data::bedrock_packet::LEVEL_CHUNK));
+        let single_chunk = matches!(group, [packet] if is_level_chunk(packet));
         if (group.len() < 2 && !single_chunk)
             || !writer
                 .try_write_framed_game_packets(
@@ -2386,6 +2418,25 @@ mod tests {
         packets[3].completion = Some(oneshot::channel().0);
         assert_eq!(outgoing_frame_len(&packets), 3);
         assert_eq!(outgoing_frame_len(&packets[3..]), 1);
+    }
+
+    #[test]
+    fn only_splits_long_terrain_runs_at_one_boundary() {
+        use pumpkin_data::bedrock_packet::{LEVEL_CHUNK, MOVE_PLAYER};
+
+        let packet = |id| OutgoingPacket::normal(Bytes::copy_from_slice(&[id as u8, 0]));
+        let mut queue = std::iter::repeat_with(|| packet(LEVEL_CHUNK))
+            .take(4)
+            .collect::<Vec<_>>();
+        queue.push(packet(MOVE_PLAYER));
+        assert_eq!(outgoing_frame_len(&queue), 4);
+        assert_eq!(outgoing_frame_len(&queue[1..]), 4);
+        queue.rotate_right(1);
+        assert_eq!(outgoing_frame_len(&queue), 1);
+        queue.push(packet(MOVE_PLAYER));
+        assert_eq!(outgoing_frame_len(&queue), 6);
+        queue.push(packet(LEVEL_CHUNK));
+        assert_eq!(outgoing_frame_len(&queue), 7);
     }
 
     #[test]
