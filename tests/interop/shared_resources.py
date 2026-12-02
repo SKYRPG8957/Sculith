@@ -262,6 +262,45 @@ class Java:
             return
         raise AssertionError("missing shared world sound broadcast")
 
+    def check_plugin_particles(self, *expected):
+        # Java 26.3 particle registry IDs and coordinates from the interop fixture.
+        particles = {
+            39: ("flame", (-1.25, -60.5, 3.875)),
+            66: ("lava", (1.125, -60.25, 4.5)),
+        }
+        clientbound = PACKETS["clientbound"]["play"]
+        serverbound = PACKETS["serverbound"]["play"]
+        pending = set(expected)
+        deadline = time.monotonic() + 15
+        for _ in range(512):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            self.socket.settimeout(remaining)
+            try:
+                id_, fields = self.receive()
+            except TimeoutError:
+                break
+            if id_ == clientbound["keep_alive"]:
+                self.send(serverbound["keep_alive"], fields.take(8))
+            elif id_ == clientbound["disconnect"]:
+                raise AssertionError(("particle disconnect", fields.rest()))
+            elif id_ == clientbound["level_particles"]:
+                particle = particles.get(fields.vi())
+                if particle is None:
+                    continue
+                name, expected_position = particle
+                assert name in pending, ("unexpected Java particle", name)
+                assert fields.take(2) == b"\0\0", ("particle flags", name)
+                position = struct.unpack(">ddd", fields.take(24))
+                assert position == expected_position, ("particle position", name, position)
+                assert struct.unpack(">6f", fields.take(24)) == (0,) * 6, ("particle spread and speed", name)
+                assert (fields.vi(), fields.vi()) == (1, 0) and not fields.rest(), ("particle count and type", name)
+                pending.remove(name)
+                if not pending:
+                    return
+        raise AssertionError(("missing Java particles", sorted(pending)))
+
     def check_common_forms(self, output):
         previous = None
         for stage in range(4):
@@ -347,6 +386,26 @@ def stop_server(server):
                 server.wait(timeout=10)
 
 
+def check_particle_observer(server, log_path):
+    expected = {
+        ("PROBE_PARTICLES_QUEUED", "player=ParticleJava"): 1,
+        ("PROBE_PARTICLES_QUEUED", "player=ParticleBedrock"): 1,
+        ("PROBE_PARTICLE_SENT", "player=ParticleJava", "edition=java", "particle=flame"): 1,
+        ("PROBE_PARTICLE_SENT", "player=ParticleJava", "edition=java", "particle=lava"): 2,
+        ("PROBE_PARTICLE_SENT", "player=ParticleBedrock", "edition=bedrock", "particle=flame"): 1,
+        ("PROBE_PARTICLE_SENT", "player=ParticleBedrock", "edition=bedrock", "particle=lava"): 1,
+    }
+    deadline = time.monotonic() + 5
+    while True:
+        lines = [line for line in log_path.read_text().splitlines() if "PROBE_PARTICLE" in line]
+        counts = {fields: sum(all(field in line for field in fields) for line in lines) for fields in expected}
+        assert all(count <= expected[fields] for fields, count in counts.items()), ("duplicate particle probe events", lines)
+        if counts == expected:
+            return
+        assert server.poll() is None and time.monotonic() < deadline, ("missing particle probe events", lines)
+        time.sleep(.05)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("server", type=Path)
@@ -376,14 +435,15 @@ def main():
     parser.add_argument("--plugin", type=Path, help="compiled tests/interop/plugin Wasm fixture")
     parser.add_argument("--dialog-replies", action="store_true", help="deliver official Java reply fixtures to the Rust plugin")
     parser.add_argument("--forms", action="store_true", help="exercise shared forms and Rust response events on both editions")
+    parser.add_argument("--particles", action="store_true", help="check shared player and world particles on both editions")
     parser.add_argument("--models", action="store_true", help="exercise shared model lifecycle, late joins and saved state")
     parser.add_argument("--packet-edits", action="store_true", help="exercise outgoing packet edits and cancellation through Rust callbacks")
     parser.add_argument("--connections-plugin", type=Path, help="compiled native tests/interop/connections fixture")
     args = parser.parse_args()
     if (args.pick_events or args.tracking_events or args.creative_events or args.inventory_events or args.legacy_events or args.click_events or args.item_use_events or args.close_events or args.drag_events or args.craft_events or args.resource_edits or args.storage_contention) and not args.connections_plugin:
         parser.error("event checks require --connections-plugin")
-    if (args.dialog_replies or args.forms or args.models or args.packet_edits) and not args.plugin:
-        parser.error("--dialog-replies, --forms, --models and --packet-edits require the Rust --plugin fixture")
+    if (args.dialog_replies or args.forms or args.particles or args.models or args.packet_edits) and not args.plugin:
+        parser.error("--dialog-replies, --forms, --particles, --models and --packet-edits require the Rust --plugin fixture")
     root = Path(tempfile.mkdtemp(prefix="sculith-shared-resources-"))
     print("EVIDENCE", root, flush=True)
     server_path = args.server.resolve()
@@ -484,6 +544,22 @@ def main():
                     assert any(event in line and f"player={player}" in line
                                for line in log_text.splitlines()), ("missing plugin event", player, event)
             report["rust_wasm_sound_dispatch"] = "player and world; both editions; named stop; packet observer enabled"
+            if args.particles:
+                particle_client = Java(java, "ParticleJava")
+                try:
+                    particle_client.join_with_resources(java, root, False)
+                    particle_client.send(PACKETS["serverbound"]["play"]["player_loaded"])
+                    particle_client.check_plugin_particles("flame", "lava")
+                    result = subprocess.run([str(args.bedrock_probe.resolve()), f"http://127.0.0.1:{bedrock}", "--particle-check"],
+                                            capture_output=True, text=True, timeout=45)
+                    (root / "particles.log").write_text(result.stdout + result.stderr)
+                    assert result.returncode == 0, result.stdout + result.stderr
+                    assert "PARTICLE_OK flame lava" in result.stdout.splitlines(), result.stdout
+                    particle_client.check_plugin_particles("lava")
+                    check_particle_observer(server, root / "server.log")
+                    report["shared_particles"] = "player Flame and world Lava on both editions; Bedrock join broadcasts Lava to Java; Wasm packet observers verified"
+                finally:
+                    particle_client.socket.close()
             if args.forms:
                 form_client = Java(java, "FormJava")
                 try:

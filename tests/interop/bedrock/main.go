@@ -65,7 +65,8 @@ func run() error {
 			"--craft-allow": "CraftReference", "--craft-veto": "CraftVeto", "--craft-prep-veto": "CraftPrepVeto", "--craft-edit": "CraftEdit", "--craft-table": "CraftTable",
 			"--storage-inventory":  "StoreNative",
 			"--storage-click-deny": "StoreClickDeny", "--storage-mutate": "StoreMutNative", "--storage-drop-deny": "StoreDropDeny",
-			"--storage-race": "RaceChestBed",
+			"--storage-race":   "RaceChestBed",
+			"--particle-check": "ParticleBedrock",
 		} {
 			if os.Args[2] == option {
 				d.IdentityData.DisplayName = name
@@ -229,6 +230,9 @@ func run() error {
 	}
 	if len(os.Args) == 3 && os.Args[2] == "--forms-check" {
 		return checkForms(c)
+	}
+	if len(os.Args) == 3 && os.Args[2] == "--particle-check" {
+		return checkParticles(c)
 	}
 
 	if len(os.Args) == 3 && os.Args[2] == "--sound-check" {

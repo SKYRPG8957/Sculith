@@ -9,7 +9,7 @@ use sculith_world::chunk::ChunkHeightmapType;
 use sculith_world::chunk::io::Dirtiable;
 use sculith_world::world::BlockFlags;
 use std::sync::{Arc, Mutex as StdMutex};
-use wasmtime::component::{Accessor, HasSelf, Resource};
+use wasmtime::component::{Access, Accessor, HasSelf, Resource};
 
 use crate::pumpkin::plugin::common::Position as WitPosition;
 use crate::pumpkin::plugin::game_rules::{
@@ -1023,35 +1023,6 @@ impl pumpkin::plugin::world::HostWorld for PluginHostState {
         ))
     }
 
-    fn spawn_particle(
-        &mut self,
-        world: Resource<World>,
-        particle: pumpkin::plugin::particles::Particle,
-        pos: pumpkin::plugin::common::Position,
-        offset: pumpkin::plugin::common::Position,
-        max_speed: f32,
-        count: i32,
-    ) -> wasmtime::Result<()> {
-        let world_ref = self.get(&world)?;
-        let particle_data =
-            sculith_data::particle::Particle::from_id(particle as u16).ok_or_else(|| {
-                wasmtime::Error::msg(format!("Unknown particle ID: {}", particle as u16))
-            })?;
-
-        world_ref.spawn_particle(
-            sculith_util::math::vector3::Vector3::new(pos.0, pos.1, pos.2),
-            sculith_util::math::vector3::Vector3::new(
-                offset.0 as f32,
-                offset.1 as f32,
-                offset.2 as f32,
-            ),
-            max_speed,
-            count,
-            particle_data,
-        );
-        Ok(())
-    }
-
     fn get_sea_level(&mut self, world: Resource<World>) -> wasmtime::Result<i32> {
         Ok(self.get(&world)?.sea_level)
     }
@@ -1512,6 +1483,32 @@ impl pumpkin::plugin::world::HostWorldWithStore<PluginHostState> for HasSelf<Plu
                 .map(Ok),
             Err(error) => Ok(Err(error)),
         }
+    }
+
+    fn spawn_particle(
+        mut host: Access<'_, PluginHostState, Self>,
+        world: Resource<World>,
+        particle: pumpkin::plugin::particles::Particle,
+        pos: pumpkin::plugin::common::Position,
+        offset: pumpkin::plugin::common::Position,
+        max_speed: f32,
+        count: i32,
+    ) -> wasmtime::Result<()> {
+        let world = host.get().get(&world)?.clone();
+        let particle_data =
+            sculith_data::particle::Particle::from_id(particle as u16).ok_or_else(|| {
+                wasmtime::Error::msg(format!("Unknown particle ID: {}", particle as u16))
+            })?;
+        let pos = super::events::from_wasm_position(pos);
+        let offset = super::events::from_wasm_position(offset).to_f32_lossy();
+        // Packet observers need the store after this synchronous import returns.
+        drop(host.spawn(async move |accessor| {
+            run_blocking(accessor, move || {
+                world.spawn_particle(pos, offset, max_speed, count, particle_data);
+            })
+            .await
+        })?);
+        Ok(())
     }
 
     async fn play_sound(

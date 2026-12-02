@@ -180,6 +180,15 @@ The Rust fixture under `tests/interop/plugin` verifies dispatch, named stops and
 join/packet callbacks on both editions. It is not default server content and
 does not establish audible playback or arbitrary sound-definition compatibility.
 
+## Plugin particles
+
+The existing player and world particle APIs support single-point particles for
+Bedrock viewers. Use `Flame`, `Lava`, `DrippingWater`, `DrippingLava`, or
+`DustPlume` with a count of one, zero spread, and zero speed. A player call
+targets that player, and a world call targets players in that world. Java
+viewers receive the regular Java particle packet. The experimental Wasm v0.2
+host schedules delivery after the call returns.
+
 ## Shared forms
 
 `player.open-form` opens the same simple, modal or custom form on either edition.

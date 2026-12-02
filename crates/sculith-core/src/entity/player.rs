@@ -29,6 +29,7 @@ use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
 use crate::entity::attributes::{Modifier, ModifierOperation};
+use crate::entity::particles::bedrock_point_particle;
 use crate::entity::passive::abstract_horse::player_jump_pending_scale;
 use crate::plugin::api::events::enchantment::{EnchantItemEvent, PrepareItemEnchantEvent};
 use crate::world::scoreboard::{BedrockScoreboard, Scoreboard};
@@ -3060,6 +3061,14 @@ impl Player {
         particle_count: i32,
         particle: Particle,
     ) {
+        if let ClientPlatform::Bedrock(client) = self.client.as_ref() {
+            if let Some(packet) =
+                bedrock_point_particle(particle, position, offset, max_speed, particle_count)
+            {
+                client.try_enqueue_client_packet(&packet);
+            }
+            return;
+        }
         let packet = CParticle::new(
             false,
             false,
@@ -3185,6 +3194,10 @@ impl Player {
         offset: Vector3<f32>,
         max_speed: f32,
     ) {
+        if matches!(self.client.as_ref(), ClientPlatform::Bedrock(_)) {
+            self.spawn_particle(pos, offset, max_speed, count as i32, particle);
+            return;
+        }
         let packet = CParticle::new(
             false,
             false,

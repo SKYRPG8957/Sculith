@@ -80,7 +80,8 @@ use crate::{
     },
     command::client_suggestions,
     entity::{
-        Entity, EntityBase, effect::bedrock_particles::BedrockEffectParticles, player::Player,
+        Entity, EntityBase, effect::bedrock_particles::BedrockEffectParticles,
+        particles::bedrock_point_particle, player::Player,
         projectile::regional::regional_thrown_item, r#type::load_static_entity_from_nbt,
     },
     error::SculithError,
@@ -1784,6 +1785,10 @@ impl World {
             &[],
         );
         self.broadcast_packet_all(&packet);
+        if let Some(packet) = bedrock_point_particle(particle, pos, offset, max_speed, count as i32)
+        {
+            self.broadcast_bedrock_all(&packet);
+        }
     }
 
     /// Plays a Bedrock level sound for players close enough to hear it.

@@ -99,6 +99,7 @@ pub mod living;
 pub mod marker;
 pub mod mob;
 pub mod ominous_item_spawner;
+pub(crate) mod particles;
 pub mod passive;
 pub mod player;
 pub mod projectile;

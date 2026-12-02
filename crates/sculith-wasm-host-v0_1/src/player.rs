@@ -1557,34 +1557,6 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
         Ok(())
     }
 
-    fn spawn_particles(
-        &mut self,
-        player: Resource<Player>,
-        particle: pumpkin::plugin::particles::Particle,
-        pos: pumpkin::plugin::common::Position,
-        count: u32,
-        offset: pumpkin::plugin::common::Position,
-        max_speed: f32,
-    ) -> wasmtime::Result<()> {
-        let player = self.get(&player)?;
-        let particle_data =
-            sculith_data::particle::Particle::from_id(particle as u16).ok_or_else(|| {
-                wasmtime::Error::msg(format!("Unknown particle ID: {}", particle as u16))
-            })?;
-        player.spawn_particles(
-            particle_data,
-            sculith_util::math::vector3::Vector3::new(pos.0, pos.1, pos.2),
-            count,
-            sculith_util::math::vector3::Vector3::new(
-                offset.0 as f32,
-                offset.1 as f32,
-                offset.2 as f32,
-            ),
-            max_speed,
-        );
-        Ok(())
-    }
-
     fn send_block_change(
         &mut self,
         player: Resource<Player>,
@@ -2811,6 +2783,33 @@ impl pumpkin::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
             .store
             .pump_blocking(&mut host, move || {
                 form.and_then(|form| player.open_form_with_fonts(form, &fonts))
+            })
+            .await
+    }
+
+    async fn spawn_particles(
+        mut host: Access<'_, PluginHostState, Self>,
+        player: Resource<Player>,
+        particle: pumpkin::plugin::particles::Particle,
+        pos: pumpkin::plugin::common::Position,
+        count: u32,
+        offset: pumpkin::plugin::common::Position,
+        max_speed: f32,
+    ) -> wasmtime::Result<()> {
+        let (player, plugin) = {
+            let state = host.get();
+            (state.get(&player)?.clone(), plugin_from_state(state)?)
+        };
+        let particle_data =
+            sculith_data::particle::Particle::from_id(particle as u16).ok_or_else(|| {
+                wasmtime::Error::msg(format!("Unknown particle ID: {}", particle as u16))
+            })?;
+        let pos = from_wasm_position(pos);
+        let offset = from_wasm_position(offset).to_f32_lossy();
+        plugin
+            .store
+            .pump_blocking(&mut host, move || {
+                player.spawn_particles(particle_data, pos, count, offset, max_speed);
             })
             .await
     }

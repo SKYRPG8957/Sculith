@@ -23,3 +23,7 @@ Dragonfly saves paired chests using reciprocal coordinates and omits the lead
 flag. New imports check the coordinates and facing before mapping each physical
 chest's inventory. Exports interpret existing imports using their recorded
 storage version. [Dragonfly chest serialization](https://github.com/df-mc/dragonfly/blob/0f9a3a573626/server/block/chest.go#L328-L347).
+
+Sculith's Bedrock plugin particle mapping follows the simple particle events
+used by Dragonfly and the legacy particle event mask defined by Gophertunnel.
+Both projects use the MIT license. [Dragonfly mapping](https://github.com/df-mc/dragonfly/blob/0f9a3a5736267db60bf46e92d408f81be1de9a64/server/session/world.go#L437-L512) · [Dragonfly license](https://github.com/df-mc/dragonfly/blob/0f9a3a5736267db60bf46e92d408f81be1de9a64/LICENSE) · [Gophertunnel event mask](https://github.com/Sandertv/gophertunnel/blob/e2251a60f71d/minecraft/protocol/packet/level_event.go#L247) · [Gophertunnel license](https://github.com/Sandertv/gophertunnel/blob/e2251a60f71d/LICENSE)

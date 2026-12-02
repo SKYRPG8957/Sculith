@@ -6,6 +6,7 @@ bindgen!({
     path: "../sculith-plugin-wit/v0.2",
     world: "plugin",
     imports: {
+        "pumpkin:plugin/player@0.2.0.[method]player.spawn-particles": store | trappable,
         "pumpkin:plugin/player@0.2.0.[method]player.play-sound": async | store | trappable,
         "pumpkin:plugin/player@0.2.0.[method]player.play-sound-at": async | store | trappable,
         "pumpkin:plugin/player@0.2.0.[method]player.stop-sound": async | store | trappable,
@@ -14,6 +15,7 @@ bindgen!({
         "pumpkin:plugin/player@0.2.0.[method]player.stop-custom-sound": async | store | trappable,
         "pumpkin:plugin/player@0.2.0.[method]player.stop-all-sounds": async | store | trappable,
         "pumpkin:plugin/world@0.2.0.[method]world.play-sound": async | store | trappable,
+        "pumpkin:plugin/world@0.2.0.[method]world.spawn-particle": store | trappable,
         "pumpkin:plugin/world@0.2.0.[method]world.play-custom-sound": async | store | trappable,
         "pumpkin:plugin/command@0.2.0.[method]command-sender.has-permission": async | store | trappable,
         "pumpkin:plugin/datapack@0.2.0.[method]datapack-manager.disable-pack": async | store | trappable,

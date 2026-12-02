@@ -6,6 +6,7 @@ use sculith_plugin_api::forms::{
     CustomFormBuilder, FormResponseEvent, ModalFormBuilder, SimpleFormBuilder,
 };
 use sculith_plugin_api::text::TextComponent;
+use sculith_plugin_api::wit::pumpkin::plugin::particles::Particle;
 use sculith_plugin_api::wit::pumpkin::plugin::player::Player;
 use sculith_plugin_api::wit::pumpkin::plugin::sounds::SoundCategory;
 use sculith_plugin_api::{Context, Plugin, PluginMetadata, Result, Server, register_plugin};
@@ -20,6 +21,28 @@ struct Sent;
 struct DialogReplies;
 struct FormReplies;
 static FORMS: Mutex<BTreeMap<String, (u32, u8)>> = Mutex::new(BTreeMap::new());
+
+const JAVA_LEVEL_PARTICLES: i32 = 48;
+const BEDROCK_LEVEL_EVENT: i32 = 25;
+
+fn observe_particle(event: &EventData<PacketSentEvent>) {
+    let (edition, particle) = match (event.packet_id, event.raw_payload.as_slice()) {
+        // Java 26.3 starts the payload with the particle type VarInt.
+        (JAVA_LEVEL_PARTICLES, [id, ..]) if *id == Particle::Flame as u8 => ("java", "flame"),
+        (JAVA_LEVEL_PARTICLES, [id, ..]) if *id == Particle::Lava as u8 => ("java", "lava"),
+        // Bedrock encodes the signed LevelEvent IDs 0x4008 and 0x400a as zigzag VarInts.
+        (BEDROCK_LEVEL_EVENT, [0x90, 0x80, 0x02, ..]) => ("bedrock", "flame"),
+        (BEDROCK_LEVEL_EVENT, [0x94, 0x80, 0x02, ..]) => ("bedrock", "lava"),
+        _ => return,
+    };
+    let name = event.player.get_name();
+    if matches!(
+        (edition, name.as_str(), event.player.as_bedrock().is_some()),
+        ("java", "ParticleJava", false) | ("bedrock", "ParticleBedrock", true)
+    ) {
+        tracing::info!(player=%name, %edition, %particle, "PROBE_PARTICLE_SENT");
+    }
+}
 
 fn open_form(player: &Player, stage: u8) {
     let text = TextComponent::text;
@@ -143,6 +166,24 @@ impl EventHandler<PlayerJoinEvent> for Joined {
         if packets::on_join(&event.player) {
             return event;
         }
+        if matches!(name.as_str(), "ParticleJava" | "ParticleBedrock") {
+            event.player.spawn_particles(
+                Particle::Flame,
+                (-1.25, -60.5, 3.875),
+                1,
+                (0.0, 0.0, 0.0),
+                0.0,
+            );
+            event.player.get_world().spawn_particle(
+                Particle::Lava,
+                (1.125, -60.25, 4.5),
+                (0.0, 0.0, 0.0),
+                0.0,
+                1,
+            );
+            tracing::info!(player=%name, "PROBE_PARTICLES_QUEUED");
+            return event;
+        }
         event.player.play_custom_sound_at(
             (-1.25, -60.5, 3.875),
             "sculith:demo_tone",
@@ -191,6 +232,7 @@ impl EventHandler<PacketSentEvent> for Sent {
         if [86, 87, 119, 121].contains(&event.packet_id) {
             tracing::info!(player=%event.player.get_name(),id=event.packet_id,bytes=event.raw_payload.len(),"PROBE_SENT");
         }
+        observe_particle(&event);
         packets::sent(&mut event);
         event
     }
