@@ -305,7 +305,7 @@ impl World {
                 tracker.update_player(
                     id,
                     ActivePlayerArea { center, ..previous },
-                    Arc::make_mut(&mut active),
+                    &mut active,
                     &mut activated,
                 );
             }

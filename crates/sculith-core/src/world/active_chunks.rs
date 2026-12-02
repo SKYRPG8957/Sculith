@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use rustc_hash::{FxHashMap, FxHashSet};
 use sculith_util::math::vector2::Vector2;
 use uuid::Uuid;
@@ -21,22 +23,15 @@ pub(super) struct ActiveChunkTracker {
 }
 
 impl ActiveChunkTracker {
-    fn add_chunk(
-        &mut self,
-        pos: Vector2<i32>,
-        active_chunks: &mut FxHashSet<Vector2<i32>>,
-        newly_active: &mut Vec<Vector2<i32>>,
-    ) {
+    fn add_chunk(&mut self, pos: Vector2<i32>, newly_active: &mut Vec<Vector2<i32>>) {
         let count = self.watcher_counts.entry(pos).or_default();
         *count += 1;
         if *count == 1 {
-            active_chunks.insert(pos);
             newly_active.push(pos);
-            self.tick_regions.active_chunks_changed();
         }
     }
 
-    fn remove_chunk(&mut self, pos: Vector2<i32>, active_chunks: &mut FxHashSet<Vector2<i32>>) {
+    fn remove_chunk(&mut self, pos: Vector2<i32>) {
         let Some(count) = self.watcher_counts.get_mut(&pos) else {
             return;
         };
@@ -44,36 +39,44 @@ impl ActiveChunkTracker {
         if *count == 0 {
             self.watcher_counts.remove(&pos);
             self.loaded_active_chunks.remove(&pos);
-            active_chunks.remove(&pos);
             self.newly_inactive.push(pos);
-            self.tick_regions.active_chunks_changed();
         }
     }
 
-    fn add_area(
+    fn apply_membership_changes(
         &mut self,
-        area: ActivePlayerArea,
-        active_chunks: &mut FxHashSet<Vector2<i32>>,
-        newly_active: &mut Vec<Vector2<i32>>,
+        active_chunks: &mut Arc<FxHashSet<Vector2<i32>>>,
+        added: &[Vector2<i32>],
+        removed_from: usize,
     ) {
+        let removed = &self.newly_inactive[removed_from..];
+        if added.is_empty() && removed.is_empty() {
+            return;
+        }
+        // Readers can retain the old set while this update applies all its changes.
+        let active = Arc::make_mut(active_chunks);
+        for pos in removed {
+            active.remove(pos);
+        }
+        active.extend(added.iter().copied());
+        self.tick_regions.active_chunks_changed();
+    }
+
+    fn add_area(&mut self, area: ActivePlayerArea, newly_active: &mut Vec<Vector2<i32>>) {
         let offsets = pumpkin_data::chunk_view_lut::get_chebyshev_square(
             area.simulation_distance.max(0) as u8,
         );
         for &(dx, dz) in offsets {
-            self.add_chunk(
-                area.center.add_raw(dx as i32, dz as i32),
-                active_chunks,
-                newly_active,
-            );
+            self.add_chunk(area.center.add_raw(dx as i32, dz as i32), newly_active);
         }
     }
 
-    fn remove_area(&mut self, area: ActivePlayerArea, active_chunks: &mut FxHashSet<Vector2<i32>>) {
+    fn remove_area(&mut self, area: ActivePlayerArea) {
         let offsets = pumpkin_data::chunk_view_lut::get_chebyshev_square(
             area.simulation_distance.max(0) as u8,
         );
         for &(dx, dz) in offsets {
-            self.remove_chunk(area.center.add_raw(dx as i32, dz as i32), active_chunks);
+            self.remove_chunk(area.center.add_raw(dx as i32, dz as i32));
         }
     }
 
@@ -81,12 +84,14 @@ impl ActiveChunkTracker {
         &mut self,
         id: Uuid,
         area: ActivePlayerArea,
-        active_chunks: &mut FxHashSet<Vector2<i32>>,
+        active_chunks: &mut Arc<FxHashSet<Vector2<i32>>>,
         newly_active: &mut Vec<Vector2<i32>>,
     ) {
+        let added_from = newly_active.len();
+        let removed_from = self.newly_inactive.len();
         let previous = self.players.insert(id, area);
         match previous {
-            None => self.add_area(area, active_chunks, newly_active),
+            None => self.add_area(area, newly_active),
             Some(previous) if previous != area => {
                 let prev_offsets = pumpkin_data::chunk_view_lut::get_chebyshev_square(
                     previous.simulation_distance.max(0) as u8,
@@ -96,7 +101,7 @@ impl ActiveChunkTracker {
                     if (pos.x - area.center.x).abs() > area.simulation_distance
                         || (pos.y - area.center.y).abs() > area.simulation_distance
                     {
-                        self.remove_chunk(pos, active_chunks);
+                        self.remove_chunk(pos);
                     }
                 }
                 let curr_offsets = pumpkin_data::chunk_view_lut::get_chebyshev_square(
@@ -107,26 +112,34 @@ impl ActiveChunkTracker {
                     if (pos.x - previous.center.x).abs() > previous.simulation_distance
                         || (pos.y - previous.center.y).abs() > previous.simulation_distance
                     {
-                        self.add_chunk(pos, active_chunks, newly_active);
+                        self.add_chunk(pos, newly_active);
                     }
                 }
             }
-            Some(_) => {}
+            Some(_) => return,
         }
+        self.apply_membership_changes(active_chunks, &newly_active[added_from..], removed_from);
     }
 
-    pub fn remove_player(&mut self, id: Uuid, active_chunks: &mut FxHashSet<Vector2<i32>>) {
+    pub fn remove_player(&mut self, id: Uuid, active_chunks: &mut Arc<FxHashSet<Vector2<i32>>>) {
         if let Some(area) = self.players.remove(&id) {
-            self.remove_area(area, active_chunks);
+            let removed_from = self.newly_inactive.len();
+            self.remove_area(area);
+            self.apply_membership_changes(active_chunks, &[], removed_from);
         }
     }
 
     pub fn sync_forced_chunks(
         &mut self,
         forced_chunks: &FxHashSet<Vector2<i32>>,
-        active_chunks: &mut FxHashSet<Vector2<i32>>,
+        active_chunks: &mut Arc<FxHashSet<Vector2<i32>>>,
         newly_active: &mut Vec<Vector2<i32>>,
     ) {
+        if &self.forced_chunks == forced_chunks {
+            return;
+        }
+        let added_from = newly_active.len();
+        let removed_from = self.newly_inactive.len();
         let removed: Vec<_> = self
             .forced_chunks
             .difference(forced_chunks)
@@ -137,12 +150,13 @@ impl ActiveChunkTracker {
             .copied()
             .collect();
         for pos in removed {
-            self.remove_chunk(pos, active_chunks);
+            self.remove_chunk(pos);
         }
         for pos in added {
-            self.add_chunk(pos, active_chunks, newly_active);
+            self.add_chunk(pos, newly_active);
         }
         self.forced_chunks.clone_from(forced_chunks);
+        self.apply_membership_changes(active_chunks, &newly_active[added_from..], removed_from);
     }
 }
 
@@ -161,26 +175,30 @@ mod tests {
     fn follows_player_boundary_crossing() {
         let id = Uuid::from_u128(1);
         let mut tracker = ActiveChunkTracker::default();
-        let mut active = FxHashSet::default();
+        let mut active = Arc::default();
         let mut newly_active = Vec::new();
 
         tracker.update_player(id, area(0, 0, 1), &mut active, &mut newly_active);
         assert_eq!(active.len(), 9);
+        let before = active.clone();
         newly_active.clear();
 
         tracker.update_player(id, area(1, 0, 1), &mut active, &mut newly_active);
 
         assert_eq!(active.len(), 9);
+        assert!(!Arc::ptr_eq(&before, &active));
         assert_eq!(newly_active.len(), 3);
         assert!(!active.contains(&Vector2::new(-1, 0)));
         assert!(active.contains(&Vector2::new(2, 0)));
+        assert!(before.contains(&Vector2::new(-1, 0)));
+        assert!(!before.contains(&Vector2::new(2, 0)));
     }
 
     #[test]
     fn removes_chunks_when_player_leaves() {
         let id = Uuid::from_u128(1);
         let mut tracker = ActiveChunkTracker::default();
-        let mut active = FxHashSet::default();
+        let mut active = Arc::default();
         let mut newly_active = Vec::new();
 
         tracker.update_player(id, area(0, 0, 1), &mut active, &mut newly_active);
@@ -195,14 +213,25 @@ mod tests {
         let first = Uuid::from_u128(1);
         let second = Uuid::from_u128(2);
         let mut tracker = ActiveChunkTracker::default();
-        let mut active = FxHashSet::default();
+        let mut active = Arc::default();
         let mut newly_active = Vec::new();
 
         tracker.update_player(first, area(0, 0, 1), &mut active, &mut newly_active);
+        let snapshot = active.clone();
+        tracker.update_player(second, area(-1, 0, 0), &mut active, &mut newly_active);
+        tracker.update_player(second, area(1, 0, 0), &mut active, &mut newly_active);
+        let forced = FxHashSet::from_iter([Vector2::new(1, 0)]);
+        tracker.sync_forced_chunks(&forced, &mut active, &mut newly_active);
+        tracker.sync_forced_chunks(&FxHashSet::default(), &mut active, &mut newly_active);
+        tracker.remove_player(second, &mut active);
+        assert!(Arc::ptr_eq(&snapshot, &active));
+        assert!(tracker.newly_inactive.is_empty());
+
         tracker.update_player(second, area(0, 0, 1), &mut active, &mut newly_active);
         tracker.remove_player(first, &mut active);
 
         assert_eq!(active.len(), 9);
+        assert!(Arc::ptr_eq(&snapshot, &active));
         assert!(tracker.watcher_counts.values().all(|count| *count == 1));
 
         tracker.remove_player(second, &mut active);
@@ -214,7 +243,7 @@ mod tests {
         use sculith_world::level::ScheduledTickStep::Advance;
 
         let mut tracker = ActiveChunkTracker::default();
-        let mut active = FxHashSet::default();
+        let mut active = Arc::default();
         let mut newly_active = Vec::new();
         let west = Vector2::new(-1, -1);
         let east = Vector2::new(1, 1);

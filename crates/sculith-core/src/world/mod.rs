@@ -693,7 +693,7 @@ impl World {
                         i32::from(chunker::simulation_distance(player, &s.advanced_config))
                     }),
                 },
-                Arc::make_mut(&mut active_chunks),
+                &mut active_chunks,
                 &mut newly_active,
             );
         }
@@ -704,13 +704,9 @@ impl World {
             .copied()
             .collect();
         for id in removed_players {
-            tracker.remove_player(id, Arc::make_mut(&mut active_chunks));
+            tracker.remove_player(id, &mut active_chunks);
         }
-        tracker.sync_forced_chunks(
-            &forced_chunks,
-            Arc::make_mut(&mut active_chunks),
-            &mut newly_active,
-        );
+        tracker.sync_forced_chunks(&forced_chunks, &mut active_chunks, &mut newly_active);
 
         for pos in newly_active {
             if self.level.is_chunk_loaded(&pos) && tracker.loaded_active_chunks.insert(pos) {
@@ -8973,6 +8969,8 @@ fn block_entity_nbt(block_entity: &dyn BlockEntity) -> NbtCompound {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, PoisonError};
+
     use pumpkin_data::{
         Block,
         block_properties::{ChestLikeProperties, ChestType, HorizontalFacing, WaterLikeProperties},
@@ -9001,6 +8999,31 @@ mod tests {
         data.iter()
             .filter_map(|record| record.get_string("id"))
             .collect()
+    }
+
+    #[tokio::test]
+    async fn a_world_step_keeps_the_same_snapshot_when_active_chunks_are_stable()
+    -> std::io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let world = crate::entity::ai::test_support::world(&folder);
+        let pos = Vector2::new(1, 0);
+        world.set_force_loaded_chunks([pos], true);
+        let read_active = || {
+            world
+                .active_chunks
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        };
+        let snapshot = read_active();
+        assert!(snapshot.contains(&pos));
+        world.update_active_chunks();
+        assert!(Arc::ptr_eq(&snapshot, &read_active()));
+
+        world.set_force_loaded_chunks([pos], false);
+        assert!(!read_active().contains(&pos));
+        assert!(snapshot.contains(&pos));
+        Ok(())
     }
 
     #[test]
