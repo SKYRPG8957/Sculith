@@ -244,6 +244,8 @@ pub const fn entity_type_to_bedrock_identifier(entity_type: &EntityType) -> &'st
         "minecraft:zombie_villager_v2"
     } else if entity_type.id == EntityType::HORSE.id {
         "minecraft:horse"
+    } else if entity_type.id == EntityType::COW.id {
+        "minecraft:cow"
     } else if entity_type.boat.is_some() {
         if vehicle::boat::is_chest_boat(entity_type) {
             "minecraft:chest_boat"
@@ -262,11 +264,12 @@ pub(crate) fn bedrock_actor_spawn_packet<T: EntityBase + ?Sized>(
     let entity = actor.get_entity();
     let runtime_id = entity.entity_id as u64;
     let identifier = actor.bedrock_identifier();
+    let mob = actor.get_mob();
     let mut metadata = entity.bedrock_metadata();
     if let Some(extra_meta) = actor.entity_bedrock_spawn_metadata() {
         metadata.merge(extra_meta);
     }
-    if let Some(mob) = actor.get_mob()
+    if let Some(mob) = mob
         && let Some(mob_metadata) = mob.mob_bedrock_spawn_metadata()
     {
         metadata.merge(mob_metadata);
@@ -299,12 +302,9 @@ pub(crate) fn bedrock_actor_spawn_packet<T: EntityBase + ?Sized>(
         y_body_rotation: body_yaw,
         attributes_list,
         actor_data: metadata,
-        // TODO: Bedrock `climate_variant` property for pig/cow/chicken (`TemperatureVariantAnimal`)
-        // empty -> client picks its own variant.
-        synced_properties: PropertySyncData {
-            int_entries_list: std::collections::HashMap::new(),
-            float_entries_list: std::collections::HashMap::new(),
-        },
+        synced_properties: mob.map_or_else(PropertySyncData::default, |mob| {
+            mob.mob_bedrock_spawn_properties()
+        }),
         actor_links: entity.bedrock_actor_links(),
         passenger_of_block: None,
     }
@@ -6991,7 +6991,10 @@ mod tests {
             entity_type_to_bedrock_identifier(&EntityType::ZOMBIE_VILLAGER),
             "minecraft:zombie_villager_v2"
         );
-        assert_eq!(entity_type_to_bedrock_identifier(&EntityType::COW), "cow");
+        assert_eq!(
+            entity_type_to_bedrock_identifier(&EntityType::COW),
+            "minecraft:cow"
+        );
     }
 }
 

@@ -1,5 +1,5 @@
 use std::sync::{
-    Arc, Weak,
+    Arc, LazyLock, Weak,
     atomic::{AtomicU8, Ordering},
 };
 
@@ -13,7 +13,13 @@ use sculith_data::item_stack::ItemStack;
 use sculith_data::sound::Sound;
 use sculith_data::{entity::EntityType, item::Item};
 use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
+use sculith_protocol::bedrock::client::CSyncActorProperty;
+use sculith_protocol::bedrock::client::set_actor_data::{
+    CSetActorData, PropertySyncData, SyncedActorDataList,
+};
 use sculith_protocol::codec::var_int::VarInt;
+use sculith_protocol::codec::var_ulong::VarULong;
 use sculith_util::math::position::BlockPos;
 
 use crate::entity::{
@@ -33,6 +39,8 @@ use crate::item::items::bucket::fill_bucket_stack;
 use crate::world::World;
 
 const SOUND_VOLUME: f32 = 0.4;
+const BEDROCK_CLIMATE_VARIANT: u32 = 0;
+const BEDROCK_SOUND_VARIANT: u32 = 1;
 
 /// Represents a Cow, a common passive mob that provides milk, leather, and beef.
 ///
@@ -90,12 +98,15 @@ impl CowEntity {
     }
 
     pub fn set_variant_id(&self, raw_id: u8) {
-        self.variant.store(raw_id, Ordering::Relaxed);
+        let previous = self.variant.swap(raw_id, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
             sculith_data::tracked_data::cow::DATA_VARIANT_ID,
             VarInt(i32::from(raw_id)),
         );
+        if previous != raw_id {
+            self.send_bedrock_properties();
+        }
     }
 
     fn variant_name(&self) -> String {
@@ -106,18 +117,85 @@ impl CowEntity {
         })
     }
 
+    pub(crate) fn bedrock_property_definition() -> &'static CSyncActorProperty {
+        static DEFINITION: LazyLock<CSyncActorProperty> = LazyLock::new(|| {
+            let enum_property = |name: &str, variants: &[&str]| {
+                let mut property = NbtCompound::new();
+                property.put_string("name", name.to_owned());
+                property.put_int("type", 3);
+                property.put_list(
+                    "enum",
+                    variants
+                        .iter()
+                        .map(|&variant| NbtTag::String(variant.into()))
+                        .collect(),
+                );
+                NbtTag::Compound(property)
+            };
+            let mut definition = NbtCompound::new();
+            definition.put_string("type", "minecraft:cow".to_owned());
+            definition.put_list(
+                "properties",
+                vec![
+                    enum_property("minecraft:climate_variant", &["temperate", "warm", "cold"]),
+                    enum_property("minecraft:sound_variant", &["default", "moody"]),
+                ],
+            );
+            CSyncActorProperty { definition }
+        });
+        &DEFINITION
+    }
+
+    fn bedrock_properties(&self) -> PropertySyncData {
+        // Bedrock orders the climate enum as temperate, warm, cold.
+        let climate = match CowVariant::from_name(&self.variant_name()).unwrap_or_default() {
+            CowVariant::Temperate => 0,
+            CowVariant::Warm => 1,
+            CowVariant::Cold => 2,
+        };
+        let sound = match self.sound_variant() {
+            CowSoundVariant::Classic => 0,
+            CowSoundVariant::Moody => 1,
+        };
+        PropertySyncData {
+            int_entries_list: [
+                (BEDROCK_CLIMATE_VARIANT, climate),
+                (BEDROCK_SOUND_VARIANT, sound),
+            ]
+            .into(),
+            ..PropertySyncData::default()
+        }
+    }
+
+    fn send_bedrock_properties(&self) {
+        let entity = self.get_entity();
+        entity.world.load().send_to_tracking_players_bedrock(
+            entity,
+            &CSetActorData {
+                target_runtime_id: VarULong(entity.entity_id as u64),
+                actor_data: SyncedActorDataList::default(),
+                synced_properties: self.bedrock_properties(),
+                tick: VarULong(0),
+            },
+        );
+    }
+
     fn sound_variant(&self) -> CowSoundVariant {
         CowSoundVariant::from_id(self.sound_variant.load(Ordering::Relaxed)).unwrap_or_default()
     }
 
     pub fn set_sound_variant(&self, sound_variant: CowSoundVariant) {
-        self.sound_variant
-            .store(sound_variant as u8, Ordering::Relaxed);
+        let previous = self
+            .sound_variant
+            .swap(sound_variant.id(), Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
             sculith_data::tracked_data::cow::DATA_SOUND_VARIANT_ID,
             VarInt(sound_variant as u8 as i32),
         );
+        if previous != sound_variant.id() {
+            self.send_bedrock_properties();
+        }
     }
 }
 
@@ -241,6 +319,10 @@ impl Mob for CowEntity {
         );
     }
 
+    fn mob_bedrock_spawn_properties(&self) -> PropertySyncData {
+        self.bedrock_properties()
+    }
+
     fn mob_set_variant_name(&self, name: &str) {
         if let Some(id) = self.resolve_dynamic_raw_id("minecraft:cow_variant", name, |n| {
             CowVariant::from_name(n).map(|v| u32::from(v.id()))
@@ -294,5 +376,73 @@ impl Mob for CowEntity {
             return true;
         }
         self.animal_interact(player, item_stack)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{CSyncActorProperty, CowEntity, CowSoundVariant, CowVariant, Entity, EntityType};
+    use crate::entity::{ai::test_support::world, bedrock_actor_spawn_packet};
+    use sculith_nbt::tag::NbtTag;
+    use sculith_protocol::serial::{PacketRead, PacketWrite};
+    use sculith_util::math::vector3::Vector3;
+
+    #[test]
+    fn bedrock_cow_definition_matches_native_property_order()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut encoded = Vec::new();
+        CowEntity::bedrock_property_definition().write(&mut encoded)?;
+        assert!(encoded.starts_with(&[10, 0]));
+        let mut body = encoded.as_slice();
+        let definition = CSyncActorProperty::read(&mut body)?.definition;
+        assert!(body.is_empty());
+        assert_eq!(definition.get_string("type"), Some("minecraft:cow"));
+        let properties = definition
+            .get_list("properties")
+            .ok_or("missing property list")?;
+        let expected: [(&str, &[&str]); 2] = [
+            ("minecraft:climate_variant", &["temperate", "warm", "cold"]),
+            ("minecraft:sound_variant", &["default", "moody"]),
+        ];
+        assert_eq!(properties.len(), expected.len());
+        for (property, (name, variants)) in properties.iter().zip(expected) {
+            let property = property.extract_compound().ok_or("invalid property tag")?;
+            assert_eq!(property.get_string("name"), Some(name));
+            assert_eq!(property.get_int("type"), Some(3));
+            let enums = property.get_list("enum").ok_or("missing property enum")?;
+            let values: Option<Vec<_>> = enums.iter().map(NbtTag::extract_string).collect();
+            assert_eq!(values.as_deref(), Some(variants));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn bedrock_cow_spawn_writes_climate_property() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let cow = CowEntity::new(Entity::new(
+            world.clone(),
+            Vector3::new(0.0, 64.0, 0.0),
+            &EntityType::COW,
+        ));
+        for (variant, sound, climate_value, sound_value) in [
+            (CowVariant::Temperate, CowSoundVariant::Classic, 0, 0),
+            (CowVariant::Warm, CowSoundVariant::Moody, 2, 2),
+            (CowVariant::Cold, CowSoundVariant::Classic, 4, 0),
+        ] {
+            cow.set_variant(variant);
+            cow.set_sound_variant(sound);
+            let packet = bedrock_actor_spawn_packet(cow.as_ref(), true);
+            assert_eq!(packet.actor_type, "minecraft:cow");
+            let mut property_bytes = Vec::new();
+            packet.synced_properties.write(&mut property_bytes)?;
+            assert!(
+                property_bytes == [2, 0, climate_value, 1, sound_value, 0]
+                    || property_bytes == [2, 1, sound_value, 0, climate_value, 0],
+                "{property_bytes:?}"
+            );
+        }
+        world.level.shutdown().await;
+        Ok(())
     }
 }

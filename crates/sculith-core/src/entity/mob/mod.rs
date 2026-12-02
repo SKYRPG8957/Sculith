@@ -43,7 +43,7 @@ use sculith_data::tag::{self, Taggable};
 use sculith_data::tracked_data;
 use sculith_data::{Block, BlockId, BlockState};
 use sculith_nbt::compound::NbtCompound;
-use sculith_protocol::bedrock::client::set_actor_data::entity_data_flag;
+use sculith_protocol::bedrock::client::set_actor_data::{PropertySyncData, entity_data_flag};
 use sculith_util::Difficulty;
 use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::position::BlockPos;
@@ -1831,6 +1831,11 @@ pub trait Mob: EntityBase + Send + Sync {
         &self,
     ) -> Option<sculith_protocol::bedrock::client::set_actor_data::SyncedActorDataList> {
         self.mob_metadata().map(|m| m.to_bedrock_actor_data())
+    }
+
+    /// Client-synced entity properties, indexed by the Bedrock entity definition.
+    fn mob_bedrock_spawn_properties(&self) -> PropertySyncData {
+        PropertySyncData::default()
     }
 
     fn get_trading_player(&self) -> Option<Arc<Player>> {

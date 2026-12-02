@@ -3957,6 +3957,10 @@ impl World {
             client.send_game_packet(data).await;
         }
 
+        client
+            .send_packet(crate::entity::passive::cow::CowEntity::bedrock_property_definition())
+            .await;
+
         if let Ok(data) = client.serialize_packet(&CBiomeDefinitionList) {
             client.send_game_packet(data).await;
         }
