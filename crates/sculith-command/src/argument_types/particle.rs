@@ -1,3 +1,5 @@
+use std::sync::LazyLock;
+
 use crate::argument_types::FromStringReader;
 use crate::argument_types::argument_type::{ArgumentType, JavaClientArgumentType};
 use crate::context::command_context::CommandContext;
@@ -14,6 +16,13 @@ pub const ERROR_UNKNOWN_PARTICLE: CommandErrorType<1> = CommandErrorType::new(
     translation::java::PARTICLE_NOTFOUND,
     translation::bedrock::COMMANDS_PARTICLE_NOTFOUND,
 );
+
+static PARTICLE_NAMES: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+    (0..=u16::MAX)
+        .filter_map(Particle::from_id)
+        .map(|particle| particle.to_name())
+        .collect()
+});
 
 pub struct ParticleArgumentType;
 
@@ -46,11 +55,17 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for ParticleArgumentType {
         _context: &CommandContext<S>,
         builder: SuggestionsBuilder,
     ) -> Suggestions {
-        let particles = (0..=124u16)
-            .filter_map(Particle::from_id)
-            .map(|p| format!("{p:?}").to_lowercase())
-            .collect();
-        builder.filter_and_suggest_lowercase(particles).build()
+        if builder.remaining().contains(':') {
+            builder
+                .filter_and_suggest_iter(
+                    PARTICLE_NAMES
+                        .iter()
+                        .map(|name| format!("minecraft:{name}")),
+                )
+                .build()
+        } else {
+            builder.filter_and_suggest(&PARTICLE_NAMES).build()
+        }
     }
 }
 
@@ -60,5 +75,38 @@ impl ParticleArgumentType {
         name: &str,
     ) -> Result<Particle, CommandSyntaxError> {
         Ok(*context.get_argument::<Particle>(name)?)
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::{
+        argument_builder::{ArgumentBuilder, CommandArgumentBuilder, RequiredArgumentBuilder},
+        node::dispatcher::CommandDispatcher,
+        source::DummySource,
+    };
+
+    #[test]
+    fn suggestions_include_new_entries_and_use_parseable_names() {
+        let mut dispatcher = CommandDispatcher::new();
+        dispatcher.register(
+            CommandArgumentBuilder::new("particle", "Particle test")
+                .then(RequiredArgumentBuilder::new("name", ParticleArgumentType)),
+        );
+
+        let source = DummySource::dummy();
+        for (prefix, expected) in [
+            ("angry_v", "angry_villager"),
+            ("block_cr", "block_crumble"),
+            ("firef", "firefly"),
+            ("sulfur_c", "sulfur_cube_goo"),
+            ("minecraft:sulfur_c", "minecraft:sulfur_cube_goo"),
+        ] {
+            let suggestions = dispatcher.suggest(&format!("particle {prefix}"), &source);
+            assert!(suggestions.iter().any(|entry| entry.suggestion == expected));
+            let mut reader = StringReader::new(expected);
+            assert_parse_ok_reset!(reader, ParticleArgumentType);
+        }
     }
 }

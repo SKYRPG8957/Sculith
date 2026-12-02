@@ -461,6 +461,7 @@ pub(crate) enum EntitySelectorParserSuggestions {
     NameOrSelector,
     Sort,
     Gamemode,
+    Type,
 }
 
 impl EntitySelectorParserSuggestions {
@@ -504,6 +505,7 @@ impl EntitySelectorParserSuggestions {
                 builder =
                     builder.filter_and_suggest(&["nearest", "furthest", "random", "arbitrary"]);
             }
+            Self::Type => builder = EntitySelectorOption::suggest_types(parser, builder),
             Self::Gamemode => {
                 let mut prefix = builder.remaining_lowercase();
                 let mut add_normal = !parser.has_flag(Flags::GAMEMODE_NOT_EQUALS_SET);
@@ -619,6 +621,8 @@ impl EntitySelectorParserSuggestions {
 mod tests {
     use super::EntitySelectorParser;
     use crate::command::string_reader::StringReader;
+    use crate::command::suggestion::suggestions::{Suggestions, SuggestionsBuilder};
+    use sculith_data::entity::EntityType;
 
     fn parse(selector: &str) -> bool {
         let mut reader = StringReader::new(selector);
@@ -640,5 +644,56 @@ mod tests {
     fn parse_predicate_option() {
         assert!(parse("@e[predicate=minecraft:tool/can_shear]"));
         assert!(parse("@e[predicate=!minecraft:tool/can_shear]"));
+    }
+
+    fn suggestions(input: &str) -> Suggestions {
+        let mut reader = StringReader::new(input);
+        let mut parser = EntitySelectorParser::new(&mut reader, true);
+        let _ = parser.parse();
+        parser.fill_suggestions(&SuggestionsBuilder::new(input, 0), std::convert::identity)
+    }
+
+    #[test]
+    fn suggests_all_selectable_types_including_players() {
+        let listed = suggestions("@e[type=");
+        assert_eq!(listed.suggestions.len(), EntityType::ALL.len() * 2);
+        assert!(
+            listed
+                .suggestions
+                .iter()
+                .any(|suggestion| { suggestion.text.cached_text() == "minecraft:player" })
+        );
+    }
+
+    #[test]
+    fn suggests_type_prefixes_and_respects_existing_negation() {
+        for input in ["@e[type=zo", "@e[type=minecraft:zo"] {
+            let listed = suggestions(input);
+            assert_eq!(listed.range.start, "@e[type=".len());
+            assert_eq!(listed.range.end, input.len());
+            assert!(
+                listed
+                    .suggestions
+                    .iter()
+                    .any(|suggestion| { suggestion.text.cached_text() == "minecraft:zombie" })
+            );
+        }
+        let inverted = suggestions("@e[type=!zombie,type=");
+        assert_eq!(inverted.suggestions.len(), EntityType::ALL.len());
+        assert!(
+            inverted
+                .suggestions
+                .iter()
+                .all(|suggestion| { suggestion.text.cached_text().starts_with("!minecraft:") })
+        );
+        let prefix = suggestions("@e[type=!minecraft:zo");
+        assert!(
+            prefix
+                .suggestions
+                .iter()
+                .any(|suggestion| { suggestion.text.cached_text() == "!minecraft:zombie" })
+        );
+        assert!(suggestions("@e[type=other:zo").is_empty());
+        assert!(suggestions("@e[type=#minecraft:").is_empty());
     }
 }

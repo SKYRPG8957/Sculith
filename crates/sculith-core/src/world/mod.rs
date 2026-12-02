@@ -1310,11 +1310,19 @@ impl World {
         packet: &P,
         recipients: impl Iterator<Item = &'a Arc<BedrockClient>>,
     ) {
+        Self::broadcast_bedrock_grouped_with_observation(packet, recipients, true);
+    }
+
+    fn broadcast_bedrock_grouped_with_observation<'a, P: BClientPacket>(
+        packet: &P,
+        recipients: impl Iterator<Item = &'a Arc<BedrockClient>>,
+        observe: bool,
+    ) {
         let mut recipients = recipients.peekable();
         let Some(first) = recipients.peek() else {
             return;
         };
-        let observe = first.observes_play_packets();
+        let observe = observe && first.observes_play_packets();
         match first.serialize_packet(packet) {
             Ok(bytes) => {
                 // Translation and packet events still run separately for each recipient.
@@ -1344,13 +1352,22 @@ impl World {
     }
 
     fn broadcast_bedrock_spawned<P: BClientPacket>(&self, packet: &P) {
+        self.broadcast_bedrock_spawned_with_observation(packet, true);
+    }
+
+    fn broadcast_bedrock_spawned_with_observation<P: BClientPacket>(
+        &self,
+        packet: &P,
+        observe: bool,
+    ) {
         let players = self.players.load();
-        Self::broadcast_bedrock_grouped(
+        Self::broadcast_bedrock_grouped_with_observation(
             packet,
             players
                 .iter()
                 .filter(|player| player.bedrock_spawned.load(Ordering::SeqCst))
                 .filter_map(|player| player.client.bedrock()),
+            observe,
         );
     }
 
@@ -4696,6 +4713,10 @@ impl World {
             ClientPlatform::Bedrock(client) => {
                 self.sync_bedrock_game_rules(client);
                 self.sync_bedrock_weather(client);
+                self.scoreboard
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .send_command_completions(client);
             }
         }
         player.send_difficulty_update();

@@ -154,13 +154,35 @@ impl<S: CommandSource> CommandDispatcher<S> {
     /// Returns `true` if a command is disabled or its plugin is inactive.
     #[must_use]
     pub fn is_disabled(&self, name: &str) -> bool {
-        Self::contains_command_name(&self.disabled, name)
-            || Self::contains_command_name(&self.inactive_plugin_commands, name)
+        if self.disabled.is_empty() && self.inactive_plugin_commands.is_empty() {
+            return false;
+        }
+
+        let name = Self::normalize_command_name(name);
+        let is_disabled_name = |name: &str| {
+            Self::contains_command_name(&self.disabled, name)
+                || Self::contains_command_name(&self.inactive_plugin_commands, name)
+        };
+
+        is_disabled_name(&name)
+            || self
+                .tree
+                .get(&name)
+                .and_then(|command| self.tree[command].redirect)
+                .and_then(|redirect| self.tree.resolve(redirect))
+                .is_some_and(|target| match self.tree.classify_id(target) {
+                    NodeIdClassification::Command(command) => {
+                        is_disabled_name(&self.tree[command].meta.literal_lowercase)
+                    }
+                    _ => false,
+                })
     }
 
     fn contains_command_name(commands: &FxHashSet<String>, name: &str) -> bool {
-        let name = Self::normalize_command_name(name);
-        if commands.contains(&name) {
+        if commands.is_empty() {
+            return false;
+        }
+        if commands.contains(name) {
             return true;
         }
 
@@ -168,6 +190,16 @@ impl<S: CommandSource> CommandDispatcher<S> {
         commands.contains(base_name)
             || commands.contains(&format!("/{base_name}"))
             || commands.contains(&format!("//{base_name}"))
+    }
+
+    fn can_use_node(&self, node: NodeId, source: &S) -> bool {
+        self.tree.can_use(node, source)
+            && match self.tree.classify_id(node) {
+                NodeIdClassification::Command(command) => {
+                    !self.is_disabled(&self.tree[command].meta.literal_lowercase)
+                }
+                _ => true,
+            }
     }
 
     fn reactivate_plugin_command(&mut self, name: &str) {
@@ -430,7 +462,7 @@ impl<S: CommandSource> CommandDispatcher<S> {
         let cursor = original_reader.cursor();
 
         for child in self.tree.get_relevant_nodes(original_reader, node) {
-            if !self.tree.can_use(child, &source) {
+            if !self.can_use_node(child, &source) {
                 continue;
             }
             let mut context = context_so_far.clone();
@@ -627,7 +659,9 @@ impl<S: CommandSource> CommandDispatcher<S> {
 
         let full_input = parsing_result.reader.string();
 
-        let truncated_input = &full_input[0..cursor.min(full_input.len())];
+        let Some(truncated_input) = full_input.get(..cursor.min(full_input.len())) else {
+            return Suggestions::empty();
+        };
 
         // Alias nodes only redirect to their target and have no children of their own,
         // so when the cursor sits right after an alias (e.g. `/alias `), suggest the
@@ -636,11 +670,17 @@ impl<S: CommandSource> CommandDispatcher<S> {
             .redirect()
             .and_then(|redirect| self.tree.resolve(redirect))
             .unwrap_or(parent);
+        if !self.can_use_node(suggestion_parent, &context.source) {
+            return Suggestions::empty();
+        }
         let children = self.tree.get_children(suggestion_parent);
         let context = context.build(truncated_input);
         let mut suggestions = Vec::with_capacity(children.len());
 
         for child in children {
+            if !self.can_use_node(child, &context.source) {
+                continue;
+            }
             let builder = SuggestionsBuilder::new(truncated_input, start);
 
             match self.tree.classify_id(child) {
@@ -700,11 +740,6 @@ impl<S: CommandSource> CommandDispatcher<S> {
 
     #[must_use]
     pub fn suggest_with_range(&self, input: &str, source: &S) -> Suggestions {
-        // Never suggest arguments for a command that has been turned off.
-        if self.is_disabled(Self::command_name(input)) {
-            return Suggestions::empty();
-        }
-
         let parsed = self.parse_input(input, source);
         self.get_completion_suggestions_at_end(parsed)
     }
@@ -969,10 +1004,12 @@ mod test {
         ArgumentBuilder, CommandArgumentBuilder, LiteralArgumentBuilder, RequiredArgumentBuilder,
     };
     use crate::argument_types::core::integer::IntegerArgumentType;
+    use crate::argument_types::core::string::StringArgumentType;
     use crate::context::command_context::CommandContext;
+    use crate::context::string_range::StringRange;
     use crate::errors::error_types::DISPATCHER_UNKNOWN_COMMAND;
     use crate::node::dispatcher::CommandDispatcher;
-    use crate::node::{CommandExecutor, CommandExecutorResult};
+    use crate::node::{CommandExecutor, CommandExecutorResult, Redirection};
     use crate::source::{CommandSource, DummySource};
 
     #[test]
@@ -1044,6 +1081,89 @@ mod test {
         let source = DummySource::dummy();
         let result = dispatcher.execute_input("simple", &source);
         assert!(result.is_err_and(|error| error.error_type == &DISPATCHER_UNKNOWN_COMMAND));
+    }
+
+    #[test]
+    fn suggestions_obey_requirements_and_disabled_aliases_after_redirects() {
+        let mut dispatcher = CommandDispatcher::new();
+        dispatcher.register(
+            CommandArgumentBuilder::new("execute", "Redirect to another command")
+                .then(LiteralArgumentBuilder::new("run").redirect(Redirection::Root)),
+        );
+        dispatcher.register_with_aliases(
+            CommandArgumentBuilder::new("use", "Visible command")
+                .then(LiteralArgumentBuilder::new("image"))
+                .then(LiteralArgumentBuilder::new("internal").requires(|_: &DummySource| false)),
+            &["util"],
+        );
+        dispatcher.register_with_aliases(
+            CommandArgumentBuilder::new("send", "Disabled command").then(
+                LiteralArgumentBuilder::new("open").then(LiteralArgumentBuilder::new("file")),
+            ),
+            &["sendalias"],
+        );
+        dispatcher.register(CommandArgumentBuilder::new(
+            "sender",
+            "Visible prefix match",
+        ));
+        dispatcher.register(
+            CommandArgumentBuilder::new("secret", "Restricted command")
+                .requires(|_: &DummySource| false),
+        );
+        dispatcher.disable_command("send");
+
+        let source = DummySource::dummy();
+        let suggest = |input| {
+            dispatcher
+                .suggest(input, &source)
+                .into_iter()
+                .map(|candidate| candidate.suggestion)
+                .collect::<Vec<_>>()
+        };
+
+        assert_eq!(suggest(""), ["execute", "sender", "use", "util"]);
+        assert_eq!(
+            suggest("execute run "),
+            ["execute", "sender", "use", "util"]
+        );
+        assert_eq!(suggest("send"), ["sender"]);
+        assert_eq!(suggest("execute run s"), ["sender"]);
+        assert_eq!(suggest("use i"), ["image"]);
+        assert_eq!(suggest("execute run util i"), ["image"]);
+        for input in [
+            "send open ",
+            "sendalias open ",
+            "execute run send open ",
+            "execute run sendalias open ",
+        ] {
+            assert!(suggest(input).is_empty());
+        }
+    }
+
+    #[test]
+    fn suggestions_keep_the_prefix_after_a_unicode_argument() {
+        let mut dispatcher = CommandDispatcher::new();
+        dispatcher.register(
+            CommandArgumentBuilder::new("use", "Test Unicode input").then(
+                RequiredArgumentBuilder::new("text", StringArgumentType::QuotablePhrase)
+                    .then(LiteralArgumentBuilder::new("image"))
+                    .then(LiteralArgumentBuilder::new("visible")),
+            ),
+        );
+        let source = DummySource::dummy();
+        for input in ["use \"\u{0130}\" i", "use \"\u{212a}\" i"] {
+            let suggestions = dispatcher.suggest_with_range(input, &source);
+            assert_eq!(
+                suggestions.range,
+                StringRange::between(input.len() - 1, input.len())
+            );
+            let texts: Vec<_> = suggestions
+                .suggestions
+                .iter()
+                .map(|candidate| candidate.text.cached_text().as_str())
+                .collect();
+            assert_eq!(texts, ["image"]);
+        }
     }
 
     #[test]

@@ -286,6 +286,7 @@ impl EntitySelectorOption {
                 }
             }
             Self::Type => {
+                parser.suggestions = EntitySelectorParserSuggestions::Type;
                 let start = parser.reader.cursor();
                 let invert = parser.consume_inverted_start();
                 if parser.has_flag(Flags::ENTITY_TYPE_INVERTED) && !invert {
@@ -484,6 +485,35 @@ impl EntitySelectorOption {
                     format!("{}=", option.name()),
                     TextComponent::translate_cross(key.clone(), key, []),
                 );
+            }
+        }
+        builder
+    }
+
+    pub fn suggest_types(
+        parser: &EntitySelectorParser,
+        mut builder: SuggestionsBuilder,
+    ) -> SuggestionsBuilder {
+        let input = builder.remaining_lowercase().to_owned();
+        let inverted = input.strip_prefix('!');
+        let allow_positive = inverted.is_none() && !parser.has_flag(Flags::ENTITY_TYPE_INVERTED);
+        let allow_negative = inverted.is_some() || input.is_empty();
+        let prefix = inverted.map_or(input.as_str(), str::trim_start);
+        let path = match prefix.split_once(':') {
+            Some((VANILLA_NAMESPACE, path)) => path,
+            Some(_) => return builder,
+            None => prefix,
+        };
+
+        for entity_type in EntityType::ALL {
+            let name = entity_type.resource_name;
+            if name.starts_with(path) {
+                if allow_positive {
+                    builder = builder.suggest(format!("{VANILLA_NAMESPACE}:{name}"));
+                }
+                if allow_negative {
+                    builder = builder.suggest(format!("!{VANILLA_NAMESPACE}:{name}"));
+                }
             }
         }
         builder

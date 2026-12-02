@@ -4,6 +4,7 @@ use sculith_data::scoreboard::ScoreboardDisplaySlot;
 use sculith_protocol::{
     BClientPacket, ClientPacket, NumberFormat,
     bedrock::client::{
+        CUpdateSoftEnum, SoftEnumAction, SoftEnumData,
         remove_objective::CRemoveObjective as BRemoveObjective,
         set_display_objective::CSetDisplayObjective as BSetDisplayObjective,
         set_score::{CSetScore as BSetScore, ScoreEntry as BScoreEntry},
@@ -19,6 +20,7 @@ use tracing::warn;
 
 use super::World;
 use crate::entity::player::Player;
+use crate::net::bedrock::BedrockClient;
 
 pub trait ScoreboardTarget: Send + Sync {
     fn send_editioned<J: ClientPacket + Sync, B: BClientPacket + Sync>(
@@ -27,6 +29,9 @@ pub trait ScoreboardTarget: Send + Sync {
         be_packet: &B,
     );
     fn send_je<J: ClientPacket + Sync>(&self, je_packet: &J);
+
+    /// Publishes changes to the command choices backed by the world's scoreboard.
+    fn send_command_completion(&self, _packet: &CUpdateSoftEnum) {}
 }
 
 impl ScoreboardTarget for World {
@@ -40,6 +45,11 @@ impl ScoreboardTarget for World {
 
     fn send_je<J: ClientPacket + Sync>(&self, je_packet: &J) {
         self.broadcast_packet_all(je_packet);
+    }
+
+    fn send_command_completion(&self, packet: &CUpdateSoftEnum) {
+        // The scoreboard is still locked to preserve the order of updates to the enum.
+        self.broadcast_bedrock_spawned_with_observation(packet, false);
     }
 }
 
@@ -55,6 +65,10 @@ impl<T: ScoreboardTarget + ?Sized> ScoreboardTarget for &T {
     fn send_je<J: ClientPacket + Sync>(&self, je_packet: &J) {
         (*self).send_je(je_packet);
     }
+
+    fn send_command_completion(&self, packet: &CUpdateSoftEnum) {
+        (*self).send_command_completion(packet);
+    }
 }
 
 impl ScoreboardTarget for std::sync::Arc<World> {
@@ -68,6 +82,10 @@ impl ScoreboardTarget for std::sync::Arc<World> {
 
     fn send_je<J: ClientPacket + Sync>(&self, je_packet: &J) {
         self.broadcast_packet_all(je_packet);
+    }
+
+    fn send_command_completion(&self, packet: &CUpdateSoftEnum) {
+        self.as_ref().send_command_completion(packet);
     }
 }
 
@@ -118,6 +136,45 @@ pub struct Scoreboard {
     display_slots: FxHashMap<ScoreboardDisplaySlot, String>,
     scores: FxHashMap<String, FxHashMap<String, ScoreboardScore>>,
     teams: FxHashMap<String, Team>,
+}
+
+#[derive(Clone, Copy)]
+#[repr(u32)]
+pub(crate) enum ScoreboardCompletion {
+    Objective = 0,
+    Team = 1,
+}
+
+impl ScoreboardCompletion {
+    pub(crate) const ALL: [Self; 2] = [Self::Objective, Self::Team];
+
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::Objective => "ScoreboardObjectives",
+            Self::Team => "SculithTeams",
+        }
+    }
+
+    pub(crate) fn choices(self, scoreboard: Option<&Scoreboard>) -> SoftEnumData {
+        let mut enum_options: Vec<_> = match (self, scoreboard) {
+            (Self::Objective, Some(board)) => board.objectives.keys().cloned().collect(),
+            (Self::Team, Some(board)) => board.teams.keys().cloned().collect(),
+            (_, None) => Vec::new(),
+        };
+        enum_options.sort_unstable();
+        SoftEnumData {
+            enum_name: self.name().to_owned(),
+            enum_options,
+        }
+    }
+
+    fn publish(self, target: &impl ScoreboardTarget, value: String, action: SoftEnumAction) {
+        target.send_command_completion(&CUpdateSoftEnum {
+            enum_name: self.name().to_owned(),
+            values: vec![value],
+            action,
+        });
+    }
 }
 
 impl Scoreboard {
@@ -237,7 +294,9 @@ impl Scoreboard {
 
         target.send_editioned(&je_update, &be_update);
 
-        self.objectives.insert(objective.name.clone(), objective);
+        let name = objective.name.clone();
+        self.objectives.insert(name.clone(), objective);
+        ScoreboardCompletion::Objective.publish(target, name, SoftEnumAction::Add);
     }
 
     pub fn update_objective(
@@ -347,6 +406,7 @@ impl Scoreboard {
         self.objectives.remove(name);
         self.scores.remove(name);
         self.display_slots.retain(|_, obj| obj != name);
+        ScoreboardCompletion::Objective.publish(target, name.to_owned(), SoftEnumAction::Remove);
     }
 
     pub fn update_score(&mut self, target: &impl ScoreboardTarget, score: ScoreboardScore) {
@@ -501,7 +561,9 @@ impl Scoreboard {
             players: team.players.clone().into(),
         });
 
-        self.teams.insert(team.name.clone(), team);
+        let name = team.name.clone();
+        self.teams.insert(name.clone(), team);
+        ScoreboardCompletion::Team.publish(target, name, SoftEnumAction::Add);
     }
 
     pub fn create_team(&mut self, target: &impl ScoreboardTarget, team: Team) {
@@ -548,6 +610,7 @@ impl Scoreboard {
         });
 
         self.teams.remove(name);
+        ScoreboardCompletion::Team.publish(target, name.to_owned(), SoftEnumAction::Remove);
     }
 
     pub fn add_player_to_team(
@@ -628,6 +691,23 @@ impl Scoreboard {
         });
 
         team.players.clear();
+    }
+
+    pub(crate) fn send_command_completions(&self, client: &BedrockClient) {
+        for kind in ScoreboardCompletion::ALL {
+            let choices = kind.choices(Some(self));
+            let packet = CUpdateSoftEnum {
+                enum_name: choices.enum_name,
+                values: choices.enum_options,
+                action: SoftEnumAction::Set,
+            };
+            match client.serialize_packet(&packet) {
+                Ok(data) => {
+                    client.try_enqueue_packet_data_unobserved(data);
+                }
+                Err(error) => warn!(%error, "Could not serialize Bedrock command completion"),
+            }
+        }
     }
 
     pub fn send_to_player(&self, player: &Player) {

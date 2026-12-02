@@ -4169,6 +4169,11 @@ impl Player {
         let world = self.world();
         world.sync_bedrock_game_rules(bedrock_client);
         world.sync_bedrock_weather(bedrock_client);
+        world
+            .scoreboard
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .send_command_completions(bedrock_client);
         self.send_health();
         if self.living_entity.health.load() <= 0.0 {
             self.send_bedrock_respawn_state(RespawnState::SearchingForSpawn);
