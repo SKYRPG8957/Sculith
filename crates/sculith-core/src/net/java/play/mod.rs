@@ -4,7 +4,7 @@ use sculith_util::{Hand, PermissionLvl};
 use sha1::Sha1;
 use std::num::NonZero;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
 use thiserror::Error;
 use tracing::{Level, debug, error, info, trace, warn};
@@ -27,11 +27,9 @@ use crate::plugin::player::player_interact_entity_event::PlayerInteractEntityEve
 use crate::plugin::player::player_interact_event::{InteractAction, PlayerInteractEvent};
 use crate::plugin::player::player_interact_unknown_entity_event::PlayerInteractUnknownEntityEvent;
 
-use crate::block::entities::command_block::CommandBlockEntity;
 use crate::block::entities::jigsaw_block::JigsawBlockEntity;
 use crate::server::{Server, seasonal_events};
 use crate::world::{BlockBreakingProgress, World, chunker};
-use sculith_data::block_properties::CommandBlockLikeProperties;
 use sculith_data::data_component::DataComponent;
 use sculith_data::data_component_impl::{
     BlocksAttacksImpl, ConsumableImpl, DataComponentImpl, EquipmentSlot, FoodImpl,
@@ -66,7 +64,6 @@ use sculith_util::math::vector3::Vector3;
 use sculith_util::math::{polynomial_rolling_hash, position::BlockPos};
 use sculith_util::{GameMode, text::TextComponent};
 use sculith_world::generation::structure::structures::jigsaw::JigsawJointType;
-use sculith_world::world::BlockFlags;
 
 /// In secure chat mode, Player will be kicked if they send a chat message with a timestamp that is older than this (in ms)
 /// Vanilla: 2 minutes

@@ -37,12 +37,12 @@ use sculith_protocol::{
             client_cache_blob_status::SClientCacheBlobStatus,
             client_cache_status::SClientCacheStatus,
             client_movement_prediction_sync::SClientMovementPredictionSync,
-            command_request::SCommandRequest, container_close::SContainerClose,
-            cursor_item_drag::SCursorItemDrag, emote::SEmote, emote_list::SEmoteList,
-            interact::SInteract, inventory_transaction::SInventoryTransaction,
-            item_stack_request::SItemStackRequest, loading_screen::SLoadingScreen, login::SLogin,
-            matchmaking_cancel::SMatchmakingCancel, mob_equipment::SMobEquipment,
-            modal_form_response::SModalFormResponse,
+            command_block_update::SCommandBlockUpdate, command_request::SCommandRequest,
+            container_close::SContainerClose, cursor_item_drag::SCursorItemDrag, emote::SEmote,
+            emote_list::SEmoteList, interact::SInteract,
+            inventory_transaction::SInventoryTransaction, item_stack_request::SItemStackRequest,
+            loading_screen::SLoadingScreen, login::SLogin, matchmaking_cancel::SMatchmakingCancel,
+            mob_equipment::SMobEquipment, modal_form_response::SModalFormResponse,
             packet_violation_warning::SPacketViolationWarning, player_action::SPlayerAction,
             player_auth_input::SPlayerAuthInput, player_hotbar::SPlayerHotbar,
             register_audio_content::SRegisterAudioContent, request_ability::SRequestAbility,
@@ -1946,6 +1946,12 @@ impl BedrockClient {
                 let req = SCommandRequest::read(reader)?;
                 let command = req.command.strip_prefix('/').unwrap_or(&req.command);
                 submit_inbound_player_command(server, player, command, commands);
+            }
+            SCommandBlockUpdate::PACKET_ID => {
+                play::command_block::apply_update(
+                    player,
+                    &SCommandBlockUpdate::read_slice(reader)?,
+                );
             }
             SSetLocalPlayerAsInitialized::PACKET_ID => {
                 self.handle_set_local_player_as_initialized(

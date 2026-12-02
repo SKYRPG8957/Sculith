@@ -1,9 +1,10 @@
-use std::sync::{Arc, atomic::Ordering};
+use std::sync::{Arc, Mutex, atomic::Ordering};
 
 use super::redstone::block_receives_redstone_power;
 use crate::block::entities::{BlockEntity, command_block::CommandBlockEntity};
 use crate::command::CommandSender;
 use crate::entity::EntityBase;
+use crate::net::ClientPlatform;
 use crate::{
     block::{
         BlockBehaviour, BlockMetadata, CanPlaceAtArgs, NormalUseArgs, OnNeighborUpdateArgs,
@@ -16,13 +17,97 @@ use crate::{
 use sculith_data::block_properties::{CommandBlockLikeProperties, Facing};
 use sculith_data::{Block, BlockId, BlockState, BlockStateId, FacingExt, Rotation};
 
+use sculith_protocol::bedrock::client::{
+    CBlockActorData,
+    container_open::{CContainerOpen, COMMAND_BLOCK_CONTAINER_TYPE, COMMAND_BLOCK_EDITOR_ID},
+};
 use sculith_util::{GameMode, PermissionLvl, math::position::BlockPos};
 use sculith_world::tick::TickPriority;
+use sculith_world::world::BlockFlags;
 use tracing::warn;
 
 pub struct CommandBlock;
 
+#[derive(Clone, Copy)]
+pub(crate) struct CommandBlockEdit<'a> {
+    pub block: &'a Block,
+    pub command: &'a str,
+    pub conditional: bool,
+    pub automatic: bool,
+    pub track_output: bool,
+}
+
 impl CommandBlock {
+    pub(crate) fn apply_edit(
+        world: &Arc<World>,
+        pos: BlockPos,
+        edit: CommandBlockEdit<'_>,
+    ) -> bool {
+        let Some(old_state) = world.get_block_state_id_if_loaded(&pos) else {
+            return false;
+        };
+        if !matches!(
+            Block::from_state_id(old_state).id,
+            BlockId::COMMAND_BLOCK
+                | BlockId::CHAIN_COMMAND_BLOCK
+                | BlockId::REPEATING_COMMAND_BLOCK
+        ) {
+            return false;
+        }
+        let Some(old_entity) = world.get_block_entity(&pos) else {
+            return false;
+        };
+        let Some(old_entity) = old_entity.as_any().downcast_ref::<CommandBlockEntity>() else {
+            return false;
+        };
+
+        let mut properties = CommandBlockLikeProperties::from_state_id(old_state);
+        properties.conditional = edit.conditional;
+        let state = properties.to_state_id(edit.block);
+        if state != old_state
+            && world
+                .set_block_state_if(
+                    &pos,
+                    state,
+                    BlockFlags::NOTIFY_ALL | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK,
+                    |current| current == old_state,
+                )
+                .is_none()
+        {
+            return false;
+        }
+
+        let command = edit.command.strip_prefix('/').unwrap_or(edit.command);
+        let powered = old_entity.powered.load(Ordering::Relaxed);
+        let block_entity = Arc::new(CommandBlockEntity {
+            position: pos,
+            powered: powered.into(),
+            condition_met: old_entity.condition_met.load(Ordering::Relaxed).into(),
+            auto: edit.automatic.into(),
+            dirty: old_entity.dirty.load(Ordering::Relaxed).into(),
+            command: Mutex::new(command.to_owned()),
+            last_output: Mutex::new(
+                old_entity
+                    .last_output
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .clone(),
+            ),
+            track_output: edit.track_output.into(),
+            success_count: 0u32.into(),
+        });
+        let scheduled = edit.block.id != BlockId::CHAIN_COMMAND_BLOCK
+            && (edit.automatic || (powered && edit.block.id == BlockId::REPEATING_COMMAND_BLOCK));
+        if scheduled {
+            Self::mark_condition_met(world, &block_entity, &pos);
+        }
+        world.add_block_entity(block_entity);
+        if scheduled {
+            world.schedule_block_tick(edit.block, pos, 1, TickPriority::Normal);
+        }
+        true
+    }
+
     fn get_relative_facing(
         world: &World,
         pos: &BlockPos,
@@ -241,16 +326,31 @@ impl BlockBehaviour for CommandBlock {
     }
 
     fn normal_use(&self, args: NormalUseArgs<'_>) -> BlockActionResult {
-        {
-            if args.player.permission_lvl.load() < PermissionLvl::Two {
+        if args.player.permission_lvl.load() < PermissionLvl::Two {
+            return BlockActionResult::Pass;
+        }
+        let Some(block_entity) = args.world.get_block_entity(args.position) else {
+            return BlockActionResult::Pass;
+        };
+        if let ClientPlatform::Bedrock(client) = args.player.client.as_ref() {
+            if !args.player.can_use_game_master_blocks() {
                 return BlockActionResult::Pass;
             }
-            let Some(block_entity) = args.world.get_block_entity(args.position) else {
+            let state = args.world.get_block_state_id(args.position);
+            let Some(actor) = block_entity.bedrock_block_actor_data(state) else {
                 return BlockActionResult::Pass;
             };
+            client.try_enqueue_client_packet(&CBlockActorData::new(*args.position, actor));
+            client.try_enqueue_client_packet(&CContainerOpen {
+                container_id: COMMAND_BLOCK_EDITOR_ID,
+                container_type: COMMAND_BLOCK_CONTAINER_TYPE,
+                position: *args.position,
+                target_entity_id: (-1i64).into(),
+            });
+        } else {
             args.world.update_block_entity(&block_entity);
-            BlockActionResult::SuccessServer
         }
+        BlockActionResult::SuccessServer
     }
 
     fn on_neighbor_update(&self, args: OnNeighborUpdateArgs<'_>) {

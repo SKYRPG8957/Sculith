@@ -31,3 +31,8 @@ Both projects use the MIT license. [Dragonfly mapping](https://github.com/df-mc/
 Bedrock template export follows Dragonfly's representation of source water in
 the second storage layer when a waterloggable block occupies the foreground.
 [Dragonfly liquid placement](https://github.com/df-mc/dragonfly/blob/0f9a3a5736267db60bf46e92d408f81be1de9a64/server/world/world.go#L599-L635) · [Subchunk disk encoding](https://github.com/df-mc/dragonfly/blob/0f9a3a5736267db60bf46e92d408f81be1de9a64/server/world/chunk/encode.go#L57-L73) · [MIT license](https://github.com/df-mc/dragonfly/blob/0f9a3a5736267db60bf46e92d408f81be1de9a64/LICENSE)
+
+Bedrock command block editing uses the same editor container type and window
+as Allay's command block screen. Cow appearance follows the property order in
+the BDS protocol 2225 property definition and Mojang's model selection.
+[Allay source](https://github.com/AllayMC/Allay/tree/426e401417d3c7a79dd02f15861c6d8d4311ae3d) · [Bedrock cow model definition](https://github.com/Mojang/bedrock-samples/blob/v1.26.60.5/resource_pack/entity/cow.entity.json#L39-L47)

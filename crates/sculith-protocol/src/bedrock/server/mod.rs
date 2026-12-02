@@ -8,6 +8,7 @@ pub mod block_pick_request;
 pub mod client_cache_blob_status;
 pub mod client_cache_status;
 pub mod client_movement_prediction_sync;
+pub mod command_block_update;
 pub mod command_request;
 pub mod container_close;
 pub mod cursor_item_drag;

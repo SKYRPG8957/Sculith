@@ -9,6 +9,8 @@ Sculith targets **Bedrock Edition 1.26.63 (protocol 2225)** and unmodified **Jav
 | Ticking areas | Shared | Shared | Operators manage persistent areas with `/tickingarea` to keep columns loaded and simulating. |
 | Region execution | Partial | Partial | Active regions advance eligible block, fluid, entity, and player work on their own deadlines; complex mob AI and selected interactions run in world phases. |
 | Gameplay rules | Partial | Partial | Bedrock-first rules cover natural healing, melee combat, potions, status effects, and equipment; additional mob AI and vanilla edge cases remain incremental. |
+| Placed command blocks | Shared | Shared | Creative operators can edit the command, mode, conditions, redstone requirement, and output tracking. Shared execution uses the default tick timing. |
+| Cow appearance | Projected | Native | The shared cow climate maps to the corresponding Bedrock temperate, warm, or cold model. |
 | Shared resource packs | Native | Projected | Mapped PNG textures, bitmap fonts, Ogg sounds, and static cuboid models compile from one Bedrock pack for both editions. |
 | Shared forms | Native | Projected | Simple, modal, and custom forms dispatch natively on Bedrock and project to vanilla Java dialogs. |
 | Raw Bedrock UI JSON | Native | Unavailable | Custom Bedrock UI files travel in the Bedrock pack; use the shared form API for cross-edition UI. |
