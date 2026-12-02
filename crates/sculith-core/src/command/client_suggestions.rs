@@ -1158,6 +1158,17 @@ mod tests {
             let names = choices(stock, symbol);
             assert!(names.contains(example));
             assert!(names.contains(format!("minecraft:{example}").as_str()));
+            if catalog == "StructureTemplate" {
+                let supported =
+                    crate::command::argument_types::template::placeable_template_names();
+                let mut count = 0;
+                for id in supported {
+                    assert!(names.contains(id));
+                    assert!(names.contains(id.trim_start_matches("minecraft:")));
+                    count += 1;
+                }
+                assert_eq!(names.len(), count * 2);
+            }
         }
         assert!(
             place

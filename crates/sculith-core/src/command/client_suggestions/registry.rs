@@ -20,9 +20,9 @@ use sculith_data::{
 };
 use sculith_protocol::java::client::play::ArgumentType;
 use sculith_util::GameMode;
-use sculith_world::generation::structure::template::{all_pool_names, all_template_names};
+use sculith_world::generation::structure::template::all_pool_names;
 
-use crate::command::CommandSource;
+use crate::command::{CommandSource, argument_types::template::placeable_template_names};
 
 static ENTITIES: LazyLock<Vec<String>> = LazyLock::new(|| {
     identifiers(
@@ -76,7 +76,7 @@ static PLACED_FEATURES: LazyLock<Vec<String>> =
 static TEMPLATE_POOLS: LazyLock<Vec<String>> =
     LazyLock::new(|| identifiers(all_pool_names().iter().copied()));
 static STRUCTURE_TEMPLATES: LazyLock<Vec<String>> =
-    LazyLock::new(|| identifiers(all_template_names().iter().copied()));
+    LazyLock::new(|| identifiers(placeable_template_names()));
 static STRUCTURE_PREDICATES: LazyLock<Vec<String>> =
     LazyLock::new(|| with_tags(STRUCTURES.to_vec(), RegistryKey::WorldgenStructure));
 static ATTRIBUTES: LazyLock<Vec<String>> =
