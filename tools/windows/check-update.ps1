@@ -110,6 +110,21 @@ function Save-OfficialAsset($Asset, [string] $Path) {
         -Uri $Asset.browser_download_url -OutFile $Path -UserAgent 'Sculith-Windows-Updater'
 }
 
+function Get-UpdateFileHash([string] $Path) {
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    $stream = $null
+    try {
+        $stream = [IO.File]::OpenRead($Path)
+        return [BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+    }
+    finally {
+        if ($null -ne $stream) {
+            $stream.Dispose()
+        }
+        $sha256.Dispose()
+    }
+}
+
 function Invoke-LaunchUpdate([string] $ServerDirectory) {
     $revision = Get-InstalledRevision $ServerDirectory
     if (-not $revision) {
@@ -130,7 +145,7 @@ function Invoke-LaunchUpdate([string] $ServerDirectory) {
         $paths = foreach ($asset in $update.Assets) {
             $path = Join-Path $work $asset.name
             Save-OfficialAsset $asset $path
-            $digest = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+            $digest = Get-UpdateFileHash $path
             if ((Get-Item -LiteralPath $path).Length -ne $asset.size -or "sha256:$digest" -cne $asset.digest) {
                 throw "Downloaded asset did not match GitHub metadata: $($asset.name)"
             }

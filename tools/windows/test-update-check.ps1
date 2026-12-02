@@ -17,7 +17,7 @@ $tag = 'v0.2.2-alpha.10'
 $assets = Join-Path $Work 'official asset fixture'
 [void] [IO.Directory]::CreateDirectory($assets)
 $name = [IO.Path]::GetFileName($Archive)
-$digest = (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash.ToLowerInvariant()
+$digest = Get-UpdateFileHash $Archive
 Copy-Item -LiteralPath $Archive -Destination (Join-Path $assets $name)
 Set-Content -LiteralPath (Join-Path $assets "$name.sha256") -Value "$digest  $name" -Encoding ascii
 $assetRecords = foreach ($file in Get-ChildItem -LiteralPath $assets -File) {
@@ -25,7 +25,7 @@ $assetRecords = foreach ($file in Get-ChildItem -LiteralPath $assets -File) {
         name = $file.Name
         state = 'uploaded'
         size = $file.Length
-        digest = 'sha256:' + (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        digest = 'sha256:' + (Get-UpdateFileHash $file.FullName)
         browser_download_url = "https://github.com/SKYRPG8957/Sculith/releases/download/$tag/$($file.Name)"
     }
 }
@@ -82,11 +82,11 @@ $exe = Join-Path $server 'sculith.exe'
 $properties = Join-Path $server 'server.properties'
 Set-Content -LiteralPath $exe -Value 'old sculith executable' -Encoding ascii
 Set-Content -LiteralPath $properties -Value 'level-name=keep-me' -Encoding ascii
-$oldDigest = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
-$settingsDigest = (Get-FileHash -LiteralPath $properties -Algorithm SHA256).Hash
+$oldDigest = Get-UpdateFileHash $exe
+$settingsDigest = Get-UpdateFileHash $properties
 
 Invoke-LaunchUpdate $server
-if ($script:downloadCount -ne 0 -or (Get-FileHash -LiteralPath $exe).Hash -cne $oldDigest) {
+if ($script:downloadCount -ne 0 -or (Get-UpdateFileHash $exe) -cne $oldDigest) {
     throw 'The launcher downloaded or installed an update without confirmation.'
 }
 
@@ -100,18 +100,18 @@ try {
 catch {
     $rejected = $_.Exception.Message -like 'Downloaded asset did not match GitHub metadata:*'
 }
-if (-not $rejected -or (Get-FileHash -LiteralPath $exe).Hash -cne $oldDigest) {
+if (-not $rejected -or (Get-UpdateFileHash $exe) -cne $oldDigest) {
     throw 'A failed download damaged the current executable.'
 }
 $newer.assets[0].digest = $metadataDigest
 $script:downloadCount = 0
 
 Invoke-LaunchUpdate $server
-$expected = (Get-FileHash -LiteralPath (Join-Path $Extracted 'sculith.exe') -Algorithm SHA256).Hash
+$expected = Get-UpdateFileHash (Join-Path $Extracted 'sculith.exe')
 $previous = @(Get-ChildItem -LiteralPath $server -File -Filter 'sculith-previous-*.exe')
-if ($script:downloadCount -ne 2 -or (Get-FileHash -LiteralPath $exe).Hash -cne $expected -or
-    (Get-FileHash -LiteralPath $properties).Hash -cne $settingsDigest -or
-    $previous.Count -ne 1 -or (Get-FileHash -LiteralPath $previous[0].FullName).Hash -cne $oldDigest) {
+if ($script:downloadCount -ne 2 -or (Get-UpdateFileHash $exe) -cne $expected -or
+    (Get-UpdateFileHash $properties) -cne $settingsDigest -or
+    $previous.Count -ne 1 -or (Get-UpdateFileHash $previous[0].FullName) -cne $oldDigest) {
     throw 'The confirmed update did not replace only the executable and retain its backup.'
 }
 
