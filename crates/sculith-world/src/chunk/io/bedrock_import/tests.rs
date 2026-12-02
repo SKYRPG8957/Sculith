@@ -140,12 +140,20 @@ fn container_at(nbt: &mut Vec<u8>, kind: &str, pos: BlockPos, items: &[(u8, &str
     nbt.push(0);
 }
 
-fn paired_chest(nbt: &mut Vec<u8>, x: i32, pair_x: i32, lead: bool, items: &[(u8, &str, u8)]) {
+fn paired_chest(
+    nbt: &mut Vec<u8>,
+    x: i32,
+    pair_x: i32,
+    lead: Option<bool>,
+    items: &[(u8, &str, u8)],
+) {
     container(nbt, "Chest", x, items);
     assert_eq!(nbt.pop(), Some(0));
     named_tag(nbt, pumpkin_nbt::INT_ID, "pairx", &pair_x.to_le_bytes());
     named_tag(nbt, pumpkin_nbt::INT_ID, "pairz", &0i32.to_le_bytes());
-    named_tag(nbt, pumpkin_nbt::BYTE_ID, "pairlead", &[u8::from(lead)]);
+    if let Some(lead) = lead {
+        named_tag(nbt, pumpkin_nbt::BYTE_ID, "pairlead", &[u8::from(lead)]);
+    }
     nbt.push(0);
 }
 
@@ -197,8 +205,14 @@ fn imports_and_exports_bedrock_double_chests_by_physical_half() {
     let terrain = terrain::TerrainRegistry::load().unwrap();
     let items = storage::item_registry();
     let mut raw = Vec::new();
-    paired_chest(&mut raw, 3, 2, false, &[(26, "minecraft:gold_ingot", 2)]);
-    paired_chest(&mut raw, 2, 3, true, &[(0, "minecraft:diamond", 3)]);
+    paired_chest(
+        &mut raw,
+        3,
+        2,
+        Some(false),
+        &[(26, "minecraft:gold_ingot", 2)],
+    );
+    paired_chest(&mut raw, 2, 3, Some(true), &[(0, "minecraft:diamond", 3)]);
     let mut original = new_chunk();
     let mut stats = ImportStats::default();
     assert!(
@@ -251,10 +265,16 @@ fn imports_and_exports_bedrock_double_chests_by_physical_half() {
         &mut invalid,
         3,
         2,
-        false,
+        Some(false),
         &[(26, "minecraft:unsupported_fixture_item", 1)],
     );
-    paired_chest(&mut invalid, 2, 3, true, &[(0, "minecraft:diamond", 3)]);
+    paired_chest(
+        &mut invalid,
+        2,
+        3,
+        Some(true),
+        &[(0, "minecraft:diamond", 3)],
+    );
     let mut rejected = new_chunk();
     let mut stats = ImportStats::default();
     assert!(
@@ -276,6 +296,55 @@ fn imports_and_exports_bedrock_double_chests_by_physical_half() {
             Some(single)
         );
     }
+}
+
+#[test]
+fn paired_chests_accept_omitted_leads_and_reject_conflicting_flags()
+-> Result<(), Box<dyn std::error::Error>> {
+    use pumpkin_data::block_properties::{ChestLikeProperties, ChestType, HorizontalFacing};
+
+    let terrain = terrain::TerrainRegistry::load()?;
+    let items = storage::item_registry();
+    let state = ChestLikeProperties {
+        facing: HorizontalFacing::North,
+        r#type: ChestType::Single,
+        waterlogged: false,
+    }
+    .to_state_id(&Block::CHEST);
+    let directory = tempfile::tempdir()?;
+    fs::write(
+        directory.path().join(".sculith-bedrock-storage-version"),
+        "11\n",
+    )?;
+    let legacy = storage::read_import_registry(directory.path())?;
+
+    for (lead, registry, accepted) in [
+        (None, &items, true),
+        (None, &legacy, false),
+        (Some(false), &items, false),
+        (Some(true), &items, false),
+    ] {
+        let mut raw = Vec::new();
+        paired_chest(&mut raw, 2, 3, lead, &[(0, "minecraft:diamond", 3)]);
+        paired_chest(&mut raw, 3, 2, lead, &[(26, "minecraft:gold_ingot", 2)]);
+        let mut chunk = ChunkData::empty(0, 0);
+        for x in [2, 3] {
+            chunk.section.set_block_absolute_y(x, -60, 0, state);
+        }
+        let mut stats = ImportStats::default();
+        let imported =
+            storage::import_record(&raw, &mut chunk, &terrain, registry, &mut stats, |_| {
+                Ok(None)
+            })?;
+        assert_eq!(imported, accepted);
+        if accepted {
+            assert_eq!(stats.containers_imported, 2);
+            assert_imported_chest_halves(&chunk);
+        } else {
+            assert_eq!(stats.containers_imported, 0);
+        }
+    }
+    Ok(())
 }
 
 #[test]
@@ -310,7 +379,7 @@ fn cross_chunk_chests_require_both_halves_and_preserve_legacy_exports() {
             &mut bytes,
             positions[index].0.x,
             positions[1 - index].0.x,
-            lead,
+            Some(lead),
             entries,
         );
         bytes

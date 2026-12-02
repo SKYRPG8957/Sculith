@@ -31,10 +31,11 @@ pub(super) fn paired_position(saved: &NbtCompound, position: BlockPos) -> Result
     Ok(BlockPos::new(x, position.0.y, z))
 }
 
-fn leads_pair(saved: &NbtCompound) -> Result<bool, String> {
+fn leads_pair(saved: &NbtCompound) -> Result<Option<bool>, String> {
     match saved.get("pairlead") {
-        Some(NbtTag::Byte(1)) => Ok(true),
-        None | Some(NbtTag::Byte(0)) => Ok(false),
+        Some(NbtTag::Byte(1)) => Ok(Some(true)),
+        Some(NbtTag::Byte(0)) => Ok(Some(false)),
+        None => Ok(None),
         _ => Err("invalid paired chest lead flag".into()),
     }
 }
@@ -65,7 +66,13 @@ pub(super) fn convert(
     if partner.get_string("id") != Some("Chest") || paired_position(partner, pair)? != position {
         return Err("paired chest links are not reciprocal".into());
     }
-    if leads_pair(saved)? == leads_pair(partner)? {
+    let first_lead = leads_pair(saved)?;
+    let second_lead = leads_pair(partner)?;
+    // Dragonfly saves reciprocal links without either lead flag. The facing
+    // and physical halves below are sufficient to resolve their inventories.
+    if (!items.supports_pairs_without_lead() || first_lead.is_some() || second_lead.is_some())
+        && first_lead.unwrap_or_default() == second_lead.unwrap_or_default()
+    {
         return Err("paired chest must have one lead".into());
     }
     if first_state.to_block().id != Block::CHEST.id || second_state.to_block().id != Block::CHEST.id

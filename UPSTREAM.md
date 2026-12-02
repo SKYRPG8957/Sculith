@@ -18,3 +18,8 @@ Bedrock terrain import uses the MIT-licensed pure Rust LevelDB implementation
 from bedrock-crustaceans, also used by bedrock-rs.
 [Pinned source](https://github.com/bedrock-crustaceans/leveldb/tree/d55e7aa10e74a7e81340812f63608dd2066aef45),
 [license](crates/sculith-world/LICENSE-LEVELDB).
+
+Dragonfly saves paired chests using reciprocal coordinates and omits the lead
+flag. New imports check the coordinates and facing before mapping each physical
+chest's inventory. Exports interpret existing imports using their recorded
+storage version. [Dragonfly chest serialization](https://github.com/df-mc/dragonfly/blob/0f9a3a573626/server/block/chest.go#L328-L347).
