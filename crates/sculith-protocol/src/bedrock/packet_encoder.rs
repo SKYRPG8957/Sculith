@@ -39,6 +39,22 @@ fn canonical_frame_header(packet: &[u8]) -> Option<i32> {
     }
 }
 
+const fn shares_world_batch(header: i32) -> bool {
+    use pumpkin_data::bedrock_packet::{
+        MOVE_ACTOR_DELTA, MOVE_PLAYER, SET_ACTOR_MOTION, UPDATE_BLOCK,
+    };
+
+    matches!(
+        header,
+        LEVEL_CHUNK
+            | CLIENT_CACHE_MISS_RESPONSE
+            | MOVE_PLAYER
+            | MOVE_ACTOR_DELTA
+            | SET_ACTOR_MOTION
+            | UPDATE_BLOCK
+    )
+}
+
 /// Encodes outgoing Bedrock game packets and batches them into compressed frames.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct BedrockBatchEncoder {
@@ -135,7 +151,6 @@ impl BedrockBatchEncoder {
         packets: impl Iterator<Item = &'a [u8]> + Clone,
         writer: impl Write,
     ) -> Result<bool, Error> {
-        use pumpkin_data::bedrock_packet::{MOVE_ACTOR_DELTA, MOVE_PLAYER, SET_ACTOR_MOTION};
         let mut size = 0;
         let mut world_frames = true;
         for packet in packets.clone() {
@@ -143,14 +158,7 @@ impl BedrockBatchEncoder {
             let Some(header) = canonical_frame_header(packet) else {
                 return Ok(false);
             };
-            world_frames &= matches!(
-                header,
-                LEVEL_CHUNK
-                    | CLIENT_CACHE_MISS_RESPONSE
-                    | MOVE_PLAYER
-                    | MOVE_ACTOR_DELTA
-                    | SET_ACTOR_MOTION
-            );
+            world_frames &= shares_world_batch(header);
             let len = u32::try_from(packet.len()).map_err(|_| {
                 Error::new(ErrorKind::InvalidInput, "Bedrock game packet is too long")
             })?;
@@ -824,6 +832,60 @@ mod batch_tests {
     use super::*;
     use flate2::read::DeflateDecoder;
     use std::io::Read;
+
+    #[test]
+    fn mixed_block_and_motion_batches_can_share_compression() -> Result<(), Error> {
+        use crate::{
+            BClientPacket,
+            bedrock::{
+                client::{CSetActorMotion, update_block::CUpdateBlock},
+                packet_decoder::BedrockBatchDecoder,
+            },
+            codec::var_ulong::VarULong,
+        };
+        use pumpkin_data::bedrock_packet::{NETWORK_STACK_LATENCY, SET_ACTOR_MOTION, UPDATE_BLOCK};
+        use sculith_util::math::{position::BlockPos, vector3::Vector3};
+
+        let mut update = vec![UPDATE_BLOCK as u8];
+        CUpdateBlock::with_layer(BlockPos::new(15, 64, -16), 218, 1).write_packet(&mut update)?;
+        let mut motion = vec![SET_ACTOR_MOTION as u8];
+        CSetActorMotion {
+            target_runtime_id: VarULong(384),
+            motion: Vector3::new(0.0, -0.08, 0.0),
+            tick: VarULong(0),
+        }
+        .write_packet(&mut motion)?;
+        let mut batch = [motion.as_slice(); 24];
+        batch[7] = update.as_slice();
+        assert!(
+            batch
+                .iter()
+                .all(|frame| canonical_frame_header(frame).is_some_and(shares_world_batch))
+        );
+        assert!(!shares_world_batch(NETWORK_STACK_LATENCY));
+
+        let mut plain = Vec::new();
+        BedrockBatchEncoder::new().write_game_packets(
+            &batch.map(|frame| (u16::from(frame[0]), &frame[1..])),
+            SubClient::Main,
+            SubClient::Main,
+            &mut plain,
+        )?;
+        let mut encoder = BedrockBatchEncoder::new();
+        encoder.set_compression((256, 4));
+        let mut decoder = BedrockBatchDecoder::new();
+        decoder.set_compression(256);
+        for _ in 0..2 {
+            let mut encoded = Vec::new();
+            assert!(encoder.try_write_framed_game_packets(batch.into_iter(), &mut encoded)?);
+            assert_eq!(&encoded[..2], &[BEDROCK_GAME_PACKET, 0]);
+            let decoded = decoder
+                .decode_nethernet_batch(Bytes::from(encoded).slice(1..))
+                .map_err(Error::other)?;
+            assert_eq!(decoded.as_ref(), &plain[1..]);
+        }
+        Ok(())
+    }
 
     #[test]
     fn independent_deflate_streams_round_trip_at_batch_limits() {
