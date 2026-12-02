@@ -185,11 +185,17 @@ try {
     Expand-Archive -LiteralPath $archive -DestinationPath $settings
     $required = @(
         'sculith.exe', 'start.cmd', 'start-local.cmd', 'Settings.cmd', 'diagnose.cmd', 'update.ps1',
-        'LICENSE', 'UPSTREAM.md', 'NOTICE.md', 'SOURCE.txt'
+        'LICENSE', 'UPSTREAM.md', 'NOTICE.md', 'SOURCE.txt',
+        'licenses/assets/bedrock/LICENSE-GEYSER', 'licenses/assets/bedrock/LICENSE-GOPHERTUNNEL'
     )
     foreach ($file in $required) {
         if (-not (Test-Path -LiteralPath (Join-Path $settings $file) -PathType Leaf)) {
             throw "Package is missing $file"
+        }
+    }
+    foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $settings 'licenses') -Recurse -Force -File)) {
+        if ($file.Name -cnotmatch '\ALICENSE(?:-.+)?\z') {
+            throw "Package contains a non-license file at $($file.FullName)"
         }
     }
     foreach ($path in @('sculith.toml', 'pumpkin.toml', 'server.properties', 'world', 'plugins', 'data', 'nethernet-key.der')) {

@@ -28,7 +28,7 @@ Sculith is a customizable Rust Minecraft server built around a single **Bedrock-
 
 ### Run a Windows Package
 
-Use the Windows x64 ZIP and matching SHA-256 from [Package Windows](https://github.com/SKYRPG8957/Sculith/actions/workflows/package-windows.yml). Extract the ZIP into a server directory and open `start.cmd`. See the [installation and update guide](docs/distribution.md) for download, verification, and backup steps.
+Download the Windows x64 alpha ZIP and its matching `.zip.sha256` file from [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases). Verify the ZIP, extract it into a server directory, and open `start.cmd`. See the [installation and update guide](docs/distribution.md).
 
 ### Build from Source
 

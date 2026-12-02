@@ -2,7 +2,7 @@
 
 ## Windows x64
 
-1. Download the artifact from a successful [Package Windows run](https://github.com/SKYRPG8957/Sculith/actions/workflows/package-windows.yml) for the revision you want. Extract the Actions download to get the server ZIP and its `.sha256` file.
+1. Download the Windows x64 alpha ZIP and its matching `.zip.sha256` file. Both files are listed under Assets on the release page. [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases)
 2. In PowerShell, run `Get-FileHash -Algorithm SHA256 -LiteralPath 'sculith-windows-x64-<revision>.zip'`. Compare the full hash with the one in the `.sha256` file.
 3. Extract the server ZIP into an empty directory. Open `start.cmd` there to start the server. Use `start-local.cmd` for a local offline test.
 4. Open `Settings.cmd` to edit the common settings. Run `start.cmd --check` from a terminal to see the effective configuration.
@@ -13,7 +13,7 @@ The server directory is the working directory for `sculith.toml`, `server.proper
 
 1. Read the [compatibility information](compatibility.md) for the candidate revision. In the old server console, run `stop` and wait for it to save and exit.
 2. Back up the server directory and any world or plugin directories configured outside it. Test the update on a copy when switching world formats or changing plugins.
-3. Download the new package from [Package Windows](https://github.com/SKYRPG8957/Sculith/actions/workflows/package-windows.yml) and verify its SHA-256 as described above. Use `update.ps1` from the extracted package with the original ZIP and checksum file. The command below sets the execution policy for this PowerShell process only. The script verifies the archive, stages `sculith.exe` in the server directory before replacing the executable, and prints the path of the previous executable it saved.
+3. Download the new ZIP and checksum from the official Sculith GitHub Releases and verify the SHA-256 as described above. Use `update.ps1` from the extracted package with the original ZIP and checksum file. The command below sets the execution policy for this PowerShell process only. The script verifies the archive, stages `sculith.exe` in the server directory before replacing the executable, and prints the path of the previous executable it saved. [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases)
 
    ```powershell
    powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'C:\Downloads\Sculith\update.ps1' `
@@ -28,7 +28,7 @@ To roll back, stop the new server, put the saved executable back at `sculith.exe
 
 ## Building the Package
 
-The manual GitHub Actions workflow builds a selected revision on Windows with the locked Rust dependencies. It smoke-tests the extracted archive before uploading the ZIP and checksum as a CI artifact for 14 days. The archive includes the source revision, corresponding source link, and license notices.
+For other revisions, the manual GitHub Actions workflow builds the selected revision on Windows with the locked Rust dependencies. It smoke-tests the extracted archive and uploads a CI artifact for 14 days. Extract the Actions download to get the server ZIP and checksum. The server archive includes the source revision, corresponding source link, and license notices. [Package Windows workflow](https://github.com/SKYRPG8957/Sculith/actions/workflows/package-windows.yml)
 
 ### References for This Layout
 

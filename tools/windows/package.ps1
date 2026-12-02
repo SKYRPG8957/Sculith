@@ -34,7 +34,11 @@ try {
     foreach ($notice in @('LICENSE', 'UPSTREAM.md', 'assets/NOTICE.md')) {
         Copy-Item -LiteralPath (Join-Path $repository $notice) -Destination $files
     }
-    foreach ($notice in (Get-ChildItem -LiteralPath (Join-Path $repository 'crates') -Recurse -File -Filter 'LICENSE*')) {
+    $licenseRoots = @((Join-Path $repository 'crates'), (Join-Path $repository 'assets/bedrock'))
+    foreach ($notice in (Get-ChildItem -LiteralPath $licenseRoots -Recurse -File -Filter 'LICENSE*')) {
+        if ($notice.Name -cnotmatch '\ALICENSE(?:-.+)?\z') {
+            continue
+        }
         $relative = [IO.Path]::GetRelativePath($repository, $notice.FullName)
         $destination = Join-Path (Join-Path $files 'licenses') $relative
         New-Item -ItemType Directory -Path (Split-Path -Parent $destination) -Force | Out-Null
