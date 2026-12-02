@@ -8,7 +8,10 @@ use std::{
 
 use bytes::Bytes;
 use flate2::{Compression, write::DeflateEncoder};
-use pumpkin_data::bedrock_packet::{CLIENT_CACHE_MISS_RESPONSE, LEVEL_CHUNK};
+use pumpkin_data::bedrock_packet::{
+    BIOME_DEFINITION_LIST, CLIENT_CACHE_MISS_RESPONSE, CRAFTING_DATA, CREATIVE_CONTENT,
+    ITEM_REGISTRY, JIGSAW_STRUCTURE_DATA, LEVEL_CHUNK, PLAYER_LIST, VOXEL_SHAPES,
+};
 use zlib_rs::{Deflate, DeflateConfig, DeflateFlush, Status, compress_bound};
 
 use crate::{
@@ -21,6 +24,7 @@ use crate::{
 // Match the history window to the largest batch retained in the thread-local workspace.
 const BATCH_WINDOW_BITS: i32 = 14;
 const MAX_SHARED_TERRAIN_FRAME: usize = 64 * 1024;
+const MIN_SHARED_FRAME: usize = 8193;
 
 fn canonical_frame_header(packet: &[u8]) -> Option<i32> {
     match packet {
@@ -173,16 +177,43 @@ impl BedrockBatchEncoder {
     /// Reuses encoded large terrain frames and blob responses for viewers with the same settings.
     /// Small game batches use the regular encoder. A miss follows that same wire path.
     pub fn try_share_large_terrain_frame(&self, frame: &[u8]) -> Result<Option<Bytes>, Error> {
+        if !matches!(
+            canonical_frame_header(frame),
+            Some(LEVEL_CHUNK | CLIENT_CACHE_MISS_RESPONSE)
+        ) {
+            return Ok(None);
+        }
+        self.try_share_frame(frame, &LARGE_TERRAIN)
+    }
+
+    /// Reuses independently framed terrain, player lists and login data after packet translation.
+    pub fn try_share_large_frame(&self, frame: &[u8]) -> Result<Option<Bytes>, Error> {
+        if frame.len() < MIN_SHARED_FRAME {
+            return Ok(None);
+        }
+        let cache = match canonical_frame_header(frame) {
+            Some(LEVEL_CHUNK | CLIENT_CACHE_MISS_RESPONSE) => &*LARGE_TERRAIN,
+            Some(PLAYER_LIST) => &*LARGE_ROSTERS,
+            Some(
+                BIOME_DEFINITION_LIST
+                | CRAFTING_DATA
+                | CREATIVE_CONTENT
+                | ITEM_REGISTRY
+                | JIGSAW_STRUCTURE_DATA
+                | VOXEL_SHAPES,
+            ) => &*LARGE_LOGIN_DATA,
+            _ => return Ok(None),
+        };
+        self.try_share_frame(frame, cache)
+    }
+
+    fn try_share_frame(&self, frame: &[u8], cache: &LargeFrames) -> Result<Option<Bytes>, Error> {
         let Some((threshold, level)) = self.compression else {
             return Ok(None);
         };
         if threshold == 0
             || level == 0
-            || !(8193..=MAX_SHARED_TERRAIN_FRAME).contains(&frame.len())
-            || !matches!(
-                canonical_frame_header(frame),
-                Some(LEVEL_CHUNK | CLIENT_CACHE_MISS_RESPONSE)
-            )
+            || !(MIN_SHARED_FRAME..=cache.max_frame).contains(&frame.len())
         {
             return Ok(None);
         }
@@ -190,19 +221,17 @@ impl BedrockBatchEncoder {
         if self.prefixed_compression && batch_len < threshold {
             return Ok(None);
         }
-        // Hash the start of the translated frame, which contains a chunk position
-        // or the first blob hash. Reuse requires the complete frame and settings to match.
-        let chunks = &*LARGE_CHUNKS;
-        let index =
-            chunks.hasher.hash_one((frame.len(), &frame[..32])) as usize % chunks.slots.len();
-        let shard = &chunks.slots[index];
-        let cached_frame = |entries: &mut VecDeque<SharedChunk>| {
+        // Pick a shard from the header and the start of the payload. A hit still
+        // requires identical translated bytes and negotiated encoder settings.
+        let index = cache.hasher.hash_one((frame.len(), &frame[..32])) as usize % cache.slots.len();
+        let shard = &cache.slots[index];
+        let cached_frame = |entries: &mut VecDeque<SharedFrame>| {
             let index = entries
                 .iter()
-                .position(|chunk| chunk.encoder == *self && chunk.frame.as_ref() == frame)?;
-            let chunk = entries.remove(index)?;
-            let encoded = chunk.encoded.clone();
-            entries.push_back(chunk);
+                .position(|entry| entry.encoder == *self && entry.frame.as_ref() == frame)?;
+            let entry = entries.remove(index)?;
+            let encoded = entry.encoded.clone();
+            entries.push_back(entry);
             Some(encoded)
         };
         let existing = {
@@ -219,8 +248,8 @@ impl BedrockBatchEncoder {
         let mut encoded = Vec::new();
         self.try_write_framed_game_packets(std::iter::once(frame), &mut encoded)?;
         let encoded = Bytes::from(encoded.into_boxed_slice());
-        if encoded.len() <= MAX_SHARED_TERRAIN_FRAME {
-            let entry = SharedChunk {
+        if encoded.len() <= cache.max_frame {
+            let entry = SharedFrame {
                 encoder: *self,
                 frame: frame.into(),
                 encoded: encoded.clone(),
@@ -231,8 +260,8 @@ impl BedrockBatchEncoder {
             if let Some(encoded) = cached_frame(&mut shard) {
                 return Ok(Some(encoded));
             }
-            let mut size = entry.size() + shard.iter().map(SharedChunk::size).sum::<usize>();
-            while (size > LargeChunks::SHARD_BYTES || shard.len() >= LargeChunks::SHARD_ENTRIES)
+            let mut size = entry.size() + shard.iter().map(SharedFrame::size).sum::<usize>();
+            while (size > 2 * cache.max_frame || shard.len() >= LargeFrames::SHARD_ENTRIES)
                 && let Some(evicted) = shard.pop_front()
             {
                 size -= evicted.size();
@@ -353,33 +382,41 @@ struct BatchDeflater {
     output: Vec<u8>,
 }
 
-struct SharedChunk {
+struct SharedFrame {
     encoder: BedrockBatchEncoder,
     frame: Box<[u8]>,
     encoded: Bytes,
 }
 
-impl SharedChunk {
+impl SharedFrame {
     fn size(&self) -> usize {
         self.frame.len() + self.encoded.len()
     }
 }
 
-struct LargeChunks {
+struct LargeFrames {
     hasher: RandomState,
-    // Keep several terrain frames per shard within 16 MiB across runtime worlds.
-    slots: [Mutex<VecDeque<SharedChunk>>; 128],
+    slots: Box<[Mutex<VecDeque<SharedFrame>>]>,
+    max_frame: usize,
 }
 
-impl LargeChunks {
-    const SHARD_BYTES: usize = 2 * MAX_SHARED_TERRAIN_FRAME;
+impl LargeFrames {
     const SHARD_ENTRIES: usize = 4;
+
+    fn new(shards: usize, max_frame: usize) -> Self {
+        Self {
+            hasher: RandomState::new(),
+            slots: (0..shards).map(|_| Mutex::default()).collect(),
+            max_frame,
+        }
+    }
 }
 
-static LARGE_CHUNKS: LazyLock<LargeChunks> = LazyLock::new(|| LargeChunks {
-    hasher: RandomState::new(),
-    slots: std::array::from_fn(|_| Mutex::default()),
-});
+// Separate limits keep a burst of player skins or login data from evicting terrain.
+static LARGE_TERRAIN: LazyLock<LargeFrames> =
+    LazyLock::new(|| LargeFrames::new(128, MAX_SHARED_TERRAIN_FRAME));
+static LARGE_ROSTERS: LazyLock<LargeFrames> = LazyLock::new(|| LargeFrames::new(64, 64 * 1024));
+static LARGE_LOGIN_DATA: LazyLock<LargeFrames> = LazyLock::new(|| LargeFrames::new(8, 1024 * 1024));
 
 struct SharedBatch {
     level: CompressionLevel,
@@ -451,6 +488,49 @@ mod tests {
     use super::*;
     use crate::bedrock::packet_decoder::BedrockBatchDecoder;
     use std::io::Cursor;
+
+    #[test]
+    fn large_login_frames_reuse_only_equal_translated_packets() -> Result<(), Error> {
+        let mut encoder = BedrockBatchEncoder::new();
+        encoder.set_compression((256, 4));
+        let share = |encoder: &BedrockBatchEncoder, frame: &[u8]| {
+            encoder
+                .try_share_large_frame(frame)?
+                .ok_or_else(|| Error::other("large login packet did not use the frame cache"))
+        };
+
+        for (id, payload_len) in [(PLAYER_LIST, 21_233), (CRAFTING_DATA, 839_061)] {
+            let mut frame = Vec::new();
+            frame
+                .write_var_uint(&VarUInt(id as u32))
+                .map_err(Error::other)?;
+            let start = frame.len();
+            frame.resize(start + payload_len, 0x51);
+            let first = share(&encoder, &frame)?;
+            assert_eq!(share(&encoder, &frame)?.as_ptr(), first.as_ptr());
+
+            let mut ordinary = Vec::new();
+            encoder.write_game_packet(
+                id as u16,
+                SubClient::Main,
+                SubClient::Main,
+                &frame[start..],
+                &mut ordinary,
+            )?;
+            assert_eq!(first.as_ref(), ordinary);
+
+            // A packet hook can edit bytes after the part used to choose a shard.
+            frame[start + payload_len - 1] ^= 1;
+            let edited = share(&encoder, &frame)?;
+            assert_ne!(edited, first);
+            assert_eq!(share(&encoder, &frame)?.as_ptr(), edited.as_ptr());
+
+            let mut legacy = encoder;
+            legacy.set_prefixed_compression(false);
+            assert_eq!(share(&legacy, &frame)?[1..], edited[2..]);
+        }
+        Ok(())
+    }
 
     #[test]
     fn simultaneous_terrain_misses_reuse_the_published_frame() {
