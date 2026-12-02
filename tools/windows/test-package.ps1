@@ -83,17 +83,17 @@ function Test-UpdateSmoke([string] $Archive, [string] $Extracted, [string] $Work
     }
     $originalEntries = @(Get-ChildItem -LiteralPath $server -Recurse -Force).Count
 
-    $pwsh = Join-Path $PSHOME 'pwsh.exe'
+    $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $updater = Join-Path $Extracted 'update.ps1'
     $checksum = Join-Path $Work 'update.sha256'
     $archiveName = [IO.Path]::GetFileName($Archive)
     $digest = (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash.ToLowerInvariant()
     $badDigest = if ($digest.StartsWith('0')) { '1' + $digest.Substring(1) } else { '0' + $digest.Substring(1) }
-    $arguments = '-NoLogo -NoProfile -NonInteractive -File "{0}" -ArchivePath "{1}" -ChecksumPath "{2}" -ServerDirectory "{3}"' -f `
+    $arguments = '-NoProfile -ExecutionPolicy Bypass -NonInteractive -File "{0}" -ArchivePath "{1}" -ChecksumPath "{2}" -ServerDirectory "{3}"' -f `
         $updater, $Archive, $checksum, $server
 
     Set-Content -LiteralPath $checksum -Value "$badDigest  $archiveName" -Encoding ascii
-    Invoke-SmokeCommand $pwsh $arguments $Work 'SHA-256 mismatch'
+    Invoke-SmokeCommand $windowsPowerShell $arguments $Work 'SHA-256 mismatch'
     foreach ($name in $fixture.Keys) {
         if ((Get-FileHash -LiteralPath (Join-Path $server $name) -Algorithm SHA256).Hash -ne $originalHashes[$name]) {
             throw "Update with the wrong checksum modified $name"
@@ -104,7 +104,7 @@ function Test-UpdateSmoke([string] $Archive, [string] $Extracted, [string] $Work
     }
 
     Set-Content -LiteralPath $checksum -Value "$digest  $archiveName" -Encoding ascii
-    Invoke-SmokeCommand $pwsh $arguments $Work
+    Invoke-SmokeCommand $windowsPowerShell $arguments $Work
     foreach ($name in $fixture.Keys) {
         if ($name -ne 'sculith.exe' -and
             (Get-FileHash -LiteralPath (Join-Path $server $name) -Algorithm SHA256).Hash -ne $originalHashes[$name]) {

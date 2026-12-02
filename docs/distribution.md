@@ -13,10 +13,10 @@ The server directory is the working directory for `sculith.toml`, `server.proper
 
 1. Read the [compatibility information](compatibility.md) for the candidate revision. In the old server console, run `stop` and wait for it to save and exit.
 2. Back up the server directory and any world or plugin directories configured outside it. Test the update on a copy when switching world formats or changing plugins.
-3. Use `update.ps1` from the new package with the original ZIP and checksum file. The script verifies the archive and stages `sculith.exe` in the server directory before replacing the executable. It prints the path of the previous executable it saved.
+3. Download the new package from [Package Windows](https://github.com/SKYRPG8957/Sculith/actions/workflows/package-windows.yml) and verify its SHA-256 as described above. Use `update.ps1` from the extracted package with the original ZIP and checksum file. The command below sets the execution policy for this PowerShell process only. The script verifies the archive, stages `sculith.exe` in the server directory before replacing the executable, and prints the path of the previous executable it saved.
 
    ```powershell
-   powershell.exe -NoProfile -File 'C:\Downloads\Sculith\update.ps1' `
+   powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'C:\Downloads\Sculith\update.ps1' `
        -ArchivePath 'C:\Downloads\sculith-windows-x64-<revision>.zip' `
        -ChecksumPath 'C:\Downloads\sculith-windows-x64-<revision>.zip.sha256' `
        -ServerDirectory 'C:\Servers\Sculith'
