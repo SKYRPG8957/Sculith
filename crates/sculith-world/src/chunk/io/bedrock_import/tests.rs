@@ -185,8 +185,7 @@ fn assert_imported_chest_halves(chunk: &ChunkData) {
     }
 }
 
-#[test]
-fn imports_and_exports_bedrock_double_chests_by_physical_half() {
+fn chunk_with_chest_pair_blocks() -> (ChunkData, BlockStateId) {
     use pumpkin_data::block_properties::{ChestLikeProperties, ChestType, HorizontalFacing};
 
     let single = ChestLikeProperties {
@@ -195,13 +194,15 @@ fn imports_and_exports_bedrock_double_chests_by_physical_half() {
         waterlogged: false,
     }
     .to_state_id(&Block::CHEST);
-    let new_chunk = || {
-        let chunk = ChunkData::empty(0, 0);
-        for x in [2, 3] {
-            chunk.section.set_block_absolute_y(x, -60, 0, single);
-        }
-        chunk
-    };
+    let chunk = ChunkData::empty(0, 0);
+    for x in [2, 3] {
+        chunk.section.set_block_absolute_y(x, -60, 0, single);
+    }
+    (chunk, single)
+}
+
+#[test]
+fn imports_and_exports_bedrock_double_chests_by_physical_half() {
     let terrain = terrain::TerrainRegistry::load().unwrap();
     let items = storage::item_registry();
     let mut raw = Vec::new();
@@ -213,7 +214,7 @@ fn imports_and_exports_bedrock_double_chests_by_physical_half() {
         &[(26, "minecraft:gold_ingot", 2)],
     );
     paired_chest(&mut raw, 2, 3, Some(true), &[(0, "minecraft:diamond", 3)]);
-    let mut original = new_chunk();
+    let (mut original, single) = chunk_with_chest_pair_blocks();
     let mut stats = ImportStats::default();
     assert!(
         storage::import_record(&raw, &mut original, &terrain, &items, &mut stats, |_| Ok(
@@ -242,7 +243,7 @@ fn imports_and_exports_bedrock_double_chests_by_physical_half() {
     let (exported, changed) =
         storage_export::export_record(&raw, &original, &copy, &terrain, &items).unwrap();
     assert_eq!(changed, 1);
-    let mut exported_chunk = new_chunk();
+    let (mut exported_chunk, _) = chunk_with_chest_pair_blocks();
     let mut stats = ImportStats::default();
     assert!(
         storage::import_record(
@@ -275,7 +276,7 @@ fn imports_and_exports_bedrock_double_chests_by_physical_half() {
         Some(true),
         &[(0, "minecraft:diamond", 3)],
     );
-    let mut rejected = new_chunk();
+    let (mut rejected, _) = chunk_with_chest_pair_blocks();
     let mut stats = ImportStats::default();
     assert!(
         !storage::import_record(
@@ -301,16 +302,8 @@ fn imports_and_exports_bedrock_double_chests_by_physical_half() {
 #[test]
 fn paired_chests_accept_omitted_leads_and_reject_conflicting_flags()
 -> Result<(), Box<dyn std::error::Error>> {
-    use pumpkin_data::block_properties::{ChestLikeProperties, ChestType, HorizontalFacing};
-
     let terrain = terrain::TerrainRegistry::load()?;
     let items = storage::item_registry();
-    let state = ChestLikeProperties {
-        facing: HorizontalFacing::North,
-        r#type: ChestType::Single,
-        waterlogged: false,
-    }
-    .to_state_id(&Block::CHEST);
     let directory = tempfile::tempdir()?;
     fs::write(
         directory.path().join(".sculith-bedrock-storage-version"),
@@ -327,10 +320,7 @@ fn paired_chests_accept_omitted_leads_and_reject_conflicting_flags()
         let mut raw = Vec::new();
         paired_chest(&mut raw, 2, 3, lead, &[(0, "minecraft:diamond", 3)]);
         paired_chest(&mut raw, 3, 2, lead, &[(26, "minecraft:gold_ingot", 2)]);
-        let mut chunk = ChunkData::empty(0, 0);
-        for x in [2, 3] {
-            chunk.section.set_block_absolute_y(x, -60, 0, state);
-        }
+        let (mut chunk, _) = chunk_with_chest_pair_blocks();
         let mut stats = ImportStats::default();
         let imported =
             storage::import_record(&raw, &mut chunk, &terrain, registry, &mut stats, |_| {
