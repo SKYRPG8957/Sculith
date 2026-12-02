@@ -64,6 +64,7 @@ impl CommandExecutor for SummonExecutor {
         } else {
             None
         };
+        let supplied_identity = nbt.is_some_and(|nbt| nbt.has("UUID") || nbt.has("Passengers"));
 
         let entity = nbt.map_or_else(
             || from_type(entity_type, pos, world, Uuid::new_v4()),
@@ -75,11 +76,14 @@ impl CommandExecutor for SummonExecutor {
         );
         let entities = self_and_passengers(&entity);
 
-        if world.entities.load().iter().any(|existing| {
-            entities
-                .iter()
-                .any(|e| e.get_entity().entity_uuid == existing.get_entity().entity_uuid)
-        }) {
+        // Registration checks generated UUIDs. Validate supplied identities before spawning the group.
+        if supplied_identity
+            && world.entities.load().iter().any(|existing| {
+                entities
+                    .iter()
+                    .any(|e| e.get_entity().entity_uuid == existing.get_entity().entity_uuid)
+            })
+        {
             return Err(ERROR_DUPLICATE_UUID.create_without_context());
         }
 

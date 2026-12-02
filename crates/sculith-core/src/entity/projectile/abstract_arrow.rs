@@ -403,7 +403,7 @@ pub fn get_many_entity_hit_result(
         .expand_all(1.0);
     let margin = compute_margin(projectile);
     let mut hits = Vec::new();
-    for candidate in super::entities_in(&world, &search_box) {
+    for candidate in world.projectile_targets_at_box(&search_box) {
         if candidate.get_entity().entity_id == projectile.entity_id || !can_hit(candidate.as_ref())
         {
             continue;
@@ -446,5 +446,11 @@ pub fn get_entity_hit_result(
         .load()
         .expand_towards(delta.x, delta.y, delta.z)
         .expand_all(1.0);
-    super::nearest_entity_hit(projectile, &world, &search_box, from, to, can_hit)
+    super::nearest_entity_hit(
+        projectile,
+        world.projectile_targets_at_box(&search_box),
+        from,
+        to,
+        can_hit,
+    )
 }

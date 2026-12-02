@@ -4943,6 +4943,21 @@ impl World {
             .collect()
     }
 
+    /// Candidates for arrow and trident hits, with players after other entities.
+    pub(crate) fn projectile_targets_at_box(
+        &self,
+        aabb: &BoundingBox,
+    ) -> impl Iterator<Item = Arc<dyn EntityBase>> + use<> {
+        self.entity_index
+            .query_projectile_targets(self.entities.load_full(), *aabb)
+            .chain(
+                self.entity_index
+                    .query_players(self.players.load_full(), *aabb)
+                    .map(|player| player as Arc<dyn EntityBase>),
+            )
+            .inspect(|entity| entity_islands::check_reached(entity.get_entity().entity_id))
+    }
+
     /// Non-player entities at a box whose type passes `matches`, in list order.
     pub fn get_entities_of_type_at_box(
         &self,

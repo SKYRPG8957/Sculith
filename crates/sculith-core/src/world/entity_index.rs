@@ -9,6 +9,7 @@ use uuid::Uuid;
 use crate::entity::EntityBase;
 use crate::entity::mob::has_game_event_listener;
 use crate::entity::player::Player;
+use crate::entity::projectile::{arrow::ArrowEntity, trident::TridentEntity};
 use crossbeam::atomic::AtomicCell;
 
 use super::World;
@@ -83,6 +84,42 @@ impl CellRange {
 }
 
 #[derive(Default)]
+struct CellMembers {
+    possible_targets: Vec<usize>,
+    excluded_projectiles: FxHashSet<usize>,
+}
+
+impl CellMembers {
+    fn slots(&self, projectile_targets_only: bool) -> impl Iterator<Item = usize> + '_ {
+        let excluded = (!projectile_targets_only)
+            .then_some(&self.excluded_projectiles)
+            .into_iter()
+            .flatten();
+        self.possible_targets.iter().chain(excluded).copied()
+    }
+
+    fn insert(&mut self, slot: usize, excluded: bool) {
+        if excluded {
+            self.excluded_projectiles.insert(slot);
+        } else {
+            self.possible_targets.push(slot);
+        }
+    }
+
+    fn remove(&mut self, slot: usize, excluded: bool) {
+        if excluded {
+            self.excluded_projectiles.remove(&slot);
+        } else {
+            self.possible_targets.retain(|&member| member != slot);
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.possible_targets.is_empty() && self.excluded_projectiles.is_empty()
+    }
+}
+
+#[derive(Default)]
 struct Index {
     registry: Weak<Registry>,
     slots: FxHashMap<i32, usize>,
@@ -91,12 +128,13 @@ struct Index {
     /// Copy of each entity's bounds, so exact tests skip the entity itself.
     bounds: Vec<AtomicCell<BoundingBox>>,
     types: Vec<&'static EntityType>,
+    excluded_projectiles: Vec<bool>,
     /// Mobs in registry order. A block update can use this after releasing the index lock.
     mobs: Arc<[usize]>,
     /// Mobs with game event listeners, in list order.
     listeners: Vec<usize>,
-    cells: FxHashMap<Cell, Vec<usize>>,
-    oversized: Vec<usize>,
+    cells: FxHashMap<Cell, CellMembers>,
+    oversized: CellMembers,
 }
 
 impl Index {
@@ -109,8 +147,9 @@ impl Index {
         self.uuids.clear();
         self.ranges.clear();
         self.cells.clear();
-        self.oversized.clear();
+        self.oversized = CellMembers::default();
         self.types.clear();
+        self.excluded_projectiles.clear();
         self.bounds.clear();
         self.listeners.clear();
         let mut mobs = Vec::new();
@@ -120,6 +159,11 @@ impl Index {
             // The first in list order wins, like a linear search.
             self.uuids.entry(entity.entity_uuid).or_insert(slot);
             self.types.push(entity.entity_type);
+            // These concrete projectiles inherit can_hit = false. An entity with
+            // the same type ID can still be a target if it has a different implementation.
+            let concrete = registered.as_ref() as &dyn std::any::Any;
+            self.excluded_projectiles
+                .push(concrete.is::<ArrowEntity>() || concrete.is::<TridentEntity>());
             if let Some(mob) = registered.get_mob() {
                 mobs.push(slot);
                 if has_game_event_listener(mob) {
@@ -141,12 +185,13 @@ impl Index {
     }
 
     fn insert(&mut self, slot: usize, range: Option<CellRange>) {
+        let excluded = self.excluded_projectiles[slot];
         if let Some(range) = range {
             for cell in range.cells() {
-                self.cells.entry(cell).or_default().push(slot);
+                self.cells.entry(cell).or_default().insert(slot, excluded);
             }
         } else {
-            self.oversized.push(slot);
+            self.oversized.insert(slot, excluded);
         }
     }
 
@@ -160,19 +205,20 @@ impl Index {
         if previous == next {
             return;
         }
+        let excluded = self.excluded_projectiles[slot];
         if let Some(previous) = previous {
             for cell in previous.cells() {
                 if let std::collections::hash_map::Entry::Occupied(mut entry) =
                     self.cells.entry(cell)
                 {
-                    entry.get_mut().retain(|member| *member != slot);
+                    entry.get_mut().remove(slot, excluded);
                     if entry.get().is_empty() {
                         entry.remove();
                     }
                 }
             }
         } else {
-            self.oversized.retain(|member| *member != slot);
+            self.oversized.remove(slot, excluded);
         }
         self.ranges[slot] = next;
         self.insert(slot, next);
@@ -182,27 +228,42 @@ impl Index {
         area.intersects(&self.bounds[slot].load())
     }
 
+    fn indexed_members(&self, range: CellRange) -> impl Iterator<Item = usize> + '_ {
+        range
+            .cells()
+            .filter_map(|cell| self.cells.get(&cell))
+            .flat_map(|members| members.slots(false))
+    }
+
     /// Slots in registry order whose type passes `matches` and whose cells touch `area`.
     fn candidates(
         &self,
         area: &BoundingBox,
+        projectile_targets_only: bool,
         matches: impl Fn(&'static EntityType) -> bool,
     ) -> Vec<usize> {
         let matches = |slot: &usize| matches(self.types[*slot]);
         let Some(range) = CellRange::of(area) else {
-            return (0..self.types.len()).filter(matches).collect();
+            return (0..self.types.len())
+                .filter(|&slot| !projectile_targets_only || !self.excluded_projectiles[slot])
+                .filter(matches)
+                .collect();
         };
-        let mut slots: Vec<usize> = self.oversized.iter().copied().filter(matches).collect();
+        let mut slots: Vec<usize> = self
+            .oversized
+            .slots(projectile_targets_only)
+            .filter(matches)
+            .collect();
         if range.count() <= self.cells.len() as u64 {
             for cell in range.cells() {
                 if let Some(members) = self.cells.get(&cell) {
-                    slots.extend(members.iter().copied().filter(matches));
+                    slots.extend(members.slots(projectile_targets_only).filter(matches));
                 }
             }
         } else {
             for (&cell, members) in &self.cells {
                 if range.contains(cell) {
-                    slots.extend(members.iter().copied().filter(matches));
+                    slots.extend(members.slots(projectile_targets_only).filter(matches));
                 }
             }
         }
@@ -403,8 +464,26 @@ impl EntityIndex {
         area: BoundingBox,
         matches: F,
     ) -> impl Iterator<Item = Arc<dyn EntityBase>> + use<F> {
+        self.query_members(registry, area, false, matches)
+    }
+
+    pub(super) fn query_projectile_targets(
+        &self,
+        registry: Arc<Registry>,
+        area: BoundingBox,
+    ) -> impl Iterator<Item = Arc<dyn EntityBase>> + use<> {
+        self.query_members(registry, area, true, |_| true)
+    }
+
+    fn query_members<F: Fn(&'static EntityType) -> bool>(
+        &self,
+        registry: Arc<Registry>,
+        area: BoundingBox,
+        projectile_targets_only: bool,
+        matches: F,
+    ) -> impl Iterator<Item = Arc<dyn EntityBase>> + use<F> {
         let slots = self.with_index(&registry, |index| {
-            let mut slots = index.candidates(&area, matches);
+            let mut slots = index.candidates(&area, projectile_targets_only, matches);
             slots.retain(|&slot| index.intersects(slot, &area));
             slots
         });
@@ -581,8 +660,8 @@ impl EntityIndex {
             && next_range == index.ranges[own_slot]
             && index.oversized.is_empty()
             && player_index.oversized.is_empty()
-            && swept_range
-                .indexed_members(&index.cells)
+            && index
+                .indexed_members(swept_range)
                 .all(|slot| slot == own_slot)
             && player_range
                 .indexed_members(&player_index.cells)
@@ -711,7 +790,7 @@ impl EntityIndex {
             || range
                 .indexed_members(&player_index.cells)
                 .any(|slot| slot != owner)
-            || range.indexed_members(&index.cells).next().is_some()
+            || index.indexed_members(range).next().is_some()
         {
             return None;
         }
@@ -755,8 +834,8 @@ impl EntityIndex {
         }
         let uncontested = |bounds: &BoundingBox| {
             Index::entity_range(bounds).is_some_and(|covered| {
-                !covered
-                    .indexed_members(&index.cells)
+                !index
+                    .indexed_members(covered)
                     .any(|slot| slot != source && !entities[slot].get_entity().is_removed())
             }) && Arc::ptr_eq(&players, &world.players.load())
                 && Arc::ptr_eq(&entities, &world.entities.load())
@@ -807,7 +886,10 @@ mod tests {
         ai::test_support::world,
         interaction::InteractionEntity,
         item::ItemEntity,
+        living::LivingEntity,
         passive::{allay::AllayEntity, cow::CowEntity},
+        projectile::abstract_arrow::{get_entity_hit_result, get_many_entity_hit_result},
+        r#type::from_type,
     };
     use crate::server::TickDeadline;
     use sculith_data::{entity::EntityType, item::Item, item_stack::ItemStack};
@@ -1155,6 +1237,93 @@ mod tests {
                 .collect::<Vec<_>>(),
             [near.entity.entity_id]
         );
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn arrow_queries_skip_concrete_projectiles_and_keep_hit_order()
+    -> Result<(), Box<dyn std::error::Error>> {
+        struct HittableArrowType(Entity);
+
+        impl EntityBase for HittableArrowType {
+            fn can_hit(&self) -> bool {
+                true
+            }
+
+            fn get_entity(&self) -> &Entity {
+                &self.0
+            }
+
+            fn get_living_entity(&self) -> Option<&LivingEntity> {
+                None
+            }
+
+            fn cast_any(&self) -> &dyn std::any::Any {
+                self
+            }
+        }
+
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let from = Vector3::new(0.0, 64.1, 0.5);
+        let to = Vector3::new(4.0, 64.1, 0.5);
+        let at = |x| Vector3::new(x, 64.0, 0.5);
+        let make_projectile = |kind, pos| from_type(kind, pos, &world, Uuid::new_v4());
+        let shooter = make_projectile(&EntityType::ARROW, from);
+        let arrow = make_projectile(&EntityType::ARROW, at(0.5));
+        let spectral = make_projectile(&EntityType::SPECTRAL_ARROW, at(1.0));
+        let trident = make_projectile(&EntityType::TRIDENT, at(1.5));
+        let custom = Arc::new(HittableArrowType(Entity::new(
+            world.clone(),
+            at(2.0),
+            &EntityType::ARROW,
+        )));
+        let cow = CowEntity::new(Entity::new(world.clone(), at(3.0), &EntityType::COW));
+        let wide = |x| {
+            BoundingBox::new(
+                Vector3::new(x - 0.1, 64.0, -140.0),
+                Vector3::new(x + 0.1, 65.0, 140.0),
+            )
+        };
+        trident.get_entity().bounding_box.store(wide(1.5));
+        cow.get_entity().bounding_box.store(wide(3.0));
+        let registry: Registry = vec![arrow, cow.clone(), spectral, custom.clone(), trident];
+        let all_ids = registry
+            .iter()
+            .map(|entity| entity.get_entity().entity_id)
+            .collect::<Vec<_>>();
+        world.entities.store(Arc::new(registry));
+        let area = BoundingBox::new(from.add_raw(-0.2, -0.2, -0.2), to.add_raw(0.2, 0.2, 0.2));
+        assert_eq!(ids(&world, &area), all_ids);
+        let targets = || {
+            world
+                .projectile_targets_at_box(&area)
+                .map(|entity| entity.get_entity().entity_id)
+                .collect::<Vec<_>>()
+        };
+        let cow_id = cow.get_entity().entity_id;
+        let custom_id = custom.get_entity().entity_id;
+        assert_eq!(targets(), [cow_id, custom_id]);
+
+        let flying = shooter.get_entity();
+        flying
+            .tick_count
+            .store(2, std::sync::atomic::Ordering::Relaxed);
+        flying.velocity.store(to - from);
+        let can_hit = |entity: &dyn EntityBase| entity.can_be_hit_by_projectile();
+        let hits = get_many_entity_hit_result(flying, from, to, can_hit);
+        assert_eq!(
+            hits.iter()
+                .map(|(entity, _)| entity.get_entity().entity_id)
+                .collect::<Vec<_>>(),
+            [cow_id, custom_id]
+        );
+        let nearest = get_entity_hit_result(flying, from, to, can_hit).ok_or("missing hit")?;
+        assert_eq!(nearest.0.get_entity().entity_id, custom_id);
+
+        custom.get_entity().set_pos(at(8.0));
+        assert_eq!(targets(), [cow_id]);
         world.level.shutdown().await;
         Ok(())
     }

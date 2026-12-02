@@ -581,9 +581,13 @@ pub fn get_hit_result_on_move_vector(
         .load()
         .expand_towards(delta.x, delta.y, delta.z)
         .expand_all(1.0);
-    if let Some((entity, hit_pos)) =
-        nearest_entity_hit(entity, &world, &search_box, from, to, can_hit_entity)
-    {
+    if let Some((entity, hit_pos)) = nearest_entity_hit(
+        entity,
+        entities_in(&world, &search_box),
+        from,
+        to,
+        can_hit_entity,
+    ) {
         hit = Some(ProjectileHit::Entity {
             entity,
             hit_pos,
@@ -605,11 +609,10 @@ fn entities_in(world: &World, search_box: &BoundingBox) -> Vec<Arc<dyn EntityBas
     candidates
 }
 
-/// The entity in `search_box` the segment enters first, its box grown by the projectile's age.
+/// The candidate the segment enters first, its box grown by the projectile's age.
 fn nearest_entity_hit(
     projectile: &Entity,
-    world: &World,
-    search_box: &BoundingBox,
+    candidates: impl IntoIterator<Item = Arc<dyn EntityBase>>,
     from: Vector3<f64>,
     to: Vector3<f64>,
     can_hit: impl Fn(&dyn EntityBase) -> bool,
@@ -617,7 +620,7 @@ fn nearest_entity_hit(
     let margin = compute_margin(projectile);
     let mut nearest = None;
     let mut nearest_distance = f64::MAX;
-    for candidate in entities_in(world, search_box) {
+    for candidate in candidates {
         if candidate.get_entity().entity_id == projectile.entity_id || !can_hit(candidate.as_ref())
         {
             continue;
