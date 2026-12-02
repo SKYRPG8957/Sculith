@@ -15,6 +15,7 @@ use crate::command::node::{CommandExecutor, CommandExecutorResult};
 use crate::world::scoreboard::{
     Scoreboard, ScoreboardObjective, ScoreboardScore, ScoreboardTarget,
 };
+use sculith_data::scoreboard::ScoreboardDisplaySlot;
 use sculith_data::translation;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_protocol::java::client::play::RenderType;
@@ -33,6 +34,47 @@ const ARG_SCORE: &str = "score";
 const ARG_OPERATION: &str = "operation";
 const ARG_SOURCE_TARGETS: &str = "source";
 const ARG_SOURCE_OBJECTIVE: &str = "sourceObjective";
+
+const DISPLAY_SLOTS: [(&str, ScoreboardDisplaySlot); 20] = [
+    ("list", ScoreboardDisplaySlot::List),
+    ("sidebar", ScoreboardDisplaySlot::Sidebar),
+    ("below_name", ScoreboardDisplaySlot::BelowName),
+    ("belowname", ScoreboardDisplaySlot::BelowName),
+    ("sidebar.team.black", ScoreboardDisplaySlot::TeamBlack),
+    (
+        "sidebar.team.dark_blue",
+        ScoreboardDisplaySlot::TeamDarkBlue,
+    ),
+    (
+        "sidebar.team.dark_green",
+        ScoreboardDisplaySlot::TeamDarkGreen,
+    ),
+    (
+        "sidebar.team.dark_aqua",
+        ScoreboardDisplaySlot::TeamDarkAqua,
+    ),
+    ("sidebar.team.dark_red", ScoreboardDisplaySlot::TeamDarkRed),
+    (
+        "sidebar.team.dark_purple",
+        ScoreboardDisplaySlot::TeamDarkPurple,
+    ),
+    ("sidebar.team.gold", ScoreboardDisplaySlot::TeamGold),
+    ("sidebar.team.gray", ScoreboardDisplaySlot::TeamGray),
+    (
+        "sidebar.team.dark_gray",
+        ScoreboardDisplaySlot::TeamDarkGray,
+    ),
+    ("sidebar.team.blue", ScoreboardDisplaySlot::TeamBlue),
+    ("sidebar.team.green", ScoreboardDisplaySlot::TeamGreen),
+    ("sidebar.team.aqua", ScoreboardDisplaySlot::TeamAqua),
+    ("sidebar.team.red", ScoreboardDisplaySlot::TeamRed),
+    (
+        "sidebar.team.light_purple",
+        ScoreboardDisplaySlot::TeamLightPurple,
+    ),
+    ("sidebar.team.yellow", ScoreboardDisplaySlot::TeamYellow),
+    ("sidebar.team.white", ScoreboardDisplaySlot::TeamWhite),
+];
 
 const NO_SCORE_ERROR: CommandErrorType<2> = CommandErrorType::new(
     translation::java::COMMANDS_SCOREBOARD_PLAYERS_GET_NULL,
@@ -105,6 +147,54 @@ impl CommandExecutor for ObjectivesAddExecutor {
             true,
         );
 
+        Ok(1)
+    }
+}
+
+struct ObjectivesDisplayExecutor {
+    slot: ScoreboardDisplaySlot,
+    slot_name: &'static str,
+    has_objective: bool,
+}
+
+impl CommandExecutor for ObjectivesDisplayExecutor {
+    fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
+        let objective_name = self
+            .has_objective
+            .then(|| ObjectiveArgumentType::get(context, ARG_OBJECTIVE))
+            .transpose()?;
+        let world = context.world();
+        let display_name = {
+            let mut scoreboard = world
+                .scoreboard
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let display_name = objective_name
+                .map(|name| {
+                    ObjectiveArgumentType::objective_or_error(&scoreboard, name)
+                        .map(|objective| objective.display_name.clone())
+                })
+                .transpose()?;
+            if scoreboard.get_display_objective(self.slot) != objective_name {
+                scoreboard.set_display_objective(world, self.slot, objective_name);
+            }
+            display_name
+        };
+
+        let slot_name = TextComponent::text(self.slot_name);
+        let feedback = match display_name {
+            Some(display_name) => TextComponent::translate_cross(
+                translation::java::COMMANDS_SCOREBOARD_OBJECTIVES_DISPLAY_SET,
+                translation::bedrock::COMMANDS_SCOREBOARD_OBJECTIVES_SETDISPLAY_SUCCESSSET,
+                [slot_name, display_name],
+            ),
+            None => TextComponent::translate_cross(
+                translation::java::COMMANDS_SCOREBOARD_OBJECTIVES_DISPLAY_CLEARED,
+                translation::bedrock::COMMANDS_SCOREBOARD_OBJECTIVES_SETDISPLAY_SUCCESSCLEARED,
+                [slot_name],
+            ),
+        };
+        context.source.send_feedback(feedback, true);
         Ok(1)
     }
 }
@@ -620,6 +710,25 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
         PermissionDefault::Op(PermissionLvl::Two),
     ));
 
+    let mut setdisplay = literal("setdisplay");
+    for (slot_name, slot) in DISPLAY_SLOTS {
+        setdisplay = setdisplay.then(
+            literal(slot_name)
+                .executes(ObjectivesDisplayExecutor {
+                    slot,
+                    slot_name,
+                    has_objective: false,
+                })
+                .then(argument(ARG_OBJECTIVE, ObjectiveArgumentType).executes(
+                    ObjectivesDisplayExecutor {
+                        slot,
+                        slot_name,
+                        has_objective: true,
+                    },
+                )),
+        );
+    }
+
     dispatcher.register(
         command("scoreboard", DESCRIPTION)
             .requires(PERMISSION)
@@ -653,7 +762,8 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
                             argument(ARG_OBJECTIVE, ObjectiveArgumentType)
                                 .executes(ObjectivesRemoveExecutor),
                         ),
-                    ),
+                    )
+                    .then(setdisplay),
             )
             .then(
                 literal("players")
@@ -745,6 +855,30 @@ mod tests {
         OBJECTIVE_NOT_FOUND_ERROR, OBJECTIVE_READ_ONLY_ERROR,
     };
     use crate::world::scoreboard::NoTarget;
+
+    #[test]
+    fn display_slots_accept_bind_and_clear_without_sort() {
+        let mut dispatcher = CommandDispatcher::new();
+        register(&mut dispatcher, &PermissionRegistry::default());
+        let source = crate::command::CommandSource::dummy();
+
+        for (slot, _) in DISPLAY_SLOTS {
+            for suffix in ["", " points"] {
+                let input = format!("scoreboard objectives setdisplay {slot}{suffix}");
+                let parsed = dispatcher.parse_input(&input, &source);
+                assert!(!parsed.reader.can_read_char(), "{input}");
+                assert!(parsed.context.build(&input).command.is_some(), "{input}");
+            }
+        }
+
+        let with_sort = "scoreboard objectives setdisplay sidebar points ascending";
+        assert!(
+            dispatcher
+                .parse_input(with_sort, &source)
+                .reader
+                .can_read_char()
+        );
+    }
 
     #[test]
     fn single_holder_does_not_expand_wildcards() {

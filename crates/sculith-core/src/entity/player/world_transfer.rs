@@ -250,6 +250,9 @@ impl WorldTransfer {
         player.world_change.store(WorldChange::Arriving);
         if let Some(client) = player.client.bedrock() {
             client.begin_world_input_epoch();
+            if !Arc::ptr_eq(&self.source, destination) {
+                crate::world::scoreboard::bedrock_hud::retire_world(player, self.source.uuid);
+            }
         }
         player.reset_mining();
         let entity = player.get_entity();

@@ -108,7 +108,7 @@ pub use explosion::{
 };
 use rand::seq::{IndexedRandom, SliceRandom};
 use rand::{RngExt, rng};
-use scoreboard::Scoreboard;
+use scoreboard::{Scoreboard, bedrock_hud};
 use sculith_config::BasicConfiguration;
 use sculith_data::block_properties::{blocks_movement, is_air};
 use sculith_data::block_rotation::{Mirror, Rotation};
@@ -5392,6 +5392,7 @@ impl World {
         player.initial_spawn_complete.store(true, Ordering::Release);
         player.get_entity().attach_scoreboard_tags();
         self.pair_new_player_with_tracked_entities(player);
+        bedrock_hud::refresh_world_player(self, player, true);
         self.entity_tracker
             .add_entity(&(player.clone() as Arc<dyn EntityBase>), self);
         self.send_player_equipment(player);
@@ -5509,6 +5510,7 @@ impl World {
             });
         }
 
+        bedrock_hud::refresh_world_player(self, player, true);
         self.entity_tracker
             .add_entity(&(player.clone() as Arc<dyn EntityBase>), self);
     }
@@ -5665,6 +5667,7 @@ impl World {
             &CRemoveEntities::new(&[entity_id.into()]),
             &CRemoveActor::new(VarLong(entity_id as i64)),
         );
+        bedrock_hud::refresh_world_player(self, player, false);
     }
 
     #[expect(clippy::needless_pass_by_value)]

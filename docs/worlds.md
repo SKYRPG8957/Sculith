@@ -38,6 +38,11 @@ Sculith stores shared objectives, scores, display slots, and teams in
 `save-all`, and a normal stop save that file. Each named world has its own
 scoreboard, even when several worlds use the same dimension type.
 
+Use `/scoreboard objectives setdisplay sidebar <objective>` to show an
+objective. The other shared slots are `list` and `belowname` (`below_name`
+also works). Omit the objective to clear the slot. Bedrock replays the
+configured slots when a player joins or changes worlds.
+
 A copied Java world with only `data/minecraft/scoreboard.dat` starts with an
 empty Sculith scoreboard.
 

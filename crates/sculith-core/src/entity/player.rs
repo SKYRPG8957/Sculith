@@ -32,7 +32,7 @@ use crate::entity::attributes::{Modifier, ModifierOperation};
 use crate::entity::particles::bedrock_point_particle;
 use crate::entity::passive::abstract_horse::player_jump_pending_scale;
 use crate::plugin::api::events::enchantment::{EnchantItemEvent, PrepareItemEnchantEvent};
-use crate::world::scoreboard::{BedrockScoreboard, Scoreboard};
+use crate::world::scoreboard::{BedrockScoreboard, Scoreboard, bedrock_hud};
 use advancement::PlayerAdvancement;
 use arc_swap::ArcSwap;
 use crossbeam::atomic::AtomicCell;
@@ -56,7 +56,7 @@ use sculith_protocol::bedrock::client::{
     common::BuildPlatform,
     move_player::CMovePlayer as CBedrockMovePlayer,
     player_list::{CPlayerList, PlayerListEntry},
-    set_actor_data::{PropertySyncData, entity_data_flag},
+    set_actor_data::{MetadataValue, PropertySyncData, entity_data_flag, entity_data_key},
     update_attributes::{
         AttributeData as BedrockAttribute, CUpdateAttributes as CBedrockAttributes,
     },
@@ -4183,6 +4183,7 @@ impl Player {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .send_command_completions(bedrock_client);
+        self.send_scoreboard();
         self.send_health();
         if self.living_entity.health.load() <= 0.0 {
             self.send_bedrock_respawn_state(RespawnState::SearchingForSpawn);
@@ -4836,18 +4837,32 @@ impl Player {
             .custom_scoreboard
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match guard.as_ref() {
-            Some(CustomScoreboard::Java(custom))
-                if matches!(self.client.as_ref(), ClientPlatform::Java(_)) =>
-            {
+        match (self.client.as_ref(), guard.as_ref()) {
+            (ClientPlatform::Java(_), Some(CustomScoreboard::Java(custom))) => {
                 custom.send_to_player(self);
             }
-            Some(CustomScoreboard::Bedrock(custom))
-                if matches!(self.client.as_ref(), ClientPlatform::Bedrock(_)) =>
-            {
+            (ClientPlatform::Bedrock(_), Some(CustomScoreboard::Bedrock(custom))) => {
                 custom.send_to_player(self);
             }
-            _ => {
+            (ClientPlatform::Bedrock(_), _) => {
+                drop(guard);
+                let world = self.world();
+                let board = world
+                    .scoreboard
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                // The overlay can change while waiting for the world scoreboard.
+                let guard = self
+                    .custom_scoreboard
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if let Some(CustomScoreboard::Bedrock(custom)) = guard.as_ref() {
+                    custom.send_to_player(self);
+                } else {
+                    bedrock_hud::mount_shared(self, &world, &board);
+                }
+            }
+            (ClientPlatform::Java(_), _) => {
                 drop(guard);
                 self.world()
                     .scoreboard
@@ -8639,7 +8654,12 @@ impl EntityBase for Player {
 
     fn send_bedrock_spawn_packet(&self, client: &crate::net::bedrock::BedrockClient) {
         client.ensure_listed(self);
-        let add_player = self.bedrock_add_player();
+        let mut add_player = self.bedrock_add_player();
+        if let Some(score) = bedrock_hud::player_nameplate(client, self.entity_id()) {
+            add_player
+                .entity_data
+                .set(entity_data_key::SCORE, MetadataValue::String(score));
+        }
         let main_hand = sculith_protocol::bedrock::client::CMobEquipment {
             target_runtime_id: (self.entity_id() as u64).into(),
             item: (&self.inventory.held_item()).into(),

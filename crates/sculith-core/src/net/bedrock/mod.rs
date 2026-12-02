@@ -1749,6 +1749,7 @@ impl BedrockClient {
     }
 
     async fn finish_close(&self) {
+        crate::world::scoreboard::bedrock_hud::forget(self);
         if let Some(server) = self.server.upgrade() {
             server.tag_completions.unsubscribe(self.id);
         }
