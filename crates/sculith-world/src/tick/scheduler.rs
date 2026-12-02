@@ -202,6 +202,15 @@ impl<'a, T: std::hash::Hash + Eq> ChunkTickScheduler<&'a T> {
 
     /// Promotes the saved zero-delay token, keeps a ready token, or inserts a new one.
     pub(crate) fn ensure_ready_tick(&self, tick: OrderedTick<&'a T>) {
+        self.ensure_ready_tick_inner(tick, false);
+    }
+
+    /// Supersedes the ring delay when an edited block begins using a world countdown.
+    pub(crate) fn ensure_ready_tick_replacing_delay(&self, tick: OrderedTick<&'a T>) {
+        self.ensure_ready_tick_inner(tick, true);
+    }
+
+    fn ensure_ready_tick_inner(&self, tick: OrderedTick<&'a T>, replace_delay: bool) {
         let mut inner_guard = self
             .inner
             .lock()
@@ -212,14 +221,24 @@ impl<'a, T: std::hash::Hash + Eq> ChunkTickScheduler<&'a T> {
             return;
         }
 
-        // Persistence encodes ready work as delay zero, which restores into the
-        // current ring slot. Other scheduled delays retain their timing.
-        let due = &mut inner.tick_queue[self.offset.load(Ordering::Relaxed)];
-        if let Some(index) = due
-            .iter()
-            .position(|queued| queued.position == tick.position && queued.value == tick.value)
-        {
-            inner.ready.push(due.remove(index));
+        let matches = |queued: &OrderedTick<&T>| {
+            queued.position == tick.position && queued.value == tick.value
+        };
+        let queues = if replace_delay {
+            if inner.ready.iter().any(matches) {
+                return;
+            }
+            inner.tick_queue.as_mut_slice()
+        } else {
+            // Persistence restores ready work at delay zero in the current slot.
+            let offset = self.offset.load(Ordering::Relaxed);
+            &mut inner.tick_queue[offset..=offset]
+        };
+        for queue in queues {
+            if let Some(index) = queue.iter().position(matches) {
+                inner.ready.push(queue.remove(index));
+                break;
+            }
         }
     }
 
@@ -381,6 +400,110 @@ impl<T> Default for ChunkTickScheduler<T> {
 mod tests {
     use super::*;
     use crate::tick::TickPriority;
+    use sculith_data::Block;
+
+    #[test]
+    fn edited_command_block_replaces_only_its_matching_ring_delay() {
+        let position = BlockPos::new(12, 64, -3);
+        let neighbour = BlockPos::new(13, 64, -3);
+        let scheduler = ChunkTickScheduler::default();
+        for (position, value, order) in [
+            (position, &Block::COMMAND_BLOCK, 2),
+            (neighbour, &Block::COMMAND_BLOCK, 3),
+            (position, &Block::CHAIN_COMMAND_BLOCK, 4),
+        ] {
+            scheduler.schedule_tick(
+                &ScheduledTick {
+                    delay: 1,
+                    priority: TickPriority::High,
+                    position,
+                    value,
+                },
+                order,
+            );
+        }
+        for _ in 0..2 {
+            scheduler.ensure_ready_tick_replacing_delay(OrderedTick::new(
+                position,
+                &Block::COMMAND_BLOCK,
+            ));
+        }
+        let ready = scheduler.take_ready();
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0].position, position);
+        assert_eq!(ready[0].priority, TickPriority::High);
+        assert_eq!(ready[0].sub_tick_order, 2);
+        assert!(scheduler.step_tick().is_empty());
+        let later = scheduler.step_tick();
+        assert_eq!(later.len(), 2);
+        assert_eq!(later[0].position, neighbour);
+        assert_eq!(later[1].value, &Block::CHAIN_COMMAND_BLOCK);
+    }
+
+    #[test]
+    fn command_block_modes_have_distinct_ready_tokens() {
+        let position = BlockPos::new(12, 64, -3);
+        let scheduler = ChunkTickScheduler::default();
+        let commands = [
+            (&Block::COMMAND_BLOCK, TickPriority::High, 8),
+            (&Block::REPEATING_COMMAND_BLOCK, TickPriority::Normal, 7),
+            (&Block::CHAIN_COMMAND_BLOCK, TickPriority::Normal, 9),
+        ];
+        for (value, priority, order) in commands {
+            scheduler.schedule_tick(
+                &ScheduledTick {
+                    delay: 0,
+                    priority,
+                    position,
+                    value,
+                },
+                order,
+            );
+        }
+        scheduler.schedule_tick(
+            &ScheduledTick {
+                delay: 0,
+                priority: TickPriority::Normal,
+                position,
+                value: &Block::STONE,
+            },
+            6,
+        );
+
+        for (block, ..) in commands.into_iter().rev() {
+            scheduler.ensure_ready_tick(OrderedTick::new(position, block));
+        }
+        let mut restored = scheduler.take_ready();
+        restored.sort_unstable();
+        assert_eq!(
+            restored
+                .iter()
+                .map(|tick| (tick.value, tick.priority, tick.sub_tick_order))
+                .collect::<Vec<_>>(),
+            commands
+        );
+
+        for (block, ..) in commands {
+            scheduler.schedule_ready_tick(OrderedTick::new(position, block));
+            scheduler.schedule_ready_tick(OrderedTick::new(position, block));
+        }
+        assert_eq!(
+            scheduler
+                .take_ready()
+                .iter()
+                .map(|tick| tick.value)
+                .collect::<Vec<_>>(),
+            [
+                &Block::COMMAND_BLOCK,
+                &Block::REPEATING_COMMAND_BLOCK,
+                &Block::CHAIN_COMMAND_BLOCK
+            ]
+        );
+        assert!(scheduler.take_ready().is_empty());
+        let unrelated = scheduler.step_tick();
+        assert_eq!(unrelated.len(), 1);
+        assert_eq!(unrelated[0].value, &Block::STONE);
+    }
 
     #[test]
     fn ready_token_restores_without_advancing_unrelated_work() {

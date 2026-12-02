@@ -3,7 +3,10 @@ use std::sync::{Arc, Mutex, atomic::Ordering};
 use super::redstone::block_receives_redstone_power;
 use crate::block::entities::{
     BlockEntity,
-    command_block::{CommandBlockEntity, CommandBlockTiming, RepeatCountdown, RepeatWake},
+    command_block::{
+        CommandBlockEntity, CommandBlockTiming, MAX_CHAIN_STEPS, PendingCommands, PendingWake,
+        RepeatCountdown, RepeatWake,
+    },
 };
 use crate::command::CommandSender;
 use crate::entity::EntityBase;
@@ -33,7 +36,7 @@ pub struct CommandBlock;
 
 #[derive(Clone, Copy)]
 pub(crate) struct CommandBlockEdit<'a> {
-    pub block: &'a Block,
+    pub block: &'static Block,
     pub command: &'a str,
     pub conditional: bool,
     pub automatic: bool,
@@ -63,10 +66,10 @@ impl CommandBlock {
         if !Self::is_kind(old_kind) {
             return false;
         }
-        let Some(old_entity) = world.get_block_entity(&pos) else {
+        let Some(old_actor) = world.get_block_entity(&pos) else {
             return false;
         };
-        let Some(old_entity) = old_entity.as_any().downcast_ref::<CommandBlockEntity>() else {
+        let Some(old_entity) = old_actor.as_any().downcast_ref::<CommandBlockEntity>() else {
             return false;
         };
 
@@ -89,19 +92,33 @@ impl CommandBlock {
         let command = edit.command.strip_prefix('/').unwrap_or(edit.command);
         let powered = old_entity.powered.load(Ordering::Relaxed);
         let timing = edit.timing.unwrap_or(old_entity.timing);
+        if state == old_state
+            && timing.has_delay()
+            && timing == old_entity.timing
+            && edit.automatic == old_entity.auto.load(Ordering::Relaxed)
+        {
+            old_entity.set_command_text(command);
+            old_entity
+                .track_output
+                .store(edit.track_output, Ordering::Relaxed);
+            old_entity.success_count.store(0, Ordering::Release);
+            world.update_block_entity(&old_actor);
+            return true;
+        }
         let repeating = edit.block.id == BlockId::REPEATING_COMMAND_BLOCK;
         let active = edit.automatic || powered;
         let delayed_repeat = repeating && timing.has_delay();
-        let disarming_delay = repeating && old_entity.timing.has_delay() && !active;
+        let manual_impulse = edit.block.id == BlockId::COMMAND_BLOCK && !edit.automatic;
+        let disarming_delay =
+            old_entity.timing.has_delay() && (!active || (manual_impulse && !timing.has_delay()));
+        let previous = (old_kind == edit.block.id).then_some(old_entity);
         let countdown = if delayed_repeat && active {
-            Self::edited_countdown(
-                world,
-                timing,
-                (old_kind == BlockId::REPEATING_COMMAND_BLOCK).then_some(old_entity),
-            )
+            Self::edited_countdown(world, timing, previous)
         } else {
             RepeatCountdown::default()
         };
+        let pending = Self::edited_pending(world, edit.block.id, timing, active, previous);
+        let pending_armed = pending.has_impulse() || pending.has_chain();
         let block_entity = Arc::new(CommandBlockEntity {
             position: pos,
             powered: powered.into(),
@@ -121,19 +138,21 @@ impl CommandBlock {
             success_count: 0u32.into(),
             timing,
             repeat_countdown: Mutex::new(countdown),
+            pending: Mutex::new(pending),
         });
-        let scheduled = edit.block.id != BlockId::CHAIN_COMMAND_BLOCK
-            && (edit.automatic || (powered && edit.block.id == BlockId::REPEATING_COMMAND_BLOCK));
-        if scheduled {
+        let schedule_legacy = !timing.has_delay()
+            && edit.block.id != BlockId::CHAIN_COMMAND_BLOCK
+            && (edit.automatic || (powered && repeating));
+        if schedule_legacy || (delayed_repeat && active) {
             Self::mark_condition_met(world, &block_entity, &pos);
         }
         world.add_block_entity(block_entity);
-        if scheduled {
-            if delayed_repeat {
-                world.level.ensure_repeating_command_block_ready(pos);
-            } else {
-                Self::schedule_tick(world, edit.block, pos);
-            }
+        if delayed_repeat && active {
+            world.level.ensure_repeating_command_block_ready(pos);
+        } else if pending_armed {
+            world.level.ensure_command_block_ready(edit.block, pos);
+        } else if schedule_legacy {
+            Self::schedule_tick(world, edit.block, pos);
         }
         true
     }
@@ -175,17 +194,61 @@ impl CommandBlock {
         RepeatCountdown::start(timing, world.command_block_tick())
     }
 
-    pub(crate) fn restore_repeating_tick(world: &World, command: &CommandBlockEntity) {
-        let pos = command.position;
-        if !command.timing.has_delay()
-            || world.get_block(&pos).id != BlockId::REPEATING_COMMAND_BLOCK
+    fn edited_pending(
+        world: &World,
+        kind: BlockId,
+        timing: CommandBlockTiming,
+        active: bool,
+        previous: Option<&CommandBlockEntity>,
+    ) -> PendingCommands {
+        if !timing.has_delay()
+            || !active
+            || !matches!(kind, BlockId::COMMAND_BLOCK | BlockId::CHAIN_COMMAND_BLOCK)
         {
+            return PendingCommands::empty();
+        }
+        if let Some(previous) =
+            previous.filter(|p| p.timing.delay() == timing.delay() && p.is_active())
+        {
+            return previous.pending_commands().clone();
+        }
+        if kind == BlockId::COMMAND_BLOCK {
+            PendingCommands::impulse(timing.delay(), world.command_block_tick())
+        } else {
+            PendingCommands::empty()
+        }
+    }
+
+    fn pending_for(command: &CommandBlockEntity, kind: BlockId) -> bool {
+        let pending = command.pending_commands();
+        match kind {
+            BlockId::COMMAND_BLOCK => pending.has_impulse(),
+            BlockId::CHAIN_COMMAND_BLOCK => pending.has_chain(),
+            _ => false,
+        }
+    }
+
+    pub(crate) fn restore_scheduled_tick(world: &World, command: &CommandBlockEntity) {
+        if !command.timing.has_delay() {
+            return;
+        }
+        let pos = command.position;
+        let block = world.get_block(&pos);
+        if block.id != BlockId::REPEATING_COMMAND_BLOCK {
+            if Self::pending_for(command, block.id) {
+                if command.is_active() {
+                    world.level.ensure_command_block_ready(block, pos);
+                } else {
+                    *command.pending_commands() = PendingCommands::empty();
+                    world.persist_command_block_timers(command);
+                }
+            }
             return;
         }
         if !command.is_active() {
             if command.countdown().is_armed() {
                 command.set_countdown(RepeatCountdown::default());
-                world.persist_command_block_countdown(command);
+                world.persist_command_block_timers(command);
             }
             return;
         }
@@ -195,7 +258,7 @@ impl CommandBlock {
                 command.timing,
                 world.command_block_tick(),
             ));
-            world.persist_command_block_countdown(command);
+            world.persist_command_block_timers(command);
         }
         world.level.ensure_repeating_command_block_ready(pos);
     }
@@ -268,19 +331,39 @@ impl CommandBlock {
                 RepeatCountdown::default()
             };
             command_block.set_countdown(countdown);
-            if world.persist_command_block_countdown(command_block) && countdown.is_armed() {
+            if world.persist_command_block_timers(command_block) && countdown.is_armed() {
                 world.level.ensure_repeating_command_block_ready(*pos);
             }
             return;
         }
 
-        if block.id == BlockId::REPEATING_COMMAND_BLOCK
-            && !command_block.is_active()
+        if command_block.timing.has_delay() {
+            *command_block.pending_commands() = Self::edited_pending(
+                world,
+                block.id,
+                command_block.timing,
+                command_block.is_active(),
+                previous,
+            );
+            if world.persist_command_block_timers(command_block)
+                && Self::pending_for(command_block, block.id)
+            {
+                world.level.ensure_command_block_ready(block, *pos);
+            }
+            return;
+        }
+
+        let manual_impulse =
+            block.id == BlockId::COMMAND_BLOCK && !command_block.auto.load(Ordering::Relaxed);
+        if matches!(
+            block.id,
+            BlockId::COMMAND_BLOCK | BlockId::REPEATING_COMMAND_BLOCK
+        ) && (!command_block.is_active() || manual_impulse)
             && previous.is_some_and(|prev| prev.timing.has_delay())
         {
             // A queued delayed wake can still arrive after the edit changes its timing to zero.
             command_block.condition_met.store(false, Ordering::Release);
-            world.persist_command_block_countdown(command_block);
+            world.persist_command_block_timers(command_block);
         }
 
         // The ordinary Java path schedules an unpowered, newly automatic non-chain block.
@@ -326,8 +409,27 @@ impl CommandBlock {
                     RepeatCountdown::default()
                 };
                 command_block.set_countdown(countdown);
-                if world.persist_command_block_countdown(command_block) && countdown.is_armed() {
+                if world.persist_command_block_timers(command_block) && countdown.is_armed() {
                     world.level.ensure_repeating_command_block_ready(*pos);
+                }
+            }
+            return;
+        }
+        if command_block.timing.has_delay() {
+            if !command_block.auto.load(Ordering::Relaxed) {
+                let start_impulse = powered && block.id == BlockId::COMMAND_BLOCK;
+                if start_impulse {
+                    *command_block.pending_commands() = PendingCommands::impulse(
+                        command_block.timing.delay(),
+                        world.command_block_tick(),
+                    );
+                } else if !powered {
+                    *command_block.pending_commands() = PendingCommands::empty();
+                }
+                if world.persist_command_block_timers(command_block) && start_impulse {
+                    world
+                        .level
+                        .ensure_command_block_ready(&Block::COMMAND_BLOCK, *pos);
                 }
             }
             return;
@@ -370,63 +472,138 @@ impl CommandBlock {
         }
     }
 
-    fn chain_execute(server: &Arc<Server>, world: &Arc<World>, start: BlockPos) {
-        let mut i = u16::MAX;
-        let mut pos = start;
+    fn execute_current_command(
+        server: &Arc<Server>,
+        world: &Arc<World>,
+        block_entity: &Arc<dyn BlockEntity>,
+        command_entity: &CommandBlockEntity,
+    ) {
+        let previous = command_entity.success_count.load(Ordering::Acquire);
+        let command = command_entity
+            .command
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        Self::execute(server, world.clone(), block_entity.clone(), &command);
+        if command_entity.success_count.load(Ordering::Acquire) != previous {
+            world.persist_command_block_timers(command_entity);
+        }
+    }
 
-        while i > 0 {
-            let command_blocks_work = { world.level_info.load().game_rules.command_blocks_work };
-            if !command_blocks_work {
+    fn clear_success(world: &World, command: &CommandBlockEntity) {
+        if command.success_count.swap(0, Ordering::AcqRel) != 0 {
+            world.persist_command_block_timers(command);
+        }
+    }
+
+    fn chain_execute(
+        server: &Arc<Server>,
+        world: &Arc<World>,
+        start: BlockPos,
+        mut remaining: u16,
+    ) {
+        let mut pos = start;
+        while remaining != 0 {
+            if !world.level_info.load().game_rules.command_blocks_work {
                 return;
             }
-            let (block, state_id) = world.get_block_and_state_id(&pos);
 
-            if block.id != Block::CHAIN_COMMAND_BLOCK.id {
-                break;
+            let (block, state_id) = world.get_block_and_state_id(&pos);
+            if block.id != BlockId::CHAIN_COMMAND_BLOCK {
+                return;
             }
+
             let Some(block_entity) = world.get_block_entity(&pos) else {
                 warn!("Missing command block entity");
-                break;
+                return;
             };
-
             let Some(command_entity) = block_entity.as_any().downcast_ref::<CommandBlockEntity>()
             else {
                 warn!("Block entity at {} is not a command block", pos);
-                break;
+                return;
             };
-            let powered = command_entity.powered.load(Ordering::Relaxed);
-            let auto = command_entity.auto.load(Ordering::Relaxed);
             let props = CommandBlockLikeProperties::from_state_id(state_id);
+            remaining -= 1;
 
-            if powered || auto {
-                let condition_met = Self::mark_condition_met(world, command_entity, &pos);
-                if condition_met {
-                    let command = command_entity
-                        .command
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .clone();
-                    let Some(entity) = world.get_block_entity(&pos) else {
-                        warn!("Command block entity disappeared during execution");
-                        break;
-                    };
-                    Self::execute(server, world.clone(), entity, &command);
+            if command_entity.is_active() {
+                if command_entity.timing.has_delay() {
+                    let queued = command_entity.pending_commands().enqueue_chain(
+                        command_entity.timing.delay(),
+                        world.command_block_tick(),
+                        remaining,
+                    );
+                    if !queued {
+                        warn!(position = %pos, "Command block chain reached its pending activation limit");
+                    } else if world.persist_command_block_timers(command_entity) {
+                        world.level.ensure_command_block_ready(block, pos);
+                    }
+                    return;
+                }
+                if Self::mark_condition_met(world, command_entity, &pos) {
+                    Self::execute_current_command(server, world, &block_entity, command_entity);
                 } else if props.conditional {
-                    command_entity.success_count.store(0, Ordering::Release);
+                    Self::clear_success(world, command_entity);
                 }
             }
 
-            // Vanilla follows each chain block's own FACING, allowing chains to turn.
             pos = pos.offset(props.facing.to_block_direction().to_offset());
-
-            i -= 1;
-            if i == 0 {
-                warn!(
-                    "Command block chain executed {} times (the maximum)!",
-                    u16::MAX
-                );
-            }
         }
+
+        warn!("Command block chain reached its length limit of {MAX_CHAIN_STEPS}");
+    }
+
+    fn tick_pending_command(
+        world: &Arc<World>,
+        block: &'static Block,
+        pos: &BlockPos,
+        state_id: BlockStateId,
+        block_entity: &Arc<dyn BlockEntity>,
+        command: &CommandBlockEntity,
+    ) {
+        if !Self::pending_for(command, block.id) {
+            return;
+        }
+        let wake = {
+            let mut pending = command.pending_commands();
+            if command.is_active() {
+                pending.wake(world.command_block_tick())
+            } else {
+                *pending = PendingCommands::empty();
+                PendingWake::Idle
+            }
+        };
+        if !world.persist_command_block_timers(command) {
+            return;
+        }
+        if Self::pending_for(command, block.id) {
+            world.level.continue_command_block_tick(block, *pos);
+        }
+
+        let steps = match wake {
+            PendingWake::Impulse => MAX_CHAIN_STEPS,
+            PendingWake::Chain(steps) => steps,
+            PendingWake::Idle | PendingWake::Waiting => return,
+        };
+        let Some(server) = world.server.upgrade() else {
+            return;
+        };
+
+        let props = CommandBlockLikeProperties::from_state_id(state_id);
+        let condition_met = Self::mark_condition_met(world, command, pos);
+        if condition_met {
+            Self::execute_current_command(&server, world, block_entity, command);
+        } else if props.conditional {
+            Self::clear_success(world, command);
+        }
+        if condition_met || block.id == BlockId::CHAIN_COMMAND_BLOCK {
+            Self::chain_execute(
+                &server,
+                world,
+                pos.offset(props.facing.to_block_direction().to_offset()),
+                steps,
+            );
+        }
+        world.update_neighbour_for_output_signal(pos, block);
     }
 }
 
@@ -491,9 +668,7 @@ impl BlockBehaviour for CommandBlock {
                     return;
                 };
 
-                let delayed_repeat = args.block.id == BlockId::REPEATING_COMMAND_BLOCK
-                    && command_entity.timing.has_delay();
-                if !command_blocks_work && !delayed_repeat {
+                if !command_blocks_work && !command_entity.timing.has_delay() {
                     return;
                 }
 
@@ -531,17 +706,35 @@ impl BlockBehaviour for CommandBlock {
         if !command_blocks_work {
             if delayed_repeat {
                 Self::continue_repeating(args.world, args.position);
+            } else if command_entity.timing.has_delay()
+                && Self::pending_for(command_entity, block.id)
+            {
+                args.world
+                    .level
+                    .continue_command_block_tick(block, *args.position);
             }
             return;
         }
+        if !delayed_repeat && command_entity.timing.has_delay() {
+            Self::tick_pending_command(
+                args.world,
+                block,
+                args.position,
+                state_id,
+                &block_entity,
+                command_entity,
+            );
+            return;
+        }
+
         if delayed_repeat {
             match command_entity.advance_repeat(args.world.command_block_tick()) {
                 RepeatWake::Idle => {
-                    args.world.persist_command_block_countdown(command_entity);
+                    args.world.persist_command_block_timers(command_entity);
                     return;
                 }
                 RepeatWake::Waiting => {
-                    if args.world.persist_command_block_countdown(command_entity) {
+                    if args.world.persist_command_block_timers(command_entity) {
                         args.world
                             .level
                             .continue_repeating_command_block_tick(*args.position);
@@ -560,7 +753,7 @@ impl BlockBehaviour for CommandBlock {
 
         let should_execute = if delayed_repeat {
             let condition_met = Self::mark_condition_met(args.world, command_entity, args.position);
-            if !args.world.persist_command_block_countdown(command_entity) {
+            if !args.world.persist_command_block_timers(command_entity) {
                 return;
             }
             condition_met
@@ -577,22 +770,16 @@ impl BlockBehaviour for CommandBlock {
         };
 
         if should_execute {
-            let command = command_entity
-                .command
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .clone();
-            let world = args.world.clone();
-            let position = *args.position;
-            let facing = props.facing;
-            Self::execute(&server, world.clone(), block_entity.clone(), &command);
+            Self::execute_current_command(&server, args.world, &block_entity, command_entity);
             Self::chain_execute(
                 &server,
-                &world,
-                position.offset(facing.to_block_direction().to_offset()),
+                args.world,
+                args.position
+                    .offset(props.facing.to_block_direction().to_offset()),
+                MAX_CHAIN_STEPS,
             );
         } else if props.conditional {
-            command_entity.success_count.store(0, Ordering::Release);
+            Self::clear_success(args.world, command_entity);
         }
 
         if block.id == BlockId::REPEATING_COMMAND_BLOCK {

@@ -1876,11 +1876,16 @@ impl Level {
 
     /// Continues a repeating command after the world has collected this tick's callbacks.
     pub fn continue_repeating_command_block_tick(&self, block_pos: BlockPos) {
+        self.continue_command_block_tick(&Block::REPEATING_COMMAND_BLOCK, block_pos);
+    }
+
+    /// Continues a command block after the world has collected this tick's callbacks.
+    pub fn continue_command_block_tick(&self, block: &'static Block, block_pos: BlockPos) {
         let sub_tick_order = self.next_scheduled_tick_order();
         self.schedule_chunk_tick(block_pos, |chunk| {
             chunk.block_ticks.schedule_ready_tick(OrderedTick {
                 sub_tick_order,
-                ..OrderedTick::new(block_pos, &Block::REPEATING_COMMAND_BLOCK)
+                ..OrderedTick::new(block_pos, block)
             });
         });
     }
@@ -1893,6 +1898,19 @@ impl Level {
                 sub_tick_order,
                 ..OrderedTick::new(block_pos, &Block::REPEATING_COMMAND_BLOCK)
             });
+        });
+    }
+
+    /// Restores or starts a command block's world countdown, replacing its old ring delay.
+    pub fn ensure_command_block_ready(&self, block: &'static Block, block_pos: BlockPos) {
+        let sub_tick_order = self.next_scheduled_tick_order();
+        self.schedule_chunk_tick(block_pos, |chunk| {
+            chunk
+                .block_ticks
+                .ensure_ready_tick_replacing_delay(OrderedTick {
+                    sub_tick_order,
+                    ..OrderedTick::new(block_pos, block)
+                });
         });
     }
 

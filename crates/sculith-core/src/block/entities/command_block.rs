@@ -1,5 +1,5 @@
 use std::sync::{
-    Mutex as StdMutex,
+    Mutex as StdMutex, MutexGuard,
     atomic::{AtomicBool, AtomicU32, Ordering},
 };
 
@@ -7,6 +7,9 @@ use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 
 use super::BlockEntity;
+
+mod delayed;
+pub(crate) use delayed::{MAX_CHAIN_STEPS, PENDING_COMMANDS_TAG, PendingCommands, PendingWake};
 
 pub(crate) const REPEAT_COUNTDOWN_TAG: &str = "SculithRepeatCountdown";
 
@@ -26,6 +29,10 @@ impl CommandBlockTiming {
 
     pub(crate) const fn has_delay(self) -> bool {
         self.delay != 0
+    }
+
+    pub(crate) const fn delay(self) -> u32 {
+        self.delay
     }
 
     fn read(nbt: &NbtCompound) -> Self {
@@ -100,6 +107,7 @@ pub struct CommandBlockEntity {
     pub success_count: AtomicU32,
     pub(crate) timing: CommandBlockTiming,
     pub(crate) repeat_countdown: StdMutex<RepeatCountdown>,
+    pub(crate) pending: StdMutex<PendingCommands>,
 }
 
 impl CommandBlockEntity {
@@ -121,6 +129,7 @@ impl CommandBlockEntity {
                 remaining: 0,
                 last_world_tick: 0,
             }),
+            pending: StdMutex::new(PendingCommands::empty()),
         }
     }
 
@@ -161,6 +170,28 @@ impl CommandBlockEntity {
             } else {
                 nbt.put_int(REPEAT_COUNTDOWN_TAG, remaining);
             }
+        }
+    }
+
+    pub(crate) fn pending_commands(&self) -> MutexGuard<'_, PendingCommands> {
+        self.pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn set_command_text(&self, text: &str) {
+        let mut command = self
+            .command
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        command.clear();
+        command.push_str(text);
+    }
+
+    pub(crate) fn write_timers(&self, nbt: &mut NbtCompound) {
+        if self.timing.has_delay() {
+            self.write_countdown(nbt);
+            self.pending_commands().write(nbt);
         }
     }
 
@@ -219,6 +250,7 @@ impl BlockEntity for CommandBlockEntity {
         let success_count =
             AtomicU32::new(nbt.get_int("SuccessCount").unwrap_or(0).cast_unsigned());
         let timing = CommandBlockTiming::read(nbt);
+        let pending = PendingCommands::read(nbt, timing.delay());
         let remaining = nbt
             .get_int(REPEAT_COUNTDOWN_TAG)
             .and_then(|value| u32::try_from(value).ok())
@@ -240,6 +272,7 @@ impl BlockEntity for CommandBlockEntity {
                 remaining,
                 last_world_tick: 0,
             }),
+            pending: StdMutex::new(pending),
         }
     }
 

@@ -1,7 +1,7 @@
 use crate::block::entities::{
     BlockEntity, block_entity_from_nbt,
     campfire::CampfireBlockEntity,
-    command_block::{CommandBlockEntity, REPEAT_COUNTDOWN_TAG},
+    command_block::{CommandBlockEntity, PENDING_COMMANDS_TAG, REPEAT_COUNTDOWN_TAG},
 };
 use crossbeam::channel::Receiver;
 use dashmap::DashMap;
@@ -937,7 +937,7 @@ impl World {
         let mut nbt = NbtCompound::new();
         block_entity.write_internal(&mut nbt);
         if let Some(command) = block_entity.as_any().downcast_ref::<CommandBlockEntity>() {
-            command.write_countdown(&mut nbt);
+            command.write_timers(&mut nbt);
         }
         if let Some(custom_data) = self
             .custom_block_entity_data
@@ -7393,6 +7393,7 @@ impl World {
 
         let mut load_nbt = tag.clone();
         load_nbt.child_tags.remove(REPEAT_COUNTDOWN_TAG);
+        load_nbt.child_tags.remove(PENDING_COMMANDS_TAG);
         load_nbt.put_string("id", existing.resource_location().to_string());
         load_nbt.put_int("x", pos.0.x);
         load_nbt.put_int("y", pos.0.y);
@@ -7403,12 +7404,24 @@ impl World {
         reloaded.write_nbt(&mut after);
         let changed = before != after;
 
-        reloaded.set_world(Arc::downgrade(self));
-        self.add_block_entity(reloaded.clone());
-        let full_nbt = self.block_entity_save_data(reloaded.as_ref());
-        self.add_block_entity_nbt(pos, &full_nbt);
-
-        reloaded.on_nbt_loaded(self, Some(existing.as_ref()));
+        if let Some(current) = existing.as_any().downcast_ref::<CommandBlockEntity>()
+            && current.timing.has_delay()
+            && let Some(command) = after.get_string("Command")
+            && before.child_tags.len() == after.child_tags.len()
+            && before.child_tags.iter().all(|(key, value)| {
+                key.as_ref() == "Command" || after.child_tags.get(key) == Some(value)
+            })
+        {
+            // Retain the actor that already owns the pending scheduler callbacks.
+            current.set_command_text(command);
+            self.update_block_entity(&existing);
+        } else {
+            reloaded.set_world(Arc::downgrade(self));
+            self.add_block_entity(reloaded.clone());
+            let full_nbt = self.block_entity_save_data(reloaded.as_ref());
+            self.add_block_entity_nbt(pos, &full_nbt);
+            reloaded.on_nbt_loaded(self, Some(existing.as_ref()));
+        }
         let current_state_id = self.get_block_state_id(&pos);
         self.send_block_updated(&pos, current_state_id, current_state_id);
         if current_state_id.has_analog_output_signal() {
@@ -7749,13 +7762,13 @@ impl World {
                 continue;
             };
             if let Some(command) = entity.as_any().downcast_ref::<CommandBlockEntity>() {
-                CommandBlock::restore_repeating_tick(self, command);
+                CommandBlock::restore_scheduled_tick(self, command);
             }
         }
     }
 
-    /// Keeps the save copy current while a delayed command waits without publishing an actor update.
-    pub(crate) fn persist_command_block_countdown(&self, command: &CommandBlockEntity) -> bool {
+    /// Saves timers and command results without publishing an actor update.
+    pub(crate) fn persist_command_block_timers(&self, command: &CommandBlockEntity) -> bool {
         let pos = command.position;
         let chunk_pos = pos.chunk_position();
         self.level
@@ -7776,7 +7789,7 @@ impl World {
                 if !current.is_some_and(|current| std::ptr::eq(current, command)) {
                     return false;
                 }
-                command.write_countdown(saved);
+                command.write_timers(saved);
                 let powered = command.powered.load(Relaxed);
                 if saved.get_bool("powered") != Some(powered) {
                     saved.put_bool("powered", powered);
@@ -7784,6 +7797,10 @@ impl World {
                 let condition_met = command.condition_met.load(Relaxed);
                 if saved.get_bool("conditionMet") != Some(condition_met) {
                     saved.put_bool("conditionMet", condition_met);
+                }
+                let success = command.success_count.load(Relaxed).cast_signed();
+                if saved.get_int("SuccessCount") != Some(success) {
+                    saved.put_int("SuccessCount", success);
                 }
                 chunk.mark_dirty(true);
                 true
@@ -7803,7 +7820,7 @@ impl World {
             full_nbt.put_int("y", block_pos.0.y);
             full_nbt.put_int("z", block_pos.0.z);
             if let Some(command) = block_entity.as_any().downcast_ref::<CommandBlockEntity>() {
-                command.write_countdown(&mut full_nbt);
+                command.write_timers(&mut full_nbt);
             }
             self.add_block_entity_nbt(block_pos, &full_nbt);
             self.broadcast_to_chunk(
