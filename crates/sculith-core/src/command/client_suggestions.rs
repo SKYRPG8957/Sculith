@@ -1,3 +1,6 @@
+use indexmap::IndexSet;
+use rustc_hash::FxBuildHasher;
+use sculith_data::item::Item;
 use sculith_protocol::{
     bedrock::client::CommandPermissionLevel,
     codec::{var_int::VarInt, var_uint::VarUInt},
@@ -5,7 +8,7 @@ use sculith_protocol::{
         ArgumentType, CCommands, ProtoNode, ProtoNodeType, StringProtoArgBehavior,
     },
 };
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use crate::command::{
     CommandSource,
@@ -149,7 +152,7 @@ pub fn send_c_commands_packet(
 }
 
 struct BuilderContext<'a> {
-    enum_values: &'a mut Vec<String>,
+    enum_values: &'a mut IndexSet<String, FxBuildHasher>,
     enums: &'a mut Vec<EnumData>,
     source: &'a CommandSource,
     signature_id: NodeId,
@@ -162,6 +165,18 @@ const BEDROCK_MAX_OVERLOADS: usize = 250;
 const BEDROCK_MAX_COMMAND_NAME_BYTES: usize = 1000;
 const BEDROCK_MAX_CHAIN_TABLES: usize = 16;
 const BEDROCK_MAX_CHAIN_RELATIONSHIPS: usize = 32;
+
+static GIVE_ITEM_NAMES: LazyLock<Vec<String>> = LazyLock::new(|| {
+    let mut names = Vec::new();
+    for item in (0..=u16::MAX).filter_map(Item::from_id) {
+        names.push(item.registry_key.to_owned());
+        if !item.registry_key.contains(':') {
+            names.push(format!("minecraft:{}", item.registry_key));
+        }
+    }
+    names.sort_unstable();
+    names
+});
 
 pub fn send_bedrock_commands_packet(
     player: &Arc<Player>,
@@ -186,9 +201,9 @@ fn build_bedrock_catalog(
     dispatcher: &CommandDispatcher,
     source: &CommandSource,
 ) -> CAvailableCommands {
-    let mut enum_values: Vec<String> = Vec::new();
+    let mut enum_values = IndexSet::default();
     let mut enums: Vec<EnumData> = Vec::new();
-    let mut chained_subcommand_values = Vec::new();
+    let mut chained_subcommand_values = IndexSet::default();
     let mut chained_subcommand_data = Vec::new();
     let mut commands: Vec<CommandData> = Vec::new();
     let tree_nodes: Vec<&AttachedNode> = dispatcher.tree.iter().collect();
@@ -260,6 +275,7 @@ fn build_bedrock_catalog(
             name == "gamerule" && child_id == signature_id,
             &mut ctx,
         );
+        add_give_item_overloads(signature, dispatcher, &mut overloads, &mut ctx);
         let chain = (ctx.has_chain
             && overloads.len() <= BEDROCK_MAX_OVERLOADS
             && chained_subcommand_data.len() < BEDROCK_MAX_CHAIN_TABLES
@@ -300,8 +316,8 @@ fn build_bedrock_catalog(
     }
 
     CAvailableCommands {
-        enum_values,
-        chained_subcommand_values,
+        enum_values: enum_values.into_iter().collect(),
+        chained_subcommand_values: chained_subcommand_values.into_iter().collect(),
         post_fixes: Vec::new(),
         chained_subcommand_data,
         enum_data: enums,
@@ -309,6 +325,59 @@ fn build_bedrock_catalog(
         soft_enums: Vec::new(),
         constraints: Vec::new(),
     }
+}
+
+fn add_give_item_overloads(
+    signature: &AttachedNode,
+    dispatcher: &CommandDispatcher,
+    overloads: &mut Vec<OverloadData>,
+    ctx: &mut BuilderContext,
+) {
+    if !matches!(signature, AttachedNode::Command(command) if command.meta.literal == "give") {
+        return;
+    }
+    let Some(item_id) = signature
+        .children_ref()
+        .get("targets")
+        .and_then(|target_id| dispatcher.tree[*target_id].children_ref().get("item"))
+    else {
+        return;
+    };
+    if !matches!(
+        &dispatcher.tree[*item_id],
+        AttachedNode::Argument(argument)
+            if matches!(argument.meta.argument_type.client_side_parser(), ArgumentType::ItemStack)
+    ) {
+        return;
+    }
+
+    let mut item_overloads: Vec<_> = overloads
+        .iter()
+        .filter(|overload| {
+            matches!(
+                overload.parameter_data.as_slice(),
+                [target, item, ..] if target.name == "targets" && item.name == "item"
+                    && target.parse_symbol == arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_TARGET
+                    && item.parse_symbol == arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_STRING
+            )
+        })
+        .map(|overload| OverloadData {
+            is_chaining: overload.is_chaining,
+            parameter_data: overload.parameter_data.clone(),
+        })
+        .collect();
+    if item_overloads.is_empty() || overloads.len() + item_overloads.len() > BEDROCK_MAX_OVERLOADS {
+        return;
+    }
+    let item_symbol = bedrock_enum_symbol(ctx, "Item", &GIVE_ITEM_NAMES);
+    for overload in &mut item_overloads {
+        let item = &mut overload.parameter_data[1];
+        item.parse_symbol = item_symbol;
+        item.options = param_options::HAS_SEMANTIC_CONSTRAINT;
+    }
+    // Keep the existing string branches for bracketed item components.
+    item_overloads.append(overloads);
+    *overloads = item_overloads;
 }
 
 fn raw_bedrock_overload(is_optional: bool) -> OverloadData {
@@ -414,7 +483,7 @@ fn build_chained_subcommand(
     name: &str,
     overloads: &mut [OverloadData],
     ctx: &BuilderContext,
-    names: &mut Vec<String>,
+    names: &mut IndexSet<String, FxBuildHasher>,
 ) -> ChainedSubcommandData {
     let mut relationships: Vec<ChainedSubcommandRelationship> = Vec::new();
     for overload in overloads {
@@ -491,19 +560,22 @@ fn collect_overloads_from_attached(
             continue;
         }
 
-        let param = match node {
-            AttachedNode::Literal(lit) => bedrock_literal_parameter(&lit.meta.literal, ctx),
-            AttachedNode::Command(cmd) => bedrock_literal_parameter(&cmd.meta.literal, ctx),
-            AttachedNode::Argument(arg) => ParamData {
-                name: arg.meta.name.to_string(),
-                parse_symbol: bedrock_param_type(&arg.meta.argument_type.client_side_parser(), ctx),
-                is_optional: false,
-                options: 0,
-            },
-            AttachedNode::Root(_) => continue,
-        };
         let mut params = current_params.to_vec();
-        params.push(param);
+        match node {
+            AttachedNode::Literal(lit) => {
+                params.push(bedrock_literal_parameter(&lit.meta.literal, ctx));
+            }
+            AttachedNode::Command(cmd) => {
+                params.push(bedrock_literal_parameter(&cmd.meta.literal, ctx));
+            }
+            AttachedNode::Argument(arg) => append_bedrock_argument(
+                &mut params,
+                &arg.meta.name,
+                &arg.meta.argument_type.client_side_parser(),
+                ctx,
+            ),
+            AttachedNode::Root(_) => continue,
+        }
         let executable = node.command().is_some();
         let redirect = node.redirect();
         let chains = redirect == Some(Redirection::Local(ctx.signature_id))
@@ -551,6 +623,26 @@ fn collect_overloads_from_attached(
     }
 }
 
+fn append_bedrock_argument(
+    params: &mut Vec<ParamData>,
+    name: &str,
+    argument: &ArgumentType,
+    ctx: &mut BuilderContext,
+) {
+    let names: &[&str] = match argument {
+        ArgumentType::Rotation => &["yaw", "pitch"],
+        ArgumentType::Vec2 => &["x", "z"],
+        _ => std::slice::from_ref(&name),
+    };
+    let parse_symbol = bedrock_param_type(argument, ctx);
+    params.extend(names.iter().map(|&name| ParamData {
+        name: name.to_owned(),
+        parse_symbol,
+        is_optional: false,
+        options: 0,
+    }));
+}
+
 fn bedrock_literal_parameter(name: &str, ctx: &mut BuilderContext) -> ParamData {
     ParamData {
         name: name.to_string(),
@@ -579,20 +671,15 @@ fn bedrock_enum_symbol(ctx: &mut BuilderContext, name: &str, values: &[impl AsRe
     arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_ENUM | index as u32
 }
 
-fn ensure_enum_value(enum_values: &mut Vec<String>, value: &str) -> u32 {
-    let index = enum_values
-        .iter()
-        .position(|v| v == value)
-        .unwrap_or_else(|| {
-            enum_values.push(value.to_string());
-            enum_values.len() - 1
-        });
-    index as u32
+fn ensure_enum_value(enum_values: &mut IndexSet<String, FxBuildHasher>, value: &str) -> u32 {
+    enum_values
+        .get_index_of(value)
+        .unwrap_or_else(|| enum_values.insert_full(value.to_owned()).0) as u32
 }
 
 fn ensure_command_enum(
     enums: &mut Vec<EnumData>,
-    enum_values: &mut Vec<String>,
+    enum_values: &mut IndexSet<String, FxBuildHasher>,
     name: &str,
     values: &[impl AsRef<str>],
 ) -> usize {
@@ -622,8 +709,9 @@ fn bedrock_param_type(arg: &ArgumentType, ctx: &mut BuilderContext) -> u32 {
         | ArgumentType::GameProfile
         | ArgumentType::ScoreHolder { .. } => arg_types::ARG_TYPE_TARGET,
         ArgumentType::BlockPos | ArgumentType::ColumnPos => arg_types::ARG_TYPE_BLOCK_POS,
-        ArgumentType::Vec3 | ArgumentType::Vec2 | ArgumentType::Rotation | ArgumentType::Angle => {
-            arg_types::ARG_TYPE_ENTITY_POS
+        ArgumentType::Vec3 => arg_types::ARG_TYPE_ENTITY_POS,
+        ArgumentType::Vec2 | ArgumentType::Rotation | ArgumentType::Angle => {
+            arg_types::ARG_TYPE_VALUE
         }
         ArgumentType::String(StringProtoArgBehavior::GreedyPhrase) => arg_types::ARG_TYPE_RAW_TEXT,
         ArgumentType::Message => arg_types::ARG_TYPE_MESSAGE,
@@ -676,6 +764,84 @@ mod tests {
             .iter()
             .map(|&value| catalog.enum_values[value as usize].as_str())
             .collect()
+    }
+
+    fn assert_give_item_suggestions(stock: &CAvailableCommands) -> io::Result<()> {
+        let give = advertised(stock, "give")?;
+        let value = arg_flags::ARG_FLAG_VALID;
+        let mut shapes = BTreeSet::new();
+        for overload in &give.overloads {
+            let [target, item, rest @ ..] = overload.parameter_data.as_slice() else {
+                return Err(io::Error::other("expected target and item arguments"));
+            };
+            assert_eq!(target.parse_symbol, value | arg_types::ARG_TYPE_TARGET);
+            assert_eq!(item.name, "item");
+            assert!(!item.is_optional);
+            let typed = item.parse_symbol != value | arg_types::ARG_TYPE_STRING;
+            if typed {
+                assert_eq!(item.options, param_options::HAS_SEMANTIC_CONSTRAINT);
+                let names = choices(stock, item.parse_symbol);
+                assert_eq!(names.len(), GIVE_ITEM_NAMES.len());
+                assert!(names.contains("diamond_sword") && names.contains("minecraft:bricks"));
+                assert!(
+                    names
+                        .iter()
+                        .all(|name| Item::from_registry_key(name).is_some())
+                );
+            } else {
+                assert_eq!(item.options, 0);
+            }
+            if let [count] = rest {
+                assert_eq!(count.name, "count");
+                assert_eq!(count.parse_symbol, value | arg_types::ARG_TYPE_INT);
+                assert!(!count.is_optional);
+            } else {
+                assert!(rest.is_empty());
+            }
+            assert!(shapes.insert((typed, rest.len())));
+        }
+        assert_eq!(
+            shapes,
+            BTreeSet::from([(false, 0), (false, 1), (true, 0), (true, 1)])
+        );
+        assert_eq!(
+            stock
+                .enum_data
+                .iter()
+                .filter(|data| data.name == "Item")
+                .count(),
+            1
+        );
+        Ok(())
+    }
+
+    fn assert_coordinate_suggestions(
+        stock: &CAvailableCommands,
+        execute: &CommandData,
+    ) -> io::Result<()> {
+        let relative_value = arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_VALUE;
+        assert!(execute.overloads.iter().any(|overload| {
+            let [rotated, yaw, pitch, chain] = overload.parameter_data.as_slice() else {
+                return false;
+            };
+            rotated.name == "rotated"
+                && (yaw.name.as_str(), pitch.name.as_str()) == ("yaw", "pitch")
+                && [yaw, pitch].iter().all(|param| {
+                    param.parse_symbol == relative_value && !param.is_optional && param.options == 0
+                })
+                && chain.parse_symbol & arg_flags::ARG_FLAG_CHAINED_COMMAND != 0
+                && chain.options == param_options::AS_CHAINED_COMMAND
+                && !chain.is_optional
+        }));
+
+        let spreadplayers = advertised(stock, "spreadplayers")?;
+        assert!(spreadplayers.overloads.iter().all(|overload| {
+            matches!(overload.parameter_data.as_slice(), [x, z, ..]
+                if (x.name.as_str(), z.name.as_str()) == ("x", "z")
+                    && x.parse_symbol == relative_value && z.parse_symbol == relative_value
+                    && !x.is_optional && !z.is_optional)
+        }));
+        Ok(())
     }
 
     fn assert_stock_catalog(stock: &CAvailableCommands) -> io::Result<()> {
@@ -744,11 +910,8 @@ mod tests {
             integer_value.parse_symbol,
             arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_INT
         );
-        assert!(advertised(stock, "give")?.overloads.iter().any(|overload| {
-            overload.parameter_data.first().is_some_and(|param| {
-                param.parse_symbol == arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_TARGET
-            })
-        }));
+        assert_coordinate_suggestions(stock, execute)?;
+        assert_give_item_suggestions(stock)?;
         Ok(())
     }
 
@@ -757,6 +920,21 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let directory = tempfile::tempdir()?;
         let (server, world, player, client) = play_input_session(&directory).await;
+        player.permission_lvl.store(PermissionLvl::Zero);
+        let member = CommandSender::Player(player.clone()).into_source(&server);
+        let member_catalog = build_bedrock_catalog(&server.command_dispatcher.load(), &member);
+        assert!(
+            member_catalog
+                .commands
+                .iter()
+                .all(|command| command.name != "give")
+        );
+        assert!(
+            member_catalog
+                .enum_data
+                .iter()
+                .all(|data| data.name != "Item")
+        );
         player.permission_lvl.store(PermissionLvl::Four);
         let source = CommandSender::Player(player).into_source(&server);
         assert_stock_catalog(&build_bedrock_catalog(
