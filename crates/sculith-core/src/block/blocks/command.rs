@@ -38,6 +38,15 @@ pub(crate) struct CommandBlockEdit<'a> {
 }
 
 impl CommandBlock {
+    pub(crate) const fn is_kind(id: BlockId) -> bool {
+        matches!(
+            id,
+            BlockId::COMMAND_BLOCK
+                | BlockId::CHAIN_COMMAND_BLOCK
+                | BlockId::REPEATING_COMMAND_BLOCK
+        )
+    }
+
     pub(crate) fn apply_edit(
         world: &Arc<World>,
         pos: BlockPos,
@@ -46,12 +55,7 @@ impl CommandBlock {
         let Some(old_state) = world.get_block_state_id_if_loaded(&pos) else {
             return false;
         };
-        if !matches!(
-            Block::from_state_id(old_state).id,
-            BlockId::COMMAND_BLOCK
-                | BlockId::CHAIN_COMMAND_BLOCK
-                | BlockId::REPEATING_COMMAND_BLOCK
-        ) {
+        if !Self::is_kind(Block::from_state_id(old_state).id) {
             return false;
         }
         let Some(old_entity) = world.get_block_entity(&pos) else {
@@ -115,6 +119,22 @@ impl CommandBlock {
         world.schedule_block_tick(block, position, delay, TickPriority::Normal);
     }
 
+    fn continue_repeating(world: &World, position: &BlockPos) {
+        if world.get_block(position).id != BlockId::REPEATING_COMMAND_BLOCK {
+            return;
+        }
+        // The command or chain may have edited this block's data while executing.
+        let Some(entity) = world.get_block_entity(position) else {
+            return;
+        };
+        let Some(command) = entity.as_any().downcast_ref::<CommandBlockEntity>() else {
+            return;
+        };
+        if command.powered.load(Ordering::Relaxed) || command.auto.load(Ordering::Relaxed) {
+            world.level.continue_repeating_command_block_tick(*position);
+        }
+    }
+
     fn get_relative_facing(
         world: &World,
         pos: &BlockPos,
@@ -122,12 +142,7 @@ impl CommandBlock {
     ) -> Option<(BlockPos, CommandBlockLikeProperties)> {
         let target_pos = pos.offset(dir.to_block_direction().to_offset());
         let (block, state_id) = world.get_block_and_state_id(&target_pos);
-        if !matches!(
-            block.id,
-            BlockId::COMMAND_BLOCK
-                | BlockId::CHAIN_COMMAND_BLOCK
-                | BlockId::REPEATING_COMMAND_BLOCK
-        ) {
+        if !Self::is_kind(block.id) {
             return None;
         }
 
@@ -394,6 +409,10 @@ impl BlockBehaviour for CommandBlock {
         if !command_blocks_work {
             return;
         }
+        let (block, state_id) = args.world.get_block_and_state_id(args.position);
+        if block.id != args.block.id {
+            return;
+        }
         let Some(block_entity) = args.world.get_block_entity(args.position) else {
             return;
         };
@@ -410,8 +429,6 @@ impl BlockBehaviour for CommandBlock {
             return;
         };
 
-        let block = args.world.get_block(args.position);
-        let state_id = args.world.get_block_state_id(args.position);
         let props = CommandBlockLikeProperties::from_state_id(state_id);
         let was_condition_met = command_entity.condition_met.load(Ordering::Acquire);
 
@@ -446,10 +463,8 @@ impl BlockBehaviour for CommandBlock {
             command_entity.success_count.store(0, Ordering::Release);
         }
 
-        let is_auto = command_entity.auto.load(Ordering::Relaxed);
-        let can_run = command_entity.powered.load(Ordering::Relaxed) || is_auto;
-        if block == &Block::REPEATING_COMMAND_BLOCK && can_run {
-            Self::schedule_tick(args.world, block, *args.position);
+        if block.id == BlockId::REPEATING_COMMAND_BLOCK {
+            Self::continue_repeating(args.world, args.position);
         }
 
         args.world

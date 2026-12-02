@@ -1869,16 +1869,20 @@ impl Level {
             value: unsafe { &*std::ptr::from_ref::<Block>(block) },
         };
 
-        let chunk_pos = block_pos.chunk_position();
-        if self
-            .read_chunk_sync(&chunk_pos, |chunk| {
-                chunk.block_ticks.schedule_tick(&scheduled_tick, tick_order);
-                chunk.mark_dirty(true);
-            })
-            .is_some()
-        {
-            self.chunks_with_scheduled_ticks.insert(chunk_pos);
-        }
+        self.schedule_chunk_tick(block_pos, |chunk| {
+            chunk.block_ticks.schedule_tick(&scheduled_tick, tick_order);
+        });
+    }
+
+    /// Continues a repeating command after the world has collected this tick's callbacks.
+    pub fn continue_repeating_command_block_tick(&self, block_pos: BlockPos) {
+        let sub_tick_order = self.next_scheduled_tick_order();
+        self.schedule_chunk_tick(block_pos, |chunk| {
+            chunk.block_ticks.schedule_ready_tick(OrderedTick {
+                sub_tick_order,
+                ..OrderedTick::new(block_pos, &Block::REPEATING_COMMAND_BLOCK)
+            });
+        });
     }
 
     pub fn schedule_fluid_tick(
@@ -1897,10 +1901,16 @@ impl Level {
             value: unsafe { &*std::ptr::from_ref::<Fluid>(fluid) },
         };
 
+        self.schedule_chunk_tick(block_pos, |chunk| {
+            chunk.fluid_ticks.schedule_tick(&scheduled_tick, tick_order);
+        });
+    }
+
+    fn schedule_chunk_tick(&self, block_pos: BlockPos, schedule: impl Fn(&SyncChunk)) {
         let chunk_pos = block_pos.chunk_position();
         if self
             .read_chunk_sync(&chunk_pos, |chunk| {
-                chunk.fluid_ticks.schedule_tick(&scheduled_tick, tick_order);
+                schedule(chunk);
                 chunk.mark_dirty(true);
             })
             .is_some()

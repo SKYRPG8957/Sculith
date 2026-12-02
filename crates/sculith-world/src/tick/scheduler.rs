@@ -188,6 +188,18 @@ impl<'a, T: std::hash::Hash + Eq> ChunkTickScheduler<&'a T> {
         Self::schedule_locked(&mut inner_guard, tick, sub_tick_order, offset);
     }
 
+    /// Queues a callback for the next ready drain without advancing the timer ring.
+    pub(crate) fn schedule_ready_tick(&self, tick: OrderedTick<&'a T>) {
+        let mut inner_guard = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let inner = inner_guard.get_or_insert_with(Box::default);
+        if inner.queued_ticks.insert((tick.position, tick.value)) {
+            inner.ready.push(tick);
+        }
+    }
+
     pub(crate) fn try_schedule_new_with(
         &self,
         tick: &ScheduledTick<&'a T>,
@@ -346,6 +358,87 @@ impl<T> Default for ChunkTickScheduler<T> {
 mod tests {
     use super::*;
     use crate::tick::TickPriority;
+
+    #[test]
+    fn ready_continuation_drains_once_without_advancing_delayed_work() {
+        let scheduler = ChunkTickScheduler::default();
+        let position = BlockPos::new(12, 64, -3);
+        scheduler.schedule_tick(
+            &ScheduledTick {
+                delay: 0,
+                priority: TickPriority::High,
+                position,
+                value: &1,
+            },
+            3,
+        );
+        assert_eq!(scheduler.step_tick().len(), 1);
+        scheduler.schedule_tick(
+            &ScheduledTick {
+                delay: 1,
+                priority: TickPriority::Normal,
+                position,
+                value: &2,
+            },
+            4,
+        );
+
+        scheduler.schedule_ready_tick(OrderedTick {
+            priority: TickPriority::High,
+            sub_tick_order: 5,
+            position,
+            value: &1,
+        });
+        scheduler.schedule_ready_tick(OrderedTick::new(position, &1));
+        scheduler.schedule_ready_tick(OrderedTick::new(position, &2));
+        assert!(scheduler.is_scheduled(position, &1));
+
+        let ready = scheduler.take_ready();
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0].value, &1);
+        assert_eq!(ready[0].priority, TickPriority::High);
+        assert_eq!(ready[0].sub_tick_order, 5);
+        assert!(!scheduler.is_scheduled(position, &1));
+        assert!(scheduler.take_ready().is_empty());
+        assert!(scheduler.step_tick().is_empty());
+
+        let delayed = scheduler.step_tick();
+        assert_eq!(delayed.len(), 1);
+        assert_eq!(delayed[0].value, &2);
+        assert_eq!(delayed[0].sub_tick_order, 4);
+        assert!(!scheduler.has_ticks());
+    }
+
+    #[test]
+    fn ready_continuation_saves_at_zero_delay_and_can_be_cleared() {
+        let scheduler = ChunkTickScheduler::default();
+        let position = BlockPos::new(12, 64, -3);
+        let neighbour = BlockPos::new(13, 64, -3);
+        scheduler.schedule_ready_tick(OrderedTick {
+            priority: TickPriority::High,
+            sub_tick_order: 3,
+            position,
+            value: &7,
+        });
+
+        let saved = scheduler.to_vec();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].delay, 0);
+        let restarted: ChunkTickScheduler<_> = saved.into_iter().collect();
+        let restored = restarted.step_tick();
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].position, position);
+        assert_eq!(restored[0].value, &7);
+        assert_eq!(restored[0].priority, TickPriority::High);
+
+        scheduler.schedule_ready_tick(OrderedTick::new(neighbour, &7));
+        scheduler.clear_area(&position, &BlockPos::new(13, 65, -2));
+        assert!(!scheduler.is_scheduled(position, &7));
+        let ready = scheduler.take_ready();
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0].position, neighbour);
+        assert!(!scheduler.has_ticks());
+    }
 
     #[test]
     fn region_clock_changes_carry_pending_delays_and_priority() {

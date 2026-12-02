@@ -60,6 +60,7 @@ pub mod village_siege;
 pub mod wandering_trader_spawner;
 
 use crate::block::RandomTickArgs;
+use crate::block::blocks::command::CommandBlock;
 use crate::block::blocks::redstone::{
     buttons::StoneButtonChange, redstone_lamp::RedstoneLamp, target_block::TargetBlock,
 };
@@ -2534,6 +2535,13 @@ impl World {
                 for scheduled_tick in batch {
                     let pos = scheduled_tick.position;
                     let block = world.get_block(&pos);
+                    let scheduled_kind = scheduled_tick.value.id;
+                    if block.id != scheduled_kind
+                        && (CommandBlock::is_kind(block.id)
+                            || CommandBlock::is_kind(scheduled_kind))
+                    {
+                        continue;
+                    }
                     if let Some(sculith_block) = world.block_registry.block_behaviour(block.id) {
                         sculith_block.on_scheduled_tick(OnScheduledTickArgs {
                             world: &world,
