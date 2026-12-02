@@ -37,6 +37,7 @@ use tracing::{debug, error, info, warn};
 use rand::seq::IndexedRandom;
 use rayon::prelude::*;
 use rsa::PublicKey as RsaPublicKey;
+use rustc_hash::{FxBuildHasher, FxHashSet};
 use sculith_protocol::java::client::login::CEncryptionRequest;
 use sculith_protocol::java::client::play::{CChangeDifficulty, CTabList};
 use sculith_protocol::{ClientPacket, java::client::config::CPluginMessage};
@@ -53,8 +54,8 @@ use sculith_world::world_info::{
 };
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU32};
+use std::sync::{Arc, Mutex};
 use std::{fs, io};
 use std::{future::Future, sync::atomic::Ordering, time::Duration};
 use tokio::sync::OnceCell;
@@ -133,6 +134,30 @@ impl Drop for SuspendedPlayerFlushes {
             }
         }
     }
+}
+
+type WorldOpener = fn(&Arc<Server>, String, Dimension) -> Result<Arc<World>, WorldInfoError>;
+
+fn retain_dimension_strings(mut dimension: Dimension) -> Dimension {
+    // Dimension promises static strings. A plugin's literals can disappear
+    // when its library is unloaded, so keep one host-owned copy of each value.
+    static STRINGS: Mutex<FxHashSet<&'static str>> =
+        Mutex::new(FxHashSet::with_hasher(FxBuildHasher));
+    let mut strings = STRINGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut retain = |text: &str| {
+        if let Some(&existing) = strings.get(text) {
+            return existing;
+        }
+        let owned: &'static str = Box::leak(text.to_owned().into_boxed_str());
+        strings.insert(owned);
+        owned
+    };
+    dimension.minecraft_name = retain(dimension.minecraft_name);
+    dimension.infiniburn = retain(dimension.infiniburn);
+    dimension.timelines = dimension.timelines.map(retain);
+    dimension
 }
 
 /// Represents a Minecraft server instance.
@@ -243,6 +268,9 @@ pub struct Server {
     world_info_writer: Arc<dyn WorldInfoWriter>,
     world_operations: SegQueue<WorldOperation>,
     world_openings: world_openings::WorldOpenings,
+    // Native plugins can link a separate Tokio. Start world workers in the host
+    // executable so their code uses the server's runtime, even after plugin unload.
+    world_opener: WorldOpener,
 }
 
 impl Server {
@@ -529,6 +557,7 @@ impl Server {
             world_info_writer: Arc::new(AnvilLevelInfo),
             world_operations: SegQueue::new(),
             world_openings: world_openings::WorldOpenings::default(),
+            world_opener: Self::try_create_world_on_host,
             level_info,
             management_hub,
             storage_root: world_path.clone(),
@@ -711,6 +740,14 @@ impl Server {
         name: String,
         dimension: Dimension,
     ) -> Result<Arc<World>, WorldInfoError> {
+        (self.world_opener)(self, name, dimension)
+    }
+
+    fn try_create_world_on_host(
+        self: &Arc<Self>,
+        name: String,
+        dimension: Dimension,
+    ) -> Result<Arc<World>, WorldInfoError> {
         let root = &self.storage_root;
         // The primary world's existing name still addresses its root directly.
         let uses_primary_root = self.worlds.load().iter().any(|world| {
@@ -765,7 +802,7 @@ impl Server {
         let world = self.open_world(
             world_path.clone(),
             level_info,
-            dimension,
+            retain_dimension_strings(dimension),
             clock,
             ticking_areas,
         );
@@ -792,6 +829,7 @@ impl Server {
         clock: WorldClockSnapshot,
         ticking_areas: Arc<TickingAreas>,
     ) -> Arc<World> {
+        let _runtime = self.runtime.enter();
         let level = Level::with_checkpoint_fence(
             &self.advanced_config.world,
             world_path,

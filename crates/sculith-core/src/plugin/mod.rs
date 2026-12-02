@@ -36,9 +36,9 @@ pub use api::*;
 
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// Bump this whenever the public plugin API or any event layout changes in a way
+/// Bump this whenever the public plugin API or any shared type layout changes in a way
 /// that makes old binary plugins incompatible.
-pub const PLUGIN_API_VERSION: u32 = 56;
+pub const PLUGIN_API_VERSION: u32 = 57;
 
 const PLUGIN_DIR: &str = "./plugins";
 

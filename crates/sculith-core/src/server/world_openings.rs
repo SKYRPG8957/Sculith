@@ -127,7 +127,6 @@ mod tests {
                 let requests = &requests;
                 let server = &server;
                 threads.spawn(move || {
-                    let _runtime = server.runtime.enter();
                     requests.wait();
                     server.try_create_world(name.into(), dimension).unwrap()
                 })

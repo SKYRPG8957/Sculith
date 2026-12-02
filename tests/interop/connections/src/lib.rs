@@ -8,7 +8,8 @@ use std::sync::{
 };
 
 use pumpkin_data::{
-    data_component_impl::EquipmentSlot, entity::EntityType, item::Item, item_stack::ItemStack,
+    Block, data_component_impl::EquipmentSlot, dimension::Dimension, entity::EntityType,
+    item::Item, item_stack::ItemStack,
 };
 use pumpkin_inventory::screen_handler::ScreenHandler;
 use sculith_core::{
@@ -43,6 +44,7 @@ use sculith_protocol::{
     packet::{MultiVersionJavaPacket, Packet},
     serial::PacketRead,
 };
+use sculith_world::chunk_system::ChunkPos;
 
 #[unsafe(no_mangle)]
 pub static SCULITH_API_VERSION: u32 = sculith_core::plugin::PLUGIN_API_VERSION;
@@ -71,6 +73,9 @@ impl Plugin for Connections {
     fn on_load(&self, context: Arc<Context>) -> PluginFuture<'_, Result<(), String>> {
         Box::pin(async move {
             context.init_log();
+            if std::env::var_os("SCULITH_INTEROP_NATIVE_WORLD").is_some() {
+                return check_native_world(&context).await;
+            }
             let observer = Arc::new(Observer(Arc::downgrade(&context)));
             context.register_event::<BedrockConnectionPacketReceivedEvent, _>(
                 observer.clone(),
@@ -153,6 +158,50 @@ impl Plugin for Connections {
             Ok(())
         })
     }
+}
+
+async fn check_native_world(context: &Context) -> Result<(), String> {
+    let name = "interop-native-world";
+    let server = &context.server;
+    let timelines = "#sculith:interop_native_world";
+    let dimension = Dimension {
+        timelines: Some(timelines),
+        ..Dimension::OVERWORLD
+    };
+    let open = || {
+        server
+            .try_create_world(name.into(), dimension.clone())
+            .map_err(|error| error.to_string())
+    };
+    let world = open()?;
+    let primary = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    if world.get_world_name() != name
+        || Arc::ptr_eq(&world, &primary)
+        || !Arc::ptr_eq(&world, &open()?)
+    {
+        return Err("The native plugin did not get the named world owner".into());
+    }
+    if !world
+        .dimension
+        .timelines
+        .is_some_and(|stored| stored == timelines && !std::ptr::eq(stored, timelines))
+    {
+        return Err("The server did not retain a copy of the plugin's dimension settings".into());
+    }
+
+    let floor = world
+        .level
+        .get_or_fetch_chunk(ChunkPos::new(0, 0), |chunk| {
+            chunk
+                .section
+                .get_block_absolute_y(4, world.dimension.min_y, 4)
+        })
+        .await;
+    if floor != Some(Block::BEDROCK.default_state.id) {
+        return Err(format!("The named world's terrain was missing: {floor:?}"));
+    }
+    context.log("PROBE_NATIVE_WORLD_READY");
+    Ok(())
 }
 
 static CLOSE_MUTATED: AtomicBool = AtomicBool::new(false);

@@ -35,3 +35,4 @@ jobs:
       - run: cargo build --locked --release --target wasm32-wasip2 --manifest-path tests/interop/plugin/Cargo.toml
       - run: cargo build --locked -p sculith -p sculith-interop-connections
       - run: python3 tests/interop/world_guard.py target/debug/sculith
+      - run: python3 tests/interop/native_world.py target/debug/sculith target/debug/libsculith_interop_connections.so
