@@ -9,8 +9,8 @@ use crate::entity::ai::util::default_random_pos;
 use crate::entity::predicate::EntityPredicate;
 use crate::entity::{EntityBase, mob::Mob};
 use crate::plugin::api::events::entity::entity_target::TargetReason;
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::entity::EntityType;
+use sculith_data::attributes::Attributes;
+use sculith_data::entity::EntityType;
 
 const FAST_DISTANCE_SQ: f64 = 49.0;
 const HORIZONTAL_RANGE: i32 = 16;
@@ -290,7 +290,7 @@ mod tests {
     use crate::entity::passive::ocelot::OcelotEntity;
     use crate::entity::passive::wolf::WolfEntity;
     use crate::entity::{Entity, EntityBase};
-    use pumpkin_data::Block;
+    use sculith_data::Block;
     use sculith_util::math::position::BlockPos;
     use sculith_util::math::vector2::Vector2;
     use sculith_util::math::vector3::Vector3;

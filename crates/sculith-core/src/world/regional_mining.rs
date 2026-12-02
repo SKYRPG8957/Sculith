@@ -1,11 +1,11 @@
 use std::sync::{Arc, atomic::Ordering::Relaxed};
 
-use pumpkin_data::{
+use rustc_hash::FxHashMap;
+use sculith_data::{
     BlockDirection, BlockStateId, Enchantment, biome::Biome, entity::EntityType, fluid::Fluid,
     item_stack::ItemStack, statistic::StatisticCategory,
 };
-use pumpkin_inventory::Inventory;
-use rustc_hash::FxHashMap;
+use sculith_inventory::Inventory;
 use sculith_util::math::{int_provider::IntProvider, position::BlockPos, vector2::Vector2};
 use sculith_world::level::SyncChunk;
 use uuid::Uuid;
@@ -118,10 +118,7 @@ impl World {
         let mut inventory = player.inventory.main_inventory.try_write().ok()?;
         let tool = inventory.get_mut(slot)?;
         if tool.uid != expected.stack_uid
-            || server
-                .item_registry
-                .get_pumpkin_item(tool.item.id)
-                .is_some()
+            || server.item_registry.item_behaviour(tool.item.id).is_some()
         {
             return None;
         }
@@ -415,7 +412,7 @@ impl World {
 
     pub(super) fn is_plain_regional_block(&self, state: BlockStateId) -> bool {
         self.block_registry
-            .get_pumpkin_block(state.to_block_id())
+            .block_behaviour(state.to_block_id())
             .is_none()
             && Self::get_fluid_from_state_id(state) == &Fluid::EMPTY
     }

@@ -3,8 +3,8 @@ use crate::chunk_system::StagedChunkEnum;
 use crate::generation::Seed;
 use crate::generation::positions::chunk_pos::{start_block_x, start_block_z};
 use crate::generation::proto_chunk::ProtoChunk;
-use pumpkin_data::Block;
-use pumpkin_data::dimension::Dimension;
+use sculith_data::Block;
+use sculith_data::dimension::Dimension;
 
 pub struct FlatGenerator {
     pub seed: u64,
@@ -31,8 +31,8 @@ impl FlatGenerator {
 
     pub fn step_to_biomes(&self, chunk: &mut ProtoChunk) {
         let clean_biome = self.biome.strip_prefix("minecraft:").unwrap_or(&self.biome);
-        let biome_id = pumpkin_data::chunk::Biome::from_name(clean_biome)
-            .map_or(pumpkin_data::chunk::Biome::PLAINS.id, |b| b.id);
+        let biome_id = sculith_data::chunk::Biome::from_name(clean_biome)
+            .map_or(sculith_data::chunk::Biome::PLAINS.id, |b| b.id);
         chunk.flat_biome_map.fill(biome_id);
         chunk.stage = StagedChunkEnum::Biomes;
     }

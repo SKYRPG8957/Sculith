@@ -9,14 +9,14 @@ use crate::{
     entity::player::Player,
     world::World,
 };
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockState, BlockStateId,
     block_properties::CakeLikeProperties,
     game_event::GameEvent,
     sound::{Sound, SoundCategory},
     tag::{self, Taggable},
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::{BlockAccessor, BlockFlags};
 
@@ -29,7 +29,7 @@ pub const fn cake_output_signal(bites: u8) -> u8 {
 /// Vanilla `CakeBlock.FULL_CAKE_SIGNAL`.
 pub const FULL_CAKE_SIGNAL: u8 = cake_output_signal(0);
 
-#[pumpkin_block("minecraft:cake")]
+#[sculith_block("minecraft:cake")]
 pub struct CakeBlock;
 
 impl CakeBlock {
@@ -44,8 +44,8 @@ impl CakeBlock {
             return BlockActionResult::Pass;
         }
         player.increment_stat(
-            pumpkin_data::statistic::StatisticCategory::Custom,
-            pumpkin_data::statistic::CustomStatistic::EatCakeSlice as i32,
+            sculith_data::statistic::StatisticCategory::Custom,
+            sculith_data::statistic::CustomStatistic::EatCakeSlice as i32,
             1,
         );
         player.hunger_manager.eat(player, 2, 0.4);
@@ -101,7 +101,7 @@ impl BlockBehaviour for CakeBlock {
                     args.position.to_centered_f64(),
                 );
                 args.player.increment_stat(
-                    pumpkin_data::statistic::StatisticCategory::Used,
+                    sculith_data::statistic::StatisticCategory::Used,
                     item_id,
                     1,
                 );

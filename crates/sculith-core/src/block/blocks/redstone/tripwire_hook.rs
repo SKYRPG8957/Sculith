@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::{
+use rand::{RngExt, rng};
+use sculith_data::game_event::GameEvent;
+use sculith_data::{
     Block, BlockDirection, BlockStateId, HorizontalFacingExt,
     sound::{Sound, SoundCategory},
 };
-use pumpkin_macros::pumpkin_block;
-use rand::{RngExt, rng};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::{
     tick::TickPriority,
@@ -22,10 +22,10 @@ use crate::{
     world::World,
 };
 
-type TripwireProperties = pumpkin_data::block_properties::TripwireLikeProperties;
-type TripwireHookProperties = pumpkin_data::block_properties::TripwireHookLikeProperties;
+type TripwireProperties = sculith_data::block_properties::TripwireLikeProperties;
+type TripwireHookProperties = sculith_data::block_properties::TripwireHookLikeProperties;
 
-#[pumpkin_block("minecraft:tripwire_hook")]
+#[sculith_block("minecraft:tripwire_hook")]
 pub struct TripwireHookBlock;
 
 impl BlockBehaviour for TripwireHookBlock {

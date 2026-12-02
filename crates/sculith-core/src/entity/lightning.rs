@@ -4,10 +4,10 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering},
 };
 
-use pumpkin_data::BlockId;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::world::WorldEvent;
 use rand::RngExt;
+use sculith_data::BlockId;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::world::WorldEvent;
 use sculith_util::Difficulty;
 use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::position::BlockPos;
@@ -89,9 +89,9 @@ impl LightningBoltEntity {
     fn power_lightning_rod(&self, world: &Arc<World>) {
         let strike_pos = self.get_strike_position();
         let block = world.get_block(&strike_pos);
-        if pumpkin_data::tag::Taggable::has_tag(
+        if sculith_data::tag::Taggable::has_tag(
             block,
-            &pumpkin_data::tag::Block::MINECRAFT_LIGHTNING_RODS,
+            &sculith_data::tag::Block::MINECRAFT_LIGHTNING_RODS,
         ) {
             crate::block::blocks::redstone::lightning_rod::LightningRodBlock::trigger(
                 world,
@@ -312,13 +312,13 @@ fn random_in_cube(count: usize, center: &BlockPos, radius: i32) -> Vec<BlockPos>
 
 #[must_use]
 pub const fn is_waxed_copper(id: BlockId) -> bool {
-    pumpkin_data::block_transformer::get_unwaxed(id).is_some()
+    sculith_data::block_transformer::get_unwaxed(id).is_some()
 }
 
 #[must_use]
 pub const fn is_weathering_copper(id: BlockId) -> bool {
-    pumpkin_data::block_transformer::get_previous_weathering(id).is_some()
-        || pumpkin_data::block_transformer::get_next_weathering(id).is_some()
+    sculith_data::block_transformer::get_previous_weathering(id).is_some()
+        || sculith_data::block_transformer::get_next_weathering(id).is_some()
 }
 
 #[must_use]
@@ -327,7 +327,7 @@ pub const fn get_first_stage_copper(id: BlockId) -> Option<BlockId> {
         return None;
     }
     let mut cur = id;
-    while let Some(prev) = pumpkin_data::block_transformer::get_previous_weathering(cur) {
+    while let Some(prev) = sculith_data::block_transformer::get_previous_weathering(cur) {
         cur = prev;
     }
     Some(cur)
@@ -335,5 +335,5 @@ pub const fn get_first_stage_copper(id: BlockId) -> Option<BlockId> {
 
 #[must_use]
 pub const fn get_previous_stage_copper(id: BlockId) -> Option<BlockId> {
-    pumpkin_data::block_transformer::get_previous_weathering(id)
+    sculith_data::block_transformer::get_previous_weathering(id)
 }

@@ -1,4 +1,4 @@
-use pumpkin_nbt::tag::NbtTag;
+use sculith_nbt::tag::NbtTag;
 use serde::de::value::{Error, SeqDeserializer, StrDeserializer};
 use serde::de::{DeserializeSeed, Deserializer, IntoDeserializer, MapAccess, SeqAccess, Visitor};
 
@@ -107,7 +107,7 @@ impl<'de> MapAccess<'de> for TagMap<'de> {
 #[cfg(test)]
 mod tests {
     use super::TagDeserializer;
-    use pumpkin_nbt::tag::NbtTag;
+    use sculith_nbt::tag::NbtTag;
     use serde::Deserialize;
 
     #[test]

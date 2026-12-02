@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use pumpkin_data::Rotation;
+use sculith_data::Rotation;
 use sculith_util::{
     math::{block_box::BlockBox, vector3::Vector3},
     random::{RandomGenerator, RandomImpl},
@@ -558,7 +558,7 @@ impl EndCityLayout {
 
 #[cfg(test)]
 mod tests {
-    use pumpkin_data::Mirror;
+    use sculith_data::Mirror;
     use sculith_util::random::legacy_rand::LegacyRand;
 
     use crate::generation::structure::{

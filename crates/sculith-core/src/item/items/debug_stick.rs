@@ -5,10 +5,10 @@ use crate::entity::EntityBase;
 use crate::entity::player::Player;
 use crate::item::{ItemBehaviour, ItemMetadata};
 use crate::server::Server;
-use pumpkin_data::data_component_impl::DebugStickStateImpl;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::{Block, BlockDirection, BlockStateId, PropertyKey};
+use sculith_data::data_component_impl::DebugStickStateImpl;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::{Block, BlockDirection, BlockStateId, PropertyKey};
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::text::TextComponent;
@@ -69,7 +69,7 @@ impl DebugStickItem {
             .unwrap_or(prop_names[0]);
 
         if cycle {
-            let mut possible_values: Vec<pumpkin_data::Property> = Vec::new();
+            let mut possible_values: Vec<sculith_data::Property> = Vec::new();
             for state in block.states {
                 if let Some(state_props) = block.properties(state.id) {
                     for p in state_props.to_props() {

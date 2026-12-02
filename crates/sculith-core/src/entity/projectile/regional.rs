@@ -1,7 +1,7 @@
 use std::sync::{Arc, atomic::Ordering::Relaxed};
 
-use pumpkin_data::{entity::EntityType, packet::CURRENT_MC_VERSION};
 use rustc_hash::FxHashMap;
+use sculith_data::{entity::EntityType, packet::CURRENT_MC_VERSION};
 use sculith_protocol::java::client::play::CEntityVelocity;
 use sculith_util::math::{position::BlockPos, vector2::Vector2, vector3::Vector3};
 

@@ -1,9 +1,9 @@
-use pumpkin_data::BlockState;
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::potion::Effect;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::world::WorldEvent;
+use sculith_data::BlockState;
+use sculith_data::effect::StatusEffect;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::potion::Effect;
+use sculith_data::sound::Sound;
+use sculith_data::world::WorldEvent;
 use sculith_util::math::position::BlockPos;
 use std::sync::Arc;
 
@@ -18,11 +18,11 @@ use crate::entity::{
     r#type::from_type,
 };
 use crate::world::World;
-use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_nbt::compound::NbtCompound;
 use uuid::Uuid;
 
 pub struct HuskEntity {

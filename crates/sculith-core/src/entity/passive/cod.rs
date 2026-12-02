@@ -5,8 +5,8 @@ use super::{
     abstract_schooling_fish::{AbstractSchoolingFish, SchoolingFishData},
 };
 use crate::entity::bucketable::Bucketable;
-use pumpkin_data::{item::Item, sound::Sound};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::{item::Item, sound::Sound};
+use sculith_nbt::compound::NbtCompound;
 
 use crate::entity::{
     Entity,

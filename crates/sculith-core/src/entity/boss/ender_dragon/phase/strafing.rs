@@ -5,7 +5,7 @@ use crate::entity::{
     boss::ender_dragon::{EnderDragonEntity, Vector3Ext, find_path},
     projectile::dragon_fireball::DragonFireballEntity,
 };
-use pumpkin_data::{entity::EntityType, world::WorldEvent};
+use sculith_data::{entity::EntityType, world::WorldEvent};
 use sculith_util::math::vector3::Vector3;
 use std::sync::{Arc, atomic::Ordering};
 

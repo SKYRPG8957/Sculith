@@ -1,8 +1,8 @@
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 
 use crate::block::BlockBehaviour;
 
-#[pumpkin_block("minecraft:structure_void")]
+#[sculith_block("minecraft:structure_void")]
 pub struct StructureVoidBlock;
 
 impl BlockBehaviour for StructureVoidBlock {}

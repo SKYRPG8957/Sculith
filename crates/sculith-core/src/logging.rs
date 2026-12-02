@@ -42,35 +42,35 @@ macro_rules! plugin_log {
         match $level {
             tracing::Level::TRACE => {
                 tracing::trace!(
-                    target: "pumpkin_plugin",
+                    target: "sculith_plugin",
                     plugin = plugin_name,
                     $($arg)*
                 )
             },
             tracing::Level::DEBUG => {
                 tracing::debug!(
-                    target: "pumpkin_plugin",
+                    target: "sculith_plugin",
                     plugin = plugin_name,
                     $($arg)*
                 )
             },
             tracing::Level::INFO => {
                 tracing::info!(
-                    target: "pumpkin_plugin",
+                    target: "sculith_plugin",
                     plugin = plugin_name,
                     $($arg)*
                 )
             },
             tracing::Level::WARN => {
                 tracing::warn!(
-                    target: "pumpkin_plugin",
+                    target: "sculith_plugin",
                     plugin = plugin_name,
                     $($arg)*
                 )
             },
             tracing::Level::ERROR => {
                 tracing::error!(
-                    target: "pumpkin_plugin",
+                    target: "sculith_plugin",
                     plugin = plugin_name,
                     $($arg)*
                 )
@@ -85,7 +85,7 @@ const MAX_ATTEMPTS: u32 = 1000;
 /// A wrapper for our logger to hold the terminal input while no input is expected in order to
 /// properly flush logs to the output while they happen instead of batched
 pub struct ReadlineLogWrapper {
-    readline: std::sync::Mutex<Option<Editor<PumpkinCommandCompleter, FileHistory>>>,
+    readline: std::sync::Mutex<Option<Editor<SculithCommandCompleter, FileHistory>>>,
 }
 
 pub struct ConsoleWriter {
@@ -363,13 +363,13 @@ impl tracing::field::Visit for StringVisitor {
 
 impl ReadlineLogWrapper {
     #[must_use]
-    pub const fn new(rl: Option<Editor<PumpkinCommandCompleter, FileHistory>>) -> Self {
+    pub const fn new(rl: Option<Editor<SculithCommandCompleter, FileHistory>>) -> Self {
         Self {
             readline: std::sync::Mutex::new(rl),
         }
     }
 
-    pub fn take_readline(&self) -> Option<Editor<PumpkinCommandCompleter, FileHistory>> {
+    pub fn take_readline(&self) -> Option<Editor<SculithCommandCompleter, FileHistory>> {
         self.readline
             .lock()
             .map_or_else(|_| None, |mut result| result.take())
@@ -378,7 +378,7 @@ impl ReadlineLogWrapper {
     // This isn't really dead code. It is just only used by the lib and not the bin for this
     // crate, and as such creates a compiler warning.
     #[allow(dead_code)]
-    pub fn return_readline(&self, rl: Editor<PumpkinCommandCompleter, FileHistory>) {
+    pub fn return_readline(&self, rl: Editor<SculithCommandCompleter, FileHistory>) {
         if let Ok(mut result) = self.readline.lock() {
             let _ = result.insert(rl);
         }
@@ -386,12 +386,12 @@ impl ReadlineLogWrapper {
 }
 
 #[derive(Clone, Default)]
-pub struct PumpkinCommandCompleter {
+pub struct SculithCommandCompleter {
     pub server: Arc<std::sync::RwLock<Option<Arc<Server>>>>,
     pub rt: Arc<std::sync::OnceLock<tokio::runtime::Handle>>,
 }
 
-impl PumpkinCommandCompleter {
+impl SculithCommandCompleter {
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -401,8 +401,8 @@ impl PumpkinCommandCompleter {
     }
 }
 
-impl Helper for PumpkinCommandCompleter {}
-impl Highlighter for PumpkinCommandCompleter {
+impl Helper for SculithCommandCompleter {}
+impl Highlighter for SculithCommandCompleter {
     fn highlight<'l>(&self, line: &'l str, _pos: usize) -> Cow<'l, str> {
         line.find(' ').map_or_else(
             || Cow::Owned(format!("\x1b[1;36m{line}\x1b[0m")),
@@ -417,7 +417,7 @@ impl Highlighter for PumpkinCommandCompleter {
         Cow::Owned(format!("\x1b[90m{hint}\x1b[0m"))
     }
 }
-impl Hinter for PumpkinCommandCompleter {
+impl Hinter for SculithCommandCompleter {
     type Hint = String;
     fn hint(&self, line: &str, pos: usize, ctx: &rustyline::Context<'_>) -> Option<Self::Hint> {
         if line.is_empty() || pos < line.len() {
@@ -440,9 +440,9 @@ impl Hinter for PumpkinCommandCompleter {
     }
 }
 
-impl Validator for PumpkinCommandCompleter {}
+impl Validator for SculithCommandCompleter {}
 
-impl Completer for PumpkinCommandCompleter {
+impl Completer for SculithCommandCompleter {
     type Candidate = String;
 
     fn complete(

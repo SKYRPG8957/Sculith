@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use pumpkin_data::{BlockDirection, item_stack::ItemStack};
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
+use sculith_data::{BlockDirection, item_stack::ItemStack};
+use sculith_inventory::player::player_inventory::PlayerInventory;
 use sculith_protocol::bedrock::{
     client::item_stack_response::CItemStackResponse,
     network_item::{ContainerName, FullContainerName, NetworkItemDescriptor},

@@ -1,6 +1,6 @@
 // Last verified for v2169
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::{
     codec::{var_int::VarInt, var_ulong::VarULong},
@@ -9,7 +9,7 @@ use crate::{
 
 /// Sent by the server to add, modify, or remove potion/status effects on an entity.
 #[derive(PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::MOB_EFFECT)]
+#[packet(sculith_data::bedrock_packet::MOB_EFFECT)]
 pub struct CMobEffect {
     /// Runtime entity ID of the target actor.
     pub target_runtime_id: VarULong,

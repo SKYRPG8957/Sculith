@@ -3,8 +3,8 @@ use std::sync::{
     atomic::{AtomicI32, Ordering},
 };
 
-use pumpkin_data::BlockState;
-use pumpkin_data::{
+use sculith_data::BlockState;
+use sculith_data::{
     effect::StatusEffect,
     entity::{EntityPose, EntityType},
     potion::Effect,

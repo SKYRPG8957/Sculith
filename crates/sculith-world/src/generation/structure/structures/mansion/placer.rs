@@ -1,4 +1,4 @@
-use pumpkin_data::Rotation;
+use sculith_data::Rotation;
 use sculith_util::{
     math::vector3::Vector3,
     random::{RandomGenerator, RandomImpl},

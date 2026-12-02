@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::sync::RwLock;
 
-use pumpkin_data::packet::CURRENT_MC_VERSION;
-use pumpkin_data::registry::{Registry, RegistryEntryData};
+use sculith_data::packet::CURRENT_MC_VERSION;
+use sculith_data::registry::{Registry, RegistryEntryData};
 use sculith_util::version::JavaMinecraftVersion;
 
 /// Represents a single dynamic registry holding all its entries in canonical network order.
@@ -114,7 +114,7 @@ impl DynamicRegistryManager {
         let mut registries = HashMap::new();
         let mut synced_order = Vec::new();
 
-        let base_regs = pumpkin_data::registry::Registry::get_synced(version);
+        let base_regs = sculith_data::registry::Registry::get_synced(version);
         for reg in base_regs {
             let reg_id = if reg.registry_id.contains(':') {
                 reg.registry_id.clone()

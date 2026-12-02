@@ -1,6 +1,6 @@
 use crate::{ServerPacket, ser::ReadingError};
-use pumpkin_data::packet::serverbound::play::PLAYER_LOADED;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::PLAYER_LOADED;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 /// Added in 1.21.4

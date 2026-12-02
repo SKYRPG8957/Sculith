@@ -697,7 +697,7 @@ impl GenerationSchedule {
                                 for r in 1..=(radius as u8) {
                                     let neighbor_req = dependency[r as usize];
                                     for &(ndx, ndz) in
-                                        pumpkin_data::chunk_view_lut::get_chebyshev_ring(r)
+                                        sculith_data::chunk_view_lut::get_chebyshev_ring(r)
                                     {
                                         let neighbor_pos = pos.add_raw(ndx as i32, ndz as i32);
                                         worklist.push_back((neighbor_pos, neighbor_req, cur_task));
@@ -708,7 +708,7 @@ impl GenerationSchedule {
 
                         for r in 1..=(radius as u8) {
                             let req_stage = dependency[r as usize];
-                            for &(dx, dz) in pumpkin_data::chunk_view_lut::get_chebyshev_ring(r) {
+                            for &(dx, dz) in sculith_data::chunk_view_lut::get_chebyshev_ring(r) {
                                 let new_pos = pos.add_raw(dx as i32, dz as i32);
                                 self.unload_chunks.remove(&new_pos);
                                 worklist.push_back((new_pos, req_stage, task));
@@ -754,7 +754,7 @@ impl GenerationSchedule {
                     let cur_task = holder.tasks[stage_i];
                     for r in 1..=(radius as u8) {
                         let neighbor_req = dependency[r as usize];
-                        for &(dx, dz) in pumpkin_data::chunk_view_lut::get_chebyshev_ring(r) {
+                        for &(dx, dz) in sculith_data::chunk_view_lut::get_chebyshev_ring(r) {
                             let neighbor_pos = pos.add_raw(dx as i32, dz as i32);
                             worklist.push_back((neighbor_pos, neighbor_req, cur_task));
                         }
@@ -795,7 +795,7 @@ impl GenerationSchedule {
                 let dependencies = stage.get_direct_dependencies();
                 for r in 1..=(radius as u8) {
                     let req = dependencies[r as usize];
-                    for &(dx, dz) in pumpkin_data::chunk_view_lut::get_chebyshev_ring(r) {
+                    for &(dx, dz) in sculith_data::chunk_view_lut::get_chebyshev_ring(r) {
                         let neighbor = pos.add_raw(dx as i32, dz as i32);
                         worklist.push((neighbor, req));
                     }

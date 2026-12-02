@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockStateId,
     block_properties::{BlockProperties, OakSaplingLikeProperties},
 };
-use pumpkin_macros::pumpkin_block_from_tag;
+use sculith_macros::sculith_block_from_tag;
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 use sculith_util::random::{RandomGenerator, xoroshiro128::Xoroshiro};
 use sculith_world::world::BlockFlags;
@@ -17,7 +17,7 @@ use crate::block::{
 use crate::plugin::api::events::world::structure_grow::{StructureGrowEvent, TreeType};
 use crate::world::World;
 
-#[pumpkin_block_from_tag("minecraft:saplings")]
+#[sculith_block_from_tag("minecraft:saplings")]
 pub struct SaplingBlock;
 
 impl SaplingBlock {

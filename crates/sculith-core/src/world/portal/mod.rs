@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use pumpkin_data::Block;
-use pumpkin_data::block_properties::HorizontalAxis;
-use pumpkin_data::dimension::Dimension;
+use sculith_data::Block;
+use sculith_data::block_properties::HorizontalAxis;
+use sculith_data::dimension::Dimension;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector2::Vector2;
 use sculith_util::math::vector3::Vector3;
@@ -54,7 +54,7 @@ impl PortalType {
                 let entity_type = entity.get_entity().entity_type;
                 let level_info = current_world.level_info.load();
                 match entity_type.id {
-                    id if id == pumpkin_data::entity::EntityType::PLAYER.id => (current_world
+                    id if id == sculith_data::entity::EntityType::PLAYER.id => (current_world
                         .get_player_by_id(entity.get_entity().entity_id))
                     .map_or(80, |player| match player.gamemode.load() {
                         sculith_util::GameMode::Creative => {

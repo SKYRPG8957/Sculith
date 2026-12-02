@@ -1,7 +1,7 @@
 use crate::java::client::dialog::DialogNBT;
 use crate::{ClientPacket, IdOr, ser::WritingError};
-use pumpkin_data::packet::clientbound::play::SHOW_DIALOG;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::SHOW_DIALOG;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 #[java_packet(SHOW_DIALOG)]

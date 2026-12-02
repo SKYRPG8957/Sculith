@@ -1,6 +1,7 @@
 use std::sync::{Arc, Weak, atomic::Ordering::Relaxed};
 
-use pumpkin_data::{
+use rand::RngExt;
+use sculith_data::{
     HorizontalFacingExt,
     data_component_impl::EquipmentSlot,
     effect::StatusEffect,
@@ -11,7 +12,6 @@ use pumpkin_data::{
     structures::{StructureKeys, StructureSet},
     tag::{self, Taggable},
 };
-use rand::RngExt;
 use sculith_protocol::bedrock::server::ActorEventID;
 use sculith_util::math::{position::BlockPos, vector3::Vector3, wrap_degrees};
 use sculith_world::generation::generator::structure_finder::find_nearest_structure_start_in_sets;
@@ -776,7 +776,7 @@ impl Goal for FollowPlayerRiddenEntityGoal {
 mod tests {
     use super::*;
     use crate::entity::ai::test_support::world;
-    use pumpkin_data::item::Item;
+    use sculith_data::item::Item;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 

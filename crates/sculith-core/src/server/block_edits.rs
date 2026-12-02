@@ -5,8 +5,8 @@ use std::{
     sync::{Arc, Mutex, PoisonError, Weak},
 };
 
-use pumpkin_data::{BlockDirection, BlockStateId};
 use rustc_hash::FxHashSet;
+use sculith_data::{BlockDirection, BlockStateId};
 use sculith_util::math::{position::BlockPos, vector2::Vector2, vector3::Vector3};
 use sculith_world::{
     chunk::{CHUNK_WIDTH, ChunkData},
@@ -102,8 +102,8 @@ impl BlockEditRequest {
                 let block = state.to_block();
                 let fluid = World::get_fluid_from_state_id(state);
                 block.default_state.block_entity_type != u16::MAX
-                    || world.block_registry.get_pumpkin_block(block.id).is_some()
-                    || world.block_registry.get_pumpkin_fluid(fluid.id).is_some()
+                    || world.block_registry.block_behaviour(block.id).is_some()
+                    || world.block_registry.fluid_behaviour(fluid.id).is_some()
             })
         {
             return None;
@@ -123,7 +123,7 @@ impl BlockEditRequest {
                             && read(pos).is_some_and(|neighbor| {
                                 world
                                     .block_registry
-                                    .get_pumpkin_block(neighbor.to_block_id())
+                                    .block_behaviour(neighbor.to_block_id())
                                     .is_none()
                             })
                     })

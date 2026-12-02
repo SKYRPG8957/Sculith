@@ -1,7 +1,7 @@
 #![allow(clippy::print_stdout, clippy::needless_pass_by_value)]
 
 use crate::generation::{generator::WorldGenerator, get_world_gen, proto_chunk::ProtoChunk};
-use pumpkin_data::dimension::Dimension;
+use sculith_data::dimension::Dimension;
 use sculith_util::world_seed::Seed;
 
 use super::surface_biomes;
@@ -11,26 +11,26 @@ impl crate::world::WorldPortalExt for TestBlockRegistry {
     #[expect(clippy::too_many_lines, reason = "test block registry placement rules")]
     fn can_place_at(
         &self,
-        block: &pumpkin_data::Block,
-        state: &pumpkin_data::BlockState,
+        block: &sculith_data::Block,
+        state: &sculith_data::BlockState,
         block_accessor: &dyn crate::world::BlockAccessor,
         block_pos: &sculith_util::math::position::BlockPos,
     ) -> bool {
-        use pumpkin_data::Block;
-        use pumpkin_data::tag::Taggable;
+        use sculith_data::Block;
+        use sculith_data::tag::Taggable;
         let block_below = block_accessor.get_block(&block_pos.down());
         if block == &Block::MANGROVE_PROPAGULE {
             let props =
-                pumpkin_data::block_properties::MangrovePropaguleLikeProperties::from_state_id(
+                sculith_data::block_properties::MangrovePropaguleLikeProperties::from_state_id(
                     state.id,
                 );
             if props.hanging {
                 return block_accessor.get_block(&block_pos.up()).has_tag(
-                    &pumpkin_data::tag::Block::MINECRAFT_SUPPORTS_HANGING_MANGROVE_PROPAGULE,
+                    &sculith_data::tag::Block::MINECRAFT_SUPPORTS_HANGING_MANGROVE_PROPAGULE,
                 );
             }
             return block_below
-                .has_tag(&pumpkin_data::tag::Block::MINECRAFT_SUPPORTS_MANGROVE_PROPAGULE);
+                .has_tag(&sculith_data::tag::Block::MINECRAFT_SUPPORTS_MANGROVE_PROPAGULE);
         }
         if block == &Block::TALL_GRASS
             || block == &Block::LARGE_FERN
@@ -41,18 +41,18 @@ impl crate::world::WorldPortalExt for TestBlockRegistry {
             || block == &Block::PITCHER_PLANT
         {
             let props =
-                pumpkin_data::block_properties::TallSeagrassLikeProperties::from_state_id(state.id);
-            if props.half == pumpkin_data::block_properties::DoubleBlockHalf::Upper {
+                sculith_data::block_properties::TallSeagrassLikeProperties::from_state_id(state.id);
+            if props.half == sculith_data::block_properties::DoubleBlockHalf::Upper {
                 let (below_block, below_state) =
                     block_accessor.get_block_and_state(&block_pos.down());
                 return below_block == block
-                    && pumpkin_data::block_properties::TallSeagrassLikeProperties::from_state_id(
+                    && sculith_data::block_properties::TallSeagrassLikeProperties::from_state_id(
                         below_state.id,
                     )
                     .half
-                        == pumpkin_data::block_properties::DoubleBlockHalf::Lower;
+                        == sculith_data::block_properties::DoubleBlockHalf::Lower;
             }
-            return block_below.has_tag(&pumpkin_data::tag::Block::MINECRAFT_SUPPORTS_VEGETATION);
+            return block_below.has_tag(&sculith_data::tag::Block::MINECRAFT_SUPPORTS_VEGETATION);
         }
         if block == &Block::SHORT_GRASS
             || block == &Block::FERN
@@ -77,34 +77,34 @@ impl crate::world::WorldPortalExt for TestBlockRegistry {
             || block == &Block::FIREFLY_BUSH
             || block == &Block::CLOSED_EYEBLOSSOM
             || block == &Block::OPEN_EYEBLOSSOM
-            || block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_SMALL_FLOWERS)
-            || block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_SAPLINGS)
+            || block.has_tag(&sculith_data::tag::Block::MINECRAFT_SMALL_FLOWERS)
+            || block.has_tag(&sculith_data::tag::Block::MINECRAFT_SAPLINGS)
         {
-            return block_below.has_tag(&pumpkin_data::tag::Block::MINECRAFT_SUPPORTS_VEGETATION);
+            return block_below.has_tag(&sculith_data::tag::Block::MINECRAFT_SUPPORTS_VEGETATION);
         }
         if block == &Block::DEAD_BUSH
             || block == &Block::SHORT_DRY_GRASS
             || block == &Block::TALL_DRY_GRASS
         {
             return block_below
-                .has_tag(&pumpkin_data::tag::Block::MINECRAFT_SUPPORTS_DRY_VEGETATION);
+                .has_tag(&sculith_data::tag::Block::MINECRAFT_SUPPORTS_DRY_VEGETATION);
         }
         if block == &Block::AZALEA || block == &Block::FLOWERING_AZALEA {
-            return block_below.has_tag(&pumpkin_data::tag::Block::MINECRAFT_SUPPORTS_AZALEA);
+            return block_below.has_tag(&sculith_data::tag::Block::MINECRAFT_SUPPORTS_AZALEA);
         }
         if block == &Block::LEAF_LITTER {
             return block_accessor
                 .get_block_state(&block_pos.down())
-                .is_side_solid(pumpkin_data::BlockDirection::Up);
+                .is_side_solid(sculith_data::BlockDirection::Up);
         }
         if block == &Block::CACTUS_FLOWER {
             let below_state = block_accessor.get_block_state(&block_pos.down());
             return block_below
-                .has_tag(&pumpkin_data::tag::Block::MINECRAFT_SUPPORT_OVERRIDE_CACTUS_FLOWER)
-                || below_state.is_center_solid(pumpkin_data::BlockDirection::Up);
+                .has_tag(&sculith_data::tag::Block::MINECRAFT_SUPPORT_OVERRIDE_CACTUS_FLOWER)
+                || below_state.is_center_solid(sculith_data::BlockDirection::Up);
         }
         if block == &Block::CACTUS {
-            for direction in pumpkin_data::BlockDirection::horizontal() {
+            for direction in sculith_data::BlockDirection::horizontal() {
                 let (n_block, n_state) =
                     block_accessor.get_block_and_state(&block_pos.offset(direction.to_offset()));
                 if n_state.is_solid() || n_block == &Block::LAVA {
@@ -112,16 +112,16 @@ impl crate::world::WorldPortalExt for TestBlockRegistry {
                 }
             }
             return (block_below == &Block::CACTUS
-                || block_below.has_tag(&pumpkin_data::tag::Block::MINECRAFT_SUPPORTS_CACTUS))
+                || block_below.has_tag(&sculith_data::tag::Block::MINECRAFT_SUPPORTS_CACTUS))
                 && !block_accessor.get_block_state(&block_pos.up()).is_liquid();
         }
         if block == &Block::SUGAR_CANE {
             if block_below == &Block::SUGAR_CANE {
                 return true;
             }
-            if block_below.has_tag(&pumpkin_data::tag::Block::MINECRAFT_SUPPORTS_SUGAR_CANE) {
+            if block_below.has_tag(&sculith_data::tag::Block::MINECRAFT_SUPPORTS_SUGAR_CANE) {
                 let below = block_pos.down();
-                for direction in pumpkin_data::BlockDirection::horizontal() {
+                for direction in sculith_data::BlockDirection::horizontal() {
                     let n_pos = below.offset(direction.to_offset());
                     let n_id = block_accessor.get_block_state_id(&n_pos);
                     let n_block = n_id.to_block();
@@ -129,15 +129,15 @@ impl crate::world::WorldPortalExt for TestBlockRegistry {
                         || n_id.is_waterlogged()
                         || matches!(
                             n_block.id,
-                            pumpkin_data::BlockId::KELP
-                                | pumpkin_data::BlockId::KELP_PLANT
-                                | pumpkin_data::BlockId::SEAGRASS
-                                | pumpkin_data::BlockId::TALL_SEAGRASS
-                                | pumpkin_data::BlockId::BUBBLE_COLUMN
+                            sculith_data::BlockId::KELP
+                                | sculith_data::BlockId::KELP_PLANT
+                                | sculith_data::BlockId::SEAGRASS
+                                | sculith_data::BlockId::TALL_SEAGRASS
+                                | sculith_data::BlockId::BUBBLE_COLUMN
                         );
                     if is_water
                         || n_block.has_tag(
-                            &pumpkin_data::tag::Block::MINECRAFT_SUPPORTS_SUGAR_CANE_ADJACENTLY,
+                            &sculith_data::tag::Block::MINECRAFT_SUPPORTS_SUGAR_CANE_ADJACENTLY,
                         )
                     {
                         return true;
@@ -147,116 +147,116 @@ impl crate::world::WorldPortalExt for TestBlockRegistry {
             return false;
         }
         if block == &Block::BAMBOO || block == &Block::BAMBOO_SAPLING {
-            return block_below.has_tag(&pumpkin_data::tag::Block::MINECRAFT_SUPPORTS_BAMBOO);
+            return block_below.has_tag(&sculith_data::tag::Block::MINECRAFT_SUPPORTS_BAMBOO);
         }
         if block == &Block::WARPED_FUNGUS {
             return block_below
-                .has_tag(&pumpkin_data::tag::Block::MINECRAFT_SUPPORTS_WARPED_FUNGUS);
+                .has_tag(&sculith_data::tag::Block::MINECRAFT_SUPPORTS_WARPED_FUNGUS);
         }
         if block == &Block::CRIMSON_FUNGUS {
             return block_below
-                .has_tag(&pumpkin_data::tag::Block::MINECRAFT_SUPPORTS_CRIMSON_FUNGUS);
+                .has_tag(&sculith_data::tag::Block::MINECRAFT_SUPPORTS_CRIMSON_FUNGUS);
         }
         if block == &Block::WARPED_ROOTS {
-            return block_below.has_tag(&pumpkin_data::tag::Block::MINECRAFT_SUPPORTS_WARPED_ROOTS);
+            return block_below.has_tag(&sculith_data::tag::Block::MINECRAFT_SUPPORTS_WARPED_ROOTS);
         }
         if block == &Block::CRIMSON_ROOTS {
             return block_below
-                .has_tag(&pumpkin_data::tag::Block::MINECRAFT_SUPPORTS_CRIMSON_ROOTS);
+                .has_tag(&sculith_data::tag::Block::MINECRAFT_SUPPORTS_CRIMSON_ROOTS);
         }
         if block == &Block::NETHER_SPROUTS {
             return block_below
-                .has_tag(&pumpkin_data::tag::Block::MINECRAFT_SUPPORTS_NETHER_SPROUTS);
+                .has_tag(&sculith_data::tag::Block::MINECRAFT_SUPPORTS_NETHER_SPROUTS);
         }
         if block == &Block::NETHER_WART {
-            return block_below.has_tag(&pumpkin_data::tag::Block::MINECRAFT_SUPPORTS_NETHER_WART);
+            return block_below.has_tag(&sculith_data::tag::Block::MINECRAFT_SUPPORTS_NETHER_WART);
         }
         if block == &Block::BROWN_MUSHROOM || block == &Block::RED_MUSHROOM {
             let below_state = block_accessor.get_block_state(&block_pos.down());
             return block_below.has_tag(
-                &pumpkin_data::tag::Block::MINECRAFT_OVERRIDES_MUSHROOM_LIGHT_REQUIREMENT,
+                &sculith_data::tag::Block::MINECRAFT_OVERRIDES_MUSHROOM_LIGHT_REQUIREMENT,
             ) || below_state.is_solid_render();
         }
         if block == &Block::SMALL_DRIPLEAF {
-            if block_below.has_tag(&pumpkin_data::tag::Block::MINECRAFT_SUPPORTS_SMALL_DRIPLEAF) {
+            if block_below.has_tag(&sculith_data::tag::Block::MINECRAFT_SUPPORTS_SMALL_DRIPLEAF) {
                 return true;
             }
             let here_id = block_accessor.get_block_state_id(block_pos);
             let is_water_source =
                 here_id == Block::WATER.default_state.id || here_id.is_waterlogged();
             return is_water_source
-                && block_below.has_tag(&pumpkin_data::tag::Block::MINECRAFT_SUPPORTS_VEGETATION);
+                && block_below.has_tag(&sculith_data::tag::Block::MINECRAFT_SUPPORTS_VEGETATION);
         }
         if block == &Block::BIG_DRIPLEAF {
             return block_below == &Block::BIG_DRIPLEAF
                 || block_below == &Block::BIG_DRIPLEAF_STEM
-                || block_below.has_tag(&pumpkin_data::tag::Block::MINECRAFT_SUPPORTS_BIG_DRIPLEAF);
+                || block_below.has_tag(&sculith_data::tag::Block::MINECRAFT_SUPPORTS_BIG_DRIPLEAF);
         }
         if block == &Block::SPORE_BLOSSOM {
             let above_state = block_accessor.get_block_state(&block_pos.up());
             let here_id = block_accessor.get_block_state_id(block_pos);
             let is_water = here_id.is_waterlogged()
                 || matches!(
-                    pumpkin_data::fluid::Fluid::from_state_id(here_id),
-                    Some(f) if *f == pumpkin_data::fluid::Fluid::WATER
-                        || *f == pumpkin_data::fluid::Fluid::FLOWING_WATER
+                    sculith_data::fluid::Fluid::from_state_id(here_id),
+                    Some(f) if *f == sculith_data::fluid::Fluid::WATER
+                        || *f == sculith_data::fluid::Fluid::FLOWING_WATER
                 );
-            return above_state.is_center_solid(pumpkin_data::BlockDirection::Down) && !is_water;
+            return above_state.is_center_solid(sculith_data::BlockDirection::Down) && !is_water;
         }
         if block == &Block::HANGING_ROOTS {
             let above_state = block_accessor.get_block_state(&block_pos.up());
-            return above_state.is_side_solid(pumpkin_data::BlockDirection::Down);
+            return above_state.is_side_solid(sculith_data::BlockDirection::Down);
         }
         if block == &Block::PALE_MOSS_CARPET || block == &Block::MOSS_CARPET {
             return !block_accessor.get_block_state(&block_pos.down()).is_air();
         }
         if block == &Block::SEAGRASS {
             let below_state = block_accessor.get_block_state(&block_pos.down());
-            return below_state.is_side_solid(pumpkin_data::BlockDirection::Up)
+            return below_state.is_side_solid(sculith_data::BlockDirection::Up)
                 && !block_below
-                    .has_tag(&pumpkin_data::tag::Block::MINECRAFT_CANNOT_SUPPORT_SEAGRASS);
+                    .has_tag(&sculith_data::tag::Block::MINECRAFT_CANNOT_SUPPORT_SEAGRASS);
         }
         if block == &Block::TALL_SEAGRASS {
             let props =
-                pumpkin_data::block_properties::TallSeagrassLikeProperties::from_state_id(state.id);
-            if props.half == pumpkin_data::block_properties::DoubleBlockHalf::Upper {
+                sculith_data::block_properties::TallSeagrassLikeProperties::from_state_id(state.id);
+            if props.half == sculith_data::block_properties::DoubleBlockHalf::Upper {
                 let (below_block, below_state) =
                     block_accessor.get_block_and_state(&block_pos.down());
                 return below_block == &Block::TALL_SEAGRASS
-                    && pumpkin_data::block_properties::TallSeagrassLikeProperties::from_state_id(
+                    && sculith_data::block_properties::TallSeagrassLikeProperties::from_state_id(
                         below_state.id,
                     )
                     .half
-                        == pumpkin_data::block_properties::DoubleBlockHalf::Lower;
+                        == sculith_data::block_properties::DoubleBlockHalf::Lower;
             }
             let here_id = block_accessor.get_block_state_id(block_pos);
             let is_full_water = here_id == Block::WATER.default_state.id
                 || here_id.is_waterlogged()
                 || matches!(
                     here_id.to_block_id(),
-                    pumpkin_data::BlockId::KELP
-                        | pumpkin_data::BlockId::KELP_PLANT
-                        | pumpkin_data::BlockId::SEAGRASS
-                        | pumpkin_data::BlockId::TALL_SEAGRASS
-                        | pumpkin_data::BlockId::BUBBLE_COLUMN
+                    sculith_data::BlockId::KELP
+                        | sculith_data::BlockId::KELP_PLANT
+                        | sculith_data::BlockId::SEAGRASS
+                        | sculith_data::BlockId::TALL_SEAGRASS
+                        | sculith_data::BlockId::BUBBLE_COLUMN
                 );
             let below_state = block_accessor.get_block_state(&block_pos.down());
             return is_full_water
-                && below_state.is_side_solid(pumpkin_data::BlockDirection::Up)
+                && below_state.is_side_solid(sculith_data::BlockDirection::Up)
                 && !block_below
-                    .has_tag(&pumpkin_data::tag::Block::MINECRAFT_CANNOT_SUPPORT_SEAGRASS);
+                    .has_tag(&sculith_data::tag::Block::MINECRAFT_CANNOT_SUPPORT_SEAGRASS);
         }
         if block == &Block::COCOA {
             let props =
-                pumpkin_data::block_properties::CocoaLikeProperties::from_state_id(state.id);
+                sculith_data::block_properties::CocoaLikeProperties::from_state_id(state.id);
             let support_pos = block_pos.offset(props.facing.to_offset());
             let support_block = block_accessor.get_block(&support_pos);
-            return support_block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_SUPPORTS_COCOA);
+            return support_block.has_tag(&sculith_data::tag::Block::MINECRAFT_SUPPORTS_COCOA);
         }
         if block == &Block::SEA_PICKLE {
             let below_pos = block_pos.down();
             let below_state = block_accessor.get_block_state(&below_pos);
-            return below_state.is_side_solid(pumpkin_data::BlockDirection::Up)
+            return below_state.is_side_solid(sculith_data::BlockDirection::Up)
                 || !below_state.collision_shapes.is_empty();
         }
         if block == &Block::LILY_PAD {
@@ -268,24 +268,24 @@ impl crate::world::WorldPortalExt for TestBlockRegistry {
                 || below_id.is_waterlogged()
                 || matches!(
                     block_below.id,
-                    pumpkin_data::BlockId::KELP
-                        | pumpkin_data::BlockId::KELP_PLANT
-                        | pumpkin_data::BlockId::SEAGRASS
-                        | pumpkin_data::BlockId::TALL_SEAGRASS
-                        | pumpkin_data::BlockId::BUBBLE_COLUMN
+                    sculith_data::BlockId::KELP
+                        | sculith_data::BlockId::KELP_PLANT
+                        | sculith_data::BlockId::SEAGRASS
+                        | sculith_data::BlockId::TALL_SEAGRASS
+                        | sculith_data::BlockId::BUBBLE_COLUMN
                 );
             let here_has_fluid = here_id.is_waterlogged()
-                || pumpkin_data::fluid::Fluid::from_state_id(here_id).is_some()
+                || sculith_data::fluid::Fluid::from_state_id(here_id).is_some()
                 || matches!(
                     here_id.to_block_id(),
-                    pumpkin_data::BlockId::KELP
-                        | pumpkin_data::BlockId::KELP_PLANT
-                        | pumpkin_data::BlockId::SEAGRASS
-                        | pumpkin_data::BlockId::TALL_SEAGRASS
-                        | pumpkin_data::BlockId::BUBBLE_COLUMN
+                    sculith_data::BlockId::KELP
+                        | sculith_data::BlockId::KELP_PLANT
+                        | sculith_data::BlockId::SEAGRASS
+                        | sculith_data::BlockId::TALL_SEAGRASS
+                        | sculith_data::BlockId::BUBBLE_COLUMN
                 );
             return (is_source_water
-                || block_below.has_tag(&pumpkin_data::tag::Block::MINECRAFT_SUPPORTS_LILY_PAD))
+                || block_below.has_tag(&sculith_data::tag::Block::MINECRAFT_SUPPORTS_LILY_PAD))
                 && !here_has_fluid;
         }
         true
@@ -293,26 +293,26 @@ impl crate::world::WorldPortalExt for TestBlockRegistry {
 
     fn mirror(
         &self,
-        block: &pumpkin_data::Block,
-        state_id: pumpkin_data::BlockStateId,
-        mirror: pumpkin_data::Mirror,
-    ) -> &'static pumpkin_data::BlockState {
+        block: &sculith_data::Block,
+        state_id: sculith_data::BlockStateId,
+        mirror: sculith_data::Mirror,
+    ) -> &'static sculith_data::BlockState {
         block.mirror(state_id, mirror)
     }
 
     fn rotate(
         &self,
-        block: &pumpkin_data::Block,
-        state_id: pumpkin_data::BlockStateId,
-        rotation: pumpkin_data::Rotation,
-    ) -> &'static pumpkin_data::BlockState {
+        block: &sculith_data::Block,
+        state_id: sculith_data::BlockStateId,
+        rotation: sculith_data::Rotation,
+    ) -> &'static sculith_data::BlockState {
         block.rotate(state_id, rotation)
     }
 
     fn spawn_mobs_for_chunk_generation(
         &self,
         _cache: &mut dyn crate::generation::proto_chunk::GenerationCache,
-        _biome: &'static pumpkin_data::biome::Biome,
+        _biome: &'static sculith_data::biome::Biome,
         _chunk_x: i32,
         _chunk_z: i32,
     ) {
@@ -337,30 +337,30 @@ impl crate::world::BlockAccessor for TestGridCache {
     fn get_block(
         &self,
         position: &sculith_util::math::position::BlockPos,
-    ) -> &'static pumpkin_data::Block {
+    ) -> &'static sculith_data::Block {
         self.get_block_state_id(position).to_block()
     }
     fn get_block_state(
         &self,
         position: &sculith_util::math::position::BlockPos,
-    ) -> &'static pumpkin_data::BlockState {
+    ) -> &'static sculith_data::BlockState {
         self.get_block_state_id(position).to_state()
     }
     fn get_block_state_id(
         &self,
         position: &sculith_util::math::position::BlockPos,
-    ) -> pumpkin_data::BlockStateId {
+    ) -> sculith_data::BlockStateId {
         crate::generation::proto_chunk::GenerationCache::get_block_state(self, &position.0)
     }
     fn get_block_and_state(
         &self,
         position: &sculith_util::math::position::BlockPos,
     ) -> (
-        &'static pumpkin_data::Block,
-        &'static pumpkin_data::BlockState,
+        &'static sculith_data::Block,
+        &'static sculith_data::BlockState,
     ) {
         let id = self.get_block_state_id(position);
-        pumpkin_data::BlockState::from_id_with_block(id)
+        sculith_data::BlockState::from_id_with_block(id)
     }
 }
 
@@ -383,30 +383,30 @@ impl crate::generation::proto_chunk::GenerationCache for TestGridCache {
     fn get_block_state(
         &self,
         pos: &sculith_util::math::vector3::Vector3<i32>,
-    ) -> pumpkin_data::BlockStateId {
+    ) -> sculith_data::BlockStateId {
         let cx = pos.x >> 4;
         let cz = pos.z >> 4;
         self.chunks
             .get(&(cx, cz))
-            .map_or(pumpkin_data::BlockStateId::AIR, |chunk| {
+            .map_or(sculith_data::BlockStateId::AIR, |chunk| {
                 chunk.get_block_state(pos)
             })
     }
     fn get_fluid_and_fluid_state(
         &self,
         pos: &sculith_util::math::vector3::Vector3<i32>,
-    ) -> (pumpkin_data::fluid::Fluid, pumpkin_data::fluid::FluidState) {
-        use pumpkin_data::fluid::Fluid;
+    ) -> (sculith_data::fluid::Fluid, sculith_data::fluid::FluidState) {
+        use sculith_data::fluid::Fluid;
         let id = crate::generation::proto_chunk::GenerationCache::get_block_state(self, pos);
         let Some(fluid) = Fluid::from_state_id(id) else {
             let fluid = if id.is_waterlogged()
                 || matches!(
                     id.to_block_id(),
-                    pumpkin_data::BlockId::KELP
-                        | pumpkin_data::BlockId::KELP_PLANT
-                        | pumpkin_data::BlockId::SEAGRASS
-                        | pumpkin_data::BlockId::TALL_SEAGRASS
-                        | pumpkin_data::BlockId::BUBBLE_COLUMN
+                    sculith_data::BlockId::KELP
+                        | sculith_data::BlockId::KELP_PLANT
+                        | sculith_data::BlockId::SEAGRASS
+                        | sculith_data::BlockId::TALL_SEAGRASS
+                        | sculith_data::BlockId::BUBBLE_COLUMN
                 ) {
                 Fluid::WATER
             } else {
@@ -421,7 +421,7 @@ impl crate::generation::proto_chunk::GenerationCache for TestGridCache {
     fn set_block_state(
         &mut self,
         pos: &sculith_util::math::vector3::Vector3<i32>,
-        block_state: &pumpkin_data::BlockState,
+        block_state: &sculith_data::BlockState,
     ) {
         let cx = pos.x >> 4;
         let cz = pos.z >> 4;
@@ -435,7 +435,7 @@ impl crate::generation::proto_chunk::GenerationCache for TestGridCache {
     fn add_block_entity(
         &mut self,
         _pos: &sculith_util::math::vector3::Vector3<i32>,
-        nbt: pumpkin_nbt::compound::NbtCompound,
+        nbt: sculith_nbt::compound::NbtCompound,
     ) {
         self.chunks
             .get_mut(&self.center_pos)
@@ -492,7 +492,7 @@ impl crate::generation::proto_chunk::GenerationCache for TestGridCache {
             .map_or(-64, |chunk| chunk.ocean_floor_wg_height_exclusive(x, z))
     }
     fn is_air(&self, local_pos: &sculith_util::math::vector3::Vector3<i32>) -> bool {
-        pumpkin_data::block_properties::is_air(
+        sculith_data::block_properties::is_air(
             crate::generation::proto_chunk::GenerationCache::get_block_state(self, local_pos),
         )
     }
@@ -501,12 +501,12 @@ impl crate::generation::proto_chunk::GenerationCache for TestGridCache {
         x: i32,
         y: i32,
         z: i32,
-    ) -> &'static pumpkin_data::biome::Biome {
+    ) -> &'static sculith_data::biome::Biome {
         let biome_pos = self.get_center_chunk().get_terrain_gen_biome_pos(x, y, z);
         let cx = biome_pos.x >> 2;
         let cz = biome_pos.z >> 2;
         self.chunks.get(&(cx, cz)).map_or(
-            pumpkin_data::biome::Biome::from_id(pumpkin_data::chunk::Biome::PLAINS.id).unwrap(),
+            sculith_data::biome::Biome::from_id(sculith_data::chunk::Biome::PLAINS.id).unwrap(),
             |chunk| chunk.get_biome(biome_pos.x, biome_pos.y, biome_pos.z),
         )
     }

@@ -1,5 +1,5 @@
 use crate::world::World;
-use pumpkin_macros::Event;
+use sculith_macros::Event;
 use std::sync::Arc;
 
 /// An event that occurs when a world is initialized.

@@ -1,7 +1,7 @@
-use pumpkin_data::BlockStateId;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockDirection, tag};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::BlockStateId;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockDirection, tag};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::BlockAccessor;
 
@@ -10,7 +10,7 @@ use crate::block::{BlockBehaviour, BrokenArgs, CanPlaceAtArgs, GetStateForNeighb
 use super::FireBlockBase;
 use crate::block::OnEntityCollisionArgs;
 
-#[pumpkin_block("minecraft:soul_fire")]
+#[sculith_block("minecraft:soul_fire")]
 pub struct SoulFireBlock;
 
 impl SoulFireBlock {

@@ -4,7 +4,7 @@ use std::{
 };
 
 use bytes::Bytes;
-use pumpkin_data::{BlockState, BlockStateId, packet::CURRENT_MC_VERSION};
+use sculith_data::{BlockState, BlockStateId, packet::CURRENT_MC_VERSION};
 use sculith_protocol::{
     bedrock::client::CUpdateBlock,
     java::client::play::{CBlockUpdate, CMultiBlockUpdate},
@@ -404,7 +404,7 @@ fn encode_bedrock_updates(updates: &[(BlockPos, BlockStateId)]) -> Option<Vec<By
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::Block;
+    use sculith_data::Block;
 
     #[test]
     fn retry_keeps_newer_regional_updates_and_the_world_can_drain_both_queues() {

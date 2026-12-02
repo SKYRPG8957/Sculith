@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     chunk::Biome,
     material_rule::{
         AboveYMaterialCondition, MaterialCondition, NoiseThresholdMaterialCondition,
@@ -177,8 +177,8 @@ impl<'a> MaterialRuleContext<'a> {
 
     pub fn try_apply_ore_vein(
         &mut self,
-        rule: &pumpkin_data::material_rule::OreVeinMaterialRule,
-    ) -> Option<&'static pumpkin_data::BlockState> {
+        rule: &sculith_data::material_rule::OreVeinMaterialRule,
+    ) -> Option<&'static sculith_data::BlockState> {
         let block_y = self.block_pos_y;
         if block_y < rule.min_y || block_y >= rule.max_y {
             return None;

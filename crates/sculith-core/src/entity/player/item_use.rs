@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockStateId,
     data_component_impl::{EquipmentSlot, EquipmentType, EquippableImpl},
     entity::EntityType,
     item_stack::ItemStack,
 };
-use pumpkin_inventory::{
+use sculith_inventory::{
     player::player_inventory::PlayerInventory,
     screen_handler::{InventoryPlayer, ScreenHandler},
 };

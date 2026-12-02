@@ -9,7 +9,7 @@ use std::{
 };
 
 use bytes::{BufMut, Bytes, BytesMut};
-use pumpkin_auth::p384::PublicKey;
+use sculith_auth::p384::PublicKey;
 use tokio::sync::{Mutex, RwLock, mpsc};
 use tracing::{debug, warn};
 use webrtc::{

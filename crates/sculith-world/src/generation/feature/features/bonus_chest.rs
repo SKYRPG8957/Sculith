@@ -1,5 +1,5 @@
-use pumpkin_data::{Block, BlockDirection};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::{Block, BlockDirection};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::{
     HeightMap,
     math::{position::BlockPos, vector3::Vector3},
@@ -15,7 +15,7 @@ impl BonusChestFeature {
         chunk: &mut T,
         _min_y: i8,
         _height: u16,
-        _feature: pumpkin_data::placed_feature::PlacedFeature,
+        _feature: sculith_data::placed_feature::PlacedFeature,
         random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> bool {

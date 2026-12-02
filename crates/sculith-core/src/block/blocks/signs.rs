@@ -5,18 +5,18 @@ use crate::block::entities::sign::{SIGN_EDIT_RANGE_BUFFER, SignBlockEntity, Sign
 use crate::command::CommandSender;
 use crate::command::context::command_source::CommandSource;
 use bytes::Bytes;
-use pumpkin_data::Block;
-use pumpkin_data::BlockDirection;
-use pumpkin_data::BlockId;
-use pumpkin_data::BlockStateId;
-use pumpkin_data::HorizontalFacingExt;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::translation;
-use pumpkin_inventory::screen_handler::InventoryPlayer;
-use pumpkin_macros::pumpkin_block_from_tag;
-use pumpkin_nbt::serializer::{NbtWriteHelper, NbtWriteHelperJava};
-use pumpkin_nbt::tag::NbtTag;
+use sculith_data::Block;
+use sculith_data::BlockDirection;
+use sculith_data::BlockId;
+use sculith_data::BlockStateId;
+use sculith_data::HorizontalFacingExt;
+use sculith_data::fluid::Fluid;
+use sculith_data::tag::Taggable;
+use sculith_data::translation;
+use sculith_inventory::screen_handler::InventoryPlayer;
+use sculith_macros::sculith_block_from_tag;
+use sculith_nbt::serializer::{NbtWriteHelper, NbtWriteHelperJava};
+use sculith_nbt::tag::NbtTag;
 use sculith_protocol::IdOr;
 use sculith_protocol::java::client::dialog::DialogNBT;
 use sculith_util::math::position::BlockPos;
@@ -48,7 +48,7 @@ use crate::item::items::ink_sac::InkSacItem;
 use crate::world::World;
 use sculith_protocol::java::client::play::{COpenSignEditor, CPlayShowDialog};
 
-#[pumpkin_block_from_tag("minecraft:all_signs")]
+#[sculith_block_from_tag("minecraft:all_signs")]
 pub struct SignBlock;
 
 /// Helper struct to hold support detection results
@@ -60,7 +60,7 @@ struct SupportInfo {
 /// Helper struct for sign placement configuration
 struct SignPlacement {
     block_id: BlockId,
-    facing: Option<pumpkin_data::block_properties::Facing>,
+    facing: Option<sculith_data::block_properties::Facing>,
     rotation: Option<u8>,
     attached: bool,
     waterlogged: bool,
@@ -82,8 +82,8 @@ impl SignBlock {
             return state.is_solid();
         }
 
-        let is_permissive = block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_LEAVES)
-            || block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_SIGNS);
+        let is_permissive = block.has_tag(&sculith_data::tag::Block::MINECRAFT_LEAVES)
+            || block.has_tag(&sculith_data::tag::Block::MINECRAFT_SIGNS);
 
         match direction {
             BlockDirection::Up => state.is_side_solid(BlockDirection::Down) || is_permissive,
@@ -96,8 +96,8 @@ impl SignBlock {
     fn detect_support(world: &World, position: &BlockPos, is_hanging: bool) -> SupportInfo {
         let (block_above, state_above) = world.get_block_and_state(&position.up());
         let above_is_valid = state_above.is_side_solid(BlockDirection::Down)
-            || block_above.has_tag(&pumpkin_data::tag::Block::MINECRAFT_SIGNS)
-            || block_above.has_tag(&pumpkin_data::tag::Block::MINECRAFT_LEAVES);
+            || block_above.has_tag(&sculith_data::tag::Block::MINECRAFT_SIGNS)
+            || block_above.has_tag(&sculith_data::tag::Block::MINECRAFT_LEAVES);
 
         let mut side_direction = None;
         for direction in BlockDirection::horizontal() {
@@ -123,8 +123,8 @@ impl SignBlock {
     fn calculate_wall_hanging_facing(
         wall_dir: BlockDirection,
         player_yaw: f32,
-    ) -> pumpkin_data::block_properties::Facing {
-        use pumpkin_data::block_properties::Facing;
+    ) -> sculith_data::block_properties::Facing {
+        use sculith_data::block_properties::Facing;
         match wall_dir {
             BlockDirection::North | BlockDirection::South => {
                 // Wall runs North-South, sign faces East or West
@@ -234,7 +234,7 @@ impl SignBlock {
         support: &SupportInfo,
         is_sneaking: bool,
     ) -> (
-        Option<pumpkin_data::block_properties::Facing>,
+        Option<sculith_data::block_properties::Facing>,
         Option<u8>,
         bool,
     ) {
@@ -261,7 +261,7 @@ impl SignBlock {
         args: &OnPlaceArgs,
         is_sneaking: bool,
     ) -> (
-        Option<pumpkin_data::block_properties::Facing>,
+        Option<sculith_data::block_properties::Facing>,
         Option<u8>,
         bool,
     ) {
@@ -283,7 +283,7 @@ impl SignBlock {
     const fn calculate_wall_orientation(
         args: &OnPlaceArgs,
     ) -> (
-        Option<pumpkin_data::block_properties::Facing>,
+        Option<sculith_data::block_properties::Facing>,
         Option<u8>,
         bool,
     ) {
@@ -295,7 +295,7 @@ impl SignBlock {
     fn calculate_standing_orientation(
         args: &OnPlaceArgs,
     ) -> (
-        Option<pumpkin_data::block_properties::Facing>,
+        Option<sculith_data::block_properties::Facing>,
         Option<u8>,
         bool,
     ) {
@@ -312,7 +312,7 @@ impl SignBlock {
 
         if let Some(facing) = placement.facing
             && let Some(prop) = props.iter_mut().find_map(|p| match p {
-                pumpkin_data::Property::Facing(f) => Some(f),
+                sculith_data::Property::Facing(f) => Some(f),
                 _ => None,
             })
         {
@@ -321,7 +321,7 @@ impl SignBlock {
 
         if let Some(rotation) = placement.rotation
             && let Some(prop) = props.iter_mut().find_map(|p| match p {
-                pumpkin_data::Property::Rotation(r) => Some(r),
+                sculith_data::Property::Rotation(r) => Some(r),
                 _ => None,
             })
         {
@@ -329,14 +329,14 @@ impl SignBlock {
         }
 
         if let Some(prop) = props.iter_mut().find_map(|p| match p {
-            pumpkin_data::Property::Attached(a) => Some(a),
+            sculith_data::Property::Attached(a) => Some(a),
             _ => None,
         }) {
             *prop = placement.attached;
         }
 
         if let Some(prop) = props.iter_mut().find_map(|p| match p {
-            pumpkin_data::Property::Waterlogged(w) => Some(w),
+            sculith_data::Property::Waterlogged(w) => Some(w),
             _ => None,
         }) {
             *prop = placement.waterlogged;
@@ -410,8 +410,8 @@ impl BlockBehaviour for SignBlock {
             if !is_hanging {
                 return state.is_solid();
             }
-            let is_permissive = block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_LEAVES)
-                || block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_ALL_SIGNS);
+            let is_permissive = block.has_tag(&sculith_data::tag::Block::MINECRAFT_LEAVES)
+                || block.has_tag(&sculith_data::tag::Block::MINECRAFT_ALL_SIGNS);
             return match dir {
                 BlockDirection::Up => {
                     crate::block::can_support_center(
@@ -430,12 +430,12 @@ impl BlockBehaviour for SignBlock {
 
         // Detection for floor-to-wall attachment (broken rn)
         if is_hanging && clicked_face == BlockDirection::Up {
-            for d in pumpkin_data::BlockDirection::horizontal() {
+            for d in sculith_data::BlockDirection::horizontal() {
                 let wall_pos = args.position.offset(d.to_offset());
                 let (block, state) = args.block_accessor.get_block_and_state(&wall_pos);
                 if state.is_side_solid(d.opposite().to_block_direction())
-                    || block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_LEAVES)
-                    || block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_ALL_SIGNS)
+                    || block.has_tag(&sculith_data::tag::Block::MINECRAFT_LEAVES)
+                    || block.has_tag(&sculith_data::tag::Block::MINECRAFT_ALL_SIGNS)
                 {
                     return true;
                 }
@@ -450,8 +450,8 @@ impl BlockBehaviour for SignBlock {
         };
 
         let (block, state) = args.block_accessor.get_block_and_state(&support_pos);
-        let is_permissive = block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_LEAVES)
-            || block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_ALL_SIGNS);
+        let is_permissive = block.has_tag(&sculith_data::tag::Block::MINECRAFT_LEAVES)
+            || block.has_tag(&sculith_data::tag::Block::MINECRAFT_ALL_SIGNS);
 
         match clicked_face {
             // Standing signs need a legacy-solid block below,
@@ -518,12 +518,12 @@ impl BlockBehaviour for SignBlock {
             let is_leaf = args
                 .world
                 .get_block(&support_pos)
-                .has_tag(&pumpkin_data::tag::Block::MINECRAFT_LEAVES);
+                .has_tag(&sculith_data::tag::Block::MINECRAFT_LEAVES);
 
             let is_sign = args
                 .world
                 .get_block(&support_pos)
-                .has_tag(&pumpkin_data::tag::Block::MINECRAFT_ALL_SIGNS);
+                .has_tag(&sculith_data::tag::Block::MINECRAFT_ALL_SIGNS);
 
             let is_valid = match dir {
                 BlockDirection::Up => {
@@ -577,13 +577,13 @@ impl BlockBehaviour for SignBlock {
         if sign_entity.is_waxed() {
             let is_hanging = args.block.name.contains("hanging");
             let sound = if is_hanging {
-                pumpkin_data::sound::Sound::BlockHangingSignWaxedInteractFail
+                sculith_data::sound::Sound::BlockHangingSignWaxedInteractFail
             } else {
-                pumpkin_data::sound::Sound::BlockSignWaxedInteractFail
+                sculith_data::sound::Sound::BlockSignWaxedInteractFail
             };
             args.world.play_block_sound(
                 sound,
-                pumpkin_data::sound::SoundCategory::Blocks,
+                sculith_data::sound::SoundCategory::Blocks,
                 *args.position,
             );
             BlockActionResult::SuccessServer
@@ -618,18 +618,18 @@ impl BlockBehaviour for SignBlock {
             return BlockActionResult::Pass;
         };
 
-        let Some(pumpkin_item) = args
+        let Some(item_behaviour) = args
             .server
             .item_registry
-            .get_pumpkin_item(args.item_stack.item.id)
+            .item_behaviour(args.item_stack.item.id)
         else {
             return BlockActionResult::PassToDefaultBlockAction;
         };
 
-        let is_applicator = pumpkin_item.as_any().is::<HoneyCombItem>()
-            || pumpkin_item.as_any().is::<GlowingInkSacItem>()
-            || pumpkin_item.as_any().is::<InkSacItem>()
-            || pumpkin_item.as_any().is::<DyeItem>();
+        let is_applicator = item_behaviour.as_any().is::<HoneyCombItem>()
+            || item_behaviour.as_any().is::<GlowingInkSacItem>()
+            || item_behaviour.as_any().is::<InkSacItem>()
+            || item_behaviour.as_any().is::<DyeItem>();
 
         let has_applicator_to_use = is_applicator && args.player.may_build();
 
@@ -646,7 +646,7 @@ impl BlockBehaviour for SignBlock {
                 is_facing_front_text(args.world, args.position, args.block, args.player);
             let text = sign_entity.get_text(is_front_text);
 
-            let any_item = pumpkin_item.as_any();
+            let any_item = item_behaviour.as_any();
             let mut result = BlockActionResult::PassToDefaultBlockAction;
             if let Some(honeycomb_item) = any_item.downcast_ref::<HoneyCombItem>() {
                 result = honeycomb_item.apply_to_sign(&args, &block_entity, &sign_entity);
@@ -666,7 +666,7 @@ impl BlockBehaviour for SignBlock {
                     text,
                     sign_entity.allow_op_features(),
                 );
-                if pumpkin_item.as_any().is::<GlowingInkSacItem>() {
+                if item_behaviour.as_any().is::<GlowingInkSacItem>() {
                     args.player.trigger_advancement(
                         crate::entity::player::advancement::trigger::AdvancementTrigger::GlowedSign,
                     );
@@ -867,10 +867,10 @@ fn get_wall_support_direction(block: &Block, state_id: BlockStateId) -> Option<B
     block.properties(state_id).and_then(|props| {
         let prop_map = props.to_props();
         prop_map.into_iter().find_map(|p| match p {
-            pumpkin_data::Property::Facing(f) => Some(match f {
-                pumpkin_data::block_properties::Facing::North => BlockDirection::South,
-                pumpkin_data::block_properties::Facing::South => BlockDirection::North,
-                pumpkin_data::block_properties::Facing::East => BlockDirection::West,
+            sculith_data::Property::Facing(f) => Some(match f {
+                sculith_data::block_properties::Facing::North => BlockDirection::South,
+                sculith_data::block_properties::Facing::South => BlockDirection::North,
+                sculith_data::block_properties::Facing::East => BlockDirection::West,
                 _ => BlockDirection::East, // West and default case
             }),
             _ => None,
@@ -894,7 +894,7 @@ fn get_sign_variant(base: &Block, is_hanging: bool) -> BlockId {
         format!("{wood_type}_wall_sign")
     };
 
-    pumpkin_data::Block::from_name(&target_name).map_or(base.id, |b| b.id)
+    sculith_data::Block::from_name(&target_name).map_or(base.id, |b| b.id)
 }
 
 fn is_facing_front_text(
@@ -911,18 +911,18 @@ fn is_facing_front_text(
     if let Some(props) = block.properties(state_id) {
         let prop_map = props.to_props();
         if let Some(r) = prop_map.iter().find_map(|p| match p {
-            pumpkin_data::Property::Rotation(r) => Some(*r),
+            sculith_data::Property::Rotation(r) => Some(*r),
             _ => None,
         }) {
             rotation = get_yaw_from_rotation_16(r);
         } else if let Some(val) = prop_map.iter().find_map(|p| match p {
-            pumpkin_data::Property::Facing(f) => Some(*f),
+            sculith_data::Property::Facing(f) => Some(*f),
             _ => None,
         }) {
             rotation = match val {
-                pumpkin_data::block_properties::Facing::North => 180.0,
-                pumpkin_data::block_properties::Facing::West => 90.0,
-                pumpkin_data::block_properties::Facing::East => -90.0,
+                sculith_data::block_properties::Facing::North => 180.0,
+                sculith_data::block_properties::Facing::West => 90.0,
+                sculith_data::block_properties::Facing::East => -90.0,
                 _ => 0.0,
             };
         }

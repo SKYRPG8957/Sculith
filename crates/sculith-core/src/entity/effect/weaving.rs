@@ -1,7 +1,7 @@
-use pumpkin_data::Block;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::world::WorldEvent;
 use rustc_hash::FxHashSet;
+use sculith_data::Block;
+use sculith_data::damage::DamageType;
+use sculith_data::world::WorldEvent;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::world::BlockFlags;

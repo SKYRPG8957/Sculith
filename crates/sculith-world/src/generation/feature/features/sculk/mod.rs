@@ -6,16 +6,16 @@
 //! - [`vein`]     — multiface (sculk vein) spreading via support faces.
 //! - [`growth`]   — sculk sensor / shrieker placement rules.
 
-use pumpkin_data::Block;
-use pumpkin_data::BlockDirection;
-use pumpkin_data::BlockId;
-use pumpkin_data::BlockState;
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::GlowLichenLikeProperties;
-use pumpkin_data::block_properties::is_air;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::tag::Block::MINECRAFT_SCULK_REPLACEABLE;
-use pumpkin_data::tag::Block::MINECRAFT_SCULK_REPLACEABLE_WORLD_GEN;
+use sculith_data::Block;
+use sculith_data::BlockDirection;
+use sculith_data::BlockId;
+use sculith_data::BlockState;
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::GlowLichenLikeProperties;
+use sculith_data::block_properties::is_air;
+use sculith_data::fluid::Fluid;
+use sculith_data::tag::Block::MINECRAFT_SCULK_REPLACEABLE;
+use sculith_data::tag::Block::MINECRAFT_SCULK_REPLACEABLE_WORLD_GEN;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 
@@ -139,7 +139,7 @@ pub fn can_spread_from(level: &dyn SculkLevel, pos: BlockPos) -> bool {
 /// (with `can_summon` set when world-gen).
 #[must_use]
 pub fn shrieker_state(can_summon: bool) -> &'static BlockState {
-    let mut properties = pumpkin_data::block_properties::SculkShriekerLikeProperties::default(
+    let mut properties = sculith_data::block_properties::SculkShriekerLikeProperties::default(
         &Block::SCULK_SHRIEKER,
     );
     properties.r#can_summon = can_summon;

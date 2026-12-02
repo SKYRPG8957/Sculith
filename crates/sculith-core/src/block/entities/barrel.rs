@@ -1,7 +1,7 @@
-use pumpkin_data::block_properties::BarrelLikeProperties;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::{Block, FacingExt, item_stack::ItemStack};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::block_properties::BarrelLikeProperties;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::{Block, FacingExt, item_stack::ItemStack};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::random::xoroshiro128::Xoroshiro;
@@ -18,7 +18,7 @@ use std::{
 
 use crate::block::viewer::{ViewerCountListener, ViewerCountTracker, ViewerCountTrackerExt};
 use crate::world::{BlockFlags, World};
-use pumpkin_inventory::{Clearable, Inventory, sync_write_items_to_nbt};
+use sculith_inventory::{Clearable, Inventory, sync_write_items_to_nbt};
 
 use super::BlockEntity;
 
@@ -42,7 +42,7 @@ impl BlockEntity for BarrelBlockEntity {
         self.position
     }
 
-    fn from_nbt(nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+    fn from_nbt(nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
     where
         Self: Sized,
     {
@@ -55,7 +55,7 @@ impl BlockEntity for BarrelBlockEntity {
             metadata: super::ContainerMetadata::from_nbt(nbt),
         };
 
-        pumpkin_inventory::sync_read_items_from_nbt(
+        sculith_inventory::sync_read_items_from_nbt(
             nbt,
             barrel
                 .items
@@ -93,7 +93,7 @@ impl BlockEntity for BarrelBlockEntity {
         super::collect_container_items_from_slice(&*items, stack);
     }
 
-    fn get_lock(&self) -> Option<pumpkin_data::data_component_impl::LockImpl> {
+    fn get_lock(&self) -> Option<sculith_data::data_component_impl::LockImpl> {
         self.metadata.get_lock()
     }
 
@@ -137,7 +137,7 @@ impl BlockEntity for BarrelBlockEntity {
 
     fn bedrock_block_actor_data(
         &self,
-        _state_id: pumpkin_data::BlockStateId,
+        _state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
         let name = self
             .metadata

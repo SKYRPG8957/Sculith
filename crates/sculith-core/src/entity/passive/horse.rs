@@ -3,18 +3,18 @@ use std::sync::{
     atomic::{AtomicI32, Ordering},
 };
 
-use pumpkin_data::BlockState;
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::block_state::SoundType;
-use pumpkin_data::data_component::DataComponent;
-use pumpkin_data::data_component_impl::{DataComponentImpl, EquipmentSlot, HorseVariantImpl};
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::entity_variant::{HorseMarkings, HorseVariant};
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::BlockState;
+use sculith_data::attributes::Attributes;
+use sculith_data::block_state::SoundType;
+use sculith_data::data_component::DataComponent;
+use sculith_data::data_component_impl::{DataComponentImpl, EquipmentSlot, HorseVariantImpl};
+use sculith_data::entity::EntityType;
+use sculith_data::entity_variant::{HorseMarkings, HorseVariant};
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::Sound;
+use sculith_data::tag::{self, Taggable};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::bedrock::client::set_actor_data::{
     MetadataValue, SyncedActorDataList, entity_data_key,
 };
@@ -87,7 +87,7 @@ impl HorseEntity {
         self.variant.store(variant, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::horse::DATA_ID_TYPE_VARIANT,
+            sculith_data::tracked_data::horse::DATA_ID_TYPE_VARIANT,
             VarInt(variant),
         );
         entity.send_bedrock_actor_data(&self.bedrock_variant_data());
@@ -271,7 +271,7 @@ impl Mob for HorseEntity {
     fn mob_init_data_tracker(&self) {
         self.init_horse_data_tracker();
         self.get_entity().set_synced_data(
-            pumpkin_data::tracked_data::horse::DATA_ID_TYPE_VARIANT,
+            sculith_data::tracked_data::horse::DATA_ID_TYPE_VARIANT,
             VarInt(self.get_variant()),
         );
     }

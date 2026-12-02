@@ -3,14 +3,14 @@ use crate::block::{
     OnPlaceArgs, can_support_center,
 };
 use crate::entity::EntityBase;
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::Facing;
-use pumpkin_data::{Block, FacingExt, HorizontalFacingExt};
-use pumpkin_data::{BlockDirection, BlockId};
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::Facing;
+use sculith_data::{Block, FacingExt, HorizontalFacingExt};
+use sculith_data::{BlockDirection, BlockId};
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::BlockAccessor;
 
-type WallTorchProps = pumpkin_data::block_properties::WallTorchLikeProperties;
+type WallTorchProps = sculith_data::block_properties::WallTorchLikeProperties;
 // Normal tourches don't have properties
 
 pub struct TorchBlock;

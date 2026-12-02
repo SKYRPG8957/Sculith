@@ -7,9 +7,9 @@ use crate::entity::EntityBase;
 use crate::entity::ai::target_predicate::TargetPredicate;
 use crate::entity::mob::cube_mob::CubeMob;
 use crate::entity::{ai::pathfinder::NavigatorGoal, mob::Mob, player::Player};
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::item::Item;
-use pumpkin_data::tag::{Tag, Taggable};
+use sculith_data::attributes::Attributes;
+use sculith_data::item::Item;
+use sculith_data::tag::{Tag, Taggable};
 use sculith_util::math::vector3::Vector3;
 
 const DEFAULT_STOP_DISTANCE: f64 = 2.5;
@@ -21,7 +21,7 @@ const SCARE_ROTATION: f32 = 5.0;
 enum TemptItems {
     Items(&'static [&'static Item]),
     Tag(&'static Tag),
-    Predicate(fn(&dyn Mob, &pumpkin_data::item_stack::ItemStack) -> bool),
+    Predicate(fn(&dyn Mob, &sculith_data::item_stack::ItemStack) -> bool),
 }
 
 pub enum TemptNavigation {
@@ -94,7 +94,7 @@ impl TemptGoal {
     #[must_use]
     pub fn for_cube_mob(
         speed: f64,
-        predicate: fn(&dyn Mob, &pumpkin_data::item_stack::ItemStack) -> bool,
+        predicate: fn(&dyn Mob, &sculith_data::item_stack::ItemStack) -> bool,
         can_scare: bool,
         stop_distance: f64,
         cube: Weak<dyn CubeMob>,
@@ -121,7 +121,7 @@ impl TemptGoal {
         self.can_scare = can_scare;
     }
 
-    fn is_tempt_item(&self, mob: &dyn Mob, stack: &pumpkin_data::item_stack::ItemStack) -> bool {
+    fn is_tempt_item(&self, mob: &dyn Mob, stack: &sculith_data::item_stack::ItemStack) -> bool {
         stack.item_count > 0
             && match self.tempt_items {
                 TemptItems::Items(items) => items.iter().any(|i| i.id == stack.item.id),

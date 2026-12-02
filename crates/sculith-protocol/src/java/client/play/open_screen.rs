@@ -1,7 +1,7 @@
-use pumpkin_data::packet::clientbound::play::OPEN_SCREEN;
+use sculith_data::packet::clientbound::play::OPEN_SCREEN;
 use sculith_util::text::TextComponent;
 
-use pumpkin_macros::java_packet;
+use sculith_macros::java_packet;
 
 use crate::ClientPacket;
 use crate::VarInt;

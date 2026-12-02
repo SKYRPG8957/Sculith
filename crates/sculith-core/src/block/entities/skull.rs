@@ -1,5 +1,5 @@
 use super::BlockEntity;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 use std::sync::Mutex;
 
@@ -19,7 +19,7 @@ impl BlockEntity for SkullBlockEntity {
         self.position
     }
 
-    fn from_nbt(nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+    fn from_nbt(nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
     where
         Self: Sized,
     {
@@ -75,18 +75,18 @@ impl BlockEntity for SkullBlockEntity {
         Some(nbt)
     }
 
-    fn collect_item_components(&self, stack: &mut pumpkin_data::item_stack::ItemStack) {
+    fn collect_item_components(&self, stack: &mut sculith_data::item_stack::ItemStack) {
         if let Ok(sound) = self.note_block_sound.lock()
             && let Some(sound) = sound.as_ref()
         {
-            stack.set_data_component(pumpkin_data::data_component_impl::NoteBlockSoundImpl {
+            stack.set_data_component(sculith_data::data_component_impl::NoteBlockSoundImpl {
                 sound: sound.clone(),
             });
         }
         if let Ok(prof) = self.profile.lock()
             && let Some(prof) = prof.as_ref()
-            && let Some(profile) = pumpkin_data::data_component_impl::ProfileImpl::read_data(
-                &pumpkin_nbt::tag::NbtTag::Compound(prof.clone()),
+            && let Some(profile) = sculith_data::data_component_impl::ProfileImpl::read_data(
+                &sculith_nbt::tag::NbtTag::Compound(prof.clone()),
             )
         {
             stack.set_data_component(profile);
@@ -94,15 +94,15 @@ impl BlockEntity for SkullBlockEntity {
         if let Ok(name) = self.custom_name.lock()
             && let Some(name) = name.as_ref()
         {
-            stack.set_data_component(pumpkin_data::data_component_impl::CustomNameImpl {
+            stack.set_data_component(sculith_data::data_component_impl::CustomNameImpl {
                 name: sculith_util::text::TextComponent::text(name.clone()),
             });
         }
     }
 
-    fn apply_item_components(&self, stack: &pumpkin_data::item_stack::ItemStack) {
+    fn apply_item_components(&self, stack: &sculith_data::item_stack::ItemStack) {
         if let Some(sound) =
-            stack.get_data_component::<pumpkin_data::data_component_impl::NoteBlockSoundImpl>()
+            stack.get_data_component::<sculith_data::data_component_impl::NoteBlockSoundImpl>()
         {
             *self
                 .note_block_sound
@@ -110,10 +110,10 @@ impl BlockEntity for SkullBlockEntity {
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(sound.sound.clone());
         }
         if let Some(profile) =
-            stack.get_data_component::<pumpkin_data::data_component_impl::ProfileImpl>()
+            stack.get_data_component::<sculith_data::data_component_impl::ProfileImpl>()
         {
-            use pumpkin_data::data_component_impl::DataComponentImpl;
-            if let pumpkin_nbt::tag::NbtTag::Compound(prof) = profile.write_data() {
+            use sculith_data::data_component_impl::DataComponentImpl;
+            if let sculith_nbt::tag::NbtTag::Compound(prof) = profile.write_data() {
                 *self
                     .profile
                     .lock()
@@ -121,7 +121,7 @@ impl BlockEntity for SkullBlockEntity {
             }
         }
         if let Some(custom_name) =
-            stack.get_data_component::<pumpkin_data::data_component_impl::CustomNameImpl>()
+            stack.get_data_component::<sculith_data::data_component_impl::CustomNameImpl>()
         {
             *self
                 .custom_name
@@ -133,9 +133,9 @@ impl BlockEntity for SkullBlockEntity {
 
     fn bedrock_block_actor_data(
         &self,
-        state_id: pumpkin_data::BlockStateId,
+        state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
-        use pumpkin_data::{
+        use sculith_data::{
             Block, BlockState,
             block_properties::{SkeletonSkullLikeProperties, SkeletonWallSkullLikeProperties},
         };

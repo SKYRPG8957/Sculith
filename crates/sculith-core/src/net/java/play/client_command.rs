@@ -1,6 +1,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
-use pumpkin_data::game_rules::GameRule;
+use sculith_data::game_rules::GameRule;
 use sculith_protocol::java::client::play::CGameRuleValues;
 
 impl JavaClient {

@@ -18,26 +18,26 @@ use crossbeam::atomic::AtomicCell;
 use living::LivingEntity;
 use player::Player;
 use projectile_deflection::ProjectileDeflection;
-use pumpkin_data::BlockState;
-use pumpkin_data::biome::Biome;
-use pumpkin_data::block_properties::blocks_movement;
-use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_data::dimension::Dimension;
-use pumpkin_data::entity::{EntityAttachments, EntityStatus};
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::packet::CURRENT_MC_VERSION;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::tracked_data;
-use pumpkin_data::{Block, BlockDirection};
-use pumpkin_data::{
+use sculith_data::BlockState;
+use sculith_data::biome::Biome;
+use sculith_data::block_properties::blocks_movement;
+use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::dimension::Dimension;
+use sculith_data::entity::{EntityAttachments, EntityStatus};
+use sculith_data::fluid::Fluid;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::packet::CURRENT_MC_VERSION;
+use sculith_data::tag::{self, Taggable};
+use sculith_data::tracked_data;
+use sculith_data::{Block, BlockDirection};
+use sculith_data::{
     block_properties::{Facing, HorizontalFacing},
     damage::DamageType,
     entity::{EntityPose, EntityType, MovementEmission},
     game_event::GameEvent,
     sound::{Sound, SoundCategory},
 };
-use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_protocol::bedrock::client::{CAddActor, CSetActorMotion};
 use sculith_protocol::codec::var_long::VarLong;
 use sculith_protocol::{
@@ -454,8 +454,8 @@ pub trait EntityBase: Send + Sync + std::any::Any {
 
     fn get_component(
         &self,
-        _component: pumpkin_data::data_component::DataComponent,
-    ) -> Option<Box<dyn pumpkin_data::data_component_impl::DataComponentImpl>> {
+        _component: sculith_data::data_component::DataComponent,
+    ) -> Option<Box<dyn sculith_data::data_component_impl::DataComponentImpl>> {
         None
     }
 
@@ -475,7 +475,7 @@ pub trait EntityBase: Send + Sync + std::any::Any {
     fn set_variant_name(&self, _name: &str) {}
     fn apply_implicit_component(
         &self,
-        _component: pumpkin_data::data_component::DataComponent,
+        _component: sculith_data::data_component::DataComponent,
         _value: &str,
     ) {
     }
@@ -546,7 +546,7 @@ pub trait EntityBase: Send + Sync + std::any::Any {
         false
     }
 
-    fn get_container_inventory(&self) -> Option<Arc<dyn pumpkin_inventory::Inventory>> {
+    fn get_container_inventory(&self) -> Option<Arc<dyn sculith_inventory::Inventory>> {
         None
     }
 
@@ -943,7 +943,7 @@ pub trait EntityBase: Send + Sync + std::any::Any {
                 (shared_flags != 0).then(|| {
                     let mut buf = Vec::new();
                     let _ = Metadata::new(
-                        pumpkin_data::tracked_data::entity::DATA_SHARED_FLAGS_ID,
+                        sculith_data::tracked_data::entity::DATA_SHARED_FLAGS_ID,
                         shared_flags,
                     )
                     .write(&mut buf, &version);
@@ -2748,7 +2748,7 @@ impl Entity {
             return 0.0;
         };
         let step_height =
-            living.get_attribute_value(&pumpkin_data::attributes::Attributes::STEP_HEIGHT) as f32;
+            living.get_attribute_value(&sculith_data::attributes::Attributes::STEP_HEIGHT) as f32;
         if caller
             .get_controlling_passenger()
             .is_some_and(|passenger| passenger.get_player().is_some())
@@ -4038,8 +4038,8 @@ impl Entity {
             let mut new_manager = PortalProcessor::new(portal_type, pos, portal_world);
 
             let (block, state) = world.get_block_and_state(&pos);
-            let source_axis = (block == &pumpkin_data::Block::NETHER_PORTAL).then(|| {
-                let props = <pumpkin_data::block_properties::NetherPortalLikeProperties as pumpkin_data::block_properties::BlockProperties>::from_state_id(state.id, block);
+            let source_axis = (block == &sculith_data::Block::NETHER_PORTAL).then(|| {
+                let props = <sculith_data::block_properties::NetherPortalLikeProperties as sculith_data::block_properties::BlockProperties>::from_state_id(state.id, block);
                 props.axis
             });
 
@@ -4061,8 +4061,8 @@ impl Entity {
             manager.inside_portal_this_tick = true;
             if manager.source_portal.is_none() {
                 let (block, state) = world.get_block_and_state(&pos);
-                if block == &pumpkin_data::Block::NETHER_PORTAL {
-                    let props = <pumpkin_data::block_properties::NetherPortalLikeProperties as pumpkin_data::block_properties::BlockProperties>::from_state_id(state.id, block);
+                if block == &sculith_data::Block::NETHER_PORTAL {
+                    let props = <sculith_data::block_properties::NetherPortalLikeProperties as sculith_data::block_properties::BlockProperties>::from_state_id(state.id, block);
                     if let Some(portal) = NetherPortal::get_on_axis(&world, &pos, props.axis)
                         && portal.was_already_valid()
                     {
@@ -4687,7 +4687,7 @@ impl Entity {
 
     pub fn set_synced_data<T: MetadataSerializer + Clone + Send + Sync + 'static>(
         &self,
-        tracked: pumpkin_data::tracked_data::TrackedData,
+        tracked: sculith_data::tracked_data::TrackedData,
         value: T,
     ) -> bool {
         // Sent by the tracker at end of tick, vanilla `sendDirtyEntityData`.
@@ -5463,7 +5463,7 @@ impl Entity {
         if self.is_leashed() {
             return false;
         }
-        self.spawn_at_location(ItemStack::new(1, &pumpkin_data::item::Item::LEAD));
+        self.spawn_at_location(ItemStack::new(1, &sculith_data::item::Item::LEAD));
         true
     }
 
@@ -5504,7 +5504,7 @@ impl Entity {
                 self.remove();
             }
             world.emit_game_event(
-                pumpkin_data::game_event::GameEvent::Shear.name(),
+                sculith_data::game_event::GameEvent::Shear.name(),
                 self.pos.load(),
             );
         }
@@ -5608,7 +5608,7 @@ impl Entity {
         if let Some(holder) = holder {
             self.attach_leash(&holder);
         } else if self.tick_count.load(Relaxed) > LEASH_RESTORE_TIMEOUT {
-            self.spawn_at_location(ItemStack::new(1, &pumpkin_data::item::Item::LEAD));
+            self.spawn_at_location(ItemStack::new(1, &sculith_data::item::Item::LEAD));
             *self
                 .delayed_leash
                 .lock()
@@ -6996,7 +6996,7 @@ mod tests {
 
 #[cfg(test)]
 mod dimension_tests {
-    use pumpkin_data::entity::{EntityPose, EntityType};
+    use sculith_data::entity::{EntityPose, EntityType};
     use sculith_util::math::vector3::Vector3;
 
     use super::{Entity, EntityBase};
@@ -7069,7 +7069,7 @@ mod dimension_tests {
 
 #[cfg(test)]
 mod velocity_sync_tests {
-    use pumpkin_data::entity::EntityType;
+    use sculith_data::entity::EntityType;
     use sculith_util::math::vector3::Vector3;
 
     use super::Entity;

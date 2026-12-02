@@ -11,8 +11,8 @@ use crate::command::errors::error_types::CommandErrorType;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
 use crate::world::World;
-use pumpkin_data::{Block, BlockState, BlockStateId, translation};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::{Block, BlockState, BlockStateId, translation};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::PermissionLvl;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector2::Vector2;
@@ -215,7 +215,7 @@ impl CommandExecutor for CloneExecutor {
 
                     let should_clone = match self.mask_mode {
                         MaskMode::Replace => true,
-                        MaskMode::Masked => !pumpkin_data::block_properties::is_air(state_id),
+                        MaskMode::Masked => !sculith_data::block_properties::is_air(state_id),
                         MaskMode::Filtered => filter_block.as_ref().is_some_and(|f| {
                             f.test(state_id, || from_world.get_block_entity_nbt(&src_pos))
                         }),

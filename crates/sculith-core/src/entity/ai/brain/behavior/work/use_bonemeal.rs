@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::world::WorldEvent;
 use rand::{Rng, RngExt};
+use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::world::WorldEvent;
 use sculith_util::math::position::BlockPos;
 
 use super::super::super::BrainTick;

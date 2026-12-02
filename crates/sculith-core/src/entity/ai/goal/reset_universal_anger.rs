@@ -1,7 +1,7 @@
 use super::Goal;
 use crate::entity::ai::util::goal_utils;
 use crate::entity::mob::Mob;
-use pumpkin_data::entity::EntityType;
+use sculith_data::entity::EntityType;
 
 /// With `universal_anger` on, a player hit angers the mob at every player.
 ///

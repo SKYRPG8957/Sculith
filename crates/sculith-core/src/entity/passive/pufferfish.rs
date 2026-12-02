@@ -3,7 +3,7 @@ use std::sync::{
     atomic::{AtomicI32, Ordering::Relaxed},
 };
 
-use pumpkin_data::{
+use sculith_data::{
     damage::DamageType,
     effect::StatusEffect,
     item::Item,
@@ -11,7 +11,7 @@ use pumpkin_data::{
     sound::Sound,
     tag::{self, Taggable},
 };
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::java::client::play::{CGameEvent, GameEvent};
 
 use super::abstract_fish::{AbstractFish, FishData};
@@ -72,7 +72,7 @@ impl PufferfishEntity {
     pub fn set_puff_state(&self, state: i32) {
         self.puff_state.store(state, Relaxed);
         self.get_entity()
-            .set_synced_data(pumpkin_data::tracked_data::pufferfish::PUFF_STATE, state);
+            .set_synced_data(sculith_data::tracked_data::pufferfish::PUFF_STATE, state);
         self.set_dimension_scale(Self::get_scale(state));
     }
 

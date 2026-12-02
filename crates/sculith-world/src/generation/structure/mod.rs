@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     structures::{Structure, StructureKeys},
     tag::{RegistryKey, get_tag_ids},
 };

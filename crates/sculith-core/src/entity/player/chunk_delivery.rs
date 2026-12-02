@@ -3,7 +3,7 @@ use std::sync::{
     atomic::Ordering::{Acquire, Relaxed},
 };
 
-use pumpkin_data::packet::CURRENT_MC_VERSION;
+use sculith_data::packet::CURRENT_MC_VERSION;
 use sculith_util::version::JavaMinecraftVersion;
 
 use crate::{

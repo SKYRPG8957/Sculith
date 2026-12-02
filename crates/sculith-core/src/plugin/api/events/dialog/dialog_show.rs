@@ -1,4 +1,4 @@
-use pumpkin_macros::{Event, cancellable};
+use sculith_macros::{Event, cancellable};
 use sculith_protocol::java::client::dialog::Dialog;
 use std::sync::Arc;
 

@@ -4,19 +4,19 @@ use std::sync::{
 };
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::data_component::DataComponent;
-use pumpkin_data::data_component_impl::{DataComponentImpl, EquipmentSlot, LlamaVariantImpl};
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::entity_variant::LlamaVariant;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::{BlockState, tracked_data};
-use pumpkin_inventory::mount_screen_handler::MountScreenHandler;
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::damage::DamageType;
+use sculith_data::data_component::DataComponent;
+use sculith_data::data_component_impl::{DataComponentImpl, EquipmentSlot, LlamaVariantImpl};
+use sculith_data::entity::EntityType;
+use sculith_data::entity_variant::LlamaVariant;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::{self, Taggable};
+use sculith_data::{BlockState, tracked_data};
+use sculith_inventory::mount_screen_handler::MountScreenHandler;
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::bedrock::client::set_actor_data::{
     MetadataValue, SyncedActorDataList, entity_data_key,
 };

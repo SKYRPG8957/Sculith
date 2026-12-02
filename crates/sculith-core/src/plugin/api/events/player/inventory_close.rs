@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use crate::entity::player::Player;
-use pumpkin_data::screen::WindowType;
-use pumpkin_macros::Event;
+use sculith_data::screen::WindowType;
+use sculith_macros::Event;
 
 use super::PlayerEvent;
 

@@ -1,5 +1,5 @@
-use pumpkin_data::packet::serverbound::config::KEEP_ALIVE;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::config::KEEP_ALIVE;
+use sculith_macros::java_packet;
 
 use crate::{
     ServerPacket,

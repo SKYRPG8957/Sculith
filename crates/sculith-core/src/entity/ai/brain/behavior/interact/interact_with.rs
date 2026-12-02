@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use pumpkin_data::entity::EntityType;
+use sculith_data::entity::EntityType;
 
 use super::super::super::memory::position_tracker::{EntityTracker, PositionTracker};
 use super::super::super::memory::walk_target::WalkTarget;

@@ -1,12 +1,12 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
-use pumpkin_data::BlockState;
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::tracked_data;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::BlockState;
+use sculith_data::attributes::Attributes;
+use sculith_data::entity::EntityType;
+use sculith_data::sound::Sound;
+use sculith_data::tracked_data;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 
 use crate::entity::{

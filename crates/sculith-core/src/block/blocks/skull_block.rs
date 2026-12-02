@@ -5,10 +5,10 @@ use crate::block::{
     PathComputationType, PlacedArgs,
 };
 use crate::entity::EntityBase;
-use pumpkin_data::block_properties::{
+use sculith_data::block_properties::{
     Facing, SkeletonSkullLikeProperties, SkeletonWallSkullLikeProperties,
 };
-use pumpkin_data::{Block, BlockDirection, BlockId, BlockState, BlockStateId, FacingExt};
+use sculith_data::{Block, BlockDirection, BlockId, BlockState, BlockStateId, FacingExt};
 use sculith_world::world::BlockFlags;
 use std::sync::Arc;
 

@@ -1,4 +1,4 @@
-use pumpkin_macros::{Event, cancellable};
+use sculith_macros::{Event, cancellable};
 use sculith_util::text::TextComponent;
 use std::sync::Arc;
 

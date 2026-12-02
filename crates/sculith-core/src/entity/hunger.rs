@@ -4,10 +4,10 @@ use super::{
     player::Player,
 };
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::tracked_data::living_entity::DATA_HEALTH_ID;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::attributes::Attributes;
+use sculith_data::damage::DamageType;
+use sculith_data::tracked_data::living_entity::DATA_HEALTH_ID;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::Difficulty;
 
 use crate::{net::bedrock::BedrockClient, server::TickDeadline};

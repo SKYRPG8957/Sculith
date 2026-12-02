@@ -3,8 +3,8 @@ use std::io::Write;
 use crate::java::client::play::BosseventAction;
 use crate::ser::NetworkWriteExt;
 use crate::{ClientPacket, WritingError};
-use pumpkin_data::packet::clientbound::play::BOSS_EVENT;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::BOSS_EVENT;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 /// Updates the "Boss Bar" displayed at the top of the player's screen.

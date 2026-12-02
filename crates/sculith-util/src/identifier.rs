@@ -1,6 +1,6 @@
 use std::{borrow::Cow, fmt::Display};
 
-use pumpkin_codecs::{DataResult, FlatTryFrom, comap_flat_map_codec_impl};
+use sculith_codecs::{DataResult, FlatTryFrom, comap_flat_map_codec_impl};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -403,8 +403,8 @@ impl FlatTryFrom<String> for Identifier {
 #[cfg(test)]
 mod test {
     use crate::identifier::{Identifier, IdentifierError};
-    use pumpkin_codecs::json_ops::JsonOps;
-    use pumpkin_codecs::{assert_decode, assert_encode_success};
+    use sculith_codecs::json_ops::JsonOps;
+    use sculith_codecs::{assert_decode, assert_encode_success};
     use serde_json::json;
 
     #[test]

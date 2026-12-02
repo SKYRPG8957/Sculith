@@ -1,6 +1,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
-use pumpkin_inventory::stonecutter_screen_handler::StonecutterScreenHandler;
+use sculith_inventory::stonecutter_screen_handler::StonecutterScreenHandler;
 use sculith_protocol::bedrock::server::stonecutter_set_recipe::SStonecutterSetRecipe;
 
 impl BedrockClient {
@@ -18,7 +18,7 @@ impl BedrockClient {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
 
-        if screen_handler.window_type() != Some(pumpkin_data::screen::WindowType::Stonecutter) {
+        if screen_handler.window_type() != Some(sculith_data::screen::WindowType::Stonecutter) {
             return;
         }
 

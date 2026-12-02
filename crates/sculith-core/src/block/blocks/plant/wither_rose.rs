@@ -1,16 +1,16 @@
 use crate::block::{GetStateForNeighborUpdateArgs, blocks::plant::PlantBlockBase};
-use pumpkin_data::BlockStateId;
-use pumpkin_data::{
+use sculith_data::BlockStateId;
+use sculith_data::{
     damage::DamageType,
     effect::StatusEffect,
     entity::EntityType,
     tag::{self, Taggable},
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::Difficulty;
 
 use crate::block::{BlockBehaviour, CanPlaceAtArgs, OnEntityCollisionArgs};
-#[pumpkin_block("minecraft:wither_rose")]
+#[sculith_block("minecraft:wither_rose")]
 pub struct WitherRoseBlock;
 
 impl BlockBehaviour for WitherRoseBlock {
@@ -26,7 +26,7 @@ impl BlockBehaviour for WitherRoseBlock {
                 && living_entity.entity.entity_type != &EntityType::WITHER_SKELETON
                 && args.entity.damage(args.entity, 1.0, DamageType::WITHER)
             {
-                let effect = pumpkin_data::potion::Effect {
+                let effect = sculith_data::potion::Effect {
                     effect_type: &StatusEffect::WITHER,
                     duration: 40,
                     amplifier: 0,

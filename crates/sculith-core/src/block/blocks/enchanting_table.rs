@@ -6,22 +6,22 @@ use crate::block::registry::BlockActionResult;
 use crate::block::{
     BlockBehaviour, GetScreenHandlerFactoryArgs, NormalUseArgs, PathComputationType, PlacedArgs,
 };
-use pumpkin_data::{
+use sculith_data::{
     BlockState,
     tag::{self, Taggable},
     translation,
 };
-use pumpkin_inventory::enchanting::enchanting_screen_handler::EnchantingTableScreenHandler;
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
-use pumpkin_inventory::screen_handler::{
+use sculith_inventory::enchanting::enchanting_screen_handler::EnchantingTableScreenHandler;
+use sculith_inventory::player::player_inventory::PlayerInventory;
+use sculith_inventory::screen_handler::{
     InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
 };
-use pumpkin_inventory::{Inventory, SimpleInventory};
-use pumpkin_macros::pumpkin_block;
+use sculith_inventory::{Inventory, SimpleInventory};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_util::text::TextComponent;
 
-#[pumpkin_block("minecraft:enchanting_table")]
+#[sculith_block("minecraft:enchanting_table")]
 pub struct EnchantingTableBlock;
 
 impl BlockBehaviour for EnchantingTableBlock {
@@ -137,7 +137,7 @@ impl ScreenHandlerFactory for EnchantingTableScreenFactory {
     }
 
     fn get_display_name(&self) -> TextComponent {
-        pumpkin_macros::translate_cross!(
+        sculith_macros::translate_cross!(
             translation::java::CONTAINER_ENCHANT,
             translation::bedrock::CONTAINER_ENCHANT
         )

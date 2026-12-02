@@ -1,4 +1,4 @@
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::{
     codec::var_int::VarInt,
@@ -7,7 +7,7 @@ use crate::{
 
 /// Starts a client-side cooldown for an item category.
 #[derive(PacketRead, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::CLIENT_START_ITEM_COOLDOWN)]
+#[packet(sculith_data::bedrock_packet::CLIENT_START_ITEM_COOLDOWN)]
 pub struct CStartItemCooldown {
     pub category: String,
     pub duration: VarInt,

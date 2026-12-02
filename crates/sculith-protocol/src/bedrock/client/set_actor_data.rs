@@ -9,13 +9,13 @@ use crate::{
     codec::{var_int::VarInt, var_long::VarLong, var_uint::VarUInt, var_ulong::VarULong},
     serial::{PacketRead, PacketWrite},
 };
-use pumpkin_macros::packet;
-use pumpkin_nbt::NbtCompound;
+use sculith_macros::packet;
+use sculith_nbt::NbtCompound;
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 
 /// Sent by the server to update metadata and Molang properties of an entity (e.g. name tags, fire, scale).
 #[derive(PacketRead, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::SET_ACTOR_DATA)]
+#[packet(sculith_data::bedrock_packet::SET_ACTOR_DATA)]
 pub struct CSetActorData {
     /// The unique runtime ID of the entity being updated
     pub target_runtime_id: VarULong,

@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     BlockDirection, BlockStateId,
     block_properties::CandleLikeProperties,
     entity::EntityPose,
@@ -6,7 +6,7 @@ use pumpkin_data::{
     game_event::GameEvent,
     sound::{Sound, SoundCategory},
 };
-use pumpkin_macros::pumpkin_block_from_tag;
+use sculith_macros::sculith_block_from_tag;
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::BlockAccessor;
@@ -21,7 +21,7 @@ use crate::{
     entity::EntityBase,
 };
 
-#[pumpkin_block_from_tag("minecraft:candles")]
+#[sculith_block_from_tag("minecraft:candles")]
 pub struct CandleBlock;
 
 impl BlockBehaviour for CandleBlock {

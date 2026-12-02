@@ -1,9 +1,9 @@
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockState, BlockStateId,
     block_properties::BrownMushroomBlockLikeProperties,
     tag::{self, Taggable},
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::{
     tick::TickPriority,
@@ -15,7 +15,7 @@ use crate::block::{
     OnScheduledTickArgs, PathComputationType,
 };
 
-#[pumpkin_block("minecraft:chorus_plant")]
+#[sculith_block("minecraft:chorus_plant")]
 pub struct ChorusPlantBlock;
 
 impl BlockBehaviour for ChorusPlantBlock {

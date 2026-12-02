@@ -1,4 +1,4 @@
-use pumpkin_data::dimension::Dimension;
+use sculith_data::dimension::Dimension;
 use sculith_util::{
     math::position::BlockPos, resource_location::ResourceLocation, version::JavaMinecraftVersion,
 };

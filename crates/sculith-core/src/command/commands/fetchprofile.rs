@@ -11,9 +11,9 @@ use crate::entity::EntityBase;
 use crate::net::authentication::{fetch_profile_by_uuid, lookup_profile_by_name};
 use crate::net::{GameProfile, offline_uuid};
 use crate::server::Server;
-use pumpkin_data::translation;
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
+use sculith_data::translation;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use sculith_util::PermissionLvl;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use sculith_util::text::click::ClickEvent;
@@ -334,7 +334,7 @@ struct PrintForEntityExecutor;
 impl CommandExecutor for PrintForEntityExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
         use crate::entity::decoration::mannequin::MannequinEntity;
-        use pumpkin_data::data_component_impl::DataComponentImpl;
+        use sculith_data::data_component_impl::DataComponentImpl;
 
         let entity = EntityArgumentType::get_entity(context, ARG_ENTITY)?;
 

@@ -88,7 +88,7 @@ pub use sponge_absorb::*;
 pub use tnt_prime::*;
 pub use vault_display_item::*;
 
-use pumpkin_data::Block;
+use sculith_data::Block;
 
 /// A trait representing events related to blocks.
 ///

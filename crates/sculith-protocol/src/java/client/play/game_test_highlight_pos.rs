@@ -2,8 +2,8 @@ use crate::{
     ClientPacket, ServerPacket,
     ser::{NetworkReadExt, NetworkReadSliceExt, NetworkWriteExt, ReadingError, WritingError},
 };
-use pumpkin_data::packet::clientbound::play::GAME_TEST_HIGHLIGHT_POS;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::GAME_TEST_HIGHLIGHT_POS;
+use sculith_macros::java_packet;
 use sculith_util::{math::position::BlockPos, version::JavaMinecraftVersion};
 
 #[java_packet(GAME_TEST_HIGHLIGHT_POS)]

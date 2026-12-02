@@ -1,9 +1,9 @@
-use pumpkin_data::BlockState;
-use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::BlockState;
+use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::tag::{self, Taggable};
+use sculith_macros::sculith_block;
 use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -12,7 +12,7 @@ use sculith_world::world::BlockFlags;
 use crate::block::{BlockBehaviour, OnEntityCollisionArgs, OnLandedUponArgs, PathComputationType};
 use crate::entity::EntityBase;
 
-#[pumpkin_block("minecraft:powder_snow")]
+#[sculith_block("minecraft:powder_snow")]
 pub struct PowderSnowBlock;
 
 const FALLING_COLLISION_SHAPE: BoundingBox =

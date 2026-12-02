@@ -1,6 +1,6 @@
 // Last verified for v2169
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::{
     bedrock::client::SerializedAbilitiesData,
@@ -8,7 +8,7 @@ use crate::{
 };
 
 /// Updates player movement and interaction abilities such as flight and build permissions.
-#[packet(pumpkin_data::bedrock_packet::UPDATE_ABILITIES)]
+#[packet(sculith_data::bedrock_packet::UPDATE_ABILITIES)]
 #[derive(PacketRead, PacketWrite)]
 pub struct CUpdateAbilities {
     /// Serialized ability layers and permission parameters.

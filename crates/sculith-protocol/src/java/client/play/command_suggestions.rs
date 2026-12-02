@@ -1,8 +1,8 @@
 use crate::ClientPacket;
 use crate::VarInt;
 use crate::ser::NetworkWriteExt;
-use pumpkin_data::packet::clientbound::play::COMMAND_SUGGESTIONS;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::COMMAND_SUGGESTIONS;
+use sculith_macros::java_packet;
 use sculith_util::text::TextComponent;
 use sculith_util::version::JavaMinecraftVersion;
 

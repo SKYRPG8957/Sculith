@@ -1,7 +1,7 @@
 use std::io::Write;
 
-use pumpkin_data::{packet::clientbound::play::SOUND, sound::SoundCategory};
-use pumpkin_macros::java_packet;
+use sculith_data::{packet::clientbound::play::SOUND, sound::SoundCategory};
+use sculith_macros::java_packet;
 use sculith_util::{math::vector3::Vector3, version::JavaMinecraftVersion};
 
 use crate::{ClientPacket, IdOr, SoundEvent, VarInt, WritingError, ser::NetworkWriteExt};
@@ -60,7 +60,7 @@ impl ClientPacket for CSoundEffect {
             write.write_var_int(&VarInt(i32::from(sound_id)))?;
         } else {
             let sound_name: &str = match &self.sound_event {
-                IdOr::Id(id) => pumpkin_data::sound::Sound::NAMES
+                IdOr::Id(id) => sculith_data::sound::Sound::NAMES
                     .get(usize::from(*id))
                     .copied()
                     .unwrap_or("ambient.cave"),
@@ -97,7 +97,7 @@ impl ClientPacket for CSoundEffect {
 mod tests {
     use std::io::Cursor;
 
-    use pumpkin_data::sound::SoundCategory;
+    use sculith_data::sound::SoundCategory;
     use sculith_util::{math::vector3::Vector3, version::JavaMinecraftVersion};
 
     use crate::{ClientPacket, IdOr, SoundEvent, VarInt, ser::NetworkReadExt};

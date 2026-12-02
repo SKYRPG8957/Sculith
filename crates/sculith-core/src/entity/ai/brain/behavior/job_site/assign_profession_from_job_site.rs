@@ -1,5 +1,5 @@
-use pumpkin_data::entity::EntityStatus;
-use pumpkin_data::villager::VillagerProfession;
+use sculith_data::entity::EntityStatus;
+use sculith_data::villager::VillagerProfession;
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
 
 use super::super::super::memory::{MemoryStatus, types};

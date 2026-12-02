@@ -1,4 +1,4 @@
-use pumpkin_data::structures::{
+use sculith_data::structures::{
     ConcentricRingsStructurePlacement, RandomSpreadStructurePlacement, StructurePlacement,
     StructurePlacementType, StructureSet,
 };
@@ -121,10 +121,10 @@ pub enum StructureSearch {
 pub fn find_nearest_structure_start(
     origin: BlockPos,
     structure_set: &StructureSet,
-    target_structures: &[pumpkin_data::structures::StructureKeys],
+    target_structures: &[sculith_data::structures::StructureKeys],
     max_search_radius: i32,
     generator: &WorldGenerator,
-) -> Option<(BlockPos, pumpkin_data::structures::StructureKeys)> {
+) -> Option<(BlockPos, sculith_data::structures::StructureKeys)> {
     search_structure_starts(
         origin,
         &[(structure_set, target_structures)],
@@ -138,21 +138,21 @@ pub fn find_nearest_structure_start(
 #[must_use]
 pub fn find_nearest_structure_start_in_sets(
     origin: BlockPos,
-    searches: &[(&StructureSet, &[pumpkin_data::structures::StructureKeys])],
+    searches: &[(&StructureSet, &[sculith_data::structures::StructureKeys])],
     max_search_radius: i32,
     generator: &WorldGenerator,
-) -> Option<(BlockPos, pumpkin_data::structures::StructureKeys)> {
+) -> Option<(BlockPos, sculith_data::structures::StructureKeys)> {
     search_structure_starts(origin, searches, max_search_radius, generator, true)
 }
 
 #[expect(clippy::too_many_lines)]
 fn search_structure_starts(
     origin: BlockPos,
-    searches: &[(&StructureSet, &[pumpkin_data::structures::StructureKeys])],
+    searches: &[(&StructureSet, &[sculith_data::structures::StructureKeys])],
     max_search_radius: i32,
     generator: &WorldGenerator,
     first_in_each_placement: bool,
-) -> Option<(BlockPos, pumpkin_data::structures::StructureKeys)> {
+) -> Option<(BlockPos, sculith_data::structures::StructureKeys)> {
     use crate::{
         biome::{BiomeSupplier, MultiNoiseBiomeSupplier},
         generation::{
@@ -165,7 +165,7 @@ fn search_structure_starts(
             },
         },
     };
-    use pumpkin_data::structures::Structure;
+    use sculith_data::structures::Structure;
 
     let WorldGenerator::Noise(noise_generator) = generator else {
         return None;
@@ -176,7 +176,7 @@ fn search_structure_starts(
     let global_cache = &noise_generator.global_structure_cache;
 
     for radius in 0..=max_search_radius {
-        let mut nearest: Option<(FoundStructure, pumpkin_data::structures::StructureKeys)> = None;
+        let mut nearest: Option<(FoundStructure, sculith_data::structures::StructureKeys)> = None;
         'placement: for &(structure_set, target_structures) in searches {
             let StructurePlacementType::RandomSpread(placement) =
                 &structure_set.placement.placement_type

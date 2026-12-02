@@ -1,12 +1,12 @@
 // Last verified for v2169
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::{codec::var_uint::VarUInt, serial::PacketWrite};
 
 /// Sent by the server to update the active selected hotbar slot of the player.
 #[derive(PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::PLAYER_HOT_BAR)]
+#[packet(sculith_data::bedrock_packet::PLAYER_HOT_BAR)]
 pub struct CPlayerHotbar {
     /// Zero-based slot index selected in the hotbar.
     pub selected_slot: VarUInt,

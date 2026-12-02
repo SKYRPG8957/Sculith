@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::play::START_CONFIGURATION;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::START_CONFIGURATION;
+use sculith_macros::java_packet;
 
 use crate::ClientPacket;
 use sculith_util::version::JavaMinecraftVersion;

@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
-use pumpkin_data::{
+use rand::RngExt;
+use sculith_data::{
     Block, BlockStateId,
     block_properties::NetherWartLikeProperties,
     tag::{self, Taggable},
 };
-use pumpkin_macros::pumpkin_block;
-use rand::RngExt;
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::{BlockAccessor, BlockFlags};
 
@@ -18,7 +18,7 @@ use crate::{
     world::World,
 };
 
-#[pumpkin_block("minecraft:nether_wart")]
+#[sculith_block("minecraft:nether_wart")]
 pub struct NetherWartBlock;
 
 impl BlockBehaviour for NetherWartBlock {

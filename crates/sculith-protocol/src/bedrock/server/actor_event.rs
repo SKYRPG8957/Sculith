@@ -2,7 +2,7 @@
 
 use std::io::{Error, Read, Write};
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use sculith_util::math::vector3::Vector3;
 
 use crate::{
@@ -12,7 +12,7 @@ use crate::{
 
 /// Transmits actor-specific animations, sounds, and state changes (such as hurt, taming, or eating).
 #[derive(Debug, PacketRead, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::ACTOR_EVENT)]
+#[packet(sculith_data::bedrock_packet::ACTOR_EVENT)]
 pub struct SActorEvent {
     /// Runtime entity ID of the actor experiencing the event.
     pub target_runtime_id: VarULong,

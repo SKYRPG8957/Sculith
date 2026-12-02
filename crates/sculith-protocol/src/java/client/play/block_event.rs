@@ -1,10 +1,10 @@
-use pumpkin_data::packet::clientbound::play::BLOCK_EVENT;
+use sculith_data::packet::clientbound::play::BLOCK_EVENT;
 use sculith_util::math::position::BlockPos;
 
 use crate::ClientPacket;
 use crate::VarInt;
 use crate::ser::NetworkWriteExt;
-use pumpkin_macros::java_packet;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 /// Triggers a physical block animation or sound effect.

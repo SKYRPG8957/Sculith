@@ -1,5 +1,5 @@
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_macros::{Event, cancellable};
+use sculith_data::item_stack::ItemStack;
+use sculith_macros::{Event, cancellable};
 
 /// An event that occurs when a piglin barters.
 #[cancellable]

@@ -4,14 +4,14 @@ use crate::packet::MultiVersionJavaPacket;
 use crate::{ClientPacket, WritingError, ser::NetworkWriteExt};
 
 use crate::codec::var_int::VarInt;
-use pumpkin_data::{
+use sculith_data::{
     packet::clientbound::play::UPDATE_TAGS,
     tag::{RegistryKey, get_registry_key_tags},
 };
 use sculith_util::version::JavaMinecraftVersion;
 
 pub struct CUpdateTagsPlay<'a> {
-    pub tags: &'a [pumpkin_data::tag::RegistryKey],
+    pub tags: &'a [sculith_data::tag::RegistryKey],
 }
 
 impl MultiVersionJavaPacket for CUpdateTagsPlay<'_> {

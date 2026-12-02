@@ -1,4 +1,4 @@
-use pumpkin_data::{Block, block_properties::is_air};
+use sculith_data::{Block, block_properties::is_air};
 use sculith_world::chunk::ChunkData;
 
 pub(super) const MATERIALS: [&str; 6] = ["earth", "green", "sand", "snow", "stone", "water"];

@@ -1,8 +1,8 @@
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
 
 use arc_swap::ArcSwap;
-use pumpkin_data::entity::EntityType;
 use rustc_hash::{FxHashMap, FxHashSet};
+use sculith_data::entity::EntityType;
 use sculith_util::math::boundingbox::BoundingBox;
 use uuid::Uuid;
 
@@ -810,7 +810,7 @@ mod tests {
         passive::{allay::AllayEntity, cow::CowEntity},
     };
     use crate::server::TickDeadline;
-    use pumpkin_data::{entity::EntityType, item::Item, item_stack::ItemStack};
+    use sculith_data::{entity::EntityType, item::Item, item_stack::ItemStack};
     use sculith_util::math::{position::BlockPos, vector3::Vector3};
     use sculith_world::chunk::ChunkData;
     use std::time::{Duration, Instant};
@@ -1071,7 +1071,7 @@ mod tests {
         ));
         assert_eq!(ids(&world, &area), [body.get_entity().entity_id]);
         body.get_entity()
-            .set_pose(pumpkin_data::entity::EntityPose::Dying);
+            .set_pose(sculith_data::entity::EntityPose::Dying);
         assert!(ids(&world, &area).is_empty());
         let replacement = InteractionEntity::new(Entity::new(
             world.clone(),

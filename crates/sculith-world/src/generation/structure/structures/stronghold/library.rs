@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockState,
     block_properties::{
         HorizontalFacing, LadderLikeProperties, OakFenceLikeProperties, WallTorchLikeProperties,
@@ -351,8 +351,8 @@ mod tests {
     use super::*;
     use crate::generation::get_world_gen;
     use crate::world::{BlockAccessor, WorldPortalExt};
-    use pumpkin_data::BlockId;
-    use pumpkin_data::dimension::Dimension;
+    use sculith_data::BlockId;
+    use sculith_data::dimension::Dimension;
     use sculith_util::math::position::BlockPos;
     use sculith_util::random::legacy_rand::LegacyRand;
     use sculith_util::world_seed::Seed;
@@ -372,8 +372,8 @@ mod tests {
         fn mirror(
             &self,
             _block: &Block,
-            state_id: pumpkin_data::BlockStateId,
-            mirror: pumpkin_data::Mirror,
+            state_id: sculith_data::BlockStateId,
+            mirror: sculith_data::Mirror,
         ) -> &'static BlockState {
             BlockState::from_id(state_id).mirror(mirror)
         }
@@ -381,8 +381,8 @@ mod tests {
         fn rotate(
             &self,
             _block: &Block,
-            state_id: pumpkin_data::BlockStateId,
-            rotation: pumpkin_data::Rotation,
+            state_id: sculith_data::BlockStateId,
+            rotation: sculith_data::Rotation,
         ) -> &'static BlockState {
             BlockState::from_id(state_id).rotate(rotation)
         }
@@ -390,7 +390,7 @@ mod tests {
         fn spawn_mobs_for_chunk_generation(
             &self,
             _cache: &mut dyn crate::generation::proto_chunk::GenerationCache,
-            _biome: &'static pumpkin_data::biome::Biome,
+            _biome: &'static sculith_data::biome::Biome,
             _chunk_x: i32,
             _chunk_z: i32,
         ) {

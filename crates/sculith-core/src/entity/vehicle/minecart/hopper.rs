@@ -3,8 +3,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::block::entities::hopper::HopperBlockEntity;
 use crate::entity::{Entity, player::Player};
-use pumpkin_data::translation;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::translation;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -114,7 +114,7 @@ impl HopperMinecart {
 #[cfg(test)]
 mod tests {
     use super::HopperMinecart;
-    use pumpkin_inventory::Inventory;
+    use sculith_inventory::Inventory;
 
     #[test]
     fn hopper_minecart_inventory_has_five_slots() {

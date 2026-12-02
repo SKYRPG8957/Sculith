@@ -1,4 +1,4 @@
-use pumpkin_data::{Block, BlockState};
+use sculith_data::{Block, BlockState};
 use sculith_util::{
     DoublePerlinNoiseParametersCodec,
     math::{
@@ -163,7 +163,7 @@ pub struct BlockStateRule {
 
 pub struct RandomizedIntBlockStateProvider {
     pub source: Box<BlockStateProvider>,
-    pub property: pumpkin_data::PropertyKey,
+    pub property: sculith_data::PropertyKey,
     pub values: IntProvider,
 }
 
@@ -183,7 +183,7 @@ impl RandomizedIntBlockStateProvider {
         };
         let value = self.values.get(random);
         if let Ok(val_u8) = u8::try_from(value)
-            && let Some(new_prop) = pumpkin_data::Property::from_key_and_int(self.property, val_u8)
+            && let Some(new_prop) = sculith_data::Property::from_key_and_int(self.property, val_u8)
         {
             *target_prop = new_prop;
         }
@@ -239,7 +239,7 @@ impl PillarBlockStateProvider {
         random: &mut RandomGenerator,
         _pos: BlockPos,
     ) -> &'static BlockState {
-        use pumpkin_data::block_properties::{Axis, Facing};
+        use sculith_data::block_properties::{Axis, Facing};
         let (axis, facing) = match random.next_bounded_i32(6) {
             0 => (Axis::Y, Facing::Down),
             1 => (Axis::Y, Facing::Up),
@@ -254,11 +254,11 @@ impl PillarBlockStateProvider {
             let mut modified = false;
             for p in &mut prop_list {
                 match p {
-                    pumpkin_data::Property::Axis(a) => {
+                    sculith_data::Property::Axis(a) => {
                         *a = axis;
                         modified = true;
                     }
-                    pumpkin_data::Property::Facing(f) => {
+                    sculith_data::Property::Facing(f) => {
                         *f = facing;
                         modified = true;
                     }

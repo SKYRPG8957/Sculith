@@ -1,6 +1,6 @@
 use crate::ClientPacket;
-use pumpkin_data::packet::clientbound::play::CLEAR_DIALOG;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::CLEAR_DIALOG;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 #[java_packet(CLEAR_DIALOG)]
 pub struct CPlayClearDialog;

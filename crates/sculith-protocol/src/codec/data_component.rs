@@ -4,16 +4,16 @@ use std::borrow::Cow;
 
 use crate::codec::var_int::VarInt;
 use crate::ser::{NetworkReadExt, NetworkWriteExt, ReadingError, WritingError};
-use pumpkin_data::Enchantment;
-use pumpkin_data::data_component::DataComponent;
-use pumpkin_data::data_component_impl::*;
+use sculith_data::Enchantment;
+use sculith_data::data_component::DataComponent;
+use sculith_data::data_component_impl::*;
 
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::trim_material::TrimMaterial;
-use pumpkin_data::trim_pattern::TrimPattern;
-use pumpkin_nbt::{serializer::NbtWriteHelperJava, tag::NbtTag};
+use sculith_data::effect::StatusEffect;
+use sculith_data::entity::EntityType;
+use sculith_data::sound::Sound;
+use sculith_data::trim_material::TrimMaterial;
+use sculith_data::trim_pattern::TrimPattern;
+use sculith_nbt::{serializer::NbtWriteHelperJava, tag::NbtTag};
 use sculith_util::version::JavaMinecraftVersion;
 
 const MAX_STATUS_EFFECTS: usize = 128;
@@ -392,7 +392,7 @@ impl DataComponentCodec<Self> for LoreImpl {
 
 impl DataComponentCodec<Self> for ItemNameImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        let mut name = pumpkin_nbt::compound::NbtCompound::new();
+        let mut name = sculith_nbt::compound::NbtCompound::new();
         name.put_string("translate", self.name.to_string());
         let mut bytes = Vec::new();
         NbtTag::Compound(name)
@@ -490,7 +490,7 @@ impl DataComponentCodec<Self> for CustomDataImpl {
     fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
         let data = seq
             .get_compound_nbt_with_version(&sculith_util::version::JavaMinecraftVersion::V_26_2)?
-            .unwrap_or_else(pumpkin_nbt::compound::NbtCompound::new);
+            .unwrap_or_else(sculith_nbt::compound::NbtCompound::new);
         Ok(Self { data })
     }
 }
@@ -1315,13 +1315,13 @@ impl DataComponentCodec<Self> for UseCooldownImpl {
 
 fn deserialize_item_stack_template(
     seq: &mut impl NetworkReadExt,
-) -> Result<pumpkin_data::item_stack::ItemStack, ReadingError> {
+) -> Result<sculith_data::item_stack::ItemStack, ReadingError> {
     const MAX_COMPONENTS: i32 = 256;
 
     let item_id = seq.get_var_int()?.0 as u16;
-    let item = pumpkin_data::item::Item::from_id(item_id)
+    let item = sculith_data::item::Item::from_id(item_id)
         .ok_or_else(|| ReadingError::Message(format!("Unknown item ID: {item_id}")))?;
-    if item == &pumpkin_data::item::Item::AIR {
+    if item == &sculith_data::item::Item::AIR {
         return Err(ReadingError::Message(
             "ItemStackTemplate item must be non-empty".into(),
         ));
@@ -1374,13 +1374,13 @@ fn deserialize_item_stack_template(
         patch.push((id, None));
     }
 
-    Ok(pumpkin_data::item_stack::ItemStack::new_with_component(
+    Ok(sculith_data::item_stack::ItemStack::new_with_component(
         count, item, patch,
     ))
 }
 
 fn serialize_item_stack_template(
-    stack: &pumpkin_data::item_stack::ItemStack,
+    stack: &sculith_data::item_stack::ItemStack,
     seq: &mut impl NetworkWriteExt,
 ) -> Result<(), WritingError> {
     seq.write_var_int(&VarInt::from(stack.item.id))?;
@@ -1477,49 +1477,49 @@ macro_rules! codec_registry_variant {
     };
 }
 
-codec_registry_variant!(WolfVariantImpl, pumpkin_data::wolf_variant::WolfVariant);
+codec_registry_variant!(WolfVariantImpl, sculith_data::wolf_variant::WolfVariant);
 codec_registry_variant!(
     WolfSoundVariantImpl,
-    pumpkin_data::wolf_sound_variant::WolfSoundVariant
+    sculith_data::wolf_sound_variant::WolfSoundVariant
 );
-codec_registry_variant!(PigVariantImpl, pumpkin_data::pig_variant::PigVariant);
+codec_registry_variant!(PigVariantImpl, sculith_data::pig_variant::PigVariant);
 codec_registry_variant!(
     PigSoundVariantImpl,
-    pumpkin_data::pig_sound_variant::PigSoundVariant
+    sculith_data::pig_sound_variant::PigSoundVariant
 );
-codec_registry_variant!(CowVariantImpl, pumpkin_data::cow_variant::CowVariant);
+codec_registry_variant!(CowVariantImpl, sculith_data::cow_variant::CowVariant);
 codec_registry_variant!(
     CowSoundVariantImpl,
-    pumpkin_data::cow_sound_variant::CowSoundVariant
+    sculith_data::cow_sound_variant::CowSoundVariant
 );
 codec_registry_variant!(
     ChickenVariantImpl,
-    pumpkin_data::chicken_variant::ChickenVariant
+    sculith_data::chicken_variant::ChickenVariant
 );
 codec_registry_variant!(
     ChickenSoundVariantImpl,
-    pumpkin_data::chicken_sound_variant::ChickenSoundVariant
+    sculith_data::chicken_sound_variant::ChickenSoundVariant
 );
 codec_registry_variant!(
     ZombieNautilusVariantImpl,
-    pumpkin_data::zombie_nautilus_variant::ZombieNautilusVariant
+    sculith_data::zombie_nautilus_variant::ZombieNautilusVariant
 );
-codec_registry_variant!(FrogVariantImpl, pumpkin_data::frog_variant::FrogVariant);
-codec_registry_variant!(CatVariantImpl, pumpkin_data::cat_variant::CatVariant);
+codec_registry_variant!(FrogVariantImpl, sculith_data::frog_variant::FrogVariant);
+codec_registry_variant!(CatVariantImpl, sculith_data::cat_variant::CatVariant);
 codec_registry_variant!(
     CatSoundVariantImpl,
-    pumpkin_data::cat_sound_variant::CatSoundVariant
+    sculith_data::cat_sound_variant::CatSoundVariant
 );
 
 impl DataComponentCodec<Self> for VillagerVariantImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        let variant = pumpkin_data::villager::VillagerType::from_name(&self.value)
+        let variant = sculith_data::villager::VillagerType::from_name(&self.value)
             .ok_or_else(|| unknown_variant("VillagerVariantImpl", &self.value))?;
         seq.write_var_int(&VarInt(variant as i32))
     }
     fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
         let id = seq.get_var_int()?.0;
-        let variant = pumpkin_data::villager::VillagerType::from_i32(id)
+        let variant = sculith_data::villager::VillagerType::from_i32(id)
             .ok_or_else(|| ReadingError::Message(format!("unknown VillagerVariantImpl id {id}")))?;
         Ok(Self {
             value: Cow::Owned(format!("minecraft:{}", variant.to_name())),
@@ -1530,7 +1530,7 @@ impl DataComponentCodec<Self> for VillagerVariantImpl {
 /// Vanilla `ByteBufCodecs.holder`: 0 for an inline value, otherwise the registry id plus one.
 impl DataComponentCodec<Self> for PaintingVariantImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        let variant = pumpkin_data::painting_variant::PaintingVariant::from_name(&self.value)
+        let variant = sculith_data::painting_variant::PaintingVariant::from_name(&self.value)
             .ok_or_else(|| unknown_variant("PaintingVariantImpl", &self.value))?;
         let id = i32::try_from(variant.id())
             .map_err(|_| unknown_variant("PaintingVariantImpl", &self.value))?;
@@ -1541,7 +1541,7 @@ impl DataComponentCodec<Self> for PaintingVariantImpl {
         let variant = id
             .checked_sub(1)
             .and_then(|id| usize::try_from(id).ok())
-            .and_then(|id| pumpkin_data::painting_variant::PaintingVariant::all().get(id))
+            .and_then(|id| sculith_data::painting_variant::PaintingVariant::all().get(id))
             .ok_or_else(|| {
                 ReadingError::Message(format!("unsupported PaintingVariantImpl holder {id}"))
             })?;
@@ -1570,29 +1570,29 @@ macro_rules! codec_id_mapped_variant {
     };
 }
 
-codec_id_mapped_variant!(FoxVariantImpl, pumpkin_data::entity_variant::FoxVariant);
-codec_id_mapped_variant!(SalmonSizeImpl, pumpkin_data::entity_variant::SalmonSize);
+codec_id_mapped_variant!(FoxVariantImpl, sculith_data::entity_variant::FoxVariant);
+codec_id_mapped_variant!(SalmonSizeImpl, sculith_data::entity_variant::SalmonSize);
 codec_id_mapped_variant!(
     ParrotVariantImpl,
-    pumpkin_data::entity_variant::ParrotVariant
+    sculith_data::entity_variant::ParrotVariant
 );
 codec_id_mapped_variant!(
     TropicalFishPatternImpl,
-    pumpkin_data::entity_variant::TropicalFishPattern
+    sculith_data::entity_variant::TropicalFishPattern
 );
 codec_id_mapped_variant!(
     MooshroomVariantImpl,
-    pumpkin_data::entity_variant::MooshroomVariant
+    sculith_data::entity_variant::MooshroomVariant
 );
 codec_id_mapped_variant!(
     RabbitVariantImpl,
-    pumpkin_data::entity_variant::RabbitVariant
+    sculith_data::entity_variant::RabbitVariant
 );
-codec_id_mapped_variant!(HorseVariantImpl, pumpkin_data::entity_variant::HorseVariant);
-codec_id_mapped_variant!(LlamaVariantImpl, pumpkin_data::entity_variant::LlamaVariant);
+codec_id_mapped_variant!(HorseVariantImpl, sculith_data::entity_variant::HorseVariant);
+codec_id_mapped_variant!(LlamaVariantImpl, sculith_data::entity_variant::LlamaVariant);
 codec_id_mapped_variant!(
     AxolotlVariantImpl,
-    pumpkin_data::entity_variant::AxolotlVariant
+    sculith_data::entity_variant::AxolotlVariant
 );
 
 /// Vanilla `DyeColor.STREAM_CODEC`: the color id, unknown ids read as white.
@@ -1600,12 +1600,12 @@ macro_rules! codec_dye_color {
     ($struct_name:ident) => {
         impl DataComponentCodec<Self> for $struct_name {
             fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-                let color = pumpkin_data::dye_color::DyeColor::by_name(&self.value)
+                let color = sculith_data::dye_color::DyeColor::by_name(&self.value)
                     .ok_or_else(|| unknown_variant(stringify!($struct_name), &self.value))?;
                 seq.write_var_int(&VarInt(i32::from(color.id())))
             }
             fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
-                let color = pumpkin_data::dye_color::DyeColor::by_id_or_white(seq.get_var_int()?.0);
+                let color = sculith_data::dye_color::DyeColor::by_id_or_white(seq.get_var_int()?.0);
                 Ok(Self {
                     value: Cow::Borrowed(color.name()),
                 })
@@ -1669,7 +1669,7 @@ impl DataComponentCodec<Self> for DamageTypeImpl {
 
     fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
         let id = seq.get_var_int()?.0 as u8;
-        let damage_type = pumpkin_data::damage::DamageType::from_id(id)
+        let damage_type = sculith_data::damage::DamageType::from_id(id)
             .ok_or_else(|| ReadingError::Message(format!("Invalid DamageType id {id}")))?;
         Ok(Self { damage_type })
     }
@@ -1679,7 +1679,7 @@ fn serialize_adventure_predicate(
     predicate: &NbtTag,
     seq: &mut impl NetworkWriteExt,
 ) -> Result<(), WritingError> {
-    let list: Vec<&pumpkin_nbt::compound::NbtCompound> = match predicate {
+    let list: Vec<&sculith_nbt::compound::NbtCompound> = match predicate {
         NbtTag::Compound(c) => c.get_list("predicates").map_or_else(
             || vec![c],
             |preds| preds.iter().filter_map(NbtTag::extract_compound).collect(),
@@ -1690,7 +1690,7 @@ fn serialize_adventure_predicate(
     seq.write_var_int(&VarInt::from(list.len() as i32))?;
     for c in list {
         if let Some(blocks_tag) = c.get("blocks")
-            && let Some(idset) = IDSet::<pumpkin_data::Block>::read(blocks_tag)
+            && let Some(idset) = IDSet::<sculith_data::Block>::read(blocks_tag)
         {
             seq.write_bool(true)?;
             serialize_idset(&idset, seq)?;
@@ -1709,10 +1709,10 @@ fn deserialize_adventure_predicate(seq: &mut impl NetworkReadExt) -> Result<NbtT
     let count = seq.get_var_int()?.0.max(0) as usize;
     let mut preds = Vec::with_capacity(count.min(64));
     for _ in 0..count {
-        let mut comp = pumpkin_nbt::compound::NbtCompound::new();
+        let mut comp = sculith_nbt::compound::NbtCompound::new();
         let has_blocks = seq.get_bool()?;
         if has_blocks {
-            let idset = deserialize_idset::<pumpkin_data::Block>(seq)?;
+            let idset = deserialize_idset::<sculith_data::Block>(seq)?;
             idset.write(&mut comp, "blocks");
         }
         let has_props = seq.get_bool()?;
@@ -1785,17 +1785,17 @@ impl DataComponentCodec<Self> for AttributeModifiersImpl {
             seq.write_string(&modifier.id)?;
             seq.write_f64(modifier.amount)?;
             seq.write_var_int(&VarInt::from(modifier.operation as i32))?;
-            seq.write_var_int(&VarInt(pumpkin_data::data_component_impl::slot_to_id(
+            seq.write_var_int(&VarInt(sculith_data::data_component_impl::slot_to_id(
                 &modifier.slot,
             )))?;
             match &modifier.display {
-                pumpkin_data::data_component_impl::ModifierDisplay::Default => {
+                sculith_data::data_component_impl::ModifierDisplay::Default => {
                     seq.write_var_int(&VarInt(0))?;
                 }
-                pumpkin_data::data_component_impl::ModifierDisplay::Hidden => {
+                sculith_data::data_component_impl::ModifierDisplay::Hidden => {
                     seq.write_var_int(&VarInt(1))?;
                 }
-                pumpkin_data::data_component_impl::ModifierDisplay::Override(text) => {
+                sculith_data::data_component_impl::ModifierDisplay::Override(text) => {
                     seq.write_var_int(&VarInt(2))?;
                     seq.write_slice(&text.encode_for_version(&JavaMinecraftVersion::V_26_3))?;
                 }
@@ -1811,28 +1811,28 @@ impl DataComponentCodec<Self> for AttributeModifiersImpl {
         for _ in 0..len {
             let attr_id = u8::try_from(seq.get_var_int()?.0)
                 .ok()
-                .and_then(pumpkin_data::data_component_impl::attribute_from_id)
+                .and_then(sculith_data::data_component_impl::attribute_from_id)
                 .ok_or_else(|| ReadingError::Message("Unknown attribute ID".into()))?;
             let id = Cow::Owned(seq.get_str()?.to_string());
             let amount = seq.get_f64()?;
             let operation =
-                pumpkin_data::data_component_impl::Operation::from_id(seq.get_var_int()?.0)
+                sculith_data::data_component_impl::Operation::from_id(seq.get_var_int()?.0)
                     .ok_or_else(|| {
                         ReadingError::Message("Invalid attribute modifier operation".into())
                     })?;
-            let slot = pumpkin_data::data_component_impl::slot_from_id(seq.get_var_int()?.0)
+            let slot = sculith_data::data_component_impl::slot_from_id(seq.get_var_int()?.0)
                 .ok_or_else(|| ReadingError::Message("Invalid attribute modifier slot".into()))?;
             let display_type = seq.get_var_int()?.0;
             let display = match display_type {
-                0 => pumpkin_data::data_component_impl::ModifierDisplay::Default,
-                1 => pumpkin_data::data_component_impl::ModifierDisplay::Hidden,
+                0 => sculith_data::data_component_impl::ModifierDisplay::Default,
+                1 => sculith_data::data_component_impl::ModifierDisplay::Hidden,
                 2 => {
                     let tag = seq.get_nbt_with_version(&JavaMinecraftVersion::V_26_3)?;
                     let text = tag.as_ref().map_or_else(
                         sculith_util::text::TextComponent::empty,
                         sculith_util::text::TextComponent::from_nbt,
                     );
-                    pumpkin_data::data_component_impl::ModifierDisplay::Override(text)
+                    sculith_data::data_component_impl::ModifierDisplay::Override(text)
                 }
                 _ => {
                     return Err(ReadingError::Message(
@@ -1840,7 +1840,7 @@ impl DataComponentCodec<Self> for AttributeModifiersImpl {
                     ));
                 }
             };
-            modifiers.push(pumpkin_data::data_component_impl::Modifier {
+            modifiers.push(sculith_data::data_component_impl::Modifier {
                 r#type: attr_id,
                 id,
                 amount,
@@ -2049,7 +2049,7 @@ impl DataComponentCodec<Self> for ToolImpl {
             } else {
                 None
             };
-            rules.push(pumpkin_data::data_component_impl::ToolRule {
+            rules.push(sculith_data::data_component_impl::ToolRule {
                 blocks,
                 speed,
                 correct_for_drops,
@@ -2235,14 +2235,14 @@ impl DataComponentCodec<Self> for BlocksAttacksImpl {
             };
             let base = seq.get_f32()?;
             let factor = seq.get_f32()?;
-            damage_reductions.push(pumpkin_data::data_component_impl::DamageReduction {
+            damage_reductions.push(sculith_data::data_component_impl::DamageReduction {
                 horizontal_blocking_angle,
                 damage_type,
                 base,
                 factor,
             });
         }
-        let item_damage = pumpkin_data::data_component_impl::ItemDamageFunction {
+        let item_damage = sculith_data::data_component_impl::ItemDamageFunction {
             threshold: seq.get_f32()?,
             base: seq.get_f32()?,
             factor: seq.get_f32()?,
@@ -2328,7 +2328,7 @@ impl DataComponentCodec<Self> for PiercingWeaponImpl {
 }
 
 fn serialize_kinetic_condition(
-    cond: &pumpkin_data::data_component_impl::KineticConditionImpl,
+    cond: &sculith_data::data_component_impl::KineticConditionImpl,
     seq: &mut impl NetworkWriteExt,
 ) -> Result<(), WritingError> {
     seq.write_var_int(&VarInt::from(cond.max_duration_ticks))?;
@@ -2338,11 +2338,11 @@ fn serialize_kinetic_condition(
 
 fn deserialize_kinetic_condition(
     seq: &mut impl NetworkReadExt,
-) -> Result<pumpkin_data::data_component_impl::KineticConditionImpl, ReadingError> {
+) -> Result<sculith_data::data_component_impl::KineticConditionImpl, ReadingError> {
     let max_duration_ticks = seq.get_var_int()?.0;
     let min_speed = seq.get_f32()?;
     let min_relative_speed = seq.get_f32()?;
-    Ok(pumpkin_data::data_component_impl::KineticConditionImpl {
+    Ok(sculith_data::data_component_impl::KineticConditionImpl {
         max_duration_ticks,
         min_speed,
         min_relative_speed,
@@ -2472,7 +2472,7 @@ impl DataComponentCodec<Self> for DyeImpl {
         let id = seq.get_var_int()?.0;
         let color = u8::try_from(id)
             .ok()
-            .and_then(pumpkin_data::dye_color::DyeColor::by_id)
+            .and_then(sculith_data::dye_color::DyeColor::by_id)
             .ok_or_else(|| ReadingError::Message(format!("Invalid DyeColor id {id}")))?;
         Ok(Self { color })
     }
@@ -2496,8 +2496,8 @@ impl DataComponentCodec<Self> for MapPostProcessingImpl {
     fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
         let val = seq.get_var_int()?.0;
         let processing = match val {
-            0 => Some(pumpkin_data::data_component_impl::MapPostProcessing::Lock),
-            1 => Some(pumpkin_data::data_component_impl::MapPostProcessing::Scale),
+            0 => Some(sculith_data::data_component_impl::MapPostProcessing::Lock),
+            1 => Some(sculith_data::data_component_impl::MapPostProcessing::Scale),
             _ => None,
         };
         Ok(Self { processing })
@@ -2522,7 +2522,7 @@ impl DataComponentCodec<Self> for ChargedProjectilesImpl {
         let mut projectiles = Vec::with_capacity(len);
         for _ in 0..len {
             let _ = deserialize_item_stack_template(seq)?;
-            projectiles.push(pumpkin_nbt::compound::NbtCompound::new());
+            projectiles.push(sculith_nbt::compound::NbtCompound::new());
         }
         Ok(Self { projectiles })
     }
@@ -2682,7 +2682,7 @@ impl DataComponentCodec<Self> for EntityDataImpl {
             .ok_or_else(|| ReadingError::Message(format!("Unknown entity type id {type_id}")))?;
         let mut nbt = match tag {
             Some(NbtTag::Compound(c)) => c,
-            _ => pumpkin_nbt::compound::NbtCompound::new(),
+            _ => sculith_nbt::compound::NbtCompound::new(),
         };
         nbt.child_tags.remove("id");
         Ok(Self {
@@ -2712,7 +2712,7 @@ impl DataComponentCodec<Self> for BlockEntityDataImpl {
         let mut nbt = self.nbt.clone();
         let type_id = if let Some(id) = nbt.get_string("id") {
             let bare = id.strip_prefix("minecraft:").unwrap_or(id);
-            pumpkin_data::block_properties::BLOCK_ENTITY_TYPES
+            sculith_data::block_properties::BLOCK_ENTITY_TYPES
                 .iter()
                 .position(|&name| name == bare)
                 .ok_or_else(|| WritingError::Message(format!("Unknown block entity type {id}")))?
@@ -2731,7 +2731,7 @@ impl DataComponentCodec<Self> for BlockEntityDataImpl {
         let type_name = usize::try_from(type_id)
             .ok()
             .and_then(|idx| {
-                pumpkin_data::block_properties::BLOCK_ENTITY_TYPES
+                sculith_data::block_properties::BLOCK_ENTITY_TYPES
                     .get(idx)
                     .copied()
             })
@@ -2741,7 +2741,7 @@ impl DataComponentCodec<Self> for BlockEntityDataImpl {
         let mut nbt = if let Some(NbtTag::Compound(c)) = tag {
             c
         } else {
-            pumpkin_nbt::compound::NbtCompound::new()
+            sculith_nbt::compound::NbtCompound::new()
         };
         nbt.put_string("id", format!("minecraft:{type_name}"));
         Ok(Self { nbt })
@@ -2750,7 +2750,7 @@ impl DataComponentCodec<Self> for BlockEntityDataImpl {
 
 impl DataComponentCodec<Self> for InstrumentImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        let id = pumpkin_data::instrument::Instrument::from_name(&self.instrument)
+        let id = sculith_data::instrument::Instrument::from_name(&self.instrument)
             .map_or(1, |inst| inst.id() as i32 + 1);
         seq.write_var_int(&VarInt(id))
     }
@@ -2770,7 +2770,7 @@ impl DataComponentCodec<Self> for InstrumentImpl {
             Cow::Borrowed("minecraft:ponder_goat_horn")
         } else {
             let idx = (raw_id - 1) as usize;
-            pumpkin_data::instrument::Instrument::all()
+            sculith_data::instrument::Instrument::all()
                 .get(idx)
                 .map_or(Cow::Borrowed("minecraft:ponder_goat_horn"), |inst| {
                     Cow::Borrowed(inst.asset_id())
@@ -2782,7 +2782,7 @@ impl DataComponentCodec<Self> for InstrumentImpl {
 
 impl DataComponentCodec<Self> for ProvidesTrimMaterialImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        let id = pumpkin_data::trim_material::TrimMaterial::from_name(&self.material)
+        let id = sculith_data::trim_material::TrimMaterial::from_name(&self.material)
             .map_or(1, |mat| mat.id() as i32 + 1);
         seq.write_var_int(&VarInt(id))
     }
@@ -2800,7 +2800,7 @@ impl DataComponentCodec<Self> for ProvidesTrimMaterialImpl {
             Cow::Borrowed("minecraft:quartz")
         } else {
             let idx = (raw_id - 1) as usize;
-            pumpkin_data::trim_material::TrimMaterial::all()
+            sculith_data::trim_material::TrimMaterial::all()
                 .get(idx)
                 .map_or(Cow::Borrowed("minecraft:quartz"), |mat| {
                     Cow::Borrowed(mat.asset_id())
@@ -2824,7 +2824,7 @@ impl DataComponentCodec<Self> for OminousBottleAmplifierImpl {
 impl DataComponentCodec<Self> for JukeboxPlayableImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
         let name = self.song.strip_prefix("minecraft:").unwrap_or(self.song);
-        let song_id = pumpkin_data::jukebox_song::JukeboxSong::from_name(name)
+        let song_id = sculith_data::jukebox_song::JukeboxSong::from_name(name)
             .map_or(1, |s| i32::try_from(s.get_id()).unwrap_or(0) + 1);
         seq.write_var_int(&VarInt::from(song_id))
     }
@@ -2900,7 +2900,7 @@ impl DataComponentCodec<Self> for LodestoneTrackerImpl {
         let target = if seq.get_bool()? {
             let dimension = seq.get_str()?.to_string();
             let pos = seq.get_block_pos(&JavaMinecraftVersion::V_26_2)?;
-            Some(pumpkin_data::data_component_impl::LodestoneTarget {
+            Some(sculith_data::data_component_impl::LodestoneTarget {
                 dimension,
                 x: pos.0.x,
                 y: pos.0.y,
@@ -3012,7 +3012,7 @@ impl DataComponentCodec<Self> for ProfileImpl {
             } else {
                 None
             };
-            properties.push(pumpkin_data::data_component_impl::ProfileProperty {
+            properties.push(sculith_data::data_component_impl::ProfileProperty {
                 name: prop_name,
                 value: prop_value,
                 signature: sig,
@@ -3078,8 +3078,8 @@ impl DataComponentCodec<Self> for BannerPatternsImpl {
         for _ in 0..len {
             let _pattern = seq.get_var_int()?.0;
             let color_id = seq.get_var_int()?.0 as u8;
-            let color = pumpkin_data::dye_color::DyeColor::by_id(color_id).unwrap_or_default();
-            layers.push(pumpkin_data::data_component_impl::BannerPatternLayer {
+            let color = sculith_data::dye_color::DyeColor::by_id(color_id).unwrap_or_default();
+            layers.push(sculith_data::data_component_impl::BannerPatternLayer {
                 pattern: String::new(),
                 color,
             });
@@ -3091,13 +3091,13 @@ impl DataComponentCodec<Self> for BannerPatternsImpl {
 impl DataComponentCodec<Self> for BaseColorImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
         let color_id =
-            pumpkin_data::dye_color::DyeColor::by_name(&self.color).map_or(0, |c| c.id() as i32);
+            sculith_data::dye_color::DyeColor::by_name(&self.color).map_or(0, |c| c.id() as i32);
         seq.write_var_int(&VarInt::from(color_id))
     }
 
     fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
         let id = seq.get_var_int()?.0 as u8;
-        let color = pumpkin_data::dye_color::DyeColor::by_id(id)
+        let color = sculith_data::dye_color::DyeColor::by_id(id)
             .map_or("white", |c| c.name())
             .to_string();
         Ok(Self { color })
@@ -3119,7 +3119,7 @@ impl DataComponentCodec<Self> for PotDecorationsImpl {
 
     fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
         let mut read_side =
-            || -> Result<Option<pumpkin_data::item_stack::ItemStack>, ReadingError> {
+            || -> Result<Option<sculith_data::item_stack::ItemStack>, ReadingError> {
                 if seq.get_bool()? {
                     Ok(Some(deserialize_item_stack_template(seq)?))
                 } else {
@@ -3212,7 +3212,7 @@ impl DataComponentCodec<Self> for BeesImpl {
             let nbt = seq.get_nbt_with_version(&JavaMinecraftVersion::V_26_2)?;
             let ticks = seq.get_var_int()?.0;
             let min_ticks = seq.get_var_int()?.0;
-            let mut bee_comp = pumpkin_nbt::compound::NbtCompound::new();
+            let mut bee_comp = sculith_nbt::compound::NbtCompound::new();
             if let Some(NbtTag::Compound(c)) = nbt {
                 bee_comp.put_compound("entity_data", c);
             }
@@ -3242,7 +3242,7 @@ impl DataComponentCodec<Self> for LockImpl {
 
     fn deserialize(_seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
         Ok(Self {
-            predicate: pumpkin_nbt::compound::NbtCompound::new(),
+            predicate: sculith_nbt::compound::NbtCompound::new(),
         })
     }
 }
@@ -3288,7 +3288,7 @@ impl DataComponentCodec<Self> for InteractAnimationImpl {
 
     fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
         let anim_id = seq.get_var_int()?.0;
-        let animation_type = pumpkin_data::data_component_impl::SwingAnimationType::from_id(
+        let animation_type = sculith_data::data_component_impl::SwingAnimationType::from_id(
             anim_id,
         )
         .ok_or_else(|| ReadingError::Message(format!("Invalid SwingAnimationType id {anim_id}")))?;
@@ -3362,7 +3362,7 @@ impl DataComponentCodec<Self> for MobVisibilityImpl {
 
 impl DataComponentCodec<Self> for ProvidesPotteryPatternImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        let id = pumpkin_data::decorated_pot_pattern::DecoratedPotPattern::from_name(&self.pattern)
+        let id = sculith_data::decorated_pot_pattern::DecoratedPotPattern::from_name(&self.pattern)
             .map_or(0, |p| p.id() as i32);
         seq.write_var_int(&VarInt(id))
     }
@@ -3372,7 +3372,7 @@ impl DataComponentCodec<Self> for ProvidesPotteryPatternImpl {
         let pattern = usize::try_from(id)
             .ok()
             .and_then(|idx| {
-                pumpkin_data::decorated_pot_pattern::DecoratedPotPattern::all().get(idx)
+                sculith_data::decorated_pot_pattern::DecoratedPotPattern::all().get(idx)
             })
             .map_or(Cow::Borrowed("minecraft:angler"), |p| {
                 Cow::Owned(format!("minecraft:{}", p.to_name()))
@@ -3384,7 +3384,7 @@ impl DataComponentCodec<Self> for ProvidesPotteryPatternImpl {
 fn serialize_sign_messages(
     messages: &[Cow<'static, str>; 4],
     filtered_messages: Option<&[Cow<'static, str>; 4]>,
-    color: pumpkin_data::dye_color::DyeColor,
+    color: sculith_data::dye_color::DyeColor,
     has_glowing_text: bool,
     seq: &mut impl NetworkWriteExt,
 ) -> Result<(), WritingError> {
@@ -3406,7 +3406,7 @@ fn serialize_sign_messages(
 type DeserializedSignData = (
     [Cow<'static, str>; 4],
     Option<[Cow<'static, str>; 4]>,
-    pumpkin_data::dye_color::DyeColor,
+    sculith_data::dye_color::DyeColor,
     bool,
 );
 
@@ -3445,7 +3445,7 @@ fn deserialize_sign_messages(
     let color_id = seq.get_var_int()?.0;
     let color = u8::try_from(color_id)
         .ok()
-        .and_then(pumpkin_data::dye_color::DyeColor::by_id)
+        .and_then(sculith_data::dye_color::DyeColor::by_id)
         .ok_or_else(|| ReadingError::Message(format!("Invalid SignText DyeColor {color_id}")))?;
     let has_glowing_text = seq.get_bool()?;
     Ok((messages, filtered_messages, color, has_glowing_text))
@@ -3506,7 +3506,7 @@ impl DataComponentCodec<Self> for CushionColorImpl {
         let id = seq.get_var_int()?.0;
         let color = u8::try_from(id)
             .ok()
-            .and_then(pumpkin_data::dye_color::DyeColor::by_id)
+            .and_then(sculith_data::dye_color::DyeColor::by_id)
             .ok_or_else(|| ReadingError::Message(format!("Invalid CushionColor id {id}")))?;
         Ok(Self { color })
     }
@@ -3547,21 +3547,21 @@ impl DataComponentCodec<Self> for CompostableImpl {
 impl DataComponentCodec<Self> for CookingFuelImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
         match &self.burn_time {
-            pumpkin_data::data_component_impl::IntProvider::Inline(val) => {
+            sculith_data::data_component_impl::IntProvider::Inline(val) => {
                 seq.write_bool(true)?;
                 seq.write_i32(*val)?;
             }
-            pumpkin_data::data_component_impl::IntProvider::Id(id) => {
+            sculith_data::data_component_impl::IntProvider::Id(id) => {
                 seq.write_bool(false)?;
                 seq.write_string(id)?;
             }
         }
         match &self.speed_multiplier {
-            pumpkin_data::data_component_impl::FloatProvider::Inline(val) => {
+            sculith_data::data_component_impl::FloatProvider::Inline(val) => {
                 seq.write_bool(true)?;
                 seq.write_f32(*val)
             }
-            pumpkin_data::data_component_impl::FloatProvider::Id(id) => {
+            sculith_data::data_component_impl::FloatProvider::Id(id) => {
                 seq.write_bool(false)?;
                 seq.write_string(id)
             }
@@ -3570,16 +3570,16 @@ impl DataComponentCodec<Self> for CookingFuelImpl {
 
     fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
         let burn_time = if seq.get_bool()? {
-            pumpkin_data::data_component_impl::IntProvider::Inline(seq.get_i32()?)
+            sculith_data::data_component_impl::IntProvider::Inline(seq.get_i32()?)
         } else {
-            pumpkin_data::data_component_impl::IntProvider::Id(Cow::Owned(
+            sculith_data::data_component_impl::IntProvider::Id(Cow::Owned(
                 seq.get_str()?.to_string(),
             ))
         };
         let speed_multiplier = if seq.get_bool()? {
-            pumpkin_data::data_component_impl::FloatProvider::Inline(seq.get_f32()?)
+            sculith_data::data_component_impl::FloatProvider::Inline(seq.get_f32()?)
         } else {
-            pumpkin_data::data_component_impl::FloatProvider::Id(Cow::Owned(
+            sculith_data::data_component_impl::FloatProvider::Id(Cow::Owned(
                 seq.get_str()?.to_string(),
             ))
         };
@@ -3593,21 +3593,21 @@ impl DataComponentCodec<Self> for CookingFuelImpl {
 impl DataComponentCodec<Self> for BrewingFuelImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
         match &self.uses {
-            pumpkin_data::data_component_impl::IntProvider::Inline(val) => {
+            sculith_data::data_component_impl::IntProvider::Inline(val) => {
                 seq.write_bool(true)?;
                 seq.write_i32(*val)?;
             }
-            pumpkin_data::data_component_impl::IntProvider::Id(id) => {
+            sculith_data::data_component_impl::IntProvider::Id(id) => {
                 seq.write_bool(false)?;
                 seq.write_string(id)?;
             }
         }
         match &self.speed_multiplier {
-            pumpkin_data::data_component_impl::FloatProvider::Inline(val) => {
+            sculith_data::data_component_impl::FloatProvider::Inline(val) => {
                 seq.write_bool(true)?;
                 seq.write_f32(*val)
             }
-            pumpkin_data::data_component_impl::FloatProvider::Id(id) => {
+            sculith_data::data_component_impl::FloatProvider::Id(id) => {
                 seq.write_bool(false)?;
                 seq.write_string(id)
             }
@@ -3616,16 +3616,16 @@ impl DataComponentCodec<Self> for BrewingFuelImpl {
 
     fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
         let uses = if seq.get_bool()? {
-            pumpkin_data::data_component_impl::IntProvider::Inline(seq.get_i32()?)
+            sculith_data::data_component_impl::IntProvider::Inline(seq.get_i32()?)
         } else {
-            pumpkin_data::data_component_impl::IntProvider::Id(Cow::Owned(
+            sculith_data::data_component_impl::IntProvider::Id(Cow::Owned(
                 seq.get_str()?.to_string(),
             ))
         };
         let speed_multiplier = if seq.get_bool()? {
-            pumpkin_data::data_component_impl::FloatProvider::Inline(seq.get_f32()?)
+            sculith_data::data_component_impl::FloatProvider::Inline(seq.get_f32()?)
         } else {
-            pumpkin_data::data_component_impl::FloatProvider::Id(Cow::Owned(
+            sculith_data::data_component_impl::FloatProvider::Id(Cow::Owned(
                 seq.get_str()?.to_string(),
             ))
         };
@@ -3743,7 +3743,7 @@ mod tests {
     #[test]
     fn all_default_item_components_serialize_and_deserialize() {
         for id in 0..=2000 {
-            let Some(item) = pumpkin_data::item::Item::from_id(id) else {
+            let Some(item) = sculith_data::item::Item::from_id(id) else {
                 continue;
             };
             for (comp, val) in item.components {
@@ -3834,18 +3834,18 @@ mod tests {
 
     #[test]
     fn pot_decorations_wire_codec_matches_26_3_composite() {
-        let mut named_sherd = pumpkin_data::item_stack::ItemStack::new(
+        let mut named_sherd = sculith_data::item_stack::ItemStack::new(
             1,
-            &pumpkin_data::item::Item::FLOW_POTTERY_SHERD,
+            &sculith_data::item::Item::FLOW_POTTERY_SHERD,
         );
         named_sherd.set_data_component(UnbreakableImpl);
 
         let decorations = PotDecorationsImpl {
             back: Some(named_sherd),
             left: None,
-            right: Some(pumpkin_data::item_stack::ItemStack::new(
+            right: Some(sculith_data::item_stack::ItemStack::new(
                 1,
-                &pumpkin_data::item::Item::BRICK,
+                &sculith_data::item::Item::BRICK,
             )),
             front: None,
         };
@@ -3861,7 +3861,7 @@ mod tests {
         assert!(decoded.front.is_none());
         assert_eq!(
             decoded.back.as_ref().map(|s| s.item),
-            Some(&pumpkin_data::item::Item::FLOW_POTTERY_SHERD)
+            Some(&sculith_data::item::Item::FLOW_POTTERY_SHERD)
         );
         assert!(
             decoded
@@ -3895,31 +3895,31 @@ mod tests {
             assert_eq!(&decoded, val);
         }
 
-        let shield = pumpkin_data::item_stack::ItemStack::new(1, &pumpkin_data::item::Item::SHIELD);
+        let shield = sculith_data::item_stack::ItemStack::new(1, &sculith_data::item::Item::SHIELD);
         roundtrip(shield.get_data_component::<BlocksAttacksImpl>().unwrap());
 
-        let totem = pumpkin_data::item_stack::ItemStack::new(
+        let totem = sculith_data::item_stack::ItemStack::new(
             1,
-            &pumpkin_data::item::Item::TOTEM_OF_UNDYING,
+            &sculith_data::item::Item::TOTEM_OF_UNDYING,
         );
         roundtrip(totem.get_data_component::<DeathProtectionImpl>().unwrap());
 
         let blaze =
-            pumpkin_data::item_stack::ItemStack::new(1, &pumpkin_data::item::Item::BLAZE_POWDER);
+            sculith_data::item_stack::ItemStack::new(1, &sculith_data::item::Item::BLAZE_POWDER);
         roundtrip(blaze.get_data_component::<BrewingFuelImpl>().unwrap());
 
-        let egg = pumpkin_data::item_stack::ItemStack::new(
+        let egg = sculith_data::item_stack::ItemStack::new(
             1,
-            &pumpkin_data::item::Item::CHICKEN_SPAWN_EGG,
+            &sculith_data::item::Item::CHICKEN_SPAWN_EGG,
         );
         roundtrip(egg.get_data_component::<EntityDataImpl>().unwrap());
 
         let sword =
-            pumpkin_data::item_stack::ItemStack::new(1, &pumpkin_data::item::Item::NETHERITE_SWORD);
+            sculith_data::item_stack::ItemStack::new(1, &sculith_data::item::Item::NETHERITE_SWORD);
         roundtrip(sword.get_data_component::<DamageResistantImpl>().unwrap());
 
         let pumpkin =
-            pumpkin_data::item_stack::ItemStack::new(1, &pumpkin_data::item::Item::CARVED_PUMPKIN);
+            sculith_data::item_stack::ItemStack::new(1, &sculith_data::item::Item::CARVED_PUMPKIN);
         roundtrip(
             pumpkin
                 .get_data_component::<AttributeModifiersImpl>()
@@ -3927,7 +3927,7 @@ mod tests {
         );
 
         let stew =
-            pumpkin_data::item_stack::ItemStack::new(1, &pumpkin_data::item::Item::MUSHROOM_STEW);
+            sculith_data::item_stack::ItemStack::new(1, &sculith_data::item::Item::MUSHROOM_STEW);
         roundtrip(stew.get_data_component::<UseRemainderImpl>().unwrap());
 
         roundtrip(&TooltipDisplayImpl {
@@ -3935,14 +3935,14 @@ mod tests {
             hidden_components: Cow::Owned(vec![DataComponent::Trim, DataComponent::Enchantments]),
         });
 
-        let mut be_nbt = pumpkin_nbt::compound::NbtCompound::new();
+        let mut be_nbt = sculith_nbt::compound::NbtCompound::new();
         be_nbt.put_string("id", "minecraft:chest".to_string());
         be_nbt.put_string("Lock", "key".to_string());
         roundtrip(&BlockEntityDataImpl { nbt: be_nbt });
 
-        let disc = pumpkin_data::item_stack::ItemStack::new(
+        let disc = sculith_data::item_stack::ItemStack::new(
             1,
-            &pumpkin_data::item::Item::MUSIC_DISC_PRECIPICE,
+            &sculith_data::item::Item::MUSIC_DISC_PRECIPICE,
         );
         roundtrip(disc.get_data_component::<JukeboxPlayableImpl>().unwrap());
 

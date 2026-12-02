@@ -6,7 +6,7 @@ use std::{
     path::Path,
 };
 
-use pumpkin_data::{
+use sculith_data::{
     Block, Enchantment,
     data_component::DataComponent,
     data_component_impl::{
@@ -19,7 +19,7 @@ use pumpkin_data::{
     trim_material::TrimMaterial,
     trim_pattern::TrimPattern,
 };
-use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_util::text::TextComponent;
 
 use super::super::{Error, invalid, terrain::TerrainRegistry};
@@ -249,7 +249,7 @@ fn read_bedrock_item_tag(
 
 fn read_item_text(value: &NbtTag) -> Result<&str, &'static str> {
     let text = value.extract_string().ok_or("invalid item text")?;
-    if u16::try_from(pumpkin_nbt::cesu8::to_java_cesu8(text).len()).is_err() {
+    if u16::try_from(sculith_nbt::cesu8::to_java_cesu8(text).len()).is_err() {
         return Err("item text is too long for Java NBT");
     }
     Ok(text)

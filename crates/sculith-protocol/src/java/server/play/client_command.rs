@@ -2,8 +2,8 @@ use crate::{
     ClientPacket, ServerPacket, VarInt,
     ser::{NetworkReadExt, NetworkWriteExt, ReadingError, WritingError},
 };
-use pumpkin_data::packet::serverbound::play::CLIENT_COMMAND;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::CLIENT_COMMAND;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 #[java_packet(CLIENT_COMMAND)]

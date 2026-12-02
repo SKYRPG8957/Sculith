@@ -1,7 +1,7 @@
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::LightLikeProperties;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_macros::pumpkin_block;
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::LightLikeProperties;
+use sculith_data::fluid::Fluid;
+use sculith_macros::sculith_block;
 use sculith_util::{GameMode, PermissionLvl};
 use sculith_world::tick::TickPriority;
 use sculith_world::world::BlockFlags;
@@ -9,7 +9,7 @@ use sculith_world::world::BlockFlags;
 use crate::block::registry::BlockActionResult;
 use crate::block::{BlockBehaviour, GetStateForNeighborUpdateArgs, NormalUseArgs, OnPlaceArgs};
 
-#[pumpkin_block("minecraft:light")]
+#[sculith_block("minecraft:light")]
 pub struct LightBlock;
 
 impl BlockBehaviour for LightBlock {

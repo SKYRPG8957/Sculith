@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::entity::EntityType;
+use sculith_data::attributes::Attributes;
+use sculith_data::entity::EntityType;
 use uuid::Uuid;
 
 use super::{GossipType, VillagerEntity};

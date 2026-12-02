@@ -2,21 +2,21 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::BlockState;
-use pumpkin_data::data_component::DataComponent;
-use pumpkin_data::data_component_impl::{DataComponentImpl, EquipmentSlot, VillagerVariantImpl};
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_data::entity::{EntityStatus, EntityType};
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::potion::Effect;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::tracked_data;
-use pumpkin_data::villager::{VillagerProfession, VillagerType};
-use pumpkin_data::world::WorldEvent;
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::BlockState;
+use sculith_data::data_component::DataComponent;
+use sculith_data::data_component_impl::{DataComponentImpl, EquipmentSlot, VillagerVariantImpl};
+use sculith_data::effect::StatusEffect;
+use sculith_data::entity::{EntityStatus, EntityType};
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::potion::Effect;
+use sculith_data::sound::Sound;
+use sculith_data::tag::{self, Taggable};
+use sculith_data::tracked_data;
+use sculith_data::villager::{VillagerProfession, VillagerType};
+use sculith_data::world::WorldEvent;
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::bedrock::server::ActorEventID;
 use sculith_util::math::position::BlockPos;
 use uuid::Uuid;
@@ -353,7 +353,7 @@ impl ZombieVillagerEntity {
 
 fn prevents_armor_change(stack: &ItemStack) -> bool {
     stack
-        .get_data_component::<pumpkin_data::data_component_impl::EnchantmentsImpl>()
+        .get_data_component::<sculith_data::data_component_impl::EnchantmentsImpl>()
         .is_some_and(|enchantments| {
             enchantments
                 .enchantment

@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::{Block, BlockDirection, BlockState};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::{Block, BlockDirection, BlockState};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::{boundingbox::BoundingBox, position::BlockPos, vector3::Vector3};
 
 use crate::world::{BlockFlags, World};
@@ -252,7 +252,7 @@ impl BlockEntity for PistonBlockEntity {
         self.current_progress.store(new_progress);
     }
 
-    fn from_nbt(nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+    fn from_nbt(nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
     where
         Self: Sized,
     {

@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
-use pumpkin_data::BlockState;
-use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::BlockState;
+use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::entity::EntityType;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::Sound;
+use sculith_data::tag::{self, Taggable};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 
 use crate::entity::{

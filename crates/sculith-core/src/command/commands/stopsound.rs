@@ -1,5 +1,5 @@
-use pumpkin_data::sound::SoundCategory;
-use pumpkin_data::translation;
+use sculith_data::sound::SoundCategory;
+use sculith_data::translation;
 use sculith_util::PermissionLvl;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use sculith_util::text::TextComponent;

@@ -3,7 +3,8 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI32, Ordering::Relaxed},
 };
 
-use pumpkin_data::{
+use rand::RngExt;
+use sculith_data::{
     data_component::DataComponent,
     data_component_impl::{
         DataComponentImpl, TropicalFishBaseColorImpl, TropicalFishPatternColorImpl,
@@ -15,8 +16,7 @@ use pumpkin_data::{
     item_stack::ItemStack,
     sound::Sound,
 };
-use pumpkin_nbt::compound::NbtCompound;
-use rand::RngExt;
+use sculith_nbt::compound::NbtCompound;
 
 use super::{
     abstract_fish::{AbstractFish, FishData},
@@ -95,7 +95,7 @@ impl TropicalFishEntity {
     fn set_packed_variant(&self, packed: i32) {
         self.variant.store(packed, Relaxed);
         self.get_entity().set_synced_data(
-            pumpkin_data::tracked_data::tropical_fish::DATA_ID_TYPE_VARIANT,
+            sculith_data::tracked_data::tropical_fish::DATA_ID_TYPE_VARIANT,
             packed,
         );
     }

@@ -2,9 +2,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use dashmap::try_result::TryResult;
-use pumpkin_data::data_component_impl::{EnchantmentsImpl, EquipmentSlot};
-use pumpkin_data::{Block, BlockStateId, entity::EntityPose, tag::Taggable, translation};
 use rustc_hash::FxHashSet;
+use sculith_data::data_component_impl::{EnchantmentsImpl, EquipmentSlot};
+use sculith_data::{Block, BlockStateId, entity::EntityPose, tag::Taggable, translation};
 use sculith_protocol::bedrock::client::CMovePlayer;
 use sculith_protocol::java::client::play::{
     CEntityPositionSync, CHeadRot, CPlayerPosition, CSetCamera, CUpdateEntityPos,
@@ -975,7 +975,7 @@ impl Player {
                 |read| {
                     (movement.is_none() || clear_movement_path(first, last, floor, read)).then(|| {
                         let grounded_move = can_finish_grounded_move && read(destination).is_some_and(|id| {
-                            !id.to_block().has_tag(&pumpkin_data::tag::Block::MINECRAFT_CLIMBABLE)
+                            !id.to_block().has_tag(&sculith_data::tag::Block::MINECRAFT_CLIMBABLE)
                         });
                         (destination, grounded_move)
                     })
@@ -1247,7 +1247,7 @@ fn clear_movement_path(
                 if if floor == Some(y) {
                     !state.is_full_cube()
                         || World::get_fluid_from_state_id(id).id
-                            != pumpkin_data::fluid::Fluid::EMPTY.id
+                            != sculith_data::fluid::Fluid::EMPTY.id
                 } else {
                     !state.is_air()
                 } {

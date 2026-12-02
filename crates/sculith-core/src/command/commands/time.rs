@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use pumpkin_data::translation;
+use sculith_data::translation;
 use sculith_util::PermissionLvl;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use sculith_util::text::TextComponent;
@@ -86,7 +86,7 @@ impl CommandExecutor for QueryExecutor {
             QueryMode::GameTime => {
                 let game_time = level_time.query_gametime();
                 context.source.send_feedback(
-                    pumpkin_macros::translate_cross!(
+                    sculith_macros::translate_cross!(
                         translation::java::COMMANDS_TIME_QUERY_GAMETIME,
                         translation::bedrock::COMMANDS_TIME_QUERY_GAMETIME,
                         TextComponent::text(game_time.to_string())
@@ -98,7 +98,7 @@ impl CommandExecutor for QueryExecutor {
             QueryMode::Time => {
                 let total_ticks = level_time.time_of_day;
                 context.source.send_feedback(
-                    pumpkin_macros::translate_cross!(
+                    sculith_macros::translate_cross!(
                         translation::java::COMMANDS_TIME_QUERY_ABSOLUTE,
                         translation::bedrock::COMMANDS_TIME_QUERY_DAYTIME,
                         TextComponent::text(clock_name),
@@ -111,7 +111,7 @@ impl CommandExecutor for QueryExecutor {
             QueryMode::DayTime => {
                 let curr_time = level_time.query_daytime();
                 context.source.send_feedback(
-                    pumpkin_macros::translate_cross!(
+                    sculith_macros::translate_cross!(
                         translation::java::COMMANDS_TIME_QUERY,
                         translation::bedrock::COMMANDS_TIME_QUERY_DAYTIME,
                         TextComponent::text(curr_time.to_string())
@@ -123,7 +123,7 @@ impl CommandExecutor for QueryExecutor {
             QueryMode::Day => {
                 let curr_time = level_time.query_day();
                 context.source.send_feedback(
-                    pumpkin_macros::translate_cross!(
+                    sculith_macros::translate_cross!(
                         translation::java::COMMANDS_TIME_QUERY,
                         translation::bedrock::COMMANDS_TIME_QUERY_DAY,
                         TextComponent::text(curr_time.to_string())
@@ -170,7 +170,7 @@ impl CommandExecutor for ActionExecutor {
                 };
                 level_time.send_time(world);
                 context.source.send_feedback(
-                    pumpkin_macros::translate_cross!(
+                    sculith_macros::translate_cross!(
                         translation::java::COMMANDS_TIME_SET_ABSOLUTE,
                         translation::bedrock::COMMANDS_TIME_SET,
                         TextComponent::text(clock_name),
@@ -193,7 +193,7 @@ impl CommandExecutor for ActionExecutor {
                 };
                 level_time.send_time(world);
                 context.source.send_feedback(
-                    pumpkin_macros::translate_cross!(
+                    sculith_macros::translate_cross!(
                         translation::java::COMMANDS_TIME_SET_ABSOLUTE,
                         translation::bedrock::COMMANDS_TIME_ADDED,
                         TextComponent::text(clock_name),
@@ -214,7 +214,7 @@ impl CommandExecutor for ActionExecutor {
                 };
                 level_time.send_time(world);
                 context.source.send_feedback(
-                    pumpkin_macros::translate_cross!(
+                    sculith_macros::translate_cross!(
                         translation::java::COMMANDS_TIME_PAUSE,
                         translation::bedrock::COMMANDS_TIME_STOP,
                         TextComponent::text(clock_name)
@@ -234,7 +234,7 @@ impl CommandExecutor for ActionExecutor {
                 };
                 level_time.send_time(world);
                 context.source.send_feedback(
-                    pumpkin_macros::translate_cross!(
+                    sculith_macros::translate_cross!(
                         translation::java::COMMANDS_TIME_RESUME,
                         translation::bedrock::COMMANDS_TIME_SET,
                         TextComponent::text(clock_name)
@@ -255,7 +255,7 @@ impl CommandExecutor for ActionExecutor {
                 };
                 level_time.send_time(world);
                 context.source.send_feedback(
-                    pumpkin_macros::translate_cross!(
+                    sculith_macros::translate_cross!(
                         translation::java::COMMANDS_TIME_RATE,
                         translation::bedrock::COMMANDS_TIME_SET,
                         TextComponent::text(clock_name),

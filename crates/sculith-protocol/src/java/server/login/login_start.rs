@@ -1,5 +1,5 @@
-use pumpkin_data::packet::serverbound::login::HELLO;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::login::HELLO;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 use crate::{

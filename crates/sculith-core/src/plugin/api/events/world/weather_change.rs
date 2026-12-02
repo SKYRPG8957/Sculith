@@ -1,5 +1,5 @@
 use crate::world::World;
-use pumpkin_macros::{Event, cancellable};
+use sculith_macros::{Event, cancellable};
 use std::sync::Arc;
 
 /// An event that occurs when weather (raining) changes in a world.

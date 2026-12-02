@@ -2,12 +2,12 @@ use std::sync::Arc;
 
 use crate::block::entities::mob_spawner::MobSpawnerBlockEntity;
 use crate::entity::experience_orb::ExperienceOrbEntity;
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::GameMode;
 
 use crate::block::{BlockBehaviour, BrokenArgs, OnSyncedBlockEventArgs, PlacedArgs};
 
-#[pumpkin_block("minecraft:spawner")]
+#[sculith_block("minecraft:spawner")]
 pub struct SpawnerBlock;
 
 impl BlockBehaviour for SpawnerBlock {

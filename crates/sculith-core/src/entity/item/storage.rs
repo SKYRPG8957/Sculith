@@ -2,9 +2,9 @@
 
 use std::path::{Component, Path, PathBuf};
 
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
 use rustc_hash::FxHashMap;
+use sculith_data::item_stack::ItemStack;
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_util::math::{position::BlockPos, vector2::Vector2};
 use uuid::Uuid;
 

@@ -1,5 +1,5 @@
-use pumpkin_data::packet::serverbound::play::TEST_INSTANCE_BLOCK_ACTION;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::TEST_INSTANCE_BLOCK_ACTION;
+use sculith_macros::java_packet;
 use sculith_util::math::position::BlockPos;
 use sculith_util::text::TextComponent;
 use sculith_util::version::JavaMinecraftVersion;
@@ -118,7 +118,7 @@ impl VarIntVector3 {
 pub struct TestInstanceBlockData<'a> {
     pub test: Option<&'a str>,
     pub size: VarIntVector3,
-    pub rotation: pumpkin_data::block_rotation::Rotation,
+    pub rotation: sculith_data::block_rotation::Rotation,
     pub ignore_entities: bool,
     pub status: TestInstanceBlockStatus,
     pub error_message: Option<TextComponent>,
@@ -129,10 +129,10 @@ impl<'a> TestInstanceBlockData<'a> {
         let test = bytebuf.get_option(|b| b.get_str_bounded_borrowed(MAX_TEST_ID_LENGTH))?;
         let size = VarIntVector3::read(bytebuf)?;
         let rotation = match bytebuf.get_var_int()?.0.rem_euclid(4) {
-            0 => pumpkin_data::block_rotation::Rotation::None,
-            1 => pumpkin_data::block_rotation::Rotation::Clockwise90,
-            2 => pumpkin_data::block_rotation::Rotation::Rotate180,
-            _ => pumpkin_data::block_rotation::Rotation::CounterClockwise90,
+            0 => sculith_data::block_rotation::Rotation::None,
+            1 => sculith_data::block_rotation::Rotation::Clockwise90,
+            2 => sculith_data::block_rotation::Rotation::Rotate180,
+            _ => sculith_data::block_rotation::Rotation::CounterClockwise90,
         };
         let ignore_entities = bytebuf.get_bool()?;
         let status = match bytebuf.get_var_int()?.0 {
@@ -162,10 +162,10 @@ impl<'a> TestInstanceBlockData<'a> {
         })?;
         self.size.write(write)?;
         let rot_val = match self.rotation {
-            pumpkin_data::block_rotation::Rotation::None => 0,
-            pumpkin_data::block_rotation::Rotation::Clockwise90 => 1,
-            pumpkin_data::block_rotation::Rotation::Rotate180 => 2,
-            pumpkin_data::block_rotation::Rotation::CounterClockwise90 => 3,
+            sculith_data::block_rotation::Rotation::None => 0,
+            sculith_data::block_rotation::Rotation::Clockwise90 => 1,
+            sculith_data::block_rotation::Rotation::Rotate180 => 2,
+            sculith_data::block_rotation::Rotation::CounterClockwise90 => 3,
         };
         write.write_var_int(&VarInt(rot_val))?;
         write.write_bool(self.ignore_entities)?;
@@ -207,7 +207,7 @@ mod tests {
                     y: VarInt(4),
                     z: VarInt(5),
                 },
-                rotation: pumpkin_data::block_rotation::Rotation::Clockwise90,
+                rotation: sculith_data::block_rotation::Rotation::Clockwise90,
                 ignore_entities: true,
                 status: TestInstanceBlockStatus::Finished,
                 error_message: Some(TextComponent::text("Assertion failed at (1, 2, 3)")),

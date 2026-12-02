@@ -6,7 +6,7 @@
 #[cfg(target_os = "wasi")]
 compile_error!("Compiling for WASI targets is not supported!");
 
-use pumpkin_data::packet::CURRENT_MC_VERSION;
+use sculith_data::packet::CURRENT_MC_VERSION;
 use sculith_world::{
     CURRENT_BEDROCK_MC_PROTOCOL, CURRENT_BEDROCK_MC_VERSION,
     chunk::io::bedrock_import::{
@@ -37,13 +37,13 @@ use sculith_core::{
 };
 use sculith_core::{SculithServer, stop_server};
 
-use pumpkin_wasm_host::WasmPluginLoader;
 use sculith_config::{LoadConfiguration, SculithConfig};
 use sculith_core::plugin::loader::PluginLoader;
 use sculith_util::text::{
     TextComponent,
     color::{Color, NamedColor},
 };
+use sculith_wasm_host::WasmPluginLoader;
 use std::sync::Arc;
 use std::time::Instant;
 use tracing::{debug, info, warn};

@@ -1,6 +1,6 @@
 // Last verified for v2169
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use std::io::{Error, ErrorKind, Read, Write};
 
 use crate::{
@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// Sent by the server to cleanly disconnect a client with an optional error code and kick message.
-#[packet(pumpkin_data::bedrock_packet::DISCONNECT)]
+#[packet(sculith_data::bedrock_packet::DISCONNECT)]
 pub struct CDisconnect {
     /// Disconnect reason code determining the message shown on the client disconnect screen.
     pub reason: VarInt,

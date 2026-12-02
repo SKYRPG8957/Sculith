@@ -1,6 +1,6 @@
 use std::io::{Error, ErrorKind, Read, Write};
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::{
     codec::var_uint::VarUInt,
@@ -8,7 +8,7 @@ use crate::{
 };
 
 /// Sent by the server to transfer a single chunk of compressed resource pack data to the client.
-#[packet(pumpkin_data::bedrock_packet::RESOURCE_PACK_CHUNK_DATA)]
+#[packet(sculith_data::bedrock_packet::RESOURCE_PACK_CHUNK_DATA)]
 pub struct CResourcePackChunkData {
     /// Identifier of the pack (e.g. `UUID` or `UUID_version`).
     pub pack_id: String,

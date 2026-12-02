@@ -1,4 +1,4 @@
-use pumpkin_data::entity::EntityType;
+use sculith_data::entity::EntityType;
 
 use crate::entity::living::LivingEntity;
 

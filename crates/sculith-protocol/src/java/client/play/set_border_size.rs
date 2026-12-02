@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::play::SET_BORDER_SIZE;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::SET_BORDER_SIZE;
+use sculith_macros::java_packet;
 
 use crate::ClientPacket;
 use crate::ser::NetworkWriteExt;

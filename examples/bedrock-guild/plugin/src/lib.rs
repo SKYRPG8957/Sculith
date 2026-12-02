@@ -1,22 +1,22 @@
 #[cfg(not(feature = "companion"))]
-use pumpkin_plugin_api::events::DialogClickActionEvent;
-use pumpkin_plugin_api::events::{EventData, EventHandler, EventPriority, PlayerLeaveEvent};
-use pumpkin_plugin_api::forms::{FormResponseEvent, SimpleFormBuilder};
-use pumpkin_plugin_api::persistent_data::PersistentDataHolder;
-use pumpkin_plugin_api::text::TextComponent;
-use pumpkin_plugin_api::wit::pumpkin::plugin::player::Player;
-use pumpkin_plugin_api::{Context, Plugin, PluginMetadata, Result, Server, register_plugin};
+use sculith_plugin_api::events::DialogClickActionEvent;
+use sculith_plugin_api::events::{EventData, EventHandler, EventPriority, PlayerLeaveEvent};
+use sculith_plugin_api::forms::{FormResponseEvent, SimpleFormBuilder};
+use sculith_plugin_api::persistent_data::PersistentDataHolder;
+use sculith_plugin_api::text::TextComponent;
+use sculith_plugin_api::wit::pumpkin::plugin::player::Player;
+use sculith_plugin_api::{Context, Plugin, PluginMetadata, Result, Server, register_plugin};
 
 struct Expedition;
 struct GuildMenu;
 
-impl pumpkin_plugin_api::commands::CommandHandler for GuildMenu {
+impl sculith_plugin_api::commands::CommandHandler for GuildMenu {
     fn handle(
         &self,
-        sender: pumpkin_plugin_api::command::CommandSender,
+        sender: sculith_plugin_api::command::CommandSender,
         server: Server,
-        _: pumpkin_plugin_api::command::ConsumedArgs,
-    ) -> Result<i32, pumpkin_plugin_api::command::CommandError> {
+        _: sculith_plugin_api::command::ConsumedArgs,
+    ) -> Result<i32, sculith_plugin_api::command::CommandError> {
         if let Some(player) = sender.as_player() {
             menu(&server, &player);
             return Ok(1);
@@ -73,7 +73,7 @@ fn selection(server: &Server, player: &Player, choice: &str) {
 fn menu(_server: &Server, player: &Player) {
     #[cfg(not(feature = "companion"))]
     if player.as_java().is_some() {
-        use pumpkin_plugin_api::wit::pumpkin::plugin::server::CommandSender;
+        use sculith_plugin_api::wit::pumpkin::plugin::server::CommandSender;
         use std::sync::atomic::{AtomicU32, Ordering};
         static NEXT: AtomicU32 = AtomicU32::new(1);
         // Native shared form IDs occupy the upper half. Never reuse a Java action ID.
@@ -185,7 +185,7 @@ impl Plugin for Expedition {
         }
     }
     fn on_load(&self, ctx: Context) -> Result<()> {
-        use pumpkin_plugin_api::{
+        use sculith_plugin_api::{
             commands::Command,
             wit::pumpkin::plugin::permission::{Permission, PermissionDefault},
         };

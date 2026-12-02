@@ -9,39 +9,39 @@ use crate::command::node::{
 };
 use crate::command::suggestion::provider::{SuggestionProvider, SuggestionProviderAdapter};
 
-use pumpkin_command::argument_builder::ArgumentBuilder as CoreArgumentBuilder;
-pub use pumpkin_command::node::Redirection;
+use sculith_command::argument_builder::ArgumentBuilder as CoreArgumentBuilder;
+pub use sculith_command::node::Redirection;
 
 pub struct CommandArgumentBuilder(
-    pub pumpkin_command::argument_builder::CommandArgumentBuilder<CommandSource>,
+    pub sculith_command::argument_builder::CommandArgumentBuilder<CommandSource>,
 );
 pub struct LiteralArgumentBuilder(
-    pub pumpkin_command::argument_builder::LiteralArgumentBuilder<CommandSource>,
+    pub sculith_command::argument_builder::LiteralArgumentBuilder<CommandSource>,
 );
 pub struct RequiredArgumentBuilder(
-    pub pumpkin_command::argument_builder::RequiredArgumentBuilder<CommandSource>,
+    pub sculith_command::argument_builder::RequiredArgumentBuilder<CommandSource>,
 );
 
 pub fn command(
     literal: impl Into<Cow<'static, str>>,
     description: impl Into<Cow<'static, str>>,
 ) -> CommandArgumentBuilder {
-    CommandArgumentBuilder(pumpkin_command::argument_builder::command(
+    CommandArgumentBuilder(sculith_command::argument_builder::command(
         literal,
         description,
     ))
 }
 
 pub fn literal(literal: impl Into<Cow<'static, str>>) -> LiteralArgumentBuilder {
-    LiteralArgumentBuilder(pumpkin_command::argument_builder::literal(literal))
+    LiteralArgumentBuilder(sculith_command::argument_builder::literal(literal))
 }
 
 pub fn argument(
     name: impl Into<Cow<'static, str>>,
-    arg_type: impl pumpkin_command::argument_types::argument_type::AnyArgumentType<CommandSource>
+    arg_type: impl sculith_command::argument_types::argument_type::AnyArgumentType<CommandSource>
     + 'static,
 ) -> RequiredArgumentBuilder {
-    RequiredArgumentBuilder(pumpkin_command::argument_builder::argument(name, arg_type))
+    RequiredArgumentBuilder(sculith_command::argument_builder::argument(name, arg_type))
 }
 
 pub trait ArgumentBuilder: Sized {
@@ -90,7 +90,7 @@ impl RequiredArgumentBuilder {
 }
 
 impl ArgumentBuilder for CommandArgumentBuilder {
-    type Node = pumpkin_command::node::detached::CommandDetachedNode<CommandSource>;
+    type Node = sculith_command::node::detached::CommandDetachedNode<CommandSource>;
 
     fn then(self, child: impl Into<DetachedNode>) -> Self {
         Self(self.0.then(child.into()))
@@ -144,7 +144,7 @@ impl ArgumentBuilder for CommandArgumentBuilder {
 }
 
 impl ArgumentBuilder for LiteralArgumentBuilder {
-    type Node = pumpkin_command::node::detached::LiteralDetachedNode<CommandSource>;
+    type Node = sculith_command::node::detached::LiteralDetachedNode<CommandSource>;
 
     fn then(self, child: impl Into<DetachedNode>) -> Self {
         Self(self.0.then(child.into()))
@@ -198,7 +198,7 @@ impl ArgumentBuilder for LiteralArgumentBuilder {
 }
 
 impl ArgumentBuilder for RequiredArgumentBuilder {
-    type Node = pumpkin_command::node::detached::ArgumentDetachedNode<CommandSource>;
+    type Node = sculith_command::node::detached::ArgumentDetachedNode<CommandSource>;
 
     fn then(self, child: impl Into<DetachedNode>) -> Self {
         Self(self.0.then(child.into()))
@@ -252,7 +252,7 @@ impl ArgumentBuilder for RequiredArgumentBuilder {
 }
 
 impl From<CommandArgumentBuilder>
-    for pumpkin_command::node::detached::CommandDetachedNode<CommandSource>
+    for sculith_command::node::detached::CommandDetachedNode<CommandSource>
 {
     fn from(b: CommandArgumentBuilder) -> Self {
         b.0.build()
@@ -272,7 +272,7 @@ impl From<RequiredArgumentBuilder> for DetachedNode {
 }
 
 impl From<LiteralArgumentBuilder>
-    for pumpkin_command::node::detached::LiteralDetachedNode<CommandSource>
+    for sculith_command::node::detached::LiteralDetachedNode<CommandSource>
 {
     fn from(b: LiteralArgumentBuilder) -> Self {
         b.0.build()
@@ -280,7 +280,7 @@ impl From<LiteralArgumentBuilder>
 }
 
 impl From<RequiredArgumentBuilder>
-    for pumpkin_command::node::detached::ArgumentDetachedNode<CommandSource>
+    for sculith_command::node::detached::ArgumentDetachedNode<CommandSource>
 {
     fn from(b: RequiredArgumentBuilder) -> Self {
         b.0.build()

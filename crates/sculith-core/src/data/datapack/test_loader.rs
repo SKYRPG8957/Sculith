@@ -2,11 +2,11 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use pumpkin_data::registry::RegistryEntryData;
-use pumpkin_nbt::{Nbt, NbtCompound, tag::NbtTag};
+use sculith_data::registry::RegistryEntryData;
+use sculith_nbt::{Nbt, NbtCompound, tag::NbtTag};
 use serde_json::Value;
 
-pub use pumpkin_gametest::model::{GameTestDefinition as TestInstance, GameTestRotation, TestType};
+pub use sculith_gametest::model::{GameTestDefinition as TestInstance, GameTestRotation, TestType};
 use tracing::warn;
 
 pub type TestInstanceRegistry = HashMap<String, TestInstance>;
@@ -19,7 +19,7 @@ pub fn load_embedded_test_instances(registry: &mut TestInstanceRegistry) -> usiz
     let before = registry.len();
 
     crate::server::builtin_game_tests::ensure_builtin_game_tests_registered();
-    for (id, instance) in pumpkin_gametest::registered_test_definitions() {
+    for (id, instance) in sculith_gametest::registered_test_definitions() {
         if instance.is_valid() {
             registry.insert(id, instance);
         }

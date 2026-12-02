@@ -1,7 +1,7 @@
-use pumpkin_data::Block;
-use pumpkin_data::block_properties::ChiseledBookshelfLikeProperties;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::Block;
+use sculith_data::block_properties::ChiseledBookshelfLikeProperties;
+use sculith_data::item_stack::ItemStack;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 use std::any::Any;
 use std::sync::RwLock;
@@ -18,7 +18,7 @@ use crate::{
     block::entities::BlockEntity,
     world::{BlockFlags, World},
 };
-use pumpkin_inventory::{Clearable, Inventory, sync_write_items_to_nbt};
+use sculith_inventory::{Clearable, Inventory, sync_write_items_to_nbt};
 
 pub struct ChiseledBookshelfBlockEntity {
     pub position: BlockPos,
@@ -52,7 +52,7 @@ impl BlockEntity for ChiseledBookshelfBlockEntity {
             dirty: AtomicBool::new(false),
             comparator_dirty: AtomicBool::new(false),
         };
-        pumpkin_inventory::sync_read_items_from_nbt(
+        sculith_inventory::sync_read_items_from_nbt(
             nbt,
             bookshelf
                 .items
@@ -102,7 +102,7 @@ impl BlockEntity for ChiseledBookshelfBlockEntity {
 
     fn bedrock_block_actor_data(
         &self,
-        _state_id: pumpkin_data::BlockStateId,
+        _state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
         let items = self.items.try_read().ok()?;
         Some(
@@ -189,7 +189,7 @@ impl ChiseledBookshelfBlockEntity {
             BlockFlags::NOTIFY_ALL,
         );
         world.emit_game_event(
-            pumpkin_data::game_event::GameEvent::BlockChange.name(),
+            sculith_data::game_event::GameEvent::BlockChange.name(),
             self.position.to_centered_f64(),
         );
     }
@@ -226,7 +226,7 @@ impl ChiseledBookshelfBlockEntity {
                 BlockFlags::NOTIFY_ALL,
             );
             world.emit_game_event(
-                pumpkin_data::game_event::GameEvent::BlockChange.name(),
+                sculith_data::game_event::GameEvent::BlockChange.name(),
                 self.position.to_centered_f64(),
             );
             if let Some(be) = world.get_block_entity(&self.position) {
@@ -305,10 +305,10 @@ impl Inventory for ChiseledBookshelfBlockEntity {
     }
 
     fn set_stack(&self, slot: usize, stack: ItemStack) {
-        use pumpkin_data::tag::Taggable;
+        use sculith_data::tag::Taggable;
         if stack
             .item
-            .has_tag(&pumpkin_data::tag::Item::MINECRAFT_BOOKSHELF_BOOKS)
+            .has_tag(&sculith_data::tag::Item::MINECRAFT_BOOKSHELF_BOOKS)
         {
             self.items
                 .write()
@@ -325,11 +325,11 @@ impl Inventory for ChiseledBookshelfBlockEntity {
     }
 
     fn is_valid_slot_for(&self, slot: usize, stack: &ItemStack) -> bool {
-        use pumpkin_data::tag::Taggable;
+        use sculith_data::tag::Taggable;
         slot < Self::INVENTORY_SIZE
             && stack
                 .item
-                .has_tag(&pumpkin_data::tag::Item::MINECRAFT_BOOKSHELF_BOOKS)
+                .has_tag(&sculith_data::tag::Item::MINECRAFT_BOOKSHELF_BOOKS)
             && self.get_stack(slot).is_empty()
     }
 

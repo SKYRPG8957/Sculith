@@ -1,5 +1,5 @@
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockState, block_properties::BrownMushroomBlockLikeProperties, tag};
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockState, block_properties::BrownMushroomBlockLikeProperties, tag};
 use sculith_util::{
     math::position::BlockPos,
     random::{RandomGenerator, RandomImpl},
@@ -39,7 +39,7 @@ impl HugeBrownMushroomFeature {
         chunk: &mut T,
         min_y: i8,
         height: u16,
-        _feature: pumpkin_data::placed_feature::PlacedFeature,
+        _feature: sculith_data::placed_feature::PlacedFeature,
         random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> bool {

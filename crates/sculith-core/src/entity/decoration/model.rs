@@ -5,11 +5,11 @@ use std::{
     sync::{Arc, atomic::Ordering},
 };
 
-use pumpkin_data::{
+use sculith_data::{
     damage::DamageType, data_component::DataComponent, data_component_impl::ItemModelImpl,
     entity::EntityType, item::Item, item_stack::ItemStack,
 };
-use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_packs::ModelMapping;
 use sculith_protocol::{
     bedrock::client::{

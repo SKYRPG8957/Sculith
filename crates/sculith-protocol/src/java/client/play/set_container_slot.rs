@@ -5,8 +5,8 @@ use crate::codec::item_stack_seralizer::ItemStackSerializer;
 use crate::ser::{NetworkReadExt, ReadingError};
 use crate::{ClientPacket, ServerPacket, WritingError, ser::NetworkWriteExt};
 
-use pumpkin_data::packet::clientbound::play::CONTAINER_SET_SLOT;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::CONTAINER_SET_SLOT;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 #[java_packet(CONTAINER_SET_SLOT)]

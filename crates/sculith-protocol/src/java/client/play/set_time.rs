@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::play::SET_TIME;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::SET_TIME;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 use crate::{

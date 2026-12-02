@@ -47,23 +47,23 @@ pub fn write_chunk_data(
                 .unwrap_or(&[0; 37]),
         )?;
     } else {
-        let mut comp = pumpkin_nbt::compound::NbtCompound::new();
+        let mut comp = sculith_nbt::compound::NbtCompound::new();
         if let Some(ref ws) = heightmaps.world_surface {
             comp.put(
                 "WORLD_SURFACE",
-                pumpkin_nbt::tag::NbtTag::LongArray(ws.to_vec()),
+                sculith_nbt::tag::NbtTag::LongArray(ws.to_vec()),
             );
         }
         if let Some(ref mb) = heightmaps.motion_blocking {
             comp.put(
                 "MOTION_BLOCKING",
-                pumpkin_nbt::tag::NbtTag::LongArray(mb.to_vec()),
+                sculith_nbt::tag::NbtTag::LongArray(mb.to_vec()),
             );
         }
         if let Some(ref mbnl) = heightmaps.motion_blocking_no_leaves {
             comp.put(
                 "MOTION_BLOCKING_NO_LEAVES",
-                pumpkin_nbt::tag::NbtTag::LongArray(mbnl.to_vec()),
+                sculith_nbt::tag::NbtTag::LongArray(mbnl.to_vec()),
             );
         }
         write_compound_nbt(&mut write, &comp, *version)?;
@@ -194,7 +194,7 @@ pub fn write_chunk_data(
 
         let id = nbt.get_string("id").map_or(0, |id_str| {
             let name = id_str.split(':').next_back().unwrap_or(id_str);
-            pumpkin_data::block_properties::BLOCK_ENTITY_TYPES
+            sculith_data::block_properties::BLOCK_ENTITY_TYPES
                 .iter()
                 .position(|&n| n == name)
                 .unwrap_or(0)

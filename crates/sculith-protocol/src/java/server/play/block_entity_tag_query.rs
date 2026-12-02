@@ -1,5 +1,5 @@
-use pumpkin_data::packet::serverbound::play::BLOCK_ENTITY_TAG_QUERY;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::BLOCK_ENTITY_TAG_QUERY;
+use sculith_macros::java_packet;
 
 use crate::{
     ServerPacket,

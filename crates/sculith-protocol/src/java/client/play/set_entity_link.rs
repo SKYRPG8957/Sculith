@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::play::SET_ENTITY_LINK;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::SET_ENTITY_LINK;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 use crate::{

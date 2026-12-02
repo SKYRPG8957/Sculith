@@ -1,8 +1,8 @@
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::HorizontalFacing;
-use pumpkin_data::block_properties::RailShape;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_macros::pumpkin_block;
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::HorizontalFacing;
+use sculith_data::block_properties::RailShape;
+use sculith_data::fluid::Fluid;
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::BlockFlags;
@@ -21,7 +21,7 @@ use super::StraightRailShapeExt;
 use super::common::{can_place_rail_at, rail_placement_is_valid, update_flanking_rails_shape};
 use super::{HorizontalFacingRailExt, Rail, RailElevation, RailProperties};
 
-#[pumpkin_block("minecraft:rail")]
+#[sculith_block("minecraft:rail")]
 pub struct RailBlock;
 
 fn compute_curved_rail_shape(

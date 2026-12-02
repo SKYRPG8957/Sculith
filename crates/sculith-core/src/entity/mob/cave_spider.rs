@@ -1,11 +1,11 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
-use pumpkin_data::BlockState;
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::potion::Effect;
-use pumpkin_data::sound::Sound;
+use sculith_data::BlockState;
+use sculith_data::effect::StatusEffect;
+use sculith_data::entity::EntityType;
+use sculith_data::potion::Effect;
+use sculith_data::sound::Sound;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 
@@ -104,7 +104,7 @@ impl Mob for CaveSpiderEntity {
         super::spider::tick_wall_climbing(
             self,
             &self.is_climbing,
-            pumpkin_data::tracked_data::cave_spider::DATA_FLAGS_ID,
+            sculith_data::tracked_data::cave_spider::DATA_FLAGS_ID,
         );
     }
 

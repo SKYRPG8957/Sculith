@@ -1,7 +1,7 @@
 use std::io::Write;
 
-use pumpkin_data::packet::clientbound::play::SET_PLAYER_TEAM;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::SET_PLAYER_TEAM;
+use sculith_macros::java_packet;
 use sculith_util::{text::TextComponent, translation::Locale, version::JavaMinecraftVersion};
 
 use crate::{

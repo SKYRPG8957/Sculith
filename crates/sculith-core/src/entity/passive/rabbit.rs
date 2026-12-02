@@ -3,21 +3,21 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI32, Ordering},
 };
 
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::block_properties::WheatLikeProperties;
-use pumpkin_data::chunk::Biome;
-use pumpkin_data::data_component::DataComponent;
-use pumpkin_data::data_component_impl::{DataComponentImpl, RabbitVariantImpl};
-use pumpkin_data::entity::{EntityStatus, EntityType};
-use pumpkin_data::entity_variant::RabbitVariant;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable, WorldgenBiome};
-use pumpkin_data::world::WorldEvent;
-use pumpkin_data::{Block, translation};
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::attributes::Attributes;
+use sculith_data::block_properties::WheatLikeProperties;
+use sculith_data::chunk::Biome;
+use sculith_data::data_component::DataComponent;
+use sculith_data::data_component_impl::{DataComponentImpl, RabbitVariantImpl};
+use sculith_data::entity::{EntityStatus, EntityType};
+use sculith_data::entity_variant::RabbitVariant;
+use sculith_data::game_event::GameEvent;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::{self, Taggable, WorldgenBiome};
+use sculith_data::world::WorldEvent;
+use sculith_data::{Block, translation};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_util::math::position::BlockPos;
@@ -225,7 +225,7 @@ impl RabbitEntity {
 
         self.variant.store(variant.id(), Ordering::Relaxed);
         self.get_entity().set_synced_data(
-            pumpkin_data::tracked_data::rabbit::DATA_TYPE_ID,
+            sculith_data::tracked_data::rabbit::DATA_TYPE_ID,
             VarInt(variant.id()),
         );
     }
@@ -564,10 +564,10 @@ impl Mob for RabbitEntity {
         let entity = self.get_entity();
         let is_baby = entity.age.load(Ordering::Relaxed) < 0;
         if is_baby {
-            entity.set_synced_data(pumpkin_data::tracked_data::rabbit::DATA_BABY_ID, true);
+            entity.set_synced_data(sculith_data::tracked_data::rabbit::DATA_BABY_ID, true);
         }
         entity.set_synced_data(
-            pumpkin_data::tracked_data::rabbit::DATA_TYPE_ID,
+            sculith_data::tracked_data::rabbit::DATA_TYPE_ID,
             VarInt(self.get_variant().id()),
         );
     }

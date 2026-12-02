@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockState, BlockStateId, block_properties::RedstoneWireLikeProperties,
 };
 use sculith_util::math::position::BlockPos;

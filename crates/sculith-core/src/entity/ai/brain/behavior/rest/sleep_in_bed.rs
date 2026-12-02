@@ -1,6 +1,6 @@
-use pumpkin_data::block_properties::WhiteBedLikeProperties as BedProperties;
-use pumpkin_data::environment_attribute::Activity;
-use pumpkin_data::tag::{Block as BlockTag, Taggable};
+use sculith_data::block_properties::WhiteBedLikeProperties as BedProperties;
+use sculith_data::environment_attribute::Activity;
+use sculith_data::tag::{Block as BlockTag, Taggable};
 
 use super::super::super::BrainTick;
 use super::super::super::memory::{MemoryModuleId, MemoryStatus, types};

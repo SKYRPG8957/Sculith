@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex as StdMutex, RwLock, atomic::AtomicBool};
 
-use pumpkin_data::item_stack::ItemStack;
+use sculith_data::item_stack::ItemStack;
 use sculith_util::math::position::BlockPos;
 
 use crate::{

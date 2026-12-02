@@ -1,5 +1,5 @@
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::environment_attribute::Activity;
+use sculith_data::entity::EntityType;
+use sculith_data::environment_attribute::Activity;
 
 use super::TadpoleEntity;
 use crate::entity::ai::brain::{

@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::config::SELECT_KNOWN_PACKS;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::config::SELECT_KNOWN_PACKS;
+use sculith_macros::java_packet;
 
 use crate::ClientPacket;
 use crate::KnownPack;

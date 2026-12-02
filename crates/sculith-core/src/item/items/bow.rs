@@ -6,10 +6,10 @@ use crate::entity::player::Player;
 use crate::entity::projectile::arrow::ArrowEntity;
 use crate::item::items::projectile_weapon::ProjectileWeaponItem;
 use crate::item::{ItemBehaviour, ItemMetadata};
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::statistic::StatisticCategory;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::statistic::StatisticCategory;
 use sculith_protocol::IdOr;
 use sculith_protocol::java::client::play::CSoundEffect;
 use sculith_util::{GameMode, Hand};
@@ -101,12 +101,12 @@ impl BowItem {
 
         // Check for Infinity enchantment
         let has_infinity = weapon
-            .get_data_component::<pumpkin_data::data_component_impl::EnchantmentsImpl>()
+            .get_data_component::<sculith_data::data_component_impl::EnchantmentsImpl>()
             .is_some_and(|enchantments| {
                 enchantments
                     .enchantment
                     .iter()
-                    .any(|(e, _)| **e == pumpkin_data::Enchantment::INFINITY)
+                    .any(|(e, _)| **e == sculith_data::Enchantment::INFINITY)
             });
 
         let fired_projectiles = ProjectileWeaponItem::draw(weapon, &projectile, is_creative);
@@ -132,9 +132,9 @@ impl BowItem {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let slot = if active_hand == Some(Hand::Left) {
-            pumpkin_data::data_component_impl::EquipmentSlot::OFF_HAND
+            sculith_data::data_component_impl::EquipmentSlot::OFF_HAND
         } else {
-            pumpkin_data::data_component_impl::EquipmentSlot::MAIN_HAND
+            sculith_data::data_component_impl::EquipmentSlot::MAIN_HAND
         };
         player.damage_item_in_slot(&slot, 1);
         player.increment_stat(StatisticCategory::Used, i32::from(weapon.item.id), 1);

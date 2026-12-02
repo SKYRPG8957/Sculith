@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
-use pumpkin_data::block_properties::{BambooLeaves, BambooLikeProperties};
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::tag::Block::MINECRAFT_SUPPORTS_BAMBOO;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::tag::{self};
-use pumpkin_data::{Block, BlockDirection, BlockState, BlockStateId};
-use pumpkin_macros::pumpkin_block;
 use rand::RngExt;
+use sculith_data::block_properties::{BambooLeaves, BambooLikeProperties};
+use sculith_data::fluid::Fluid;
+use sculith_data::tag::Block::MINECRAFT_SUPPORTS_BAMBOO;
+use sculith_data::tag::Taggable;
+use sculith_data::tag::{self};
+use sculith_data::{Block, BlockDirection, BlockState, BlockStateId};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::{BlockAccessor, BlockFlags};
@@ -18,7 +18,7 @@ use crate::block::{
 };
 use crate::world::World;
 
-#[pumpkin_block("minecraft:bamboo")]
+#[sculith_block("minecraft:bamboo")]
 pub struct BambooBlock;
 
 impl BlockBehaviour for BambooBlock {

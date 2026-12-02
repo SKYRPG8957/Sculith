@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockId, BlockState, BlockStateId, Mirror, Rotation,
     block_properties::BrownMushroomBlockLikeProperties,
 };

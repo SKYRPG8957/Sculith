@@ -1,9 +1,9 @@
 use crate::block::{
     BlockBehaviour, BlockMetadata, GetStateForNeighborUpdateArgs, OnPlaceArgs, PathComputationType,
 };
-use pumpkin_data::block_properties::{Axis, IronChainLikeProperties};
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::{BlockDirection, BlockId, BlockState, BlockStateId};
+use sculith_data::block_properties::{Axis, IronChainLikeProperties};
+use sculith_data::fluid::Fluid;
+use sculith_data::{BlockDirection, BlockId, BlockState, BlockStateId};
 use sculith_world::tick::TickPriority;
 
 pub struct ChainBlock;

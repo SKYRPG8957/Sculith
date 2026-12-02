@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicU8, Ordering};
 
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 
 use super::BlockEntity;
@@ -61,7 +61,7 @@ impl BlockEntity for ComparatorBlockEntity {
 
     fn bedrock_block_actor_data(
         &self,
-        _state_id: pumpkin_data::BlockStateId,
+        _state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
         Some(
             super::bedrock::BedrockBlockActorBuilder::new("Comparator", self.position)

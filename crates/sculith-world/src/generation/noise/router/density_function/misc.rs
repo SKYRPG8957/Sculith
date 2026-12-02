@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use pumpkin_data::noise_router::{
+use sculith_data::noise_router::{
     Axis, ClampedYGradientData, DistanceMetric, DistanceToPointData, GradientData, RangeChoiceData,
     Tiling,
 };

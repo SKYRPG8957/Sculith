@@ -1,4 +1,4 @@
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use sculith_util::math::position::BlockPos;
 
 use crate::{
@@ -21,7 +21,7 @@ pub struct AudioContentSound {
 
 /// Sent by the server to instruct the client to play signed audio content.
 #[derive(Clone, Debug, PartialEq, PacketRead, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::CLIENTBOUND_PLAY_AUDIO_CONTENT)]
+#[packet(sculith_data::bedrock_packet::CLIENTBOUND_PLAY_AUDIO_CONTENT)]
 pub struct CPlayAudioContent {
     pub shared_metadata: String,
     pub playback_content: String,

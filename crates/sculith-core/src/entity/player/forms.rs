@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pumpkin_nbt::{NbtCompound, deserializer::NbtReadHelperJava, tag::NbtTag};
+use sculith_nbt::{NbtCompound, deserializer::NbtReadHelperJava, tag::NbtTag};
 use sculith_protocol::{
     ConnectionState, IdOr,
     bedrock::client::modal_form_request::CModalFormRequest,
@@ -1010,7 +1010,7 @@ mod tests {
         for (key, value) in [("f3", "1"), ("f4", "0"), ("f5", "가나다😀")] {
             payload.put_string(key, value.into());
         }
-        let bytes = pumpkin_nbt::Nbt::from(payload).write_unnamed();
+        let bytes = sculith_nbt::Nbt::from(payload).write_unnamed();
         assert_eq!(
             form.java_response("submit", Some(&bytes)),
             Ok(Some(expected.to_string()))

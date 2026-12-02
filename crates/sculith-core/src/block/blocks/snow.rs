@@ -1,8 +1,8 @@
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{
+use sculith_data::tag::Taggable;
+use sculith_data::{
     Block, BlockDirection, BlockState, BlockStateId, block_properties::SnowLikeProperties, tag,
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::{BlockAccessor, BlockFlags};
 
@@ -11,7 +11,7 @@ use crate::block::{
     GetStateForNeighborUpdateArgs, OnPlaceArgs, PathComputationType, RandomTickArgs,
 };
 
-#[pumpkin_block("minecraft:snow")]
+#[sculith_block("minecraft:snow")]
 pub struct LayeredSnowBlock;
 
 impl BlockBehaviour for LayeredSnowBlock {

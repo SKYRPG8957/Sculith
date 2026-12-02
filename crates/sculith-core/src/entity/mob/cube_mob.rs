@@ -2,8 +2,8 @@ use std::sync::Weak;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::sound::{Sound, SoundCategory};
+use sculith_data::attributes::Attributes;
+use sculith_data::sound::{Sound, SoundCategory};
 use sculith_util::math::vector3::Vector3;
 
 use crate::entity::{

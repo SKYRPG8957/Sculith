@@ -1,8 +1,8 @@
-use pumpkin_data::{
+use sculith_data::{
     item::Item,
     recipes::{CookingRecipeKind, get_cooking_recipe_with_ingredient},
 };
-use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 
 pub(super) fn write_metadata(
     saved: &NbtCompound,

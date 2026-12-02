@@ -405,8 +405,8 @@ impl OutgoingChatMessage {
                             player.kick(
                                 crate::net::DisconnectReason::Kicked,
                                 &TextComponent::translate_cross(
-                                    pumpkin_data::translation::java::MULTIPLAYER_DISCONNECT_TOO_MANY_PENDING_CHATS,
-                                    pumpkin_data::translation::java::MULTIPLAYER_DISCONNECT_TOO_MANY_PENDING_CHATS,
+                                    sculith_data::translation::java::MULTIPLAYER_DISCONNECT_TOO_MANY_PENDING_CHATS,
+                                    sculith_data::translation::java::MULTIPLAYER_DISCONNECT_TOO_MANY_PENDING_CHATS,
                                     [],
                                 ),
                             );

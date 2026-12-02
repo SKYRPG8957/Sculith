@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     Block,
     block_properties::{
         ComparatorLikeProperties, EastRedstone, EndPortalFrameLikeProperties, HorizontalFacing,
@@ -6,7 +6,7 @@ use pumpkin_data::{
         RedstoneWireLikeProperties, RespawnAnchorLikeProperties, SouthRedstone, WestRedstone,
     },
 };
-use pumpkin_gametest::{GameTestHelper, GameTestResult};
+use sculith_gametest::{GameTestHelper, GameTestResult};
 use sculith_util::math::position::BlockPos;
 
 use super::build_stone_floor;

@@ -1,6 +1,6 @@
 use std::io::{Error, ErrorKind, Read};
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use sculith_util::math::{position::BlockPos, vector2::Vector2, vector3::Vector3};
 
 use super::{
@@ -16,7 +16,7 @@ use crate::{
 
 /// Sent by the client every tick to transmit player movement, view orientation, and input state under server authoritative movement.
 #[derive(Debug)]
-#[packet(pumpkin_data::bedrock_packet::PLAYER_AUTH_INPUT)]
+#[packet(sculith_data::bedrock_packet::PLAYER_AUTH_INPUT)]
 pub struct SPlayerAuthInput {
     /// Pitch rotation angle in degrees.
     pub pitch: f32,

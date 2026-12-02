@@ -1,4 +1,4 @@
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::serial::{PacketRead, PacketWrite};
 
@@ -26,7 +26,7 @@ pub struct MatchmakingStateOptions {
 
 /// Sent by the server to inform the client of matchmaking status.
 #[derive(Clone, Debug, PartialEq, Eq, PacketRead, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::CLIENTBOUND_MATCHMAKING_STATE)]
+#[packet(sculith_data::bedrock_packet::CLIENTBOUND_MATCHMAKING_STATE)]
 pub struct CMatchmakingState {
     pub state: u8,
     pub destination_name: String,

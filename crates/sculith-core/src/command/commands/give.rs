@@ -50,8 +50,8 @@ impl CommandExecutor for GiveExecutor {
         let item_name = item.registry_key;
         let msg = if targets.len() == 1 {
             TextComponent::translate_cross(
-                pumpkin_data::translation::java::COMMANDS_GIVE_SUCCESS_SINGLE,
-                pumpkin_data::translation::bedrock::COMMANDS_GIVE_SUCCESS,
+                sculith_data::translation::java::COMMANDS_GIVE_SUCCESS_SINGLE,
+                sculith_data::translation::bedrock::COMMANDS_GIVE_SUCCESS,
                 [
                     TextComponent::text(item_count.to_string()),
                     TextComponent::text("[")
@@ -67,8 +67,8 @@ impl CommandExecutor for GiveExecutor {
             )
         } else {
             TextComponent::translate_cross(
-                pumpkin_data::translation::java::COMMANDS_GIVE_SUCCESS_MULTIPLE,
-                pumpkin_data::translation::bedrock::COMMANDS_GIVE_SUCCESS,
+                sculith_data::translation::java::COMMANDS_GIVE_SUCCESS_MULTIPLE,
+                sculith_data::translation::bedrock::COMMANDS_GIVE_SUCCESS,
                 [
                     TextComponent::text(item_count.to_string()),
                     TextComponent::text("[")

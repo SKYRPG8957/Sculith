@@ -5,14 +5,14 @@ use crate::block::{
     OnScheduledTickArgs, OnStateReplacedArgs, PlacedArgs,
 };
 use crate::entity::EntityBase;
-use pumpkin_data::{Block, BlockStateId, FacingExt, block_properties::ObserverLikeProperties};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::{Block, BlockStateId, FacingExt, block_properties::ObserverLikeProperties};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::{tick::TickPriority, world::BlockFlags};
 
 use crate::{block::BlockBehaviour, world::World};
 
-#[pumpkin_block("minecraft:observer")]
+#[sculith_block("minecraft:observer")]
 pub struct ObserverBlock;
 
 impl BlockBehaviour for ObserverBlock {

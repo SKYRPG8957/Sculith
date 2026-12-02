@@ -1,5 +1,5 @@
-use pumpkin_data::enchantment::AttributeModifierSlot;
 use rustc_hash::FxHashMap;
+use sculith_data::enchantment::AttributeModifierSlot;
 use sculith_util::text::TextComponent;
 use tokio::sync::RwLock;
 

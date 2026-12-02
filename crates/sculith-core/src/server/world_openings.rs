@@ -90,8 +90,8 @@ impl Drop for Opening<'_> {
 mod tests {
     use super::*;
     use crate::{data::VanillaData, server::Server};
-    use pumpkin_data::dimension::Dimension;
     use sculith_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig};
+    use sculith_data::dimension::Dimension;
     use std::sync::{Arc, Barrier};
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -7,7 +7,7 @@ use sculith_util::{
 
 use crate::generation::proto_chunk::GenerationCache;
 use crate::world::WorldPortalExt;
-use pumpkin_data::BlockDirection;
+use sculith_data::BlockDirection;
 
 use super::vegetation_patch::VegetationPatchFeature;
 
@@ -23,7 +23,7 @@ impl WaterloggedVegetationPatchFeature {
         block_registry: &dyn WorldPortalExt,
         min_y: i8,
         height: u16,
-        feature_name: pumpkin_data::placed_feature::PlacedFeature,
+        feature_name: sculith_data::placed_feature::PlacedFeature,
         random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> bool {
@@ -88,7 +88,7 @@ impl WaterloggedVegetationPatchFeature {
             .collect();
 
         for pos in &water_surface {
-            chunk.set_block_state(&pos.0, pumpkin_data::Block::WATER.default_state);
+            chunk.set_block_state(&pos.0, sculith_data::Block::WATER.default_state);
         }
 
         water_surface
@@ -101,7 +101,7 @@ impl WaterloggedVegetationPatchFeature {
         block_registry: &dyn WorldPortalExt,
         min_y: i8,
         height: u16,
-        feature_name: pumpkin_data::placed_feature::PlacedFeature,
+        feature_name: sculith_data::placed_feature::PlacedFeature,
         random: &mut RandomGenerator,
         placement_pos: BlockPos,
     ) -> bool {
@@ -142,7 +142,7 @@ fn is_exposed<T: GenerationCache>(chunk: &T, pos: BlockPos) -> bool {
 fn is_exposed_direction<T: GenerationCache>(
     chunk: &T,
     pos: BlockPos,
-    direction: pumpkin_data::BlockDirection,
+    direction: sculith_data::BlockDirection,
 ) -> bool {
     let test_pos = pos.offset(direction.to_offset());
     !GenerationCache::get_block_state(chunk, &test_pos.0)

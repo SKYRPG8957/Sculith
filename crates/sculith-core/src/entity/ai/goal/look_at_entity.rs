@@ -5,9 +5,9 @@ use crate::entity::ai::target_match::{SearchArea, TargetMatch};
 use crate::entity::ai::target_predicate::TargetPredicate;
 use crate::entity::mob::Mob;
 use crate::entity::predicate::EntityPredicate;
-use pumpkin_data::data_component_impl::MobVisibilityImpl;
-use pumpkin_data::entity::EntityType;
 use rand::RngExt;
+use sculith_data::data_component_impl::MobVisibilityImpl;
+use sculith_data::entity::EntityType;
 use std::sync::{Arc, Weak};
 
 pub struct LookAtEntityGoal {

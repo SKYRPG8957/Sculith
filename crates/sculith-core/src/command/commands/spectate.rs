@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use pumpkin_data::translation;
+use sculith_data::translation;
 use sculith_protocol::java::client::play::CSetCamera;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use sculith_util::text::TextComponent;

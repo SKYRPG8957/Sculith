@@ -1,4 +1,4 @@
-use pumpkin_data::world::{MSG_COMMAND_INCOMING, MSG_COMMAND_OUTGOING};
+use sculith_data::world::{MSG_COMMAND_INCOMING, MSG_COMMAND_OUTGOING};
 use sculith_util::PermissionLvl;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use sculith_util::text::TextComponent;

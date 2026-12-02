@@ -5,14 +5,14 @@ use std::sync::{
 };
 
 use crate::block::entities::PropertyDelegate;
-use pumpkin_data::data_component_impl::BrewingFuelImpl;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::potion::Potion;
-use pumpkin_data::potion_brewing::BREWING_RECIPES;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_inventory::{Inventory, sync_read_items_from_nbt, sync_write_items_to_nbt};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::data_component_impl::BrewingFuelImpl;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::potion::Potion;
+use sculith_data::potion_brewing::BREWING_RECIPES;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_inventory::{Inventory, sync_read_items_from_nbt, sync_write_items_to_nbt};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::recipe::DynamicRecipe;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -29,7 +29,7 @@ pub struct BrewingStandBlockEntity {
     pub total_fuel: AtomicI32,
     pub speed_multiplier_bits: AtomicU32,
     pub last_potion_count: StdMutex<Option<[bool; 3]>>,
-    pub ingredient_item: StdMutex<Option<&'static pumpkin_data::item::Item>>,
+    pub ingredient_item: StdMutex<Option<&'static sculith_data::item::Item>>,
     pub metadata: super::ContainerMetadata,
 }
 
@@ -128,7 +128,7 @@ impl BrewingStandBlockEntity {
 
             let slot_item_id = slot.get_item().id;
             let potion_id = slot
-                .get_data_component::<pumpkin_data::data_component_impl::PotionContentsImpl>()
+                .get_data_component::<sculith_data::data_component_impl::PotionContentsImpl>()
                 .and_then(|pc| pc.potion_id);
 
             // 1. Check data-driven BREWING_RECIPES from datapack
@@ -207,7 +207,7 @@ impl BrewingStandBlockEntity {
 
                 let slot_item_id = slot.get_item().id;
                 let potion_id = slot
-                    .get_data_component::<pumpkin_data::data_component_impl::PotionContentsImpl>()
+                    .get_data_component::<sculith_data::data_component_impl::PotionContentsImpl>()
                     .and_then(|pc| pc.potion_id);
 
                 // 1. Try data-driven BREWING_RECIPES
@@ -219,9 +219,9 @@ impl BrewingStandBlockEntity {
                     {
                         let mut new_slot = ItemStack::new(1, recipe.to_item());
                         let mut pc = slot
-                            .get_data_component::<pumpkin_data::data_component_impl::PotionContentsImpl>()
+                            .get_data_component::<sculith_data::data_component_impl::PotionContentsImpl>()
                             .cloned()
-                            .unwrap_or_else(|| pumpkin_data::data_component_impl::PotionContentsImpl {
+                            .unwrap_or_else(|| sculith_data::data_component_impl::PotionContentsImpl {
                                 potion_id: None,
                                 custom_color: None,
                                 custom_effects: Vec::new(),
@@ -265,9 +265,9 @@ impl BrewingStandBlockEntity {
                             ) {
                                 let mut new_slot = ItemStack::new(1, target_item);
                                 let mut pc = slot
-                                    .get_data_component::<pumpkin_data::data_component_impl::PotionContentsImpl>()
+                                    .get_data_component::<sculith_data::data_component_impl::PotionContentsImpl>()
                                     .cloned()
-                                    .unwrap_or_else(|| pumpkin_data::data_component_impl::PotionContentsImpl {
+                                    .unwrap_or_else(|| sculith_data::data_component_impl::PotionContentsImpl {
                                         potion_id: None,
                                         custom_color: None,
                                         custom_effects: Vec::new(),
@@ -435,7 +435,7 @@ impl BrewingStandBlockEntity {
     }
 }
 
-impl pumpkin_inventory::Inventory for BrewingStandBlockEntity {
+impl sculith_inventory::Inventory for BrewingStandBlockEntity {
     fn size(&self) -> usize {
         Self::INVENTORY_SIZE
     }
@@ -519,7 +519,7 @@ impl pumpkin_inventory::Inventory for BrewingStandBlockEntity {
             // Slots 0-2: valid potion input, only when the bottle slot is currently empty.
             0..=2 => {
                 self.get_stack(slot).is_empty()
-                    && (pumpkin_inventory::brewing::brewing_screen_handler::is_potion_item(
+                    && (sculith_inventory::brewing::brewing_screen_handler::is_potion_item(
                         stack.get_item(),
                     ) || BREWING_RECIPES
                         .iter()
@@ -543,10 +543,10 @@ impl pumpkin_inventory::Inventory for BrewingStandBlockEntity {
         true
     }
 
-    fn get_slots_for_face(&self, direction: pumpkin_data::BlockDirection) -> &'static [usize] {
+    fn get_slots_for_face(&self, direction: sculith_data::BlockDirection) -> &'static [usize] {
         match direction {
-            pumpkin_data::BlockDirection::Up => &[3],
-            pumpkin_data::BlockDirection::Down => &[0, 1, 2, 3],
+            sculith_data::BlockDirection::Up => &[3],
+            sculith_data::BlockDirection::Down => &[0, 1, 2, 3],
             _ => &[0, 1, 2, 4],
         }
     }
@@ -555,7 +555,7 @@ impl pumpkin_inventory::Inventory for BrewingStandBlockEntity {
         &self,
         slot: usize,
         stack: &ItemStack,
-        _direction: pumpkin_data::BlockDirection,
+        _direction: sculith_data::BlockDirection,
     ) -> bool {
         if slot == 3 {
             stack.get_item().id == Item::GLASS_BOTTLE.id
@@ -565,7 +565,7 @@ impl pumpkin_inventory::Inventory for BrewingStandBlockEntity {
     }
 }
 
-impl pumpkin_inventory::Clearable for BrewingStandBlockEntity {
+impl sculith_inventory::Clearable for BrewingStandBlockEntity {
     fn clear(&self) {
         let mut items = self
             .items
@@ -635,9 +635,9 @@ impl crate::block::entities::BlockEntity for BrewingStandBlockEntity {
         for (i, slot) in items.iter().take(3).enumerate() {
             current[i] = !slot.is_empty()
                 && (slot
-                    .get_data_component::<pumpkin_data::data_component_impl::PotionContentsImpl>()
+                    .get_data_component::<sculith_data::data_component_impl::PotionContentsImpl>()
                     .is_some()
-                    || slot.get_item().id == pumpkin_data::item::Item::GLASS_BOTTLE.id);
+                    || slot.get_item().id == sculith_data::item::Item::GLASS_BOTTLE.id);
         }
 
         if let Some(item) = ingredient_item {
@@ -694,7 +694,7 @@ impl crate::block::entities::BlockEntity for BrewingStandBlockEntity {
         super::collect_container_items_from_slice(&*items, stack);
     }
 
-    fn get_lock(&self) -> Option<pumpkin_data::data_component_impl::LockImpl> {
+    fn get_lock(&self) -> Option<sculith_data::data_component_impl::LockImpl> {
         self.metadata.get_lock()
     }
 
@@ -727,7 +727,7 @@ impl crate::block::entities::BlockEntity for BrewingStandBlockEntity {
 
     fn bedrock_block_actor_data(
         &self,
-        _state_id: pumpkin_data::BlockStateId,
+        _state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
         Some(build_brewing_stand_actor(
             self.position,
@@ -833,7 +833,7 @@ impl crate::block::entities::BlockEntity for BrewingStandBlockEntity {
         if let Ok(items_guard) = self.items.try_read() {
             for (i, slot) in items_guard.iter().take(3).enumerate() {
                 // Consider a potion slot "present" when it has an item and a PotionContents component or is a glass bottle
-                current[i] = !slot.is_empty() && (slot.get_data_component::<pumpkin_data::data_component_impl::PotionContentsImpl>().is_some() || slot.get_item().id == Item::GLASS_BOTTLE.id);
+                current[i] = !slot.is_empty() && (slot.get_data_component::<sculith_data::data_component_impl::PotionContentsImpl>().is_some() || slot.get_item().id == Item::GLASS_BOTTLE.id);
             }
         }
 
@@ -855,7 +855,7 @@ impl crate::block::entities::BlockEntity for BrewingStandBlockEntity {
             let (block, state) = world.get_block_and_state(&self.position);
             // Use generated block properties helper to produce a new state id with the bits set
             let mut props =
-                pumpkin_data::block_properties::BrewingStandLikeProperties::from_state_id(state.id);
+                sculith_data::block_properties::BrewingStandLikeProperties::from_state_id(state.id);
             // Generated field names use raw identifiers for clarity
             props.r#has_bottle_0 = current[0];
             props.r#has_bottle_1 = current[1];

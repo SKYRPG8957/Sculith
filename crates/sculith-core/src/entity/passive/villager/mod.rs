@@ -2,21 +2,21 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
 use std::sync::{Arc, Weak};
 use uuid::Uuid;
 
-use pumpkin_data::Enchantment;
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_data::item::{Item, JavaToBedrockItemMapping};
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::potion::Effect;
-use pumpkin_data::tag::{Enchantment as EnchantmentTag, Taggable};
-use pumpkin_data::tracked_data;
-use pumpkin_inventory::SimpleInventory;
-use pumpkin_inventory::merchant::merchant_screen_handler::MerchantScreenHandler;
-use pumpkin_inventory::screen_handler::{
+use sculith_data::Enchantment;
+use sculith_data::attributes::Attributes;
+use sculith_data::effect::StatusEffect;
+use sculith_data::item::{Item, JavaToBedrockItemMapping};
+use sculith_data::item_stack::ItemStack;
+use sculith_data::potion::Effect;
+use sculith_data::tag::{Enchantment as EnchantmentTag, Taggable};
+use sculith_data::tracked_data;
+use sculith_inventory::SimpleInventory;
+use sculith_inventory::merchant::merchant_screen_handler::MerchantScreenHandler;
+use sculith_inventory::screen_handler::{
     InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
 };
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use sculith_protocol::bedrock::{
     client::set_actor_data::{MetadataValue, SyncedActorDataList, entity_data_key},
     server::actor_event::ActorEventID,
@@ -63,9 +63,9 @@ pub(crate) fn trigger_trade_advancement(player: &Player) {
 fn enchanted_book_offer_items(
     rng: &mut impl rand::Rng,
 ) -> Option<(ItemStack, ItemStack, Option<ItemStack>)> {
-    use pumpkin_data::data_component::DataComponent;
-    use pumpkin_data::data_component_impl::StoredEnchantmentsImpl;
     use rand::{RngExt, seq::IndexedRandom};
+    use sculith_data::data_component::DataComponent;
+    use sculith_data::data_component_impl::StoredEnchantmentsImpl;
     use std::borrow::Cow;
 
     let enchantment_id = *EnchantmentTag::MINECRAFT_TRADEABLE.1.choose(rng)? as u8;
@@ -100,8 +100,8 @@ fn enchant_trade_item(
     min_level: i32,
     max_level: i32,
 ) -> Option<(ItemStack, i32)> {
-    use pumpkin_data::data_component_impl::EnchantableImpl;
     use rand::RngExt;
+    use sculith_data::data_component_impl::EnchantableImpl;
 
     let mut stack = ItemStack::new(1, item);
     let enchantability = stack
@@ -162,9 +162,9 @@ fn enchant_trade_item(
 }
 
 pub(crate) fn apply_random_dye(rng: &mut impl rand::Rng, stack: &mut ItemStack) {
-    use pumpkin_data::data_component::DataComponent;
-    use pumpkin_data::data_component_impl::{DataComponentImpl, DyedColorImpl};
     use rand::RngExt;
+    use sculith_data::data_component::DataComponent;
+    use sculith_data::data_component_impl::{DataComponentImpl, DyedColorImpl};
 
     const COLORS: [i32; 16] = [
         0xF9FFFE, 0xF9801D, 0xC74EBD, 0x3AB3DA, 0xFED83D, 0x80C71F, 0xF38BAA, 0x474F52, 0x9D9D97,
@@ -205,16 +205,16 @@ pub(crate) fn apply_stew_effect(
         return;
     }
     let (effect, duration) = &effects[rng.random_range(0..effects.len())];
-    if let Some(effect) = pumpkin_data::effect::StatusEffect::from_minecraft_name(effect) {
+    if let Some(effect) = sculith_data::effect::StatusEffect::from_minecraft_name(effect) {
         crate::world::loot::add_stew_effect(stack, effect, *duration);
     }
 }
 
 pub(crate) fn apply_potion(stack: &mut ItemStack, potion_name: &str) {
-    use pumpkin_data::data_component::DataComponent;
-    use pumpkin_data::data_component_impl::{DataComponentImpl, PotionContentsImpl};
+    use sculith_data::data_component::DataComponent;
+    use sculith_data::data_component_impl::{DataComponentImpl, PotionContentsImpl};
 
-    let Some(potion) = pumpkin_data::potion::Potion::from_name(
+    let Some(potion) = sculith_data::potion::Potion::from_name(
         potion_name
             .strip_prefix("minecraft:")
             .unwrap_or(potion_name),
@@ -242,11 +242,11 @@ fn explorer_map_target(
     destination: &str,
 ) -> Option<(
     &'static str,
-    pumpkin_data::structures::StructureKeys,
+    sculith_data::structures::StructureKeys,
     &'static str,
     i32,
 )> {
-    use pumpkin_data::structures::StructureKeys;
+    use sculith_data::structures::StructureKeys;
 
     let destination = destination.strip_prefix('#').unwrap_or(destination);
     Some(match destination {
@@ -447,7 +447,7 @@ impl VillagerEntity {
     }
 
     pub fn count_food_points_in_inventory(&self) -> i32 {
-        use pumpkin_data::data_component_impl::VillagerFoodImpl;
+        use sculith_data::data_component_impl::VillagerFoodImpl;
 
         let inventory = self
             .inventory
@@ -465,7 +465,7 @@ impl VillagerEntity {
     }
 
     pub fn eat_until_full(&self) {
-        use pumpkin_data::data_component_impl::VillagerFoodImpl;
+        use sculith_data::data_component_impl::VillagerFoodImpl;
 
         if self.food_level.load(Ordering::Relaxed) >= BREEDING_FOOD_THRESHOLD {
             return;
@@ -513,7 +513,7 @@ impl VillagerEntity {
         self.finalize_villager_type_in_biome(world.get_biome(pos));
     }
 
-    pub fn finalize_villager_type_in_biome(&self, biome: &pumpkin_data::chunk::Biome) {
+    pub fn finalize_villager_type_in_biome(&self, biome: &sculith_data::chunk::Biome) {
         if self.get_villager_data_finalized() {
             return;
         }
@@ -554,9 +554,9 @@ impl VillagerEntity {
     }
 
     fn create_explorer_map(&self, destination: &str, given: &ItemStack) -> Option<ItemStack> {
-        use pumpkin_data::data_component::DataComponent;
-        use pumpkin_data::data_component_impl::{DataComponentImpl, ItemNameImpl, MapIdImpl};
-        use pumpkin_data::structures::StructureSet;
+        use sculith_data::data_component::DataComponent;
+        use sculith_data::data_component_impl::{DataComponentImpl, ItemNameImpl, MapIdImpl};
+        use sculith_data::structures::StructureSet;
         use sculith_world::generation::generator::structure_finder::find_nearest_structure_start;
 
         let (structure_set, structure, name, icon_type) = explorer_map_target(destination)?;
@@ -690,7 +690,7 @@ impl VillagerEntity {
                     }
                     DynamicTradeModifier::RandomDyes => apply_random_dye(&mut rng, &mut output),
                     DynamicTradeModifier::RandomPotion => {
-                        let Some(potion_name) = pumpkin_data::tag::Potion::MINECRAFT_TRADEABLE
+                        let Some(potion_name) = sculith_data::tag::Potion::MINECRAFT_TRADEABLE
                             .0
                             .choose(&mut rng)
                         else {
@@ -972,7 +972,7 @@ impl VillagerEntity {
 
     pub fn play_celebrate_sound(&self) {
         self.get_entity()
-            .play_sound(pumpkin_data::sound::Sound::EntityVillagerCelebrate);
+            .play_sound(sculith_data::sound::Sound::EntityVillagerCelebrate);
     }
 
     pub fn play_work_sound(&self) {
@@ -994,7 +994,7 @@ impl VillagerEntity {
         inventory.iter().any(|stack| {
             stack
                 .item
-                .has_tag(&pumpkin_data::tag::Item::MINECRAFT_VILLAGER_PLANTABLE_SEEDS)
+                .has_tag(&sculith_data::tag::Item::MINECRAFT_VILLAGER_PLANTABLE_SEEDS)
         })
     }
 
@@ -1083,7 +1083,7 @@ impl VillagerEntity {
         let entity = self.get_entity();
         self.unhappy_counter.store(40, Ordering::Relaxed);
         entity.set_synced_data(tracked_data::villager::UNHAPPY_COUNTER, VarInt(40));
-        entity.play_sound(pumpkin_data::sound::Sound::EntityVillagerNo);
+        entity.play_sound(sculith_data::sound::Sound::EntityVillagerNo);
     }
 
     pub fn open_trading_screen(&self, player: &Arc<Player>) {
@@ -1120,7 +1120,7 @@ impl VillagerEntity {
         offers: &[sculith_protocol::java::client::play::MerchantOffer],
         level: i32,
     ) -> NbtCompound {
-        use pumpkin_nbt::tag::NbtTag;
+        use sculith_nbt::tag::NbtTag;
 
         let tier = level.saturating_sub(1).max(0);
         let mut recipes = Vec::with_capacity(offers.len() + usize::from(level < 5));
@@ -1245,7 +1245,7 @@ impl ScreenHandlerFactory for VillagerEntity {
     fn create_screen_handler(
         &self,
         sync_id: u8,
-        player_inventory: &Arc<pumpkin_inventory::player::player_inventory::PlayerInventory>,
+        player_inventory: &Arc<sculith_inventory::player::player_inventory::PlayerInventory>,
         player: &dyn InventoryPlayer,
     ) -> Option<SharedScreenHandler> {
         let self_weak = self
@@ -1295,9 +1295,9 @@ impl ScreenHandlerFactory for VillagerEntity {
                 .is_ok()
             {
                 villager.get_entity().play_sound(if has_result {
-                    pumpkin_data::sound::Sound::EntityVillagerYes
+                    sculith_data::sound::Sound::EntityVillagerYes
                 } else {
-                    pumpkin_data::sound::Sound::EntityVillagerNo
+                    sculith_data::sound::Sound::EntityVillagerNo
                 });
             }
         }));
@@ -1391,7 +1391,7 @@ impl VillagerEntity {
             self.on_reputation_event_from(ReputationEventType::Trade, player_uuid);
             world.send_entity_status(
                 self.get_entity(),
-                pumpkin_data::entity::EntityStatus::VillagerHappy,
+                sculith_data::entity::EntityStatus::VillagerHappy,
                 ActorEventID::VillagerHappy,
             );
         }
@@ -1407,7 +1407,7 @@ impl VillagerEntity {
             if raid_in_progress {
                 world.send_entity_status(
                     self.get_entity(),
-                    pumpkin_data::entity::EntityStatus::VillagerSweat,
+                    sculith_data::entity::EntityStatus::VillagerSweat,
                     ActorEventID::None,
                 );
             }
@@ -1452,7 +1452,7 @@ impl AgeableMob for VillagerEntity {
 }
 
 impl Mob for VillagerEntity {
-    fn finalize_spawn_in_biome(&self, biome: &'static pumpkin_data::chunk::Biome) {
+    fn finalize_spawn_in_biome(&self, biome: &'static sculith_data::chunk::Biome) {
         self.finalize_villager_type_in_biome(biome);
     }
 
@@ -1489,9 +1489,9 @@ impl Mob for VillagerEntity {
             .profession_enum();
         (stack
             .item
-            .has_tag(&pumpkin_data::tag::Item::MINECRAFT_VILLAGER_PICKS_UP)
+            .has_tag(&sculith_data::tag::Item::MINECRAFT_VILLAGER_PICKS_UP)
             || stack
-                .get_data_component::<pumpkin_data::data_component_impl::VillagerFoodImpl>()
+                .get_data_component::<sculith_data::data_component_impl::VillagerFoodImpl>()
                 .is_some()
             || profession
                 .requested_items()
@@ -1838,7 +1838,7 @@ impl Mob for VillagerEntity {
 
     fn on_damage_with_context(
         &self,
-        _damage_type: pumpkin_data::damage::DamageType,
+        _damage_type: sculith_data::damage::DamageType,
         source: Option<&dyn EntityBase>,
         cause: Option<&dyn EntityBase>,
     ) -> bool {
@@ -1854,11 +1854,11 @@ impl Mob for VillagerEntity {
                 hurt_by.get_entity().entity_uuid,
             );
             if !self.mob_entity.living_entity.is_dead_or_dying()
-                && hurt_by.get_entity().entity_type == &pumpkin_data::entity::EntityType::PLAYER
+                && hurt_by.get_entity().entity_type == &sculith_data::entity::EntityType::PLAYER
             {
                 self.get_entity().world.load().send_entity_status(
                     self.get_entity(),
-                    pumpkin_data::entity::EntityStatus::VillagerAngry,
+                    sculith_data::entity::EntityStatus::VillagerAngry,
                     ActorEventID::VillagerAngry,
                 );
             }
@@ -1876,7 +1876,7 @@ impl Mob for VillagerEntity {
             .then(|| {
                 convert_to(
                     self,
-                    &pumpkin_data::entity::EntityType::WITCH,
+                    &sculith_data::entity::EntityType::WITCH,
                     ConversionParams::single(false, false),
                     |witch| {
                         witch.finalize_spawn(&world, EntitySpawnReason::Conversion, None);
@@ -1896,13 +1896,13 @@ impl Mob for VillagerEntity {
         }
     }
 
-    fn get_ambient_sound(&self) -> Option<pumpkin_data::sound::Sound> {
+    fn get_ambient_sound(&self) -> Option<sculith_data::sound::Sound> {
         if self.is_sleeping() {
             None
         } else if self.is_trading.load(Ordering::Relaxed) {
-            Some(pumpkin_data::sound::Sound::EntityVillagerTrade)
+            Some(sculith_data::sound::Sound::EntityVillagerTrade)
         } else {
-            Some(pumpkin_data::sound::Sound::EntityVillagerAmbient)
+            Some(sculith_data::sound::Sound::EntityVillagerAmbient)
         }
     }
 
@@ -1973,8 +1973,8 @@ impl Mob for VillagerEntity {
         }
 
         player.increment_stat(
-            pumpkin_data::statistic::StatisticCategory::Custom,
-            pumpkin_data::statistic::CustomStatistic::TalkedToVillager as i32,
+            sculith_data::statistic::StatisticCategory::Custom,
+            sculith_data::statistic::CustomStatistic::TalkedToVillager as i32,
             1,
         );
         if !has_offers {
@@ -1998,8 +1998,8 @@ impl Mob for VillagerEntity {
 #[cfg(test)]
 #[allow(clippy::expect_used, clippy::unwrap_used)]
 mod tests {
-    use pumpkin_data::data_component_impl::{EnchantmentsImpl, StoredEnchantmentsImpl};
-    use pumpkin_data::villager::VillagerTradeModifier;
+    use sculith_data::data_component_impl::{EnchantmentsImpl, StoredEnchantmentsImpl};
+    use sculith_data::villager::VillagerTradeModifier;
     use sculith_protocol::java::client::play::Metadata;
     use sculith_util::version::JavaMinecraftVersion;
 

@@ -11,10 +11,10 @@ use crate::{
     },
     server::Server,
 };
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::entity::{EntityPose, EntityStatus};
-use pumpkin_data::particle::Particle;
-use pumpkin_data::sound::{Sound, SoundCategory};
+use sculith_data::damage::DamageType;
+use sculith_data::entity::{EntityPose, EntityStatus};
+use sculith_data::particle::Particle;
+use sculith_data::sound::{Sound, SoundCategory};
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
 use sculith_util::math::vector3::Vector3;
 
@@ -178,7 +178,7 @@ impl EntityBase for EnderPearlEntity {
                 owner.damage(
                     owner.as_ref(),
                     5.0,
-                    pumpkin_data::damage::DamageType::ENDER_PEARL,
+                    sculith_data::damage::DamageType::ENDER_PEARL,
                 );
             }
         }

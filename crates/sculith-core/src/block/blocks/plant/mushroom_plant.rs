@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use pumpkin_data::block_properties::BrownMushroomBlockLikeProperties;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockId, BlockState, BlockStateId, tag};
 use rand::RngExt;
+use sculith_data::block_properties::BrownMushroomBlockLikeProperties;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockId, BlockState, BlockStateId, tag};
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::{BlockAccessor, BlockFlags};
 

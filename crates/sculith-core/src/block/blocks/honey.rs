@@ -1,11 +1,11 @@
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 
 use crate::block::{
     BlockBehaviour, OnLandedUponArgs, PathComputationType, UpdateEntityMovementAfterFallOnArgs,
     stop_vertical_movement_after_fall,
 };
 
-#[pumpkin_block("minecraft:honey_block")]
+#[sculith_block("minecraft:honey_block")]
 pub struct HoneyBlock;
 
 impl BlockBehaviour for HoneyBlock {
@@ -21,7 +21,7 @@ impl BlockBehaviour for HoneyBlock {
 
     fn is_pathfindable(
         &self,
-        _state: &pumpkin_data::BlockState,
+        _state: &sculith_data::BlockState,
         _computation_type: PathComputationType,
     ) -> bool {
         false

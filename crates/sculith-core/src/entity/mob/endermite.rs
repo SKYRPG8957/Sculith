@@ -1,11 +1,11 @@
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Weak};
 
-use pumpkin_data::BlockState;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::sound::Sound;
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::BlockState;
+use sculith_data::entity::EntityType;
+use sculith_data::sound::Sound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 
 use crate::entity::ai::behavior::hunting::{self, Hunt};
@@ -129,7 +129,7 @@ impl Mob for EndermiteEntity {
                 velocity.to_f32_lossy(),
                 1.0,
                 0,
-                pumpkin_data::particle::Particle::Portal,
+                sculith_data::particle::Particle::Portal,
             );
         }
     }

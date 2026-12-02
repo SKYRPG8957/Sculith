@@ -1,4 +1,4 @@
-use pumpkin_macros::{Event, cancellable};
+use sculith_macros::{Event, cancellable};
 use sculith_util::math::position::BlockPos;
 
 /// An event that occurs when an entity enters a portal to travel between dimensions.

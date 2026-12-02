@@ -4,13 +4,13 @@
 //! to the runtime block state IDs used by the world, with support for rotation
 //! and mirroring transformations.
 
-use pumpkin_data::{Block, BlockState, Mirror, Rotation};
+use sculith_data::{Block, BlockState, Mirror, Rotation};
 use tracing::warn;
 
 use super::PaletteEntry;
 
-fn has_transformable_property(properties: &[pumpkin_data::Property]) -> bool {
-    use pumpkin_data::block_properties::Property;
+fn has_transformable_property(properties: &[sculith_data::Property]) -> bool {
+    use sculith_data::block_properties::Property;
     properties.iter().any(|prop| {
         matches!(
             prop,
@@ -62,7 +62,7 @@ impl BlockStateResolver {
                 return Some(BlockState::from_id(state_id));
             }
             let block = Block::from_state_id(state_id);
-            let transformed_props = pumpkin_data::transform_block_properties(
+            let transformed_props = sculith_data::transform_block_properties(
                 &entry.name,
                 &entry.properties,
                 rotation,
@@ -92,7 +92,7 @@ impl BlockStateResolver {
         let state_id = if rotation == Rotation::None && mirror == Mirror::None {
             block.from_properties(&entry.properties).to_state_id(block)
         } else {
-            let transformed_props = pumpkin_data::transform_block_properties(
+            let transformed_props = sculith_data::transform_block_properties(
                 &entry.name,
                 &entry.properties,
                 rotation,
@@ -113,7 +113,7 @@ impl BlockStateResolver {
 
 #[cfg(test)]
 mod tests {
-    use pumpkin_data::block_properties::{
+    use sculith_data::block_properties::{
         DoorHinge, DoubleBlockHalf, Facing, Half, Property, StairsShape,
     };
 

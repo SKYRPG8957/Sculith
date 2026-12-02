@@ -16,16 +16,16 @@ sculith-packs = { path = "../sculith-packs" }
 arc-swap.workspace = true
 rayon.workspace = true
 sculith-util.workspace = true
-pumpkin-auth.workspace = true
-pumpkin-nbt.workspace = true
+sculith-auth.workspace = true
+sculith-nbt.workspace = true
 sculith-config.workspace = true
-pumpkin-command.workspace = true
-pumpkin-inventory.workspace = true
+sculith-command.workspace = true
+sculith-inventory.workspace = true
 sculith-world.workspace = true
-pumpkin-data = { workspace = true, features = ["default"] }
+sculith-data = { workspace = true, features = ["default"] }
 sculith-protocol = { workspace = true, features = ["default"] }
-pumpkin-macros.workspace = true
-pumpkin-gametest = { path = "../pumpkin-gametest" }
+sculith-macros.workspace = true
+sculith-gametest = { path = "../sculith-gametest" }
 
 dashmap = { workspace = true, features = ["raw-api"] }
 socket2.workspace = true

@@ -1,11 +1,11 @@
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockState,
     block_properties::{
         EndPortalFrameLikeProperties, HorizontalFacing, OakFenceLikeProperties,
         WhiteWoolStairsLikeProperties,
     },
 };
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::{
     BlockDirection,
     math::block_box::BlockBox,

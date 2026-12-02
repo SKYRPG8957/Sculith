@@ -3,8 +3,8 @@ use std::io::Write;
 use crate::codec::var_int::VarInt;
 use crate::ser::NetworkWriteExt;
 use crate::{ClientPacket, WritingError};
-use pumpkin_data::{packet::clientbound::play::STOP_SOUND, sound::SoundCategory};
-use pumpkin_macros::java_packet;
+use sculith_data::{packet::clientbound::play::STOP_SOUND, sound::SoundCategory};
+use sculith_macros::java_packet;
 use sculith_util::resource_location::ResourceLocation;
 use sculith_util::version::JavaMinecraftVersion;
 

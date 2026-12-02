@@ -1,6 +1,6 @@
 use std::sync::atomic::Ordering::Relaxed;
 
-use pumpkin_data::item_stack::DamageResult;
+use sculith_data::item_stack::DamageResult;
 use sculith_protocol::bedrock::server::ActorEventID;
 
 use crate::entity::mob::Mob;

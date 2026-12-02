@@ -1,5 +1,5 @@
 use dashmap::try_result::TryResult;
-use pumpkin_data::{
+use sculith_data::{
     BlockDirection, BlockState, BlockStateId,
     fluid::Fluid,
     game_event::GameEvent,

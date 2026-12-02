@@ -1,6 +1,6 @@
 use crate::ClientPacket;
-use pumpkin_data::packet::clientbound::play::CHUNK_BATCH_START;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::CHUNK_BATCH_START;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 /// Signals the beginning of a new batch of chunk data packets.
 ///

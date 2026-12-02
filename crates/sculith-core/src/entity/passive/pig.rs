@@ -3,15 +3,15 @@ use std::sync::{
     atomic::{AtomicU8, Ordering},
 };
 
-use pumpkin_data::BlockState;
-use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::pig_sound_variant::PigSoundVariant;
-use pumpkin_data::pig_variant::PigVariant;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::{entity::EntityType, item::Item};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::BlockState;
+use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::pig_sound_variant::PigSoundVariant;
+use sculith_data::pig_variant::PigVariant;
+use sculith_data::sound::Sound;
+use sculith_data::tag::{self, Taggable};
+use sculith_data::{entity::EntityType, item::Item};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_util::math::position::BlockPos;
 
@@ -99,7 +99,7 @@ impl PigEntity {
         self.variant.store(raw_id, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::pig::DATA_VARIANT_ID,
+            sculith_data::tracked_data::pig::DATA_VARIANT_ID,
             VarInt(i32::from(raw_id)),
         );
     }
@@ -109,7 +109,7 @@ impl PigEntity {
             .store(sound_variant as u8, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::pig::DATA_SOUND_VARIANT_ID,
+            sculith_data::tracked_data::pig::DATA_SOUND_VARIANT_ID,
             VarInt(sound_variant as u8 as i32),
         );
     }
@@ -184,14 +184,14 @@ impl Mob for PigEntity {
         let entity = self.get_entity();
         let is_baby = self.is_baby();
         if is_baby {
-            entity.set_synced_data(pumpkin_data::tracked_data::pig::DATA_BABY_ID, true);
+            entity.set_synced_data(sculith_data::tracked_data::pig::DATA_BABY_ID, true);
         }
         entity.set_synced_data(
-            pumpkin_data::tracked_data::pig::DATA_VARIANT_ID,
+            sculith_data::tracked_data::pig::DATA_VARIANT_ID,
             VarInt(self.variant.load(Ordering::Relaxed) as i32),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::pig::DATA_SOUND_VARIANT_ID,
+            sculith_data::tracked_data::pig::DATA_SOUND_VARIANT_ID,
             VarInt(self.sound_variant.load(Ordering::Relaxed) as i32),
         );
     }

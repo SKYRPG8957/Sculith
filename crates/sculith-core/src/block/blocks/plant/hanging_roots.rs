@@ -1,14 +1,14 @@
-use pumpkin_data::block_properties::MangroveRootsLikeProperties as HangingRootsLikeProperties;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::{Block, BlockDirection, BlockStateId};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::block_properties::MangroveRootsLikeProperties as HangingRootsLikeProperties;
+use sculith_data::fluid::Fluid;
+use sculith_data::{Block, BlockDirection, BlockStateId};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::BlockAccessor;
 
 use crate::block::{BlockBehaviour, CanPlaceAtArgs, GetStateForNeighborUpdateArgs, OnPlaceArgs};
 
-#[pumpkin_block("minecraft:hanging_roots")]
+#[sculith_block("minecraft:hanging_roots")]
 pub struct HangingRootsBlock;
 
 impl HangingRootsBlock {

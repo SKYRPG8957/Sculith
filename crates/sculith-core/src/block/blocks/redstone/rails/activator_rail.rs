@@ -1,6 +1,6 @@
-use pumpkin_data::BlockStateId;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_macros::pumpkin_block;
+use sculith_data::BlockStateId;
+use sculith_data::fluid::Fluid;
+use sculith_macros::sculith_block;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::BlockFlags;
 use std::sync::Arc;
@@ -14,7 +14,7 @@ use crate::block::OnStateReplacedArgs;
 use crate::block::PlacedArgs;
 use crate::entity::EntityBase;
 use crate::world::World;
-use pumpkin_data::Block;
+use sculith_data::Block;
 use sculith_util::math::position::BlockPos;
 
 use super::super::block_receives_redstone_power;
@@ -24,7 +24,7 @@ use super::common::{
     update_flanking_rails_shape,
 };
 
-#[pumpkin_block("minecraft:activator_rail")]
+#[sculith_block("minecraft:activator_rail")]
 pub struct ActivatorRailBlock;
 
 impl BlockBehaviour for ActivatorRailBlock {
@@ -113,21 +113,21 @@ impl ActivatorRailBlock {
         let mut next_shape = state.shape();
 
         match next_shape {
-            pumpkin_data::block_properties::RailShape::NorthSouth => {
+            sculith_data::block_properties::RailShape::NorthSouth => {
                 if direction {
                     z += 1;
                 } else {
                     z -= 1;
                 }
             }
-            pumpkin_data::block_properties::RailShape::EastWest => {
+            sculith_data::block_properties::RailShape::EastWest => {
                 if direction {
                     x -= 1;
                 } else {
                     x += 1;
                 }
             }
-            pumpkin_data::block_properties::RailShape::AscendingEast => {
+            sculith_data::block_properties::RailShape::AscendingEast => {
                 if direction {
                     x -= 1;
                 } else {
@@ -135,9 +135,9 @@ impl ActivatorRailBlock {
                     y += 1;
                     check_down = false;
                 }
-                next_shape = pumpkin_data::block_properties::RailShape::EastWest;
+                next_shape = sculith_data::block_properties::RailShape::EastWest;
             }
-            pumpkin_data::block_properties::RailShape::AscendingWest => {
+            sculith_data::block_properties::RailShape::AscendingWest => {
                 if direction {
                     x -= 1;
                     y += 1;
@@ -145,9 +145,9 @@ impl ActivatorRailBlock {
                 } else {
                     x += 1;
                 }
-                next_shape = pumpkin_data::block_properties::RailShape::EastWest;
+                next_shape = sculith_data::block_properties::RailShape::EastWest;
             }
-            pumpkin_data::block_properties::RailShape::AscendingNorth => {
+            sculith_data::block_properties::RailShape::AscendingNorth => {
                 if direction {
                     z += 1;
                 } else {
@@ -155,9 +155,9 @@ impl ActivatorRailBlock {
                     y += 1;
                     check_down = false;
                 }
-                next_shape = pumpkin_data::block_properties::RailShape::NorthSouth;
+                next_shape = sculith_data::block_properties::RailShape::NorthSouth;
             }
-            pumpkin_data::block_properties::RailShape::AscendingSouth => {
+            sculith_data::block_properties::RailShape::AscendingSouth => {
                 if direction {
                     z += 1;
                     y += 1;
@@ -165,7 +165,7 @@ impl ActivatorRailBlock {
                 } else {
                     z -= 1;
                 }
-                next_shape = pumpkin_data::block_properties::RailShape::NorthSouth;
+                next_shape = sculith_data::block_properties::RailShape::NorthSouth;
             }
             _ => return false,
         }
@@ -196,7 +196,7 @@ impl ActivatorRailBlock {
         pos: &BlockPos,
         direction: bool,
         distance: u8,
-        expected_shape: pumpkin_data::block_properties::RailShape,
+        expected_shape: sculith_data::block_properties::RailShape,
     ) -> bool {
         let block = world.get_block(pos);
         if *block != Block::ACTIVATOR_RAIL {
@@ -208,22 +208,22 @@ impl ActivatorRailBlock {
         let rail_shape = rail_props.shape();
 
         match expected_shape {
-            pumpkin_data::block_properties::RailShape::EastWest => {
+            sculith_data::block_properties::RailShape::EastWest => {
                 if matches!(
                     rail_shape,
-                    pumpkin_data::block_properties::RailShape::NorthSouth
-                        | pumpkin_data::block_properties::RailShape::AscendingNorth
-                        | pumpkin_data::block_properties::RailShape::AscendingSouth
+                    sculith_data::block_properties::RailShape::NorthSouth
+                        | sculith_data::block_properties::RailShape::AscendingNorth
+                        | sculith_data::block_properties::RailShape::AscendingSouth
                 ) {
                     return false;
                 }
             }
-            pumpkin_data::block_properties::RailShape::NorthSouth => {
+            sculith_data::block_properties::RailShape::NorthSouth => {
                 if matches!(
                     rail_shape,
-                    pumpkin_data::block_properties::RailShape::EastWest
-                        | pumpkin_data::block_properties::RailShape::AscendingEast
-                        | pumpkin_data::block_properties::RailShape::AscendingWest
+                    sculith_data::block_properties::RailShape::EastWest
+                        | sculith_data::block_properties::RailShape::AscendingEast
+                        | sculith_data::block_properties::RailShape::AscendingWest
                 ) {
                     return false;
                 }

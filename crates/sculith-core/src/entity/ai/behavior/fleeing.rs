@@ -1,4 +1,4 @@
-use pumpkin_data::entity::EntityType;
+use sculith_data::entity::EntityType;
 
 use crate::entity::ai::goal::avoid_entity::{
     AvoidEntityGoal, ThreatDistances, ThreatFilter, ThreatSelector, not_spectator,

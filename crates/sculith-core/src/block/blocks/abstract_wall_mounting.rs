@@ -1,5 +1,5 @@
 use crate::entity::EntityBase;
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockStateId, FacingExt, HorizontalFacingExt,
     block_properties::{AttachFace, HorizontalFacing},
 };

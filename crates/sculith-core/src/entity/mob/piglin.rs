@@ -4,20 +4,20 @@ use std::sync::{
 };
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::Block;
-use pumpkin_data::BlockState;
-use pumpkin_data::Enchantment;
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::block_properties::CampfireLikeProperties;
-use pumpkin_data::data_component_impl::{BlocksAttacksImpl, EquipmentSlot};
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::tracked_data;
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
+use sculith_data::Block;
+use sculith_data::BlockState;
+use sculith_data::Enchantment;
+use sculith_data::attributes::Attributes;
+use sculith_data::block_properties::CampfireLikeProperties;
+use sculith_data::data_component_impl::{BlocksAttacksImpl, EquipmentSlot};
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::{self, Taggable};
+use sculith_data::tracked_data;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use sculith_util::math::position::BlockPos;
 
 use crate::entity::ai::target_match::TargetMatch;
@@ -1160,7 +1160,7 @@ impl Mob for PiglinEntity {
 
     fn on_damage(
         &self,
-        _damage_type: pumpkin_data::damage::DamageType,
+        _damage_type: sculith_data::damage::DamageType,
         source: Option<&dyn EntityBase>,
     ) {
         if self.mob_entity.living_entity.dead.load(Ordering::Relaxed) {

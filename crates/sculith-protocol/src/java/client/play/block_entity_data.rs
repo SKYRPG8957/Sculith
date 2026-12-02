@@ -1,8 +1,8 @@
 use std::io::{Read, Write};
 
 use flate2::{Compression, read::GzDecoder, write::GzEncoder};
-use pumpkin_data::packet::clientbound::play::BLOCK_ENTITY_DATA;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::BLOCK_ENTITY_DATA;
+use sculith_macros::java_packet;
 use sculith_util::{math::position::BlockPos, version::JavaMinecraftVersion};
 
 use crate::{

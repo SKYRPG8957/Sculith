@@ -1,6 +1,6 @@
 use super::BlockEntity;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::item_stack::ItemStack;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 use std::sync::Mutex;
 
@@ -22,7 +22,7 @@ impl BlockEntity for BrushableBlockBlockEntity {
         self.position
     }
 
-    fn from_nbt(nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+    fn from_nbt(nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
     where
         Self: Sized,
     {

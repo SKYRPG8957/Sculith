@@ -1,4 +1,4 @@
-use pumpkin_data::recipes::{CookingRecipe, CookingRecipeKind};
+use sculith_data::recipes::{CookingRecipe, CookingRecipeKind};
 
 /// Cooking duration on the shared Bedrock schedule. Fast appliances run at twice the rate.
 #[must_use]

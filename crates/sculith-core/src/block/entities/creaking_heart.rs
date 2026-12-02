@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 use uuid::Uuid;
 
@@ -24,7 +24,7 @@ impl BlockEntity for CreakingHeartBlockEntity {
         self.position
     }
 
-    fn from_nbt(nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+    fn from_nbt(nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
     where
         Self: Sized,
     {

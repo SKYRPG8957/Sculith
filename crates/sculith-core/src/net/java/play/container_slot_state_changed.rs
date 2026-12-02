@@ -1,7 +1,7 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 use crate::block::entities::crafter::CrafterBlockEntity;
-use pumpkin_inventory::crafter_screen_handler::CrafterScreenHandler;
+use sculith_inventory::crafter_screen_handler::CrafterScreenHandler;
 use sculith_protocol::java::server::play::SContainerSlotStateChanged;
 use sculith_util::GameMode;
 

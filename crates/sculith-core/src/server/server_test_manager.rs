@@ -3,14 +3,14 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex as StdMutex};
 
 use async_trait::async_trait;
-use pumpkin_data::{BlockState, BlockStateId};
-use pumpkin_gametest::{
+use sculith_data::{BlockState, BlockStateId};
+use sculith_gametest::{
     BlockBasedTest, GameTestError, GameTestManager, GameTestReporter, GameTestResult,
     GameTestRotation, GameTestRunner, GameTestSession, GameTestStructureTemplate, GameTestWorld,
     TestType,
 };
-pub use pumpkin_gametest::{GameTestBatchReport, GameTestRetryOptions};
-use pumpkin_nbt::NbtCompound;
+pub use sculith_gametest::{GameTestBatchReport, GameTestRetryOptions};
+use sculith_nbt::NbtCompound;
 use sculith_util::math::{position::BlockPos, vector2::Vector2};
 use sculith_util::text::TextComponent;
 use sculith_world::{chunk::ChunkHeightmapType, world::BlockFlags};
@@ -134,12 +134,12 @@ pub async fn drain_game_test_queue(server: &Arc<Server>, runner: &mut GameTestRu
         let report = request.report.clone();
         match prepare_test_run(server, request).await {
             Ok(run) => {
-                info!(target: "pumpkin::gametest", test = %test_id, "Starting queued GameTest");
+                info!(target: "sculith::gametest", test = %test_id, "Starting queued GameTest");
                 runner.enqueue(run);
             }
             Err(error) => {
                 warn!(
-                    target: "pumpkin::gametest",
+                    target: "sculith::gametest",
                     test = %test_id,
                     error = %error,
                     "Unable to start queued GameTest"
@@ -171,7 +171,7 @@ pub async fn prepare_test_run_with_reporter(
         .datapack_manager
         .get_test_instance(&request.test_id)
         .or_else(|| {
-            pumpkin_gametest::registered_test_definitions()
+            sculith_gametest::registered_test_definitions()
                 .into_iter()
                 .find_map(|(id, def)| (id == request.test_id).then_some(def))
         })
@@ -188,7 +188,7 @@ pub async fn prepare_test_run_with_reporter(
                     request.test_id
                 ))
             })?;
-            let func = pumpkin_gametest::get_test_function(function_id).ok_or_else(|| {
+            let func = sculith_gametest::get_test_function(function_id).ok_or_else(|| {
                 GameTestError::World(format!(
                     "Unknown GameTest function '{function_id}' for test '{}'",
                     request.test_id
@@ -597,7 +597,7 @@ impl GameTestWorld for ServerGameTestWorld {
         let normalized = entity_name
             .strip_prefix("minecraft:")
             .unwrap_or(entity_name);
-        let entity_type = pumpkin_data::entity::EntityType::from_name(normalized)
+        let entity_type = sculith_data::entity::EntityType::from_name(normalized)
             .ok_or_else(|| GameTestError::World(format!("Unknown entity type '{entity_name}'")))?;
         self.ensure_chunk_loaded(&BlockPos::floored_v(position))
             .await;
@@ -623,18 +623,18 @@ impl GameTestWorld for ServerGameTestWorld {
         position: sculith_util::math::vector3::Vector3<f64>,
     ) -> GameTestResult<()> {
         let normalized = item_name.strip_prefix("minecraft:").unwrap_or(item_name);
-        let item = pumpkin_data::item::Item::from_registry_key(normalized)
+        let item = sculith_data::item::Item::from_registry_key(normalized)
             .ok_or_else(|| GameTestError::World(format!("Unknown item '{item_name}'")))?;
         self.ensure_chunk_loaded(&BlockPos::floored_v(position))
             .await;
         let base_entity = crate::entity::Entity::new(
             self.world.clone(),
             position,
-            &pumpkin_data::entity::EntityType::ITEM,
+            &sculith_data::entity::EntityType::ITEM,
         );
         let item_entity = Arc::new(crate::entity::item::ItemEntity::new_with_velocity(
             base_entity,
-            pumpkin_data::item_stack::ItemStack::new(count, item),
+            sculith_data::item_stack::ItemStack::new(count, item),
             sculith_util::math::vector3::Vector3::default(),
             0,
         ));
@@ -672,7 +672,7 @@ impl GameTestWorld for ServerGameTestWorld {
         max: sculith_util::math::vector3::Vector3<f64>,
     ) -> GameTestResult<u32> {
         let normalized = item_name.strip_prefix("minecraft:").unwrap_or(item_name);
-        let target_item = pumpkin_data::item::Item::from_registry_key(normalized)
+        let target_item = sculith_data::item::Item::from_registry_key(normalized)
             .ok_or_else(|| GameTestError::World(format!("Unknown item '{item_name}'")))?;
         let box_bounds = sculith_util::math::boundingbox::BoundingBox::new(min, max);
         let entities = self.world.entities.load_full();
@@ -702,7 +702,7 @@ impl GameTestWorld for ServerGameTestWorld {
     ) -> GameTestResult<u32> {
         self.ensure_chunk_loaded(position).await;
         let normalized = item_name.strip_prefix("minecraft:").unwrap_or(item_name);
-        let target_item = pumpkin_data::item::Item::from_registry_key(normalized)
+        let target_item = sculith_data::item::Item::from_registry_key(normalized)
             .ok_or_else(|| GameTestError::World(format!("Unknown item '{item_name}'")))?;
         let entity =
             self.world
@@ -758,7 +758,7 @@ impl GameTestWorld for ServerGameTestWorld {
     ) -> GameTestResult<()> {
         self.ensure_chunk_loaded(position).await;
         let normalized = item_name.strip_prefix("minecraft:").unwrap_or(item_name);
-        let item = pumpkin_data::item::Item::from_registry_key(normalized)
+        let item = sculith_data::item::Item::from_registry_key(normalized)
             .ok_or_else(|| GameTestError::World(format!("Unknown item '{item_name}'")))?;
         let entity =
             self.world
@@ -785,18 +785,18 @@ impl GameTestWorld for ServerGameTestWorld {
                 tick: 0,
             });
         }
-        inventory.set_stack(slot, pumpkin_data::item_stack::ItemStack::new(count, item));
+        inventory.set_stack(slot, sculith_data::item_stack::ItemStack::new(count, item));
         inventory.mark_dirty();
         self.world.update_neighbors(position, None);
         Ok(())
     }
 
     async fn press_button(&self, position: &BlockPos) -> GameTestResult<()> {
-        use pumpkin_data::block_properties::BlockProperties;
+        use sculith_data::block_properties::BlockProperties;
         self.ensure_chunk_loaded(position).await;
         let block = self.world.get_block(position);
-        if !pumpkin_data::block_properties::LeverLikeProperties::handles_block_id(block.id)
-            || block == &pumpkin_data::Block::LEVER
+        if !sculith_data::block_properties::LeverLikeProperties::handles_block_id(block.id)
+            || block == &sculith_data::Block::LEVER
         {
             return Err(GameTestError::Assertion {
                 message: format!("Expected a button at {position}, found {}", block.name),
@@ -811,7 +811,7 @@ impl GameTestWorld for ServerGameTestWorld {
     async fn pull_lever(&self, position: &BlockPos) -> GameTestResult<()> {
         self.ensure_chunk_loaded(position).await;
         let block = self.world.get_block(position);
-        if block != &pumpkin_data::Block::LEVER {
+        if block != &sculith_data::Block::LEVER {
             return Err(GameTestError::Assertion {
                 message: format!("Expected a lever at {position}, found {}", block.name),
                 position: Some(*position),
@@ -825,17 +825,17 @@ impl GameTestWorld for ServerGameTestWorld {
     async fn random_tick(&self, position: &BlockPos) -> GameTestResult<()> {
         self.ensure_chunk_loaded(position).await;
         let (block, state_id) = self.world.get_block_and_state_id(position);
-        if let Some(pumpkin_block) = self.world.block_registry.get_pumpkin_block(block.id) {
-            pumpkin_block.random_tick(crate::block::RandomTickArgs {
+        if let Some(sculith_block) = self.world.block_registry.block_behaviour(block.id) {
+            sculith_block.random_tick(crate::block::RandomTickArgs {
                 world: &self.world,
                 block,
                 position,
             });
         }
-        if let Some(fluid) = pumpkin_data::fluid::Fluid::from_state_id(state_id)
-            && let Some(pumpkin_fluid) = self.world.block_registry.get_pumpkin_fluid(fluid.id)
+        if let Some(fluid) = sculith_data::fluid::Fluid::from_state_id(state_id)
+            && let Some(fluid_behaviour) = self.world.block_registry.fluid_behaviour(fluid.id)
         {
-            pumpkin_fluid.random_tick(fluid, &self.world, position);
+            fluid_behaviour.random_tick(fluid, &self.world, position);
         }
         Ok(())
     }

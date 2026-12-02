@@ -1,6 +1,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
-use pumpkin_data::world::RAW;
+use sculith_data::world::RAW;
 
 impl JavaClient {
     pub async fn handle_chat_message(

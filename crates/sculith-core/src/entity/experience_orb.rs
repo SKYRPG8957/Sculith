@@ -4,8 +4,8 @@ use std::sync::{
     atomic::{AtomicI32, AtomicU32, Ordering},
 };
 
-use pumpkin_data::{damage::DamageType, entity::EntityType};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::{damage::DamageType, entity::EntityType};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::{
     boundingbox::BoundingBox,
     vector3::{Axis, Vector3},
@@ -508,10 +508,10 @@ fn orb_nbt_integer(nbt: &NbtCompound, name: &str) -> Option<i64> {
 mod tests {
     use super::*;
     use crate::data::VanillaData;
-    use pumpkin_data::Block;
     use sculith_config::{
         AdvancedConfiguration, BasicConfiguration, telemetry::TelemetryConfig, world::WorldPreset,
     };
+    use sculith_data::Block;
     use sculith_util::math::position::BlockPos;
     use sculith_world::{chunk::ChunkData, world::BlockFlags};
     use std::time::{Duration, Instant};

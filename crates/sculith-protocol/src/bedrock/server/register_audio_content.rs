@@ -1,6 +1,6 @@
 use std::io::{Error, ErrorKind, Read};
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::{codec::var_uint::VarUInt, serial::PacketRead};
 
@@ -15,7 +15,7 @@ pub struct AudioContentRegistrationEntry {
 
 /// Sent by the client to register service-signed audio content for the authenticated player session.
 #[derive(Debug)]
-#[packet(pumpkin_data::bedrock_packet::SERVERBOUND_REGISTER_AUDIO_CONTENT)]
+#[packet(sculith_data::bedrock_packet::SERVERBOUND_REGISTER_AUDIO_CONTENT)]
 pub struct SRegisterAudioContent {
     pub registrations: Vec<AudioContentRegistrationEntry>,
 }

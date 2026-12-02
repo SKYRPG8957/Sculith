@@ -4,8 +4,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pumpkin_data::game_rules::{GameRule, GameRuleRegistry, GameRuleValue};
-use pumpkin_nbt::{compound::NbtCompound, nbt_compress::read_gzip_compound_tag, tag::NbtTag};
+use sculith_data::game_rules::{GameRule, GameRuleRegistry, GameRuleValue};
+use sculith_nbt::{compound::NbtCompound, nbt_compress::read_gzip_compound_tag, tag::NbtTag};
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
@@ -143,7 +143,7 @@ fn replace_metadata_file(
     let dir = ensure_minecraft_data_dir(level_folder)?;
     let path = dir.join(name);
     let mut pending = tempfile::NamedTempFile::new_in(&dir)?;
-    pumpkin_nbt::nbt_compress::write_gzip_compound_tag(root, pending.as_file_mut())
+    sculith_nbt::nbt_compress::write_gzip_compound_tag(root, pending.as_file_mut())
         .map_err(|err| WorldInfoError::SerializationError(format!("{}: {err}", path.display())))?;
     pending.persist(&path).map_err(|err| {
         io::Error::new(
@@ -625,7 +625,7 @@ pub fn write_wandering_trader(
     let mut root = NbtCompound::new();
     root.put_int("DataVersion", data.data_version);
     root.put_compound("data", data_comp);
-    pumpkin_nbt::nbt_compress::write_gzip_compound_tag(root, BufWriter::new(file))
+    sculith_nbt::nbt_compress::write_gzip_compound_tag(root, BufWriter::new(file))
         .map_err(|e| WorldInfoError::SerializationError(e.to_string()))
 }
 
@@ -644,7 +644,7 @@ pub fn write_custom_boss_events_stub(
     root.put_compound("data", NbtCompound::new());
 
     let file = File::create(&path)?;
-    pumpkin_nbt::nbt_compress::write_gzip_compound_tag(root, file)
+    sculith_nbt::nbt_compress::write_gzip_compound_tag(root, file)
         .map_err(|e| WorldInfoError::SerializationError(e.to_string()))
 }
 
@@ -665,7 +665,7 @@ pub fn write_scheduled_events_stub(
     root.put_compound("data", inner);
 
     let file = File::create(&path)?;
-    pumpkin_nbt::nbt_compress::write_gzip_compound_tag(root, file)
+    sculith_nbt::nbt_compress::write_gzip_compound_tag(root, file)
         .map_err(|e| WorldInfoError::SerializationError(e.to_string()))
 }
 
@@ -687,7 +687,7 @@ pub fn write_random_sequences_stub(
     root.put_compound("data", inner);
 
     let file = File::create(&path)?;
-    pumpkin_nbt::nbt_compress::write_gzip_compound_tag(root, file)
+    sculith_nbt::nbt_compress::write_gzip_compound_tag(root, file)
         .map_err(|e| WorldInfoError::SerializationError(e.to_string()))
 }
 
@@ -703,7 +703,7 @@ pub fn write_scoreboard_stub(level_folder: &Path, data_version: i32) -> Result<(
     root.put_compound("data", NbtCompound::new());
 
     let file = File::create(&path)?;
-    pumpkin_nbt::nbt_compress::write_gzip_compound_tag(root, file)
+    sculith_nbt::nbt_compress::write_gzip_compound_tag(root, file)
         .map_err(|e| WorldInfoError::SerializationError(e.to_string()))
 }
 
@@ -724,7 +724,7 @@ pub fn write_stopwatches_stub(
     root.put_compound("data", inner);
 
     let file = File::create(&path)?;
-    pumpkin_nbt::nbt_compress::write_gzip_compound_tag(root, file)
+    sculith_nbt::nbt_compress::write_gzip_compound_tag(root, file)
         .map_err(|e| WorldInfoError::SerializationError(e.to_string()))
 }
 

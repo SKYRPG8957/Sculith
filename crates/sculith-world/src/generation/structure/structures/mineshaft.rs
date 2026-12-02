@@ -1,13 +1,13 @@
 use std::sync::{Arc, Mutex};
 
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockState,
     block_properties::{
         HorizontalFacing, OakFenceLikeProperties, RailLikeProperties, RailShape,
         WallTorchLikeProperties,
     },
 };
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::{
     BlockDirection,
     math::{block_box::BlockBox, position::BlockPos, vector3::Vector3},
@@ -277,7 +277,7 @@ fn generate_and_add_piece(
 }
 
 const fn is_falling_block(block: &Block) -> bool {
-    use pumpkin_data::BlockId;
+    use sculith_data::BlockId;
     matches!(
         block.id,
         BlockId::SAND
@@ -994,12 +994,12 @@ impl MineShaftCorridor {
         let world_pos = self.piece.offset_pos(x, y, z);
         let mut sturdy = 0;
         for dir in [
-            pumpkin_data::BlockDirection::Down,
-            pumpkin_data::BlockDirection::Up,
-            pumpkin_data::BlockDirection::North,
-            pumpkin_data::BlockDirection::South,
-            pumpkin_data::BlockDirection::West,
-            pumpkin_data::BlockDirection::East,
+            sculith_data::BlockDirection::Down,
+            sculith_data::BlockDirection::Up,
+            sculith_data::BlockDirection::North,
+            sculith_data::BlockDirection::South,
+            sculith_data::BlockDirection::West,
+            sculith_data::BlockDirection::East,
         ] {
             let neighbor_pos = world_pos + dir.to_offset();
             if chunk_box.contains_pos(&neighbor_pos) {
@@ -2012,7 +2012,7 @@ impl StructurePieceBase for MineShaftStairs {
 mod tests {
     use super::*;
     use crate::generation::get_world_gen;
-    use pumpkin_data::dimension::Dimension;
+    use sculith_data::dimension::Dimension;
     use sculith_util::random::legacy_rand::LegacyRand;
     use sculith_util::world_seed::Seed;
 

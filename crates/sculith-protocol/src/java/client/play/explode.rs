@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::play::EXPLODE;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::EXPLODE;
+use sculith_macros::java_packet;
 use sculith_util::{math::vector3::Vector3, version::JavaMinecraftVersion};
 
 use crate::ser::NetworkWriteExt;
@@ -120,7 +120,7 @@ impl ClientPacket for CExplosion {
                 // Block interaction: 1 = DESTROY_BLOCKS
                 write.write_var_int(&VarInt(1))?;
 
-                let small_particle = VarInt(pumpkin_data::particle::Particle::Explosion as i32);
+                let small_particle = VarInt(sculith_data::particle::Particle::Explosion as i32);
                 write.write_var_int(&small_particle)?;
 
                 write.write_var_int(&self.particle)?;
@@ -133,7 +133,7 @@ impl ClientPacket for CExplosion {
                 } else {
                     let (sound_name, range) = match &self.sound {
                         IdOr::Id(id) => {
-                            let name = pumpkin_data::sound::Sound::NAMES
+                            let name = sculith_data::sound::Sound::NAMES
                                 .get(*id as usize)
                                 .copied()
                                 .unwrap_or("minecraft:entity.generic.explode");
@@ -158,7 +158,7 @@ impl ClientPacket for CExplosion {
 mod tests {
     use std::io::{Cursor, Seek, SeekFrom};
 
-    use pumpkin_data::particle::Particle;
+    use sculith_data::particle::Particle;
     use sculith_util::{math::vector3::Vector3, version::JavaMinecraftVersion};
 
     use crate::{ClientPacket, IdOr, VarInt};

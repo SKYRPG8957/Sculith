@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     BlockStateId,
     tag::{self},
 };

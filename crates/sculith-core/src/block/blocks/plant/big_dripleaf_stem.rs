@@ -6,16 +6,16 @@ use crate::block::{
     OnScheduledTickArgs,
 };
 use crate::world::World;
-use pumpkin_data::block_properties::{HorizontalFacing, LadderLikeProperties};
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockDirection, BlockStateId, tag};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::block_properties::{HorizontalFacing, LadderLikeProperties};
+use sculith_data::fluid::Fluid;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockDirection, BlockStateId, tag};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::{BlockAccessor, BlockFlags};
 
-#[pumpkin_block("minecraft:big_dripleaf_stem")]
+#[sculith_block("minecraft:big_dripleaf_stem")]
 pub struct BigDripleafStemBlock;
 
 pub type BigDripleafStemLikeProperties = LadderLikeProperties;

@@ -3,7 +3,8 @@ use std::sync::{
     atomic::{AtomicI32, Ordering::Relaxed},
 };
 
-use pumpkin_data::{
+use rand::RngExt;
+use sculith_data::{
     data_component::DataComponent,
     data_component_impl::{DataComponentImpl, SalmonSizeImpl},
     entity_variant::SalmonSize,
@@ -11,8 +12,7 @@ use pumpkin_data::{
     item_stack::ItemStack,
     sound::Sound,
 };
-use pumpkin_nbt::compound::NbtCompound;
-use rand::RngExt;
+use sculith_nbt::compound::NbtCompound;
 
 use super::{
     abstract_fish::{AbstractFish, FishData},
@@ -62,7 +62,7 @@ impl SalmonEntity {
     pub fn set_variant(&self, variant: SalmonSize) {
         self.variant.store(variant.id(), Relaxed);
         self.get_entity()
-            .set_synced_data(pumpkin_data::tracked_data::salmon::DATA_TYPE, variant.id());
+            .set_synced_data(sculith_data::tracked_data::salmon::DATA_TYPE, variant.id());
         self.set_dimension_scale(variant.bounding_box_scale());
     }
 

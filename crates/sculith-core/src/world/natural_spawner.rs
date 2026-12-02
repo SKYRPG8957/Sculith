@@ -5,17 +5,17 @@ use crate::entity::r#type::{check_spawn_rules, from_type};
 use crate::world::World;
 use arc_swap::ArcSwap;
 use dashmap::DashMap;
-use pumpkin_data::biome::Spawner;
-use pumpkin_data::chunk::Biome;
-use pumpkin_data::dimension::Dimension;
-use pumpkin_data::entity::{EntityType, MobCategory, SpawnLocation};
-use pumpkin_data::tag::Block::MINECRAFT_PREVENT_MOB_SPAWNING_INSIDE;
-use pumpkin_data::tag::Fluid::{MINECRAFT_LAVA, MINECRAFT_WATER};
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::tag::WorldgenBiome::MINECRAFT_REDUCE_WATER_AMBIENT_SPAWNS;
-use pumpkin_data::{Block, BlockDirection, BlockState, SpawnFloorPredicate};
 use rand::seq::IndexedRandom;
 use rand::{RngExt, rng};
+use sculith_data::biome::Spawner;
+use sculith_data::chunk::Biome;
+use sculith_data::dimension::Dimension;
+use sculith_data::entity::{EntityType, MobCategory, SpawnLocation};
+use sculith_data::tag::Block::MINECRAFT_PREVENT_MOB_SPAWNING_INSIDE;
+use sculith_data::tag::Fluid::{MINECRAFT_LAVA, MINECRAFT_WATER};
+use sculith_data::tag::Taggable;
+use sculith_data::tag::WorldgenBiome::MINECRAFT_REDUCE_WATER_AMBIENT_SPAWNS;
+use sculith_data::{Block, BlockDirection, BlockState, SpawnFloorPredicate};
 use sculith_util::GameMode;
 use sculith_util::math::get_section_cord;
 use sculith_util::math::position::BlockPos;
@@ -1156,7 +1156,7 @@ fn is_block_dangerous(entity_type: &'static EntityType, state: &'static BlockSta
 }
 
 fn is_burning_block(block: &Block) -> bool {
-    block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_FIRE)
+    block.has_tag(&sculith_data::tag::Block::MINECRAFT_FIRE)
         || block.id == Block::LAVA.id
         || block.id == Block::MAGMA_BLOCK.id
         || block.id == Block::LAVA_CAULDRON.id

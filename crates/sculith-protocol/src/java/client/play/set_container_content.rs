@@ -5,8 +5,8 @@ use crate::codec::item_stack_seralizer::ItemStackSerializer;
 use crate::ser::{NetworkReadExt, ReadingError};
 use crate::{ClientPacket, ServerPacket, WritingError, ser::NetworkWriteExt};
 
-use pumpkin_data::packet::clientbound::play::CONTAINER_SET_CONTENT;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::CONTAINER_SET_CONTENT;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 #[java_packet(CONTAINER_SET_CONTENT)]
@@ -98,7 +98,7 @@ impl<'a> ServerPacket<'a> for CSetContainerContent<'a> {
             ItemStackSerializer::read_with_version(bytebuf, version)?
         } else {
             ItemStackSerializer(std::borrow::Cow::Borrowed(
-                pumpkin_data::item_stack::ItemStack::EMPTY,
+                sculith_data::item_stack::ItemStack::EMPTY,
             ))
         };
         Ok(Self {

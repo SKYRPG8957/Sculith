@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
-use pumpkin_data::dye_color::DyeColor;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::particle::Particle;
-use pumpkin_data::tag;
-use pumpkin_inventory::Inventory;
-use pumpkin_inventory::crafting::crafting_inventory::CraftingInventory;
-use pumpkin_inventory::crafting::crafting_screen_handler::match_crafting_recipe;
-use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
+use sculith_data::dye_color::DyeColor;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::particle::Particle;
+use sculith_data::tag;
+use sculith_inventory::Inventory;
+use sculith_inventory::crafting::crafting_inventory::CraftingInventory;
+use sculith_inventory::crafting::crafting_screen_handler::match_crafting_recipe;
+use sculith_inventory::crafting::recipe_provider::RecipeProvider;
 
 use crate::entity::{EntityBase, mob::Mob, player::Player, r#type::from_type};
 use crate::world::World;
@@ -63,7 +63,7 @@ pub trait Animal: Mob {
         let entity = &mob_entity.living_entity.entity;
         entity.world.load().send_entity_status(
             entity,
-            pumpkin_data::entity::EntityStatus::InLoveHearts,
+            sculith_data::entity::EntityStatus::InLoveHearts,
             ActorEventID::InLoveHearts,
         );
         true
@@ -72,7 +72,7 @@ pub trait Animal: Mob {
     /// Animals prefer grass, then bright spots.
     fn animal_walk_target_value(&self, pos: &sculith_util::math::position::BlockPos) -> f32 {
         let world = self.get_mob_entity().living_entity.entity.world.load();
-        if world.get_block(&pos.down()).id == pumpkin_data::Block::GRASS_BLOCK.id {
+        if world.get_block(&pos.down()).id == sculith_data::Block::GRASS_BLOCK.id {
             return 10.0;
         }
         world.get_pathfinding_cost_from_light_levels(pos)
@@ -80,7 +80,7 @@ pub trait Animal: Mob {
 
     fn play_eating_sound(&self) {}
 
-    fn write_animal_nbt(&self, nbt: &mut pumpkin_nbt::compound::NbtCompound) {
+    fn write_animal_nbt(&self, nbt: &mut sculith_nbt::compound::NbtCompound) {
         let mob_entity = self.get_mob_entity();
         let in_love = mob_entity
             .love_ticks
@@ -91,7 +91,7 @@ pub trait Animal: Mob {
         }
     }
 
-    fn read_animal_nbt(&self, nbt: &pumpkin_nbt::compound::NbtCompound) {
+    fn read_animal_nbt(&self, nbt: &sculith_nbt::compound::NbtCompound) {
         let mob_entity = self.get_mob_entity();
         let in_love = nbt.get_int("InLove").unwrap_or(0);
         let love_cause = nbt.get_uuid("LoveCause");
@@ -142,9 +142,9 @@ pub trait Animal: Mob {
 }
 
 #[must_use]
-pub fn get_dye_color_from_item(item: &pumpkin_data::item::Item) -> Option<u8> {
-    use pumpkin_data::data_component::DataComponent;
-    use pumpkin_data::data_component_impl::{DyeImpl, get};
+pub fn get_dye_color_from_item(item: &sculith_data::item::Item) -> Option<u8> {
+    use sculith_data::data_component::DataComponent;
+    use sculith_data::data_component_impl::{DyeImpl, get};
 
     for (id, component) in item.components {
         if *id == DataComponent::Dye {

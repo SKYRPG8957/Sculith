@@ -3,12 +3,12 @@ use std::{
     io::Cursor,
 };
 
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockStateId,
     block_properties::{ChestLikeProperties, ChestType},
     recipes::CookingRecipeKind,
 };
-use pumpkin_nbt::{
+use sculith_nbt::{
     Nbt,
     compound::NbtCompound,
     deserializer::{NbtReadHelper, NbtReadHelperBedrockDisk},
@@ -399,7 +399,7 @@ fn convert_contents(
     entity.put_int("z", pos.z);
     if let Some(name) = saved.get("CustomName") {
         let name = name.extract_string().ok_or("invalid container name")?;
-        if u16::try_from(pumpkin_nbt::cesu8::to_java_cesu8(name).len()).is_err() {
+        if u16::try_from(sculith_nbt::cesu8::to_java_cesu8(name).len()).is_err() {
             return Err("container name is too long for Java NBT".into());
         }
         entity.put_string("CustomName", name.to_owned());

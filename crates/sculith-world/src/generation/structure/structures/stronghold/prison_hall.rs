@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockState,
     block_properties::{
         DoubleBlockHalf, HorizontalFacing, OakDoorLikeProperties, OakFenceLikeProperties,

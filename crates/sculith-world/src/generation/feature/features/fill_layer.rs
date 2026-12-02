@@ -1,4 +1,4 @@
-use pumpkin_data::BlockState;
+use sculith_data::BlockState;
 use sculith_util::{math::position::BlockPos, random::RandomGenerator};
 
 use crate::generation::proto_chunk::GenerationCache;
@@ -14,7 +14,7 @@ impl FillLayerFeature {
         chunk: &mut T,
         min_y: i8,
         _height: u16,
-        _feature: pumpkin_data::placed_feature::PlacedFeature,
+        _feature: sculith_data::placed_feature::PlacedFeature,
         _random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> bool {

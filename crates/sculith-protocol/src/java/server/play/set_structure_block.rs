@@ -1,5 +1,5 @@
-use pumpkin_data::packet::serverbound::play::SET_STRUCTURE_BLOCK;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::SET_STRUCTURE_BLOCK;
+use sculith_macros::java_packet;
 
 use crate::{
     ServerPacket,

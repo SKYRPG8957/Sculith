@@ -2,10 +2,10 @@ use crate::{
     ClientPacket, ServerPacket, VarInt,
     ser::{NetworkReadExt, NetworkWriteExt, ReadingError, WritingError},
 };
-use pumpkin_data::{
+use sculith_data::{
     packet::clientbound::play::SET_DISPLAY_OBJECTIVE, scoreboard::ScoreboardDisplaySlot,
 };
-use pumpkin_macros::java_packet;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 /// Instructs the client to display a specific scoreboard objective in a given slot.

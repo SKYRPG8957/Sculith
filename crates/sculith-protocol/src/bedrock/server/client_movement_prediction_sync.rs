@@ -1,6 +1,6 @@
 use std::io::{Error, ErrorKind, Read};
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::{codec::var_long::VarLong, serial::PacketRead};
 
@@ -8,7 +8,7 @@ const ACTOR_FLAG_COUNT: usize = 131;
 const ACTOR_FLAG_WORDS: usize = ACTOR_FLAG_COUNT.div_ceil(64);
 
 /// The client's actor flags and movement prediction state after an authoritative correction.
-#[packet(pumpkin_data::bedrock_packet::CLIENT_MOVEMENT_PREDICTION_SYNC)]
+#[packet(sculith_data::bedrock_packet::CLIENT_MOVEMENT_PREDICTION_SYNC)]
 pub struct SClientMovementPredictionSync {
     /// Set flags as 64-bit words, starting with the lowest numbered flags.
     pub actor_flags: [u64; ACTOR_FLAG_WORDS],

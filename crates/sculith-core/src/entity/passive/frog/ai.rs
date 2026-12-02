@@ -1,8 +1,8 @@
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::environment_attribute::Activity;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
 use rand::RngExt;
+use sculith_data::entity::EntityType;
+use sculith_data::environment_attribute::Activity;
+use sculith_data::sound::Sound;
+use sculith_data::tag::{self, Taggable};
 use sculith_util::math::position::BlockPos;
 
 use super::FrogEntity;
@@ -244,7 +244,7 @@ fn lay_spawn_activity() -> ActivityData {
             (
                 3,
                 Box::new(try_lay_spawn_on_fluid_near_land::create(
-                    &pumpkin_data::Block::FROGSPAWN,
+                    &sculith_data::Block::FROGSPAWN,
                 )),
             ),
             (
@@ -327,7 +327,7 @@ fn tongue_activity() -> ActivityData {
 fn is_acceptable_landing_spot(mob: &dyn Mob, target_pos: BlockPos) -> bool {
     let world = mob.get_entity().world.load();
     let below = target_pos.down();
-    let no_fluid = |pos: &BlockPos| world.get_fluid(pos).id == pumpkin_data::fluid::Fluid::EMPTY.id;
+    let no_fluid = |pos: &BlockPos| world.get_fluid(pos).id == sculith_data::fluid::Fluid::EMPTY.id;
     if !no_fluid(&target_pos) || !no_fluid(&below) || !no_fluid(&target_pos.up()) {
         return false;
     }

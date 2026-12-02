@@ -2,8 +2,8 @@ use crate::{
     ServerPacket,
     ser::{NetworkReadSliceExt, ReadingError},
 };
-use pumpkin_data::packet::serverbound::play::CUSTOM_CLICK_ACTION;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::CUSTOM_CLICK_ACTION;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 #[java_packet(CUSTOM_CLICK_ACTION)]
@@ -79,7 +79,7 @@ mod tests {
                     assert_eq!(id, action);
                     assert_eq!(payload.map(<[u8]>::len), payload_size);
                     if let Some([tag, ..]) = payload {
-                        assert_eq!(*tag, pumpkin_nbt::COMPOUND_ID);
+                        assert_eq!(*tag, sculith_nbt::COMPOUND_ID);
                     }
                     assert!(remaining.is_empty());
                 }

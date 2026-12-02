@@ -1,5 +1,5 @@
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_data::tag::{self, Taggable};
+use sculith_data::effect::StatusEffect;
+use sculith_data::tag::{self, Taggable};
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use std::sync::atomic::Ordering::Relaxed;

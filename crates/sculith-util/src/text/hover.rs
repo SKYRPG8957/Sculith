@@ -33,16 +33,16 @@ impl std::hash::Hash for ItemComponents {
 impl ItemComponents {
     /// The components as an NBT compound, as the network writes them.
     #[must_use]
-    pub fn to_nbt(&self) -> pumpkin_nbt::tag::NbtTag {
+    pub fn to_nbt(&self) -> sculith_nbt::tag::NbtTag {
         json_to_nbt(&self.0)
     }
 }
 
 /// JSON as NBT: whole numbers as the smallest integer tag that holds them.
-pub(super) fn json_to_nbt(value: &serde_json::Value) -> pumpkin_nbt::tag::NbtTag {
-    use pumpkin_nbt::tag::NbtTag;
+pub(super) fn json_to_nbt(value: &serde_json::Value) -> sculith_nbt::tag::NbtTag {
+    use sculith_nbt::tag::NbtTag;
     match value {
-        serde_json::Value::Null => NbtTag::Compound(pumpkin_nbt::compound::NbtCompound::new()),
+        serde_json::Value::Null => NbtTag::Compound(sculith_nbt::compound::NbtCompound::new()),
         serde_json::Value::Bool(b) => NbtTag::Byte(i8::from(*b)),
         serde_json::Value::Number(n) => n.as_i64().map_or_else(
             || NbtTag::Double(n.as_f64().unwrap_or(0.0)),
@@ -61,7 +61,7 @@ pub(super) fn json_to_nbt(value: &serde_json::Value) -> pumpkin_nbt::tag::NbtTag
         serde_json::Value::String(s) => NbtTag::String(s.clone().into_boxed_str()),
         serde_json::Value::Array(list) => NbtTag::List(list.iter().map(json_to_nbt).collect()),
         serde_json::Value::Object(map) => {
-            let mut compound = pumpkin_nbt::compound::NbtCompound::new();
+            let mut compound = sculith_nbt::compound::NbtCompound::new();
             for (key, value) in map {
                 compound.put(key, json_to_nbt(value));
             }

@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::{
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::{
     EastRedstone, HorizontalFacing, NorthRedstone, ObserverLikeProperties,
     RedstoneWireLikeProperties, RepeaterLikeProperties, SouthRedstone, WestRedstone,
 };
-use pumpkin_data::block_rotation::{Mirror, Rotation};
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockDirection, BlockState, HorizontalFacingExt};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::block_rotation::{Mirror, Rotation};
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockDirection, BlockState, HorizontalFacingExt};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::{BlockAccessor, BlockFlags};
 
@@ -24,7 +24,7 @@ use super::get_redstone_power_no_dust;
 
 type RedstoneWireProperties = RedstoneWireLikeProperties;
 
-#[pumpkin_block("minecraft:redstone_wire")]
+#[sculith_block("minecraft:redstone_wire")]
 pub struct RedstoneWireBlock;
 
 impl BlockBehaviour for RedstoneWireBlock {
@@ -513,7 +513,7 @@ fn should_connect_to(
 }
 
 fn is_trapdoor(block: &Block) -> bool {
-    block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_TRAPDOORS)
+    block.has_tag(&sculith_data::tag::Block::MINECRAFT_TRAPDOORS)
 }
 
 fn can_survive(world: &dyn BlockAccessor, pos: &BlockPos) -> bool {

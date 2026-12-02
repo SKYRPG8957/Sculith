@@ -1,10 +1,10 @@
-use pumpkin_data::particle::Particle;
-use pumpkin_data::potion::Effect;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::tracked_data;
-use pumpkin_inventory::build_equipment_slots;
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
 use rustc_hash::FxHashMap;
+use sculith_data::particle::Particle;
+use sculith_data::potion::Effect;
+use sculith_data::tag::{self, Taggable};
+use sculith_data::tracked_data;
+use sculith_inventory::build_equipment_slots;
+use sculith_inventory::player::player_inventory::PlayerInventory;
 use sculith_protocol::bedrock::client::CMobEffect;
 use sculith_protocol::bedrock::client::CMobEquipment;
 use sculith_protocol::bedrock::client::take_item_actor::CTakeItemActor;
@@ -45,27 +45,27 @@ use crate::net::bedrock::BedrockClient;
 use crate::server::{Server, TickDeadline};
 use crate::world::loot::LootContextParameters;
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::AttributeModifierSlot;
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::block_properties::{LadderLikeProperties, OakTrapdoorLikeProperties};
-use pumpkin_data::data_component_impl::Operation;
-use pumpkin_data::data_component_impl::food::{ConsumableImpl, ConsumeAnimation, ConsumeEffect};
-use pumpkin_data::data_component_impl::{
+use rand::RngExt;
+use sculith_data::AttributeModifierSlot;
+use sculith_data::attributes::Attributes;
+use sculith_data::block_properties::{LadderLikeProperties, OakTrapdoorLikeProperties};
+use sculith_data::data_component_impl::Operation;
+use sculith_data::data_component_impl::food::{ConsumableImpl, ConsumeAnimation, ConsumeEffect};
+use sculith_data::data_component_impl::{
     AttributeModifiersImpl, BlocksAttacksImpl, DeathProtectionImpl, EnchantmentsImpl,
     EquipmentSlot, EquippableImpl, FoodImpl, KineticWeaponImpl, UseRemainderImpl,
 };
-use pumpkin_data::effect::{Modifiers, StatusEffect};
-use pumpkin_data::entity::{EntityPose, EntityStatus, EntityType};
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::game_rules::{GameRule, GameRuleValue};
-use pumpkin_data::item_stack::{DamageResult, ItemStack};
-use pumpkin_data::sound::SoundCategory;
-use pumpkin_data::{Block, Enchantment};
-use pumpkin_data::{damage::DamageType, sound::Sound};
-use pumpkin_inventory::entity_equipment::EntityEquipment;
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
-use rand::RngExt;
+use sculith_data::effect::{Modifiers, StatusEffect};
+use sculith_data::entity::{EntityPose, EntityStatus, EntityType};
+use sculith_data::fluid::Fluid;
+use sculith_data::game_rules::{GameRule, GameRuleValue};
+use sculith_data::item_stack::{DamageResult, ItemStack};
+use sculith_data::sound::SoundCategory;
+use sculith_data::{Block, Enchantment};
+use sculith_data::{damage::DamageType, sound::Sound};
+use sculith_inventory::entity_equipment::EntityEquipment;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use sculith_protocol::bedrock::client::set_actor_data::{
     CSetActorData, PropertySyncData, entity_data_flag, entity_data_key,
 };
@@ -1115,10 +1115,10 @@ impl LivingEntity {
     pub fn cause_use_vibration(
         &self,
         stack: &ItemStack,
-        event: pumpkin_data::game_event::GameEvent,
+        event: sculith_data::game_event::GameEvent,
     ) {
         if stack
-            .get_data_component::<pumpkin_data::data_component_impl::UseEffectsImpl>()
+            .get_data_component::<sculith_data::data_component_impl::UseEffectsImpl>()
             .is_none_or(|u| u.interact_vibrations)
         {
             self.entity
@@ -1153,10 +1153,7 @@ impl LivingEntity {
             && stack.get_data_component::<FoodImpl>().is_some()
             && stack.get_data_component::<UseRemainderImpl>().is_none()
             && stack.get_data_component::<KineticWeaponImpl>().is_none()
-            && server
-                .item_registry
-                .get_pumpkin_item(stack.item.id)
-                .is_none()
+            && server.item_registry.item_behaviour(stack.item.id).is_none()
         {
             let _edit = self.hold_effect_edit();
             client.reset_food_use(Some(player.inventory.get_selected_slot()));
@@ -1188,7 +1185,7 @@ impl LivingEntity {
         let is_blocking = stack.get_data_component::<BlocksAttacksImpl>().is_some();
         self.cause_use_vibration(
             &stack,
-            pumpkin_data::game_event::GameEvent::ItemInteractStart,
+            sculith_data::game_event::GameEvent::ItemInteractStart,
         );
         self.item_use_time.store(duration, Ordering::Relaxed);
         let previous = self
@@ -1300,7 +1297,7 @@ impl LivingEntity {
         if let Some(ref stack) = prev {
             self.cause_use_vibration(
                 stack,
-                pumpkin_data::game_event::GameEvent::ItemInteractFinish,
+                sculith_data::game_event::GameEvent::ItemInteractFinish,
             );
         }
         *self
@@ -1814,7 +1811,7 @@ impl LivingEntity {
             }
 
             // Recompute packet modifiers from active effects for each affected attribute
-            let mut touched_attrs: Vec<pumpkin_data::attributes::Attributes> = Vec::new();
+            let mut touched_attrs: Vec<sculith_data::attributes::Attributes> = Vec::new();
             for m in modifiers {
                 if !touched_attrs.iter().any(|a| a.id == m.attribute.id) {
                     touched_attrs.push(m.attribute.clone());
@@ -3826,7 +3823,7 @@ impl LivingEntity {
                 );
                 self.cause_use_vibration(
                     &protection_item,
-                    pumpkin_data::game_event::GameEvent::ItemInteractFinish,
+                    sculith_data::game_event::GameEvent::ItemInteractFinish,
                 );
                 player.set_health(1.0);
             } else {
@@ -3980,7 +3977,7 @@ impl LivingEntity {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 if let Some(stack) = equipment_guard.equipment.get_mut(&slot) {
                     let break_sound = stack
-                        .get_data_component::<pumpkin_data::data_component_impl::BreakSoundImpl>()
+                        .get_data_component::<sculith_data::data_component_impl::BreakSoundImpl>()
                         .map(|bs| bs.sound.clone());
                     if stack.damage_item(durability_damage) == DamageResult::Broken {
                         if let Some(ref sound) = break_sound {
@@ -4012,7 +4009,7 @@ impl LivingEntity {
                         attacker_player
                             .inventory()
                             .held_item()
-                            .get_data_component::<pumpkin_data::data_component_impl::WeaponImpl>()
+                            .get_data_component::<sculith_data::data_component_impl::WeaponImpl>()
                             .map_or(0.0, |w| w.disable_blocking_for_seconds)
                     } else if let Some(attacker_living) = direct_attacker.get_living_entity() {
                         attacker_living
@@ -4020,7 +4017,7 @@ impl LivingEntity {
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner)
                             .get(&EquipmentSlot::MAIN_HAND)
-                            .get_data_component::<pumpkin_data::data_component_impl::WeaponImpl>()
+                            .get_data_component::<sculith_data::data_component_impl::WeaponImpl>()
                             .map_or(0.0, |w| w.disable_blocking_for_seconds)
                     } else {
                         0.0
@@ -5248,7 +5245,7 @@ impl LivingEntity {
 
         // Handle potion consumption
         if item
-            .get_data_component::<pumpkin_data::data_component_impl::PotionContentsImpl>()
+            .get_data_component::<sculith_data::data_component_impl::PotionContentsImpl>()
             .is_some()
         {
             let effects = crate::item::potion::PotionContents::read_potion_effects(item);
@@ -5262,7 +5259,7 @@ impl LivingEntity {
         }
 
         if let Some(ominous) = item
-            .get_data_component::<pumpkin_data::data_component_impl::OminousBottleAmplifierImpl>()
+            .get_data_component::<sculith_data::data_component_impl::OminousBottleAmplifierImpl>()
         {
             self.add_effect(Effect {
                 effect_type: &StatusEffect::BAD_OMEN,
@@ -5276,7 +5273,7 @@ impl LivingEntity {
         }
 
         if let Some(stew) = item
-            .get_data_component::<pumpkin_data::data_component_impl::SuspiciousStewEffectsImpl>()
+            .get_data_component::<sculith_data::data_component_impl::SuspiciousStewEffectsImpl>()
         {
             for entry in stew.effects.iter() {
                 if let Some(effect_type) = StatusEffect::from_minecraft_name(&entry.effect) {
@@ -5728,7 +5725,7 @@ impl LivingEntity {
                     self.reset_effects_and_attributes();
                 }
                 ConsumeEffect::RemoveEffects(idset) => {
-                    if let pumpkin_data::data_component_impl::IDSet::IDs(ids) = idset {
+                    if let sculith_data::data_component_impl::IDSet::IDs(ids) = idset {
                         for effect_type in ids.iter() {
                             self.remove_effect(effect_type);
                         }
@@ -5772,7 +5769,7 @@ impl LivingEntity {
                     }
                 }
                 ConsumeEffect::PlaySound(sound) => {
-                    if let pumpkin_data::data_component_impl::IdOr::Id(sound) = sound {
+                    if let sculith_data::data_component_impl::IdOr::Id(sound) = sound {
                         self.entity.world.load().play_sound(
                             *sound,
                             SoundCategory::Neutral,
@@ -5790,7 +5787,7 @@ impl LivingEntity {
         caller: &dyn EntityBase,
         target: Vector3<f64>,
         show_particles: bool,
-        is_invalid: impl Fn(&pumpkin_data::Block) -> bool,
+        is_invalid: impl Fn(&sculith_data::Block) -> bool,
     ) -> bool {
         let entity = &self.entity;
         let world = entity.world.load_full();
@@ -5923,7 +5920,7 @@ impl LivingEntity {
     /// Mirrors vanilla `LivingEntity.getVisibilityPercent`.
     #[must_use]
     pub fn visibility_percent(&self, targeting_entity_type: Option<&'static EntityType>) -> f64 {
-        use pumpkin_data::data_component_impl::{IDSet, MobVisibilityImpl};
+        use sculith_data::data_component_impl::{IDSet, MobVisibilityImpl};
 
         let mut percent = 1.0;
         if self.entity.is_sneaking() {
@@ -6282,7 +6279,7 @@ mod ai_step_tests {
     use crate::entity::mob::{Mob, MobEntity};
     use crate::entity::{Entity, EntityBase};
     use crate::world::World;
-    use pumpkin_data::{attributes::Attributes, entity::EntityType};
+    use sculith_data::{attributes::Attributes, entity::EntityType};
     use sculith_util::math::position::BlockPos;
     use sculith_util::math::vector3::Vector3;
 
@@ -6781,7 +6778,7 @@ mod ai_step_tests {
 
     #[tokio::test]
     async fn strafe_checks_live_collision_before_publishing_original_inputs() -> TestResult {
-        use pumpkin_data::Block;
+        use sculith_data::Block;
         use sculith_util::math::vector2::Vector2;
         use sculith_world::{chunk::ChunkData, world::BlockFlags};
         let folder = tempfile::tempdir()?;
@@ -6889,7 +6886,7 @@ mod ai_step_tests {
         );
         world.set_block_state(
             &BlockPos::new(0, 64, 1),
-            pumpkin_data::Block::STONE.default_state.id,
+            sculith_data::Block::STONE.default_state.id,
             sculith_world::world::BlockFlags::SKIP_BLOCK_ADDED_CALLBACK
                 | sculith_world::world::BlockFlags::UPDATE_KNOWN_SHAPE,
         );
@@ -7037,8 +7034,8 @@ mod ai_step_tests {
 
 #[cfg(test)]
 mod player_wall_tests {
-    use pumpkin_data::attributes::Attributes;
-    use pumpkin_data::entity::EntityType;
+    use sculith_data::attributes::Attributes;
+    use sculith_data::entity::EntityType;
     use sculith_util::math::position::BlockPos;
     use sculith_util::math::vector3::Vector3;
     use sculith_world::world::BlockFlags;
@@ -7059,7 +7056,7 @@ mod player_wall_tests {
         );
         world.set_block_state(
             &BlockPos::new(1, 64, 0),
-            pumpkin_data::Block::STONE.default_state.id,
+            sculith_data::Block::STONE.default_state.id,
             BlockFlags::SKIP_BLOCK_ADDED_CALLBACK | BlockFlags::UPDATE_KNOWN_SHAPE,
         );
         let living = LivingEntity::new(Entity::new(
@@ -7115,7 +7112,7 @@ mod player_wall_tests {
             Vector3::new(0.5, 64.0, 0.5)
         );
 
-        let mut nbt = pumpkin_nbt::compound::NbtCompound::new();
+        let mut nbt = sculith_nbt::compound::NbtCompound::new();
         living.write_living_nbt(&mut nbt);
         let restored = LivingEntity::new(Entity::new(
             world.clone(),

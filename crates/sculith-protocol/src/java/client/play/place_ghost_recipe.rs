@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::play::PLACE_GHOST_RECIPE;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::PLACE_GHOST_RECIPE;
+use sculith_macros::java_packet;
 
 use crate::{ClientPacket, ser::NetworkWriteExt};
 use sculith_util::version::JavaMinecraftVersion;

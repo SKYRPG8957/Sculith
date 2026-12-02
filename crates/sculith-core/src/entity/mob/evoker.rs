@@ -3,9 +3,9 @@ use std::sync::atomic::{AtomicI32, AtomicU8, Ordering};
 use std::sync::{Arc, Weak};
 use uuid::Uuid;
 
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::sound::Sound;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::entity::EntityType;
+use sculith_data::sound::Sound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::vector3::Vector3;
 
 use crate::entity::ai::behavior::fleeing::{self, Flee};
@@ -126,7 +126,7 @@ impl EvokerEntity {
         self.current_spell.store(spell as u8, Ordering::Relaxed);
         let entity = &self.mob_entity.living_entity.entity;
         entity.set_synced_data(
-            pumpkin_data::tracked_data::evoker::SPELL_CASTING_ID,
+            sculith_data::tracked_data::evoker::SPELL_CASTING_ID,
             spell as u8 as i8,
         );
     }

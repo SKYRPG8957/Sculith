@@ -1,5 +1,5 @@
 use super::poi;
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockState,
     block_properties::{HorizontalAxis, NetherPortalLikeProperties},
     tag,

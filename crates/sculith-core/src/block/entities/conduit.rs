@@ -1,15 +1,15 @@
 use super::BlockEntity;
 use crate::{entity::EntityBase, world::World};
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::{
+use rand::{RngExt, seq::IndexedRandom};
+use sculith_data::{
     damage::DamageType,
     effect::StatusEffect,
     potion::Effect,
     sound::{Sound, SoundCategory},
     tag::{self, Taggable},
 };
-use pumpkin_nbt::compound::NbtCompound;
-use rand::{RngExt, seq::IndexedRandom};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::{boundingbox::BoundingBox, position::BlockPos, vector3::Vector3};
 use std::sync::{
     Arc,
@@ -269,7 +269,7 @@ impl BlockEntity for ConduitBlockEntity {
 
     fn bedrock_block_actor_data(
         &self,
-        _state_id: pumpkin_data::BlockStateId,
+        _state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
         Some(
             super::bedrock::BedrockBlockActorBuilder::new("Conduit", self.position)
@@ -287,7 +287,7 @@ impl BlockEntity for ConduitBlockEntity {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_nbt::tag::NbtTag;
+    use sculith_nbt::tag::NbtTag;
 
     #[test]
     fn target_nbt_uses_vanilla_uuid_format() {

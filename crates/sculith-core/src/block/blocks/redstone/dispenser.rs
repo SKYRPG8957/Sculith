@@ -53,32 +53,32 @@ use crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason;
 use crate::world::World;
 
 use crate::block::entities::dispenser::DispenserBlockEntity;
-use pumpkin_data::block_properties::{
+use sculith_data::block_properties::{
     BeeNestLikeProperties, BlockProperties, EndRodLikeProperties, Facing,
     PoweredRailLikeProperties, RailLikeProperties, RespawnAnchorLikeProperties,
     SkeletonSkullLikeProperties,
 };
-use pumpkin_data::data_component::DataComponent;
-use pumpkin_data::data_component_impl::{EquippableImpl, IDSet, PotionContentsImpl};
-use pumpkin_data::entity::{EntityType, entity_from_egg};
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::particle::Particle;
-use pumpkin_data::potion::Potion;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::translation;
-use pumpkin_data::world::WorldEvent;
-use pumpkin_data::{Block, BlockStateId, FacingExt};
-use pumpkin_inventory::Inventory;
-use pumpkin_inventory::generic_container_screen_handler::create_generic_3x3;
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
-use pumpkin_inventory::screen_handler::{
+use sculith_data::data_component::DataComponent;
+use sculith_data::data_component_impl::{EquippableImpl, IDSet, PotionContentsImpl};
+use sculith_data::entity::{EntityType, entity_from_egg};
+use sculith_data::fluid::Fluid;
+use sculith_data::game_event::GameEvent;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::particle::Particle;
+use sculith_data::potion::Potion;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::{self, Taggable};
+use sculith_data::translation;
+use sculith_data::world::WorldEvent;
+use sculith_data::{Block, BlockStateId, FacingExt};
+use sculith_inventory::Inventory;
+use sculith_inventory::generic_container_screen_handler::create_generic_3x3;
+use sculith_inventory::player::player_inventory::PlayerInventory;
+use sculith_inventory::screen_handler::{
     InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::math::boundingbox::{BoundingBox, EntityDimensions};
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -103,17 +103,17 @@ impl ScreenHandlerFactory for DispenserScreenFactory {
     }
 
     fn get_display_name(&self) -> TextComponent {
-        pumpkin_macros::translate_cross!(
+        sculith_macros::translate_cross!(
             translation::java::CONTAINER_DISPENSER,
             translation::bedrock::CONTAINER_DISPENSER
         )
     }
 }
 
-#[pumpkin_block("minecraft:dispenser")]
+#[sculith_block("minecraft:dispenser")]
 pub struct DispenserBlock;
 
-type DispenserLikeProperties = pumpkin_data::block_properties::DispenserLikeProperties;
+type DispenserLikeProperties = sculith_data::block_properties::DispenserLikeProperties;
 
 struct DispenseContext<'a> {
     world: &'a Arc<World>,
@@ -201,8 +201,8 @@ impl BlockBehaviour for DispenserBlock {
             player: args.player,
         }) {
             args.player.increment_stat(
-                pumpkin_data::statistic::StatisticCategory::Custom,
-                pumpkin_data::statistic::CustomStatistic::InspectDispenser as i32,
+                sculith_data::statistic::StatisticCategory::Custom,
+                sculith_data::statistic::CustomStatistic::InspectDispenser as i32,
                 1,
             );
             args.player
@@ -1072,7 +1072,7 @@ impl DispenserBlock {
             let params = crate::world::loot::LootContextParameters {
                 world: Some(ctx.world),
                 position: Some(target.to_f64()),
-                block_state: Some(pumpkin_data::BlockState::from_id(state_id)),
+                block_state: Some(sculith_data::BlockState::from_id(state_id)),
                 tool: Some(tool.clone()),
                 ..Default::default()
             };
@@ -1469,7 +1469,7 @@ mod tests {
     use crate::entity::passive::abstract_horse::AbstractHorse;
     use crate::entity::passive::copper_golem::EQUIPMENT_SLOT_ANTENNA;
     use crate::entity::passive::donkey::DonkeyEntity;
-    use pumpkin_data::data_component_impl::SulfurCubeContentImpl;
+    use sculith_data::data_component_impl::SulfurCubeContentImpl;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 

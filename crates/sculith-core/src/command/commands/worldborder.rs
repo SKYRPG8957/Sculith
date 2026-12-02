@@ -1,4 +1,4 @@
-use pumpkin_data::translation;
+use sculith_data::translation;
 use sculith_util::PermissionLvl;
 use sculith_util::math::vector2::Vector2;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};

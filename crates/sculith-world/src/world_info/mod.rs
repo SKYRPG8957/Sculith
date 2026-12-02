@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 use crate::CURRENT_MC_VERSION;
-use pumpkin_data::game_rules::GameRuleRegistry;
+use sculith_data::game_rules::GameRuleRegistry;
 use sculith_util::{Difficulty, serde_enum_as_integer, world_seed::Seed};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -742,8 +742,8 @@ mod tests {
     #[test]
     fn flat_settings_from_nbt_bytes() {
         use crate::world_info::data_files::nbt_tag_to_json;
-        use pumpkin_nbt::compound::NbtCompound;
-        use pumpkin_nbt::tag::NbtTag;
+        use sculith_nbt::compound::NbtCompound;
+        use sculith_nbt::tag::NbtTag;
 
         // What the game writes for a superflat preset: booleans as NBT bytes.
         let mut settings = NbtCompound::new();

@@ -5,7 +5,7 @@ use crate::{
     codec::{var_int::VarInt, var_uint::VarUInt},
     serial::{PacketRead, PacketWrite},
 };
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 /// Slot update information resulting from an approved item stack request.
 #[derive(Debug, Clone)]
@@ -119,7 +119,7 @@ impl PacketRead for ItemStackResponseInfo {
 
 /// Sent by the server to approve or reject item stack requests and sync modified slots.
 #[derive(Debug, Clone)]
-#[packet(pumpkin_data::bedrock_packet::ITEM_STACK_RESPONSE)]
+#[packet(sculith_data::bedrock_packet::ITEM_STACK_RESPONSE)]
 pub struct CItemStackResponse {
     /// List of response statuses corresponding to client requests.
     pub responses: Vec<ItemStackResponseInfo>,

@@ -1,13 +1,13 @@
 use crate::block::entities::BlockEntity;
 use crate::world::World;
-use pumpkin_data::block_properties::CrafterLikeProperties;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_inventory::crafting::recipes::RecipeInputInventory;
-use pumpkin_inventory::{
+use sculith_data::block_properties::CrafterLikeProperties;
+use sculith_data::item_stack::ItemStack;
+use sculith_inventory::crafting::recipes::RecipeInputInventory;
+use sculith_inventory::{
     Clearable, Inventory, PropertyDelegate, sync_read_items_from_nbt, sync_write_items_to_nbt,
 };
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::BlockFlags;
 use std::any::Any;
@@ -56,7 +56,7 @@ impl BlockEntity for CrafterBlockEntity {
         self.metadata.write_nbt(nbt);
     }
 
-    fn from_nbt(nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+    fn from_nbt(nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
     where
         Self: Sized,
     {
@@ -173,7 +173,7 @@ impl BlockEntity for CrafterBlockEntity {
 
     fn bedrock_block_actor_data(
         &self,
-        _state_id: pumpkin_data::BlockStateId,
+        _state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
         let disabled = self.disabled_slots.try_read().ok()?;
         let mut mask = 0u16;
@@ -215,7 +215,7 @@ impl BlockEntity for CrafterBlockEntity {
         super::collect_container_items_from_slice(&*items, stack);
     }
 
-    fn get_lock(&self) -> Option<pumpkin_data::data_component_impl::LockImpl> {
+    fn get_lock(&self) -> Option<sculith_data::data_component_impl::LockImpl> {
         self.metadata.get_lock()
     }
 
@@ -464,7 +464,7 @@ impl PropertyDelegate for CrafterBlockEntity {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::item::Item;
+    use sculith_data::item::Item;
 
     #[test]
     fn crafter_property_delegate_and_slot_distribution() {

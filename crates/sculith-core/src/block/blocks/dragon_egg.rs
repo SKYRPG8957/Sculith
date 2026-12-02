@@ -5,14 +5,14 @@ use crate::block::{
     PathComputationType, PlacedArgs,
 };
 use crate::world::World;
-use pumpkin_data::world::WorldEvent;
-use pumpkin_data::{BlockState, BlockStateId};
-use pumpkin_macros::pumpkin_block;
 use rand::{RngExt, rng};
+use sculith_data::world::WorldEvent;
+use sculith_data::{BlockState, BlockStateId};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use std::sync::Arc;
 
-#[pumpkin_block("minecraft:dragon_egg")]
+#[sculith_block("minecraft:dragon_egg")]
 pub struct DragonEggBlock;
 
 impl DragonEggBlock {
@@ -50,7 +50,7 @@ impl DragonEggBlock {
                 );
                 world.set_block_state(
                     pos,
-                    pumpkin_data::Block::AIR.default_state.id,
+                    sculith_data::Block::AIR.default_state.id,
                     sculith_world::world::BlockFlags::NOTIFY_ALL,
                 );
                 return;

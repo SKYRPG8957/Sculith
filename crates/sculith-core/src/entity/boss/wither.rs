@@ -5,7 +5,7 @@ use std::sync::{
 };
 use uuid::Uuid;
 
-use pumpkin_data::{
+use sculith_data::{
     Block,
     damage::DamageType,
     entity::EntityType,
@@ -15,7 +15,7 @@ use pumpkin_data::{
     tracked_data,
     world::WorldEvent,
 };
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_util::{
     Difficulty,

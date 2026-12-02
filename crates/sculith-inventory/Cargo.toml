@@ -1,0 +1,30 @@
+[package]
+name = "sculith-inventory"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+sculith-protocol.workspace = true
+sculith-data = { workspace = true, features = [
+    "item",
+    "screen",
+    "data_component",
+    "recipes",
+    "tag",
+    "enchantment",
+    "potion",
+    "statistic",
+] }
+
+sculith-util.workspace = true
+sculith-nbt.workspace = true
+
+rand.workspace = true
+tracing.workspace = true
+thiserror.workspace = true
+rustc-hash.workspace = true
+
+[lints]
+workspace = true

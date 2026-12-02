@@ -3,8 +3,8 @@ use std::io::Write;
 use crate::codec::item_stack_seralizer::ItemStackSerializer;
 use crate::{ClientPacket, WritingError};
 
-use pumpkin_data::packet::clientbound::play::SET_CURSOR_ITEM;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::SET_CURSOR_ITEM;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 #[java_packet(SET_CURSOR_ITEM)]

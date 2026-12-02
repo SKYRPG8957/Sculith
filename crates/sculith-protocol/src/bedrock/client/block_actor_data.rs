@@ -2,15 +2,15 @@
 
 use std::io::Error;
 
-use pumpkin_macros::packet;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_macros::packet;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 
 use crate::serial::{PacketRead, PacketReadSlice, PacketWrite};
 
 /// Synchronizes the complete block-actor data for a block position.
 #[derive(PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::BLOCK_ACTOR_DATA)]
+#[packet(sculith_data::bedrock_packet::BLOCK_ACTOR_DATA)]
 pub struct CBlockActorData {
     /// World coordinates of the block entity being updated.
     pub block_position: BlockPos,
@@ -42,7 +42,7 @@ impl<'a> PacketReadSlice<'a> for CBlockActorData {
 mod tests {
     use std::io::Cursor;
 
-    use pumpkin_nbt::{Nbt, deserializer::NbtReadHelperBedrock};
+    use sculith_nbt::{Nbt, deserializer::NbtReadHelperBedrock};
 
     use super::*;
     use crate::{Packet, serial::PacketWrite};

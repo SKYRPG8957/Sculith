@@ -12,12 +12,12 @@ use crate::{
     entity::{Entity, EntityBase, living::LivingEntity, player::Player},
     server::Server,
 };
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::entity::{EntityStatus, EntityType};
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::Taggable;
 use rand::RngExt;
+use sculith_data::attributes::Attributes;
+use sculith_data::entity::{EntityStatus, EntityType};
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::Taggable;
 use sculith_protocol::bedrock::server::ActorEventID;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::clip::ClipBlock;
@@ -107,7 +107,7 @@ impl FishingBobberEntity {
                         .get_loot_table("minecraft:gameplay/fishing")
                 })
                 .unwrap_or(LootTableHandle::Static(
-                    &pumpkin_data::loot_table::GAMEPLAY_FISHING,
+                    &sculith_data::loot_table::GAMEPLAY_FISHING,
                 ));
             let items = generate_loot_from_handle(&handle, 0, &params);
             let delta = player_pos - bobber_pos;
@@ -119,11 +119,11 @@ impl FishingBobberEntity {
                 }
                 if item_stack
                     .item
-                    .has_tag(&pumpkin_data::tag::Item::MINECRAFT_FISHES)
+                    .has_tag(&sculith_data::tag::Item::MINECRAFT_FISHES)
                 {
                     player.increment_stat(
-                        pumpkin_data::statistic::StatisticCategory::Custom,
-                        pumpkin_data::statistic::CustomStatistic::FishCaught as i32,
+                        sculith_data::statistic::StatisticCategory::Custom,
+                        sculith_data::statistic::CustomStatistic::FishCaught as i32,
                         1,
                     );
                 }
@@ -192,7 +192,7 @@ impl FishingBobberEntity {
                         Vector3::new(0.1f32, 0.1f32, 0.1f32),
                         0.0,
                         5,
-                        pumpkin_data::particle::Particle::Bubble,
+                        sculith_data::particle::Particle::Bubble,
                     );
                 }
             } else {
@@ -254,7 +254,7 @@ impl FishingBobberEntity {
         self.hooked_entity_id
             .store(hooked.entity_id, Ordering::Relaxed);
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::fishing_bobber::HOOKED_ENTITY,
+            sculith_data::tracked_data::fishing_bobber::HOOKED_ENTITY,
             hooked.entity_id + 1,
         );
     }

@@ -1,5 +1,5 @@
-use pumpkin_data::entity::EntityType;
 use rand::RngExt;
+use sculith_data::entity::EntityType;
 
 use super::super::memory::{MemoryStatus, types};
 use super::{OneShot, utils};

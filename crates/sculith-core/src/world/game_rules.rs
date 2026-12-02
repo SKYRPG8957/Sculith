@@ -1,10 +1,10 @@
 use std::sync::{Arc, PoisonError};
 
-use pumpkin_data::{
+use sculith_config::PVPConfig;
+use sculith_data::{
     bedrock_game_rules::BEDROCK_RULES,
     game_rules::{GameRule, GameRuleRegistry, GameRuleValue},
 };
-use sculith_config::PVPConfig;
 use sculith_protocol::bedrock::client::{
     CGamerulesChanged, GameRule as BedrockGameRule, RuleValue,
 };

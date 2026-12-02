@@ -14,7 +14,7 @@ impl BedrockClient {
             return;
         }
 
-        let Some(item) = pumpkin_data::item::Item::from_id(block.item_id) else {
+        let Some(item) = sculith_data::item::Item::from_id(block.item_id) else {
             return;
         };
         let stack = ItemStack::new(1, item);
@@ -36,13 +36,13 @@ impl BedrockClient {
         }
 
         let target_type = target.get_entity().entity_type;
-        let item = pumpkin_data::entity::spawn_egg_ids()
+        let item = sculith_data::entity::spawn_egg_ids()
             .iter()
             .find(|&&id| {
-                pumpkin_data::entity::entity_from_egg(id)
+                sculith_data::entity::entity_from_egg(id)
                     .is_some_and(|entity_type| entity_type.id == target_type.id)
             })
-            .and_then(|&id| pumpkin_data::item::Item::from_id(id));
+            .and_then(|&id| sculith_data::item::Item::from_id(id));
         if let Some(item) = item {
             player.pick_item(ItemStack::new(1, item));
         }

@@ -1,11 +1,11 @@
 use crate::block::{BlockBehaviour, GetStateForNeighborUpdateArgs, OnPlaceArgs};
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::MangroveRootsLikeProperties as BarrierLikeProperties;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_macros::pumpkin_block;
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::MangroveRootsLikeProperties as BarrierLikeProperties;
+use sculith_data::fluid::Fluid;
+use sculith_macros::sculith_block;
 use sculith_world::tick::TickPriority;
 
-#[pumpkin_block("minecraft:barrier")]
+#[sculith_block("minecraft:barrier")]
 pub struct BarrierBlock;
 
 impl BlockBehaviour for BarrierBlock {

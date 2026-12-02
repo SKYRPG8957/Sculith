@@ -1,5 +1,5 @@
 use crate::{generation::proto_chunk::GenerationCache, world::WorldPortalExt};
-use pumpkin_data::{BlockDirection, tag};
+use sculith_data::{BlockDirection, tag};
 use sculith_util::{
     math::position::BlockPos,
     random::{RandomGenerator, RandomImpl},

@@ -37,8 +37,8 @@ impl CommandExecutor for DefaultGamemodeExecutor {
 
         context.source.send_feedback(
             TextComponent::translate_cross(
-                pumpkin_data::translation::java::COMMANDS_DEFAULTGAMEMODE_SUCCESS,
-                pumpkin_data::translation::bedrock::COMMANDS_DEFAULTGAMEMODE_SUCCESS,
+                sculith_data::translation::java::COMMANDS_DEFAULTGAMEMODE_SUCCESS,
+                sculith_data::translation::bedrock::COMMANDS_DEFAULTGAMEMODE_SUCCESS,
                 [TextComponent::translate_cross(
                     gamemode_string.clone(),
                     gamemode_string,

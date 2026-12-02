@@ -1,4 +1,4 @@
-use pumpkin_data::world::EMOTE_COMMAND;
+use sculith_data::world::EMOTE_COMMAND;
 use sculith_util::PermissionLvl;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use sculith_util::text::TextComponent;

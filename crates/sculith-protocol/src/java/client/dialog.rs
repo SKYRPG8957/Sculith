@@ -12,7 +12,7 @@ impl<'a> DialogNBT<'a> {
     }
 
     #[must_use]
-    pub const fn from_nbt(compound: &'a pumpkin_nbt::compound::NbtCompound) -> Self {
+    pub const fn from_nbt(compound: &'a sculith_nbt::compound::NbtCompound) -> Self {
         Self(DialogNBTSource::Nbt(compound))
     }
 
@@ -26,7 +26,7 @@ impl<'a> DialogNBT<'a> {
                 "Serializing Dialog struct to NBT is not supported".to_string(),
             )),
             DialogNBTSource::Nbt(nbt) => {
-                let tag = pumpkin_nbt::tag::NbtTag::Compound((*nbt).clone());
+                let tag = sculith_nbt::tag::NbtTag::Compound((*nbt).clone());
                 write.write_nbt_with_version(Some(&tag), version)?;
                 Ok(())
             }
@@ -36,7 +36,7 @@ impl<'a> DialogNBT<'a> {
 
 pub enum DialogNBTSource<'a> {
     Struct(&'a Dialog),
-    Nbt(&'a pumpkin_nbt::compound::NbtCompound),
+    Nbt(&'a sculith_nbt::compound::NbtCompound),
 }
 
 #[derive(Clone, Debug)]

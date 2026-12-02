@@ -4,7 +4,7 @@ use std::{
     net::SocketAddr,
 };
 
-use pumpkin_nbt::{Nbt, NbtCompound};
+use sculith_nbt::{Nbt, NbtCompound};
 use sculith_util::math::{position::BlockPos, vector2::Vector2, vector3::Vector3};
 
 use crate::{

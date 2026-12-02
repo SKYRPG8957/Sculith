@@ -2,7 +2,7 @@
 
 use crate::chunk_system::chunk_state::StagedChunkEnum;
 use crate::generation::{generator::WorldGenerator, get_world_gen, proto_chunk::ProtoChunk};
-use pumpkin_data::dimension::Dimension;
+use sculith_data::dimension::Dimension;
 use sculith_util::world_seed::Seed;
 
 use super::surface_biomes;
@@ -57,9 +57,9 @@ fn count_dump_mismatches(chunk: &ProtoChunk, expected_data: &[u16], test_name: &
                 }
                 if mismatches < 10 {
                     let y = local_y as i32 + min_y;
-                    let act_block = pumpkin_data::BlockState::from_id(actual).id.to_block().name;
-                    let exp_block = pumpkin_data::BlockState::from_id(
-                        pumpkin_data::BlockStateId::new(expected).unwrap(),
+                    let act_block = sculith_data::BlockState::from_id(actual).id.to_block().name;
+                    let exp_block = sculith_data::BlockState::from_id(
+                        sculith_data::BlockStateId::new(expected).unwrap(),
                     )
                     .id
                     .to_block()
@@ -86,7 +86,7 @@ fn assert_air_above_dumped_window(chunk: &ProtoChunk, expected_data: &[u16], tes
             for z in 0..16usize {
                 let actual = chunk.get_block_state_raw(x as i32, local_y as i32, z as i32);
                 assert!(
-                    pumpkin_data::BlockState::from_id(actual).is_air(),
+                    sculith_data::BlockState::from_id(actual).is_air(),
                     "[{test_name}] Block above the noise window at local ({x}, {}, {z}) is not air",
                     local_y as i32 + min_y
                 );
@@ -165,7 +165,7 @@ fn verify_chunk_biomes(
                 data.z,
                 actual_biome.registry_id,
                 actual_biome.id,
-                pumpkin_data::chunk::Biome::from_id(expected_id)
+                sculith_data::chunk::Biome::from_id(expected_id)
                     .map_or("unknown", |b| b.registry_id),
                 expected_id
             );

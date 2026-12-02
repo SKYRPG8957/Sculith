@@ -1,12 +1,12 @@
 use std::io::{Error, Read};
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::serial::PacketRead;
 
 /// Sent by the client to request cancellation of the matchmaking ticket it currently holds.
 #[derive(Debug)]
-#[packet(pumpkin_data::bedrock_packet::SERVERBOUND_MATCHMAKING_CANCEL)]
+#[packet(sculith_data::bedrock_packet::SERVERBOUND_MATCHMAKING_CANCEL)]
 pub struct SMatchmakingCancel;
 
 impl PacketRead for SMatchmakingCancel {

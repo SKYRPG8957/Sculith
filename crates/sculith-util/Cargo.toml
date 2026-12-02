@@ -6,8 +6,8 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
-pumpkin-nbt.workspace = true
-pumpkin-codecs.workspace = true
+sculith-nbt.workspace = true
+sculith-codecs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 bytes.workspace = true

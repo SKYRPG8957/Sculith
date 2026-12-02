@@ -462,9 +462,9 @@ mod tests {
             },
             tick::scheduler::ChunkTickScheduler,
         };
-        use pumpkin_data::{Block, chunk::ChunkStatus};
-        use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
         use rustc_hash::FxHashMap;
+        use sculith_data::{Block, chunk::ChunkStatus};
+        use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
         use std::sync::{
             Mutex,
             atomic::{AtomicBool, AtomicU64},

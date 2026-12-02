@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
-use pumpkin_data::block_properties::RailShapeStraight;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::{Block, BlockDirection, BlockStateId};
-use pumpkin_macros::pumpkin_block;
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
+use sculith_data::block_properties::RailShapeStraight;
+use sculith_data::entity::EntityType;
+use sculith_data::fluid::Fluid;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::{Block, BlockDirection, BlockStateId};
+use sculith_macros::sculith_block;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
@@ -34,9 +34,9 @@ use super::common::{
     can_place_rail_at, compute_placed_rail_shape, rail_placement_is_valid,
     update_flanking_rails_shape,
 };
-use pumpkin_data::block_properties::DetectorRailProperties;
+use sculith_data::block_properties::DetectorRailProperties;
 
-#[pumpkin_block("minecraft:detector_rail")]
+#[sculith_block("minecraft:detector_rail")]
 pub struct DetectorRailBlock;
 
 fn is_minecart(entity_type: &EntityType) -> bool {

@@ -1,13 +1,13 @@
 use std::io::{Error, Write};
 
 use bytes::Bytes;
-use pumpkin_data::bedrock_voxel_shape::VOXEL_SHAPES;
-use pumpkin_macros::packet;
+use sculith_data::bedrock_voxel_shape::VOXEL_SHAPES;
+use sculith_macros::packet;
 
 use crate::serial::{PacketRead, PacketWrite};
 
 /// Sends collision and selection voxel shapes to the client before `CStartGame`.
-#[packet(pumpkin_data::bedrock_packet::VOXEL_SHAPES)]
+#[packet(sculith_data::bedrock_packet::VOXEL_SHAPES)]
 pub struct CVoxelShapes;
 
 impl PacketWrite for CVoxelShapes {
@@ -18,7 +18,7 @@ impl PacketWrite for CVoxelShapes {
 
 /// Collision and selection voxel shapes parsed from a Bedrock packet.
 #[derive(PacketRead)]
-#[packet(pumpkin_data::bedrock_packet::VOXEL_SHAPES)]
+#[packet(sculith_data::bedrock_packet::VOXEL_SHAPES)]
 pub struct CVoxelShapesPayload {
     pub shapes: Vec<BedrockVoxelShape>,
     pub name_map: Vec<VoxelShapeNameEntry>,
@@ -74,7 +74,7 @@ mod tests {
 
         let mut cursor = Cursor::new(encoded.as_slice());
         let shape_count = VarUInt::read(&mut cursor).unwrap().0 as usize;
-        assert_eq!(shape_count, pumpkin_data::bedrock_voxel_shape::SHAPE_COUNT);
+        assert_eq!(shape_count, sculith_data::bedrock_voxel_shape::SHAPE_COUNT);
 
         for _ in 0..shape_count {
             let x_size = u8::read(&mut cursor).unwrap();
@@ -96,7 +96,7 @@ mod tests {
         let name_map_count = VarUInt::read(&mut cursor).unwrap().0 as usize;
         assert_eq!(
             name_map_count,
-            pumpkin_data::bedrock_voxel_shape::NAME_MAP_COUNT
+            sculith_data::bedrock_voxel_shape::NAME_MAP_COUNT
         );
         let mut empty_handle = None;
         for _ in 0..name_map_count {

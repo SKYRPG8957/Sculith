@@ -3,4 +3,4 @@ pub mod helper;
 
 pub use effects::*;
 pub use helper::EnchantmentHelper;
-pub use pumpkin_data::enchantment::*;
+pub use sculith_data::enchantment::*;

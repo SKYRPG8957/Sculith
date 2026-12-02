@@ -1,6 +1,6 @@
-use pumpkin_data::block_properties::TargetProperties;
-use pumpkin_data::{Block, BlockStateId};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::block_properties::TargetProperties;
+use sculith_data::{Block, BlockStateId};
+use sculith_macros::sculith_block;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::BlockFlags;
@@ -31,7 +31,7 @@ fn get_redstone_strength(hit_pos: &Vector3<f64>) -> u8 {
     power.max(1)
 }
 
-#[pumpkin_block("minecraft:target")]
+#[sculith_block("minecraft:target")]
 pub struct TargetBlock;
 
 impl TargetBlock {
@@ -59,8 +59,8 @@ impl BlockBehaviour for TargetBlock {
             .and_then(|owner| owner.get_player(args.world))
         {
             player.increment_stat(
-                pumpkin_data::statistic::StatisticCategory::Custom,
-                pumpkin_data::statistic::CustomStatistic::TargetHit as i32,
+                sculith_data::statistic::StatisticCategory::Custom,
+                sculith_data::statistic::CustomStatistic::TargetHit as i32,
                 1,
             );
         }

@@ -1,7 +1,7 @@
 use std::{collections::HashMap, io::Cursor};
 
-use pumpkin_data::{Block, BlockState, BlockStateId, Property, biome::Biome};
-use pumpkin_nbt::{
+use sculith_data::{Block, BlockState, BlockStateId, Property, biome::Biome};
+use sculith_nbt::{
     Nbt, NbtCompound,
     deserializer::{NbtReadHelper, NbtReadHelperBedrock, NbtReadHelperBedrockDisk},
     tag::NbtTag,

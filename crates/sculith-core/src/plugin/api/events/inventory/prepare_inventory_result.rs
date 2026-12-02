@@ -1,5 +1,5 @@
 use crate::entity::player::Player;
-use pumpkin_macros::Event;
+use sculith_macros::Event;
 use std::sync::Arc;
 
 /// Generalized event that occurs when an inventory result slot item is prepared.

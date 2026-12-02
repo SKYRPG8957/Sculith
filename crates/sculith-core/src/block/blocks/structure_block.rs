@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::{StructureBlockLikeProperties, StructureblockMode};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::{StructureBlockLikeProperties, StructureblockMode};
+use sculith_macros::sculith_block;
 use sculith_util::{GameMode, PermissionLvl};
 
 use crate::block::blocks::redstone::block_receives_redstone_power;
@@ -12,7 +12,7 @@ use crate::block::{
     BlockBehaviour, NormalUseArgs, OnNeighborUpdateArgs, OnPlaceArgs, PlacedArgs, PlayerPlacedArgs,
 };
 
-#[pumpkin_block("minecraft:structure_block")]
+#[sculith_block("minecraft:structure_block")]
 pub struct StructureBlock;
 
 impl BlockBehaviour for StructureBlock {

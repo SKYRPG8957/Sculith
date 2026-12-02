@@ -6,10 +6,10 @@ use crate::entity::projectile::owner::ProjectileOwner;
 use crate::entity::projectile::{ProjectileHit, ThrownItemEntity};
 use crate::entity::{Entity, EntityBase};
 use crate::server::Server;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::world::WorldEvent;
 use rand::RngExt;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::world::WorldEvent;
 use sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer;
 use sculith_util::math::position::BlockPos;
 
@@ -62,7 +62,7 @@ impl EntityBase for ExperienceBottleEntity {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
 
         entity.set_synced_data(
-            pumpkin_data::tracked_data::experience_bottle::ITEM_STACK,
+            sculith_data::tracked_data::experience_bottle::ITEM_STACK,
             ItemStackSerializer::from(stack.clone()),
         );
     }

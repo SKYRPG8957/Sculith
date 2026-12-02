@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::play::SELECT_ADVANCEMENTS_TAB;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::SELECT_ADVANCEMENTS_TAB;
+use sculith_macros::java_packet;
 use sculith_util::identifier::Identifier;
 
 use crate::ClientPacket;

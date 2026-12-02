@@ -2,8 +2,8 @@ use crate::{
     ServerPacket,
     ser::{NetworkReadSliceExt, ReadingError},
 };
-use pumpkin_data::packet::serverbound::play::RENAME_ITEM;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::RENAME_ITEM;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 #[derive(Debug)]

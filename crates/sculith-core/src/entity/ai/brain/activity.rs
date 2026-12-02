@@ -1,4 +1,4 @@
-use pumpkin_data::environment_attribute::Activity;
+use sculith_data::environment_attribute::Activity;
 
 use super::behavior::BehaviorControl;
 use super::memory::{MemoryModuleId, MemoryStatus};

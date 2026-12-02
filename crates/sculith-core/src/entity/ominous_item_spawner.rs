@@ -3,7 +3,8 @@ use std::sync::{
     atomic::{AtomicI64, Ordering},
 };
 
-use pumpkin_data::{
+use rand::RngExt;
+use sculith_data::{
     damage::DamageType,
     entity::EntityType,
     game_event::GameEvent,
@@ -13,8 +14,7 @@ use pumpkin_data::{
     tracked_data,
     world::WorldEvent,
 };
-use pumpkin_nbt::compound::NbtCompound;
-use rand::RngExt;
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer;
 use sculith_util::math::vector3::Vector3;
 

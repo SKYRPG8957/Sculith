@@ -6,11 +6,11 @@ use crate::entity::Entity;
 use crate::entity::player::Player;
 use crate::entity::projectile::fishing_bobber::FishingBobberEntity;
 use crate::item::{ItemBehaviour, ItemMetadata};
-use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::statistic::StatisticCategory;
+use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::statistic::StatisticCategory;
 use sculith_util::Hand;
 use sculith_util::math::vector3::Vector3;
 

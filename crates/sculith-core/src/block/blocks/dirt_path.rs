@@ -2,17 +2,17 @@ use crate::block::{
     BlockBehaviour, CanPlaceAtArgs, GetStateForNeighborUpdateArgs, OnPlaceArgs,
     OnScheduledTickArgs, PathComputationType,
 };
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockState, BlockStateId,
     tag::{self, Taggable},
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::BlockAccessor;
 use sculith_world::world::BlockFlags;
 
-#[pumpkin_block("minecraft:dirt_path")]
+#[sculith_block("minecraft:dirt_path")]
 pub struct DirtPathBlock;
 
 impl BlockBehaviour for DirtPathBlock {

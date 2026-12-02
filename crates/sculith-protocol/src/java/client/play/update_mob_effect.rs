@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::play::UPDATE_MOB_EFFECT;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::UPDATE_MOB_EFFECT;
+use sculith_macros::java_packet;
 
 use crate::ClientPacket;
 use crate::codec::var_int::VarInt;

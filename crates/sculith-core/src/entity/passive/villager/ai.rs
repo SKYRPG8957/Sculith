@@ -1,8 +1,8 @@
-use pumpkin_data::block_properties::WhiteBedLikeProperties as BedProperties;
-use pumpkin_data::entity::{EntityStatus, EntityType, MobCategory};
-use pumpkin_data::environment_attribute::Activity;
-use pumpkin_data::poi_type::PoiType;
-use pumpkin_data::tag::{Block as BlockTag, Taggable};
+use sculith_data::block_properties::WhiteBedLikeProperties as BedProperties;
+use sculith_data::entity::{EntityStatus, EntityType, MobCategory};
+use sculith_data::environment_attribute::Activity;
+use sculith_data::poi_type::PoiType;
+use sculith_data::tag::{Block as BlockTag, Taggable};
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
 use sculith_util::math::position::BlockPos;
 
@@ -784,7 +784,7 @@ mod tests {
     use std::sync::Arc;
     use std::sync::atomic::Ordering::Relaxed;
 
-    use pumpkin_data::dimension::Dimension;
+    use sculith_data::dimension::Dimension;
     use sculith_util::math::position::BlockPos;
     use sculith_util::math::vector3::Vector3;
 

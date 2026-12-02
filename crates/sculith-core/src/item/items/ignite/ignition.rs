@@ -1,8 +1,8 @@
 use crate::block::blocks::fire::FireBlockBase;
 use crate::block::blocks::fire::fire::FireBlock;
 use crate::world::World;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockStateId, tag};
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockStateId, tag};
 use sculith_util::math::position::BlockPos;
 use std::sync::Arc;
 
@@ -56,13 +56,13 @@ fn can_be_lit(block: &Block, state_id: BlockStateId) -> Option<BlockStateId> {
 
     if props
         .iter()
-        .any(|p| matches!(p, pumpkin_data::Property::Waterlogged(true)))
+        .any(|p| matches!(p, sculith_data::Property::Waterlogged(true)))
     {
         return None;
     }
 
     let value = props.iter_mut().find_map(|p| match p {
-        pumpkin_data::Property::Lit(lit) => Some(lit),
+        sculith_data::Property::Lit(lit) => Some(lit),
         _ => None,
     })?;
     if *value {

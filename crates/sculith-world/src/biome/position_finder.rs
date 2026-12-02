@@ -1,4 +1,4 @@
-use pumpkin_data::chunk::{
+use sculith_data::chunk::{
     Parameter, ParameterPoint, TargetPoint, quantize_coord, unquantize_coord,
 };
 use sculith_util::math::position::BlockPos;

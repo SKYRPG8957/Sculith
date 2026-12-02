@@ -435,7 +435,7 @@ impl GoalSelector {
 mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-    use pumpkin_data::entity::EntityType;
+    use sculith_data::entity::EntityType;
     use sculith_util::math::vector3::Vector3;
 
     use super::*;

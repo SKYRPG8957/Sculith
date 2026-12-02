@@ -2,8 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
-use pumpkin_data::item::Item;
-use pumpkin_data::villager::{
+use sculith_data::item::Item;
+use sculith_data::villager::{
     VillagerTrade, VillagerTradeModifier, VillagerTradeSet, VillagerType,
 };
 use serde::{Deserialize, Serialize};

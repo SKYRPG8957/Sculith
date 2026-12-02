@@ -1,8 +1,8 @@
 use std::collections::VecDeque;
 use std::f64::consts::FRAC_PI_2;
 
-use pumpkin_data::poi_type::PoiType;
-use pumpkin_data::tag::{PointOfInterestType, Taggable};
+use sculith_data::poi_type::PoiType;
+use sculith_data::tag::{PointOfInterestType, Taggable};
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::poi::Occupancy;

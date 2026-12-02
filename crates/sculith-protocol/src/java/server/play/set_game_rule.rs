@@ -1,5 +1,5 @@
-use pumpkin_data::packet::serverbound::play::SET_GAME_RULE;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::SET_GAME_RULE;
+use sculith_macros::java_packet;
 
 use crate::{
     ServerPacket,
@@ -23,7 +23,7 @@ impl<'a> ServerPacket<'a> for SSetGameRule<'a> {
         let count = bytebuf.get_var_int()?.0 as usize;
         // Vanilla puts no limit on this count, so only the pre-allocation is capped.
         let mut entries =
-            Vec::with_capacity(count.min(pumpkin_data::game_rules::GameRule::all().len()));
+            Vec::with_capacity(count.min(sculith_data::game_rules::GameRule::all().len()));
         for _ in 0..count {
             let game_rule_key = bytebuf.get_str_borrowed()?;
             let value = bytebuf.get_str_borrowed()?;

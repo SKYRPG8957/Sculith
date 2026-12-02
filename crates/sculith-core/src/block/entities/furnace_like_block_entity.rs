@@ -1,8 +1,8 @@
-use pumpkin_data::{item_stack::ItemStack, recipes::CookingRecipe};
+use sculith_data::{item_stack::ItemStack, recipes::CookingRecipe};
 
 use crate::block::entities::{BlockEntity, PropertyDelegate};
-pub use pumpkin_inventory::ExperienceContainer;
-use pumpkin_inventory::{Clearable, Inventory};
+pub use sculith_inventory::ExperienceContainer;
+use sculith_inventory::{Clearable, Inventory};
 
 /// Trait for extracting smelting experience from cooking block entities.
 pub trait CookingBlockEntityBase:
@@ -99,7 +99,7 @@ macro_rules! impl_cooking_block_entity_base {
                 self.get_lit_time_remaining() > 0
             }
 
-            fn add_recipe_used(&self, recipe: &pumpkin_data::recipes::CookingRecipe) {
+            fn add_recipe_used(&self, recipe: &sculith_data::recipes::CookingRecipe) {
                 // Track recipe usage by recipe ID for XP calculation
                 let recipe_id = recipe.recipe_id.to_string();
                 let mut recipes = self
@@ -118,7 +118,7 @@ macro_rules! impl_cooking_block_entity_base {
                 let mut total_xp: f32 = 0.0;
                 for (recipe_id, count) in recipes.iter() {
                     // Look up the recipe's XP value
-                    if let Some(xp) = pumpkin_data::recipes::get_recipe_experience(recipe_id) {
+                    if let Some(xp) = sculith_data::recipes::get_recipe_experience(recipe_id) {
                         total_xp += xp * (*count as f32);
                     }
                 }
@@ -128,7 +128,7 @@ macro_rules! impl_cooking_block_entity_base {
 
             fn can_accept_recipe_output(
                 &self,
-                recipe: Option<&pumpkin_data::recipes::CookingRecipe>,
+                recipe: Option<&sculith_data::recipes::CookingRecipe>,
                 max_count: u8,
             ) -> bool {
                 let Some(recipe) = recipe else { return false };
@@ -143,7 +143,7 @@ macro_rules! impl_cooking_block_entity_base {
                     return !is_top_items_empty;
                 }
 
-                if let Some(recipe_output_item) = pumpkin_data::item::Item::from_registry_key(
+                if let Some(recipe_output_item) = sculith_data::item::Item::from_registry_key(
                     recipe
                         .result
                         .id
@@ -158,7 +158,7 @@ macro_rules! impl_cooking_block_entity_base {
                 }
                 false
             }
-            fn craft_recipe(&self, recipe: Option<&pumpkin_data::recipes::CookingRecipe>) -> bool {
+            fn craft_recipe(&self, recipe: Option<&sculith_data::recipes::CookingRecipe>) -> bool {
                 let can_accept_output =
                     self.can_accept_recipe_output(recipe, self.get_max_count_per_stack());
                 if let Some(recipe) = recipe {
@@ -166,7 +166,7 @@ macro_rules! impl_cooking_block_entity_base {
                         let Ok(mut items) = self.items.try_write() else {
                             return false;
                         };
-                        let Some(output_item) = pumpkin_data::item::Item::from_registry_key(
+                        let Some(output_item) = sculith_data::item::Item::from_registry_key(
                             recipe
                                 .result
                                 .id
@@ -186,11 +186,11 @@ macro_rules! impl_cooking_block_entity_base {
                         // Track recipe usage for XP calculation (vanilla RecipesUsed format)
                         self.add_recipe_used(recipe);
 
-                        if items[0].item.id == pumpkin_data::item::Item::WET_SPONGE.id
+                        if items[0].item.id == sculith_data::item::Item::WET_SPONGE.id
                             && !items[1].is_empty()
-                            && items[1].item.id == pumpkin_data::item::Item::BUCKET.id
+                            && items[1].item.id == sculith_data::item::Item::BUCKET.id
                         {
-                            items[1] = ItemStack::new(1, &pumpkin_data::item::Item::WATER_BUCKET);
+                            items[1] = ItemStack::new(1, &sculith_data::item::Item::WATER_BUCKET);
                         }
 
                         items[0].decrement(1);
@@ -239,7 +239,7 @@ macro_rules! impl_property_delegate_for_cooking {
 #[macro_export]
 macro_rules! impl_clearable_for_cooking {
     ($struct_name:ty) => {
-        impl pumpkin_inventory::Clearable for $struct_name {
+        impl sculith_inventory::Clearable for $struct_name {
             fn clear(&self) {
                 let mut items = self
                     .items
@@ -269,7 +269,7 @@ macro_rules! impl_experience_container_for_cooking {
 #[macro_export]
 macro_rules! impl_inventory_for_cooking {
     ($struct_name:ty, $recipe_kind:expr) => {
-        impl pumpkin_inventory::Inventory for $struct_name {
+        impl sculith_inventory::Inventory for $struct_name {
             fn size(&self) -> usize {
                 Self::INVENTORY_SIZE
             }
@@ -325,7 +325,7 @@ macro_rules! impl_inventory_for_cooking {
                 items[slot] = stack.clone();
 
                 if slot == 0 && !is_same_item {
-                    if let Some(recipe) = pumpkin_data::recipes::get_cooking_recipe_with_ingredient(
+                    if let Some(recipe) = sculith_data::recipes::get_cooking_recipe_with_ingredient(
                         stack.item,
                         $recipe_kind,
                     ) {
@@ -352,10 +352,10 @@ macro_rules! impl_inventory_for_cooking {
                 match slot {
                     2 => false,
                     1 => stack
-                        .get_data_component::<pumpkin_data::data_component_impl::CookingFuelImpl>()
+                        .get_data_component::<sculith_data::data_component_impl::CookingFuelImpl>()
                         .is_some()
-                        || (stack.item.id == pumpkin_data::item::Item::BUCKET.id
-                            && self.get_stack(1).item.id != pumpkin_data::item::Item::BUCKET.id),
+                        || (stack.item.id == sculith_data::item::Item::BUCKET.id
+                            && self.get_stack(1).item.id != sculith_data::item::Item::BUCKET.id),
                     _ => slot < Self::INVENTORY_SIZE,
                 }
             }
@@ -366,11 +366,11 @@ macro_rules! impl_inventory_for_cooking {
 
             fn get_slots_for_face(
                 &self,
-                direction: pumpkin_data::BlockDirection,
+                direction: sculith_data::BlockDirection,
             ) -> &'static [usize] {
                 match direction {
-                    pumpkin_data::BlockDirection::Down => &[2, 1],
-                    pumpkin_data::BlockDirection::Up => &[0],
+                    sculith_data::BlockDirection::Down => &[2, 1],
+                    sculith_data::BlockDirection::Up => &[0],
                     _ => &[1],
                 }
             }
@@ -379,13 +379,13 @@ macro_rules! impl_inventory_for_cooking {
                 &self,
                 slot: usize,
                 stack: &ItemStack,
-                direction: pumpkin_data::BlockDirection,
+                direction: sculith_data::BlockDirection,
             ) -> bool {
-                use pumpkin_data::tag::Taggable;
-                if direction == pumpkin_data::BlockDirection::Down && slot == 1 {
+                use sculith_data::tag::Taggable;
+                if direction == sculith_data::BlockDirection::Down && slot == 1 {
                     stack
                         .item
-                        .has_tag(&pumpkin_data::tag::Item::MINECRAFT_FURNACE_FUEL_BOTTOM_TAKEABLE)
+                        .has_tag(&sculith_data::tag::Item::MINECRAFT_FURNACE_FUEL_BOTTOM_TAKEABLE)
                 } else {
                     true
                 }
@@ -421,7 +421,7 @@ macro_rules! impl_block_entity_for_cooking {
 
                 let is_top_items_empty = top_item.is_empty();
 
-                let furnace_recipe = pumpkin_data::recipes::get_cooking_recipe_with_ingredient(
+                let furnace_recipe = sculith_data::recipes::get_cooking_recipe_with_ingredient(
                     top_item.item,
                     $recipe_kind,
                 );
@@ -437,7 +437,7 @@ macro_rules! impl_block_entity_for_cooking {
                             CookingRecipeKind::Blasting | CookingRecipeKind::Smoking
                         );
                         let fuel_component = bottom_item
-                            .get_data_component::<pumpkin_data::data_component_impl::CookingFuelImpl>();
+                            .get_data_component::<sculith_data::data_component_impl::CookingFuelImpl>();
                         let adjusted_fuel_ticks = fuel_component
                             .map_or(0, |fuel| fuel.get_burn_ticks(is_fast));
 
@@ -476,7 +476,7 @@ macro_rules! impl_block_entity_for_cooking {
                                                 let entity = $crate::entity::Entity::new(
                                                     world.clone(),
                                                     pos,
-                                                    &pumpkin_data::entity::EntityType::ITEM,
+                                                    &sculith_data::entity::EntityType::ITEM,
                                                 );
                                                 world.spawn_entity(std::sync::Arc::new(
                                                     $crate::entity::item::ItemEntity::new(
@@ -565,7 +565,7 @@ macro_rules! impl_block_entity_for_cooking {
                     let (furnace_block, furnace_block_state) =
                         world.get_block_and_state(&self.position);
                     let mut props =
-                        pumpkin_data::block_properties::FurnaceLikeProperties::from_state_id(furnace_block_state.id);
+                        sculith_data::block_properties::FurnaceLikeProperties::from_state_id(furnace_block_state.id);
 
                     props.lit = self.is_burning();
                     world.set_block_state(
@@ -588,7 +588,7 @@ macro_rules! impl_block_entity_for_cooking {
                 self.position
             }
 
-            fn from_nbt(nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+            fn from_nbt(nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
             where
                 Self: Sized,
             {
@@ -612,7 +612,7 @@ macro_rules! impl_block_entity_for_cooking {
                 let mut recipes_used_map = HashMap::new();
                 if let Some(recipes_compound) = nbt.get_compound("RecipesUsed") {
                     for (recipe_id, tag) in &recipes_compound.child_tags {
-                        if let pumpkin_nbt::tag::NbtTag::Int(count) = tag {
+                        if let sculith_nbt::tag::NbtTag::Int(count) = tag {
                             recipes_used_map.insert(recipe_id.to_string(), *count as u32);
                         }
                     }
@@ -630,12 +630,12 @@ macro_rules! impl_block_entity_for_cooking {
                     recipes_used: std::sync::Mutex::new(recipes_used_map),
                     metadata: $crate::block::entities::ContainerMetadata::from_nbt(nbt),
                 };
-                pumpkin_inventory::sync_read_items_from_nbt(nbt, furnace.items.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner));
+                sculith_inventory::sync_read_items_from_nbt(nbt, furnace.items.get_mut().unwrap_or_else(std::sync::PoisonError::into_inner));
 
                 furnace
             }
 
-            fn write_nbt(&self, nbt: &mut pumpkin_nbt::compound::NbtCompound) {
+            fn write_nbt(&self, nbt: &mut sculith_nbt::compound::NbtCompound) {
                 nbt.put_short("cooking_total_time", self.get_cooking_total_time() as i16);
                 nbt.put_short("cooking_time_spent", self.get_cooking_time_spent() as i16);
                 nbt.put_short("lit_total_time", self.get_lit_total_time() as i16);
@@ -648,16 +648,16 @@ macro_rules! impl_block_entity_for_cooking {
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     if !recipes.is_empty() {
-                        let mut recipes_compound = pumpkin_nbt::compound::NbtCompound::new();
+                        let mut recipes_compound = sculith_nbt::compound::NbtCompound::new();
                         for (recipe_id, count) in recipes.iter() {
                             recipes_compound.put(
                                 recipe_id.as_str(),
-                                pumpkin_nbt::tag::NbtTag::Int(*count as i32),
+                                sculith_nbt::tag::NbtTag::Int(*count as i32),
                             );
                         }
                         nbt.put(
                             "RecipesUsed",
-                            pumpkin_nbt::tag::NbtTag::Compound(recipes_compound),
+                            sculith_nbt::tag::NbtTag::Compound(recipes_compound),
                         );
                     }
                 }
@@ -688,7 +688,7 @@ macro_rules! impl_block_entity_for_cooking {
                 $crate::block::entities::collect_container_items_from_slice(&*items, stack);
             }
 
-            fn get_lock(&self) -> Option<pumpkin_data::data_component_impl::LockImpl> {
+            fn get_lock(&self) -> Option<sculith_data::data_component_impl::LockImpl> {
                 self.metadata.get_lock()
             }
 
@@ -698,7 +698,7 @@ macro_rules! impl_block_entity_for_cooking {
 
             fn get_inventory(
                 self: Arc<Self>,
-            ) -> Option<Arc<dyn pumpkin_inventory::Inventory>> {
+            ) -> Option<Arc<dyn sculith_inventory::Inventory>> {
                 Some(self)
             }
 
@@ -715,8 +715,8 @@ macro_rules! impl_block_entity_for_cooking {
                 self.dirty.load(Ordering::Relaxed)
             }
 
-            fn chunk_data_nbt(&self) -> Option<pumpkin_nbt::compound::NbtCompound> {
-                let mut nbt = pumpkin_nbt::compound::NbtCompound::new();
+            fn chunk_data_nbt(&self) -> Option<sculith_nbt::compound::NbtCompound> {
+                let mut nbt = sculith_nbt::compound::NbtCompound::new();
                 nbt.put_short("cooking_total_time", self.get_cooking_total_time() as i16);
                 nbt.put_short("cooking_time_spent", self.get_cooking_time_spent() as i16);
                 nbt.put_short("lit_total_time", self.get_lit_total_time() as i16);
@@ -724,31 +724,31 @@ macro_rules! impl_block_entity_for_cooking {
 
                 if let Ok(recipes) = self.recipes_used.lock() {
                     if !recipes.is_empty() {
-                        let mut recipes_compound = pumpkin_nbt::compound::NbtCompound::new();
+                        let mut recipes_compound = sculith_nbt::compound::NbtCompound::new();
                         for (recipe_id, count) in recipes.iter() {
                             recipes_compound.put(
                                 recipe_id.as_str(),
-                                pumpkin_nbt::tag::NbtTag::Int(*count as i32),
+                                sculith_nbt::tag::NbtTag::Int(*count as i32),
                             );
                         }
                         nbt.put(
                             "RecipesUsed",
-                            pumpkin_nbt::tag::NbtTag::Compound(recipes_compound),
+                            sculith_nbt::tag::NbtTag::Compound(recipes_compound),
                         );
                     }
                 }
 
                 if let Ok(guard) = self.items.try_read() {
-                    pumpkin_inventory::sync_write_items_to_nbt(&*guard, &mut nbt);
+                    sculith_inventory::sync_write_items_to_nbt(&*guard, &mut nbt);
                 }
                 Some(nbt)
             }
 
-            fn bedrock_block_actor_data(&self, _state_id: pumpkin_data::BlockStateId) -> Option<pumpkin_nbt::compound::NbtCompound> {
+            fn bedrock_block_actor_data(&self, _state_id: sculith_data::BlockStateId) -> Option<sculith_nbt::compound::NbtCompound> {
                 let bedrock_id = match $recipe_kind {
-                    pumpkin_data::recipes::CookingRecipeKind::Smelting => "Furnace",
-                    pumpkin_data::recipes::CookingRecipeKind::Blasting => "BlastFurnace",
-                    pumpkin_data::recipes::CookingRecipeKind::Smoking => "Smoker",
+                    sculith_data::recipes::CookingRecipeKind::Smelting => "Furnace",
+                    sculith_data::recipes::CookingRecipeKind::Blasting => "BlastFurnace",
+                    sculith_data::recipes::CookingRecipeKind::Smoking => "Smoker",
                     _ => "Furnace",
                 };
                 Some($crate::block::entities::furnace_like_block_entity::build_furnace_actor(
@@ -797,7 +797,7 @@ pub fn build_furnace_actor(
     lit_total: u16,
     stored_xp: i32,
     custom_name: Option<&str>,
-) -> pumpkin_nbt::compound::NbtCompound {
+) -> sculith_nbt::compound::NbtCompound {
     super::bedrock::BedrockBlockActorBuilder::new(id, position)
         .custom_name(custom_name)
         .put_short("BurnTime", lit_remaining as i16)

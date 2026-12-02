@@ -1,6 +1,6 @@
-use pumpkin_data::dimension::Dimension;
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
+use sculith_data::dimension::Dimension;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use sculith_util::math::position::BlockPos;
 
 use rustc_hash::FxHashSet;

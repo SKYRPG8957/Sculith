@@ -3,12 +3,12 @@ use crate::entity::living::RegionalActorDelivery;
 use crate::entity::player::Player;
 use crate::server::TickDeadline;
 use crate::world::World;
-use pumpkin_data::block_properties::is_air;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_data::entity::EntityPose;
-use pumpkin_data::tracked_data::entity::DATA_AIR_SUPPLY_ID;
-use pumpkin_data::{Block, BlockStateId};
+use sculith_data::block_properties::is_air;
+use sculith_data::damage::DamageType;
+use sculith_data::effect::StatusEffect;
+use sculith_data::entity::EntityPose;
+use sculith_data::tracked_data::entity::DATA_AIR_SUPPLY_ID;
+use sculith_data::{Block, BlockStateId};
 use sculith_protocol::bedrock::client::set_actor_data::{
     MetadataValue, SyncedActorDataList, entity_data_key,
 };
@@ -340,7 +340,7 @@ mod tests {
             BreathManager::regional_air(source, 12, EntityPose::Standing, 64.95, 64),
             None
         );
-        let flowing = pumpkin_data::block_properties::WaterLikeProperties { level: 1 }
+        let flowing = sculith_data::block_properties::WaterLikeProperties { level: 1 }
             .to_state_id(&Block::WATER);
         assert_eq!(
             BreathManager::regional_air(flowing, 12, EntityPose::Standing, 64.125, 64),

@@ -3,12 +3,12 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI32, Ordering},
 };
 
-use pumpkin_data::Block;
-use pumpkin_data::BlockState;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tracked_data;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::Block;
+use sculith_data::BlockState;
+use sculith_data::entity::EntityType;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tracked_data;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 
 use crate::entity::ai::target_match::TargetMatch;
@@ -159,8 +159,8 @@ impl PiglinBruteEntity {
 }
 
 impl Mob for PiglinBruteEntity {
-    fn wants_to_pick_up(&self, stack: &pumpkin_data::item_stack::ItemStack) -> bool {
-        stack.item.id == pumpkin_data::item::Item::GOLDEN_AXE.id && self.can_hold_item(stack)
+    fn wants_to_pick_up(&self, stack: &sculith_data::item_stack::ItemStack) -> bool {
+        stack.item.id == sculith_data::item::Item::GOLDEN_AXE.id && self.can_hold_item(stack)
     }
 
     fn mob_play_step_sound(&self, _pos: &BlockPos, _state: &BlockState) {

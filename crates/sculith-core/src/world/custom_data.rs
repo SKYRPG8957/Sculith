@@ -4,7 +4,7 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use pumpkin_nbt::{
+use sculith_nbt::{
     COMPOUND_ID, Nbt,
     compound::NbtCompound,
     deserializer::{NbtReadHelper, NbtReadHelperJava},

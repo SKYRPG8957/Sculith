@@ -1,13 +1,13 @@
 // Last verified for v2169
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use sculith_util::math::position::BlockPos;
 
 use crate::{codec::var_uint::VarUInt, serial::PacketWrite};
 
 /// Updates a single block state client-side without retransmitting the entire chunk.
 #[derive(PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::UPDATE_BLOCK)]
+#[packet(sculith_data::bedrock_packet::UPDATE_BLOCK)]
 pub struct CUpdateBlock {
     /// World coordinates where the block state is being updated.
     pub block_position: BlockPos,

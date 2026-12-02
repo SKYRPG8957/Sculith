@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use pumpkin_data::Block;
-use pumpkin_data::BlockStateId;
-use pumpkin_macros::{Event, cancellable};
+use sculith_data::Block;
+use sculith_data::BlockStateId;
+use sculith_macros::{Event, cancellable};
 use sculith_util::math::position::BlockPos;
 
 use crate::world::World;

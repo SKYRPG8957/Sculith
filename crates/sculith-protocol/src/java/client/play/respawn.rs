@@ -1,5 +1,5 @@
-use pumpkin_data::{dimension::Dimension, packet::clientbound::play::RESPAWN};
-use pumpkin_macros::java_packet;
+use sculith_data::{dimension::Dimension, packet::clientbound::play::RESPAWN};
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 use crate::{
@@ -77,7 +77,7 @@ impl ClientPacket for CRespawn {
                     *version,
                     self.player_spawn_info.dimension.minecraft_name,
                 );
-                let dim_bytes = pumpkin_nbt::Nbt::new(String::new(), dim_type_compound).write();
+                let dim_bytes = sculith_nbt::Nbt::new(String::new(), dim_type_compound).write();
                 write.write_all(&dim_bytes)?;
             } else {
                 write.write_string(self.player_spawn_info.dimension.minecraft_name)?;
@@ -161,8 +161,8 @@ impl<'a> ServerPacket<'a> for CRespawn {
         if !v1_20_2 {
             let dimension = if v1_16_2 && *version < JavaMinecraftVersion::V_1_19 {
                 let mut cursor = std::io::Cursor::new(*read);
-                let mut reader = pumpkin_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
-                let _nbt = pumpkin_nbt::Nbt::read(&mut reader).map_err(|e| {
+                let mut reader = sculith_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
+                let _nbt = sculith_nbt::Nbt::read(&mut reader).map_err(|e| {
                     ReadingError::Message(format!("Invalid dimension type NBT: {e}"))
                 })?;
                 let bytes_read = cursor.position() as usize;

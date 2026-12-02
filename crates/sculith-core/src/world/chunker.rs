@@ -59,7 +59,7 @@ pub fn is_within_chebyshev_distance(
 fn bedrock_view(old: Cylindrical, pos: BlockPos, distance: NonZero<u8>) -> Cylindrical {
     let actual = pos.chunk_position();
     let radius = distance.get();
-    if !(4..=pumpkin_data::chunk_view_lut::MAX_VIEW_DISTANCE - 2).contains(&radius) {
+    if !(4..=sculith_data::chunk_view_lut::MAX_VIEW_DISTANCE - 2).contains(&radius) {
         return Cylindrical::new(actual, distance);
     }
     let retained_radius = distance.saturating_add(2);

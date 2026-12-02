@@ -1,6 +1,6 @@
 // Last verified for v2169
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use sculith_util::math::position::BlockPos;
 
 use crate::{
@@ -10,7 +10,7 @@ use crate::{
 
 /// Player actions sent by the client, or a dimension-change acknowledgement sent by the server.
 #[derive(Debug, PacketRead, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::PLAYER_ACTION)]
+#[packet(sculith_data::bedrock_packet::PLAYER_ACTION)]
 pub struct SPlayerAction {
     /// Runtime entity ID of the executing player.
     pub player_runtime_id: VarULong,

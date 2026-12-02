@@ -1,6 +1,6 @@
-use pumpkin_data::block_properties::TestBlockLikeProperties;
-use pumpkin_data::{Block, BlockStateId};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::block_properties::TestBlockLikeProperties;
+use sculith_data::{Block, BlockStateId};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::BlockFlags;
@@ -43,12 +43,12 @@ impl TestBlockMode {
     }
 
     #[must_use]
-    pub const fn to_block_property(self) -> pumpkin_data::block_properties::TestBlockMode {
+    pub const fn to_block_property(self) -> sculith_data::block_properties::TestBlockMode {
         match self {
-            Self::Start => pumpkin_data::block_properties::TestBlockMode::Start,
-            Self::Log => pumpkin_data::block_properties::TestBlockMode::Log,
-            Self::Fail => pumpkin_data::block_properties::TestBlockMode::Fail,
-            Self::Accept => pumpkin_data::block_properties::TestBlockMode::Accept,
+            Self::Start => sculith_data::block_properties::TestBlockMode::Start,
+            Self::Log => sculith_data::block_properties::TestBlockMode::Log,
+            Self::Fail => sculith_data::block_properties::TestBlockMode::Fail,
+            Self::Accept => sculith_data::block_properties::TestBlockMode::Accept,
         }
     }
 
@@ -62,11 +62,11 @@ impl TestBlockMode {
             .to_props()
             .into_iter()
             .find_map(|p| match p {
-                pumpkin_data::Property::TestBlockMode(mode) => Some(match mode {
-                    pumpkin_data::block_properties::TestBlockMode::Start => Self::Start,
-                    pumpkin_data::block_properties::TestBlockMode::Log => Self::Log,
-                    pumpkin_data::block_properties::TestBlockMode::Fail => Self::Fail,
-                    pumpkin_data::block_properties::TestBlockMode::Accept => Self::Accept,
+                sculith_data::Property::TestBlockMode(mode) => Some(match mode {
+                    sculith_data::block_properties::TestBlockMode::Start => Self::Start,
+                    sculith_data::block_properties::TestBlockMode::Log => Self::Log,
+                    sculith_data::block_properties::TestBlockMode::Fail => Self::Fail,
+                    sculith_data::block_properties::TestBlockMode::Accept => Self::Accept,
                 }),
                 _ => None,
             })
@@ -272,7 +272,7 @@ impl TestBlockBlockEntity {
         let message = self.message();
         if !message.trim().is_empty() {
             info!(
-                target: "pumpkin::gametest",
+                target: "sculith::gametest",
                 mode = mode.serialized_name(),
                 position = %self.position,
                 message = %message,

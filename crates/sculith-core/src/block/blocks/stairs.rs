@@ -1,11 +1,11 @@
 use crate::entity::EntityBase;
-use pumpkin_data::block_properties::Half;
-use pumpkin_data::block_properties::HorizontalFacing;
-use pumpkin_data::block_properties::StairsShape;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockDirection, BlockState, BlockStateId, Mirror, Rotation, tag};
-use pumpkin_macros::pumpkin_block_from_tag;
+use sculith_data::block_properties::Half;
+use sculith_data::block_properties::HorizontalFacing;
+use sculith_data::block_properties::StairsShape;
+use sculith_data::fluid::Fluid;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockDirection, BlockState, BlockStateId, Mirror, Rotation, tag};
+use sculith_macros::sculith_block_from_tag;
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
 
@@ -14,9 +14,9 @@ use crate::block::{
 };
 use crate::world::World;
 
-type StairsProperties = pumpkin_data::block_properties::WhiteWoolStairsLikeProperties;
+type StairsProperties = sculith_data::block_properties::WhiteWoolStairsLikeProperties;
 
-#[pumpkin_block_from_tag("minecraft:stairs")]
+#[sculith_block_from_tag("minecraft:stairs")]
 pub struct StairBlock;
 
 impl BlockBehaviour for StairBlock {

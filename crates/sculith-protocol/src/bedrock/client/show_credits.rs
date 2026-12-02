@@ -4,11 +4,11 @@ use crate::{
     codec::{var_int::VarInt, var_ulong::VarULong},
     serial::PacketWrite,
 };
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 /// Displays or dismisses the end-game rolling credits screen.
 #[derive(PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::SHOW_CREDITS)]
+#[packet(sculith_data::bedrock_packet::SHOW_CREDITS)]
 pub struct CShowCredits {
     /// Runtime entity identifier of the player viewing the credits.
     pub player_runtime_id: VarULong,

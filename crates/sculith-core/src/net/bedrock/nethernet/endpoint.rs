@@ -11,7 +11,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use pumpkin_auth::{jwt::Jwks, p384::ecdsa::SigningKey};
+use sculith_auth::{jwt::Jwks, p384::ecdsa::SigningKey};
 use sculith_world::{CURRENT_BEDROCK_MC_PROTOCOL, CURRENT_BEDROCK_MC_VERSION};
 use serde::Serialize;
 use tokio::{

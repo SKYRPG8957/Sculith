@@ -57,9 +57,9 @@ impl Cylindrical {
     #[inline]
     pub const fn get_offsets(view_distance: u8) -> &'static [(i8, i8)] {
         let vd = view_distance as usize;
-        let max = pumpkin_data::chunk_view_lut::MAX_VIEW_DISTANCE as usize;
+        let max = sculith_data::chunk_view_lut::MAX_VIEW_DISTANCE as usize;
         let idx = if vd < max { vd } else { max };
-        pumpkin_data::chunk_view_lut::CHUNK_VIEW_LUT[idx]
+        sculith_data::chunk_view_lut::CHUNK_VIEW_LUT[idx]
     }
 
     /// Returns an iterator of all chunks within this cylinder using the precomputed LUT

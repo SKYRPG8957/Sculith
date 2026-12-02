@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
-use pumpkin_data::block_properties::{
+use rand::RngExt;
+use sculith_data::block_properties::{
     GrassBlockLikeProperties, SnowLikeProperties, WaterLikeProperties,
 };
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::{Block, BlockDirection, BlockId, BlockState, BlockStateId};
-use rand::RngExt;
+use sculith_data::tag::{self, Taggable};
+use sculith_data::{Block, BlockDirection, BlockId, BlockState, BlockStateId};
 use sculith_util::math::position::BlockPos;
 use sculith_world::lighting::LightEngine;
 use sculith_world::world::BlockFlags;

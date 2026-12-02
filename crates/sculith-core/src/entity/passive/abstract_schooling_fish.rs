@@ -174,7 +174,7 @@ macro_rules! impl_schooling_fish {
 mod tests {
     use super::*;
     use crate::entity::{ai::test_support::world, r#type::from_type};
-    use pumpkin_data::entity::EntityType;
+    use sculith_data::entity::EntityType;
     use sculith_util::math::vector3::Vector3;
     use uuid::Uuid;
 

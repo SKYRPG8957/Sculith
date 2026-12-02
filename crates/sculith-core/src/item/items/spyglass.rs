@@ -2,9 +2,9 @@ use std::any::Any;
 
 use crate::entity::player::Player;
 use crate::item::{ItemBehaviour, ItemMetadata};
-use pumpkin_data::item::Item;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::statistic::StatisticCategory;
+use sculith_data::item::Item;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::statistic::StatisticCategory;
 use sculith_util::Hand;
 
 pub struct SpyglassItem;
@@ -51,7 +51,7 @@ impl ItemBehaviour for SpyglassItem {
             .set_active_hand(hand, stack, Self::USE_DURATION);
     }
 
-    fn on_stopped_using(&self, _stack: &pumpkin_data::item_stack::ItemStack, player: &Player) {
+    fn on_stopped_using(&self, _stack: &sculith_data::item_stack::ItemStack, player: &Player) {
         player.world().play_sound_fine(
             Sound::ItemSpyglassStopUsing,
             SoundCategory::Players,

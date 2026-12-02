@@ -1,7 +1,7 @@
-pub use pumpkin_data::statistic::{CustomStatistic, StatisticCategory};
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
 use rustc_hash::FxHashMap;
+pub use sculith_data::statistic::{CustomStatistic, StatisticCategory};
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 
 #[derive(Default)]
 pub struct Statistics {

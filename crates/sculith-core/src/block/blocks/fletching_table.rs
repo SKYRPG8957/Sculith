@@ -1,9 +1,9 @@
 use crate::block::registry::BlockActionResult;
 use crate::block::{BlockBehaviour, NormalUseArgs};
 
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 
-#[pumpkin_block("minecraft:fletching_table")]
+#[sculith_block("minecraft:fletching_table")]
 pub struct FletchingTableBlock;
 
 impl BlockBehaviour for FletchingTableBlock {

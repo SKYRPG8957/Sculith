@@ -12,7 +12,8 @@ use crate::{
     },
     world::World,
 };
-use pumpkin_data::{
+use rand::RngExt;
+use sculith_data::{
     Block, BlockDirection, BlockId, BlockState, BlockStateId,
     block_properties::{PointedDripstoneLikeProperties, SpeleothemThickness, VerticalDirection},
     entity::EntityType,
@@ -21,8 +22,7 @@ use pumpkin_data::{
     tag::{self, Taggable},
     world::WorldEvent,
 };
-use pumpkin_macros::pumpkin_block_from_tag;
-use rand::RngExt;
+use sculith_macros::sculith_block_from_tag;
 use sculith_util::math::{boundingbox::BoundingBox, position::BlockPos};
 use sculith_world::{
     tick::TickPriority,
@@ -46,7 +46,7 @@ pub(crate) enum CauldronDripFluid {
     Lava,
 }
 
-#[pumpkin_block_from_tag("minecraft:speleothems")]
+#[sculith_block_from_tag("minecraft:speleothems")]
 pub struct DripstoneBlock;
 
 impl BlockBehaviour for DripstoneBlock {

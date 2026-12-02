@@ -1,5 +1,5 @@
-use pumpkin_data::packet::serverbound::login::LOGIN_ACKNOWLEDGED;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::login::LOGIN_ACKNOWLEDGED;
+use sculith_macros::java_packet;
 
 use crate::{ServerPacket, ser::ReadingError};
 use sculith_util::version::JavaMinecraftVersion;

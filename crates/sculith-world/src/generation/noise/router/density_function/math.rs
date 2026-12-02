@@ -1,4 +1,4 @@
-use pumpkin_data::noise_router::{
+use sculith_data::noise_router::{
     BinaryData, BinaryOperation, ClampData, LinearData, RoundingData, RoundingOperation, UnaryData,
 };
 use sculith_util::math::vector3::Vector3;

@@ -4,13 +4,13 @@ use std::sync::{Arc, Mutex};
 use crate::entity::player::Player;
 use crate::entity::{Entity, EntityBase, living::LivingEntity};
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::BlockDirection;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::Sound;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::BlockDirection;
+use sculith_data::damage::DamageType;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::Sound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer;
 use sculith_protocol::java::client::play::{CSetEntityMetadata, Metadata};
 use sculith_util::math::vector3::Vector3;
@@ -129,7 +129,7 @@ impl ItemFrameEntity {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = item_stack;
 
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::item_frame::ITEM,
+            sculith_data::tracked_data::item_frame::ITEM,
             item_serializer,
         );
 
@@ -153,7 +153,7 @@ impl ItemFrameEntity {
         self.rotation.store(rot, Ordering::Relaxed);
 
         self.entity
-            .set_synced_data(pumpkin_data::tracked_data::item_frame::ROTATION, rot as i32);
+            .set_synced_data(sculith_data::tracked_data::item_frame::ROTATION, rot as i32);
 
         if update_neighbours {
             let world = self.entity.world.load();
@@ -239,7 +239,7 @@ impl ItemFrameEntity {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = ItemStack::EMPTY.clone();
         let item_serializer = ItemStackSerializer::from(ItemStack::EMPTY.clone());
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::item_frame::ITEM,
+            sculith_data::tracked_data::item_frame::ITEM,
             item_serializer,
         );
 
@@ -336,11 +336,11 @@ impl EntityBase for ItemFrameEntity {
         let rotation = self.get_rotation() as i32;
 
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::item_frame::ITEM,
+            sculith_data::tracked_data::item_frame::ITEM,
             item_serializer,
         );
         self.entity
-            .set_synced_data(pumpkin_data::tracked_data::item_frame::ROTATION, rotation);
+            .set_synced_data(sculith_data::tracked_data::item_frame::ROTATION, rotation);
     }
 
     fn send_java_spawn_packet(&self, client: &crate::net::java::JavaClient) {
@@ -349,7 +349,7 @@ impl EntityBase for ItemFrameEntity {
             client.try_enqueue_packet(data);
         }
 
-        let ver = pumpkin_data::packet::CURRENT_MC_VERSION;
+        let ver = sculith_data::packet::CURRENT_MC_VERSION;
         let item_serializer = ItemStackSerializer::from(
             self.item_stack
                 .lock()
@@ -360,10 +360,10 @@ impl EntityBase for ItemFrameEntity {
 
         let mut data = Vec::new();
         let meta_item = Metadata::new(
-            pumpkin_data::tracked_data::item_frame::ITEM,
+            sculith_data::tracked_data::item_frame::ITEM,
             item_serializer,
         );
-        let meta_rot = Metadata::new(pumpkin_data::tracked_data::item_frame::ROTATION, rotation);
+        let meta_rot = Metadata::new(sculith_data::tracked_data::item_frame::ROTATION, rotation);
 
         if meta_item.write(&mut data, &ver).is_ok() && meta_rot.write(&mut data, &ver).is_ok() {
             data.push(255);

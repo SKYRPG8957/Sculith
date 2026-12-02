@@ -1,10 +1,10 @@
-use pumpkin_data::BlockStateId;
-use pumpkin_macros::pumpkin_block_from_tag;
+use sculith_data::BlockStateId;
+use sculith_macros::sculith_block_from_tag;
 
 use crate::block::blocks::plant::PlantBlockBase;
 use crate::block::{BlockBehaviour, CanPlaceAtArgs, GetStateForNeighborUpdateArgs};
 
-#[pumpkin_block_from_tag("minecraft:small_flowers")]
+#[sculith_block_from_tag("minecraft:small_flowers")]
 pub struct FlowerBlock;
 
 impl BlockBehaviour for FlowerBlock {

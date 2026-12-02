@@ -1,7 +1,7 @@
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::enchantment::LevelBasedValue;
-use pumpkin_data::particle::Particle;
-use pumpkin_data::sound::Sound;
+use sculith_data::damage::DamageType;
+use sculith_data::enchantment::LevelBasedValue;
+use sculith_data::particle::Particle;
+use sculith_data::sound::Sound;
 use sculith_util::math::vector3::Vector3;
 
 use crate::world::ExplosionInteraction;
@@ -78,7 +78,7 @@ impl super::EnchantmentEntityEffectExt for ExplodeEffect {
         let r = self.calculate_radius(enchantment_level);
         let center = position + self.offset;
         let immune_blocks = self.immune_blocks.and_then(|tag| {
-            pumpkin_data::tag::get_latest_map(pumpkin_data::tag::RegistryKey::Block)
+            sculith_data::tag::get_latest_map(sculith_data::tag::RegistryKey::Block)
                 .get(tag.strip_prefix('#').unwrap_or(tag))
                 .copied()
         });

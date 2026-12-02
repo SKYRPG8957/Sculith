@@ -4,18 +4,18 @@ use crate::chunk::{
 };
 use crate::generation::biome_coords;
 use crate::tick::scheduler::ChunkTickScheduler;
-use pumpkin_data::BlockStateId;
-use pumpkin_data::dimension::Dimension;
 use rustc_hash::FxHashMap;
 use sculith_config::lighting::LightingEngineConfig;
+use sculith_data::BlockStateId;
+use sculith_data::dimension::Dimension;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64};
 
 use crate::ProtoChunk;
 use crate::level::SyncChunk;
 
-use pumpkin_data::chunk::ChunkStatus;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::chunk::ChunkStatus;
+use sculith_nbt::compound::NbtCompound;
 use std::sync::Mutex;
 
 #[repr(u8)]

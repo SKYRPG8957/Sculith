@@ -1,6 +1,6 @@
 use crate::{ReadingError, ServerPacket, VarInt, ser::NetworkReadExt};
-use pumpkin_data::packet::serverbound::login::CUSTOM_QUERY_ANSWER;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::login::CUSTOM_QUERY_ANSWER;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 const MAX_PAYLOAD_SIZE: usize = 1_048_576;

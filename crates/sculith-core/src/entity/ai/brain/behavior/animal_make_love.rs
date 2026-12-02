@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use pumpkin_data::entity::EntityType;
+use sculith_data::entity::EntityType;
 
 use super::super::memory::{MemoryModuleId, MemoryStatus, types};
 use super::super::{BrainState, BrainTick};

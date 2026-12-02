@@ -1,4 +1,4 @@
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 
 use super::BlockEntity;
@@ -34,7 +34,7 @@ impl BlockEntity for EndPortalBlockEntity {
         self.position
     }
 
-    fn from_nbt(_nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+    fn from_nbt(_nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
     where
         Self: Sized,
     {
@@ -43,7 +43,7 @@ impl BlockEntity for EndPortalBlockEntity {
 
     fn bedrock_block_actor_data(
         &self,
-        _state_id: pumpkin_data::BlockStateId,
+        _state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
         Some(super::bedrock::BedrockBlockActorBuilder::new("EndPortal", self.position).finish())
     }

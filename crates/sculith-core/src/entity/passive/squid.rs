@@ -1,14 +1,14 @@
 use std::sync::{Arc, atomic::Ordering::Relaxed};
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::{
+use rand::RngExt;
+use sculith_data::{
     effect::StatusEffect,
     entity::EntityStatus,
     particle::Particle,
     sound::{Sound, SoundCategory},
     tag::{self, Taggable},
 };
-use rand::RngExt;
 use sculith_protocol::bedrock::server::ActorEventID;
 use sculith_util::math::{cos, sin, vector3::Vector3};
 
@@ -143,7 +143,7 @@ pub trait Squid: AgeableWaterCreature {
             }
             let drag = crate::entity::living::LivingEntity::compute_modified_friction(
                 0.98,
-                living.get_attribute_value(&pumpkin_data::attributes::Attributes::AIR_DRAG_MODIFIER)
+                living.get_attribute_value(&sculith_data::attributes::Attributes::AIR_DRAG_MODIFIER)
                     as f32,
             );
             entity.velocity.store(Vector3::new(0.0, yd * drag, 0.0));
@@ -210,11 +210,11 @@ pub trait Squid: AgeableWaterCreature {
     fn init_squid_data(&self) {
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::ageable_mob::DATA_BABY_ID,
+            sculith_data::tracked_data::ageable_mob::DATA_BABY_ID,
             self.is_baby(),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::ageable_mob::AGE_LOCKED,
+            sculith_data::tracked_data::ageable_mob::AGE_LOCKED,
             self.is_age_locked(),
         );
     }
@@ -312,7 +312,7 @@ macro_rules! squid_mob_hooks {
         fn get_mob_entity(&self) -> &$crate::entity::mob::MobEntity { &self.mob_entity }
         fn as_ageable(&self) -> Option<&dyn $crate::entity::ageable::AgeableMob> { Some(self) }
         fn as_custom_sound(&self) -> Option<&dyn $crate::entity::custom_sound::CustomSound> { Some(self) }
-        fn get_ambient_sound(&self) -> Option<pumpkin_data::sound::Sound> { Some($crate::entity::passive::squid::Squid::ambient_sound(self)) }
+        fn get_ambient_sound(&self) -> Option<sculith_data::sound::Sound> { Some($crate::entity::passive::squid::Squid::ambient_sound(self)) }
         fn get_ambient_sound_interval(&self) -> i32 { $crate::entity::passive::water_animal::AMBIENT_SOUND_INTERVAL }
         fn base_tick(&self) { $crate::entity::passive::squid::Squid::squid_base_tick(self, self); }
         fn travel(&self, caller: &dyn $crate::entity::EntityBase) -> bool {
@@ -381,7 +381,7 @@ impl Mob for SquidEntity {
     }
     fn on_damage_with_context(
         &self,
-        _damage_type: pumpkin_data::damage::DamageType,
+        _damage_type: sculith_data::damage::DamageType,
         _source: Option<&dyn EntityBase>,
         _cause: Option<&dyn EntityBase>,
     ) -> bool {

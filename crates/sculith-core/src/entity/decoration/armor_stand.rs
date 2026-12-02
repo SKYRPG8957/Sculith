@@ -2,8 +2,8 @@ use std::sync::atomic::{AtomicI32, AtomicI64, AtomicU8, Ordering};
 
 use crate::entity::{Entity, EntityBase, living::LivingEntity};
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::{
+use sculith_data::item_stack::ItemStack;
+use sculith_data::{
     Block,
     damage::DamageType,
     data_component_impl::{EquipmentSlot, EquipmentType},
@@ -12,7 +12,7 @@ use pumpkin_data::{
     sound::{Sound, SoundCategory},
     tag::{self, Taggable},
 };
-use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
 use sculith_util::math::{
     boundingbox::EntityDimensions, euler_angle::EulerAngle, vector3::Vector3,

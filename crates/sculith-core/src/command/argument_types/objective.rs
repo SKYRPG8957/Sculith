@@ -8,7 +8,7 @@ use crate::command::{
     suggestion::suggestions::{Suggestions, SuggestionsBuilder},
 };
 use crate::world::scoreboard::{Scoreboard, ScoreboardObjective};
-use pumpkin_data::translation;
+use sculith_data::translation;
 use sculith_util::text::TextComponent;
 
 pub(crate) const OBJECTIVE_NOT_FOUND_ERROR: CommandErrorType<1> = CommandErrorType::new(

@@ -1,6 +1,6 @@
-use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{
+use sculith_data::sound::Sound;
+use sculith_data::tag::Taggable;
+use sculith_data::{
     Block, BlockDirection, BlockId, BlockState, BlockStateId,
     tag::{self},
 };
@@ -21,7 +21,7 @@ use super::{PressurePlate, detection_box_at};
 /// This is for Normal Pressure plates, so not Gold or Iron
 pub struct PressurePlateBlock;
 
-type PressurePlateProps = pumpkin_data::block_properties::StonePressurePlateLikeProperties;
+type PressurePlateProps = sculith_data::block_properties::StonePressurePlateLikeProperties;
 
 impl BlockMetadata for PressurePlateBlock {
     fn ids() -> Box<[BlockId]> {

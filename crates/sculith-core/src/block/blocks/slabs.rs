@@ -1,7 +1,7 @@
-use pumpkin_data::block_properties::SlabType;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::{BlockDirection, BlockState, BlockStateId};
-use pumpkin_macros::pumpkin_block_from_tag;
+use sculith_data::block_properties::SlabType;
+use sculith_data::fluid::Fluid;
+use sculith_data::{BlockDirection, BlockState, BlockStateId};
+use sculith_macros::sculith_block_from_tag;
 use sculith_world::tick::TickPriority;
 
 use crate::block::{
@@ -9,9 +9,9 @@ use crate::block::{
     PathComputationType,
 };
 
-type SlabProperties = pumpkin_data::block_properties::WhiteWoolSlabLikeProperties;
+type SlabProperties = sculith_data::block_properties::WhiteWoolSlabLikeProperties;
 
-#[pumpkin_block_from_tag("minecraft:slabs")]
+#[sculith_block_from_tag("minecraft:slabs")]
 pub struct SlabBlock;
 
 impl BlockBehaviour for SlabBlock {

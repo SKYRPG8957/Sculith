@@ -3,23 +3,23 @@ use crate::block::{
     is_exception_for_connection,
 };
 use crate::world::World;
-use pumpkin_data::block_properties::EastWall;
-use pumpkin_data::block_properties::HorizontalFacing;
-use pumpkin_data::block_properties::NorthWall;
-use pumpkin_data::block_properties::SouthWall;
-use pumpkin_data::block_properties::WestWall;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockDirection, BlockState, BlockStateId, tag};
-use pumpkin_macros::pumpkin_block_from_tag;
+use sculith_data::block_properties::EastWall;
+use sculith_data::block_properties::HorizontalFacing;
+use sculith_data::block_properties::NorthWall;
+use sculith_data::block_properties::SouthWall;
+use sculith_data::block_properties::WestWall;
+use sculith_data::fluid::Fluid;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockDirection, BlockState, BlockStateId, tag};
+use sculith_macros::sculith_block_from_tag;
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
 
-type FenceGateProperties = pumpkin_data::block_properties::OakFenceGateLikeProperties;
-type FenceLikeProperties = pumpkin_data::block_properties::OakFenceLikeProperties;
-type WallProperties = pumpkin_data::block_properties::ResinBrickWallLikeProperties;
+type FenceGateProperties = sculith_data::block_properties::OakFenceGateLikeProperties;
+type FenceLikeProperties = sculith_data::block_properties::OakFenceLikeProperties;
+type WallProperties = sculith_data::block_properties::ResinBrickWallLikeProperties;
 
-#[pumpkin_block_from_tag("minecraft:walls")]
+#[sculith_block_from_tag("minecraft:walls")]
 pub struct WallBlock;
 
 impl BlockBehaviour for WallBlock {

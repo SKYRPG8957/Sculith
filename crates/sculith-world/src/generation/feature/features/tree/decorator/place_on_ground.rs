@@ -1,7 +1,7 @@
 use super::TreeDecorator;
 use crate::generation::proto_chunk::GenerationCache;
 use crate::{generation::block_state_provider::BlockStateProvider, world::WorldPortalExt};
-use pumpkin_data::Block;
+use sculith_data::Block;
 use sculith_util::{
     HeightMap,
     math::{block_box::BlockBox, position::BlockPos},

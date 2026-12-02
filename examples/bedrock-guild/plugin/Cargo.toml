@@ -11,7 +11,7 @@ crate-type = ["cdylib"]
 companion = []
 
 [dependencies]
-pumpkin-plugin-api = { path = "../../../crates/pumpkin-plugin-api" }
+sculith-plugin-api = { path = "../../../crates/sculith-plugin-api" }
 tracing = "0.1"
 
 [workspace]

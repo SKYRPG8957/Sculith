@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use pumpkin_data::translation;
+use sculith_data::translation;
 use sculith_util::PermissionLvl;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};

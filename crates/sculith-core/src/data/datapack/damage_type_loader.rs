@@ -2,9 +2,9 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use pumpkin_data::damage::{DamageEffects, DamageScaling, DamageType, DeathMessageType};
-use pumpkin_data::registry::RegistryEntryData;
-use pumpkin_nbt::{Nbt, NbtCompound};
+use sculith_data::damage::{DamageEffects, DamageScaling, DamageType, DeathMessageType};
+use sculith_data::registry::RegistryEntryData;
+use sculith_nbt::{Nbt, NbtCompound};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,7 +138,7 @@ impl DamageTypeEntry {
 
 pub type DamageTypeRegistry = HashMap<String, DamageTypeEntry>;
 
-/// Encodes a `DamageTypeDefinition` into a `pumpkin_data::damage::DamageType`.
+/// Encodes a `DamageTypeDefinition` into a `sculith_data::damage::DamageType`.
 #[must_use]
 pub fn to_damage_type(numeric_id: u8, def: &DamageTypeDefinition) -> DamageType {
     DamageType {
@@ -307,8 +307,8 @@ mod tests {
 
         let data = entry.data.unwrap();
         let mut cursor = std::io::Cursor::new(&data[..]);
-        let mut reader = pumpkin_nbt::deserializer::NbtReadHelperJava::new(
-            pumpkin_nbt::deserializer::NbtStreamReader(&mut cursor),
+        let mut reader = sculith_nbt::deserializer::NbtReadHelperJava::new(
+            sculith_nbt::deserializer::NbtStreamReader(&mut cursor),
         );
         let nbt = Nbt::read_unnamed(&mut reader).unwrap().root_tag;
         assert_eq!(nbt.get_string("message_id"), Some("frost"));

@@ -1,12 +1,12 @@
 // Last verified for v2169
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::serial::{PacketRead, PacketWrite};
 
 /// Sent by either client or server to close an open container inventory window.
 #[derive(Debug, PacketWrite, PacketRead)]
-#[packet(pumpkin_data::bedrock_packet::CONTAINER_CLOSE)]
+#[packet(sculith_data::bedrock_packet::CONTAINER_CLOSE)]
 pub struct SContainerClose {
     /// Window ID of the container being closed.
     pub container_id: u8,

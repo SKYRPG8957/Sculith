@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_data::villager::VillagerProfession;
 use rand::RngExt;
+use sculith_data::effect::StatusEffect;
+use sculith_data::villager::VillagerProfession;
 
 use super::super::super::BrainTick;
 use super::super::super::memory::{MemoryModuleId, MemoryStatus, types};

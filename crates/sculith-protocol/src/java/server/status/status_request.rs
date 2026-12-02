@@ -1,6 +1,6 @@
 use crate::{ServerPacket, ser::ReadingError};
-use pumpkin_data::packet::serverbound::status::STATUS_REQUEST;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::status::STATUS_REQUEST;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 /// Sent by the client to request the server's current status information.

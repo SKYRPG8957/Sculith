@@ -1,8 +1,8 @@
 use std::io::Write;
 
 use bitflags::bitflags;
-use pumpkin_data::packet::clientbound::play::PLAYER_INFO_UPDATE;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::PLAYER_INFO_UPDATE;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 use crate::{ClientPacket, Property, WritingError, ser::NetworkWriteExt};

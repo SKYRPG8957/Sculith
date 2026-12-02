@@ -1,6 +1,6 @@
 use std::sync::{Arc, Weak};
 
-use pumpkin_data::entity::EntityType;
+use sculith_data::entity::EntityType;
 
 use crate::entity::ai::behavior::hunting::{self, Hunt};
 use crate::entity::ai::target_match::TargetMatch;

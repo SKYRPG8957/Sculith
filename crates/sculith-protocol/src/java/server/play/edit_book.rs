@@ -1,5 +1,5 @@
-use pumpkin_data::packet::serverbound::play::EDIT_BOOK;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::EDIT_BOOK;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 use crate::{

@@ -2,8 +2,8 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
+use sculith_data::item_stack::ItemStack;
+use sculith_inventory::player::player_inventory::PlayerInventory;
 use tokio::sync::oneshot;
 
 use crate::entity::player::Player;

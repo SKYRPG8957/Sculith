@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
 use crate::block::entities::bed::BedBlockEntity;
-use pumpkin_data::block_properties::BedPart;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::translation;
-use pumpkin_data::{Block, BlockState, BlockStateId};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::block_properties::BedPart;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::translation;
+use sculith_data::{Block, BlockState, BlockStateId};
+use sculith_macros::sculith_block;
 use sculith_util::GameMode;
 use sculith_util::math::position::BlockPos;
 use sculith_util::text::TextComponent;
@@ -18,49 +18,49 @@ use crate::block::{
 };
 use crate::entity::{EntityBase, player::Player};
 use crate::world::World;
-use pumpkin_data::HorizontalFacingExt;
+use sculith_data::HorizontalFacingExt;
 
-type BedProperties = pumpkin_data::block_properties::WhiteBedLikeProperties;
+type BedProperties = sculith_data::block_properties::WhiteBedLikeProperties;
 
 const NO_SLEEP_IDS: &[u16] = &[
-    pumpkin_data::entity::EntityType::BLAZE.id,
-    pumpkin_data::entity::EntityType::BOGGED.id,
-    pumpkin_data::entity::EntityType::SKELETON.id,
-    pumpkin_data::entity::EntityType::STRAY.id,
-    pumpkin_data::entity::EntityType::WITHER_SKELETON.id,
-    pumpkin_data::entity::EntityType::BREEZE.id,
-    pumpkin_data::entity::EntityType::CREAKING.id,
-    pumpkin_data::entity::EntityType::CREEPER.id,
-    pumpkin_data::entity::EntityType::DROWNED.id,
-    pumpkin_data::entity::EntityType::ENDERMITE.id,
-    pumpkin_data::entity::EntityType::EVOKER.id,
-    pumpkin_data::entity::EntityType::GIANT.id,
-    pumpkin_data::entity::EntityType::GUARDIAN.id,
-    pumpkin_data::entity::EntityType::ELDER_GUARDIAN.id,
-    pumpkin_data::entity::EntityType::ILLUSIONER.id,
-    pumpkin_data::entity::EntityType::OCELOT.id,
-    pumpkin_data::entity::EntityType::PIGLIN.id,
-    pumpkin_data::entity::EntityType::PIGLIN_BRUTE.id,
-    pumpkin_data::entity::EntityType::PILLAGER.id,
-    pumpkin_data::entity::EntityType::PHANTOM.id,
-    pumpkin_data::entity::EntityType::RAVAGER.id,
-    pumpkin_data::entity::EntityType::SILVERFISH.id,
-    pumpkin_data::entity::EntityType::SPIDER.id,
-    pumpkin_data::entity::EntityType::CAVE_SPIDER.id,
-    pumpkin_data::entity::EntityType::VEX.id,
-    pumpkin_data::entity::EntityType::VINDICATOR.id,
-    pumpkin_data::entity::EntityType::WARDEN.id,
-    pumpkin_data::entity::EntityType::WITCH.id,
-    pumpkin_data::entity::EntityType::WITHER.id,
-    pumpkin_data::entity::EntityType::ZOGLIN.id,
-    pumpkin_data::entity::EntityType::ZOMBIE.id,
-    pumpkin_data::entity::EntityType::ZOMBIE_VILLAGER.id,
-    pumpkin_data::entity::EntityType::HUSK.id,
-    pumpkin_data::entity::EntityType::ENDERMAN.id,
-    pumpkin_data::entity::EntityType::ZOMBIFIED_PIGLIN.id,
+    sculith_data::entity::EntityType::BLAZE.id,
+    sculith_data::entity::EntityType::BOGGED.id,
+    sculith_data::entity::EntityType::SKELETON.id,
+    sculith_data::entity::EntityType::STRAY.id,
+    sculith_data::entity::EntityType::WITHER_SKELETON.id,
+    sculith_data::entity::EntityType::BREEZE.id,
+    sculith_data::entity::EntityType::CREAKING.id,
+    sculith_data::entity::EntityType::CREEPER.id,
+    sculith_data::entity::EntityType::DROWNED.id,
+    sculith_data::entity::EntityType::ENDERMITE.id,
+    sculith_data::entity::EntityType::EVOKER.id,
+    sculith_data::entity::EntityType::GIANT.id,
+    sculith_data::entity::EntityType::GUARDIAN.id,
+    sculith_data::entity::EntityType::ELDER_GUARDIAN.id,
+    sculith_data::entity::EntityType::ILLUSIONER.id,
+    sculith_data::entity::EntityType::OCELOT.id,
+    sculith_data::entity::EntityType::PIGLIN.id,
+    sculith_data::entity::EntityType::PIGLIN_BRUTE.id,
+    sculith_data::entity::EntityType::PILLAGER.id,
+    sculith_data::entity::EntityType::PHANTOM.id,
+    sculith_data::entity::EntityType::RAVAGER.id,
+    sculith_data::entity::EntityType::SILVERFISH.id,
+    sculith_data::entity::EntityType::SPIDER.id,
+    sculith_data::entity::EntityType::CAVE_SPIDER.id,
+    sculith_data::entity::EntityType::VEX.id,
+    sculith_data::entity::EntityType::VINDICATOR.id,
+    sculith_data::entity::EntityType::WARDEN.id,
+    sculith_data::entity::EntityType::WITCH.id,
+    sculith_data::entity::EntityType::WITHER.id,
+    sculith_data::entity::EntityType::ZOGLIN.id,
+    sculith_data::entity::EntityType::ZOMBIE.id,
+    sculith_data::entity::EntityType::ZOMBIE_VILLAGER.id,
+    sculith_data::entity::EntityType::HUSK.id,
+    sculith_data::entity::EntityType::ENDERMAN.id,
+    sculith_data::entity::EntityType::ZOMBIFIED_PIGLIN.id,
 ];
 
-#[pumpkin_block("minecraft:straw_bed")]
+#[sculith_block("minecraft:straw_bed")]
 pub struct StrawBedBlock;
 
 impl BlockBehaviour for StrawBedBlock {
@@ -234,7 +234,7 @@ impl StrawBedBlock {
         bed_foot_pos: BlockPos,
     ) -> Option<TextComponent> {
         if !world.dimension.bed_rule.can_sleep(world.is_dark_outside()) {
-            return Some(pumpkin_macros::translate_cross!(
+            return Some(sculith_macros::translate_cross!(
                 translation::java::BLOCK_MINECRAFT_BED_NO_SLEEP,
                 translation::bedrock::TILE_BED_NOSLEEP
             ));
@@ -243,14 +243,14 @@ impl StrawBedBlock {
         if world.get_block_state(&bed_head_pos.up()).is_solid()
             || world.get_block_state(&bed_foot_pos.up()).is_solid()
         {
-            return Some(pumpkin_macros::translate_cross!(
+            return Some(sculith_macros::translate_cross!(
                 translation::java::BLOCK_MINECRAFT_BED_OBSTRUCTED,
                 translation::bedrock::TILE_BED_OBSTRUCTED
             ));
         }
 
         if occupied {
-            return Some(pumpkin_macros::translate_cross!(
+            return Some(sculith_macros::translate_cross!(
                 translation::java::BLOCK_MINECRAFT_BED_OCCUPIED,
                 translation::bedrock::TILE_BED_OCCUPIED
             ));
@@ -263,7 +263,7 @@ impl StrawBedBlock {
                 .position()
                 .is_within_bounds(bed_foot_pos.to_f64(), 3.0, 3.0, 3.0)
         {
-            return Some(pumpkin_macros::translate_cross!(
+            return Some(sculith_macros::translate_cross!(
                 translation::java::BLOCK_MINECRAFT_BED_TOO_FAR_AWAY,
                 translation::bedrock::TILE_BED_TOOFAR
             ));
@@ -277,7 +277,7 @@ impl StrawBedBlock {
             if pos.is_within_bounds(bed_head_pos.to_f64(), 8.0, 5.0, 8.0)
                 || pos.is_within_bounds(bed_foot_pos.to_f64(), 8.0, 5.0, 8.0)
             {
-                return Some(pumpkin_macros::translate_cross!(
+                return Some(sculith_macros::translate_cross!(
                     translation::java::BLOCK_MINECRAFT_BED_NOT_SAFE,
                     translation::bedrock::TILE_BED_NOTSAFE
                 ));
@@ -333,8 +333,8 @@ impl StrawBedBlock {
             crate::entity::player::advancement::trigger::AdvancementTrigger::SleptInBed,
         );
         player.increment_stat(
-            pumpkin_data::statistic::StatisticCategory::Custom,
-            pumpkin_data::statistic::CustomStatistic::SleepInStrawBed as i32,
+            sculith_data::statistic::StatisticCategory::Custom,
+            sculith_data::statistic::CustomStatistic::SleepInStrawBed as i32,
             1,
         );
         crate::block::blocks::bed::BedBlock::set_occupied(true, world, block, position, state_id);

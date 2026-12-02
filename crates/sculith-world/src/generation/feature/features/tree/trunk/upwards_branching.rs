@@ -1,5 +1,5 @@
-use pumpkin_data::BlockState;
-use pumpkin_data::block_properties::HorizontalFacing;
+use sculith_data::BlockState;
+use sculith_data::block_properties::HorizontalFacing;
 use sculith_util::math::int_provider::IntProvider;
 use sculith_util::math::position::BlockPos;
 use sculith_util::random::{RandomGenerator, RandomImpl};
@@ -9,7 +9,7 @@ use crate::generation::block_state_provider::BlockStateProvider;
 use crate::generation::feature::features::tree::{TreeFeature, TreeNode};
 use crate::generation::proto_chunk::GenerationCache;
 use crate::world::WorldPortalExt;
-use pumpkin_data::BlockDirection;
+use sculith_data::BlockDirection;
 
 pub struct UpwardsBranchingTrunkPlacer {
     pub extra_branch_steps: IntProvider,

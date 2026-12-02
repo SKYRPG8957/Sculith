@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use pumpkin_data::block_properties::BubbleColumnLikeProperties;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::{Block, BlockId, BlockStateId};
+use sculith_data::block_properties::BubbleColumnLikeProperties;
+use sculith_data::fluid::Fluid;
+use sculith_data::tag::{self, Taggable};
+use sculith_data::{Block, BlockId, BlockStateId};
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::tick::TickPriority;
@@ -15,7 +15,7 @@ use crate::block::{
 };
 use crate::entity::{Entity, EntityBase};
 use crate::world::World;
-use pumpkin_data::particle::Particle;
+use sculith_data::particle::Particle;
 
 const CREATE_DELAY_TICKS: u8 = 20;
 const REMOVE_DELAY_TICKS: u8 = 5;
@@ -287,8 +287,8 @@ impl BlockBehaviour for BubbleColumnBlock {
 
 #[cfg(test)]
 mod tests {
-    use pumpkin_data::BlockStateId;
-    use pumpkin_data::fluid::{Falling, FlowingWaterLikeFluidProperties, FluidProperties, Level};
+    use sculith_data::BlockStateId;
+    use sculith_data::fluid::{Falling, FlowingWaterLikeFluidProperties, FluidProperties, Level};
 
     use super::*;
 

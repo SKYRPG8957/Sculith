@@ -1,6 +1,6 @@
 use std::sync::{Arc, MutexGuard, PoisonError};
 
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::{
     bedrock::client::update_attributes::{AttributeData, CUpdateAttributes},
     codec::var_ulong::VarULong,

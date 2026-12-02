@@ -4,30 +4,30 @@ members = [
     "crates/sculith-packs",
     "crates/sculith",
     "crates/sculith-core",
-    "crates/pumpkin-api-macros",
-    "crates/pumpkin-auth",
-    "crates/pumpkin-codecs",
-    "crates/pumpkin-command",
+    "crates/sculith-api-macros",
+    "crates/sculith-auth",
+    "crates/sculith-codecs",
+    "crates/sculith-command",
     "crates/sculith-config",
-    "crates/pumpkin-data",
-    "crates/pumpkin-scheduler",
-    "crates/pumpkin-gametest",
-    "crates/pumpkin-inventory",
-    "crates/pumpkin-macros",
-    "crates/pumpkin-nbt",
-    "crates/pumpkin-plugin-api",
-    "crates/pumpkin-plugin-runtime",
-    "crates/pumpkin-plugin-utils",
+    "crates/sculith-data",
+    "crates/sculith-scheduler",
+    "crates/sculith-gametest",
+    "crates/sculith-inventory",
+    "crates/sculith-macros",
+    "crates/sculith-nbt",
+    "crates/sculith-plugin-api",
+    "crates/sculith-plugin-runtime",
+    "crates/sculith-plugin-utils",
     "crates/sculith-protocol",
     "crates/sculith-util",
-    "crates/pumpkin-wasm-host",
-    "crates/pumpkin-wasm-host-common",
-    "crates/pumpkin-wasm-host-v0_1",
-    "crates/pumpkin-wasm-host-v0_2",
+    "crates/sculith-wasm-host",
+    "crates/sculith-wasm-host-common",
+    "crates/sculith-wasm-host-v0_1",
+    "crates/sculith-wasm-host-v0_2",
     "crates/sculith-world",
-    "tools/pumpkin-codegen",
-    "tools/pumpkin-fuzzer",
-    "tools/pumpkin-tester",
+    "tools/sculith-codegen",
+    "tools/sculith-fuzzer",
+    "tools/sculith-tester",
     "tests/interop/connections",
 ]
 
@@ -133,7 +133,7 @@ codegen-units = 1
 
 # The big library crates are mostly LLVM work before LTO. Fat LTO re-optimizes everything at the
 # final link, so splitting their own codegen here only speeds up the build.
-[profile.release.package.pumpkin-data]
+[profile.release.package.sculith-data]
 codegen-units = 16
 
 [profile.release.package.sculith-core]
@@ -145,16 +145,16 @@ codegen-units = 16
 [profile.release.package.sculith-protocol]
 codegen-units = 16
 
-[profile.release.package.pumpkin-wasm-host]
+[profile.release.package.sculith-wasm-host]
 codegen-units = 16
 
-[profile.release.package.pumpkin-wasm-host-common]
+[profile.release.package.sculith-wasm-host-common]
 codegen-units = 16
 
-[profile.release.package.pumpkin-wasm-host-v0_1]
+[profile.release.package.sculith-wasm-host-v0_1]
 codegen-units = 16
 
-[profile.release.package.pumpkin-wasm-host-v0_2]
+[profile.release.package.sculith-wasm-host-v0_2]
 codegen-units = 16
 
 [profile.bench]
@@ -214,24 +214,24 @@ num-traits = { version = "0.2", default-features = false, features = ["std"] }
 p384 = { version = "0.14.0", default-features = false, features = ["std", "arithmetic", "pkcs8"] }
 phf = { version = "0.14.0", default-features = false, features = ["std"] }
 proc-macro2 = { version = "1.0", default-features = false, features = ["proc-macro"] }
-pumpkin-auth = { path = "crates/pumpkin-auth", default-features = false }
-pumpkin-codecs = { path = "crates/pumpkin-codecs", default-features = false }
-pumpkin-command = { path = "crates/pumpkin-command", default-features = false }
+sculith-auth = { path = "crates/sculith-auth", default-features = false }
+sculith-codecs = { path = "crates/sculith-codecs", default-features = false }
+sculith-command = { path = "crates/sculith-command", default-features = false }
 sculith-config = { path = "crates/sculith-config", default-features = false }
 sculith-core = { path = "crates/sculith-core", default-features = false }
-pumpkin-data = { path = "crates/pumpkin-data", default-features = false }
-pumpkin-gametest = { path = "crates/pumpkin-gametest", default-features = false }
-pumpkin-inventory = { path = "crates/pumpkin-inventory", default-features = false }
-pumpkin-macros = { path = "crates/pumpkin-macros", default-features = false }
-pumpkin-nbt = { path = "crates/pumpkin-nbt", default-features = false }
-pumpkin-plugin-api = { path = "crates/pumpkin-plugin-api", default-features = false }
-pumpkin-plugin-runtime = { path = "crates/pumpkin-plugin-runtime", default-features = false }
+sculith-data = { path = "crates/sculith-data", default-features = false }
+sculith-gametest = { path = "crates/sculith-gametest", default-features = false }
+sculith-inventory = { path = "crates/sculith-inventory", default-features = false }
+sculith-macros = { path = "crates/sculith-macros", default-features = false }
+sculith-nbt = { path = "crates/sculith-nbt", default-features = false }
+sculith-plugin-api = { path = "crates/sculith-plugin-api", default-features = false }
+sculith-plugin-runtime = { path = "crates/sculith-plugin-runtime", default-features = false }
 sculith-protocol = { path = "crates/sculith-protocol", default-features = false }
 sculith-util = { path = "crates/sculith-util", default-features = false }
-pumpkin-wasm-host = { path = "crates/pumpkin-wasm-host", default-features = false }
-pumpkin-wasm-host-common = { path = "crates/pumpkin-wasm-host-common", default-features = false }
-pumpkin-wasm-host-v0_1 = { path = "crates/pumpkin-wasm-host-v0_1", default-features = false }
-pumpkin-wasm-host-v0_2 = { path = "crates/pumpkin-wasm-host-v0_2", default-features = false }
+sculith-wasm-host = { path = "crates/sculith-wasm-host", default-features = false }
+sculith-wasm-host-common = { path = "crates/sculith-wasm-host-common", default-features = false }
+sculith-wasm-host-v0_1 = { path = "crates/sculith-wasm-host-v0_1", default-features = false }
+sculith-wasm-host-v0_2 = { path = "crates/sculith-wasm-host-v0_2", default-features = false }
 sculith-world = { path = "crates/sculith-world", default-features = false }
 quote = { version = "1.0", default-features = false, features = ["proc-macro"] }
 rand = { version = "0.10.3", default-features = false, features = ["std", "std_rng", "thread_rng"] }

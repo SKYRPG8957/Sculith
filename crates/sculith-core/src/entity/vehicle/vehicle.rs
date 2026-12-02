@@ -148,11 +148,11 @@ impl VehicleEntity {
         self.entity.send_meta_data(
             &[
                 Metadata::new(
-                    pumpkin_data::tracked_data::boat::ID_HURT,
+                    sculith_data::tracked_data::boat::ID_HURT,
                     VarInt(self.get_hurt_time()),
                 ),
                 Metadata::new(
-                    pumpkin_data::tracked_data::boat::ID_HURTDIR,
+                    sculith_data::tracked_data::boat::ID_HURTDIR,
                     VarInt(self.get_hurt_dir()),
                 ),
             ],
@@ -160,7 +160,7 @@ impl VehicleEntity {
         );
         self.entity.send_meta_data(
             &[Metadata::new(
-                pumpkin_data::tracked_data::boat::ID_DAMAGE,
+                sculith_data::tracked_data::boat::ID_DAMAGE,
                 self.get_damage(),
             )],
             None,
@@ -174,7 +174,7 @@ impl VehicleEntity {
         if entity_drops {
             let resource_name = self.entity.entity_type.resource_name;
             let key = format!("minecraft:entities/{resource_name}");
-            if let Some(loot_table) = pumpkin_data::loot_table::get_loot_table(&key) {
+            if let Some(loot_table) = sculith_data::loot_table::get_loot_table(&key) {
                 let pos = self.entity.block_pos.load();
                 let seed: i64 = rand::random();
                 for stack in crate::world::loot::generate_loot_with_context(
@@ -270,13 +270,13 @@ mod tests {
 
     fn wobble_metadata(version: JavaMinecraftVersion) -> Vec<u8> {
         let mut bytes = Vec::new();
-        Metadata::new(pumpkin_data::tracked_data::boat::ID_HURT, VarInt(10))
+        Metadata::new(sculith_data::tracked_data::boat::ID_HURT, VarInt(10))
             .write(&mut bytes, &version)
             .unwrap();
-        Metadata::new(pumpkin_data::tracked_data::boat::ID_HURTDIR, VarInt(-1))
+        Metadata::new(sculith_data::tracked_data::boat::ID_HURTDIR, VarInt(-1))
             .write(&mut bytes, &version)
             .unwrap();
-        Metadata::new(pumpkin_data::tracked_data::boat::ID_DAMAGE, 10.0f32)
+        Metadata::new(sculith_data::tracked_data::boat::ID_DAMAGE, 10.0f32)
             .write(&mut bytes, &version)
             .unwrap();
         bytes

@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::entity::EntityType;
+use sculith_data::damage::DamageType;
+use sculith_data::entity::EntityType;
 use sculith_util::math::vector3::Vector3;
 
 use crate::entity::ai::behavior::hunting::{self, Hunt};
@@ -75,7 +75,7 @@ impl BlazeEntity {
         self.entity
             .living_entity
             .entity
-            .set_synced_data(pumpkin_data::tracked_data::blaze::DATA_FLAGS_ID, flags);
+            .set_synced_data(sculith_data::tracked_data::blaze::DATA_FLAGS_ID, flags);
     }
 }
 

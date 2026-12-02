@@ -1,6 +1,6 @@
 // Last verified for v2169
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::{
     codec::var_ulong::VarULong,
@@ -9,7 +9,7 @@ use crate::{
 
 /// Sent by the server to update an entity's attribute values (e.g. health, absorption, movement speed, hunger).
 #[derive(PacketRead, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::UPDATE_ATTRIBUTES)]
+#[packet(sculith_data::bedrock_packet::UPDATE_ATTRIBUTES)]
 pub struct CUpdateAttributes {
     /// Runtime entity ID of the target actor.
     pub target_runtime_id: VarULong,

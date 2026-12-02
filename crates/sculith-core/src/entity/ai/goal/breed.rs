@@ -2,8 +2,8 @@ use std::sync::{Arc, Weak};
 
 use uuid::Uuid;
 
-use pumpkin_data::entity::EntityStatus;
 use rand::RngExt;
+use sculith_data::entity::EntityStatus;
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
 
 use crate::entity::ai::target_match::{SearchArea, TargetMatch};
@@ -136,8 +136,8 @@ impl BreedGoal {
         let love_cause = first.or(second);
         if let Some(player) = love_cause.and_then(|uuid| world.get_player_by_uuid(uuid)) {
             player.increment_stat(
-                pumpkin_data::statistic::StatisticCategory::Custom,
-                pumpkin_data::statistic::CustomStatistic::AnimalsBred as i32,
+                sculith_data::statistic::StatisticCategory::Custom,
+                sculith_data::statistic::CustomStatistic::AnimalsBred as i32,
                 1,
             );
             player.trigger_advancement(AdvancementTrigger::BredAnimal {

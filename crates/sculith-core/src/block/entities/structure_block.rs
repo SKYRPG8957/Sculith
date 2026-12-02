@@ -3,10 +3,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use pumpkin_data::block_properties::{StructureBlockLikeProperties, StructureblockMode};
-use pumpkin_data::{Block, BlockStateId, Mirror, Rotation};
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::nbt_compress::write_gzip_compound_tag_to_bytes;
+use sculith_data::block_properties::{StructureBlockLikeProperties, StructureblockMode};
+use sculith_data::{Block, BlockStateId, Mirror, Rotation};
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::nbt_compress::write_gzip_compound_tag_to_bytes;
 use sculith_util::math::block_box::BlockBox;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector2::Vector2;

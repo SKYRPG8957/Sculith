@@ -1,8 +1,8 @@
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockStateId,
     block_properties::{ChestLikeProperties, ChestType},
 };
-use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 
 use super::{SavedContainer, StorageItemRegistry, TerrainRegistry, convert_contents};

@@ -4,8 +4,8 @@ use crate::entity::EntityBase;
 use crate::entity::ai::target_predicate::TargetPredicate;
 use crate::entity::mob::{Mob, MobEntity};
 use crate::plugin::api::events::entity::entity_target::TargetReason;
-use pumpkin_data::attributes::Attributes;
 use rand::RngExt;
+use sculith_data::attributes::Attributes;
 use std::sync::{Arc, Weak};
 
 const UNSET: i32 = 0;

@@ -1,12 +1,12 @@
 // Last verified for v2169
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::{codec::var_int::VarInt, serial::PacketRead};
 
 /// Sent by the client to request a specific chunk render distance from the server.
 #[derive(PacketRead, Debug)]
-#[packet(pumpkin_data::bedrock_packet::REQUEST_CHUNK_RADIUS)]
+#[packet(sculith_data::bedrock_packet::REQUEST_CHUNK_RADIUS)]
 pub struct SRequestChunkRadius {
     /// Requested chunk render radius in chunks.
     pub chunk_radius: VarInt,

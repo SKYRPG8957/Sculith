@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use pumpkin_data::item::Item;
-use pumpkin_data::{Block, BlockDirection, BlockStateId, block_properties::HorizontalFacing};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::item::Item;
+use sculith_data::{Block, BlockDirection, BlockStateId, block_properties::HorizontalFacing};
+use sculith_macros::sculith_block;
 use sculith_util::math::{boundingbox::BoundingBox, position::BlockPos, vector3::Vector3};
 use sculith_world::{tick::TickPriority, world::BlockFlags};
 
@@ -17,10 +17,10 @@ use crate::{
 
 use super::tripwire_hook::TripwireHookBlock;
 
-type TripwireProperties = pumpkin_data::block_properties::TripwireLikeProperties;
-type TripwireHookProperties = pumpkin_data::block_properties::TripwireHookLikeProperties;
+type TripwireProperties = sculith_data::block_properties::TripwireLikeProperties;
+type TripwireHookProperties = sculith_data::block_properties::TripwireHookLikeProperties;
 
-#[pumpkin_block("minecraft:tripwire")]
+#[sculith_block("minecraft:tripwire")]
 pub struct TripwireBlock;
 
 impl BlockBehaviour for TripwireBlock {
@@ -102,7 +102,7 @@ impl BlockBehaviour for TripwireBlock {
                 BlockFlags::empty(),
             );
             args.world.emit_game_event(
-                pumpkin_data::game_event::GameEvent::Shear.name(),
+                sculith_data::game_event::GameEvent::Shear.name(),
                 args.position.to_centered_f64(),
             );
             // TODO: Deduct 1 durability from held shears (skip in Creative mode).

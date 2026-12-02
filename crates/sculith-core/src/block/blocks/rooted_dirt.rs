@@ -1,10 +1,10 @@
-use pumpkin_data::Block;
-use pumpkin_macros::pumpkin_block;
+use sculith_data::Block;
+use sculith_macros::sculith_block;
 use sculith_world::world::BlockFlags;
 
 use crate::block::{BlockBehaviour, BonemealArgs};
 
-#[pumpkin_block("minecraft:rooted_dirt")]
+#[sculith_block("minecraft:rooted_dirt")]
 pub struct RootedDirtBlock;
 
 impl BlockBehaviour for RootedDirtBlock {

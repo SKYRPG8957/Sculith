@@ -12,7 +12,7 @@ use crate::entity::EntityBase;
 use crate::entity::player::Player;
 use crate::server::Server;
 use crate::world::World;
-use pumpkin_data::{
+use sculith_data::{
     Block,
     block_properties::{BlockProperties, CommandBlockLikeProperties, Facing},
     dimension::Dimension,
@@ -23,7 +23,7 @@ use sculith_util::permission::{PermissionDefault, PermissionLvl};
 use sculith_util::text::TextComponent;
 use sculith_util::translation::Locale;
 
-pub use pumpkin_command::*;
+pub use sculith_command::*;
 
 pub mod argument_builder;
 pub mod argument_types;
@@ -33,29 +33,29 @@ pub mod context;
 pub mod node;
 
 pub mod dispatcher {
-    pub use pumpkin_command::dispatcher::*;
+    pub use sculith_command::dispatcher::*;
     pub type CommandDispatcher =
-        pumpkin_command::dispatcher::CommandDispatcher<crate::command::CommandSource>;
+        sculith_command::dispatcher::CommandDispatcher<crate::command::CommandSource>;
 }
 pub mod errors {
-    pub use pumpkin_command::errors::*;
+    pub use sculith_command::errors::*;
 }
 pub mod parser {
-    pub use pumpkin_command::parser::*;
+    pub use sculith_command::parser::*;
 }
 pub mod snbt {
-    pub use pumpkin_command::snbt::*;
+    pub use sculith_command::snbt::*;
 }
 pub mod string_reader {
-    pub use pumpkin_command::string_reader::*;
+    pub use sculith_command::string_reader::*;
 }
 pub mod suggestion {
-    pub use pumpkin_command::suggestion::*;
+    pub use sculith_command::suggestion::*;
 
     pub mod provider {
         use crate::command::context::command_context::CommandContext;
         use crate::command::context::command_source::CommandSource;
-        use pumpkin_command::suggestion::suggestions::{Suggestions, SuggestionsBuilder};
+        use sculith_command::suggestion::suggestions::{Suggestions, SuggestionsBuilder};
 
         pub type SuggestionProviderResult = Suggestions;
 
@@ -70,12 +70,12 @@ pub mod suggestion {
         pub struct SuggestionProviderAdapter<T>(pub T);
 
         impl<T: SuggestionProvider>
-            pumpkin_command::suggestion::provider::SuggestionProvider<CommandSource>
+            sculith_command::suggestion::provider::SuggestionProvider<CommandSource>
             for SuggestionProviderAdapter<T>
         {
             fn suggest(
                 &self,
-                context: &pumpkin_command::context::command_context::CommandContext<
+                context: &sculith_command::context::command_context::CommandContext<
                     '_,
                     CommandSource,
                 >,

@@ -1,11 +1,11 @@
-use pumpkin_data::entity::EntityType;
+use sculith_data::entity::EntityType;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::BlockStateId;
-use pumpkin_data::sound::Sound;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::BlockStateId;
+use sculith_data::sound::Sound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::java::client::play::CEntityVelocity;
 use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::signum;

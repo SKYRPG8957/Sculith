@@ -1,4 +1,4 @@
-use pumpkin_data::Block;
+use sculith_data::Block;
 use sculith_util::{
     math::{position::BlockPos, vector3::Vector3},
     random::RandomGenerator,
@@ -15,7 +15,7 @@ impl EndPlatformFeature {
         _block_registry: &dyn WorldPortalExt,
         _min_y: i8,
         _height: u16,
-        _feature: pumpkin_data::placed_feature::PlacedFeature, // This placed feature
+        _feature: sculith_data::placed_feature::PlacedFeature, // This placed feature
         _random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> bool {

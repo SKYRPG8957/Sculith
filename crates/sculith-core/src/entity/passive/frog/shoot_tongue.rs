@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use pumpkin_data::entity::EntityPose;
-use pumpkin_data::sound::{Sound, SoundCategory};
+use sculith_data::entity::EntityPose;
+use sculith_data::sound::{Sound, SoundCategory};
 
 use super::FrogEntity;
 use crate::entity::EntityBase;

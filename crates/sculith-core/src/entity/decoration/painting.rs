@@ -3,13 +3,13 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use crate::entity::player::Player;
 use crate::entity::{Entity, EntityBase, living::LivingEntity};
-use pumpkin_data::BlockDirection;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::painting_variant::PaintingVariant;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::BlockDirection;
+use sculith_data::damage::DamageType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::painting_variant::PaintingVariant;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_protocol::java::client::play::Metadata;
 use sculith_util::math::position::BlockPos;
@@ -80,7 +80,7 @@ impl PaintingEntity {
 
     pub fn sync_variant(&self) {
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::painting::DATA_PAINTING_VARIANT_ID,
+            sculith_data::tracked_data::painting::DATA_PAINTING_VARIANT_ID,
             VarInt(self.variant_id.load(Ordering::Relaxed) as i32),
         );
     }
@@ -258,7 +258,7 @@ impl EntityBase for PaintingEntity {
     fn java_spawn_metadata(&self, version: JavaMinecraftVersion) -> Option<Box<[u8]>> {
         let mut metadata = Vec::new();
         Metadata::new(
-            pumpkin_data::tracked_data::painting::DATA_PAINTING_VARIANT_ID,
+            sculith_data::tracked_data::painting::DATA_PAINTING_VARIANT_ID,
             VarInt(self.variant_id.load(Ordering::Relaxed) as i32),
         )
         .write(&mut metadata, &version)

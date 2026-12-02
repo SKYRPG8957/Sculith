@@ -2,18 +2,18 @@ use super::*;
 
 #[test]
 fn no_drop_proof_checks_the_actual_mining_tool() {
-    let glass = pumpkin_data::loot_table::get_loot_table("blocks/glass").unwrap();
-    let stone = pumpkin_data::loot_table::get_loot_table("blocks/stone").unwrap();
+    let glass = sculith_data::loot_table::get_loot_table("blocks/glass").unwrap();
+    let stone = sculith_data::loot_table::get_loot_table("blocks/stone").unwrap();
     let mut pickaxe = ItemStack::new(1, &Item::WOODEN_PICKAXE);
     assert!(has_no_drops_for_tool(glass, &pickaxe));
     assert!(!has_no_drops_for_tool(stone, &pickaxe));
-    pickaxe.add_enchantment(&pumpkin_data::Enchantment::SILK_TOUCH, 1);
+    pickaxe.add_enchantment(&sculith_data::Enchantment::SILK_TOUCH, 1);
     assert!(!has_no_drops_for_tool(glass, &pickaxe));
 }
 
 #[test]
 fn regional_mining_resolves_single_drops_and_defers_random_loot() {
-    let loot = |block| pumpkin_data::loot_table::get_loot_table(block).unwrap();
+    let loot = |block| sculith_data::loot_table::get_loot_table(block).unwrap();
     let mut pickaxe = ItemStack::new(1, &Item::WOODEN_PICKAXE);
     let stone = loot("blocks/stone");
     let glass = loot("blocks/glass");
@@ -31,15 +31,15 @@ fn regional_mining_resolves_single_drops_and_defers_random_loot() {
     ));
     assert!(try_regional_mining_loot(loot("blocks/gravel"), &pickaxe).is_none());
 
-    pickaxe.add_enchantment(&pumpkin_data::Enchantment::SILK_TOUCH, 1);
+    pickaxe.add_enchantment(&sculith_data::Enchantment::SILK_TOUCH, 1);
     assert_eq!(drop(stone, &pickaxe), (&Item::STONE, 1));
     assert_eq!(drop(glass, &pickaxe), (&Item::GLASS, 1));
 }
 
 #[test]
 fn ore_loot_uses_the_world_roll_and_preserves_silk_touch() {
-    let coal = pumpkin_data::loot_table::get_loot_table("blocks/coal_ore").unwrap();
-    let lapis = pumpkin_data::loot_table::get_loot_table("blocks/lapis_ore").unwrap();
+    let coal = sculith_data::loot_table::get_loot_table("blocks/coal_ore").unwrap();
+    let lapis = sculith_data::loot_table::get_loot_table("blocks/lapis_ore").unwrap();
     let mut pickaxe = ItemStack::new(1, &Item::IRON_PICKAXE);
     pickaxe.add_enchantment(&Enchantment::FORTUNE, 3);
     for (table, item, range) in [
@@ -79,7 +79,7 @@ fn ore_loot_uses_the_world_roll_and_preserves_silk_touch() {
         .unwrap();
     assert_eq!((drops.item, drops.item_count), (&Item::COAL_ORE, 1));
     assert!(
-        crate::block::block_experience_source(&pumpkin_data::Block::COAL_ORE, Some(&pickaxe))
+        crate::block::block_experience_source(&sculith_data::Block::COAL_ORE, Some(&pickaxe))
             .is_none()
     );
 }
@@ -119,7 +119,7 @@ use crate::entity::{
         chicken::ChickenEntity, frog::FrogEntity, mooshroom::MooshroomEntity, sheep::SheepEntity,
     },
 };
-use pumpkin_data::{
+use sculith_data::{
     chicken_variant::ChickenVariant, entity::EntityType, entity_variant::MooshroomVariant,
     frog_variant::FrogVariant,
 };
@@ -218,7 +218,7 @@ async fn chicken_variant_set_and_nbt_roundtrip() {
         ChickenVariant::Warm.id()
     );
 
-    let mut nbt = pumpkin_nbt::compound::NbtCompound::new();
+    let mut nbt = sculith_nbt::compound::NbtCompound::new();
     chicken.mob_write_nbt(&mut nbt);
     assert_eq!(nbt.get_string("variant"), Some("minecraft:warm"));
 
@@ -248,7 +248,7 @@ async fn component_predicates_use_the_current_entity_color() {
         sheep.set_color(color);
         let wool_name = format!(
             "{}_wool",
-            pumpkin_data::dye_color::DyeColor::from(color).name()
+            sculith_data::dye_color::DyeColor::from(color).name()
         );
         let wool = Item::from_registry_key(&wool_name).unwrap();
         {
@@ -363,7 +363,7 @@ fn nested_tables_keep_rolls_and_modifier_order() {
 
 #[test]
 fn immature_wheat_only_drops_one_seed() {
-    use pumpkin_data::{Block, block_properties::WheatLikeProperties};
+    use sculith_data::{Block, block_properties::WheatLikeProperties};
     let dynamic = parse_loot_table(include_str!(
         "../../../../../assets/datapack/data/minecraft/loot_table/blocks/wheat.json"
     ))
@@ -498,7 +498,7 @@ fn amethyst_tool_tag_selects_the_right_alternative() {
         }
     }
     let mut silk = ItemStack::new(1, &Item::IRON_PICKAXE);
-    silk.add_enchantment(&pumpkin_data::Enchantment::SILK_TOUCH, 1);
+    silk.add_enchantment(&sculith_data::Enchantment::SILK_TOUCH, 1);
     let params = LootContextParameters {
         tool: Some(silk),
         ..Default::default()
@@ -536,7 +536,7 @@ fn luck_changes_quality_weights_and_bonus_rolls() {
 
 #[test]
 fn binomial_stem_count_is_not_a_uniform_range() {
-    use pumpkin_data::{Block, block_properties::MelonStemProperties};
+    use sculith_data::{Block, block_properties::MelonStemProperties};
     let table = get_loot_table("blocks/melon_stem").unwrap();
     let dynamic = parse_loot_table(include_str!(
         "../../../../../assets/datapack/data/minecraft/loot_table/blocks/melon_stem.json"
@@ -597,7 +597,7 @@ fn count_limit_precedes_explosion_decay() {
 
 #[tokio::test]
 async fn enchanted_count_uses_the_attackers_allowed_equipment_and_float_rounding() {
-    use pumpkin_data::{Enchantment, data_component_impl::EquipmentSlot};
+    use sculith_data::{Enchantment, data_component_impl::EquipmentSlot};
     let folder = tempfile::tempdir().unwrap();
     let world = world(&folder);
     let attacker = SheepEntity::new(Entity::new(world, Vector3::default(), &EntityType::SHEEP));
@@ -721,7 +721,7 @@ async fn component_predicates_do_not_discard_the_existing_fire_condition() {
 
 #[tokio::test]
 async fn double_plants_keep_their_adjacent_half_location_checks() {
-    use pumpkin_data::{
+    use sculith_data::{
         Block,
         block_properties::{DoubleBlockHalf, LargeFernProperties},
     };
@@ -859,7 +859,7 @@ fn empty_location_and_state_predicates_preserve_their_context_requirements() {
             &table,
             0,
             &LootContextParameters {
-                block_state: Some(pumpkin_data::Block::STONE.default_state),
+                block_state: Some(sculith_data::Block::STONE.default_state),
                 ..Default::default()
             }
         )[0]
@@ -870,7 +870,7 @@ fn empty_location_and_state_predicates_preserve_their_context_requirements() {
 
 #[tokio::test]
 async fn random_chance_with_looting_respects_level_and_multiplier() {
-    use pumpkin_data::{Enchantment, data_component_impl::EquipmentSlot};
+    use sculith_data::{Enchantment, data_component_impl::EquipmentSlot};
 
     let folder = tempfile::tempdir().unwrap();
     let world = world(&folder);
@@ -997,7 +997,7 @@ async fn entity_properties_evaluates_flags_distance_and_type_specific() {
 
 #[test]
 fn match_tool_evaluates_damage_durability_and_enchantments() {
-    use pumpkin_data::Enchantment;
+    use sculith_data::Enchantment;
 
     let mut pickaxe = ItemStack::new(1, &Item::DIAMOND_PICKAXE);
     pickaxe.add_enchantment(&Enchantment::SILK_TOUCH, 1);

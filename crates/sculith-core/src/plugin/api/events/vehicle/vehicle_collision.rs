@@ -1,4 +1,4 @@
-use pumpkin_macros::{Event, cancellable};
+use sculith_macros::{Event, cancellable};
 
 /// Base event triggered when a vehicle collides.
 #[cancellable]

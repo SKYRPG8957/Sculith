@@ -5,12 +5,12 @@ use std::sync::{
 };
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::world::WorldEvent;
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::attributes::Attributes;
+use sculith_data::entity::EntityType;
+use sculith_data::sound::Sound;
+use sculith_data::world::WorldEvent;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::boundingbox::EntityDimensions;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -109,7 +109,7 @@ impl PhantomEntity {
             return;
         }
         let entity = self.get_entity();
-        entity.set_synced_data(pumpkin_data::tracked_data::phantom::ID_SIZE, size);
+        entity.set_synced_data(sculith_data::tracked_data::phantom::ID_SIZE, size);
         let scale = SIZE_SCALE.mul_add(size as f32, 1.0);
         let base = Entity::type_dimensions(entity.entity_type);
         entity.set_default_dimensions(EntityDimensions {

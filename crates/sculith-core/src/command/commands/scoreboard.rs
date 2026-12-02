@@ -15,7 +15,7 @@ use crate::command::node::{CommandExecutor, CommandExecutorResult};
 use crate::world::scoreboard::{
     Scoreboard, ScoreboardObjective, ScoreboardScore, ScoreboardTarget,
 };
-use pumpkin_data::translation;
+use sculith_data::translation;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_protocol::java::client::play::RenderType;
 use sculith_util::PermissionLvl;

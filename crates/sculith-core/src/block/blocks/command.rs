@@ -13,8 +13,8 @@ use crate::{
     world::World,
 };
 
-use pumpkin_data::block_properties::{CommandBlockLikeProperties, Facing};
-use pumpkin_data::{Block, BlockId, BlockState, BlockStateId, FacingExt, Rotation};
+use sculith_data::block_properties::{CommandBlockLikeProperties, Facing};
+use sculith_data::{Block, BlockId, BlockState, BlockStateId, FacingExt, Rotation};
 
 use sculith_util::{GameMode, PermissionLvl, math::position::BlockPos};
 use sculith_world::tick::TickPriority;

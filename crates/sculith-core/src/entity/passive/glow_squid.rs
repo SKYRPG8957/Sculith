@@ -3,12 +3,12 @@ use std::sync::{
     atomic::{AtomicI32, Ordering::Relaxed},
 };
 
-use pumpkin_data::{
+use rand::RngExt;
+use sculith_data::{
     particle::Particle,
     sound::{Sound, SoundCategory},
 };
-use pumpkin_nbt::compound::NbtCompound;
-use rand::RngExt;
+use sculith_nbt::compound::NbtCompound;
 
 use super::{
     ageable_water_creature::AgeableWaterCreature,
@@ -49,7 +49,7 @@ impl GlowSquidEntity {
     fn set_dark_ticks(&self, ticks: i32) {
         self.dark_ticks_remaining.store(ticks, Relaxed);
         self.get_entity().set_synced_data(
-            pumpkin_data::tracked_data::glow_squid::DATA_DARK_TICKS_REMAINING,
+            sculith_data::tracked_data::glow_squid::DATA_DARK_TICKS_REMAINING,
             ticks,
         );
     }
@@ -91,7 +91,7 @@ impl Mob for GlowSquidEntity {
 
     fn on_damage_with_context(
         &self,
-        _damage_type: pumpkin_data::damage::DamageType,
+        _damage_type: sculith_data::damage::DamageType,
         _source: Option<&dyn EntityBase>,
         _cause: Option<&dyn EntityBase>,
     ) -> bool {

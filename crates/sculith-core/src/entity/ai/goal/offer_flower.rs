@@ -1,10 +1,10 @@
 use std::ops::BitOr;
 
-use pumpkin_data::entity::EntityStatus;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::tag::{self, Taggable};
 use rand::RngExt;
+use sculith_data::entity::EntityStatus;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::tag::{self, Taggable};
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
 use sculith_util::math::boundingbox::BoundingBox;
 

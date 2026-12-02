@@ -1,13 +1,13 @@
 use std::sync::{Arc, atomic::Ordering};
 
-use pumpkin_data::{
+use rand::RngExt;
+use sculith_data::{
     Block, BlockDirection, BlockState, BlockStateId, Rotation,
     block_properties::{Axis, HorizontalAxis, NetherPortalLikeProperties},
     dimension::Dimension,
     entity::EntityType,
 };
-use pumpkin_macros::pumpkin_block;
-use rand::RngExt;
+use sculith_macros::sculith_block;
 use sculith_util::{Difficulty, GameMode, math::vector3::Vector3};
 use uuid::Uuid;
 
@@ -20,7 +20,7 @@ use crate::{
     world::{World, portal::nether::NetherPortal},
 };
 
-#[pumpkin_block("minecraft:nether_portal")]
+#[sculith_block("minecraft:nether_portal")]
 pub struct NetherPortalBlock;
 
 impl NetherPortalBlock {

@@ -13,20 +13,20 @@ use crate::item::items::bucket::create_filled_result;
 use crate::item::items::glass_bottle::water_bottle;
 use crate::plugin::block::cauldron_level_change::{CauldronChangeReason, CauldronLevelChangeEvent};
 use crate::world::World;
-use pumpkin_data::block_properties::WaterCauldronLikeProperties;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::data_component::DataComponent;
-use pumpkin_data::data_component_impl::{BannerPatternsImpl, DyedColorImpl, PotionContentsImpl};
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::potion::Potion;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::statistic::{CustomStatistic, StatisticCategory};
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::world::WorldEvent;
-use pumpkin_data::{Block, BlockId, BlockState, BlockStateId};
 use rand::RngExt;
+use sculith_data::block_properties::WaterCauldronLikeProperties;
+use sculith_data::damage::DamageType;
+use sculith_data::data_component::DataComponent;
+use sculith_data::data_component_impl::{BannerPatternsImpl, DyedColorImpl, PotionContentsImpl};
+use sculith_data::game_event::GameEvent;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::potion::Potion;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::statistic::{CustomStatistic, StatisticCategory};
+use sculith_data::tag::{self, Taggable};
+use sculith_data::world::WorldEvent;
+use sculith_data::{Block, BlockId, BlockState, BlockStateId};
 use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::BlockFlags;
@@ -783,8 +783,8 @@ impl BlockBehaviour for CauldronBlock {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::data_component_impl::{BannerPatternLayer, CustomNameImpl};
-    use pumpkin_data::dye_color::DyeColor;
+    use sculith_data::data_component_impl::{BannerPatternLayer, CustomNameImpl};
+    use sculith_data::dye_color::DyeColor;
     use sculith_util::text::TextComponent;
 
     #[test]

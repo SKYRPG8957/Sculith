@@ -3,18 +3,18 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU8, Ordering},
 };
 
-use pumpkin_data::block_properties::WhiteBedLikeProperties;
-use pumpkin_data::cat_sound_variant::CatSoundVariant;
-use pumpkin_data::cat_variant::{CatSpawnCondition, CatVariant};
-use pumpkin_data::data_component_impl::DyeImpl;
-use pumpkin_data::dye_color::DyeColor;
-use pumpkin_data::entity::{EntityPose, EntityStatus, EntityType};
-use pumpkin_data::environment_attribute::EnvironmentAttribute;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::block_properties::WhiteBedLikeProperties;
+use sculith_data::cat_sound_variant::CatSoundVariant;
+use sculith_data::cat_variant::{CatSpawnCondition, CatVariant};
+use sculith_data::data_component_impl::DyeImpl;
+use sculith_data::dye_color::DyeColor;
+use sculith_data::entity::{EntityPose, EntityStatus, EntityType};
+use sculith_data::environment_attribute::EnvironmentAttribute;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::{self, Taggable};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_util::math::boundingbox::BoundingBox;
@@ -154,7 +154,7 @@ impl CatEntity {
         self.collar_color.store(color, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::cat::CAT_COLLAR_COLOR,
+            sculith_data::tracked_data::cat::CAT_COLLAR_COLOR,
             VarInt(color as i32),
         );
     }
@@ -163,7 +163,7 @@ impl CatEntity {
         self.variant.store(variant, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::cat::CAT_VARIANT,
+            sculith_data::tracked_data::cat::CAT_VARIANT,
             VarInt(variant as i32),
         );
     }
@@ -171,13 +171,13 @@ impl CatEntity {
     pub fn set_lying(&self, lying: bool) {
         self.is_lying.store(lying, Ordering::Relaxed);
         let entity = self.get_entity();
-        entity.set_synced_data(pumpkin_data::tracked_data::cat::IS_LYING, lying);
+        entity.set_synced_data(sculith_data::tracked_data::cat::IS_LYING, lying);
     }
 
     pub fn set_relax_state_one(&self, relax: bool) {
         self.relax_state_one.store(relax, Ordering::Relaxed);
         let entity = self.get_entity();
-        entity.set_synced_data(pumpkin_data::tracked_data::cat::RELAX_STATE_ONE, relax);
+        entity.set_synced_data(sculith_data::tracked_data::cat::RELAX_STATE_ONE, relax);
     }
 
     pub fn set_sound_variant(&self, sound_variant: CatSoundVariant) {
@@ -185,7 +185,7 @@ impl CatEntity {
             .store(sound_variant as u8, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::cat::SOUND_VARIANT,
+            sculith_data::tracked_data::cat::SOUND_VARIANT,
             VarInt(sound_variant as u8 as i32),
         );
     }
@@ -277,14 +277,14 @@ impl CatEntity {
 }
 
 impl CustomSound for CatEntity {
-    fn death_sound(&self) -> Option<pumpkin_data::sound::Sound> {
+    fn death_sound(&self) -> Option<sculith_data::sound::Sound> {
         Some(
             self.get_sound_variant()
                 .death_sound(self.mob_entity.living_entity.is_baby()),
         )
     }
 
-    fn hurt_sound(&self) -> Option<pumpkin_data::sound::Sound> {
+    fn hurt_sound(&self) -> Option<sculith_data::sound::Sound> {
         Some(
             self.get_sound_variant()
                 .hurt_sound(self.mob_entity.living_entity.is_baby()),
@@ -470,8 +470,8 @@ impl Mob for CatEntity {
             meta = meta.sitting(true);
         }
         meta = meta.collar_color(
-            pumpkin_data::tracked_data::cat::CAT_COLLAR_COLOR,
-            pumpkin_data::dye_color::DyeColor::from(self.collar_color.load(Ordering::Relaxed)),
+            sculith_data::tracked_data::cat::CAT_COLLAR_COLOR,
+            sculith_data::dye_color::DyeColor::from(self.collar_color.load(Ordering::Relaxed)),
         );
         Some(meta)
     }
@@ -544,34 +544,34 @@ impl Mob for CatEntity {
         let entity = self.get_entity();
         let is_baby = entity.age.load(Ordering::Relaxed) < 0;
         if is_baby {
-            entity.set_synced_data(pumpkin_data::tracked_data::cat::BABY_ID, true);
+            entity.set_synced_data(sculith_data::tracked_data::cat::BABY_ID, true);
         }
         entity.set_synced_data(
-            pumpkin_data::tracked_data::cat::TAMEABLE_FLAGS,
+            sculith_data::tracked_data::cat::TAMEABLE_FLAGS,
             self.get_tame_flags(),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::cat::OWNER_UUID,
+            sculith_data::tracked_data::cat::OWNER_UUID,
             self.get_owner(),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::cat::CAT_VARIANT,
+            sculith_data::tracked_data::cat::CAT_VARIANT,
             VarInt(self.variant.load(Ordering::Relaxed) as i32),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::cat::IS_LYING,
+            sculith_data::tracked_data::cat::IS_LYING,
             self.is_lying.load(Ordering::Relaxed),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::cat::RELAX_STATE_ONE,
+            sculith_data::tracked_data::cat::RELAX_STATE_ONE,
             self.relax_state_one.load(Ordering::Relaxed),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::cat::CAT_COLLAR_COLOR,
+            sculith_data::tracked_data::cat::CAT_COLLAR_COLOR,
             VarInt(self.collar_color.load(Ordering::Relaxed) as i32),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::cat::SOUND_VARIANT,
+            sculith_data::tracked_data::cat::SOUND_VARIANT,
             VarInt(self.sound_variant.load(Ordering::Relaxed) as i32),
         );
     }
@@ -629,9 +629,9 @@ impl Mob for CatEntity {
 
     fn mob_get_component(
         &self,
-        component: pumpkin_data::data_component::DataComponent,
-    ) -> Option<Box<dyn pumpkin_data::data_component_impl::DataComponentImpl>> {
-        use pumpkin_data::{
+        component: sculith_data::data_component::DataComponent,
+    ) -> Option<Box<dyn sculith_data::data_component_impl::DataComponentImpl>> {
+        use sculith_data::{
             data_component::DataComponent,
             data_component_impl::{CatCollarImpl, CatSoundVariantImpl, CatVariantImpl},
         };

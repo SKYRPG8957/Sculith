@@ -1,8 +1,8 @@
 use crate::entity::ai::control::{Control, MoveControlTrait};
 use crate::entity::ai::pathfinder::node::PathType;
 use crate::entity::mob::Mob;
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::tag::{self, Taggable};
+use sculith_data::attributes::Attributes;
+use sculith_data::tag::{self, Taggable};
 use sculith_util::math::{position::BlockPos, vector3::Vector3, wrap_degrees};
 use std::sync::atomic::Ordering;
 

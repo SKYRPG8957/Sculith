@@ -2,8 +2,8 @@ use crate::{
     ServerPacket, VarInt,
     ser::{NetworkReadExt, ReadingError},
 };
-use pumpkin_data::packet::serverbound::play::DEBUG_SAMPLE_SUBSCRIPTION;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::DEBUG_SAMPLE_SUBSCRIPTION;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 #[java_packet(DEBUG_SAMPLE_SUBSCRIPTION)]

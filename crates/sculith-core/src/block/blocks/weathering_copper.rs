@@ -1,19 +1,19 @@
 use std::sync::Arc;
 
-use pumpkin_data::block_properties::{
+use sculith_data::block_properties::{
     ChestLikeProperties, ChestType, CopperGolemPose, CopperGolemStatueLikeProperties,
     DoubleBlockHalf, EnumVariants, HorizontalFacing, MangroveRootsLikeProperties,
     OakDoorLikeProperties,
 };
-use pumpkin_data::block_transformer::{get_next_weathering, get_previous_weathering};
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::item::Item;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::world::WorldEvent;
-use pumpkin_data::{Block, BlockId, BlockState, BlockStateId, Mirror, Rotation};
-use pumpkin_macros::pumpkin_block_from_tag;
+use sculith_data::block_transformer::{get_next_weathering, get_previous_weathering};
+use sculith_data::entity::EntityType;
+use sculith_data::fluid::Fluid;
+use sculith_data::item::Item;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::{self, Taggable};
+use sculith_data::world::WorldEvent;
+use sculith_data::{Block, BlockId, BlockState, BlockStateId, Mirror, Rotation};
+use sculith_macros::sculith_block_from_tag;
 use sculith_util::GameMode;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -325,7 +325,7 @@ pub fn change_over_time(world: &Arc<World>, position: &BlockPos, block: &Block) 
 
     // Special handling for multi-block structures:
     // Door: update upper half if present
-    if block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_DOORS) {
+    if block.has_tag(&sculith_data::tag::Block::MINECRAFT_DOORS) {
         let door_props = OakDoorLikeProperties::from_state_id(current_state_id);
         if door_props.half == DoubleBlockHalf::Lower {
             let top_pos = position.up();
@@ -848,7 +848,7 @@ impl BlockBehaviour for WeatheringCopperGrateBlock {
 }
 
 /// Copper golem statue blocks (unwaxed and waxed).
-#[pumpkin_block_from_tag("minecraft:copper_golem_statues")]
+#[sculith_block_from_tag("minecraft:copper_golem_statues")]
 pub struct CopperGolemStatueBlock;
 
 impl ChangeOverTimeBlock<WeatherState> for CopperGolemStatueBlock {

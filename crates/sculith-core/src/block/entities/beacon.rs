@@ -1,18 +1,18 @@
-use pumpkin_data::data_component_impl::IDSetContent;
-use pumpkin_data::tag::Taggable;
+use sculith_data::data_component_impl::IDSetContent;
+use sculith_data::tag::Taggable;
 use std::any::Any;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex};
 
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::effect::StatusEffect;
+use sculith_data::item_stack::ItemStack;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::position::BlockPos;
 
 use crate::block::entities::BlockEntity;
 use crate::world::World;
-use pumpkin_inventory::{Clearable, Inventory};
+use sculith_inventory::{Clearable, Inventory};
 
 pub struct BeaconBlockEntity {
     pub position: BlockPos,
@@ -139,7 +139,7 @@ impl BeaconBlockEntity {
                     let state = world.get_block_state(&block_pos);
                     let block = world.get_block(&block_pos);
 
-                    if !block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_BEACON_BASE_BLOCKS) {
+                    if !block.has_tag(&sculith_data::tag::Block::MINECRAFT_BEACON_BASE_BLOCKS) {
                         layer_valid = false;
                         break;
                     }
@@ -204,7 +204,7 @@ impl BeaconBlockEntity {
             );
 
             if let Some(effect) = primary_effect {
-                player.add_effect(pumpkin_data::potion::Effect {
+                player.add_effect(sculith_data::potion::Effect {
                     effect_type: effect,
                     duration: duration_ticks,
                     amplifier: base_amp as u8,
@@ -219,7 +219,7 @@ impl BeaconBlockEntity {
                 && primary_id != secondary_id
                 && let Some(effect) = secondary_effect
             {
-                player.add_effect(pumpkin_data::potion::Effect {
+                player.add_effect(sculith_data::potion::Effect {
                     effect_type: effect,
                     duration: duration_ticks,
                     amplifier: 0,
@@ -242,7 +242,7 @@ impl BlockEntity for BeaconBlockEntity {
         self.position
     }
 
-    fn from_nbt(nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+    fn from_nbt(nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
     where
         Self: Sized,
     {
@@ -333,7 +333,7 @@ impl BlockEntity for BeaconBlockEntity {
         self.metadata.collect_item_components(stack);
     }
 
-    fn get_lock(&self) -> Option<pumpkin_data::data_component_impl::LockImpl> {
+    fn get_lock(&self) -> Option<sculith_data::data_component_impl::LockImpl> {
         self.metadata.get_lock()
     }
 
@@ -387,7 +387,7 @@ impl BlockEntity for BeaconBlockEntity {
 
     fn bedrock_block_actor_data(
         &self,
-        _state_id: pumpkin_data::BlockStateId,
+        _state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
         let name_guard = self.custom_name.lock().ok();
         let name = name_guard.as_ref().and_then(|n| n.as_deref());

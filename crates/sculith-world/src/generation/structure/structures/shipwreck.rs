@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use pumpkin_data::{Mirror, Rotation};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::{Mirror, Rotation};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::{
     HeightMap,
     math::{block_box::BlockBox, position::BlockPos, vector3::Vector3},
@@ -336,11 +336,11 @@ impl StructurePieceBase for ShipwreckPiece {
                 continue;
             };
 
-            if chunk.get_block_state(&world_pos).to_block_id() == pumpkin_data::Block::WATER.id {
+            if chunk.get_block_state(&world_pos).to_block_id() == sculith_data::Block::WATER.id {
                 let mut modified_entry = palette_entry.clone();
                 if let Some(waterlogged) =
                     modified_entry.properties.iter_mut().find_map(|p| match p {
-                        pumpkin_data::Property::Waterlogged(w) => Some(w),
+                        sculith_data::Property::Waterlogged(w) => Some(w),
                         _ => None,
                     })
                 {
@@ -355,7 +355,7 @@ impl StructurePieceBase for ShipwreckPiece {
 
             chunk.set_block_state(world_pos.x, world_pos.y, world_pos.z, state);
 
-            let final_block = pumpkin_data::Block::from_id(state.id.to_block_id());
+            let final_block = sculith_data::Block::from_id(state.id.to_block_id());
             let block_entity_id =
                 crate::generation::structure::template::get_block_entity_id(final_block.name);
             if block.nbt.is_some() || block_entity_id.is_some() {

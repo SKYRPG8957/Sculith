@@ -63,7 +63,7 @@ impl ActiveChunkTracker {
     }
 
     fn add_area(&mut self, area: ActivePlayerArea, newly_active: &mut Vec<Vector2<i32>>) {
-        let offsets = pumpkin_data::chunk_view_lut::get_chebyshev_square(
+        let offsets = sculith_data::chunk_view_lut::get_chebyshev_square(
             area.simulation_distance.max(0) as u8,
         );
         for &(dx, dz) in offsets {
@@ -72,7 +72,7 @@ impl ActiveChunkTracker {
     }
 
     fn remove_area(&mut self, area: ActivePlayerArea) {
-        let offsets = pumpkin_data::chunk_view_lut::get_chebyshev_square(
+        let offsets = sculith_data::chunk_view_lut::get_chebyshev_square(
             area.simulation_distance.max(0) as u8,
         );
         for &(dx, dz) in offsets {
@@ -93,7 +93,7 @@ impl ActiveChunkTracker {
         match previous {
             None => self.add_area(area, newly_active),
             Some(previous) if previous != area => {
-                let prev_offsets = pumpkin_data::chunk_view_lut::get_chebyshev_square(
+                let prev_offsets = sculith_data::chunk_view_lut::get_chebyshev_square(
                     previous.simulation_distance.max(0) as u8,
                 );
                 for &(dx, dz) in prev_offsets {
@@ -104,7 +104,7 @@ impl ActiveChunkTracker {
                         self.remove_chunk(pos);
                     }
                 }
-                let curr_offsets = pumpkin_data::chunk_view_lut::get_chebyshev_square(
+                let curr_offsets = sculith_data::chunk_view_lut::get_chebyshev_square(
                     area.simulation_distance.max(0) as u8,
                 );
                 for &(dx, dz) in curr_offsets {

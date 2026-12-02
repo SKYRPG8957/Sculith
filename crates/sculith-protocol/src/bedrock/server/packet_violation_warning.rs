@@ -1,12 +1,12 @@
 // Last verified for v2169
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::{codec::var_int::VarInt, serial::PacketRead};
 
 /// Sent by the client to report malformed or unexpected packets received from the server.
 #[derive(Debug, PacketRead)]
-#[packet(pumpkin_data::bedrock_packet::PACKET_VIOLATION_WARNING)]
+#[packet(sculith_data::bedrock_packet::PACKET_VIOLATION_WARNING)]
 pub struct SPacketViolationWarning {
     // TODO: enum PacketViolationType
     /// Violation category (e.g. unknown packet or malformed payload).

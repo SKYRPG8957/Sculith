@@ -1,6 +1,6 @@
 use super::PlayerEvent;
 use crate::entity::player::Player;
-use pumpkin_macros::{Event, cancellable};
+use sculith_macros::{Event, cancellable};
 use sculith_util::math::vector3::Vector3;
 use std::sync::Arc;
 

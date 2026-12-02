@@ -19,7 +19,7 @@ pub mod structure;
 mod surface;
 
 use generator::VanillaGenerator;
-use pumpkin_data::dimension::Dimension;
+use sculith_data::dimension::Dimension;
 use sculith_util::{
     random::xoroshiro128::{Xoroshiro, XoroshiroSplitter},
     world_seed::Seed,

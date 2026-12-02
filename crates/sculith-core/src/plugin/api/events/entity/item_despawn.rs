@@ -1,4 +1,4 @@
-use pumpkin_macros::{Event, cancellable};
+use sculith_macros::{Event, cancellable};
 
 /// An event that occurs when an item entity despawns after aging.
 #[cancellable]

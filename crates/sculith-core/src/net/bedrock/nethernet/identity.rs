@@ -7,7 +7,7 @@ use std::{
 };
 
 use base64::{Engine, engine::general_purpose};
-use pumpkin_auth::{
+use sculith_auth::{
     jwt::Jwks,
     p384::{
         PublicKey,
@@ -91,12 +91,12 @@ fn verify_and_strip_identity(
         {
             return Err("invalid identity provider".to_string());
         }
-        pumpkin_auth::jwt::verify_oidc_token(token, issuer, keys)
+        sculith_auth::jwt::verify_oidc_token(token, issuer, keys)
             .map_err(|error| format!("invalid GameServerToken: {error}"))?;
     } else {
         validate_token_expiration(token)?;
     }
-    let public_key = pumpkin_auth::jwt::extract_cpk_from_token(token)
+    let public_key = sculith_auth::jwt::extract_cpk_from_token(token)
         .map_err(|error| format!("invalid identity public key: {error}"))?;
     let fingerprints = assertion["fingerprints"]
         .as_str()
@@ -173,7 +173,7 @@ fn verify_fingerprint_assertion(
         .map_err(|error| format!("invalid fingerprint signature: {error}"))?;
     let signature = Signature::from_slice(&signature)
         .map_err(|error| format!("invalid ES384 signature: {error}"))?;
-    let verifying_key = pumpkin_auth::p384::ecdsa::VerifyingKey::from(public_key);
+    let verifying_key = sculith_auth::p384::ecdsa::VerifyingKey::from(public_key);
     verifying_key
         .verify(format!("{header}.{payload_b64}").as_bytes(), &signature)
         .map_err(|_| "fingerprint signature verification failed".to_string())
@@ -326,7 +326,7 @@ mod tests {
         let signature =
             Signature::from_slice(&general_purpose::URL_SAFE_NO_PAD.decode(signature).unwrap())
                 .unwrap();
-        pumpkin_auth::p384::ecdsa::VerifyingKey::from(public_key)
+        sculith_auth::p384::ecdsa::VerifyingKey::from(public_key)
             .verify(input.as_bytes(), &signature)
             .unwrap();
         verify_fingerprint_assertion(

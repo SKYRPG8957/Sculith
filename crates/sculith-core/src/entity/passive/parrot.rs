@@ -2,16 +2,16 @@ mod shoulder;
 use std::sync::{Arc, Weak, atomic::Ordering};
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::BlockState;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::entity_variant::ParrotVariant;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::BlockState;
+use sculith_data::damage::DamageType;
+use sculith_data::effect::StatusEffect;
+use sculith_data::entity::EntityType;
+use sculith_data::entity_variant::ParrotVariant;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::Sound;
+use sculith_data::tag::{self, Taggable};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_util::math::position::BlockPos;
 
@@ -161,7 +161,7 @@ impl ParrotEntity {
     pub fn set_variant(&self, variant: ParrotVariant) {
         self.variant.store(variant);
         self.get_entity().set_synced_data(
-            pumpkin_data::tracked_data::parrot::DATA_VARIANT_ID,
+            sculith_data::tracked_data::parrot::DATA_VARIANT_ID,
             VarInt(variant.id()),
         );
     }
@@ -173,7 +173,7 @@ impl ParrotEntity {
 
         self.mob_entity
             .living_entity
-            .add_effect(pumpkin_data::potion::Effect {
+            .add_effect(sculith_data::potion::Effect {
                 effect_type: &StatusEffect::POISON,
                 duration: COOKIE_POISON_DURATION,
                 amplifier: 0,
@@ -304,21 +304,21 @@ impl Mob for ParrotEntity {
     }
     fn mob_apply_implicit_component(
         &self,
-        component: pumpkin_data::data_component::DataComponent,
+        component: sculith_data::data_component::DataComponent,
         value: &str,
     ) {
-        if component == pumpkin_data::data_component::DataComponent::ParrotVariant {
+        if component == sculith_data::data_component::DataComponent::ParrotVariant {
             self.mob_set_variant_name(value);
         }
     }
     fn mob_get_component(
         &self,
-        component: pumpkin_data::data_component::DataComponent,
-    ) -> Option<Box<dyn pumpkin_data::data_component_impl::DataComponentImpl>> {
-        (component == pumpkin_data::data_component::DataComponent::ParrotVariant).then(|| {
-            Box::new(pumpkin_data::data_component_impl::ParrotVariantImpl {
+        component: sculith_data::data_component::DataComponent,
+    ) -> Option<Box<dyn sculith_data::data_component_impl::DataComponentImpl>> {
+        (component == sculith_data::data_component::DataComponent::ParrotVariant).then(|| {
+            Box::new(sculith_data::data_component_impl::ParrotVariantImpl {
                 value: self.variant.load().name().into(),
-            }) as Box<dyn pumpkin_data::data_component_impl::DataComponentImpl>
+            }) as Box<dyn sculith_data::data_component_impl::DataComponentImpl>
         })
     }
     fn pre_damage_with_context(
@@ -395,9 +395,9 @@ impl Mob for ParrotEntity {
             self.get_entity().world.load().send_entity_status(
                 self.get_entity(),
                 if success {
-                    pumpkin_data::entity::EntityStatus::TamingSucceeded
+                    sculith_data::entity::EntityStatus::TamingSucceeded
                 } else {
-                    pumpkin_data::entity::EntityStatus::TamingFailed
+                    sculith_data::entity::EntityStatus::TamingFailed
                 },
                 if success {
                     sculith_protocol::bedrock::server::actor_event::ActorEventID::TamingSucceeded
@@ -510,8 +510,8 @@ mod tests {
     use crate::entity::{
         ageable::AgeableMob, ai::test_support::world, passive::tamable::TamableAnimal,
     };
-    use pumpkin_data::item::Item;
-    use pumpkin_data::tag::{self, Taggable};
+    use sculith_data::item::Item;
+    use sculith_data::tag::{self, Taggable};
     use sculith_util::math::vector3::Vector3;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;

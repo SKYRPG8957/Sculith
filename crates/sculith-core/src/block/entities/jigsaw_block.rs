@@ -4,8 +4,8 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI32, Ordering},
 };
 
-use pumpkin_data::block_properties::{JigsawLikeProperties, Orientation};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::block_properties::{JigsawLikeProperties, Orientation};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::{
     math::position::BlockPos,
     random::{RandomGenerator, xoroshiro128::Xoroshiro},
@@ -158,7 +158,7 @@ impl BlockEntity for JigsawBlockEntity {
         self.position
     }
 
-    fn from_nbt(nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+    fn from_nbt(nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
     where
         Self: Sized,
     {

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use pumpkin_data::{Block, environment_attribute::Activity};
+use sculith_data::{Block, environment_attribute::Activity};
 use sculith_util::{
     GameMode,
     math::{position::BlockPos, vector3::Vector3},
@@ -150,7 +150,7 @@ fn has_item_to_throw(tick: &BrainTick<'_>) -> bool {
 pub(super) fn hear_noteblock(allay: &AllayEntity, pos: BlockPos) {
     let world = allay.get_entity().world.load();
     let Some(dimension) =
-        pumpkin_data::dimension::Dimension::from_name(world.dimension.minecraft_name)
+        sculith_data::dimension::Dimension::from_name(world.dimension.minecraft_name)
     else {
         return;
     };
@@ -243,7 +243,7 @@ fn throw_item(tick: &mut BrainTick<'_>, target_pos: Vector3<f64>) {
 mod tests {
     use super::*;
     use crate::entity::{Entity, ai::test_support::world};
-    use pumpkin_data::entity::EntityType;
+    use sculith_data::entity::EntityType;
     use sculith_world::chunk::{
         ChunkData,
         io::{Dirtiable, FileIO},

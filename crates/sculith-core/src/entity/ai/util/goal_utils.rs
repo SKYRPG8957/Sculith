@@ -1,4 +1,4 @@
-use pumpkin_data::tag::{self, Taggable};
+use sculith_data::tag::{self, Taggable};
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 
@@ -46,7 +46,7 @@ pub fn is_water(world: &World, pos: &BlockPos) -> bool {
     if state_id.to_state().is_waterlogged() {
         return true;
     }
-    pumpkin_data::fluid::Fluid::from_state_id(state_id)
+    sculith_data::fluid::Fluid::from_state_id(state_id)
         .is_some_and(|fluid| fluid.has_tag(&tag::Fluid::MINECRAFT_WATER))
 }
 
@@ -74,7 +74,7 @@ const ALERT_RANGE_Y: f64 = 10.0;
 /// Anchored on a unit cube at the mob's feet, so a wide hitbox does not widen the call.
 pub fn nearby_same_type(mob: &dyn Mob) -> Vec<std::sync::Arc<dyn crate::entity::EntityBase>> {
     use crate::entity::predicate::EntityPredicate;
-    use pumpkin_data::attributes::Attributes;
+    use sculith_data::attributes::Attributes;
     use sculith_util::math::boundingbox::BoundingBox;
 
     let mob_entity = mob.get_mob_entity();

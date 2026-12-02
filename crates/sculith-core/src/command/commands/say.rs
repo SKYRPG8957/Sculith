@@ -1,4 +1,4 @@
-use pumpkin_data::world::SAY_COMMAND;
+use sculith_data::world::SAY_COMMAND;
 use sculith_util::text::TextComponent;
 
 use crate::command::argument_builder::{ArgumentBuilder, argument, command};

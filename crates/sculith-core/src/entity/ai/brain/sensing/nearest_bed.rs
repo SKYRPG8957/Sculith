@@ -1,8 +1,8 @@
 use std::cell::{Cell, RefCell};
 
-use pumpkin_data::poi_type::PoiType;
 use rand::RngExt;
 use rustc_hash::FxHashMap;
+use sculith_data::poi_type::PoiType;
 use sculith_util::math::position::BlockPos;
 use sculith_world::poi::Occupancy;
 

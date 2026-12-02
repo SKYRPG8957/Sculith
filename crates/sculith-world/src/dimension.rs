@@ -1,7 +1,7 @@
 use std::{path::PathBuf, sync::Arc};
 
-use pumpkin_data::dimension::Dimension;
 use sculith_config::world::LevelConfig;
+use sculith_data::dimension::Dimension;
 
 use crate::level::Level;
 

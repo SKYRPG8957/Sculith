@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::play::MOVE_MINECART_ALONG_TRACK;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::MOVE_MINECART_ALONG_TRACK;
+use sculith_macros::java_packet;
 
 use crate::{ClientPacket, codec::var_int::VarInt, ser::NetworkWriteExt};
 use sculith_util::{math::vector3::Vector3, version::JavaMinecraftVersion};

@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     Block,
     block_properties::{HorizontalFacing, OakFenceLikeProperties, WhiteWoolStairsLikeProperties},
 };
@@ -75,13 +75,13 @@ impl StructurePieceBase for CorridorStairsPiece {
         let mut stair_props = WhiteWoolStairsLikeProperties::default(&Block::NETHER_BRICK_STAIRS);
         stair_props.facing = HorizontalFacing::South;
         let stair =
-            pumpkin_data::BlockState::from_id(stair_props.to_state_id(&Block::NETHER_BRICK_STAIRS));
+            sculith_data::BlockState::from_id(stair_props.to_state_id(&Block::NETHER_BRICK_STAIRS));
 
         let fence = |north: bool, south: bool| {
             let mut props = OakFenceLikeProperties::default(&Block::NETHER_BRICK_FENCE);
             props.north = north;
             props.south = south;
-            pumpkin_data::BlockState::from_id(props.to_state_id(&Block::NETHER_BRICK_FENCE))
+            sculith_data::BlockState::from_id(props.to_state_id(&Block::NETHER_BRICK_FENCE))
         };
         let f_ns = fence(true, true);
 

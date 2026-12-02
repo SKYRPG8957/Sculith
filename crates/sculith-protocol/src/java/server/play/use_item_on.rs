@@ -3,8 +3,8 @@ use crate::{
     codec::item_stack_seralizer::ItemStackSerializer,
     ser::{NetworkReadExt, ReadingError},
 };
-use pumpkin_data::packet::serverbound::play::USE_ITEM_ON;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::USE_ITEM_ON;
+use sculith_macros::java_packet;
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 use sculith_util::version::JavaMinecraftVersion;
 

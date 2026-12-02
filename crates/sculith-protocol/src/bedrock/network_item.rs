@@ -1,9 +1,9 @@
 use std::io::{Error, ErrorKind, Read, Write};
 use std::num::NonZero;
 
-use pumpkin_data::item::{BedrockItem, JavaToBedrockItemMapping};
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_nbt::{
+use sculith_data::item::{BedrockItem, JavaToBedrockItemMapping};
+use sculith_data::item_stack::ItemStack;
+use sculith_nbt::{
     Nbt,
     deserializer::{NbtReadHelperBedrock, NbtReadHelperBedrockDisk},
 };
@@ -752,7 +752,7 @@ fn read_item_attributes(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::{enchantment::Enchantment, item::Item, potion::Potion};
+    use sculith_data::{enchantment::Enchantment, item::Item, potion::Potion};
 
     #[test]
     fn preserves_potion_variants_in_item_descriptors() {
@@ -910,7 +910,7 @@ mod tests {
 
     #[test]
     fn writes_glint_override_as_empty_bedrock_ench_list() {
-        use pumpkin_data::data_component_impl::EnchantmentGlintOverrideImpl;
+        use sculith_data::data_component_impl::EnchantmentGlintOverrideImpl;
 
         let mut glowing = ItemStack::new(1, &Item::DIAMOND_CHESTPLATE);
         glowing.set_data_component(EnchantmentGlintOverrideImpl { glint: true });
@@ -935,7 +935,7 @@ mod tests {
 
     #[test]
     fn writes_armor_appearance_to_bedrock_equipment_and_inventory() {
-        use pumpkin_data::{
+        use sculith_data::{
             data_component_impl::{DyedColorImpl, LoreImpl, TrimImpl},
             trim_material::TrimMaterial,
             trim_pattern::TrimPattern,
@@ -1000,7 +1000,7 @@ mod tests {
         let stack = ItemStack::new(1, &Item::SHIELD);
         let mut item = NetworkItemDescriptor::from(&stack);
         item.shield_blocking_tick = 314;
-        let mut tags = pumpkin_nbt::NbtCompound::new();
+        let mut tags = sculith_nbt::NbtCompound::new();
         tags.put_string("invalid", "a".repeat(usize::from(u16::MAX) + 1));
         item.nbt_data = tags.into();
 
@@ -1022,7 +1022,7 @@ mod tests {
 
     #[test]
     fn reads_item_metadata_and_filter_strings_in_both_encodings() {
-        let mut tags = pumpkin_nbt::NbtCompound::new();
+        let mut tags = sculith_nbt::NbtCompound::new();
         tags.put_int("rank", 20);
         let nbt = Nbt::from(tags);
         let item = NetworkItemDescriptor {

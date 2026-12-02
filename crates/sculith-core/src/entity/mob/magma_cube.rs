@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use pumpkin_data::{attributes::Attributes, sound::Sound};
+use sculith_data::{attributes::Attributes, sound::Sound};
 
 use crate::entity::{
     Entity, EntityBase,

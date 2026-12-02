@@ -3,14 +3,14 @@ use std::sync::{
     atomic::{AtomicI32, Ordering},
 };
 
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockStateId,
     block_properties::{PotentSulfurLikeProperties, PotentSulfurState},
     effect::StatusEffect,
     potion::Effect,
     tag::{self, Taggable},
 };
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::{
     math::{boundingbox::BoundingBox, position::BlockPos, vector3::Vector3},
     random::{RandomImpl, xoroshiro128::Xoroshiro},

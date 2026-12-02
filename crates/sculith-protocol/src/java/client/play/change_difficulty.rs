@@ -2,8 +2,8 @@ use crate::{
     ClientPacket, ServerPacket, VarInt,
     ser::{NetworkReadExt, NetworkWriteExt, ReadingError, WritingError},
 };
-use pumpkin_data::packet::clientbound::play::CHANGE_DIFFICULTY;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::CHANGE_DIFFICULTY;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 /// Notifies the client of a change in the world's difficulty level or lock status.

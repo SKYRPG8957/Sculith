@@ -1,6 +1,6 @@
 use core::f32;
 
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockState,
     block_properties::{Axis, PaleOakWoodLikeProperties},
 };

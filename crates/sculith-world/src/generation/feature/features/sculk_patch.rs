@@ -5,7 +5,7 @@
 //! points (`generate` / `generate_in_proto_chunk`). The actual spreading
 //! algorithm lives in the [`sculk`] sub-module.
 
-use pumpkin_data::Block;
+use sculith_data::Block;
 use sculith_util::math::int_provider::IntProvider;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -117,7 +117,7 @@ impl SculkPatchFeature {
                 random.next_bounded_i32(5) - 2,
             ));
             if level.sculk_is_air(candidate)
-                && level.sculk_is_face_sturdy(candidate.down(), pumpkin_data::BlockDirection::Up)
+                && level.sculk_is_face_sturdy(candidate.down(), sculith_data::BlockDirection::Up)
             {
                 level.sculk_set(candidate, sculk::shrieker_state(true));
             }

@@ -13,11 +13,11 @@ impl JavaClient {
             GenericIngredient, compute_biggest_craftable, take_n_ingredient,
         };
         use crate::server::recipe::DynamicRecipe;
-        use pumpkin_data::recipes::{
+        use sculith_data::recipes::{
             CookingRecipeType, CraftingRecipeTypes, RECIPES_COOKING, RECIPES_CRAFTING,
         };
-        use pumpkin_data::screen::WindowType;
-        use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
+        use sculith_data::screen::WindowType;
+        use sculith_inventory::crafting::recipe_provider::RecipeProvider;
 
         let target_id = packet.recipe_display_id.0 as usize;
         let use_max = packet.use_max_items;

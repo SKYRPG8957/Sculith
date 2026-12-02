@@ -2,7 +2,7 @@
 
 use std::io::{Error, Read};
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::{codec::var_uint::VarUInt, serial::PacketRead};
 
@@ -10,7 +10,7 @@ use crate::{codec::var_uint::VarUInt, serial::PacketRead};
 const MAX_BLOB_IDS: usize = 4095;
 
 /// Sent by the client to report cache hits and misses for chunk blobs requested by the server.
-#[packet(pumpkin_data::bedrock_packet::CLIENT_CACHE_BLOB_STATUS)]
+#[packet(sculith_data::bedrock_packet::CLIENT_CACHE_BLOB_STATUS)]
 pub struct SClientCacheBlobStatus {
     /// Hashes of chunk blobs not found in the client cache, which the server must send.
     pub miss_hashes: Vec<u64>,

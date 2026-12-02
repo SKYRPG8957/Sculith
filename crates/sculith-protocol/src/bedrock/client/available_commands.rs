@@ -5,11 +5,11 @@ use crate::{
     codec::var_uint::VarUInt,
     serial::{PacketRead, PacketWrite},
 };
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 /// Advertises available console and chat commands, arguments, overloads, and auto-completion structures.
 #[derive(PacketRead, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::AVAILABLE_COMMANDS)]
+#[packet(sculith_data::bedrock_packet::AVAILABLE_COMMANDS)]
 pub struct CAvailableCommands {
     /// Global table of all unique string arguments and options referenced by command enums.
     pub enum_values: Vec<String>,

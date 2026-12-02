@@ -1,4 +1,4 @@
-use pumpkin_data::{Block, fluid::Fluid};
+use sculith_data::{Block, fluid::Fluid};
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 
 use super::{Controls, Goal};

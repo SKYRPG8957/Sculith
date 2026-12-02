@@ -5,7 +5,7 @@ use std::{collections::HashMap, fs, path::Path, sync::Arc};
 #[must_use]
 pub fn parse_loot_table(json: &str) -> Option<DynamicLootTable> {
     parse_loot_table_with_predicates(json, &|name| {
-        pumpkin_data::loot_table::get_loot_predicate(name).cloned()
+        sculith_data::loot_table::get_loot_predicate(name).cloned()
     })
 }
 
@@ -68,7 +68,7 @@ fn load_loot_tables_recursive<S: std::hash::BuildHasher>(
                         .ok()
                         .and_then(|json| serde_json::from_str(&json).ok())
                         .or_else(|| {
-                            pumpkin_data::loot_table::get_loot_predicate(&format!(
+                            sculith_data::loot_table::get_loot_predicate(&format!(
                                 "{namespace}:{path}"
                             ))
                             .cloned()

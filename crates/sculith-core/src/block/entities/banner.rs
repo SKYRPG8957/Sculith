@@ -1,6 +1,6 @@
 use super::BlockEntity;
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use sculith_util::math::position::BlockPos;
 use std::sync::Mutex;
 
@@ -19,7 +19,7 @@ impl BlockEntity for BannerBlockEntity {
         self.position
     }
 
-    fn from_nbt(nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+    fn from_nbt(nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
     where
         Self: Sized,
     {
@@ -62,11 +62,11 @@ impl BlockEntity for BannerBlockEntity {
 
     fn bedrock_block_actor_data(
         &self,
-        state_id: pumpkin_data::BlockStateId,
+        state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
-        let (block, _) = pumpkin_data::BlockState::from_id_with_block(state_id);
+        let (block, _) = sculith_data::BlockState::from_id_with_block(state_id);
         let base_color = banner_base_color_from_block_name(block.name)
-            .unwrap_or(pumpkin_data::dye_color::DyeColor::White);
+            .unwrap_or(sculith_data::dye_color::DyeColor::White);
         let patterns_guard = self.patterns.lock().ok();
         let patterns = patterns_guard.as_ref().and_then(|p| p.as_deref());
         let name_guard = self.custom_name.lock().ok();
@@ -80,11 +80,11 @@ impl BlockEntity for BannerBlockEntity {
         ))
     }
 
-    fn collect_item_components(&self, stack: &mut pumpkin_data::item_stack::ItemStack) {
+    fn collect_item_components(&self, stack: &mut sculith_data::item_stack::ItemStack) {
         if let Ok(pats) = self.patterns.lock()
             && let Some(pats) = pats.as_ref()
             && !pats.is_empty()
-            && let Some(patterns) = pumpkin_data::data_component_impl::BannerPatternsImpl::read_data(
+            && let Some(patterns) = sculith_data::data_component_impl::BannerPatternsImpl::read_data(
                 &NbtTag::List(pats.clone()),
             )
         {
@@ -93,18 +93,18 @@ impl BlockEntity for BannerBlockEntity {
         if let Ok(name) = self.custom_name.lock()
             && let Some(name) = name.as_ref()
         {
-            stack.set_data_component(pumpkin_data::data_component_impl::CustomNameImpl {
+            stack.set_data_component(sculith_data::data_component_impl::CustomNameImpl {
                 name: sculith_util::text::TextComponent::text(name.clone()),
             });
         }
     }
 
-    fn apply_item_components(&self, stack: &pumpkin_data::item_stack::ItemStack) {
+    fn apply_item_components(&self, stack: &sculith_data::item_stack::ItemStack) {
         if let Some(patterns) =
-            stack.get_data_component::<pumpkin_data::data_component_impl::BannerPatternsImpl>()
+            stack.get_data_component::<sculith_data::data_component_impl::BannerPatternsImpl>()
             && !patterns.layers.is_empty()
         {
-            use pumpkin_data::data_component_impl::DataComponentImpl;
+            use sculith_data::data_component_impl::DataComponentImpl;
             if let NbtTag::List(pats) = patterns.write_data() {
                 *self
                     .patterns
@@ -113,7 +113,7 @@ impl BlockEntity for BannerBlockEntity {
             }
         }
         if let Some(custom_name) =
-            stack.get_data_component::<pumpkin_data::data_component_impl::CustomNameImpl>()
+            stack.get_data_component::<sculith_data::data_component_impl::CustomNameImpl>()
         {
             *self
                 .custom_name
@@ -140,9 +140,9 @@ impl BannerBlockEntity {
     }
 }
 
-/// Converts a Java [`pumpkin_data::dye_color::DyeColor`] to Bedrock's inverted wool/banner metadata color index.
+/// Converts a Java [`sculith_data::dye_color::DyeColor`] to Bedrock's inverted wool/banner metadata color index.
 #[must_use]
-pub const fn dye_color_to_bedrock_wool_color(color: pumpkin_data::dye_color::DyeColor) -> i32 {
+pub const fn dye_color_to_bedrock_wool_color(color: sculith_data::dye_color::DyeColor) -> i32 {
     15 - (color.id() as i32)
 }
 
@@ -199,23 +199,23 @@ pub fn banner_pattern_to_bedrock_code(pattern_name: &str) -> &'static str {
     }
 }
 
-/// Extracts the base [`pumpkin_data::dye_color::DyeColor`] of a banner block from its registry name.
+/// Extracts the base [`sculith_data::dye_color::DyeColor`] of a banner block from its registry name.
 #[must_use]
 pub fn banner_base_color_from_block_name(
     block_name: &str,
-) -> Option<pumpkin_data::dye_color::DyeColor> {
+) -> Option<sculith_data::dye_color::DyeColor> {
     let stripped = block_name.strip_prefix("minecraft:").unwrap_or(block_name);
     let color_name = stripped
         .strip_suffix("_wall_banner")
         .or_else(|| stripped.strip_suffix("_banner"))?;
-    pumpkin_data::dye_color::DyeColor::by_name(color_name)
+    sculith_data::dye_color::DyeColor::by_name(color_name)
 }
 
 /// Builds the Bedrock block-actor NBT for banners.
 #[must_use]
 pub fn build_banner_actor(
     position: BlockPos,
-    base_color: pumpkin_data::dye_color::DyeColor,
+    base_color: sculith_data::dye_color::DyeColor,
     patterns: Option<&[NbtTag]>,
     custom_name: Option<&str>,
 ) -> NbtCompound {
@@ -231,7 +231,7 @@ pub fn build_banner_actor(
                 let pattern_name = compound.get_string("pattern").unwrap_or("b");
                 let color_idx = compound
                     .get_string("color")
-                    .and_then(pumpkin_data::dye_color::DyeColor::by_name)
+                    .and_then(sculith_data::dye_color::DyeColor::by_name)
                     .map_or(0, dye_color_to_bedrock_wool_color);
 
                 let mut pat_comp = NbtCompound::new();
@@ -252,7 +252,7 @@ pub fn build_banner_actor(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::dye_color::DyeColor;
+    use sculith_data::dye_color::DyeColor;
 
     #[test]
     fn banner_actor_builder() {

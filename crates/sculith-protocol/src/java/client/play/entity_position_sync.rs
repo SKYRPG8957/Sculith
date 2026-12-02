@@ -2,7 +2,7 @@ use crate::ClientPacket;
 use crate::VarInt;
 use crate::packet::MultiVersionJavaPacket;
 use crate::ser::NetworkWriteExt;
-use pumpkin_data::packet::clientbound::play::{ENTITY_POSITION_SYNC, TELEPORT_ENTITY};
+use sculith_data::packet::clientbound::play::{ENTITY_POSITION_SYNC, TELEPORT_ENTITY};
 use sculith_util::math::vector3::Vector3;
 use sculith_util::version::JavaMinecraftVersion;
 

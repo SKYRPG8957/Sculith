@@ -25,10 +25,10 @@ pub struct VegetationPatchFeature {
 
 impl VegetationPatchFeature {
     /// Returns the block direction that points "into" the surface (down for floor, up for ceiling).
-    pub(crate) const fn surface_direction(&self) -> pumpkin_data::BlockDirection {
+    pub(crate) const fn surface_direction(&self) -> sculith_data::BlockDirection {
         match self.surface {
-            VerticalSurfaceType::Floor => pumpkin_data::BlockDirection::Down,
-            VerticalSurfaceType::Ceiling => pumpkin_data::BlockDirection::Up,
+            VerticalSurfaceType::Floor => sculith_data::BlockDirection::Down,
+            VerticalSurfaceType::Ceiling => sculith_data::BlockDirection::Up,
         }
     }
 
@@ -44,7 +44,7 @@ impl VegetationPatchFeature {
         block_registry: &dyn WorldPortalExt,
         min_y: i8,
         height: u16,
-        feature_name: pumpkin_data::placed_feature::PlacedFeature,
+        feature_name: sculith_data::placed_feature::PlacedFeature,
         random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> bool {
@@ -178,7 +178,7 @@ impl VegetationPatchFeature {
                 .get(random, below_pos, chunk, block_registry);
             let below_state_raw = GenerationCache::get_block_state(chunk, &below_pos.0);
 
-            let state_block_id = pumpkin_data::Block::from_state_id(state_to_place.id).id;
+            let state_block_id = sculith_data::Block::from_state_id(state_to_place.id).id;
             let below_block_id = below_state_raw.to_block_id();
 
             if state_block_id != below_block_id {
@@ -202,7 +202,7 @@ impl VegetationPatchFeature {
         random: &mut RandomGenerator,
         min_y: i8,
         height: u16,
-        feature_name: pumpkin_data::placed_feature::PlacedFeature,
+        feature_name: sculith_data::placed_feature::PlacedFeature,
         surface: &JavaBlockPosHashSet,
     ) {
         let opposite_dir = self.surface_direction().opposite();

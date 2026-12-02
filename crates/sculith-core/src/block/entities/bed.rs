@@ -1,9 +1,9 @@
-use pumpkin_data::{
+use sculith_data::{
     BlockState, BlockStateId,
     item::JavaToBedrockItemMapping,
     tag::{Block as BlockTag, Taggable},
 };
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 
 use super::BlockEntity;
@@ -21,7 +21,7 @@ impl BlockEntity for BedBlockEntity {
         self.position
     }
 
-    fn from_nbt(_nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+    fn from_nbt(_nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
     where
         Self: Sized,
     {
@@ -64,7 +64,7 @@ impl BedBlockEntity {
 
 #[cfg(test)]
 mod tests {
-    use pumpkin_data::Block;
+    use sculith_data::Block;
     use sculith_util::math::position::BlockPos;
 
     use super::{BedBlockEntity, BlockEntity};

@@ -1,16 +1,16 @@
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Weak};
 
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::potion::Potion;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::tracked_data;
+use sculith_data::damage::DamageType;
+use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::effect::StatusEffect;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::potion::Potion;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::{self, Taggable};
+use sculith_data::tracked_data;
 
 use crate::entity::ai::behavior::hunting::{self, Hunt};
 use crate::entity::ai::target_match::TargetMatch;
@@ -33,8 +33,8 @@ use crate::entity::{
 };
 
 fn create_potion_stack(item: &'static Item, potion: &'static Potion) -> ItemStack {
-    use pumpkin_data::data_component::DataComponent;
-    use pumpkin_data::data_component_impl::{DataComponentImpl, PotionContentsImpl};
+    use sculith_data::data_component::DataComponent;
+    use sculith_data::data_component_impl::{DataComponentImpl, PotionContentsImpl};
     let mut stack = ItemStack::new(1, item);
     stack.patch.push((
         DataComponent::PotionContents,
@@ -190,11 +190,11 @@ impl Mob for WitchEntity {
         Some(self)
     }
 
-    fn mob_write_nbt(&self, nbt: &mut pumpkin_nbt::compound::NbtCompound) {
+    fn mob_write_nbt(&self, nbt: &mut sculith_nbt::compound::NbtCompound) {
         self.write_raider_nbt(nbt);
     }
 
-    fn mob_read_nbt(&self, nbt: &pumpkin_nbt::compound::NbtCompound) {
+    fn mob_read_nbt(&self, nbt: &sculith_nbt::compound::NbtCompound) {
         self.read_raider_nbt(nbt);
     }
 

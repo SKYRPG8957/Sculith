@@ -5,8 +5,8 @@ use std::sync::{
 };
 use uuid::Uuid;
 
-use pumpkin_data::BlockState;
-use pumpkin_data::{
+use sculith_data::BlockState;
+use sculith_data::{
     data_component_impl::EquipmentSlot,
     effect::StatusEffect,
     entity::EntityStatus,
@@ -15,7 +15,7 @@ use pumpkin_data::{
     potion::Effect,
     sound::{Sound, SoundCategory},
 };
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::bedrock::server::ActorEventID;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -48,7 +48,7 @@ impl NautilusEntity {
             owner: AtomicCell::new(None),
             is_dashing: AtomicBool::new(false),
             dash_cooldown: AtomicI32::new(0),
-            inventory: Mutex::new(vec![ItemStack::new(0, &pumpkin_data::item::Item::AIR); 9]),
+            inventory: Mutex::new(vec![ItemStack::new(0, &sculith_data::item::Item::AIR); 9]),
         };
 
         Arc::new(nautilus)
@@ -63,7 +63,7 @@ impl NautilusEntity {
         self.mob_entity
             .living_entity
             .entity
-            .set_synced_data(pumpkin_data::tracked_data::nautilus::DASH, dashing);
+            .set_synced_data(sculith_data::tracked_data::nautilus::DASH, dashing);
     }
 
     pub fn is_tame(&self) -> bool {
@@ -156,11 +156,11 @@ impl Animal for NautilusEntity {
     }
 
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        item_stack.item == &pumpkin_data::item::Item::NAUTILUS_SHELL
-            || item_stack.item == &pumpkin_data::item::Item::PUFFERFISH
-            || item_stack.item == &pumpkin_data::item::Item::COD
-            || item_stack.item == &pumpkin_data::item::Item::SALMON
-            || item_stack.item == &pumpkin_data::item::Item::TROPICAL_FISH
+        item_stack.item == &sculith_data::item::Item::NAUTILUS_SHELL
+            || item_stack.item == &sculith_data::item::Item::PUFFERFISH
+            || item_stack.item == &sculith_data::item::Item::COD
+            || item_stack.item == &sculith_data::item::Item::SALMON
+            || item_stack.item == &sculith_data::item::Item::TROPICAL_FISH
     }
 }
 
@@ -283,7 +283,7 @@ impl Mob for NautilusEntity {
 
     fn mob_init_data_tracker(&self) {
         self.mob_entity.living_entity.entity.set_synced_data(
-            pumpkin_data::tracked_data::nautilus::DASH,
+            sculith_data::tracked_data::nautilus::DASH,
             self.is_dashing(),
         );
     }
@@ -393,7 +393,7 @@ pub(super) fn interact_abstract_nautilus<M: Animal>(
     on_tamed: impl FnOnce(Uuid),
     eat_sound: impl FnOnce() -> Sound,
 ) -> bool {
-    use pumpkin_data::tag::{self, Taggable};
+    use sculith_data::tag::{self, Taggable};
 
     let mob_entity = mob.get_mob_entity();
     let entity = &mob_entity.living_entity.entity;
@@ -406,7 +406,7 @@ pub(super) fn interact_abstract_nautilus<M: Animal>(
             crate::item::items::bucket::fill_bucket_stack(
                 item_stack,
                 player,
-                &pumpkin_data::item::Item::WATER_BUCKET,
+                &sculith_data::item::Item::WATER_BUCKET,
             );
         } else {
             item_stack.decrement_unless_creative(player.gamemode.load(), 1);
@@ -444,7 +444,7 @@ pub(super) fn interact_abstract_nautilus<M: Animal>(
         && mob_entity.living_entity.health.load() < mob_entity.living_entity.get_max_health()
     {
         let heal = item_stack
-            .get_data_component::<pumpkin_data::data_component_impl::FoodImpl>()
+            .get_data_component::<sculith_data::data_component_impl::FoodImpl>()
             .map_or(1.0, |food| 2.0 * food.nutrition as f32);
         consume_nautilus_food(item_stack);
         mob_entity.living_entity.heal(heal);

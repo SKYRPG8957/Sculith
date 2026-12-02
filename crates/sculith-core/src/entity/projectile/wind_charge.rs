@@ -1,7 +1,7 @@
 use crate::entity::projectile::owner::ProjectileOwner;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::tag;
+use sculith_data::damage::DamageType;
+use sculith_data::entity::EntityType;
+use sculith_data::tag;
 use sculith_util::math::vector3::Vector3;
 use std::sync::LazyLock;
 use std::{
@@ -97,13 +97,13 @@ impl WindChargeEntity {
             WindChargeKind::Normal { .. } => (
                 1.2,
                 WIND_CHARGE_EXPLOSION_DAMAGE_CALCULATOR.clone(),
-                pumpkin_data::sound::Sound::EntityWindChargeWindBurst,
+                sculith_data::sound::Sound::EntityWindChargeWindBurst,
                 true,
             ),
             WindChargeKind::Breeze => (
                 3.0,
                 BREEZE_WIND_CHARGE_EXPLOSION_DAMAGE_CALCULATOR.clone(),
-                pumpkin_data::sound::Sound::EntityBreezeWindBurst,
+                sculith_data::sound::Sound::EntityBreezeWindBurst,
                 false,
             ),
         };
@@ -115,8 +115,8 @@ impl WindChargeEntity {
         .with_source(self)
         .with_damage_calculator(calculator)
         .with_particles_and_sound(
-            pumpkin_data::particle::Particle::GustEmitterSmall,
-            pumpkin_data::particle::Particle::GustEmitterLarge,
+            sculith_data::particle::Particle::GustEmitterSmall,
+            sculith_data::particle::Particle::GustEmitterLarge,
             sound,
         );
         if is_normal {

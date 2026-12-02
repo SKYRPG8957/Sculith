@@ -7,7 +7,7 @@ use crate::{
     entity::EntityBase,
     world::World,
 };
-use pumpkin_data::{
+use sculith_data::{
     BlockDirection, BlockStateId, HorizontalFacingExt,
     fluid::{Fluid, FluidProperties, Level},
 };
@@ -181,7 +181,7 @@ impl FlowingFluid for FlowingWater {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::Block;
+    use sculith_data::Block;
 
     #[tokio::test]
     async fn regional_water_selects_the_nearest_hole_in_owned_terrain() {

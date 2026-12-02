@@ -5,7 +5,7 @@ use crate::entity::{
     mob::Mob,
     passive::tamable::TamableAnimal,
 };
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 use std::sync::{Weak, atomic::Ordering::Relaxed};
 
 const RIDE_COOLDOWN: i32 = 100;

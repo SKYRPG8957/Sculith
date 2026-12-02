@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use pumpkin_data::{entity::EntityType, world::WorldEvent};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::{entity::EntityType, world::WorldEvent};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::vector3::Vector3;
 
 use crate::{

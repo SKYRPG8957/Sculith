@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use pumpkin_data::entity::EntityType;
-use pumpkin_macros::{Event, cancellable};
+use sculith_data::entity::EntityType;
+use sculith_macros::{Event, cancellable};
 
 use crate::entity::player::Player;
 

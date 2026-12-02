@@ -1,8 +1,8 @@
 use std::io::{Read, Write};
 
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::packet::clientbound::play::ADD_ENTITY;
-use pumpkin_macros::java_packet;
+use sculith_data::entity::EntityType;
+use sculith_data::packet::clientbound::play::ADD_ENTITY;
+use sculith_macros::java_packet;
 use sculith_util::{
     math::{pack_degrees, vector3::Vector3},
     version::JavaMinecraftVersion,

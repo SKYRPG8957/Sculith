@@ -2,8 +2,8 @@ use crate::entity::projectile::owner::ProjectileOwner;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::entity::boss::wither::WitherEntity;
-use pumpkin_data::{Block, damage::DamageType, effect::StatusEffect, potion::Effect, tracked_data};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::{Block, damage::DamageType, effect::StatusEffect, potion::Effect, tracked_data};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::{Difficulty, math::vector3::Vector3};
 
 use crate::{

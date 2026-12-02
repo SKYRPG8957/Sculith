@@ -1,11 +1,11 @@
-use pumpkin_data::{
+use sculith_data::{
     Enchantment, damage::DamageType, data_component_impl::EquipmentSlot, effect::StatusEffect,
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 
 use crate::block::{BlockBehaviour, OnEntityStepArgs};
 
-#[pumpkin_block("minecraft:magma_block")]
+#[sculith_block("minecraft:magma_block")]
 pub struct MagmaBlock;
 
 impl BlockBehaviour for MagmaBlock {

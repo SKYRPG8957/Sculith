@@ -5,12 +5,12 @@ use crate::entity::EntityBase;
 use crate::entity::player::Player;
 use crate::item::items::projectile_weapon::ProjectileWeaponItem;
 use crate::item::{ItemBehaviour, ItemMetadata};
-use pumpkin_data::data_component::DataComponent;
-use pumpkin_data::data_component_impl::{ChargedProjectilesImpl, EnchantmentsImpl, EquipmentSlot};
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::statistic::StatisticCategory;
+use sculith_data::data_component::DataComponent;
+use sculith_data::data_component_impl::{ChargedProjectilesImpl, EnchantmentsImpl, EquipmentSlot};
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::statistic::StatisticCategory;
 use sculith_util::{GameMode, Hand};
 
 pub struct CrossbowItem;
@@ -172,7 +172,7 @@ impl CrossbowItem {
                 enchantments
                     .enchantment
                     .iter()
-                    .find(|(e, _)| **e == pumpkin_data::Enchantment::QUICK_CHARGE)
+                    .find(|(e, _)| **e == sculith_data::Enchantment::QUICK_CHARGE)
                     .map(|(_, level)| *level)
             })
             .unwrap_or(0)
@@ -199,7 +199,7 @@ impl CrossbowItem {
 
         let mut charged_nbts = Vec::with_capacity(drawn.len());
         for item in drawn {
-            let mut arrow_nbt = pumpkin_nbt::compound::NbtCompound::new();
+            let mut arrow_nbt = sculith_nbt::compound::NbtCompound::new();
             item.write_item_stack(&mut arrow_nbt);
             charged_nbts.push(arrow_nbt);
         }

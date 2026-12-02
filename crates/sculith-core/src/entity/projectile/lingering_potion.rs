@@ -6,8 +6,8 @@ use crate::{
     entity::{Entity, EntityBase, projectile::ThrownItemEntity},
     server::Server,
 };
-use pumpkin_data::entity::EntityStatus;
-use pumpkin_data::item_stack::ItemStack;
+use sculith_data::entity::EntityStatus;
+use sculith_data::item_stack::ItemStack;
 use sculith_protocol::bedrock::client::level_event::{CLevelEvent, LevelEvent};
 use sculith_protocol::bedrock::client::set_actor_data::{
     MetadataValue, SyncedActorDataList, entity_data_flag, entity_data_key,
@@ -40,7 +40,7 @@ impl LingeringPotionEntity {
             thrown,
             item_stack: RwLock::new(ItemStack::new(
                 1,
-                &pumpkin_data::item::Item::LINGERING_POTION,
+                &sculith_data::item::Item::LINGERING_POTION,
             )),
         }
     }
@@ -52,7 +52,7 @@ impl LingeringPotionEntity {
             thrown,
             item_stack: RwLock::new(ItemStack::new(
                 1,
-                &pumpkin_data::item::Item::LINGERING_POTION,
+                &sculith_data::item::Item::LINGERING_POTION,
             )),
         }
     }
@@ -84,7 +84,7 @@ impl EntityBase for LingeringPotionEntity {
 
         // Sync the item stack so the client renders the correct potion type
         entity.set_synced_data(
-            pumpkin_data::tracked_data::lingering_potion::ITEM_STACK,
+            sculith_data::tracked_data::lingering_potion::ITEM_STACK,
             sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer::from(stack.clone()),
         );
     }
@@ -133,8 +133,8 @@ impl EntityBase for LingeringPotionEntity {
         let effects = crate::item::potion::PotionContents::read_potion_effects(&stack);
         let color = crate::item::potion::PotionContents::blend_color(&stack, &effects);
         let has_instant = effects.iter().any(|(e, _, _, _, _, _)| {
-            e.id == pumpkin_data::effect::StatusEffect::INSTANT_DAMAGE.id
-                || e.id == pumpkin_data::effect::StatusEffect::INSTANT_HEALTH.id
+            e.id == sculith_data::effect::StatusEffect::INSTANT_DAMAGE.id
+                || e.id == sculith_data::effect::StatusEffect::INSTANT_HEALTH.id
         });
         let event_id = if has_instant { 2007 } else { 2002 };
         let block_pos = BlockPos(Vector3::new(
@@ -179,7 +179,7 @@ impl EntityBase for LingeringPotionEntity {
             Uuid::new_v4(),
             world.clone(),
             hit_pos,
-            &pumpkin_data::entity::EntityType::AREA_EFFECT_CLOUD,
+            &sculith_data::entity::EntityType::AREA_EFFECT_CLOUD,
         );
         let cloud = crate::entity::area_effect_cloud::AreaEffectCloudEntity::create(
             cloud_entity,

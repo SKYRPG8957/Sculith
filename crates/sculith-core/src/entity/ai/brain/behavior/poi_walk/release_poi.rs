@@ -1,6 +1,6 @@
-use pumpkin_data::poi_type::PoiType;
-use pumpkin_data::tag::{PointOfInterestType, Taggable};
-use pumpkin_data::villager::VillagerProfession;
+use sculith_data::poi_type::PoiType;
+use sculith_data::tag::{PointOfInterestType, Taggable};
+use sculith_data::villager::VillagerProfession;
 
 use super::super::utils::world_for_dimension;
 use crate::entity::ai::brain::BrainState;

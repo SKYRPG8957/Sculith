@@ -1,5 +1,5 @@
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::{BlockProperties, HorizontalFacing};
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::{BlockProperties, HorizontalFacing};
 
 use crate::block::{BlockBehaviour, CanUpdateAtArgs};
 use crate::block::{BlockIsReplacing, OnPlaceArgs};
@@ -35,11 +35,11 @@ macro_rules! impl_segment_properties {
 }
 
 impl_segment_properties!(
-    pumpkin_data::block_properties::PinkPetalsLikeProperties,
+    sculith_data::block_properties::PinkPetalsLikeProperties,
     flower_amount
 );
 impl_segment_properties!(
-    pumpkin_data::block_properties::LeafLitterLikeProperties,
+    sculith_data::block_properties::LeafLitterLikeProperties,
     segment_amount
 );
 

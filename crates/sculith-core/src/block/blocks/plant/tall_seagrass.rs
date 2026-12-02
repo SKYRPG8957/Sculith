@@ -1,9 +1,9 @@
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockId, BlockStateId,
     block_properties::{Axis, DoubleBlockHalf, TallSeagrassLikeProperties, WaterLikeProperties},
     fluid::Fluid,
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::{
     tick::TickPriority,
@@ -14,7 +14,7 @@ use crate::block::{
     BlockBehaviour, BrokenArgs, CanPlaceAtArgs, GetStateForNeighborUpdateArgs, PlacedArgs,
     blocks::plant::{PlantBlockBase, seagrass::supports_seagrass},
 };
-#[pumpkin_block("minecraft:tall_seagrass")]
+#[sculith_block("minecraft:tall_seagrass")]
 pub struct TallSeaGrassBlock;
 
 impl TallSeaGrassBlock {

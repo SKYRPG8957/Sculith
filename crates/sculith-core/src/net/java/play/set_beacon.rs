@@ -1,8 +1,8 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 use crate::block::entities::beacon::BeaconBlockEntity;
-use pumpkin_inventory::Inventory;
-use pumpkin_inventory::beacon_screen_handler::BeaconScreenHandler;
+use sculith_inventory::Inventory;
+use sculith_inventory::beacon_screen_handler::BeaconScreenHandler;
 use sculith_protocol::java::server::play::SSetBeacon;
 
 impl JavaClient {

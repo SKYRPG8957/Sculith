@@ -1,6 +1,6 @@
 use super::CarverOutput;
 use super::{Carver, overworld_carve_state, place_carved_block};
-use pumpkin_data::carver::{CarverAdditionalConfig, CarverConfig, HeightProvider};
+use sculith_data::carver::{CarverAdditionalConfig, CarverConfig, HeightProvider};
 use sculith_util::math::vector2::Vector2;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::random::{RandomGenerator, RandomImpl};
@@ -234,13 +234,13 @@ impl CaveCarver {
         has_grass: &mut bool,
     ) -> bool {
         let current_state = run.chunk.get_block_state(&Vector3::new(x, y, z));
-        if current_state == pumpkin_data::Block::BEDROCK.default_state.id {
+        if current_state == sculith_data::Block::BEDROCK.default_state.id {
             return false;
         }
-        let block = pumpkin_data::Block::from_state_id(current_state);
+        let block = sculith_data::Block::from_state_id(current_state);
 
-        if block.id == pumpkin_data::Block::GRASS_BLOCK.id
-            || block.id == pumpkin_data::Block::MYCELIUM.id
+        if block.id == sculith_data::Block::GRASS_BLOCK.id
+            || block.id == sculith_data::Block::MYCELIUM.id
         {
             *has_grass = true;
         }
@@ -310,8 +310,8 @@ pub fn get_height(p: &HeightProvider, random: &mut RandomGenerator, min_y: i8, h
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::carver::CAVE;
-    use pumpkin_data::{Block, BlockStateId, dimension::Dimension};
+    use sculith_data::carver::CAVE;
+    use sculith_data::{Block, BlockStateId, dimension::Dimension};
 
     type Run<'a, 'b> = super::super::CarveRun<'a, 'b>;
 
@@ -386,7 +386,7 @@ mod tests {
         x: i32,
         y: i32,
         z: i32,
-        initial_state: &'static pumpkin_data::BlockState,
+        initial_state: &'static sculith_data::BlockState,
         expected: BlockStateId,
     ) {
         let mut has_grass = false;
@@ -403,8 +403,8 @@ mod tests {
 
     fn find_aquifer_carve_state(
         run: &mut Run,
-        predicate: impl Fn(&'static pumpkin_data::BlockState, bool) -> bool,
-    ) -> Option<(i32, i32, i32, &'static pumpkin_data::BlockState)> {
+        predicate: impl Fn(&'static sculith_data::BlockState, bool) -> bool,
+    ) -> Option<(i32, i32, i32, &'static sculith_data::BlockState)> {
         for y in -64..=63 {
             for x in 0..16 {
                 for z in 0..16 {

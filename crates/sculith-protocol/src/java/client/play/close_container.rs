@@ -1,8 +1,8 @@
 use crate::VarInt;
 use crate::ser::{NetworkReadExt, NetworkWriteExt, ReadingError, WritingError};
 use crate::{ClientPacket, ServerPacket};
-use pumpkin_data::packet::clientbound::play::CONTAINER_CLOSE;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::CONTAINER_CLOSE;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 /// Notifies the client that a container (inventory, chest, etc.) has been closed.

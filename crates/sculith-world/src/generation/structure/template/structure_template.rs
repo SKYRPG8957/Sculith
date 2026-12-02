@@ -6,8 +6,8 @@
 use std::io::Cursor;
 use std::sync::OnceLock;
 
-use pumpkin_data::{Mirror, Rotation};
-use pumpkin_nbt::{compound::NbtCompound, nbt_compress::read_gzip_compound_tag, tag::NbtTag};
+use sculith_data::{Mirror, Rotation};
+use sculith_nbt::{compound::NbtCompound, nbt_compress::read_gzip_compound_tag, tag::NbtTag};
 use sculith_util::math::{block_box::BlockBox, vector3::Vector3};
 use thiserror::Error;
 
@@ -18,7 +18,7 @@ use crate::generation::structure::structures::jigsaw::{JigsawBlock, JigsawJointT
 #[derive(Debug, Error)]
 pub enum TemplateError {
     #[error("Failed to decompress NBT: {0}")]
-    NbtError(#[from] pumpkin_nbt::Error),
+    NbtError(#[from] sculith_nbt::Error),
 
     #[error("Missing required field: {0}")]
     MissingField(&'static str),
@@ -231,10 +231,10 @@ pub struct PaletteEntry {
     pub name: String,
 
     /// Block state properties.
-    pub properties: Vec<pumpkin_data::Property>,
+    pub properties: Vec<sculith_data::Property>,
 
     /// Pre-resolved unrotated/unmirrored block state ID, if known.
-    pub state_id: Option<pumpkin_data::BlockStateId>,
+    pub state_id: Option<sculith_data::BlockStateId>,
 }
 
 impl PartialEq for PaletteEntry {
@@ -268,7 +268,7 @@ impl PaletteEntry {
 
     /// Creates a new palette entry with the given properties.
     #[must_use]
-    pub const fn with_properties(name: String, properties: Vec<pumpkin_data::Property>) -> Self {
+    pub const fn with_properties(name: String, properties: Vec<sculith_data::Property>) -> Self {
         Self {
             name,
             properties,
@@ -278,7 +278,7 @@ impl PaletteEntry {
 
     /// Creates a palette entry from a pre-parsed static palette entry.
     #[must_use]
-    pub fn from_static(entry: &pumpkin_data::structure_template::StaticPaletteEntry) -> Self {
+    pub fn from_static(entry: &sculith_data::structure_template::StaticPaletteEntry) -> Self {
         Self {
             name: entry.name.to_string(),
             properties: entry.properties.to_vec(),
@@ -293,7 +293,7 @@ impl PaletteEntry {
             return Self {
                 name: s.to_string(),
                 properties: Vec::new(),
-                state_id: Some(pumpkin_data::Block::AIR.default_state.id),
+                state_id: Some(sculith_data::Block::AIR.default_state.id),
             };
         }
         s.find('[').map_or_else(
@@ -308,7 +308,7 @@ impl PaletteEntry {
                         let mut parts = p.split('=');
                         let key = parts.next()?.trim();
                         let value = parts.next()?.trim();
-                        pumpkin_data::Property::from_str_pair(key, value)
+                        sculith_data::Property::from_str_pair(key, value)
                     })
                     .collect();
                 Self {
@@ -339,7 +339,7 @@ impl PaletteEntry {
             return self.clone();
         }
 
-        let properties = pumpkin_data::transform_block_properties(
+        let properties = sculith_data::transform_block_properties(
             &self.name,
             &self.properties,
             rotation,
@@ -378,7 +378,7 @@ impl PaletteEntry {
             .ok_or(TemplateError::MissingField("palette.id"))?
             .to_string();
 
-        let properties: Vec<pumpkin_data::Property> = entry_compound
+        let properties: Vec<sculith_data::Property> = entry_compound
             .get_compound("properties")
             .or_else(|| entry_compound.get_compound("Properties"))
             .map_or_else(Vec::new, |props_compound| {
@@ -387,7 +387,7 @@ impl PaletteEntry {
                     .iter()
                     .filter_map(|(key, value)| {
                         if let NbtTag::String(v) = value {
-                            pumpkin_data::Property::from_str_pair(key, v)
+                            sculith_data::Property::from_str_pair(key, v)
                         } else {
                             None
                         }
@@ -648,7 +648,7 @@ impl StructureTemplate {
             .get_or_init(|| {
                 if let Some(name) = &self.name
                     && let Some(meta) =
-                        pumpkin_data::structure_metadata::StaticStructureMetadataList::get(name)
+                        sculith_data::structure_metadata::StaticStructureMetadataList::get(name)
                 {
                     return JigsawBlockCache(meta.jigsaws.iter().map(JigsawBlock::from).collect());
                 }
@@ -971,7 +971,7 @@ impl StructureTemplate {
 
     #[must_use]
     pub fn get_default_joint_type(state: &PaletteEntry) -> JigsawJointType {
-        use pumpkin_data::block_properties::{Orientation, Property};
+        use sculith_data::block_properties::{Orientation, Property};
         state
             .properties
             .iter()
@@ -1003,7 +1003,7 @@ impl StructureTemplate {
 
     /// Loads a structure template from a pre-parsed static template definition.
     pub fn from_static(
-        static_template: &pumpkin_data::structure_template::StaticStructureTemplate,
+        static_template: &sculith_data::structure_template::StaticStructureTemplate,
     ) -> Result<Self, TemplateError> {
         let size = Vector3::new(
             static_template.size[0],
@@ -1015,8 +1015,8 @@ impl StructureTemplate {
         let mut entity_info_list = Vec::with_capacity(static_template.entities.len());
         for e in static_template.entities {
             let mut cursor = Cursor::new(e.nbt);
-            let mut reader = pumpkin_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
-            let nbt = pumpkin_nbt::Nbt::read_unnamed(&mut reader)
+            let mut reader = sculith_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
+            let nbt = sculith_nbt::Nbt::read_unnamed(&mut reader)
                 .map(|n| n.root_tag)
                 .unwrap_or_default();
             entity_info_list.push(StructureEntityInfo::new(
@@ -1030,8 +1030,8 @@ impl StructureTemplate {
             std::collections::HashMap::with_capacity(static_template.block_entities.len());
         for be in static_template.block_entities {
             let mut cursor = Cursor::new(be.nbt);
-            let mut reader = pumpkin_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
-            let nbt = pumpkin_nbt::Nbt::read_unnamed(&mut reader)
+            let mut reader = sculith_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
+            let nbt = sculith_nbt::Nbt::read_unnamed(&mut reader)
                 .map(|n| n.root_tag)
                 .unwrap_or_default();
             block_entities_map.insert(be.pos, nbt);
@@ -1470,7 +1470,7 @@ impl StructureTemplate {
 
 #[cfg(test)]
 mod tests {
-    use pumpkin_data::block_properties::{Facing, Half, Property};
+    use sculith_data::block_properties::{Facing, Half, Property};
 
     use super::*;
 

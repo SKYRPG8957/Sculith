@@ -3,9 +3,9 @@ use crate::{
     server::Server,
 };
 use crossbeam::atomic::AtomicCell;
-use pumpkin_inventory::screen_handler::ScreenHandler;
-use pumpkin_nbt::compound::NbtCompound;
 use rustc_hash::FxHashSet;
+use sculith_inventory::screen_handler::ScreenHandler;
+use sculith_nbt::compound::NbtCompound;
 use sculith_world::data::{
     checkpoint::CheckpointFence,
     player_data::{PlayerDataError, PlayerDataStorage},
@@ -279,7 +279,7 @@ fn unresolved_checkpoint() -> PlayerDataError {
 #[cfg(test)]
 mod test {
     use crate::data::player_server::ServerPlayerData;
-    use pumpkin_nbt::compound::NbtCompound;
+    use sculith_nbt::compound::NbtCompound;
     use sculith_world::data::player_data::PlayerDataStorage;
     use std::time::Duration;
     use std::time::Instant;

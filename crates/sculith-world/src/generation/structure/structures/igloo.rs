@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use pumpkin_data::{Block, BlockState, Mirror, Rotation};
+use sculith_data::{Block, BlockState, Mirror, Rotation};
 use sculith_util::{
     math::{block_box::BlockBox, position::BlockPos, vector3::Vector3},
     random::{RandomGenerator, RandomImpl, hash_block_pos, legacy_rand::LegacyRand},
@@ -214,7 +214,7 @@ impl IglooPiece {
                         Block::AIR.default_state,
                     );
                     let below_pos = world_pos - Vector3::new(0, 1, 0);
-                    let mut chest_nbt = pumpkin_nbt::compound::NbtCompound::new();
+                    let mut chest_nbt = sculith_nbt::compound::NbtCompound::new();
                     chest_nbt.put_string("id", "minecraft:chest".to_string());
                     chest_nbt.put_int("x", below_pos.x);
                     chest_nbt.put_int("y", below_pos.y);
@@ -261,7 +261,7 @@ impl IglooPiece {
                 crate::generation::structure::template::get_block_entity_id(final_block.name);
             if block_entity_nbt.is_some() || block_entity_id.is_some() {
                 let fallback_id = block_entity_id.unwrap_or(final_block.name);
-                let mut placed_nbt = pumpkin_nbt::compound::NbtCompound::new();
+                let mut placed_nbt = sculith_nbt::compound::NbtCompound::new();
 
                 placed_nbt.put_string("id", fallback_id.to_string());
                 placed_nbt.put_int("x", world_pos.x);

@@ -181,7 +181,7 @@ impl Goal for WanderAroundGoal {
 mod tests {
     use super::*;
     use crate::entity::{Entity, ai::test_support::world, passive::cow::CowEntity};
-    use pumpkin_data::entity::EntityType;
+    use sculith_data::entity::EntityType;
     use std::sync::atomic::Ordering::Relaxed;
 
     #[tokio::test]

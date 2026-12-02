@@ -1,4 +1,4 @@
-use pumpkin_data::packet::clientbound::login::{GAME_PROFILE, LOGIN_FINISHED};
+use sculith_data::packet::clientbound::login::{GAME_PROFILE, LOGIN_FINISHED};
 use sculith_util::version::JavaMinecraftVersion;
 
 use crate::{ClientPacket, Property, packet::MultiVersionJavaPacket, ser::NetworkWriteExt};

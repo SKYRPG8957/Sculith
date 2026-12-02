@@ -1,14 +1,14 @@
 use crate::entity::player::Player;
 use crate::item::ItemBehaviour;
 use crate::item::ItemMetadata;
-use pumpkin_data::data_component::DataComponent;
-use pumpkin_data::data_component_impl::DataComponentImpl;
-use pumpkin_data::data_component_impl::MapIdImpl;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::statistic::StatisticCategory;
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
+use sculith_data::data_component::DataComponent;
+use sculith_data::data_component_impl::DataComponentImpl;
+use sculith_data::data_component_impl::MapIdImpl;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::statistic::StatisticCategory;
+use sculith_inventory::player::player_inventory::PlayerInventory;
 use sculith_util::{GameMode, Hand};
 use std::any::Any;
 

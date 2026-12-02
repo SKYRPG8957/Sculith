@@ -58,8 +58,8 @@ impl CommandExecutor for DifficultySetExecutor {
 
         context.source.send_feedback(
             TextComponent::translate_cross(
-                pumpkin_data::translation::java::COMMANDS_DIFFICULTY_SUCCESS,
-                pumpkin_data::translation::bedrock::COMMANDS_DIFFICULTY_SUCCESS,
+                sculith_data::translation::java::COMMANDS_DIFFICULTY_SUCCESS,
+                sculith_data::translation::bedrock::COMMANDS_DIFFICULTY_SUCCESS,
                 [TextComponent::translate_cross(
                     effective.translation_key(),
                     effective.translation_key(),

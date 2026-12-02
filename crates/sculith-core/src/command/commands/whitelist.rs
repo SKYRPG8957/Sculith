@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 
-use pumpkin_data::translation;
 use sculith_config::whitelist::WhitelistEntry;
+use sculith_data::translation;
 use sculith_util::PermissionLvl;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use sculith_util::text::TextComponent;
@@ -53,7 +53,7 @@ pub fn kick_non_whitelisted_players(server: &Server) {
             }
             player.kick(
                 DisconnectReason::Kicked,
-                &pumpkin_macros::translate_cross!(
+                &sculith_macros::translate_cross!(
                     translation::java::MULTIPLAYER_DISCONNECT_NOT_WHITELISTED,
                     translation::bedrock::DISCONNECT_KICKED
                 ),
@@ -72,7 +72,7 @@ impl CommandExecutor for OnExecutor {
             Err(ERROR_ALREADY_ON.create_without_context())
         } else {
             context.source.send_feedback(
-                pumpkin_macros::translate_cross!(
+                sculith_macros::translate_cross!(
                     translation::java::COMMANDS_WHITELIST_ENABLED,
                     translation::bedrock::COMMANDS_ALLOWLIST_ENABLED
                 ),
@@ -92,7 +92,7 @@ impl CommandExecutor for OffExecutor {
         let previous = server.white_list.swap(false, Ordering::Relaxed);
         if previous {
             context.source.send_feedback(
-                pumpkin_macros::translate_cross!(
+                sculith_macros::translate_cross!(
                     translation::java::COMMANDS_WHITELIST_DISABLED,
                     translation::bedrock::COMMANDS_ALLOWLIST_DISABLED
                 ),
@@ -155,7 +155,7 @@ impl CommandExecutor for ReloadExecutor {
         let server = context.source.server();
         *server.data.whitelist_config.write().unwrap() = WhitelistConfig::load();
         context.source.send_feedback(
-            pumpkin_macros::translate_cross!(
+            sculith_macros::translate_cross!(
                 translation::java::COMMANDS_WHITELIST_RELOADED,
                 translation::bedrock::COMMANDS_ALLOWLIST_RELOADED
             ),
@@ -210,7 +210,7 @@ impl CommandExecutor for AddExecutor {
                 .whitelist
                 .push(WhitelistEntry::new(profile.id, profile.name.clone()));
             context.source.send_feedback(
-                pumpkin_macros::translate_cross!(
+                sculith_macros::translate_cross!(
                     translation::java::COMMANDS_WHITELIST_ADD_SUCCESS,
                     translation::bedrock::COMMANDS_ALLOWLIST_ADD_SUCCESS,
                     TextComponent::text(profile.name.clone())
@@ -266,7 +266,7 @@ impl CommandExecutor for RemoveExecutor {
             if let Some(i) = i {
                 whitelist.whitelist.remove(i);
                 context.source.send_feedback(
-                    pumpkin_macros::translate_cross!(
+                    sculith_macros::translate_cross!(
                         translation::java::COMMANDS_WHITELIST_REMOVE_SUCCESS,
                         translation::bedrock::COMMANDS_ALLOWLIST_REMOVE_SUCCESS,
                         TextComponent::text(player.name.clone())

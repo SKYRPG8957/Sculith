@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-pub use pumpkin_data::enchantment::{PositionSource, PositionSourceType, VelocitySource};
-use pumpkin_data::particle::Particle;
+pub use sculith_data::enchantment::{PositionSource, PositionSourceType, VelocitySource};
+use sculith_data::particle::Particle;
 use sculith_util::math::float_provider::FloatProvider;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::random::{RandomGenerator, get_seed, xoroshiro128::Xoroshiro};

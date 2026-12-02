@@ -34,8 +34,8 @@ mod walls_stairs_and_shapes;
 
 use std::sync::Once;
 
-use pumpkin_data::Block;
-use pumpkin_gametest::{
+use sculith_data::Block;
+use sculith_gametest::{
     GameTestHelper, GameTestResult, register_flaky_function_test, register_function_test,
 };
 use sculith_util::math::position::BlockPos;

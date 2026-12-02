@@ -3,17 +3,17 @@ use std::sync::{Arc, RwLock};
 
 use bytes::BufMut;
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::data_component::DataComponent;
-use pumpkin_data::data_component_impl::IntangibleProjectileImpl;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::particle::Particle;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::statistic::StatisticCategory;
-use pumpkin_data::tracked_data;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::damage::DamageType;
+use sculith_data::data_component::DataComponent;
+use sculith_data::data_component_impl::IntangibleProjectileImpl;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::particle::Particle;
+use sculith_data::sound::Sound;
+use sculith_data::statistic::StatisticCategory;
+use sculith_data::tracked_data;
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::java::client::play::Metadata;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -710,14 +710,14 @@ impl EntityBase for TridentEntity {
 mod tests {
     use std::borrow::Cow;
 
-    use pumpkin_data::Enchantment;
-    use pumpkin_data::data_component::DataComponent;
-    use pumpkin_data::data_component_impl::{
+    use sculith_data::Enchantment;
+    use sculith_data::data_component::DataComponent;
+    use sculith_data::data_component_impl::{
         DataComponentImpl, EnchantmentGlintOverrideImpl, EnchantmentsImpl, IntangibleProjectileImpl,
     };
-    use pumpkin_data::entity::EntityType;
-    use pumpkin_data::item::Item;
-    use pumpkin_data::item_stack::ItemStack;
+    use sculith_data::entity::EntityType;
+    use sculith_data::item::Item;
+    use sculith_data::item_stack::ItemStack;
 
     use super::{ArrowPickup, TridentEntity};
     use crate::enchantment::EnchantmentHelper;
@@ -786,11 +786,11 @@ mod tests {
     #[test]
     fn throw_trident_and_shoot_arrow_advancements_do_not_cross_trigger() {
         let trident_cond = CriterionConditions::from(
-            pumpkin_data::advancement::Advancement::ADVENTURE_THROW_TRIDENT.criteria_definitions[0]
+            sculith_data::advancement::Advancement::ADVENTURE_THROW_TRIDENT.criteria_definitions[0]
                 .conditions,
         );
         let arrow_cond = CriterionConditions::from(
-            pumpkin_data::advancement::Advancement::ADVENTURE_SHOOT_ARROW.criteria_definitions[0]
+            sculith_data::advancement::Advancement::ADVENTURE_SHOOT_ARROW.criteria_definitions[0]
                 .conditions,
         );
 

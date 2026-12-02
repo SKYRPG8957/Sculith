@@ -2,8 +2,8 @@ use crate::chunk::io::Dirtiable;
 use crate::chunk::palette::BlockPalette;
 use crate::level::Level;
 use crossbeam::queue::SegQueue;
-use pumpkin_data::{BlockDirection, BlockState};
 use sculith_config::lighting::LightingEngineConfig;
+use sculith_data::{BlockDirection, BlockState};
 use sculith_util::math::position::BlockPos;
 use std::sync::{Arc, PoisonError, RwLock, RwLockWriteGuard};
 

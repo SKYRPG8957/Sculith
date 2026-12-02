@@ -2,8 +2,8 @@ use crate::{
     ClientPacket, ConnectionState, ReadingError, ServerPacket, VarInt, ser::NetworkReadExt,
     ser::NetworkWriteExt,
 };
-use pumpkin_data::packet::serverbound::handshake::INTENTION;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::handshake::INTENTION;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 /// The very first packet sent by the client to initiate a connection

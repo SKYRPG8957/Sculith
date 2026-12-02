@@ -1,4 +1,4 @@
-use pumpkin_data::fluid::Fluid;
+use sculith_data::fluid::Fluid;
 use sculith_util::math::vector3::Vector3;
 
 use super::super::memory::{MemoryStatus, types, walk_target::WalkTarget};

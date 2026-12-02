@@ -6,15 +6,15 @@ use crate::entity::player::Player;
 use crate::item::items::bucket::create_filled_result;
 use crate::item::{ItemBehaviour, ItemMetadata};
 use crate::server::Server;
-use pumpkin_data::data_component::DataComponent;
-use pumpkin_data::data_component_impl::PotionContentsImpl;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::potion::Potion;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::statistic::StatisticCategory;
-use pumpkin_data::{Block, BlockDirection, BlockId};
+use sculith_data::data_component::DataComponent;
+use sculith_data::data_component_impl::PotionContentsImpl;
+use sculith_data::game_event::GameEvent;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::potion::Potion;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::statistic::StatisticCategory;
+use sculith_data::{Block, BlockDirection, BlockId};
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 
@@ -129,7 +129,7 @@ impl ItemBehaviour for GlassBottleItem {
                     cloud.entity.remove();
                 } else {
                     cloud.entity.set_synced_data(
-                        pumpkin_data::tracked_data::area_effect_cloud::RADIUS,
+                        sculith_data::tracked_data::area_effect_cloud::RADIUS,
                         new_radius,
                     );
                 }

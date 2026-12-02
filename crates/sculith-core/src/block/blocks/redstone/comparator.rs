@@ -1,12 +1,12 @@
 use std::sync::{Arc, atomic::Ordering};
 
 use crate::block::entities::comparator::ComparatorBlockEntity;
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockState, BlockStateId, HorizontalFacingExt,
     block_properties::{ComparatorLikeProperties, HorizontalFacing, ModeComparator},
     sound::{Sound, SoundCategory},
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::math::{boundingbox::BoundingBox, position::BlockPos};
 use sculith_world::{tick::TickPriority, world::BlockFlags};
 
@@ -23,7 +23,7 @@ use crate::{
 
 use super::abstract_redstone_gate::{self, RedstoneGateBlock, RedstoneGateBlockProperties};
 
-#[pumpkin_block("minecraft:comparator")]
+#[sculith_block("minecraft:comparator")]
 pub struct ComparatorBlock;
 
 impl BlockBehaviour for ComparatorBlock {
@@ -222,9 +222,9 @@ impl RedstoneGateBlock<ComparatorLikeProperties> for ComparatorBlock {
         if target_state.has_analog_output_signal() {
             result_signal = world
                 .block_registry
-                .get_pumpkin_block(target_block.id)
-                .and_then(|pumpkin_block| {
-                    pumpkin_block.get_comparator_output(GetComparatorOutputArgs {
+                .block_behaviour(target_block.id)
+                .and_then(|sculith_block| {
+                    sculith_block.get_comparator_output(GetComparatorOutputArgs {
                         world,
                         block: target_block,
                         state: target_state,
@@ -243,9 +243,9 @@ impl RedstoneGateBlock<ComparatorLikeProperties> for ComparatorBlock {
             let block_signal = target_state.has_analog_output_signal().then(|| {
                 let signal = world
                     .block_registry
-                    .get_pumpkin_block(target_block.id)
-                    .and_then(|pumpkin_block| {
-                        pumpkin_block.get_comparator_output(GetComparatorOutputArgs {
+                    .block_behaviour(target_block.id)
+                    .and_then(|sculith_block| {
+                        sculith_block.get_comparator_output(GetComparatorOutputArgs {
                             world,
                             block: target_block,
                             state: target_state,

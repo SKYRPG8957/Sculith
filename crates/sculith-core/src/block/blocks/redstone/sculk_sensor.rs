@@ -8,14 +8,14 @@ use crate::block::{
     OnStateReplacedArgs, PathComputationType, PlacedArgs,
 };
 use crate::world::World;
-use pumpkin_data::block_properties::{
+use sculith_data::block_properties::{
     CalibratedSculkSensorLikeProperties, HorizontalFacing, SculkSensorLikeProperties,
     SculkSensorPhase,
 };
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::{Block, BlockDirection, BlockId, BlockState, BlockStateId};
+use sculith_data::fluid::Fluid;
+use sculith_data::game_event::GameEvent;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::{Block, BlockDirection, BlockId, BlockState, BlockStateId};
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::BlockFlags;

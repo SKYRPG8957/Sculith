@@ -1,4 +1,4 @@
-use pumpkin_data::game_event::GameEvent;
+use sculith_data::game_event::GameEvent;
 use sculith_util::math::{
     boundingbox::BoundingBox,
     position::{BlockPos, chunk_section_from_pos},

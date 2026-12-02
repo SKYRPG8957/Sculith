@@ -1,6 +1,6 @@
 use std::sync::{Arc, Mutex};
 
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockState,
     block_properties::{
         DoubleBlockHalf, HorizontalFacing, LeverLikeProperties, OakDoorLikeProperties,

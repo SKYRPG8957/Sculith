@@ -24,16 +24,16 @@ use crate::entity::{
 use crate::plugin::api::events::entity::entity_target::TargetReason;
 use crate::world::World;
 use crate::world::natural_spawner::is_spawn_position_ok;
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::tracked_data;
-use pumpkin_data::world::WorldEvent;
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::attributes::Attributes;
+use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::tag::Taggable;
+use sculith_data::tracked_data;
+use sculith_data::world::WorldEvent;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::Difficulty;
 use sculith_util::math::position::BlockPos;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -209,7 +209,7 @@ impl ZombieEntityBase {
 
     #[must_use]
     pub fn can_hold_item(&self, stack: &ItemStack) -> bool {
-        !(stack.item.has_tag(&pumpkin_data::tag::Item::MINECRAFT_EGGS)
+        !(stack.item.has_tag(&sculith_data::tag::Item::MINECRAFT_EGGS)
             && self.is_baby()
             && self.mob_entity.living_entity.entity.has_vehicle())
     }
@@ -781,7 +781,7 @@ macro_rules! zombie_mob_hooks {
             self.$base.xp_reward()
         }
 
-        fn can_hold_item(&self, stack: &pumpkin_data::item_stack::ItemStack) -> bool {
+        fn can_hold_item(&self, stack: &sculith_data::item_stack::ItemStack) -> bool {
             self.$base.can_hold_item(stack)
         }
 
@@ -791,7 +791,7 @@ macro_rules! zombie_mob_hooks {
 
         fn on_damage_with_context(
             &self,
-            damage_type: pumpkin_data::damage::DamageType,
+            damage_type: sculith_data::damage::DamageType,
             source: Option<&dyn $crate::entity::EntityBase>,
             cause: Option<&dyn $crate::entity::EntityBase>,
         ) -> bool {

@@ -11,7 +11,7 @@ use std::time::Instant;
 use tracing::warn;
 
 use crate::net::java::chunk_data::CChunkData;
-use pumpkin_data::packet::CURRENT_MC_VERSION;
+use sculith_data::packet::CURRENT_MC_VERSION;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_protocol::java::client::play::{CChunkBatchEnd, CChunkBatchStart, CUnloadChunk};
 use sculith_protocol::ser::NetworkWriteExt;
@@ -918,7 +918,7 @@ mod tests {
         GameProfile, PacketRateLimiter, PlayerConfig, java::pending::PendingConnection,
     };
     use arc_swap::ArcSwap;
-    use pumpkin_data::Block;
+    use sculith_data::Block;
     use std::sync::atomic::Ordering;
 
     #[tokio::test]

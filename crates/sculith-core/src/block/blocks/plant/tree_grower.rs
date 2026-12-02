@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockStateId, configured_feature::ConfiguredFeature as FeatureKey, tag, tag::Taggable,
 };
 use sculith_util::{

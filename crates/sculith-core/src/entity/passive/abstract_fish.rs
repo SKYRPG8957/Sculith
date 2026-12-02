@@ -9,9 +9,9 @@ use crate::entity::{
     },
     mob::{Mob, MobEntity},
 };
-use pumpkin_data::sound::Sound;
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::sound::Sound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::{boundingbox::EntityDimensions, vector3::Vector3};
 
 use super::water_animal::WaterAnimal;
@@ -179,7 +179,7 @@ macro_rules! impl_abstract_fish {
         impl $crate::entity::passive::water_animal::WaterAnimal for $fish {}
 
         impl $crate::entity::passive::abstract_fish::AbstractFish for $fish {
-            fn flop_sound(&self) -> pumpkin_data::sound::Sound {
+            fn flop_sound(&self) -> sculith_data::sound::Sound {
                 $flop
             }
 
@@ -187,22 +187,22 @@ macro_rules! impl_abstract_fish {
                 &self.fish_data
             }
 
-            fn ambient_sound(&self) -> Option<pumpkin_data::sound::Sound> {
+            fn ambient_sound(&self) -> Option<sculith_data::sound::Sound> {
                 $ambient
             }
         }
 
         impl $crate::entity::custom_sound::CustomSound for $fish {
-            fn death_sound(&self) -> Option<pumpkin_data::sound::Sound> {
+            fn death_sound(&self) -> Option<sculith_data::sound::Sound> {
                 $crate::entity::EntityBase::get_entity(self).entity_type.death_sound
             }
 
-            fn hurt_sound(&self) -> Option<pumpkin_data::sound::Sound> {
+            fn hurt_sound(&self) -> Option<sculith_data::sound::Sound> {
                 $crate::entity::EntityBase::get_entity(self).entity_type.hurt_sound
             }
 
-            fn sound_category(&self) -> pumpkin_data::sound::SoundCategory {
-                pumpkin_data::sound::SoundCategory::Neutral
+            fn sound_category(&self) -> sculith_data::sound::SoundCategory {
+                sculith_data::sound::SoundCategory::Neutral
             }
         }
 
@@ -218,17 +218,17 @@ macro_rules! impl_abstract_fish {
                     .from_bucket
                     .store(from_bucket, std::sync::atomic::Ordering::Relaxed);
                 $crate::entity::EntityBase::get_entity(self).set_synced_data(
-                    pumpkin_data::tracked_data::abstract_fish::FROM_BUCKET,
+                    sculith_data::tracked_data::abstract_fish::FROM_BUCKET,
                     from_bucket,
                 );
             }
 
-            fn bucket_item(&self) -> &'static pumpkin_data::item::Item {
+            fn bucket_item(&self) -> &'static sculith_data::item::Item {
                 $bucket
             }
 
-            fn pickup_sound(&self) -> pumpkin_data::sound::Sound {
-                pumpkin_data::sound::Sound::ItemBucketFillFish
+            fn pickup_sound(&self) -> sculith_data::sound::Sound {
+                sculith_data::sound::Sound::ItemBucketFillFish
             }
 
             $($extra)*
@@ -244,7 +244,7 @@ macro_rules! fish_mob_hooks {
         fn mob_play_step_sound(
             &self,
             _pos: &sculith_util::math::position::BlockPos,
-            _state: &pumpkin_data::BlockState,
+            _state: &sculith_data::BlockState,
         ) {
         }
 
@@ -264,7 +264,7 @@ macro_rules! fish_mob_hooks {
             Some(self)
         }
 
-        fn get_ambient_sound(&self) -> Option<pumpkin_data::sound::Sound> {
+        fn get_ambient_sound(&self) -> Option<sculith_data::sound::Sound> {
             $crate::entity::passive::abstract_fish::AbstractFish::ambient_sound(self)
         }
 
@@ -275,7 +275,7 @@ macro_rules! fish_mob_hooks {
         fn mob_interact_with_hand(
             &self,
             player: &std::sync::Arc<$crate::entity::player::Player>,
-            stack: &mut pumpkin_data::item_stack::ItemStack,
+            stack: &mut sculith_data::item_stack::ItemStack,
             _hand: sculith_util::Hand,
         ) -> Option<bool> {
             $crate::entity::bucketable::bucket_mob_pickup(player, stack, self)

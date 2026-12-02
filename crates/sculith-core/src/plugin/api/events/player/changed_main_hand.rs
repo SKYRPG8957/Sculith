@@ -1,4 +1,4 @@
-use pumpkin_macros::Event;
+use sculith_macros::Event;
 use sculith_util::Hand;
 use std::sync::Arc;
 

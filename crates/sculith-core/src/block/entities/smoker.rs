@@ -1,5 +1,5 @@
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_inventory::Inventory;
+use sculith_data::item_stack::ItemStack;
+use sculith_inventory::Inventory;
 
 use std::{
     array::from_fn,
@@ -10,7 +10,7 @@ use std::{
     },
 };
 
-use pumpkin_data::recipes::CookingRecipeKind;
+use sculith_data::recipes::CookingRecipeKind;
 use sculith_util::math::position::BlockPos;
 
 use crate::{

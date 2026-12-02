@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::play::MOVE_ENTITY_POS;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::MOVE_ENTITY_POS;
+use sculith_macros::java_packet;
 use sculith_util::math::vector3::Vector3;
 
 use crate::{

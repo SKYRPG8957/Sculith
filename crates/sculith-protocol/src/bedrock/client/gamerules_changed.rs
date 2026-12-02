@@ -1,6 +1,6 @@
 use std::io::{Error, ErrorKind, Read, Write};
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::{
     codec::var_uint::VarUInt,
@@ -9,7 +9,7 @@ use crate::{
 
 /// Sent by the server to update gamerules on the client (e.g. `showcoordinates` or `dodaylightcycle`).
 #[derive(PacketRead, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::GAME_RULES_CHANGED)]
+#[packet(sculith_data::bedrock_packet::GAME_RULES_CHANGED)]
 pub struct CGamerulesChanged {
     /// List of game rules being updated.
     pub rule_data: Vec<GameRule>,

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 
 use crate::block::blocks::redstone::daylight_detector::DaylightDetectorBlock;

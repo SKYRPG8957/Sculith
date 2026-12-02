@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use pumpkin_data::{
+use rand::RngExt;
+use sculith_data::{
     Block, BlockId, BlockStateId,
     effect::StatusEffect,
     entity::EntityType,
@@ -8,7 +9,6 @@ use pumpkin_data::{
     sound::{Sound, SoundCategory},
     tag::{self, Taggable},
 };
-use rand::RngExt;
 use sculith_util::{
     Difficulty,
     math::{position::BlockPos, vector3::Vector3},
@@ -93,7 +93,7 @@ impl BlockBehaviour for EyeblossomBlock {
             && let Some(living_entity) = args.entity.get_living_entity()
             && !living_entity.has_effect(&StatusEffect::POISON)
         {
-            let effect = pumpkin_data::potion::Effect {
+            let effect = sculith_data::potion::Effect {
                 effect_type: &StatusEffect::POISON,
                 duration: 25,
                 amplifier: 0,

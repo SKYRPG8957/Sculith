@@ -3,7 +3,7 @@ use crate::command::{
     CommandSource, context::command_context::CommandContext,
     errors::command_syntax_error::CommandSyntaxError, string_reader::StringReader,
 };
-use pumpkin_command::argument_types::FromStringReader;
+use sculith_command::argument_types::FromStringReader;
 use sculith_util::identifier::Identifier;
 
 /// Parses a function name: `name`, `namespace:name` or a tag such as `#tag`.
@@ -41,7 +41,7 @@ impl FunctionArgumentType {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::translation;
+    use sculith_data::translation;
 
     #[test]
     fn normalizes_function_names_and_tags() {

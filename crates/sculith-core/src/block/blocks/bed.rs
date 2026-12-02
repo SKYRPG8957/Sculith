@@ -2,13 +2,13 @@ use std::sync::Arc;
 
 use crate::block::entities::bed::BedBlockEntity;
 use crate::world::{Explosion, ExplosionInteraction};
-use pumpkin_data::block_properties::BedPart;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::tag::{Block as BlockTag, Taggable};
-use pumpkin_data::translation;
-use pumpkin_data::{Block, BlockDirection, BlockState, BlockStateId};
-use pumpkin_macros::pumpkin_block_from_tag;
+use sculith_data::block_properties::BedPart;
+use sculith_data::damage::DamageType;
+use sculith_data::entity::EntityType;
+use sculith_data::tag::{Block as BlockTag, Taggable};
+use sculith_data::translation;
+use sculith_data::{Block, BlockDirection, BlockState, BlockStateId};
+use sculith_macros::sculith_block_from_tag;
 use sculith_util::GameMode;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -22,9 +22,9 @@ use crate::block::{
 use crate::entity::dismount_helper;
 use crate::entity::{Entity, EntityBase, player::Player};
 use crate::world::World;
-use pumpkin_data::HorizontalFacingExt;
+use sculith_data::HorizontalFacingExt;
 
-type BedProperties = pumpkin_data::block_properties::WhiteBedLikeProperties;
+type BedProperties = sculith_data::block_properties::WhiteBedLikeProperties;
 
 const NO_SLEEP_IDS: &[u16] = &[
     EntityType::BLAZE.id,
@@ -64,7 +64,7 @@ const NO_SLEEP_IDS: &[u16] = &[
     EntityType::ZOMBIFIED_PIGLIN.id,
 ];
 
-#[pumpkin_block_from_tag("minecraft:beds")]
+#[sculith_block_from_tag("minecraft:beds")]
 pub struct BedBlock;
 
 impl BlockBehaviour for BedBlock {
@@ -241,7 +241,7 @@ impl BedBlock {
 
         if !can_set_spawn && !can_sleep {
             player.send_system_message_raw(
-                &pumpkin_macros::translate_cross!(
+                &sculith_macros::translate_cross!(
                     translation::java::BLOCK_MINECRAFT_BED_NO_SLEEP,
                     translation::bedrock::TILE_BED_NOSLEEP
                 ),
@@ -255,7 +255,7 @@ impl BedBlock {
             || world.get_block_state(&bed_foot_pos.up()).is_solid()
         {
             player.send_system_message_raw(
-                &pumpkin_macros::translate_cross!(
+                &sculith_macros::translate_cross!(
                     translation::java::BLOCK_MINECRAFT_BED_OBSTRUCTED,
                     translation::bedrock::TILE_BED_OBSTRUCTED
                 ),
@@ -269,7 +269,7 @@ impl BedBlock {
             // TODO: Wake up villager
 
             player.send_system_message_raw(
-                &pumpkin_macros::translate_cross!(
+                &sculith_macros::translate_cross!(
                     translation::java::BLOCK_MINECRAFT_BED_OCCUPIED,
                     translation::bedrock::TILE_BED_OCCUPIED
                 ),
@@ -287,7 +287,7 @@ impl BedBlock {
                 .is_within_bounds(bed_foot_pos.to_f64(), 3.0, 3.0, 3.0)
         {
             player.send_system_message_raw(
-                &pumpkin_macros::translate_cross!(
+                &sculith_macros::translate_cross!(
                     translation::java::BLOCK_MINECRAFT_BED_TOO_FAR_AWAY,
                     translation::bedrock::TILE_BED_TOOFAR
                 ),
@@ -306,7 +306,7 @@ impl BedBlock {
                 false,
             )
         {
-            player.send_system_message(&pumpkin_macros::translate_cross!(
+            player.send_system_message(&sculith_macros::translate_cross!(
                 translation::java::BLOCK_MINECRAFT_SET_SPAWN,
                 translation::bedrock::TILE_BED_RESPAWNSET
             ));
@@ -315,7 +315,7 @@ impl BedBlock {
         // Make sure the time and weather allows sleep
         if !can_sleep {
             player.send_system_message_raw(
-                &pumpkin_macros::translate_cross!(
+                &sculith_macros::translate_cross!(
                     translation::java::BLOCK_MINECRAFT_BED_NO_SLEEP,
                     translation::bedrock::TILE_BED_NOSLEEP
                 ),
@@ -339,7 +339,7 @@ impl BedBlock {
                 || pos.is_within_bounds(bed_foot_pos.to_f64(), 8.0, 5.0, 8.0)
             {
                 player.send_system_message_raw(
-                    &pumpkin_macros::translate_cross!(
+                    &sculith_macros::translate_cross!(
                         translation::java::BLOCK_MINECRAFT_BED_NOT_SAFE,
                         translation::bedrock::TILE_BED_NOTSAFE
                     ),
@@ -366,8 +366,8 @@ impl BedBlock {
             crate::entity::player::advancement::trigger::AdvancementTrigger::SleptInBed,
         );
         player.increment_stat(
-            pumpkin_data::statistic::StatisticCategory::Custom,
-            pumpkin_data::statistic::CustomStatistic::SleepInBed as i32,
+            sculith_data::statistic::StatisticCategory::Custom,
+            sculith_data::statistic::CustomStatistic::SleepInBed as i32,
             1,
         );
         Self::set_occupied(true, world, block, position, state_id);

@@ -6,19 +6,19 @@ use crate::{
     entity::{EntityBase, player::Player},
     world::World,
 };
-use pumpkin_data::{
+use rand::RngExt;
+use sculith_data::{
     Block, BlockDirection, BlockState, BlockStateId, FacingExt,
     block_properties::VineLikeProperties,
     block_rotation::{Mirror, Rotation},
     game_rules::{GameRule, GameRuleValue},
     tag::{self, Taggable},
 };
-use pumpkin_macros::pumpkin_block;
-use rand::RngExt;
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::{BlockAccessor, BlockFlags};
 
-#[pumpkin_block("minecraft:vine")]
+#[sculith_block("minecraft:vine")]
 pub struct VineBlock;
 
 /// Checks if a neighboring block can support a vine attached to the face towards it.

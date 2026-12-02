@@ -21,15 +21,15 @@ use crate::{
     },
     server::Server,
 };
-use pumpkin_data::Block;
-use pumpkin_data::block_properties::PoweredRailLikeProperties;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_inventory::Inventory;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::Block;
+use sculith_data::block_properties::PoweredRailLikeProperties;
+use sculith_data::damage::DamageType;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::tag::{self, Taggable};
+use sculith_inventory::Inventory;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::GameMode;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -45,9 +45,9 @@ use spawner::SpawnerMinecart;
 use tnt::TntMinecart;
 
 const fn get_exits(
-    shape: pumpkin_data::block_properties::RailShape,
+    shape: sculith_data::block_properties::RailShape,
 ) -> (Vector3<f64>, Vector3<f64>) {
-    use pumpkin_data::block_properties::RailShape;
+    use sculith_data::block_properties::RailShape;
     match shape {
         RailShape::NorthSouth => (Vector3::new(0.0, 0.0, -1.0), Vector3::new(0.0, 0.0, 1.0)),
         RailShape::EastWest => (Vector3::new(-1.0, 0.0, 0.0), Vector3::new(1.0, 0.0, 0.0)),
@@ -380,8 +380,8 @@ impl EntityBase for MinecartEntity {
         let mut velocity = self.vehicle.entity.velocity.load();
 
         if is_on_rails {
-            use pumpkin_data::block_properties::RailLikeProperties;
-            use pumpkin_data::block_properties::{RailShape, RailShapeStraight};
+            use sculith_data::block_properties::RailLikeProperties;
+            use sculith_data::block_properties::{RailShape, RailShapeStraight};
 
             let shape = if block.id == Block::RAIL.id {
                 let props = RailLikeProperties::from_state_id(state_id);
@@ -812,7 +812,7 @@ impl EntityBase for MinecartEntity {
                 }
                 let mut stack = ItemStack::new(1, self.drop_item());
                 if let Some(custom_name) = self.vehicle.entity.custom_name.load().as_ref() {
-                    stack.set_data_component(pumpkin_data::data_component_impl::CustomNameImpl {
+                    stack.set_data_component(sculith_data::data_component_impl::CustomNameImpl {
                         name: custom_name.clone(),
                     });
                 }

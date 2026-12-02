@@ -1,11 +1,11 @@
-use pumpkin_data::Block;
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::TntLikeProperties;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item::Item;
-use pumpkin_data::sound::SoundCategory;
-use pumpkin_data::translation;
-use pumpkin_macros::pumpkin_block;
+use sculith_data::Block;
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::TntLikeProperties;
+use sculith_data::game_event::GameEvent;
+use sculith_data::item::Item;
+use sculith_data::sound::SoundCategory;
+use sculith_data::translation;
+use sculith_macros::sculith_block;
 use sculith_util::GameMode;
 use sculith_util::math::position::BlockPos;
 use sculith_util::text::TextComponent;
@@ -23,7 +23,7 @@ use crate::entity::tnt::TNTEntity;
 use crate::entity::{Entity, EntityBase};
 use crate::world::World;
 
-#[pumpkin_block("minecraft:tnt")]
+#[sculith_block("minecraft:tnt")]
 pub struct TNTBlock;
 
 impl TNTBlock {
@@ -116,7 +116,7 @@ impl TNTBlock {
         let pos = tnt.get_entity().pos.load();
         world.spawn_entity(tnt);
         world.play_sound(
-            pumpkin_data::sound::Sound::EntityTntPrimed,
+            sculith_data::sound::Sound::EntityTntPrimed,
             SoundCategory::Blocks,
             &pos,
         );

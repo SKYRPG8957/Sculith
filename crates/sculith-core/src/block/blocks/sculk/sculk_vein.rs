@@ -5,8 +5,8 @@ use crate::block::{
     GetStateForNeighborUpdateArgs, OnPlaceArgs,
 };
 use crate::entity::{EntityBase, player::Player};
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::{
+use sculith_data::fluid::Fluid;
+use sculith_data::{
     Block, BlockDirection, BlockId, BlockState, BlockStateId, FacingExt,
     block_properties::GlowLichenLikeProperties,
 };

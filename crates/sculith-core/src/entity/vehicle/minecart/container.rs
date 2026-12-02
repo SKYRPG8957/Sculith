@@ -3,14 +3,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, RwLock};
 
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_inventory::generic_container_screen_handler::{create_generic_9x3, create_hopper};
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
-use pumpkin_inventory::screen_handler::{
+use sculith_data::item_stack::ItemStack;
+use sculith_inventory::generic_container_screen_handler::{create_generic_9x3, create_hopper};
+use sculith_inventory::player::player_inventory::PlayerInventory;
+use sculith_inventory::screen_handler::{
     InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
 };
-use pumpkin_inventory::{Clearable, Inventory};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_inventory::{Clearable, Inventory};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::text::TextComponent;
 
@@ -67,16 +67,16 @@ impl MinecartInventory {
                 nbt.put_long("LootTableSeed", seed);
             }
         } else if let Ok(items) = self.items.try_read() {
-            let mut list: Vec<pumpkin_nbt::tag::NbtTag> = Vec::new();
+            let mut list: Vec<sculith_nbt::tag::NbtTag> = Vec::new();
             for (slot, stack) in items.iter().enumerate() {
                 if !stack.is_empty() {
                     let mut compound = NbtCompound::new();
                     compound.put_byte("Slot", slot as i8);
                     stack.write_item_stack(&mut compound);
-                    list.push(pumpkin_nbt::tag::NbtTag::Compound(compound));
+                    list.push(sculith_nbt::tag::NbtTag::Compound(compound));
                 }
             }
-            nbt.put("Items", pumpkin_nbt::tag::NbtTag::List(list));
+            nbt.put("Items", sculith_nbt::tag::NbtTag::List(list));
         }
     }
 
@@ -214,7 +214,7 @@ pub fn open(
             this_entity: Some(player.as_ref()),
             luck: player
                 .living_entity
-                .get_attribute_value(&pumpkin_data::attributes::Attributes::LUCK)
+                .get_attribute_value(&sculith_data::attributes::Attributes::LUCK)
                 as f32,
             ..Default::default()
         });
@@ -279,10 +279,10 @@ pub(super) fn velocity(
 #[cfg(test)]
 mod tests {
     use super::MinecartInventory;
-    use pumpkin_data::item::Item;
-    use pumpkin_data::item_stack::ItemStack;
-    use pumpkin_inventory::Inventory;
-    use pumpkin_nbt::compound::NbtCompound;
+    use sculith_data::item::Item;
+    use sculith_data::item_stack::ItemStack;
+    use sculith_inventory::Inventory;
+    use sculith_nbt::compound::NbtCompound;
 
     #[test]
     fn deferred_mineshaft_loot_is_preserved_until_unpacked() {

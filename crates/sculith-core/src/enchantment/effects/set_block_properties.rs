@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use pumpkin_data::game_event::GameEvent;
+use sculith_data::game_event::GameEvent;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 

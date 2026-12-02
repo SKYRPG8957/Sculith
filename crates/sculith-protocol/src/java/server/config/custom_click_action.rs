@@ -2,8 +2,8 @@ use crate::{
     ServerPacket,
     ser::{NetworkReadSliceExt, ReadingError},
 };
-use pumpkin_data::packet::serverbound::config::CUSTOM_CLICK_ACTION;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::config::CUSTOM_CLICK_ACTION;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 #[java_packet(CUSTOM_CLICK_ACTION)]

@@ -852,7 +852,7 @@ mod tests {
         fn to_bytes(&self) -> Result<Bytes, ChunkSerializingError> {
             if self.fail.load(Ordering::Relaxed) {
                 return Err(ChunkSerializingError::ErrorSerializingChunk(
-                    pumpkin_nbt::Error::SerdeError("serialization failed".into()),
+                    sculith_nbt::Error::SerdeError("serialization failed".into()),
                 ));
             }
             self.chunk.to_bytes()
@@ -879,7 +879,7 @@ mod tests {
         let manager =
             ChunkFileManager::<AnvilRegion, ChunkEntityData>::new(AnvilChunkConfig::default());
         let chunk = Arc::new(entity_chunk(0));
-        let mut entity = pumpkin_nbt::compound::NbtCompound::new();
+        let mut entity = sculith_nbt::compound::NbtCompound::new();
         entity.put_string("id", "minecraft:item".into());
         entity.put_int("Age", 123);
         chunk.data.lock().unwrap().push(entity.clone());

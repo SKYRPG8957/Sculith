@@ -4,15 +4,15 @@ use crate::block::entities::jigsaw_block::JigsawBlockEntity;
 use crate::block::registry::BlockActionResult;
 use crate::block::{BlockBehaviour, NormalUseArgs, OnPlaceArgs, PlacedArgs};
 use crate::entity::EntityBase;
-use pumpkin_data::block_properties::{HorizontalFacing, JigsawLikeProperties, Orientation};
-use pumpkin_data::block_rotation::{Mirror, Rotation};
-use pumpkin_data::{BlockDirection, BlockStateId};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::block_properties::{HorizontalFacing, JigsawLikeProperties, Orientation};
+use sculith_data::block_rotation::{Mirror, Rotation};
+use sculith_data::{BlockDirection, BlockStateId};
+use sculith_macros::sculith_block;
 use sculith_util::{GameMode, PermissionLvl};
 
 use sculith_world::generation::structure::structures::jigsaw::JigsawJointType;
 
-#[pumpkin_block("minecraft:jigsaw")]
+#[sculith_block("minecraft:jigsaw")]
 pub struct JigsawBlock;
 
 impl JigsawBlock {
@@ -64,7 +64,7 @@ impl JigsawBlock {
 
     #[must_use]
     pub fn get_front_facing_from_state(
-        _block: &pumpkin_data::Block,
+        _block: &sculith_data::Block,
         state_id: BlockStateId,
     ) -> BlockDirection {
         let props = JigsawLikeProperties::from_state_id(state_id);
@@ -73,7 +73,7 @@ impl JigsawBlock {
 
     #[must_use]
     pub fn get_top_facing_from_state(
-        _block: &pumpkin_data::Block,
+        _block: &sculith_data::Block,
         state_id: BlockStateId,
     ) -> BlockDirection {
         let props = JigsawLikeProperties::from_state_id(state_id);
@@ -136,12 +136,12 @@ impl BlockBehaviour for JigsawBlock {
 
     fn mirror(
         &self,
-        block: &pumpkin_data::Block,
+        block: &sculith_data::Block,
         state_id: BlockStateId,
         mirror: Mirror,
-    ) -> &'static pumpkin_data::BlockState {
+    ) -> &'static sculith_data::BlockState {
         if mirror == Mirror::None {
-            return pumpkin_data::BlockState::from_id(state_id);
+            return sculith_data::BlockState::from_id(state_id);
         }
         let mut props = JigsawLikeProperties::from_state_id(state_id);
         let (front, top) = Self::to_front_top(props.r#orientation);
@@ -150,17 +150,17 @@ impl BlockBehaviour for JigsawBlock {
         let new_top = mirror_direction(top, mirror);
 
         props.r#orientation = Self::from_front_top(new_front, new_top);
-        pumpkin_data::BlockState::from_id(props.to_state_id(block))
+        sculith_data::BlockState::from_id(props.to_state_id(block))
     }
 
     fn rotate(
         &self,
-        block: &pumpkin_data::Block,
+        block: &sculith_data::Block,
         state_id: BlockStateId,
         rotation: Rotation,
-    ) -> &'static pumpkin_data::BlockState {
+    ) -> &'static sculith_data::BlockState {
         if rotation == Rotation::None {
-            return pumpkin_data::BlockState::from_id(state_id);
+            return sculith_data::BlockState::from_id(state_id);
         }
         let mut props = JigsawLikeProperties::from_state_id(state_id);
         let (front, top) = Self::to_front_top(props.r#orientation);
@@ -169,7 +169,7 @@ impl BlockBehaviour for JigsawBlock {
         let new_top = rotate_direction(top, rotation);
 
         props.r#orientation = Self::from_front_top(new_front, new_top);
-        pumpkin_data::BlockState::from_id(props.to_state_id(block))
+        sculith_data::BlockState::from_id(props.to_state_id(block))
     }
 }
 

@@ -5,7 +5,7 @@ use crate::{
     entity::{EntityBase, player::Player, r#type::from_type},
     item::{ItemBehaviour, ItemMetadata},
 };
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockState,
     data_component_impl::{
         BucketEntityDataImpl, CustomNameImpl, EquipmentSlot, SulfurCubeContentImpl,
@@ -19,7 +19,7 @@ use pumpkin_data::{
     statistic::StatisticCategory,
     tag::{self, Taggable},
 };
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::{
     GameMode, Hand,
     math::{position::BlockPos, vector3::Vector3},
@@ -411,7 +411,7 @@ fn try_place_liquid(
 
     if can_waterlog_target {
         let state_id = if target_block.has_tag(&tag::Block::MINECRAFT_CAMPFIRES) {
-            let mut props = pumpkin_data::block_properties::CampfireLikeProperties::from_state_id(
+            let mut props = sculith_data::block_properties::CampfireLikeProperties::from_state_id(
                 target_state.id,
             );
             if props.lit {
@@ -426,7 +426,7 @@ fn try_place_liquid(
             props.waterlogged = true;
             props.to_state_id(target_block)
         } else if target_block.has_tag(&tag::Block::MINECRAFT_CANDLES) {
-            let mut props = pumpkin_data::block_properties::CandleLikeProperties::from_state_id(
+            let mut props = sculith_data::block_properties::CandleLikeProperties::from_state_id(
                 target_state.id,
             );
             if props.lit {

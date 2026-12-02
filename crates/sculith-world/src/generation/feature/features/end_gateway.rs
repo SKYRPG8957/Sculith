@@ -1,5 +1,5 @@
-use pumpkin_data::Block;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::Block;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 
 use crate::generation::proto_chunk::GenerationCache;

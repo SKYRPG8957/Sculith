@@ -1,11 +1,11 @@
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, PoisonError};
 
-use pumpkin_data::block_properties::{RespawnAnchorLikeProperties, WhiteBedLikeProperties};
-use pumpkin_data::dimension::Dimension;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockStateId, tag};
-use pumpkin_inventory::Clearable;
+use sculith_data::block_properties::{RespawnAnchorLikeProperties, WhiteBedLikeProperties};
+use sculith_data::dimension::Dimension;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockStateId, tag};
+use sculith_inventory::Clearable;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_protocol::java::client::play::{
     CGameEvent, CPlayerSpawnPosition, CRespawn, GameEvent, PlayerSpawnData,
@@ -558,8 +558,8 @@ impl Player {
         crate::entity::attributes::send_attribute_updates_for_living(
             &self.living_entity,
             vec![
-                pumpkin_data::attributes::Attributes::ATTACK_SPEED,
-                pumpkin_data::attributes::Attributes::ATTACK_DAMAGE,
+                sculith_data::attributes::Attributes::ATTACK_SPEED,
+                sculith_data::attributes::Attributes::ATTACK_DAMAGE,
             ],
         );
     }

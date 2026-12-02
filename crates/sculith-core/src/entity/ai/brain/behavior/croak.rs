@@ -1,4 +1,4 @@
-use pumpkin_data::entity::EntityPose;
+use sculith_data::entity::EntityPose;
 
 use super::super::BrainTick;
 use super::super::memory::{MemoryModuleId, MemoryStatus, types};

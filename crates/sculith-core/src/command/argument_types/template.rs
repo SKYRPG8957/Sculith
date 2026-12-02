@@ -1,10 +1,10 @@
-use pumpkin_command::argument_types::FromStringReader;
-use pumpkin_command::argument_types::argument_type::{ArgumentType, JavaClientArgumentType};
-use pumpkin_command::context::command_context::CommandContext;
-use pumpkin_command::errors::command_syntax_error::CommandSyntaxError;
-use pumpkin_command::source::CommandSource;
-use pumpkin_command::string_reader::StringReader;
-use pumpkin_command::suggestion::suggestions::{Suggestions, SuggestionsBuilder};
+use sculith_command::argument_types::FromStringReader;
+use sculith_command::argument_types::argument_type::{ArgumentType, JavaClientArgumentType};
+use sculith_command::context::command_context::CommandContext;
+use sculith_command::errors::command_syntax_error::CommandSyntaxError;
+use sculith_command::source::CommandSource;
+use sculith_command::string_reader::StringReader;
+use sculith_command::suggestion::suggestions::{Suggestions, SuggestionsBuilder};
 use sculith_protocol::java::client::play::SuggestionProviders;
 use sculith_util::identifier::Identifier;
 

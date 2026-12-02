@@ -2,7 +2,7 @@ use crate::generation::noise::router::chunk_noise_router::{
     ChunkNoiseFunctionComponent, MutableChunkNoiseFunctionComponentImpl,
 };
 use crate::generation::noise::router::density_volume::DensityVolume;
-pub use pumpkin_data::structures::TerrainAdaptation;
+pub use sculith_data::structures::TerrainAdaptation;
 use sculith_util::math::{block_box::BlockBox, vector3::Vector3};
 use std::sync::OnceLock;
 

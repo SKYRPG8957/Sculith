@@ -3,8 +3,8 @@ use std::sync::{
     atomic::{AtomicI8, AtomicI32, AtomicU8, Ordering},
 };
 
-use pumpkin_data::{damage::DamageType, item_stack::ItemStack};
-use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use sculith_data::{damage::DamageType, item_stack::ItemStack};
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_protocol::{
     codec::{item_stack_seralizer::ItemStackSerializer, var_int::VarInt},
     java::client::play::MetadataSerializer,
@@ -98,7 +98,7 @@ impl DisplayEntity {
         self.interpolation_start_delta_ticks
             .store(ticks, Ordering::Relaxed);
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::display::START_INTERPOLATION,
+            sculith_data::tracked_data::display::START_INTERPOLATION,
             VarInt(ticks),
         );
     }
@@ -111,7 +111,7 @@ impl DisplayEntity {
         self.interpolation_duration
             .store(duration, Ordering::Relaxed);
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::display::INTERPOLATION_DURATION,
+            sculith_data::tracked_data::display::INTERPOLATION_DURATION,
             VarInt(duration),
         );
     }
@@ -123,7 +123,7 @@ impl DisplayEntity {
     pub fn set_teleport_duration(&self, duration: i32) {
         self.teleport_duration.store(duration, Ordering::Relaxed);
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::display::TELEPORT_DURATION,
+            sculith_data::tracked_data::display::TELEPORT_DURATION,
             VarInt(duration),
         );
     }
@@ -141,7 +141,7 @@ impl DisplayEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = translation;
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::display::TRANSLATION,
+            sculith_data::tracked_data::display::TRANSLATION,
             Vector3fSerializer(translation.x, translation.y, translation.z),
         );
     }
@@ -159,7 +159,7 @@ impl DisplayEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = scale;
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::display::SCALE,
+            sculith_data::tracked_data::display::SCALE,
             Vector3fSerializer(scale.x, scale.y, scale.z),
         );
     }
@@ -177,7 +177,7 @@ impl DisplayEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = left_rotation;
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::display::LEFT_ROTATION,
+            sculith_data::tracked_data::display::LEFT_ROTATION,
             QuaternionfSerializer(
                 left_rotation[0],
                 left_rotation[1],
@@ -200,7 +200,7 @@ impl DisplayEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = right_rotation;
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::display::RIGHT_ROTATION,
+            sculith_data::tracked_data::display::RIGHT_ROTATION,
             QuaternionfSerializer(
                 right_rotation[0],
                 right_rotation[1],
@@ -217,7 +217,7 @@ impl DisplayEntity {
     pub fn set_billboard(&self, billboard: u8) {
         self.billboard.store(billboard, Ordering::Relaxed);
         self.entity
-            .set_synced_data(pumpkin_data::tracked_data::display::BILLBOARD, billboard);
+            .set_synced_data(sculith_data::tracked_data::display::BILLBOARD, billboard);
     }
 
     pub fn get_brightness(&self) -> i32 {
@@ -227,7 +227,7 @@ impl DisplayEntity {
     pub fn set_brightness(&self, brightness: i32) {
         self.brightness.store(brightness, Ordering::Relaxed);
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::display::BRIGHTNESS,
+            sculith_data::tracked_data::display::BRIGHTNESS,
             VarInt(brightness),
         );
     }
@@ -245,7 +245,7 @@ impl DisplayEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = view_range;
         self.entity
-            .set_synced_data(pumpkin_data::tracked_data::display::VIEW_RANGE, view_range);
+            .set_synced_data(sculith_data::tracked_data::display::VIEW_RANGE, view_range);
     }
 
     pub fn get_shadow_radius(&self) -> f32 {
@@ -261,7 +261,7 @@ impl DisplayEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = shadow_radius;
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::display::SHADOW_RADIUS,
+            sculith_data::tracked_data::display::SHADOW_RADIUS,
             shadow_radius,
         );
     }
@@ -279,7 +279,7 @@ impl DisplayEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = shadow_strength;
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::display::SHADOW_STRENGTH,
+            sculith_data::tracked_data::display::SHADOW_STRENGTH,
             shadow_strength,
         );
     }
@@ -297,7 +297,7 @@ impl DisplayEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = width;
         self.entity
-            .set_synced_data(pumpkin_data::tracked_data::display::WIDTH, width);
+            .set_synced_data(sculith_data::tracked_data::display::WIDTH, width);
     }
 
     pub fn get_display_height(&self) -> f32 {
@@ -313,7 +313,7 @@ impl DisplayEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = height;
         self.entity
-            .set_synced_data(pumpkin_data::tracked_data::display::HEIGHT, height);
+            .set_synced_data(sculith_data::tracked_data::display::HEIGHT, height);
     }
 
     pub fn get_glow_color_override(&self) -> i32 {
@@ -323,7 +323,7 @@ impl DisplayEntity {
     pub fn set_glow_color_override(&self, color: i32) {
         self.glow_color_override.store(color, Ordering::Relaxed);
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::display::GLOW_COLOR_OVERRIDE,
+            sculith_data::tracked_data::display::GLOW_COLOR_OVERRIDE,
             VarInt(color),
         );
     }
@@ -368,23 +368,23 @@ impl DisplayEntity {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
 
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::display::START_INTERPOLATION,
+            sculith_data::tracked_data::display::START_INTERPOLATION,
             VarInt(self.interpolation_start_delta_ticks.load(Ordering::Relaxed)),
         );
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::display::INTERPOLATION_DURATION,
+            sculith_data::tracked_data::display::INTERPOLATION_DURATION,
             VarInt(self.interpolation_duration.load(Ordering::Relaxed)),
         );
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::display::TRANSLATION,
+            sculith_data::tracked_data::display::TRANSLATION,
             Vector3fSerializer(translation.x, translation.y, translation.z),
         );
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::display::SCALE,
+            sculith_data::tracked_data::display::SCALE,
             Vector3fSerializer(scale.x, scale.y, scale.z),
         );
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::display::LEFT_ROTATION,
+            sculith_data::tracked_data::display::LEFT_ROTATION,
             QuaternionfSerializer(
                 left_rotation[0],
                 left_rotation[1],
@@ -393,7 +393,7 @@ impl DisplayEntity {
             ),
         );
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::display::RIGHT_ROTATION,
+            sculith_data::tracked_data::display::RIGHT_ROTATION,
             QuaternionfSerializer(
                 right_rotation[0],
                 right_rotation[1],
@@ -402,33 +402,33 @@ impl DisplayEntity {
             ),
         );
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::display::BILLBOARD,
+            sculith_data::tracked_data::display::BILLBOARD,
             self.billboard.load(Ordering::Relaxed),
         );
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::display::BRIGHTNESS,
+            sculith_data::tracked_data::display::BRIGHTNESS,
             VarInt(self.brightness.load(Ordering::Relaxed)),
         );
         self.entity
-            .set_synced_data(pumpkin_data::tracked_data::display::VIEW_RANGE, view_range);
+            .set_synced_data(sculith_data::tracked_data::display::VIEW_RANGE, view_range);
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::display::SHADOW_RADIUS,
+            sculith_data::tracked_data::display::SHADOW_RADIUS,
             shadow_radius,
         );
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::display::SHADOW_STRENGTH,
+            sculith_data::tracked_data::display::SHADOW_STRENGTH,
             shadow_strength,
         );
         self.entity
-            .set_synced_data(pumpkin_data::tracked_data::display::WIDTH, width);
+            .set_synced_data(sculith_data::tracked_data::display::WIDTH, width);
         self.entity
-            .set_synced_data(pumpkin_data::tracked_data::display::HEIGHT, height);
+            .set_synced_data(sculith_data::tracked_data::display::HEIGHT, height);
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::display::TELEPORT_DURATION,
+            sculith_data::tracked_data::display::TELEPORT_DURATION,
             VarInt(self.teleport_duration.load(Ordering::Relaxed)),
         );
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::display::GLOW_COLOR_OVERRIDE,
+            sculith_data::tracked_data::display::GLOW_COLOR_OVERRIDE,
             VarInt(self.glow_color_override.load(Ordering::Relaxed)),
         );
     }
@@ -682,7 +682,7 @@ impl BlockDisplayEntity {
     pub fn set_block_state(&self, block_state: i32) {
         self.block_state.store(block_state, Ordering::Relaxed);
         self.display.entity.set_synced_data(
-            pumpkin_data::tracked_data::block_display::BLOCK_STATE,
+            sculith_data::tracked_data::block_display::BLOCK_STATE,
             VarInt(block_state),
         );
     }
@@ -706,7 +706,7 @@ impl EntityBase for BlockDisplayEntity {
     fn init_data_tracker(&self) {
         self.display.init_display_data_tracker();
         self.display.entity.set_synced_data(
-            pumpkin_data::tracked_data::block_display::BLOCK_STATE,
+            sculith_data::tracked_data::block_display::BLOCK_STATE,
             VarInt(self.block_state.load(Ordering::Relaxed)),
         );
     }
@@ -762,7 +762,7 @@ impl ItemDisplayEntity {
     pub fn new(entity: Entity) -> Arc<Self> {
         Arc::new(Self {
             display: DisplayEntity::new(entity),
-            item_stack: Mutex::new(ItemStack::new(0, &pumpkin_data::item::Item::AIR)),
+            item_stack: Mutex::new(ItemStack::new(0, &sculith_data::item::Item::AIR)),
             item_display: AtomicU8::new(0),
         })
     }
@@ -780,7 +780,7 @@ impl ItemDisplayEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = item.clone();
         self.display.entity.set_synced_data(
-            pumpkin_data::tracked_data::item_display::ITEM,
+            sculith_data::tracked_data::item_display::ITEM,
             ItemStackSerializer::from(item),
         );
     }
@@ -793,7 +793,7 @@ impl ItemDisplayEntity {
         self.item_display.store(mode, Ordering::Relaxed);
         self.display
             .entity
-            .set_synced_data(pumpkin_data::tracked_data::item_display::ITEM_DISPLAY, mode);
+            .set_synced_data(sculith_data::tracked_data::item_display::ITEM_DISPLAY, mode);
     }
 }
 
@@ -849,7 +849,7 @@ impl EntityBase for ItemDisplayEntity {
     fn init_data_tracker(&self) {
         self.display.init_display_data_tracker();
         self.display.entity.set_synced_data(
-            pumpkin_data::tracked_data::item_display::ITEM,
+            sculith_data::tracked_data::item_display::ITEM,
             ItemStackSerializer::from(
                 self.item_stack
                     .lock()
@@ -858,7 +858,7 @@ impl EntityBase for ItemDisplayEntity {
             ),
         );
         self.display.entity.set_synced_data(
-            pumpkin_data::tracked_data::item_display::ITEM_DISPLAY,
+            sculith_data::tracked_data::item_display::ITEM_DISPLAY,
             self.item_display.load(Ordering::Relaxed),
         );
     }
@@ -939,7 +939,7 @@ impl TextDisplayEntity {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = text.clone();
         self.display
             .entity
-            .set_synced_data(pumpkin_data::tracked_data::text_display::TEXT, text);
+            .set_synced_data(sculith_data::tracked_data::text_display::TEXT, text);
     }
 
     pub fn get_line_width(&self) -> i32 {
@@ -949,7 +949,7 @@ impl TextDisplayEntity {
     pub fn set_line_width(&self, width: i32) {
         self.line_width.store(width, Ordering::Relaxed);
         self.display.entity.set_synced_data(
-            pumpkin_data::tracked_data::text_display::LINE_WIDTH,
+            sculith_data::tracked_data::text_display::LINE_WIDTH,
             VarInt(width),
         );
     }
@@ -961,7 +961,7 @@ impl TextDisplayEntity {
     pub fn set_background_color(&self, color: i32) {
         self.background.store(color, Ordering::Relaxed);
         self.display.entity.set_synced_data(
-            pumpkin_data::tracked_data::text_display::BACKGROUND,
+            sculith_data::tracked_data::text_display::BACKGROUND,
             VarInt(color),
         );
     }
@@ -973,7 +973,7 @@ impl TextDisplayEntity {
     pub fn set_text_opacity(&self, opacity: i8) {
         self.text_opacity.store(opacity, Ordering::Relaxed);
         self.display.entity.set_synced_data(
-            pumpkin_data::tracked_data::text_display::TEXT_OPACITY,
+            sculith_data::tracked_data::text_display::TEXT_OPACITY,
             opacity as u8,
         );
     }
@@ -991,7 +991,7 @@ impl TextDisplayEntity {
         }
         self.flags.store(flags, Ordering::Relaxed);
         self.display.entity.set_synced_data(
-            pumpkin_data::tracked_data::text_display::TEXT_DISPLAY_FLAGS,
+            sculith_data::tracked_data::text_display::TEXT_DISPLAY_FLAGS,
             flags,
         );
     }
@@ -1009,7 +1009,7 @@ impl TextDisplayEntity {
         }
         self.flags.store(flags, Ordering::Relaxed);
         self.display.entity.set_synced_data(
-            pumpkin_data::tracked_data::text_display::TEXT_DISPLAY_FLAGS,
+            sculith_data::tracked_data::text_display::TEXT_DISPLAY_FLAGS,
             flags,
         );
     }
@@ -1027,7 +1027,7 @@ impl TextDisplayEntity {
         }
         self.flags.store(flags, Ordering::Relaxed);
         self.display.entity.set_synced_data(
-            pumpkin_data::tracked_data::text_display::TEXT_DISPLAY_FLAGS,
+            sculith_data::tracked_data::text_display::TEXT_DISPLAY_FLAGS,
             flags,
         );
     }
@@ -1052,7 +1052,7 @@ impl TextDisplayEntity {
         }
         self.flags.store(flags, Ordering::Relaxed);
         self.display.entity.set_synced_data(
-            pumpkin_data::tracked_data::text_display::TEXT_DISPLAY_FLAGS,
+            sculith_data::tracked_data::text_display::TEXT_DISPLAY_FLAGS,
             flags,
         );
     }
@@ -1139,21 +1139,21 @@ impl EntityBase for TextDisplayEntity {
             .clone();
         self.display
             .entity
-            .set_synced_data(pumpkin_data::tracked_data::text_display::TEXT, text);
+            .set_synced_data(sculith_data::tracked_data::text_display::TEXT, text);
         self.display.entity.set_synced_data(
-            pumpkin_data::tracked_data::text_display::LINE_WIDTH,
+            sculith_data::tracked_data::text_display::LINE_WIDTH,
             VarInt(self.line_width.load(Ordering::Relaxed)),
         );
         self.display.entity.set_synced_data(
-            pumpkin_data::tracked_data::text_display::BACKGROUND,
+            sculith_data::tracked_data::text_display::BACKGROUND,
             VarInt(self.background.load(Ordering::Relaxed)),
         );
         self.display.entity.set_synced_data(
-            pumpkin_data::tracked_data::text_display::TEXT_OPACITY,
+            sculith_data::tracked_data::text_display::TEXT_OPACITY,
             self.text_opacity.load(Ordering::Relaxed) as u8,
         );
         self.display.entity.set_synced_data(
-            pumpkin_data::tracked_data::text_display::TEXT_DISPLAY_FLAGS,
+            sculith_data::tracked_data::text_display::TEXT_DISPLAY_FLAGS,
             self.flags.load(Ordering::Relaxed),
         );
     }

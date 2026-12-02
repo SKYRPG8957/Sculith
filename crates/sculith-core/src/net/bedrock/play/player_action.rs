@@ -1,7 +1,7 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 use crate::net::bedrock::mining::MIN_PREDICTED_BREAK_PROGRESS;
-use pumpkin_data::{BlockState, BlockStateId};
+use sculith_data::{BlockState, BlockStateId};
 
 impl BedrockClient {
     pub(crate) fn expect_dimension_ack(&self) {

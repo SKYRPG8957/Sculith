@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 
 /// A single named stopwatch tracking elapsed time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

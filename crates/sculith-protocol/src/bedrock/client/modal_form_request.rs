@@ -4,10 +4,10 @@ use crate::{
     codec::var_uint::VarUInt,
     serial::{PacketRead, PacketWrite},
 };
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 /// Requests the client to open a server-defined UI form (modal dialog, list menu, or custom form).
-#[packet(pumpkin_data::bedrock_packet::MODAL_FORM_REQUEST)]
+#[packet(sculith_data::bedrock_packet::MODAL_FORM_REQUEST)]
 #[derive(PacketRead, PacketWrite)]
 pub struct CModalFormRequest {
     /// Unique identifier assigned by the server to distinguish responses when the form is submitted.

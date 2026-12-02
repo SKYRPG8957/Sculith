@@ -1,7 +1,7 @@
-use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_data::translation;
-use pumpkin_inventory::Inventory;
-use pumpkin_inventory::screen_handler::InventoryPlayer;
+use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::translation;
+use sculith_inventory::Inventory;
+use sculith_inventory::screen_handler::InventoryPlayer;
 use sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer;
 use sculith_protocol::java::client::play::CSetContainerSlot;
 use sculith_util::PermissionLvl;

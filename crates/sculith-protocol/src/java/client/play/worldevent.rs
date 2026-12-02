@@ -4,11 +4,11 @@ use crate::{
     ClientPacket,
     ser::{NetworkWriteExt, WritingError},
 };
-use pumpkin_data::packet::clientbound::play::LEVEL_EVENT;
+use sculith_data::packet::clientbound::play::LEVEL_EVENT;
 use sculith_util::math::position::BlockPos;
 use sculith_util::version::JavaMinecraftVersion;
 
-use pumpkin_macros::java_packet;
+use sculith_macros::java_packet;
 
 /// Sent by the server to trigger a specific sound or particle effect at a world location.
 ///

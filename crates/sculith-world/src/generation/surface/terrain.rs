@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockState, BlockStateId,
     chunk::{Biome, DoublePerlinNoiseParameters},
 };

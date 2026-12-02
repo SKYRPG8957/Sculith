@@ -1,11 +1,11 @@
-use pumpkin_data::{
+use sculith_data::{
     BlockState, BlockStateId,
     block_properties::{DriedGhastLikeProperties, HorizontalFacing},
     entity::EntityType,
     fluid::Fluid,
     sound::{Sound, SoundCategory},
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::{tick::TickPriority, world::BlockFlags};
 use uuid::Uuid;
@@ -22,7 +22,7 @@ const MAX_HYDRATION_LEVEL: u8 = 3;
 /// Clamped to `u8::MAX` due to Pumpkin's block tick delay representation.
 const HYDRATION_TICK_DELAY: u8 = u8::MAX;
 
-#[pumpkin_block("minecraft:dried_ghast")]
+#[sculith_block("minecraft:dried_ghast")]
 pub struct DriedGhastBlock;
 
 const fn horizontal_facing_to_yaw(facing: HorizontalFacing) -> f32 {

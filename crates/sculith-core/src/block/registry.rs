@@ -184,19 +184,19 @@ use crate::entity::EntityBase;
 use crate::entity::player::{ItemUseSnapshot, Player};
 use crate::server::Server;
 use crate::world::World;
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::SnowLikeProperties;
-use pumpkin_data::block_rotation::{Mirror, Rotation};
-use pumpkin_data::data_component_impl::{
+use rustc_hash::FxHashMap;
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::SnowLikeProperties;
+use sculith_data::block_rotation::{Mirror, Rotation};
+use sculith_data::data_component_impl::{
     BlockEntityDataImpl, BlockStateImpl, CanPlaceOnImpl, EquipmentSlot,
 };
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::{Block, BlockDirection, BlockId, BlockState};
-use pumpkin_inventory::screen_handler::ScreenHandlerFactory;
-use rustc_hash::FxHashMap;
+use sculith_data::fluid::Fluid;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::tag::{self, Taggable};
+use sculith_data::{Block, BlockDirection, BlockId, BlockState};
+use sculith_inventory::screen_handler::ScreenHandlerFactory;
 use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -556,7 +556,7 @@ struct PlacementTarget {
 }
 
 pub struct BlockRegistry {
-    block_indices: [u16; pumpkin_data::BlockId::COUNT as usize],
+    block_indices: [u16; sculith_data::BlockId::COUNT as usize],
     behaviours: Vec<Arc<dyn BlockBehaviour>>,
     fluids: FxHashMap<u16, Arc<dyn FluidBehaviour>>,
     regional_ticks: u8,
@@ -565,7 +565,7 @@ pub struct BlockRegistry {
 impl Default for BlockRegistry {
     fn default() -> Self {
         Self {
-            block_indices: [NO_BEHAVIOUR; pumpkin_data::BlockId::COUNT as usize],
+            block_indices: [NO_BEHAVIOUR; sculith_data::BlockId::COUNT as usize],
             behaviours: Vec::new(),
             fluids: FxHashMap::default(),
             regional_ticks: 0,
@@ -596,7 +596,7 @@ impl BlockRegistry {
         position: &BlockPos,
         state_id: BlockStateId,
     ) -> bool {
-        let Some(behaviour) = self.get_pumpkin_block(block.id) else {
+        let Some(behaviour) = self.block_behaviour(block.id) else {
             return false;
         };
         let args = BonemealArgs {
@@ -644,9 +644,9 @@ impl BlockRegistry {
 
         let entity_type = base_entity.entity_type;
         let resource_name = entity_type.resource_name;
-        entity_type == &pumpkin_data::entity::EntityType::END_CRYSTAL
-            || entity_type == &pumpkin_data::entity::EntityType::FALLING_BLOCK
-            || entity_type == &pumpkin_data::entity::EntityType::TNT
+        entity_type == &sculith_data::entity::EntityType::END_CRYSTAL
+            || entity_type == &sculith_data::entity::EntityType::FALLING_BLOCK
+            || entity_type == &sculith_data::entity::EntityType::TNT
             || resource_name.ends_with("_minecart")
             || resource_name.ends_with("_boat")
             || resource_name.ends_with("_raft")
@@ -711,7 +711,7 @@ impl BlockRegistry {
             .then_some(BlockIsReplacing::Itself(clicked_block_state.id))
         } else if can_replace_with_other_block(clicked_block, clicked_block_state) {
             if clicked_block == &Block::WATER {
-                use pumpkin_data::block_properties::WaterLikeProperties;
+                use sculith_data::block_properties::WaterLikeProperties;
                 let water_props = WaterLikeProperties::from_state_id(clicked_block_state.id);
                 Some(BlockIsReplacing::Water(water_props.level))
             } else {
@@ -747,7 +747,7 @@ impl BlockRegistry {
         } else {
             can_replace_with_other_block(previous_block, previous_block_state).then(|| {
                 if previous_block == &Block::WATER {
-                    use pumpkin_data::block_properties::WaterLikeProperties;
+                    use sculith_data::block_properties::WaterLikeProperties;
                     let water_props = WaterLikeProperties::from_state_id(previous_block_state.id);
                     BlockIsReplacing::Water(water_props.level)
                 } else {
@@ -826,8 +826,8 @@ impl BlockRegistry {
         if adjacent_y > world.get_top_y() {
             player.send_system_message_raw(
                 &sculith_util::text::TextComponent::translate_cross(
-                    pumpkin_data::translation::java::BUILD_TOOHIGH,
-                    pumpkin_data::translation::bedrock::BUILD_TOOHIGH,
+                    sculith_data::translation::java::BUILD_TOOHIGH,
+                    sculith_data::translation::bedrock::BUILD_TOOHIGH,
                     vec![sculith_util::text::TextComponent::text(
                         (world.get_top_y()).to_string(),
                     )],
@@ -850,8 +850,8 @@ impl BlockRegistry {
 
         if world.is_in_spawn_protection(player, &final_block_pos) {
             player.send_system_message(&sculith_util::text::TextComponent::translate_cross(
-                pumpkin_data::translation::java::BUILD_SPAWN_PROTECTION,
-                pumpkin_data::translation::java::BUILD_SPAWN_PROTECTION,
+                sculith_data::translation::java::BUILD_SPAWN_PROTECTION,
+                sculith_data::translation::java::BUILD_SPAWN_PROTECTION,
                 [sculith_util::text::TextComponent::text(
                     player.gameprofile.name.clone(),
                 )],
@@ -997,7 +997,7 @@ impl BlockRegistry {
                     .get_string("id")
                     .is_none_or(|id| id.strip_prefix("minecraft:").unwrap_or(id) == expected_id);
                 if id_matches {
-                    let mut nbt = pumpkin_nbt::compound::NbtCompound::new();
+                    let mut nbt = sculith_nbt::compound::NbtCompound::new();
                     existing_be.write_internal(&mut nbt);
                     for (k, v) in &block_entity_data.nbt.child_tags {
                         if !matches!(k.as_ref(), "x" | "y" | "z" | "id") {
@@ -1090,8 +1090,8 @@ impl BlockRegistry {
             Some(RegionalFluid::Water)
         } else if fluid == &Fluid::FLOWING_LAVA
             && self.regional_ticks & REGIONAL_LAVA != 0
-            && self.get_pumpkin_block(BlockId::AIR).is_none()
-            && self.get_pumpkin_block(BlockId::LAVA).is_none()
+            && self.block_behaviour(BlockId::AIR).is_none()
+            && self.block_behaviour(BlockId::LAVA).is_none()
         {
             Some(RegionalFluid::Lava)
         } else {
@@ -1102,9 +1102,9 @@ impl BlockRegistry {
     pub(crate) fn uses_regional_water(&self) -> bool {
         // The built-in block's bubble checks only react to source placement or support changes.
         self.regional_ticks & REGIONAL_WATER != 0
-            && self.get_pumpkin_block(BlockId::AIR).is_none()
+            && self.block_behaviour(BlockId::AIR).is_none()
             && (self.regional_ticks & REGIONAL_WATER_BLOCK != 0
-                || self.get_pumpkin_block(BlockId::WATER).is_none())
+                || self.block_behaviour(BlockId::WATER).is_none())
     }
 
     pub fn on_synced_block_event(
@@ -1115,9 +1115,9 @@ impl BlockRegistry {
         r#type: u8,
         data: u8,
     ) -> bool {
-        let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            return pumpkin_block.on_synced_block_event(OnSyncedBlockEventArgs {
+        let sculith_block = self.block_behaviour(block.id);
+        if let Some(sculith_block) = sculith_block {
+            return sculith_block.on_synced_block_event(OnSyncedBlockEventArgs {
                 world,
                 block,
                 position,
@@ -1137,9 +1137,9 @@ impl BlockRegistry {
         state: &BlockState,
         server: &Server,
     ) {
-        let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            pumpkin_block.on_entity_collision(OnEntityCollisionArgs {
+        let sculith_block = self.block_behaviour(block.id);
+        if let Some(sculith_block) = sculith_block {
+            sculith_block.on_entity_collision(OnEntityCollisionArgs {
                 server,
                 world,
                 block,
@@ -1159,8 +1159,8 @@ impl BlockRegistry {
         state: &BlockState,
         below_supporting_block: bool,
     ) {
-        if let Some(pumpkin_block) = self.get_pumpkin_block(block.id) {
-            pumpkin_block.on_entity_step(OnEntityStepArgs {
+        if let Some(sculith_block) = self.block_behaviour(block.id) {
+            sculith_block.on_entity_step(OnEntityStepArgs {
                 world,
                 block,
                 state,
@@ -1182,8 +1182,8 @@ impl BlockRegistry {
         hit_pos: &Vector3<f64>,
         server: &Server,
     ) {
-        if let Some(pumpkin_block) = self.get_pumpkin_block(block.id) {
-            pumpkin_block.on_projectile_hit(OnProjectileHitArgs {
+        if let Some(sculith_block) = self.block_behaviour(block.id) {
+            sculith_block.on_projectile_hit(OnProjectileHitArgs {
                 server,
                 world,
                 block,
@@ -1196,9 +1196,9 @@ impl BlockRegistry {
     }
 
     pub fn on_entity_collision_fluid(&self, fluid: &Fluid, entity: &dyn EntityBase) {
-        let pumpkin_fluid = self.get_pumpkin_fluid(fluid.id);
-        if let Some(pumpkin_fluid) = pumpkin_fluid {
-            pumpkin_fluid.on_entity_collision(entity);
+        let fluid_behaviour = self.fluid_behaviour(fluid.id);
+        if let Some(fluid_behaviour) = fluid_behaviour {
+            fluid_behaviour.on_entity_collision(entity);
         }
     }
 
@@ -1211,9 +1211,9 @@ impl BlockRegistry {
         server: &Server,
         world: &Arc<World>,
     ) -> BlockActionResult {
-        let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            return pumpkin_block.normal_use(NormalUseArgs {
+        let sculith_block = self.block_behaviour(block.id);
+        if let Some(sculith_block) = sculith_block {
+            return sculith_block.normal_use(NormalUseArgs {
                 server,
                 world,
                 block,
@@ -1262,9 +1262,9 @@ impl BlockRegistry {
         server: &Server,
         world: &Arc<World>,
     ) -> Option<Box<dyn ScreenHandlerFactory>> {
-        let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            return pumpkin_block.get_screen_handler_factory(GetScreenHandlerFactoryArgs {
+        let sculith_block = self.block_behaviour(block.id);
+        if let Some(sculith_block) = sculith_block {
+            return sculith_block.get_screen_handler_factory(GetScreenHandlerFactoryArgs {
                 server,
                 world,
                 block,
@@ -1282,9 +1282,9 @@ impl BlockRegistry {
         position: &BlockPos,
         explosion: &crate::world::Explosion<'_>,
     ) {
-        let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            pumpkin_block.explode(ExplodeArgs {
+        let sculith_block = self.block_behaviour(block.id);
+        if let Some(sculith_block) = sculith_block {
+            sculith_block.explode(ExplodeArgs {
                 world,
                 block,
                 position,
@@ -1305,9 +1305,9 @@ impl BlockRegistry {
         server: &Server,
         world: &Arc<World>,
     ) -> BlockActionResult {
-        let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            return pumpkin_block.use_with_item(UseWithItemArgs {
+        let sculith_block = self.block_behaviour(block.id);
+        if let Some(sculith_block) = sculith_block {
+            return sculith_block.use_with_item(UseWithItemArgs {
                 server,
                 world,
                 block,
@@ -1330,9 +1330,9 @@ impl BlockRegistry {
         server: &Server,
         world: &Arc<World>,
     ) -> BlockActionResult {
-        let pumpkin_fluid = self.get_pumpkin_fluid(fluid.id);
-        if let Some(pumpkin_fluid) = pumpkin_fluid {
-            return pumpkin_fluid.use_with_item(fluid, player, position, item, server, world);
+        let fluid_behaviour = self.fluid_behaviour(fluid.id);
+        if let Some(fluid_behaviour) = fluid_behaviour {
+            return fluid_behaviour.use_with_item(fluid, player, position, item, server, world);
         }
         BlockActionResult::Pass
     }
@@ -1350,9 +1350,9 @@ impl BlockRegistry {
         direction: Option<BlockDirection>,
         placement: Option<&BlockPlacement>,
     ) -> bool {
-        let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            return pumpkin_block.can_place_at(CanPlaceAtArgs {
+        let sculith_block = self.block_behaviour(block.id);
+        if let Some(sculith_block) = sculith_block {
+            return sculith_block.can_place_at(CanPlaceAtArgs {
                 server,
                 world,
                 block_accessor,
@@ -1378,9 +1378,9 @@ impl BlockRegistry {
         placement: &BlockPlacement,
         player: &Player,
     ) -> bool {
-        let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            return pumpkin_block.can_update_at(CanUpdateAtArgs {
+        let sculith_block = self.block_behaviour(block.id);
+        if let Some(sculith_block) = sculith_block {
+            return sculith_block.can_update_at(CanUpdateAtArgs {
                 world,
                 block,
                 state_id,
@@ -1405,9 +1405,9 @@ impl BlockRegistry {
         replacing: BlockIsReplacing,
         placement: &BlockPlacement,
     ) -> BlockStateId {
-        let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            return pumpkin_block.on_place(OnPlaceArgs {
+        let sculith_block = self.block_behaviour(block.id);
+        if let Some(sculith_block) = sculith_block {
+            return sculith_block.on_place(OnPlaceArgs {
                 server,
                 world,
                 block,
@@ -1430,9 +1430,9 @@ impl BlockRegistry {
         direction: BlockDirection,
         player: &Player,
     ) {
-        let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            pumpkin_block.player_placed(PlayerPlacedArgs {
+        let sculith_block = self.block_behaviour(block.id);
+        if let Some(sculith_block) = sculith_block {
+            sculith_block.player_placed(PlayerPlacedArgs {
                 world,
                 block,
                 state_id,
@@ -1461,9 +1461,9 @@ impl BlockRegistry {
             world.add_block_entity(entity);
         }
 
-        let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            pumpkin_block.placed(PlacedArgs {
+        let sculith_block = self.block_behaviour(block.id);
+        if let Some(sculith_block) = sculith_block {
+            sculith_block.placed(PlacedArgs {
                 world,
                 block,
                 state_id,
@@ -1483,9 +1483,9 @@ impl BlockRegistry {
         old_state_id: BlockStateId,
         notify: bool,
     ) {
-        let pumpkin_fluid = self.get_pumpkin_fluid(fluid.id);
-        if let Some(pumpkin_fluid) = pumpkin_fluid {
-            pumpkin_fluid.placed(world, fluid, state_id, position, old_state_id, notify);
+        let fluid_behaviour = self.fluid_behaviour(fluid.id);
+        if let Some(fluid_behaviour) = fluid_behaviour {
+            fluid_behaviour.placed(world, fluid, state_id, position, old_state_id, notify);
         }
     }
 
@@ -1496,9 +1496,9 @@ impl BlockRegistry {
         fall_distance: f32,
         entity: &dyn EntityBase,
     ) {
-        let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            pumpkin_block.on_landed_upon(OnLandedUponArgs {
+        let sculith_block = self.block_behaviour(block.id);
+        if let Some(sculith_block) = sculith_block {
+            sculith_block.on_landed_upon(OnLandedUponArgs {
                 world,
                 block,
                 fall_distance,
@@ -1511,8 +1511,8 @@ impl BlockRegistry {
     }
 
     pub fn update_entity_movement_after_fall_on(&self, block: &Block, entity: &dyn EntityBase) {
-        if let Some(pumpkin_block) = self.get_pumpkin_block(block.id) {
-            pumpkin_block.update_entity_movement_after_fall_on(
+        if let Some(sculith_block) = self.block_behaviour(block.id) {
+            sculith_block.update_entity_movement_after_fall_on(
                 UpdateEntityMovementAfterFallOnArgs { block, entity },
             );
         } else if block.bounce_restitution > 0.0 {
@@ -1530,9 +1530,9 @@ impl BlockRegistry {
         position: &BlockPos,
         player: &Arc<Player>,
     ) {
-        let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            pumpkin_block.attack(AttackArgs {
+        let sculith_block = self.block_behaviour(block.id);
+        if let Some(sculith_block) = sculith_block {
+            sculith_block.attack(AttackArgs {
                 world,
                 block,
                 state,
@@ -1551,9 +1551,9 @@ impl BlockRegistry {
         server: &Server,
         state: &BlockState,
     ) {
-        let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            pumpkin_block.broken(BrokenArgs {
+        let sculith_block = self.block_behaviour(block.id);
+        if let Some(sculith_block) = sculith_block {
+            sculith_block.broken(BrokenArgs {
                 block,
                 player,
                 position,
@@ -1573,9 +1573,9 @@ impl BlockRegistry {
         moved: bool,
         flags: BlockFlags,
     ) {
-        let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            pumpkin_block.on_state_replaced(OnStateReplacedArgs {
+        let sculith_block = self.block_behaviour(block.id);
+        if let Some(sculith_block) = sculith_block {
+            sculith_block.on_state_replaced(OnStateReplacedArgs {
                 world,
                 block,
                 old_state_id,
@@ -1598,10 +1598,10 @@ impl BlockRegistry {
         for direction in BlockDirection::all() {
             let neighbor_pos = position.offset(direction.to_offset());
             let neighbor_state_id = world.get_block_state_id(&neighbor_pos);
-            let pumpkin_block = self.get_pumpkin_block(block.id);
-            if let Some(pumpkin_block) = pumpkin_block {
+            let sculith_block = self.block_behaviour(block.id);
+            if let Some(sculith_block) = sculith_block {
                 let new_state =
-                    pumpkin_block.get_state_for_neighbor_update(GetStateForNeighborUpdateArgs {
+                    sculith_block.get_state_for_neighbor_update(GetStateForNeighborUpdateArgs {
                         world,
                         block,
                         state_id,
@@ -1623,9 +1623,9 @@ impl BlockRegistry {
         state_id: BlockStateId,
         flags: BlockFlags,
     ) {
-        let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            pumpkin_block.prepare(PrepareArgs {
+        let sculith_block = self.block_behaviour(block.id);
+        if let Some(sculith_block) = sculith_block {
+            sculith_block.prepare(PrepareArgs {
                 world,
                 block,
                 state_id,
@@ -1646,9 +1646,9 @@ impl BlockRegistry {
         neighbor_location: &BlockPos,
         neighbor_state_id: BlockStateId,
     ) -> BlockStateId {
-        let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            return pumpkin_block.get_state_for_neighbor_update(GetStateForNeighborUpdateArgs {
+        let sculith_block = self.block_behaviour(block.id);
+        if let Some(sculith_block) = sculith_block {
+            return sculith_block.get_state_for_neighbor_update(GetStateForNeighborUpdateArgs {
                 world,
                 block,
                 state_id,
@@ -1677,9 +1677,9 @@ impl BlockRegistry {
         source_block: &Block,
         notify: bool,
     ) {
-        let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            pumpkin_block.on_neighbor_update(OnNeighborUpdateArgs {
+        let sculith_block = self.block_behaviour(block.id);
+        if let Some(sculith_block) = sculith_block {
+            sculith_block.on_neighbor_update(OnNeighborUpdateArgs {
                 world,
                 block,
                 position,
@@ -1691,7 +1691,7 @@ impl BlockRegistry {
 
     #[inline]
     #[must_use]
-    pub fn get_pumpkin_block(&self, block: BlockId) -> Option<&Arc<dyn BlockBehaviour>> {
+    pub fn block_behaviour(&self, block: BlockId) -> Option<&Arc<dyn BlockBehaviour>> {
         let idx = self.block_indices[block.as_u16() as usize];
         if idx == NO_BEHAVIOUR {
             None
@@ -1701,7 +1701,7 @@ impl BlockRegistry {
     }
 
     #[must_use]
-    pub fn get_pumpkin_fluid(&self, fluid_id: u16) -> Option<&Arc<dyn FluidBehaviour>> {
+    pub fn fluid_behaviour(&self, fluid_id: u16) -> Option<&Arc<dyn FluidBehaviour>> {
         self.fluids.get(&fluid_id).or_else(|| {
             // Still fluids share behavior with their flowing counterpart
             match fluid_id {
@@ -1719,9 +1719,9 @@ impl BlockRegistry {
         state: &BlockState,
         direction: BlockDirection,
     ) -> bool {
-        let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            return pumpkin_block.emits_redstone_power(EmitsRedstonePowerArgs {
+        let sculith_block = self.block_behaviour(block.id);
+        if let Some(sculith_block) = sculith_block {
+            return sculith_block.emits_redstone_power(EmitsRedstonePowerArgs {
                 block,
                 state,
                 direction,
@@ -1738,9 +1738,9 @@ impl BlockRegistry {
         state: &BlockState,
         direction: BlockDirection,
     ) -> u8 {
-        let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            return pumpkin_block.get_weak_redstone_power(GetRedstonePowerArgs {
+        let sculith_block = self.block_behaviour(block.id);
+        if let Some(sculith_block) = sculith_block {
+            return sculith_block.get_weak_redstone_power(GetRedstonePowerArgs {
                 world,
                 block,
                 state,
@@ -1759,9 +1759,9 @@ impl BlockRegistry {
         state: &BlockState,
         direction: BlockDirection,
     ) -> u8 {
-        let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            return pumpkin_block.get_strong_redstone_power(GetRedstonePowerArgs {
+        let sculith_block = self.block_behaviour(block.id);
+        if let Some(sculith_block) = sculith_block {
+            return sculith_block.get_strong_redstone_power(GetRedstonePowerArgs {
                 world,
                 block,
                 state,
@@ -1779,9 +1779,9 @@ impl BlockRegistry {
         state: &BlockState,
         position: &BlockPos,
     ) -> BoundingBox {
-        let pumpkin_block = self.get_pumpkin_block(block.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            return pumpkin_block.get_inside_collision_shape(GetInsideCollisionShapeArgs {
+        let sculith_block = self.block_behaviour(block.id);
+        if let Some(sculith_block) = sculith_block {
+            return sculith_block.get_inside_collision_shape(GetInsideCollisionShapeArgs {
                 world,
                 block,
                 state,
@@ -1798,9 +1798,9 @@ impl BlockRegistry {
         state_id: BlockStateId,
         mirror: Mirror,
     ) -> &'static BlockState {
-        self.get_pumpkin_block(block.id).map_or_else(
+        self.block_behaviour(block.id).map_or_else(
             || block.mirror(state_id, mirror),
-            |pumpkin_block| pumpkin_block.mirror(block, state_id, mirror),
+            |sculith_block| sculith_block.mirror(block, state_id, mirror),
         )
     }
 
@@ -1811,9 +1811,9 @@ impl BlockRegistry {
         state_id: BlockStateId,
         rotation: Rotation,
     ) -> &'static BlockState {
-        self.get_pumpkin_block(block.id).map_or_else(
+        self.block_behaviour(block.id).map_or_else(
             || block.rotate(state_id, rotation),
-            |pumpkin_block| pumpkin_block.rotate(block, state_id, rotation),
+            |sculith_block| sculith_block.rotate(block, state_id, rotation),
         )
     }
 
@@ -1824,14 +1824,14 @@ impl BlockRegistry {
         state: &BlockState,
         computation_type: PathComputationType,
     ) -> bool {
-        self.get_pumpkin_block(block.id).map_or_else(
+        self.block_behaviour(block.id).map_or_else(
             || match computation_type {
                 PathComputationType::Water => {
                     World::get_fluid_from_state_id(state.id).has_tag(&tag::Fluid::MINECRAFT_WATER)
                 }
                 PathComputationType::Land | PathComputationType::Air => !state.is_full_cube(),
             },
-            |pumpkin_block| pumpkin_block.is_pathfindable(state, computation_type),
+            |sculith_block| sculith_block.is_pathfindable(state, computation_type),
         )
     }
 }
@@ -1899,7 +1899,7 @@ mod regional_water_tests {
 #[cfg(test)]
 mod replacement_tests {
     use super::can_replace_with_other_block;
-    use pumpkin_data::{
+    use sculith_data::{
         Block, BlockState,
         block_properties::{GlowLichenLikeProperties, SnowLikeProperties},
     };

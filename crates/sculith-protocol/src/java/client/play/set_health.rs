@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::play::SET_HEALTH;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::SET_HEALTH;
+use sculith_macros::java_packet;
 
 use crate::{
     ClientPacket, ServerPacket, VarInt,

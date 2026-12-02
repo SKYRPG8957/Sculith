@@ -7,18 +7,18 @@ use crate::entity::player::Player;
 use crate::item::{ItemBehaviour, ItemMetadata};
 use crate::server::Server;
 use crate::world::World;
-use pumpkin_data::block_properties::{
+use sculith_data::block_properties::{
     ChestLikeProperties, ChestType, DoubleBlockHalf, OakDoorLikeProperties,
 };
-use pumpkin_data::block_transformer::get_waxed;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::world::WorldEvent;
-use pumpkin_data::{Block, tag};
-use pumpkin_data::{BlockDirection, BlockId};
+use sculith_data::block_transformer::get_waxed;
+use sculith_data::game_event::GameEvent;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::Taggable;
+use sculith_data::world::WorldEvent;
+use sculith_data::{Block, tag};
+use sculith_data::{BlockDirection, BlockId};
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::world::BlockFlags;

@@ -1,4 +1,4 @@
-use pumpkin_data::{Block, BlockState};
+use sculith_data::{Block, BlockState};
 use sculith_util::{
     math::{clamped_map, vector3::Vector3},
     random::{RandomImpl, xoroshiro128::XoroshiroSplitter},
@@ -65,7 +65,7 @@ pub struct VeinType {
 
 // One of the victims of removing compile time blocks
 pub mod vein_type {
-    use pumpkin_data::Block;
+    use sculith_data::Block;
 
     use super::VeinType;
     pub const COPPER: VeinType = VeinType {

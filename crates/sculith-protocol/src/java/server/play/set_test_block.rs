@@ -1,5 +1,5 @@
-use pumpkin_data::packet::serverbound::play::SET_TEST_BLOCK;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::SET_TEST_BLOCK;
+use sculith_macros::java_packet;
 use sculith_util::math::position::BlockPos;
 
 use crate::{

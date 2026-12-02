@@ -3,7 +3,7 @@ use crate::entity::ageable::AgeableMob;
 use crate::entity::living::LivingEntity;
 use crate::entity::mob::{Mob, MobEntity};
 use crate::world::World;
-use pumpkin_data::entity::EntityType;
+use sculith_data::entity::EntityType;
 
 const CUB_SEARCH_HORIZONTAL: f64 = 8.0;
 const CUB_SEARCH_VERTICAL: f64 = 4.0;

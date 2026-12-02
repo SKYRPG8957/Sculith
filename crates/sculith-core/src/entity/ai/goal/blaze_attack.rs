@@ -177,7 +177,7 @@ fn shoot_fireball(blaze: &Entity, dx: f64, yd: f64, dz: f64, distance_sq: f64) {
         uuid::Uuid::new_v4(),
         world.clone(),
         spawn_pos,
-        &pumpkin_data::entity::EntityType::SMALL_FIREBALL,
+        &sculith_data::entity::EntityType::SMALL_FIREBALL,
     );
 
     let fireball = SmallFireballEntity::new_shot(base_entity, blaze, direction);

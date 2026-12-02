@@ -5,11 +5,11 @@ use crate::{
     codec::var_uint::VarUInt,
     serial::{PacketRead, PacketWrite},
 };
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 /// Sent by the server to update a single item slot within an open inventory container.
 #[derive(PacketRead, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::INVENTORY_SLOT)]
+#[packet(sculith_data::bedrock_packet::INVENTORY_SLOT)]
 pub struct CInventorySlot {
     /// Window ID of the container being updated.
     pub container_id: VarUInt,

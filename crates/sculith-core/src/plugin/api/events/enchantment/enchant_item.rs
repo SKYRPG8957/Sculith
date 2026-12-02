@@ -1,6 +1,6 @@
-use pumpkin_data::Enchantment;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_macros::{Event, cancellable};
+use sculith_data::Enchantment;
+use sculith_data::item_stack::ItemStack;
+use sculith_macros::{Event, cancellable};
 use std::sync::Arc;
 
 use crate::entity::player::Player;

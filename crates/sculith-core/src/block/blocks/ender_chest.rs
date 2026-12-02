@@ -8,17 +8,17 @@ use crate::block::{
     registry::BlockActionResult,
 };
 use crate::world::World;
-use pumpkin_data::block_properties::LadderLikeProperties;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::{BlockState, BlockStateId, translation};
-use pumpkin_inventory::ViewerCountTracker;
-use pumpkin_inventory::{
+use sculith_data::block_properties::LadderLikeProperties;
+use sculith_data::fluid::Fluid;
+use sculith_data::{BlockState, BlockStateId, translation};
+use sculith_inventory::ViewerCountTracker;
+use sculith_inventory::{
     generic_container_screen_handler::create_generic_9x3,
     player::ender_chest_inventory::EnderChestInventory,
     player::player_inventory::PlayerInventory,
     screen_handler::{InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler},
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_util::text::TextComponent;
 use sculith_world::tick::TickPriority;
@@ -47,14 +47,14 @@ impl ScreenHandlerFactory for EnderChestScreenFactory {
     }
 
     fn get_display_name(&self) -> TextComponent {
-        pumpkin_macros::translate_cross!(
+        sculith_macros::translate_cross!(
             translation::java::CONTAINER_ENDERCHEST,
             translation::bedrock::CONTAINER_ENDERCHEST
         )
     }
 }
 
-#[pumpkin_block("minecraft:ender_chest")]
+#[sculith_block("minecraft:ender_chest")]
 pub struct EnderChestBlock;
 
 impl BlockBehaviour for EnderChestBlock {
@@ -100,8 +100,8 @@ impl BlockBehaviour for EnderChestBlock {
             player: args.player,
         }) {
             args.player.increment_stat(
-                pumpkin_data::statistic::StatisticCategory::Custom,
-                pumpkin_data::statistic::CustomStatistic::OpenEnderchest as i32,
+                sculith_data::statistic::StatisticCategory::Custom,
+                sculith_data::statistic::CustomStatistic::OpenEnderchest as i32,
                 1,
             );
             args.player

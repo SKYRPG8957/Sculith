@@ -1,7 +1,7 @@
 use std::io::Write;
 
-use pumpkin_data::{packet::clientbound::play::SOUND_ENTITY, sound::SoundCategory};
-use pumpkin_macros::java_packet;
+use sculith_data::{packet::clientbound::play::SOUND_ENTITY, sound::SoundCategory};
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 use crate::{ClientPacket, IdOr, SoundEvent, VarInt, WritingError, ser::NetworkWriteExt};
@@ -93,7 +93,7 @@ impl ClientPacket for CEntitySoundEffect {
 mod tests {
     use std::io::Cursor;
 
-    use pumpkin_data::sound::SoundCategory;
+    use sculith_data::sound::SoundCategory;
     use sculith_util::version::JavaMinecraftVersion;
 
     use crate::{ClientPacket, IdOr, SoundEvent, VarInt};

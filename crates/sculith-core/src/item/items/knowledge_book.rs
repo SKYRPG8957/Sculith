@@ -2,11 +2,11 @@ use std::any::Any;
 
 use crate::entity::player::Player;
 use crate::item::{ItemBehaviour, ItemMetadata};
-use pumpkin_data::data_component_impl::{CustomDataImpl, RecipesImpl};
-use pumpkin_data::item::Item;
-use pumpkin_data::statistic::StatisticCategory;
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
-use pumpkin_nbt::tag::NbtTag;
+use sculith_data::data_component_impl::{CustomDataImpl, RecipesImpl};
+use sculith_data::item::Item;
+use sculith_data::statistic::StatisticCategory;
+use sculith_inventory::player::player_inventory::PlayerInventory;
+use sculith_nbt::tag::NbtTag;
 use sculith_protocol::codec::recipe::DynamicRecipe;
 use sculith_protocol::java::client::play::CRecipeBookAdd;
 use sculith_util::Hand;

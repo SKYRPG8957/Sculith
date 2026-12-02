@@ -1,5 +1,5 @@
-use pumpkin_data::block_properties::is_air;
-use pumpkin_data::{Block, BlockDirection, BlockStateId};
+use sculith_data::block_properties::is_air;
+use sculith_data::{Block, BlockDirection, BlockStateId};
 use sculith_util::HeightMap;
 use std::collections::HashMap;
 use std::iter;
@@ -19,12 +19,12 @@ use crate::world::WorldPortalExt;
 use super::configured_features::{CONFIGURED_FEATURES, ConfiguredFeature};
 
 pub static PLACED_FEATURES: LazyLock<
-    HashMap<pumpkin_data::placed_feature::PlacedFeature, PlacedFeature>,
+    HashMap<sculith_data::placed_feature::PlacedFeature, PlacedFeature>,
 > = LazyLock::new(build_placed_features);
 
 pub enum PlacedFeatureWrapper {
     Direct(PlacedFeature),
-    Named(pumpkin_data::placed_feature::PlacedFeature),
+    Named(sculith_data::placed_feature::PlacedFeature),
 }
 
 impl PlacedFeatureWrapper {
@@ -44,7 +44,7 @@ pub struct PlacedFeature {
 }
 
 pub enum Feature {
-    Named(pumpkin_data::configured_feature::ConfiguredFeature),
+    Named(sculith_data::configured_feature::ConfiguredFeature),
     Inlined(Box<ConfiguredFeature>),
 }
 
@@ -53,7 +53,7 @@ impl PlacedFeature {
         &self,
         chunk: &mut crate::ProtoChunk,
         block_registry: &dyn crate::world::WorldPortalExt,
-        feature_name: pumpkin_data::placed_feature::PlacedFeature,
+        feature_name: sculith_data::placed_feature::PlacedFeature,
         random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> bool {
@@ -87,7 +87,7 @@ impl PlacedFeature {
         block_registry: &dyn WorldPortalExt,
         min_y: i8,
         height: u16,
-        feature_name: pumpkin_data::placed_feature::PlacedFeature, // This placed feature
+        feature_name: sculith_data::placed_feature::PlacedFeature, // This placed feature
         random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> bool {
@@ -192,7 +192,7 @@ impl PlacementModifier {
         block_registry: &dyn WorldPortalExt,
         min_y: i8,
         height: u16,
-        feature: pumpkin_data::placed_feature::PlacedFeature,
+        feature: sculith_data::placed_feature::PlacedFeature,
         random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> Box<dyn Iterator<Item = BlockPos>> {
@@ -418,7 +418,7 @@ impl ConditionalPlacementModifier for BlockFilterPlacementModifier {
     fn should_place<T: GenerationCache>(
         &self,
         block_registry: &dyn WorldPortalExt,
-        _feature: pumpkin_data::placed_feature::PlacedFeature,
+        _feature: sculith_data::placed_feature::PlacedFeature,
         chunk: &T,
         _random: &mut RandomGenerator,
         pos: BlockPos,
@@ -437,7 +437,7 @@ impl ConditionalPlacementModifier for SurfaceThresholdFilterPlacementModifier {
     fn should_place<T: GenerationCache>(
         &self,
         _block_registry: &dyn WorldPortalExt,
-        _feature: pumpkin_data::placed_feature::PlacedFeature,
+        _feature: sculith_data::placed_feature::PlacedFeature,
         chunk: &T,
         _random: &mut RandomGenerator,
         pos: BlockPos,
@@ -457,7 +457,7 @@ impl ConditionalPlacementModifier for RarityFilterPlacementModifier {
     fn should_place<T: GenerationCache>(
         &self,
         _block_registry: &dyn WorldPortalExt,
-        _feature: pumpkin_data::placed_feature::PlacedFeature,
+        _feature: sculith_data::placed_feature::PlacedFeature,
         _chunk: &T,
         random: &mut RandomGenerator,
         _pos: BlockPos,
@@ -497,7 +497,7 @@ impl ConditionalPlacementModifier for SurfaceWaterDepthFilterPlacementModifier {
     fn should_place<T: GenerationCache>(
         &self,
         _block_registry: &dyn WorldPortalExt,
-        _feature: pumpkin_data::placed_feature::PlacedFeature,
+        _feature: sculith_data::placed_feature::PlacedFeature,
         chunk: &T,
         _random: &mut RandomGenerator,
         pos: BlockPos,
@@ -514,7 +514,7 @@ impl ConditionalPlacementModifier for BiomePlacementModifier {
     fn should_place<T: GenerationCache>(
         &self,
         _block_registry: &dyn WorldPortalExt,
-        this_feature: pumpkin_data::placed_feature::PlacedFeature,
+        this_feature: sculith_data::placed_feature::PlacedFeature,
         chunk: &T,
         _random: &mut RandomGenerator,
         pos: BlockPos,
@@ -589,7 +589,7 @@ pub trait ConditionalPlacementModifier {
         &self,
         block_registry: &dyn WorldPortalExt,
         chunk: &T,
-        feature: pumpkin_data::placed_feature::PlacedFeature,
+        feature: sculith_data::placed_feature::PlacedFeature,
         random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> Box<dyn Iterator<Item = BlockPos>> {
@@ -603,7 +603,7 @@ pub trait ConditionalPlacementModifier {
     fn should_place<T: GenerationCache>(
         &self,
         block_registry: &dyn WorldPortalExt,
-        feature: pumpkin_data::placed_feature::PlacedFeature,
+        feature: sculith_data::placed_feature::PlacedFeature,
         chunk: &T,
         random: &mut RandomGenerator,
         pos: BlockPos,
@@ -617,9 +617,9 @@ pub trait ConditionalPlacementModifier {
 /// Returns all placed feature names for tab-completion in `/place feature`.
 #[must_use]
 pub const fn all_placed_feature_names() -> &'static [&'static str] {
-    pumpkin_data::placed_feature::PlacedFeature::all_names()
+    sculith_data::placed_feature::PlacedFeature::all_names()
 }
-include!("../../../../pumpkin-data/src/generated/placed_features_generated.rs");
+include!("../../../../sculith-data/src/generated/placed_features_generated.rs");
 
 #[cfg(test)]
 mod tests {

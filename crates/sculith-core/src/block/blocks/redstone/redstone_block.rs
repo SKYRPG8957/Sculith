@@ -1,8 +1,8 @@
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 
 use crate::block::{BlockBehaviour, EmitsRedstonePowerArgs, GetRedstonePowerArgs};
 
-#[pumpkin_block("minecraft:redstone_block")]
+#[sculith_block("minecraft:redstone_block")]
 pub struct RedstoneBlock;
 
 impl BlockBehaviour for RedstoneBlock {

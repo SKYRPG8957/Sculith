@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::config::KEEP_ALIVE;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::config::KEEP_ALIVE;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 use crate::{
@@ -39,11 +39,11 @@ mod tests {
         let mut bytes = Vec::new();
         let id = -0x1020_3040_5060_7080i64;
         CConfigKeepAlive::new(id)
-            .write_packet_data(&mut bytes, &pumpkin_data::packet::CURRENT_MC_VERSION)
+            .write_packet_data(&mut bytes, &sculith_data::packet::CURRENT_MC_VERSION)
             .unwrap();
         assert_eq!(bytes, id.to_be_bytes());
         assert_eq!(
-            CConfigKeepAlive::to_id(pumpkin_data::packet::CURRENT_MC_VERSION),
+            CConfigKeepAlive::to_id(sculith_data::packet::CURRENT_MC_VERSION),
             4
         );
     }

@@ -6,8 +6,8 @@ use std::collections::VecDeque;
 #[cfg(debug_assertions)]
 use std::sync::Arc;
 
-use pumpkin_data::{Block, attributes::Attributes, entity::EntityType, tag, tag::Taggable};
 use rustc_hash::FxHashMap;
+use sculith_data::{Block, attributes::Attributes, entity::EntityType, tag, tag::Taggable};
 use sculith_util::math::{
     boundingbox::BoundingBox, get_section_cord, position::BlockPos, vector2::Vector2,
     vector3::Vector3,
@@ -1319,7 +1319,7 @@ mod tests {
     #[tokio::test]
     async fn detonating_tnt_preserves_world_tick_order() -> Result<(), Box<dyn std::error::Error>> {
         use crate::entity::{Entity, tnt::TNTEntity};
-        use pumpkin_nbt::compound::NbtCompound;
+        use sculith_nbt::compound::NbtCompound;
 
         let folder = tempfile::tempdir()?;
         let world = crate::entity::ai::test_support::world(&folder);

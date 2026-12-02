@@ -4,14 +4,14 @@ use std::sync::{
 };
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::BlockState;
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::particle::Particle;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::BlockState;
+use sculith_data::attributes::Attributes;
+use sculith_data::damage::DamageType;
+use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::entity::EntityType;
+use sculith_data::particle::Particle;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::java::client::play::CEntityStatus;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -150,7 +150,7 @@ impl CreakingEntity {
         self.mob_entity
             .living_entity
             .entity
-            .set_synced_data(pumpkin_data::tracked_data::creaking::CAN_MOVE, can_move);
+            .set_synced_data(sculith_data::tracked_data::creaking::CAN_MOVE, can_move);
     }
 
     pub fn is_active(&self) -> bool {
@@ -162,7 +162,7 @@ impl CreakingEntity {
         self.mob_entity
             .living_entity
             .entity
-            .set_synced_data(pumpkin_data::tracked_data::creaking::IS_ACTIVE, active);
+            .set_synced_data(sculith_data::tracked_data::creaking::IS_ACTIVE, active);
     }
 
     pub fn is_tearing_down(&self) -> bool {
@@ -174,7 +174,7 @@ impl CreakingEntity {
         self.mob_entity
             .living_entity
             .entity
-            .set_synced_data(pumpkin_data::tracked_data::creaking::IS_TEARING_DOWN, true);
+            .set_synced_data(sculith_data::tracked_data::creaking::IS_TEARING_DOWN, true);
     }
 
     pub fn get_home_pos(&self) -> Option<BlockPos> {
@@ -196,7 +196,7 @@ impl CreakingEntity {
         self.mob_entity
             .living_entity
             .entity
-            .set_synced_data(pumpkin_data::tracked_data::creaking::HOME_POS, pos);
+            .set_synced_data(sculith_data::tracked_data::creaking::HOME_POS, pos);
     }
 
     pub fn stop_in_place(&self) {
@@ -292,7 +292,7 @@ impl CreakingEntity {
     }
 
     fn is_player_disguised(player: &Player) -> bool {
-        use pumpkin_data::tag::{self, Taggable};
+        use sculith_data::tag::{self, Taggable};
 
         let equipment = player.living_entity.entity_equipment.try_lock();
         if let Ok(equipment) = equipment

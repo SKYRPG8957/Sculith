@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::play::MOVE_ENTITY_ROT;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::MOVE_ENTITY_ROT;
+use sculith_macros::java_packet;
 
 use crate::{
     ClientPacket, ServerPacket, VarInt,

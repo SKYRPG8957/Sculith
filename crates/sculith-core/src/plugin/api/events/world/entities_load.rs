@@ -1,4 +1,4 @@
-use pumpkin_macros::{Event, cancellable};
+use sculith_macros::{Event, cancellable};
 use sculith_util::math::vector2::Vector2;
 
 /// An event that occurs when entities in a chunk are loaded.

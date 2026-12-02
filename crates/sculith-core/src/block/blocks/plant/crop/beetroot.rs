@@ -1,8 +1,8 @@
-use pumpkin_data::Block;
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::NetherWartLikeProperties;
-use pumpkin_macros::pumpkin_block;
 use rand::RngExt;
+use sculith_data::Block;
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::NetherWartLikeProperties;
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::BlockAccessor;
 
@@ -15,7 +15,7 @@ use crate::block::{
 
 type BeetrootProperties = NetherWartLikeProperties;
 
-#[pumpkin_block("minecraft:beetroots")]
+#[sculith_block("minecraft:beetroots")]
 pub struct BeetrootBlock;
 
 impl BlockBehaviour for BeetrootBlock {

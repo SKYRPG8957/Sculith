@@ -1,4 +1,4 @@
-use pumpkin_data::enchantment::EnchantmentEntityEffect;
+use sculith_data::enchantment::EnchantmentEntityEffect;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AllOf<'a> {

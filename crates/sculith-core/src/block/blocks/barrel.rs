@@ -9,16 +9,16 @@ use crate::block::{
 
 use crate::block::entities::barrel::BarrelBlockEntity;
 use crate::entity::EntityBase;
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::BarrelLikeProperties;
-use pumpkin_data::translation;
-use pumpkin_inventory::Inventory;
-use pumpkin_inventory::generic_container_screen_handler::create_generic_9x3;
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
-use pumpkin_inventory::screen_handler::{
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::BarrelLikeProperties;
+use sculith_data::translation;
+use sculith_inventory::Inventory;
+use sculith_inventory::generic_container_screen_handler::create_generic_9x3;
+use sculith_inventory::player::player_inventory::PlayerInventory;
+use sculith_inventory::screen_handler::{
     InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::text::TextComponent;
 
 struct BarrelScreenFactory(Arc<dyn Inventory>);
@@ -37,14 +37,14 @@ impl ScreenHandlerFactory for BarrelScreenFactory {
     }
 
     fn get_display_name(&self) -> TextComponent {
-        pumpkin_macros::translate_cross!(
+        sculith_macros::translate_cross!(
             translation::java::CONTAINER_BARREL,
             translation::bedrock::CONTAINER_BARREL
         )
     }
 }
 
-#[pumpkin_block("minecraft:barrel")]
+#[sculith_block("minecraft:barrel")]
 pub struct BarrelBlock;
 
 impl BlockBehaviour for BarrelBlock {
@@ -63,8 +63,8 @@ impl BlockBehaviour for BarrelBlock {
             player: args.player,
         }) {
             args.player.increment_stat(
-                pumpkin_data::statistic::StatisticCategory::Custom,
-                pumpkin_data::statistic::CustomStatistic::OpenBarrel as i32,
+                sculith_data::statistic::StatisticCategory::Custom,
+                sculith_data::statistic::CustomStatistic::OpenBarrel as i32,
                 1,
             );
             args.player

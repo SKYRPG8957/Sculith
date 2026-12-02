@@ -2,8 +2,8 @@ use crate::{
     ClientPacket, ServerPacket,
     ser::{NetworkReadExt, NetworkWriteExt, ReadingError, WritingError},
 };
-use pumpkin_data::packet::clientbound::play::MOVE_VEHICLE;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::MOVE_VEHICLE;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 #[java_packet(MOVE_VEHICLE)]

@@ -4,8 +4,8 @@ use crate::codec::bit_set::BitSet;
 use crate::codec::var_int::VarInt;
 use crate::ser::{NetworkReadExt, NetworkWriteExt, ReadingError, WritingError};
 use crate::{ClientPacket, ServerPacket};
-use pumpkin_data::packet::clientbound::play::LIGHT_UPDATE;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::LIGHT_UPDATE;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 /// Sent by the server to update light levels (block light and sky light) for a chunk.

@@ -93,7 +93,7 @@ pub enum PoolElementKind {
         legacy: bool,
     },
     List(Vec<Self>),
-    Feature(pumpkin_data::placed_feature::PlacedFeature),
+    Feature(sculith_data::placed_feature::PlacedFeature),
 }
 
 #[derive(Clone, Default)]
@@ -222,7 +222,7 @@ impl RawPoolElement {
                 projection,
             } => {
                 let feature = feature.strip_prefix("minecraft:").unwrap_or(&feature);
-                pumpkin_data::placed_feature::PlacedFeature::from_name(feature)
+                sculith_data::placed_feature::PlacedFeature::from_name(feature)
                     .map(|feature| (PoolElementKind::Feature(feature), projection.into()))
             }
         }
@@ -314,7 +314,7 @@ impl PoolElementKind {
                 ..
             } => resolved_template.as_ref().map_or_else(
                 || {
-                    pumpkin_data::structure_metadata::StaticStructureMetadataList::get(template)
+                    sculith_data::structure_metadata::StaticStructureMetadataList::get(template)
                         .map_or_else(
                             || {
                                 crate::generation::structure::template::get_template(template)
@@ -332,7 +332,7 @@ impl PoolElementKind {
     }
 
     #[must_use]
-    pub fn get_bounding_box(&self, offset: BlockPos, rotation: pumpkin_data::Rotation) -> BlockBox {
+    pub fn get_bounding_box(&self, offset: BlockPos, rotation: sculith_data::Rotation) -> BlockBox {
         match self {
             Self::Single {
                 template,
@@ -341,7 +341,7 @@ impl PoolElementKind {
             } => {
                 let size = resolved_template.as_ref().map_or_else(
                     || {
-                        pumpkin_data::structure_metadata::StaticStructureMetadataList::get(template)
+                        sculith_data::structure_metadata::StaticStructureMetadataList::get(template)
                             .map_or_else(
                                 || {
                                     crate::generation::structure::template::get_template(template)
@@ -391,7 +391,7 @@ impl PoolElementKind {
     pub fn get_shuffled_jigsaw_blocks(
         &self,
         offset: BlockPos,
-        rotation: pumpkin_data::Rotation,
+        rotation: sculith_data::Rotation,
         random: &mut sculith_util::random::RandomGenerator,
     ) -> Vec<JigsawBlock> {
         match self {
@@ -401,7 +401,7 @@ impl PoolElementKind {
                 ..
             } => {
                 let mut jigsaws: Vec<JigsawBlock> = if let Some(meta) =
-                    pumpkin_data::structure_metadata::StaticStructureMetadataList::get(template)
+                    sculith_data::structure_metadata::StaticStructureMetadataList::get(template)
                 {
                     meta.jigsaws.iter().map(JigsawBlock::from).collect()
                 } else if let Some(template) = resolved_template {
@@ -450,7 +450,7 @@ impl PoolElementKind {
 
 impl PoolElement {
     #[must_use]
-    pub const fn feature(&self) -> Option<pumpkin_data::placed_feature::PlacedFeature> {
+    pub const fn feature(&self) -> Option<sculith_data::placed_feature::PlacedFeature> {
         match self.kind {
             PoolElementKind::Feature(feature) => Some(feature),
             _ => None,
@@ -468,7 +468,7 @@ impl PoolElement {
     }
 
     #[must_use]
-    pub fn get_bounding_box(&self, offset: BlockPos, rotation: pumpkin_data::Rotation) -> BlockBox {
+    pub fn get_bounding_box(&self, offset: BlockPos, rotation: sculith_data::Rotation) -> BlockBox {
         self.kind.get_bounding_box(offset, rotation)
     }
 
@@ -476,7 +476,7 @@ impl PoolElement {
     pub fn get_shuffled_jigsaw_blocks(
         &self,
         offset: BlockPos,
-        rotation: pumpkin_data::Rotation,
+        rotation: sculith_data::Rotation,
         random: &mut sculith_util::random::RandomGenerator,
     ) -> Vec<JigsawBlock> {
         self.kind
@@ -513,17 +513,17 @@ impl TemplatePool {
 
     #[must_use]
     pub fn from_static(
-        static_pool: &'static pumpkin_data::template_pool::StaticTemplatePool,
+        static_pool: &'static sculith_data::template_pool::StaticTemplatePool,
     ) -> Self {
         let elements = static_pool
             .elements
             .iter()
             .map(|e| {
                 let projection = match e.projection {
-                    pumpkin_data::template_pool::TemplatePoolProjection::Rigid => {
+                    sculith_data::template_pool::TemplatePoolProjection::Rigid => {
                         JigsawProjection::Rigid
                     }
-                    pumpkin_data::template_pool::TemplatePoolProjection::TerrainMatching => {
+                    sculith_data::template_pool::TemplatePoolProjection::TerrainMatching => {
                         JigsawProjection::TerrainMatching
                     }
                 };
@@ -544,11 +544,11 @@ impl TemplatePool {
     }
 
     fn convert_static_kind(
-        kind: &pumpkin_data::template_pool::StaticPoolElementKind,
+        kind: &sculith_data::template_pool::StaticPoolElementKind,
     ) -> PoolElementKind {
         match kind {
-            pumpkin_data::template_pool::StaticPoolElementKind::Empty => PoolElementKind::Empty,
-            pumpkin_data::template_pool::StaticPoolElementKind::Single {
+            sculith_data::template_pool::StaticPoolElementKind::Empty => PoolElementKind::Empty,
+            sculith_data::template_pool::StaticPoolElementKind::Single {
                 location,
                 processors,
                 legacy,
@@ -565,13 +565,13 @@ impl TemplatePool {
                     legacy: *legacy,
                 }
             }
-            pumpkin_data::template_pool::StaticPoolElementKind::List(elements) => {
+            sculith_data::template_pool::StaticPoolElementKind::List(elements) => {
                 let list = elements.iter().map(Self::convert_static_kind).collect();
                 PoolElementKind::List(list)
             }
-            pumpkin_data::template_pool::StaticPoolElementKind::Feature(feature) => {
+            sculith_data::template_pool::StaticPoolElementKind::Feature(feature) => {
                 let feat_name = feature.strip_prefix("minecraft:").unwrap_or(feature);
-                pumpkin_data::placed_feature::PlacedFeature::from_name(feat_name)
+                sculith_data::placed_feature::PlacedFeature::from_name(feat_name)
                     .map_or(PoolElementKind::Empty, PoolElementKind::Feature)
             }
         }
@@ -610,8 +610,8 @@ impl TemplatePool {
             return Some(pool);
         }
 
-        // 4. Static codegen template pools from pumpkin-data
-        if let Some(static_pool) = pumpkin_data::template_pool::get_template_pool(&canonical_id) {
+        // 4. Static codegen template pools from sculith-data
+        if let Some(static_pool) = sculith_data::template_pool::get_template_pool(&canonical_id) {
             let pool = Arc::new(Self::from_static(static_pool));
             CACHE.insert(canonical_id, Arc::clone(&pool));
             return Some(pool);
@@ -683,7 +683,7 @@ impl JigsawBlock {
         block: &crate::generation::structure::template::TemplateBlock,
         palette: &PaletteEntry,
     ) -> Option<Self> {
-        use pumpkin_data::block_properties::{Orientation, Property};
+        use sculith_data::block_properties::{Orientation, Property};
         use sculith_util::BlockDirection;
 
         if palette.name != "minecraft:jigsaw" {
@@ -744,8 +744,8 @@ impl JigsawBlock {
     }
 }
 
-impl From<&pumpkin_data::structure_metadata::StaticJigsawBlock> for JigsawBlock {
-    fn from(static_jigsaw: &pumpkin_data::structure_metadata::StaticJigsawBlock) -> Self {
+impl From<&sculith_data::structure_metadata::StaticJigsawBlock> for JigsawBlock {
+    fn from(static_jigsaw: &sculith_data::structure_metadata::StaticJigsawBlock) -> Self {
         Self {
             pos: BlockPos(sculith_util::math::vector3::Vector3::new(
                 static_jigsaw.pos[0],
@@ -757,10 +757,10 @@ impl From<&pumpkin_data::structure_metadata::StaticJigsawBlock> for JigsawBlock 
             pool: static_jigsaw.pool.to_string(),
             final_state: static_jigsaw.final_state.to_string(),
             joint: match static_jigsaw.joint {
-                pumpkin_data::structure_metadata::StaticJigsawJointType::Aligned => {
+                sculith_data::structure_metadata::StaticJigsawJointType::Aligned => {
                     JigsawJointType::Aligned
                 }
-                pumpkin_data::structure_metadata::StaticJigsawJointType::Rollable => {
+                sculith_data::structure_metadata::StaticJigsawJointType::Rollable => {
                     JigsawJointType::Rollable
                 }
             },
@@ -923,7 +923,7 @@ pub struct JigsawGenerator {
     pub size: i32,
     pub start_jigsaw_name: Option<String>,
     pub use_expansion_hack: bool,
-    pub pool_aliases: &'static [pumpkin_data::structures::PoolAliasBinding],
+    pub pool_aliases: &'static [sculith_data::structures::PoolAliasBinding],
 }
 
 impl JigsawGenerator {
@@ -964,7 +964,7 @@ impl JigsawGenerator {
     #[must_use]
     pub const fn with_pool_aliases(
         mut self,
-        aliases: &'static [pumpkin_data::structures::PoolAliasBinding],
+        aliases: &'static [sculith_data::structures::PoolAliasBinding],
     ) -> Self {
         self.pool_aliases = aliases;
         self
@@ -978,7 +978,7 @@ impl JigsawGenerator {
         let mut context = context;
         let structure = context
             .structure_key
-            .map(|key| pumpkin_data::structures::Structure::get(&key));
+            .map(|key| sculith_data::structures::Structure::get(&key));
 
         let start_y = if let Some(s) = structure {
             s.start_height.map_or(context.sea_level, |hp| {
@@ -1181,7 +1181,7 @@ mod tests {
             min_y: -64,
             height: 384,
             height_sampler: None,
-            structure_key: Some(pumpkin_data::structures::StructureKeys::AncientCity),
+            structure_key: Some(sculith_data::structures::StructureKeys::AncientCity),
         };
 
         let position = generator
@@ -1270,7 +1270,7 @@ mod tests {
         const SEED: i64 = 1_782_124_772_053_846_960;
         let world_gen = crate::generation::get_world_gen(
             sculith_util::world_seed::Seed(SEED as u64),
-            pumpkin_data::dimension::Dimension::OVERWORLD,
+            sculith_data::dimension::Dimension::OVERWORLD,
             false,
             Vec::new(),
             String::new(),
@@ -1293,7 +1293,7 @@ mod tests {
             min_y: -64,
             height: 384,
             height_sampler: Some(&mut height_sampler),
-            structure_key: Some(pumpkin_data::structures::StructureKeys::PillagerOutpost),
+            structure_key: Some(sculith_data::structures::StructureKeys::PillagerOutpost),
         };
 
         let position = generator

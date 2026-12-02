@@ -1,9 +1,9 @@
-use pumpkin_data::block_properties::SnifferEggLikeProperties;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::{BlockState, BlockStateId};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::block_properties::SnifferEggLikeProperties;
+use sculith_data::entity::EntityType;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::{self, Taggable};
+use sculith_data::{BlockState, BlockStateId};
+use sculith_macros::sculith_block;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::BlockFlags;
 use uuid::Uuid;
@@ -13,7 +13,7 @@ use crate::block::{
 };
 use crate::entity::r#type::from_type;
 
-#[pumpkin_block("minecraft:sniffer_egg")]
+#[sculith_block("minecraft:sniffer_egg")]
 pub struct SnifferEggBlock;
 
 impl SnifferEggBlock {

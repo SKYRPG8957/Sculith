@@ -2,13 +2,13 @@ use crate::chunk::format::LightContainer;
 use crate::lighting::runtime::sky_light_to_neighbor;
 use crate::tick::{OrderedTick, ScheduledTick, scheduler::ChunkTickScheduler};
 use palette::{BiomePalette, BlockPalette, has_random_ticking_fluid};
-use pumpkin_data::block_properties::{blocks_movement, has_random_ticks, is_air};
-use pumpkin_data::chunk::ChunkStatus;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::tag::Block::MINECRAFT_LEAVES;
-use pumpkin_data::{Block, BlockDirection, BlockState, BlockStateId};
-use pumpkin_nbt::compound::NbtCompound;
 use rustc_hash::{FxHashMap, FxHashSet};
+use sculith_data::block_properties::{blocks_movement, has_random_ticks, is_air};
+use sculith_data::chunk::ChunkStatus;
+use sculith_data::fluid::Fluid;
+use sculith_data::tag::Block::MINECRAFT_LEAVES;
+use sculith_data::{Block, BlockDirection, BlockState, BlockStateId};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 
 use std::sync::atomic::AtomicBool;
@@ -288,8 +288,8 @@ fn retains_block_indexes(old: BlockStateId, new: BlockStateId) -> bool {
     has_random_ticks(old) == has_random_ticks(new)
         && has_random_ticking_fluid(old) == has_random_ticking_fluid(new)
         && old.to_state().block_entity_type == new.to_state().block_entity_type
-        && pumpkin_data::poi_type::PoiType::from_state_id(old.as_u16())
-            == pumpkin_data::poi_type::PoiType::from_state_id(new.as_u16())
+        && sculith_data::poi_type::PoiType::from_state_id(old.as_u16())
+            == sculith_data::poi_type::PoiType::from_state_id(new.as_u16())
 }
 
 fn retains_heightmaps(old: &BlockState, new: &BlockState) -> bool {
@@ -1625,7 +1625,7 @@ impl ChunkData {
 #[derive(Error, Debug)]
 pub enum ChunkParsingError {
     #[error("Failed reading chunk status {0}")]
-    FailedReadStatus(pumpkin_nbt::Error),
+    FailedReadStatus(sculith_nbt::Error),
     #[error("The chunk isn't generated yet")]
     ChunkNotGenerated,
     #[error("Error deserializing chunk: {0}")]
@@ -1635,7 +1635,7 @@ pub enum ChunkParsingError {
 #[derive(Error, Debug)]
 pub enum ChunkSerializingError {
     #[error("Error serializing chunk: {0}")]
-    ErrorSerializingChunk(pumpkin_nbt::Error),
+    ErrorSerializingChunk(sculith_nbt::Error),
 }
 
 #[cfg(test)]
@@ -1643,7 +1643,7 @@ mod tests {
     use super::{ChunkData, ChunkHeightmapType, ChunkLight, ChunkSections, RegionalBlockLighting};
     use crate::chunk::{format::LightContainer, io::Dirtiable, palette::BlockPalette};
     use crate::tick::{ScheduledTick, TickPriority};
-    use pumpkin_data::{
+    use sculith_data::{
         Block, BlockStateId,
         block_properties::{
             DoubleBlockHalf, LeverLikeProperties, OakDoorLikeProperties, has_random_ticks,
@@ -1734,7 +1734,7 @@ mod tests {
         let pos = BlockPos::new(3, 64, 3);
         let old_actor_revision = chunk.block_actor_revision();
         let palette_revision = chunk.section.terrain_revision();
-        let mut tag = pumpkin_nbt::compound::NbtCompound::new();
+        let mut tag = sculith_nbt::compound::NbtCompound::new();
         tag.put_string("id", "minecraft:sign".into());
         chunk.edit_block_actors(|pending| {
             pending.insert(pos, tag);
@@ -2098,7 +2098,7 @@ mod tests {
 
     #[test]
     fn chunk_custom_data() {
-        use pumpkin_nbt::tag::NbtTag;
+        use sculith_nbt::tag::NbtTag;
 
         let chunk = super::ChunkData::empty(0, 0);
         assert!(!chunk.has_custom_data("my_plugin", "test_key"));

@@ -3,16 +3,16 @@ use std::sync::{
     atomic::{AtomicU8, Ordering},
 };
 
-use pumpkin_data::BlockState;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::wolf_sound_variant::WolfSoundVariant;
-use pumpkin_data::wolf_variant::WolfVariant;
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::BlockState;
+use sculith_data::damage::DamageType;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::tag::{self, Taggable};
+use sculith_data::wolf_sound_variant::WolfSoundVariant;
+use sculith_data::wolf_variant::WolfVariant;
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_util::math::position::BlockPos;
 
@@ -233,8 +233,8 @@ impl Mob for WolfEntity {
             meta = meta.angry(true);
         }
         meta = meta.collar_color(
-            pumpkin_data::tracked_data::wolf::COLLAR_COLOR,
-            pumpkin_data::dye_color::DyeColor::from(self.collar_color.load(Ordering::Relaxed)),
+            sculith_data::tracked_data::wolf::COLLAR_COLOR,
+            sculith_data::dye_color::DyeColor::from(self.collar_color.load(Ordering::Relaxed)),
         );
         Some(meta)
     }
@@ -355,26 +355,26 @@ impl Mob for WolfEntity {
         let entity = self.get_entity();
         let is_baby = entity.age.load(Ordering::Relaxed) < 0;
         if is_baby {
-            entity.set_synced_data(pumpkin_data::tracked_data::wolf::BABY_ID, true);
+            entity.set_synced_data(sculith_data::tracked_data::wolf::BABY_ID, true);
         }
         entity.set_synced_data(
-            pumpkin_data::tracked_data::wolf::TAMEABLE_FLAGS,
+            sculith_data::tracked_data::wolf::TAMEABLE_FLAGS,
             self.get_tame_flags(),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::wolf::COLLAR_COLOR,
+            sculith_data::tracked_data::wolf::COLLAR_COLOR,
             VarInt(self.collar_color.load(Ordering::Relaxed) as i32),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::wolf::WOLF_VARIANT_ID,
+            sculith_data::tracked_data::wolf::WOLF_VARIANT_ID,
             VarInt(self.variant.load(Ordering::Relaxed) as i32),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::wolf::DATA_SOUND_VARIANT_ID,
+            sculith_data::tracked_data::wolf::DATA_SOUND_VARIANT_ID,
             VarInt(self.sound_variant.load(Ordering::Relaxed) as i32),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::wolf::OWNER_UUID,
+            sculith_data::tracked_data::wolf::OWNER_UUID,
             self.get_owner(),
         );
     }
@@ -402,7 +402,7 @@ impl Mob for WolfEntity {
                 }
 
                 if let Some(dye) =
-                    item_stack.get_data_component::<pumpkin_data::data_component_impl::DyeImpl>()
+                    item_stack.get_data_component::<sculith_data::data_component_impl::DyeImpl>()
                     && dye.color.id() != self.get_collar_color()
                 {
                     self.set_collar_color(dye.color.id());
@@ -438,14 +438,14 @@ impl Mob for WolfEntity {
 }
 
 impl CustomSound for WolfEntity {
-    fn death_sound(&self) -> Option<pumpkin_data::sound::Sound> {
+    fn death_sound(&self) -> Option<sculith_data::sound::Sound> {
         let is_baby = self.is_baby();
         let sound_variant = WolfSoundVariant::from_id(self.sound_variant.load(Ordering::Relaxed))
             .unwrap_or_default();
         Some(sound_variant.death_sound(is_baby))
     }
 
-    fn hurt_sound(&self) -> Option<pumpkin_data::sound::Sound> {
+    fn hurt_sound(&self) -> Option<sculith_data::sound::Sound> {
         let is_baby = self.is_baby();
         let sound_variant = WolfSoundVariant::from_id(self.sound_variant.load(Ordering::Relaxed))
             .unwrap_or_default();
@@ -462,7 +462,7 @@ impl WolfEntity {
         self.collar_color.store(color, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::wolf::COLLAR_COLOR,
+            sculith_data::tracked_data::wolf::COLLAR_COLOR,
             VarInt(color as i32),
         );
     }
@@ -475,7 +475,7 @@ impl WolfEntity {
         self.variant.store(raw_id, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::wolf::WOLF_VARIANT_ID,
+            sculith_data::tracked_data::wolf::WOLF_VARIANT_ID,
             VarInt(i32::from(raw_id)),
         );
     }
@@ -488,7 +488,7 @@ impl WolfEntity {
         self.sound_variant.store(raw_id, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::wolf::DATA_SOUND_VARIANT_ID,
+            sculith_data::tracked_data::wolf::DATA_SOUND_VARIANT_ID,
             VarInt(i32::from(raw_id)),
         );
     }

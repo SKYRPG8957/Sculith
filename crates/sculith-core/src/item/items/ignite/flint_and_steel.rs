@@ -4,11 +4,11 @@ use crate::item::ItemBehaviour;
 use crate::item::ItemMetadata;
 use crate::server::Server;
 use crate::world::World;
-use pumpkin_data::BlockDirection;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::{Block, BlockStateId};
+use sculith_data::BlockDirection;
+use sculith_data::game_event::GameEvent;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::{Block, BlockStateId};
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::world::BlockFlags;
@@ -43,7 +43,7 @@ impl ItemBehaviour for FlintAndSteelItem {
             let player_arc = world.get_player_by_uuid(player.gameprofile.id);
             let mut event = crate::plugin::api::events::block::block_ignite::BlockIgniteEvent::new(
                 location,
-                &pumpkin_data::Block::FIRE,
+                &sculith_data::Block::FIRE,
                 player_arc,
             );
             server_ref
@@ -63,8 +63,8 @@ impl ItemBehaviour for FlintAndSteelItem {
                 let pitch = rand::RngExt::random::<f32>(&mut rand::rng()).mul_add(0.4, 0.8);
                 world.play_sound_raw_expect(
                     player,
-                    pumpkin_data::sound::Sound::ItemFlintandsteelUse as u16,
-                    pumpkin_data::sound::SoundCategory::Blocks,
+                    sculith_data::sound::Sound::ItemFlintandsteelUse as u16,
+                    sculith_data::sound::SoundCategory::Blocks,
                     &pos.to_centered_f64(),
                     1.0,
                     pitch,

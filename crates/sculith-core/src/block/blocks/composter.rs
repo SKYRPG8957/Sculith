@@ -14,7 +14,8 @@ use crate::{
     entity::{Entity, EntityBase, item::ItemEntity},
     world::{World, game_event::GameEventContext},
 };
-use pumpkin_data::{
+use rand::RngExt;
+use sculith_data::{
     Block, BlockDirection, BlockState, BlockStateId,
     block_properties::ComposterLikeProperties,
     data_component_impl::CompostableImpl,
@@ -25,13 +26,12 @@ use pumpkin_data::{
     sound::{Sound, SoundCategory},
     world::WorldEvent,
 };
-use pumpkin_inventory::{Clearable, Inventory, screen_handler::InventoryPlayer};
-use pumpkin_macros::pumpkin_block;
-use rand::RngExt;
+use sculith_inventory::{Clearable, Inventory, screen_handler::InventoryPlayer};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::{tick::TickPriority, world::BlockFlags};
 
-#[pumpkin_block("minecraft:composter")]
+#[sculith_block("minecraft:composter")]
 pub struct ComposterBlock;
 
 impl BlockBehaviour for ComposterBlock {

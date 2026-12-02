@@ -3,11 +3,11 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use pumpkin_data::entity::{EntityStatus, EntityType};
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::entity::{EntityStatus, EntityType};
+use sculith_data::item_stack::ItemStack;
+use sculith_data::tag::{self, Taggable};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
 
 use crate::entity::{
@@ -90,7 +90,7 @@ impl OcelotEntity {
     pub fn set_trusting(&self, trusting: bool) {
         self.is_trusting.store(trusting, Ordering::Relaxed);
         let entity = self.get_entity();
-        entity.set_synced_data(pumpkin_data::tracked_data::ocelot::TRUSTING, trusting);
+        entity.set_synced_data(sculith_data::tracked_data::ocelot::TRUSTING, trusting);
     }
 }
 
@@ -139,10 +139,10 @@ impl Mob for OcelotEntity {
         let entity = self.get_entity();
         let is_baby = entity.age.load(Ordering::Relaxed) < 0;
         if is_baby {
-            entity.set_synced_data(pumpkin_data::tracked_data::ocelot::BABY_ID, true);
+            entity.set_synced_data(sculith_data::tracked_data::ocelot::BABY_ID, true);
         }
         entity.set_synced_data(
-            pumpkin_data::tracked_data::ocelot::TRUSTING,
+            sculith_data::tracked_data::ocelot::TRUSTING,
             self.is_trusting.load(Ordering::Relaxed),
         );
     }

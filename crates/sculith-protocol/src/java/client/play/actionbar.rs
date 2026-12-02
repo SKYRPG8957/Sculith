@@ -1,9 +1,9 @@
-use pumpkin_data::packet::clientbound::play::SET_ACTION_BAR_TEXT;
+use sculith_data::packet::clientbound::play::SET_ACTION_BAR_TEXT;
 use sculith_util::text::TextComponent;
 
 use crate::ClientPacket;
 use crate::ser::NetworkWriteExt;
-use pumpkin_macros::java_packet;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 /// Updates the text displayed above the player's hotbar (the Action Bar).
 ///

@@ -2,17 +2,17 @@ use std::any::Any;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 
-use pumpkin_data::data_component_impl::JukeboxPlayableImpl;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::jukebox_song::JukeboxSong;
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
 use rand::RngExt;
+use sculith_data::data_component_impl::JukeboxPlayableImpl;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::jukebox_song::JukeboxSong;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use sculith_util::math::position::BlockPos;
 
 use crate::block::entities::BlockEntity;
 use crate::world::World;
-use pumpkin_inventory::{Clearable, Inventory};
+use sculith_inventory::{Clearable, Inventory};
 
 /// Matches vanilla's `JukeboxBlockEntity`
 pub struct JukeboxBlockEntity {
@@ -106,7 +106,7 @@ impl BlockEntity for JukeboxBlockEntity {
             } else {
                 if ticks.is_multiple_of(20) {
                     world.emit_game_event(
-                        pumpkin_data::game_event::GameEvent::JukeboxPlay.name(),
+                        sculith_data::game_event::GameEvent::JukeboxPlay.name(),
                         self.position.to_centered_f64(),
                     );
                     let random_color = rand::rng().random_range(0..4) as f32 / 24.0;
@@ -119,7 +119,7 @@ impl BlockEntity for JukeboxBlockEntity {
                         sculith_util::math::vector3::Vector3::new(random_color, 0.0, 0.0),
                         1.0,
                         0,
-                        pumpkin_data::particle::Particle::Note,
+                        sculith_data::particle::Particle::Note,
                     );
                 }
                 self.ticks_since_song_started
@@ -158,7 +158,7 @@ impl BlockEntity for JukeboxBlockEntity {
 
     fn bedrock_block_actor_data(
         &self,
-        _state_id: pumpkin_data::BlockStateId,
+        _state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
         let record_guard = self.record_stack.lock().ok();
         let record = record_guard.as_deref();
@@ -193,17 +193,17 @@ impl BlockEntity for JukeboxBlockEntity {
             let entity = crate::entity::Entity::new(
                 world.clone(),
                 spawn_pos,
-                &pumpkin_data::entity::EntityType::ITEM,
+                &sculith_data::entity::EntityType::ITEM,
             );
             let item_entity = Arc::new(crate::entity::item::ItemEntity::new(entity, record));
             world.spawn_entity(item_entity);
         }
         world.emit_game_event(
-            pumpkin_data::game_event::GameEvent::JukeboxStopPlay.name(),
+            sculith_data::game_event::GameEvent::JukeboxStopPlay.name(),
             position.to_centered_f64(),
         );
         world.sync_world_event(
-            pumpkin_data::world::WorldEvent::SoundStopJukeboxSong,
+            sculith_data::world::WorldEvent::SoundStopJukeboxSong,
             *position,
             0,
         );
@@ -272,11 +272,11 @@ impl JukeboxBlockEntity {
         let playing = self.song_length_ticks.swap(0, Ordering::Relaxed) != 0;
         if playing && let Some(world) = self.world.get().and_then(Weak::upgrade) {
             world.emit_game_event(
-                pumpkin_data::game_event::GameEvent::JukeboxStopPlay.name(),
+                sculith_data::game_event::GameEvent::JukeboxStopPlay.name(),
                 self.position.to_centered_f64(),
             );
             world.sync_world_event(
-                pumpkin_data::world::WorldEvent::SoundStopJukeboxSong,
+                sculith_data::world::WorldEvent::SoundStopJukeboxSong,
                 self.position,
                 0,
             );
@@ -336,9 +336,9 @@ impl Inventory for JukeboxBlockEntity {
             && let Some(world) = self.world.get().and_then(Weak::upgrade)
         {
             let (block, _) = world.get_block_and_state(&self.position);
-            if block == &pumpkin_data::Block::JUKEBOX {
+            if block == &sculith_data::Block::JUKEBOX {
                 let state_id =
-                    pumpkin_data::block_properties::JukeboxLikeProperties { has_record: false }
+                    sculith_data::block_properties::JukeboxLikeProperties { has_record: false }
                         .to_state_id(block);
                 world.set_block_state(
                     &self.position,
@@ -346,12 +346,12 @@ impl Inventory for JukeboxBlockEntity {
                     sculith_world::world::BlockFlags::NOTIFY_ALL,
                 );
                 world.sync_world_event(
-                    pumpkin_data::world::WorldEvent::SoundStopJukeboxSong,
+                    sculith_data::world::WorldEvent::SoundStopJukeboxSong,
                     self.position,
                     0,
                 );
                 world.emit_game_event(
-                    pumpkin_data::game_event::GameEvent::BlockChange.name(),
+                    sculith_data::game_event::GameEvent::BlockChange.name(),
                     self.position.to_centered_f64(),
                 );
             }
@@ -368,17 +368,17 @@ impl Inventory for JukeboxBlockEntity {
     fn set_stack(&self, _slot: usize, stack: ItemStack) {
         let inserted = !stack.is_empty();
         let playable_song = stack
-            .get_data_component::<pumpkin_data::data_component_impl::JukeboxPlayableImpl>()
+            .get_data_component::<sculith_data::data_component_impl::JukeboxPlayableImpl>()
             .and_then(|playable| playable.song.rsplit(':').next())
-            .and_then(pumpkin_data::jukebox_song::JukeboxSong::from_name);
+            .and_then(sculith_data::jukebox_song::JukeboxSong::from_name);
         *self
             .record_stack
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = stack;
         if let Some(world) = self.world.get().and_then(Weak::upgrade) {
             let (block, _) = world.get_block_and_state(&self.position);
-            if block == &pumpkin_data::Block::JUKEBOX {
-                let state_id = pumpkin_data::block_properties::JukeboxLikeProperties {
+            if block == &sculith_data::Block::JUKEBOX {
+                let state_id = sculith_data::block_properties::JukeboxLikeProperties {
                     has_record: inserted,
                 }
                 .to_state_id(block);
@@ -388,13 +388,13 @@ impl Inventory for JukeboxBlockEntity {
                     sculith_world::world::BlockFlags::NOTIFY_ALL,
                 );
                 world.emit_game_event(
-                    pumpkin_data::game_event::GameEvent::BlockChange.name(),
+                    sculith_data::game_event::GameEvent::BlockChange.name(),
                     self.position.to_centered_f64(),
                 );
                 if inserted && let Some(song) = playable_song {
                     self.start_playing(song.length_in_ticks() + Self::SONG_END_PADDING_TICKS);
                     world.sync_world_event(
-                        pumpkin_data::world::WorldEvent::SoundPlayJukeboxSong,
+                        sculith_data::world::WorldEvent::SoundPlayJukeboxSong,
                         self.position,
                         song.get_id() as i32,
                     );
@@ -402,7 +402,7 @@ impl Inventory for JukeboxBlockEntity {
                 } else {
                     self.stop_playing();
                     world.sync_world_event(
-                        pumpkin_data::world::WorldEvent::SoundStopJukeboxSong,
+                        sculith_data::world::WorldEvent::SoundStopJukeboxSong,
                         self.position,
                         0,
                     );
@@ -423,7 +423,7 @@ impl Inventory for JukeboxBlockEntity {
     fn is_valid_slot_for(&self, slot: usize, stack: &ItemStack) -> bool {
         slot == 0
             && stack
-                .get_data_component::<pumpkin_data::data_component_impl::JukeboxPlayableImpl>()
+                .get_data_component::<sculith_data::data_component_impl::JukeboxPlayableImpl>()
                 .is_some()
             && self.is_empty()
     }
@@ -487,7 +487,7 @@ pub fn build_jukebox_actor(
 mod tests {
     use super::*;
     use crate::entity::{Entity, ai::test_support::world, passive::allay::AllayEntity};
-    use pumpkin_data::{entity::EntityType, item::Item};
+    use sculith_data::{entity::EntityType, item::Item};
     use sculith_util::math::{vector2::Vector2, vector3::Vector3};
 
     #[test]

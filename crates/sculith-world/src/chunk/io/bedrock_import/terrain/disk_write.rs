@@ -1,7 +1,7 @@
 use std::{collections::HashMap, io::Cursor};
 
-use pumpkin_data::{BlockState, BlockStateId};
-use pumpkin_nbt::{
+use sculith_data::{BlockState, BlockStateId};
+use sculith_nbt::{
     Nbt, NbtCompound,
     deserializer::{NbtReadHelper, NbtReadHelperBedrock, NbtReadHelperBedrockDisk},
 };
@@ -218,7 +218,7 @@ pub(in crate::chunk::io::bedrock_import) fn rewrite_subchunk<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::Block;
+    use sculith_data::Block;
 
     #[test]
     fn imports_unspecified_standing_torches_and_writes_the_top_direction() {

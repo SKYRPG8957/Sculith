@@ -1,12 +1,12 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::entity::EntityPose;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
 use rand::RngExt;
 use rand::seq::SliceRandom;
+use sculith_data::attributes::Attributes;
+use sculith_data::entity::EntityPose;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::{self, Taggable};
 use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -299,7 +299,7 @@ impl Behavior for LongJumpToRandomPos {
         let can_start = entity.on_ground.load(Relaxed)
             && !entity.is_in_water()
             && !entity.touching_lava.load(Relaxed)
-            && tick.world.get_block(&entity.block_pos.load()) != &pumpkin_data::Block::HONEY_BLOCK;
+            && tick.world.get_block(&entity.block_pos.load()) != &sculith_data::Block::HONEY_BLOCK;
         if !can_start {
             self.set_half_cooldown(tick);
         }

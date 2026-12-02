@@ -1,6 +1,6 @@
 use rustc_hash::FxHashMap;
 
-use pumpkin_data::scoreboard::ScoreboardDisplaySlot;
+use sculith_data::scoreboard::ScoreboardDisplaySlot;
 use sculith_protocol::{
     BClientPacket, ClientPacket, NumberFormat,
     bedrock::client::{

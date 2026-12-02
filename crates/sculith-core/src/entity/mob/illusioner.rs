@@ -1,8 +1,8 @@
 use std::sync::{Arc, Weak};
 
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::sound::Sound;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::entity::EntityType;
+use sculith_data::sound::Sound;
+use sculith_nbt::compound::NbtCompound;
 
 use crate::entity::ai::behavior::fleeing::{self, Flee};
 use crate::entity::ai::behavior::hunting::{self, Hunt};

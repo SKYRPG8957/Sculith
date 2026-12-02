@@ -2,8 +2,8 @@ mod layout;
 
 use std::sync::{Arc, Mutex};
 
-use pumpkin_data::{BlockDirection, Mirror, Rotation, item::Item, item_stack::ItemStack};
-use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use sculith_data::{BlockDirection, Mirror, Rotation, item::Item, item_stack::ItemStack};
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_util::{
     math::{block_box::BlockBox, position::BlockPos, vector3::Vector3},
     random::{RandomGenerator, RandomImpl},

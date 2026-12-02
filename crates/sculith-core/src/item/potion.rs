@@ -1,5 +1,5 @@
 use crate::entity::living::{EffectSource, LivingEntity};
-use pumpkin_data::{
+use sculith_data::{
     data_component_impl::PotionContentsImpl, effect::StatusEffect, item_stack::ItemStack,
     potion::Potion,
 };
@@ -78,8 +78,8 @@ impl PotionContents {
     #[must_use]
     pub fn bedrock_potion_aux(stack: &ItemStack) -> Option<i16> {
         let contents = stack.get_data_component::<PotionContentsImpl>()?;
-        let aux = pumpkin_data::item_stack::bedrock::potion_aux_for_contents(
-            pumpkin_data::item::BedrockItem::POTION.id,
+        let aux = sculith_data::item_stack::bedrock::potion_aux_for_contents(
+            sculith_data::item::BedrockItem::POTION.id,
             contents,
         )?;
         i16::try_from(aux).ok()
@@ -159,7 +159,7 @@ impl PotionContents {
                 } else {
                     ((duration as f32) * duration_scale).max(1.0) as i32
                 };
-                let eff = pumpkin_data::potion::Effect {
+                let eff = sculith_data::potion::Effect {
                     effect_type,
                     duration: dur,
                     amplifier,
@@ -179,13 +179,13 @@ mod tests {
     use super::{
         Potion, PotionApplicationSource, PotionContents, PotionContentsImpl, StatusEffect,
     };
-    use pumpkin_data::data_component_impl::PotionDurationScaleImpl;
-    use pumpkin_data::item::Item;
-    use pumpkin_data::item_stack::ItemStack;
+    use sculith_data::data_component_impl::PotionDurationScaleImpl;
+    use sculith_data::item::Item;
+    use sculith_data::item_stack::ItemStack;
 
     #[test]
     fn shared_potion_variants_follow_bedrock_durations() {
-        use pumpkin_data::data_component_impl::StatusEffectInstance;
+        use sculith_data::data_component_impl::StatusEffectInstance;
 
         for (potion, effect, duration, amplifier) in [
             (&Potion::LONG_POISON, &StatusEffect::POISON, 2400, 0),
@@ -243,7 +243,7 @@ mod tests {
 
     #[test]
     fn bedrock_potion_aux_color_and_shorthand_snbt() {
-        let tag = pumpkin_nbt::tag::NbtTag::String("minecraft:wind_charged".into());
+        let tag = sculith_nbt::tag::NbtTag::String("minecraft:wind_charged".into());
         let shorthand = PotionContentsImpl::read_data(&tag);
         assert_eq!(
             shorthand.as_ref().and_then(|c| c.potion_id),

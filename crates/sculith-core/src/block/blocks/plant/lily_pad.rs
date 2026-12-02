@@ -1,6 +1,6 @@
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::{Block, BlockId, BlockStateId, fluid::Fluid};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::tag::{self, Taggable};
+use sculith_data::{Block, BlockId, BlockStateId, fluid::Fluid};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::{BlockAccessor, BlockFlags};
 
@@ -9,7 +9,7 @@ use crate::world::World;
 
 use crate::block::{BlockBehaviour, CanPlaceAtArgs, OnEntityCollisionArgs};
 
-#[pumpkin_block("minecraft:lily_pad")]
+#[sculith_block("minecraft:lily_pad")]
 pub struct LilyPadBlock;
 
 impl BlockBehaviour for LilyPadBlock {

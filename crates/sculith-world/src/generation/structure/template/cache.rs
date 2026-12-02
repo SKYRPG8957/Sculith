@@ -110,7 +110,7 @@ impl TemplateCache {
         let mut template = if let Some(bytes) = self.dynamic_templates.get(&key) {
             StructureTemplate::from_nbt_bytes(&bytes)?
         } else if let Some(static_template) =
-            pumpkin_data::structure_template::get_structure_template(&key)
+            sculith_data::structure_template::get_structure_template(&key)
         {
             StructureTemplate::from_static(static_template)?
         } else {
@@ -181,22 +181,22 @@ pub fn get_template(name: &str) -> Option<Arc<StructureTemplate>> {
 /// Useful for tab-completion in commands.
 #[must_use]
 pub const fn all_template_names() -> &'static [&'static str] {
-    pumpkin_data::structure_template::all_template_names()
+    sculith_data::structure_template::all_template_names()
 }
 
 /// Returns a list of all available structure names for `/place structure` tab-completion.
 #[must_use]
 pub const fn all_structure_names() -> &'static [&'static str] {
-    pumpkin_data::structures::StructureKeys::all_names()
+    sculith_data::structures::StructureKeys::all_names()
 }
 
 /// Returns a list of all available pool names for `/place jigsaw` tab-completion.
 #[must_use]
 pub const fn all_pool_names() -> &'static [&'static str] {
-    pumpkin_data::template_pool::StaticTemplatePool::all_names()
+    sculith_data::template_pool::StaticTemplatePool::all_names()
 }
 
 #[must_use]
 pub const fn all_embedded_datapack_names() -> &'static [&'static str] {
-    pumpkin_data::structure_template::all_embedded_datapack_names()
+    sculith_data::structure_template::all_embedded_datapack_names()
 }

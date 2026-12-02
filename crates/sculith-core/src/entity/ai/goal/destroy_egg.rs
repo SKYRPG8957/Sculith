@@ -3,9 +3,9 @@ use crate::entity::ai::goal::step_and_destroy_block::{StepAndDestroyBlockGoal, S
 use crate::entity::ai::goal::{Controls, Goal, ParentHandle};
 use crate::entity::mob::Mob;
 use crate::world::World;
-use pumpkin_data::Block;
-use pumpkin_data::sound::{Sound, SoundCategory};
 use rand::{RngExt, rng};
+use sculith_data::Block;
+use sculith_data::sound::{Sound, SoundCategory};
 use sculith_util::math::position::BlockPos;
 use std::sync::Arc;
 

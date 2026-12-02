@@ -1,4 +1,4 @@
-use pumpkin_macros::Event;
+use sculith_macros::Event;
 use sculith_util::math::vector3::Vector3;
 use std::sync::Arc;
 

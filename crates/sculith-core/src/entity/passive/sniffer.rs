@@ -3,14 +3,14 @@ use std::sync::{
     atomic::{AtomicI32, Ordering},
 };
 
-use pumpkin_data::BlockState;
-use pumpkin_data::entity::{EntityStatus, EntityType};
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::BlockState;
+use sculith_data::entity::{EntityStatus, EntityType};
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::{self, Taggable};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::bedrock::server::ActorEventID;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_util::math::boundingbox::EntityDimensions;
@@ -129,7 +129,7 @@ impl SnifferEntity {
         self.state.store(state.id(), Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::sniffer::STATE,
+            sculith_data::tracked_data::sniffer::STATE,
             VarInt(state.id()),
         );
         self.update_dimensions();
@@ -209,7 +209,7 @@ impl SnifferEntity {
         let drop_tick = current_ticks as i32 + DIGGING_DROP_SEED_OFFSET_TICKS;
         self.drop_seed_at_tick.store(drop_tick, Ordering::Relaxed);
         entity.set_synced_data(
-            pumpkin_data::tracked_data::sniffer::DROP_SEED_AT_TICK,
+            sculith_data::tracked_data::sniffer::DROP_SEED_AT_TICK,
             VarInt(drop_tick),
         );
         world.send_entity_status(
@@ -258,7 +258,7 @@ impl SnifferEntity {
         let entity = self.get_entity();
         let world = entity.world.load();
         let block_state = world.get_block_state(&pos);
-        let block = pumpkin_data::Block::from_state_id(block_state.id);
+        let block = sculith_data::Block::from_state_id(block_state.id);
 
         if !block.has_tag(&tag::Block::MINECRAFT_SNIFFER_DIGGABLE_BLOCK) {
             return false;
@@ -413,14 +413,14 @@ impl Mob for SnifferEntity {
         let entity = self.get_entity();
         let is_baby = entity.age.load(Ordering::Relaxed) < 0;
         if is_baby {
-            entity.set_synced_data(pumpkin_data::tracked_data::sniffer::BABY_ID, true);
+            entity.set_synced_data(sculith_data::tracked_data::sniffer::BABY_ID, true);
         }
         entity.set_synced_data(
-            pumpkin_data::tracked_data::sniffer::STATE,
+            sculith_data::tracked_data::sniffer::STATE,
             VarInt(self.get_state().id()),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::sniffer::DROP_SEED_AT_TICK,
+            sculith_data::tracked_data::sniffer::DROP_SEED_AT_TICK,
             VarInt(self.drop_seed_at_tick.load(Ordering::Relaxed)),
         );
     }

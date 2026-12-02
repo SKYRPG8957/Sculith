@@ -3,7 +3,7 @@ pub mod ore_sampler;
 pub mod perlin;
 pub mod router;
 
-use pumpkin_data::{Block, BlockState, noise_settings::GenerationShapeConfig};
+use sculith_data::{Block, BlockState, noise_settings::GenerationShapeConfig};
 use sculith_util::{math::vector3::Vector3, random::xoroshiro128::XoroshiroSplitter};
 
 use crate::generation::{

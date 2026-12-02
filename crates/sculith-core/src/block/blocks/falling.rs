@@ -5,7 +5,7 @@ use crate::{
     },
     entity::falling::FallingEntity,
 };
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockId, BlockState, BlockStateId,
     fluid::Fluid,
     tag::{self, Taggable},

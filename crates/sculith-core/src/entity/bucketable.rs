@@ -1,12 +1,12 @@
 use std::sync::{Arc, atomic::Ordering::Relaxed};
 
-use pumpkin_data::{
+use sculith_data::{
     data_component_impl::{BucketEntityDataImpl, CustomNameImpl},
     item::Item,
     item_stack::ItemStack,
     sound::Sound,
 };
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 
 use super::{mob::Mob, player::Player};
 
@@ -106,7 +106,7 @@ pub fn bucket_mob_pickup(
     if !entity.is_silent() {
         world.play_sound(
             mob.pickup_sound(),
-            pumpkin_data::sound::SoundCategory::Neutral,
+            sculith_data::sound::SoundCategory::Neutral,
             &entity.pos.load(),
         );
     }
@@ -128,7 +128,7 @@ pub fn bucket_mob_pickup(
 mod tests {
     use super::*;
     use crate::entity::{ai::test_support::world, r#type::from_type};
-    use pumpkin_data::entity::EntityType;
+    use sculith_data::entity::EntityType;
     use sculith_util::math::vector3::Vector3;
     use uuid::Uuid;
 

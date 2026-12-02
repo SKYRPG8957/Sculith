@@ -1,6 +1,6 @@
-use pumpkin_data::dimension::Dimension;
-use pumpkin_data::poi_type::PoiType;
-use pumpkin_data::villager::VillagerProfession;
+use sculith_data::dimension::Dimension;
+use sculith_data::poi_type::PoiType;
+use sculith_data::villager::VillagerProfession;
 use sculith_util::math::position::BlockPos;
 
 use super::super::super::memory::{GlobalPos, MemoryStatus, types};

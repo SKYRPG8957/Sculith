@@ -1,7 +1,7 @@
 // Last verified for v2169
 
 use crate::serial::{PacketRead, PacketWrite};
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 /// Information describing a resource pack available on the server.
 #[derive(PacketRead, PacketWrite)]
@@ -28,7 +28,7 @@ pub struct PackInfoData {
 
 /// Sent by the server to list all resource and behavior packs required or available to download.
 #[derive(PacketRead, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::RESOURCE_PACKS_INFO)]
+#[packet(sculith_data::bedrock_packet::RESOURCE_PACKS_INFO)]
 pub struct CResourcePacksInfo {
     /// If true, the client must accept and download all packs to join.
     pub resource_pack_required: bool,

@@ -4,8 +4,8 @@ use super::vector3::Vector3;
 use crate::math::vector_codec_impl;
 use bytes::BufMut;
 use num_traits::Float;
-use pumpkin_codecs::codec::list::validate_fixed_size;
-use pumpkin_codecs::{DataResult, Decode, DynamicOps, Encode, FlatTryFrom};
+use sculith_codecs::codec::list::validate_fixed_size;
+use sculith_codecs::{DataResult, Decode, DynamicOps, Encode, FlatTryFrom};
 
 /// A 2-dimensional vector with generic numeric components.
 #[derive(Clone, Copy, Debug, PartialEq, Hash, Eq, Default)]

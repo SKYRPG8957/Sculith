@@ -4,15 +4,15 @@ use std::sync::{
 };
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::BlockState;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::data_component_impl::{CustomNameImpl, EquipmentSlot, PotionContentsImpl};
-use pumpkin_data::entity::{EntityStatus, EntityType};
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
 use rand::RngExt;
+use sculith_data::BlockState;
+use sculith_data::damage::DamageType;
+use sculith_data::data_component_impl::{CustomNameImpl, EquipmentSlot, PotionContentsImpl};
+use sculith_data::entity::{EntityStatus, EntityType};
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::{self, Taggable};
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_protocol::bedrock::server::ActorEventID;
 use sculith_util::{
     Hand,
@@ -96,7 +96,7 @@ impl AllayEntity {
         }
         self.dancing.store(dancing, Ordering::Relaxed);
         self.get_entity()
-            .set_synced_data(pumpkin_data::tracked_data::allay::DATA_DANCING, dancing);
+            .set_synced_data(sculith_data::tracked_data::allay::DATA_DANCING, dancing);
     }
 
     #[must_use]
@@ -108,7 +108,7 @@ impl AllayEntity {
         let previous = self.duplication_cooldown.swap(ticks, Ordering::Relaxed);
         if (previous == 0) != (ticks == 0) {
             self.get_entity().set_synced_data(
-                pumpkin_data::tracked_data::allay::DATA_CAN_DUPLICATE,
+                sculith_data::tracked_data::allay::DATA_CAN_DUPLICATE,
                 ticks == 0,
             );
         }
@@ -270,7 +270,7 @@ impl AllayEntity {
         if self.mob_entity.living_entity.is_dead_or_dying() || self.get_entity().is_removed() {
             return true;
         }
-        if stack.item == &pumpkin_data::item::Item::NAME_TAG
+        if stack.item == &sculith_data::item::Item::NAME_TAG
             && stack.get_data_component::<CustomNameImpl>().is_some()
         {
             return false;
@@ -451,7 +451,7 @@ impl Mob for AllayEntity {
         self.mob_entity.tick_brain(self);
         self.mob_entity.with_brain(self, |brain| {
             brain.set_active_activity_to_first_valid(&[
-                pumpkin_data::environment_attribute::Activity::Idle,
+                sculith_data::environment_attribute::Activity::Idle,
             ]);
         });
     }
@@ -549,10 +549,10 @@ impl Mob for AllayEntity {
                 pos.to_centered_f64()
                     .squared_distance_to_vec(&entity.pos.load())
                     >= f64::from(
-                        pumpkin_data::game_event::GameEvent::JukeboxPlay.notification_radius(),
+                        sculith_data::game_event::GameEvent::JukeboxPlay.notification_radius(),
                     )
                     .powi(2)
-                    || entity.world.load().get_block(&pos) != &pumpkin_data::Block::JUKEBOX
+                    || entity.world.load().get_block(&pos) != &sculith_data::Block::JUKEBOX
             })
         {
             self.set_dancing(false);
@@ -651,11 +651,11 @@ impl Mob for AllayEntity {
     fn mob_init_data_tracker(&self) {
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::allay::DATA_DANCING,
+            sculith_data::tracked_data::allay::DATA_DANCING,
             self.is_dancing(),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::allay::DATA_CAN_DUPLICATE,
+            sculith_data::tracked_data::allay::DATA_CAN_DUPLICATE,
             self.can_duplicate(),
         );
     }
@@ -678,7 +678,7 @@ impl Mob for AllayEntity {
 mod tests {
     use super::*;
     use crate::entity::ai::test_support::world;
-    use pumpkin_data::item::Item;
+    use sculith_data::item::Item;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -745,7 +745,7 @@ mod tests {
         ));
         let mut brain = Brain::default();
         brain.add_activity(ActivityData::with_priority_start(
-            pumpkin_data::environment_attribute::Activity::Core,
+            sculith_data::environment_attribute::Activity::Core,
             0,
             vec![Box::new(go_to_wanted_item::create(1.75, true, 32))],
         ));

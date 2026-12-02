@@ -1,11 +1,11 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_nbt::compound::NbtCompound;
 
 use crate::entity::ai::behavior::hunting::{self, Hunt};
 use crate::entity::ai::target_match::TargetMatch;
@@ -76,7 +76,7 @@ impl SnowGolemEntity {
         let entity = self.get_entity();
         let flags = if has_pumpkin { 16u8 } else { 0u8 };
         entity.set_synced_data(
-            pumpkin_data::tracked_data::snow_golem::DATA_PUMPKIN_ID,
+            sculith_data::tracked_data::snow_golem::DATA_PUMPKIN_ID,
             flags as i8,
         );
     }
@@ -164,7 +164,7 @@ impl Mob for SnowGolemEntity {
         let entity = self.get_entity();
         let flags = if self.has_pumpkin() { 16u8 } else { 0u8 };
         entity.set_synced_data(
-            pumpkin_data::tracked_data::snow_golem::DATA_PUMPKIN_ID,
+            sculith_data::tracked_data::snow_golem::DATA_PUMPKIN_ID,
             flags as i8,
         );
     }
@@ -187,7 +187,7 @@ impl Mob for SnowGolemEntity {
             }
             self.shear(SoundCategory::Players, item_stack);
             world.emit_game_event(
-                pumpkin_data::game_event::GameEvent::Shear.name(),
+                sculith_data::game_event::GameEvent::Shear.name(),
                 entity.pos.load(),
             );
             if player.gamemode.load() != sculith_util::GameMode::Creative {

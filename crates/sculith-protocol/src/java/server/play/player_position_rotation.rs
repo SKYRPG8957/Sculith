@@ -1,5 +1,5 @@
-use pumpkin_data::packet::serverbound::play::MOVE_PLAYER_POS_ROT;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::MOVE_PLAYER_POS_ROT;
+use sculith_macros::java_packet;
 use sculith_util::math::vector3::Vector3;
 
 use crate::{

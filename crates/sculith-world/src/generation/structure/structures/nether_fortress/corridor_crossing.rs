@@ -1,4 +1,4 @@
-use pumpkin_data::Block;
+use sculith_data::Block;
 use sculith_util::{BlockDirection, math::block_box::BlockBox, random::RandomGenerator};
 
 use crate::{

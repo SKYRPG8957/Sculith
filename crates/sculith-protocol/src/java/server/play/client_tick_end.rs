@@ -1,6 +1,6 @@
 use crate::{ServerPacket, ser::ReadingError};
-use pumpkin_data::packet::serverbound::play::CLIENT_TICK_END;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::CLIENT_TICK_END;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 #[java_packet(CLIENT_TICK_END)]

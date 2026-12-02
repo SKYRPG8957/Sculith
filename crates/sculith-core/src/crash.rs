@@ -197,7 +197,7 @@ impl CrashReport {
         writeln_output!(
             &mut output,
             "Sculith Version: {}",
-            Self::get_pumpkin_version()
+            Self::get_sculith_version()
         );
         writeln_output!(
             &mut output,
@@ -284,7 +284,7 @@ impl CrashReport {
     }
 
     #[must_use]
-    pub fn get_pumpkin_version() -> String {
+    pub fn get_sculith_version() -> String {
         let profile = if cfg!(debug_assertions) {
             "debug"
         } else {

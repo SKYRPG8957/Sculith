@@ -1,4 +1,4 @@
-use pumpkin_data::{Block, BlockDirection, BlockState, block_properties::CocoaLikeProperties};
+use sculith_data::{Block, BlockDirection, BlockState, block_properties::CocoaLikeProperties};
 use sculith_util::{
     math::position::BlockPos,
     random::{RandomGenerator, RandomImpl},

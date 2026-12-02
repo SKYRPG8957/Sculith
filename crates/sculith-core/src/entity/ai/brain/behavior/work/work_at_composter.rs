@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use pumpkin_data::block_properties::ComposterLikeProperties;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::world::WorldEvent;
-use pumpkin_data::{Block, BlockStateId};
+use sculith_data::block_properties::ComposterLikeProperties;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::world::WorldEvent;
+use sculith_data::{Block, BlockStateId};
 use sculith_util::math::position::BlockPos;
 
 use super::super::super::BrainTick;

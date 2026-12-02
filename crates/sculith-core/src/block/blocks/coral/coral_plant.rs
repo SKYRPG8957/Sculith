@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     BlockDirection, BlockId, BlockStateId, block_properties::MangroveRootsLikeProperties,
     fluid::Fluid, tag,
 };

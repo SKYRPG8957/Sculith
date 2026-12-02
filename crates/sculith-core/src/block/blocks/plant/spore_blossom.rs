@@ -1,13 +1,13 @@
 use crate::block::{BlockBehaviour, CanPlaceAtArgs};
 use crate::block::{GetStateForNeighborUpdateArgs, blocks::plant::PlantBlockBase};
 use crate::world::World;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockDirection, BlockStateId, tag};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockDirection, BlockStateId, tag};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::BlockAccessor;
 
-#[pumpkin_block("minecraft:spore_blossom")]
+#[sculith_block("minecraft:spore_blossom")]
 pub struct SporeBlossomBlock;
 
 impl BlockBehaviour for SporeBlossomBlock {

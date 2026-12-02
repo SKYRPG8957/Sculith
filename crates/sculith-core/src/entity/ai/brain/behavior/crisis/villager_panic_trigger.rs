@@ -1,4 +1,4 @@
-use pumpkin_data::environment_attribute::Activity;
+use sculith_data::environment_attribute::Activity;
 
 use super::super::super::BrainTick;
 use super::super::super::memory::{MemoryModuleId, MemoryStatus, types};

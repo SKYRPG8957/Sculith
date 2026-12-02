@@ -1,6 +1,6 @@
 use std::sync::atomic::Ordering;
 
-use pumpkin_data::tag::{self, Tag, Taggable};
+use sculith_data::tag::{self, Tag, Taggable};
 use sculith_util::math::position::BlockPos;
 
 use super::{Controls, Goal};

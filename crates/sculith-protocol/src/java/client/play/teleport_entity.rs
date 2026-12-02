@@ -1,7 +1,7 @@
 use std::io::Write;
 
-use pumpkin_data::packet::clientbound::play::TELEPORT_ENTITY;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::TELEPORT_ENTITY;
+use sculith_macros::java_packet;
 use sculith_util::{math::vector3::Vector3, version::JavaMinecraftVersion};
 
 use crate::{ClientPacket, PositionFlag, VarInt, WritingError, ser::NetworkWriteExt};

@@ -1,13 +1,13 @@
 use crate::block::blocks::plant::PlantBlockBase;
 use crate::block::{BlockBehaviour, CanPlaceAtArgs, GetStateForNeighborUpdateArgs};
-use pumpkin_data::BlockStateId;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::{Block, BlockDirection, BlockState};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::BlockStateId;
+use sculith_data::tag::{self, Taggable};
+use sculith_data::{Block, BlockDirection, BlockState};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::BlockAccessor;
 
-#[pumpkin_block("minecraft:cactus_flower")]
+#[sculith_block("minecraft:cactus_flower")]
 pub struct CactusFlowerBlock;
 
 impl BlockBehaviour for CactusFlowerBlock {

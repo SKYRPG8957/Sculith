@@ -3,20 +3,20 @@ use crate::block::{
     BlockBehaviour, GetScreenHandlerFactoryArgs, NormalUseArgs, OnPlaceArgs, PathComputationType,
 };
 
-use pumpkin_data::block_properties::WallTorchLikeProperties;
-use pumpkin_data::{BlockState, BlockStateId, translation};
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
-use pumpkin_inventory::screen_handler::{
+use sculith_data::block_properties::WallTorchLikeProperties;
+use sculith_data::{BlockState, BlockStateId, translation};
+use sculith_inventory::player::player_inventory::PlayerInventory;
+use sculith_inventory::screen_handler::{
     InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::text::TextComponent;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use pumpkin_inventory::stonecutter_screen_handler::StonecutterScreenHandler;
+use sculith_inventory::stonecutter_screen_handler::StonecutterScreenHandler;
 
-#[pumpkin_block("minecraft:stonecutter")]
+#[sculith_block("minecraft:stonecutter")]
 pub struct StonecutterBlock;
 
 impl BlockBehaviour for StonecutterBlock {
@@ -40,8 +40,8 @@ impl BlockBehaviour for StonecutterBlock {
             player: args.player,
         }) {
             args.player.increment_stat(
-                pumpkin_data::statistic::StatisticCategory::Custom,
-                pumpkin_data::statistic::CustomStatistic::InteractWithStonecutter as i32,
+                sculith_data::statistic::StatisticCategory::Custom,
+                sculith_data::statistic::CustomStatistic::InteractWithStonecutter as i32,
                 1,
             );
             args.player
@@ -82,7 +82,7 @@ impl ScreenHandlerFactory for StonecutterScreenFactory {
     }
 
     fn get_display_name(&self) -> TextComponent {
-        pumpkin_macros::translate_cross!(
+        sculith_macros::translate_cross!(
             translation::java::CONTAINER_STONECUTTER,
             translation::bedrock::CONTAINER_STONECUTTER
         )

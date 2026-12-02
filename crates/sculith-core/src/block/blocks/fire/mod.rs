@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use pumpkin_data::dimension::Dimension;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::world::WorldEvent;
-use pumpkin_data::{Block, BlockDirection, tag};
 use rand::RngExt;
+use sculith_data::dimension::Dimension;
+use sculith_data::tag::Taggable;
+use sculith_data::world::WorldEvent;
+use sculith_data::{Block, BlockDirection, tag};
 use sculith_util::math::position::BlockPos;
 use sculith_util::random::RandomGenerator;
 use sculith_util::random::xoroshiro128::Xoroshiro;
@@ -15,8 +15,8 @@ use crate::block::{BlockBehaviour, CanPlaceAtArgs, OnEntityCollisionArgs};
 use crate::entity::EntityBase;
 use crate::world::World;
 use crate::world::portal::nether::NetherPortal;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::entity::EntityType;
+use sculith_data::damage::DamageType;
+use sculith_data::entity::EntityType;
 use std::sync::atomic::Ordering;
 
 #[expect(clippy::module_inception)]
@@ -106,7 +106,7 @@ impl FireBlockBase {
             direction
                 .rotate_counter_clockwise()
                 .to_horizontal_axis()
-                .unwrap_or(pumpkin_data::block_properties::HorizontalAxis::X)
+                .unwrap_or(sculith_data::block_properties::HorizontalAxis::X)
         } else {
             BlockDirection::random_horizontal(&mut RandomGenerator::Xoroshiro(
                 Xoroshiro::from_seed(rand::rng().random()),

@@ -1,4 +1,4 @@
-use pumpkin_data::{Mirror, Rotation};
+use sculith_data::{Mirror, Rotation};
 
 use crate::generation::structure::{
     piece::StructurePieceType,
@@ -71,7 +71,7 @@ impl PoolAliasLookup {
 
     #[must_use]
     pub fn from_bindings(
-        bindings: &[pumpkin_data::structures::PoolAliasBinding],
+        bindings: &[sculith_data::structures::PoolAliasBinding],
         random: &mut RandomGenerator,
     ) -> Self {
         let mut lookup = Self::new();
@@ -83,10 +83,10 @@ impl PoolAliasLookup {
 
     fn add_binding(
         &mut self,
-        binding: &pumpkin_data::structures::PoolAliasBinding,
+        binding: &sculith_data::structures::PoolAliasBinding,
         random: &mut RandomGenerator,
     ) {
-        use pumpkin_data::structures::PoolAliasBinding;
+        use sculith_data::structures::PoolAliasBinding;
         match binding {
             PoolAliasBinding::Direct { alias, target } => {
                 self.add_direct((*alias).to_string(), (*target).to_string());

@@ -1,14 +1,14 @@
-use pumpkin_plugin_api::events::{
+use sculith_plugin_api::events::{
     DialogClickActionEvent, EventData, EventHandler, EventPriority, PacketReceivedEvent,
     PacketSentEvent, PlayerJoinEvent,
 };
-use pumpkin_plugin_api::forms::{
+use sculith_plugin_api::forms::{
     CustomFormBuilder, FormResponseEvent, ModalFormBuilder, SimpleFormBuilder,
 };
-use pumpkin_plugin_api::text::TextComponent;
-use pumpkin_plugin_api::wit::pumpkin::plugin::player::Player;
-use pumpkin_plugin_api::wit::pumpkin::plugin::sounds::SoundCategory;
-use pumpkin_plugin_api::{Context, Plugin, PluginMetadata, Result, Server, register_plugin};
+use sculith_plugin_api::text::TextComponent;
+use sculith_plugin_api::wit::pumpkin::plugin::player::Player;
+use sculith_plugin_api::wit::pumpkin::plugin::sounds::SoundCategory;
+use sculith_plugin_api::{Context, Plugin, PluginMetadata, Result, Server, register_plugin};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::{collections::BTreeMap, sync::Mutex};
 mod models;
@@ -210,7 +210,7 @@ impl Plugin for AudioProbe {
         }
     }
     fn on_load(&self, ctx: Context) -> Result<()> {
-        ctx.register_event_handler::<pumpkin_plugin_api::events::EntitySpawnEvent, _>(
+        ctx.register_event_handler::<sculith_plugin_api::events::EntitySpawnEvent, _>(
             models::Spawned,
             EventPriority::Normal,
             true,

@@ -5,8 +5,8 @@ use crate::plugin::{
     player::inventory_close::InventoryCloseEvent, server::packet::BedrockConnectionPacketSentEvent,
 };
 use bytes::Bytes;
-use pumpkin_data::data_component_impl::BlocksAttacksImpl;
-use pumpkin_inventory::player::player_screen_handler::PlayerScreenHandler;
+use sculith_data::data_component_impl::BlocksAttacksImpl;
+use sculith_inventory::player::player_screen_handler::PlayerScreenHandler;
 use sculith_protocol::{RawPacket, packet::Packet, serial::PacketRead};
 
 const fn personal_inventory_open_packet() -> CContainerOpen {

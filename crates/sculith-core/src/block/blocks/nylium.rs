@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockDirection, BlockState, tag};
-use pumpkin_macros::pumpkin_block_from_tag;
 use rand::RngExt;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockDirection, BlockState, tag};
+use sculith_macros::sculith_block_from_tag;
 use sculith_util::math::position::BlockPos;
 use sculith_world::lighting::LightEngine;
 use sculith_world::world::BlockFlags;
@@ -11,7 +11,7 @@ use sculith_world::world::BlockFlags;
 use crate::block::{BlockBehaviour, BonemealArgs, RandomTickArgs};
 use crate::world::World;
 
-#[pumpkin_block_from_tag("minecraft:nylium")]
+#[sculith_block_from_tag("minecraft:nylium")]
 pub struct NyliumBlock;
 
 impl NyliumBlock {

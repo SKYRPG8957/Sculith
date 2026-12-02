@@ -7,8 +7,8 @@ use crate::command::errors::command_syntax_error::CommandSyntaxError;
 use crate::command::errors::error_types::CommandErrorType;
 use crate::command::string_reader::StringReader;
 use crate::command::suggestion::suggestions::SuggestionsBuilder;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::translation;
+use sculith_data::entity::EntityType;
+use sculith_data::translation;
 use sculith_util::GameMode;
 use sculith_util::identifier::{Identifier, VANILLA_NAMESPACE};
 use sculith_util::math::bounds::{DoubleBounds, FloatDegreeBounds, IntBounds};
@@ -421,7 +421,7 @@ impl EntitySelectorOption {
                 let start = parser.reader.cursor();
                 let invert = parser.consume_inverted_start();
                 let tag = crate::command::snbt::SnbtParser::parse_for_commands(parser.reader)?;
-                if let pumpkin_nbt::tag::NbtTag::Compound(compound) = tag {
+                if let sculith_nbt::tag::NbtTag::Compound(compound) = tag {
                     parser.add_predicate(EntitySelectorPredicate::Nbt(compound, invert));
                     Ok(())
                 } else {

@@ -1,8 +1,8 @@
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::HorizontalFacing;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, block_properties::CactusLikeProperties, tag};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::HorizontalFacing;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, block_properties::CactusLikeProperties, tag};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::{BlockAccessor, BlockFlags};
@@ -15,7 +15,7 @@ use crate::{
     world::World,
 };
 
-#[pumpkin_block("minecraft:sugar_cane")]
+#[sculith_block("minecraft:sugar_cane")]
 pub struct SugarCaneBlock;
 
 impl BlockBehaviour for SugarCaneBlock {

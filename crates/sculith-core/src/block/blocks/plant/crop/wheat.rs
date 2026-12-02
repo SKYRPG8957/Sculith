@@ -1,5 +1,5 @@
-use pumpkin_data::BlockStateId;
-use pumpkin_macros::pumpkin_block;
+use sculith_data::BlockStateId;
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::BlockAccessor;
 
@@ -10,7 +10,7 @@ use crate::block::{
     RandomTickArgs,
 };
 
-#[pumpkin_block("minecraft:wheat")]
+#[sculith_block("minecraft:wheat")]
 pub struct WheatBlock;
 
 impl BlockBehaviour for WheatBlock {

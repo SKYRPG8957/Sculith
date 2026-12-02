@@ -1,11 +1,11 @@
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use std::io::{Error, ErrorKind, Read, Write};
 
 use crate::serial::{PacketRead, PacketWrite};
 
 /// Instructs the client to disconnect and reconnect to another server address and port.
-#[packet(pumpkin_data::bedrock_packet::TRANSFER)]
+#[packet(sculith_data::bedrock_packet::TRANSFER)]
 pub struct CTransfer {
     /// Destination server hostname or IP address.
     pub server_address: String,

@@ -1,4 +1,4 @@
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 
 use crate::{
@@ -32,7 +32,7 @@ pub struct PassengerOfBlockData {
 
 /// Sent by the server to attach or detach an entity to/from a block.
 #[derive(Clone, Debug, PartialEq, PacketRead, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::SET_PASSENGER_OF_BLOCK)]
+#[packet(sculith_data::bedrock_packet::SET_PASSENGER_OF_BLOCK)]
 pub struct CSetPassengerOfBlock {
     /// Unique entity ID of the passenger.
     pub passenger_unique_id: VarLong,

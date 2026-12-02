@@ -1,6 +1,6 @@
 use std::sync::atomic::Ordering;
 
-use pumpkin_data::{
+use sculith_data::{
     data_component::DataComponent,
     data_component_impl::{
         DataComponentImpl, EnchantmentsImpl, EquipmentSlot,
@@ -10,7 +10,7 @@ use pumpkin_data::{
     },
     item_stack::ItemStack,
 };
-use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_util::loot_table::LootNumberProvider;
 use sculith_util::math::position::BlockPos;
 use sculith_util::random::RandomImpl;
@@ -361,7 +361,7 @@ fn get_raider_has_raid(entity: &dyn EntityBase) -> Option<bool> {
 }
 
 fn get_fishing_hook_in_open_water(entity: &dyn EntityBase, world: Option<&World>) -> Option<bool> {
-    if entity.get_entity().entity_type.id != pumpkin_data::entity::EntityType::FISHING_BOBBER.id {
+    if entity.get_entity().entity_type.id != sculith_data::entity::EntityType::FISHING_BOBBER.id {
         return None;
     }
     let Some(world) = world else {
@@ -374,7 +374,7 @@ fn get_fishing_hook_in_open_water(entity: &dyn EntityBase, world: Option<&World>
     );
     let state = world.get_block_state(&pos);
     let block = state.id.to_block();
-    Some(block == &pumpkin_data::Block::WATER)
+    Some(block == &sculith_data::Block::WATER)
 }
 
 pub(super) fn json_to_nbt(value: &Value) -> Option<NbtTag> {
@@ -573,7 +573,7 @@ pub(super) fn item_matches(tool: &ItemStack, predicate: &Value) -> bool {
         |(key, expected)| match key.strip_prefix("minecraft:").unwrap_or(key) {
             "items" => holder_set_matches(expected, |name| {
                 let actual_item = if tool.is_empty() {
-                    &pumpkin_data::item::Item::AIR
+                    &sculith_data::item::Item::AIR
                 } else {
                     tool.item
                 };
@@ -642,7 +642,7 @@ fn match_enchantments(tool: &ItemStack, requirements: &Value, stored: bool) -> b
     if tool.is_empty() {
         return false;
     }
-    let enchantments_list: Vec<(&pumpkin_data::enchantment::Enchantment, i32)> = if stored {
+    let enchantments_list: Vec<(&sculith_data::enchantment::Enchantment, i32)> = if stored {
         tool.get_data_component::<StoredEnchantmentsImpl>()
             .map(|data| data.enchantment.to_vec())
             .unwrap_or_default()
@@ -846,8 +846,8 @@ pub(super) fn matches_location(
                     let check_pos = BlockPos::new(position.0.x, position.0.y - dy, position.0.z);
                     let state = world.get_block_state(&check_pos);
                     let block = state.id.to_block();
-                    (block == &pumpkin_data::Block::CAMPFIRE
-                        || block == &pumpkin_data::Block::SOUL_CAMPFIRE)
+                    (block == &sculith_data::Block::CAMPFIRE
+                        || block == &sculith_data::Block::SOUL_CAMPFIRE)
                         && block
                             .properties(state.id)
                             .and_then(|p| {

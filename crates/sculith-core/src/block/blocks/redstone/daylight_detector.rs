@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use crate::block::entities::daylight_detector::DaylightDetectorBlockEntity;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_macros::pumpkin_block;
+use sculith_data::game_event::GameEvent;
+use sculith_macros::sculith_block;
 use sculith_util::math::{cos, position::BlockPos};
 use sculith_world::world::BlockFlags;
 
@@ -12,9 +12,9 @@ use crate::block::{
 };
 use crate::world::World;
 
-type DaylightDetectorProperties = pumpkin_data::block_properties::DaylightDetectorLikeProperties;
+type DaylightDetectorProperties = sculith_data::block_properties::DaylightDetectorLikeProperties;
 
-#[pumpkin_block("minecraft:daylight_detector")]
+#[sculith_block("minecraft:daylight_detector")]
 pub struct DaylightDetectorBlock;
 
 impl BlockBehaviour for DaylightDetectorBlock {

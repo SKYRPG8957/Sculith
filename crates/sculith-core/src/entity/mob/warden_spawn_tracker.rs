@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use pumpkin_data::entity::EntityType;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::entity::EntityType;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::{boundingbox::BoundingBox, position::BlockPos, vector3::Vector3};
 
 use crate::entity::{EntityBase, player::Player};

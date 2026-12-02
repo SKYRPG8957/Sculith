@@ -7,8 +7,8 @@ use std::hash::Hash;
 
 use crate::math::vector2::Vector2;
 use num_traits::Euclid;
-use pumpkin_codecs::codec::list::validate_fixed_size;
-use pumpkin_codecs::{DataResult, FlatTryFrom, IntStream, comap_flat_map_codec_impl};
+use sculith_codecs::codec::list::validate_fixed_size;
+use sculith_codecs::{DataResult, FlatTryFrom, IntStream, comap_flat_map_codec_impl};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// An iterator that yields all `BlockPos` positions within a cuboid region.
@@ -840,9 +840,9 @@ pub const fn pack_local_chunk_section(block_pos: &BlockPos) -> i16 {
 #[cfg(test)]
 mod test {
     use crate::math::position::BlockPos;
-    use pumpkin_codecs::{assert_decode, assert_encode_success};
-    use pumpkin_nbt::nbt_ops::NbtOps;
-    use pumpkin_nbt::tag::NbtTag;
+    use sculith_codecs::{assert_decode, assert_encode_success};
+    use sculith_nbt::nbt_ops::NbtOps;
+    use sculith_nbt::tag::NbtTag;
 
     #[test]
     fn codec() {

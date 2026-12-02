@@ -4,16 +4,16 @@ use std::sync::Mutex;
 use crate::block::entities::{
     PropertyDelegate, furnace_like_block_entity::ExperienceContainer, smoker::SmokerBlockEntity,
 };
-use pumpkin_data::{
+use sculith_data::{
     BlockStateId, block_properties::FurnaceLikeProperties, screen::WindowType, translation,
 };
-use pumpkin_inventory::Inventory;
-use pumpkin_inventory::{
+use sculith_inventory::Inventory;
+use sculith_inventory::{
     furnace_like::furnace_like_screen_handler::FurnaceLikeScreenHandler,
     player::player_inventory::PlayerInventory,
     screen_handler::{InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler},
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 
 use crate::{
     block::{
@@ -65,13 +65,13 @@ impl ScreenHandlerFactory for SmokerScreenFactory {
     }
 
     fn get_display_name(&self) -> sculith_util::text::TextComponent {
-        pumpkin_macros::translate_cross!(
+        sculith_macros::translate_cross!(
             translation::java::CONTAINER_SMOKER,
             translation::bedrock::TILE_SMOKER_NAME
         )
     }
 }
-#[pumpkin_block("minecraft:smoker")]
+#[sculith_block("minecraft:smoker")]
 pub struct SmokerBlock;
 
 impl BlockBehaviour for SmokerBlock {
@@ -84,8 +84,8 @@ impl BlockBehaviour for SmokerBlock {
             player: args.player,
         }) {
             args.player.increment_stat(
-                pumpkin_data::statistic::StatisticCategory::Custom,
-                pumpkin_data::statistic::CustomStatistic::InteractWithSmoker as i32,
+                sculith_data::statistic::StatisticCategory::Custom,
+                sculith_data::statistic::CustomStatistic::InteractWithSmoker as i32,
                 1,
             );
             args.player

@@ -17,7 +17,7 @@ fn apply_sign_text(
     sign_entity: &crate::block::entities::sign::SignEntityRef,
     block_pos: sculith_util::math::position::BlockPos,
     is_front: bool,
-    text_comp: &pumpkin_nbt::compound::NbtCompound,
+    text_comp: &sculith_nbt::compound::NbtCompound,
 ) {
     let Some(raw_text) = text_comp.get_string("Text") else {
         return;
@@ -89,7 +89,7 @@ impl BedrockClient {
                 front_comp,
             );
         } else if let Some(raw_text) = packet.actor_data_tags.get_string("Text") {
-            let mut temp_comp = pumpkin_nbt::compound::NbtCompound::new();
+            let mut temp_comp = sculith_nbt::compound::NbtCompound::new();
             temp_comp.put_string("Text", raw_text.to_string());
             if let Some(color_val) = packet.actor_data_tags.get_int("SignTextColor") {
                 temp_comp.put_int("SignTextColor", color_val);

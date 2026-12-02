@@ -27,11 +27,11 @@ impl JavaClient {
             && pick_item.include_data
             && let Some(block_entity) = world.get_block_entity(&pick_item.pos)
         {
-            let mut nbt = pumpkin_nbt::compound::NbtCompound::new();
+            let mut nbt = sculith_nbt::compound::NbtCompound::new();
             block_entity.write_nbt(&mut nbt);
             if !nbt.is_empty() {
                 nbt.put_string("id", block_entity.resource_location().to_string());
-                stack.set_data_component(pumpkin_data::data_component_impl::BlockEntityDataImpl {
+                stack.set_data_component(sculith_data::data_component_impl::BlockEntityDataImpl {
                     nbt,
                 });
             }
@@ -46,7 +46,7 @@ impl JavaClient {
         player: &Arc<Player>,
         pick_item: &SPickItemFromEntity,
     ) {
-        use pumpkin_data::entity::{entity_from_egg, spawn_egg_ids};
+        use sculith_data::entity::{entity_from_egg, spawn_egg_ids};
 
         let world = player.world();
         let Some(target) = world.get_entity_by_id(pick_item.id.0) else {

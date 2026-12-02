@@ -1,8 +1,8 @@
 //! Sculk spreading: charge cursors that convert blocks and place growths.
 
-use pumpkin_data::BlockDirection;
-use pumpkin_data::BlockId;
-use pumpkin_data::BlockStateId;
+use sculith_data::BlockDirection;
+use sculith_data::BlockId;
+use sculith_data::BlockStateId;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::random::RandomGenerator;
@@ -620,7 +620,7 @@ impl ChargeCursor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::Block;
+    use sculith_data::Block;
     use sculith_util::random::legacy_rand::LegacyRand;
 
     use crate::generation::feature::features::sculk::test_utils::MockSculkLevel;

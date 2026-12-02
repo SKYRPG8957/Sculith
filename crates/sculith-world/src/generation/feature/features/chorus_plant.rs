@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection,
     block_properties::{
         BrownMushroomBlockLikeProperties, ChorusFlowerLikeProperties, HorizontalFacing,
@@ -19,7 +19,7 @@ impl ChorusPlantFeature {
         chunk: &mut T,
         _min_y: i8,
         _height: u16,
-        _feature: pumpkin_data::placed_feature::PlacedFeature,
+        _feature: sculith_data::placed_feature::PlacedFeature,
         random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> bool {
@@ -91,14 +91,14 @@ fn set_chorus_plant<T: GenerationCache>(chunk: &mut T, pos: &BlockPos) {
     };
 
     let state_id = props.to_state_id(&Block::CHORUS_PLANT);
-    chunk.set_block_state(&pos.0, pumpkin_data::BlockState::from_id(state_id));
+    chunk.set_block_state(&pos.0, sculith_data::BlockState::from_id(state_id));
 }
 
 /// Places a dead chorus flower (age 5) at `pos`.
 fn place_dead_flower<T: GenerationCache>(chunk: &mut T, pos: &BlockPos) {
     let props = ChorusFlowerLikeProperties { age: 5 };
     let state_id = props.to_state_id(&Block::CHORUS_FLOWER);
-    chunk.set_block_state(&pos.0, pumpkin_data::BlockState::from_id(state_id));
+    chunk.set_block_state(&pos.0, sculith_data::BlockState::from_id(state_id));
 }
 
 /// Recursively grows the chorus plant tree upward and laterally.

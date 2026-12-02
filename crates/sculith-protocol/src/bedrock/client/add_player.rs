@@ -3,7 +3,7 @@ use crate::{
     codec::var_ulong::VarULong,
     serial::{PacketRead, PacketWrite},
 };
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use sculith_util::math::{vector2::Vector2, vector3::Vector3};
 use uuid::Uuid;
 
@@ -16,7 +16,7 @@ use super::{
 
 /// Sent by the server to spawn another player client-side into the world.
 #[derive(PacketRead, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::ADD_PLAYER)]
+#[packet(sculith_data::bedrock_packet::ADD_PLAYER)]
 pub struct CAddPlayer {
     /// UUID of the player being spawned.
     pub uuid: Uuid,

@@ -1,0 +1,37 @@
+[package]
+name = "sculith-wasm-host-common"
+version.workspace = true
+description = "Shared code for the Sculith WebAssembly plugin host."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+sculith-core.workspace = true
+sculith-auth.workspace = true
+sculith-data = { workspace = true, features = ["default"] }
+sculith-inventory.workspace = true
+sculith-plugin-runtime.workspace = true
+sculith-util.workspace = true
+sculith-world.workspace = true
+ed25519-dalek.workspace = true
+hex.workspace = true
+hyper = { workspace = true }
+postcard = { workspace = true }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+tracing.workspace = true
+tracing-serde-structured = { workspace = true }
+wasm-encoder.workspace = true
+wasmparser.workspace = true
+wasmtime = { workspace = true }
+wasmtime-wasi = { workspace = true }
+wasmtime-wasi-http = { workspace = true }
+
+[lints]
+workspace = true

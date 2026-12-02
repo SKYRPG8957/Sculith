@@ -2,10 +2,10 @@ use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
-use pumpkin_data::registry::RegistryEntryData;
-use pumpkin_nbt::Nbt;
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
+use sculith_data::registry::RegistryEntryData;
+use sculith_nbt::Nbt;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use serde_json::Value;
 
 pub const DYNAMIC_REGISTRIES: &[(&str, &[&str])] = &[
@@ -263,7 +263,7 @@ pub fn json_to_registry_nbt_bytes(val: &Value) -> Box<[u8]> {
             .into_boxed_slice(),
         other => {
             let mut bytes = Vec::new();
-            let mut writer = pumpkin_nbt::serializer::NbtWriteHelperJava::new(&mut bytes);
+            let mut writer = sculith_nbt::serializer::NbtWriteHelperJava::new(&mut bytes);
             let _ = other.serialize(&mut writer);
             bytes.into_boxed_slice()
         }
@@ -495,8 +495,8 @@ mod tests {
         assert!(!bytes.is_empty());
 
         let mut cursor = std::io::Cursor::new(&bytes[..]);
-        let mut reader = pumpkin_nbt::deserializer::NbtReadHelperJava::new(
-            pumpkin_nbt::deserializer::NbtStreamReader(&mut cursor),
+        let mut reader = sculith_nbt::deserializer::NbtReadHelperJava::new(
+            sculith_nbt::deserializer::NbtStreamReader(&mut cursor),
         );
         let nbt = Nbt::read_unnamed(&mut reader).unwrap().root_tag;
         assert_eq!(nbt.get_string("asset_id"), Some("custom:entity/cat/fluffy"));

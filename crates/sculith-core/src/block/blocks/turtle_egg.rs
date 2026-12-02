@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
-use pumpkin_data::block_properties::TurtleEggLikeProperties;
-use pumpkin_data::entity::{EntityPose, EntityType};
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockStateId, tag};
-use pumpkin_macros::pumpkin_block;
 use rand::RngExt;
+use sculith_data::block_properties::TurtleEggLikeProperties;
+use sculith_data::entity::{EntityPose, EntityType};
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockStateId, tag};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::world::{BlockAccessor, BlockFlags};
@@ -23,7 +23,7 @@ use crate::world::World;
 
 type TurtleEggProperties = TurtleEggLikeProperties;
 
-#[pumpkin_block("minecraft:turtle_egg")]
+#[sculith_block("minecraft:turtle_egg")]
 pub struct TurtleEggBlock;
 
 impl TurtleEggBlock {

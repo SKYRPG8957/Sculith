@@ -1,4 +1,4 @@
-use pumpkin_data::tag;
+use sculith_data::tag;
 use sculith_util::{
     math::{int_provider::IntProvider, position::BlockPos},
     random::{RandomGenerator, RandomImpl},

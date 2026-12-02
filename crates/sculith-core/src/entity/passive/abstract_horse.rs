@@ -4,26 +4,26 @@ use std::sync::{
 };
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::block_state::SoundType;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_data::data_component_impl::EquippableImpl;
-use pumpkin_data::entity::{EntityStatus, EntityType};
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::particle::Particle;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::tag;
-use pumpkin_data::tracked_data;
-use pumpkin_data::{Block, BlockState};
-use pumpkin_inventory::Inventory;
-use pumpkin_inventory::inventory::{SimpleInventory, sync_read_items_from_nbt};
-use pumpkin_inventory::mount_screen_handler::MountScreenHandler;
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
 use rand::RngExt;
+use sculith_data::attributes::Attributes;
+use sculith_data::block_state::SoundType;
+use sculith_data::damage::DamageType;
+use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::data_component_impl::EquippableImpl;
+use sculith_data::entity::{EntityStatus, EntityType};
+use sculith_data::game_event::GameEvent;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::particle::Particle;
+use sculith_data::sound::Sound;
+use sculith_data::tag;
+use sculith_data::tracked_data;
+use sculith_data::{Block, BlockState};
+use sculith_inventory::Inventory;
+use sculith_inventory::inventory::{SimpleInventory, sync_read_items_from_nbt};
+use sculith_inventory::mount_screen_handler::MountScreenHandler;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use sculith_protocol::bedrock::client::set_actor_data::{
     MetadataValue, SyncedActorDataList, entity_data_flag, entity_data_key,
 };
@@ -1219,11 +1219,11 @@ macro_rules! impl_abstract_horse {
         }
 
         impl $crate::entity::custom_sound::CustomSound for $horse {
-            fn death_sound(&self) -> Option<pumpkin_data::sound::Sound> {
+            fn death_sound(&self) -> Option<sculith_data::sound::Sound> {
                 $crate::entity::passive::abstract_horse::AbstractHorse::get_death_sound(self)
             }
 
-            fn hurt_sound(&self) -> Option<pumpkin_data::sound::Sound> {
+            fn hurt_sound(&self) -> Option<sculith_data::sound::Sound> {
                 $crate::entity::passive::abstract_horse::AbstractHorse::get_hurt_sound(self)
             }
 
@@ -1231,7 +1231,7 @@ macro_rules! impl_abstract_horse {
                 $crate::entity::passive::abstract_horse::SOUND_VOLUME
             }
 
-            fn sound_category(&self) -> pumpkin_data::sound::SoundCategory {
+            fn sound_category(&self) -> sculith_data::sound::SoundCategory {
                 $crate::entity::EntityBase::sound_source(self)
             }
         }
@@ -1331,16 +1331,16 @@ macro_rules! abstract_horse_mob_hooks {
 
         fn get_equip_sound(
             &self,
-            slot: &pumpkin_data::data_component_impl::EquipmentSlot,
-        ) -> Option<pumpkin_data::sound::Sound> {
-            (*slot == pumpkin_data::data_component_impl::EquipmentSlot::SADDLE)
+            slot: &sculith_data::data_component_impl::EquipmentSlot,
+        ) -> Option<sculith_data::sound::Sound> {
+            (*slot == sculith_data::data_component_impl::EquipmentSlot::SADDLE)
                 .then(|| $crate::entity::EntityBase::get_entity(self).entity_type.saddle_sound)
                 .flatten()
         }
 
         fn can_dispenser_equip_into_slot(
             &self,
-            slot: &pumpkin_data::data_component_impl::EquipmentSlot,
+            slot: &sculith_data::data_component_impl::EquipmentSlot,
         ) -> bool {
             $crate::entity::passive::abstract_horse::can_dispenser_equip_into_slot(self, slot)
         }
@@ -1363,7 +1363,7 @@ macro_rules! abstract_horse_mob_hooks {
             $crate::entity::passive::abstract_horse::AMBIENT_SOUND_INTERVAL
         }
 
-        fn get_ambient_sound(&self) -> Option<pumpkin_data::sound::Sound> {
+        fn get_ambient_sound(&self) -> Option<sculith_data::sound::Sound> {
             $crate::entity::passive::abstract_horse::AbstractHorse::ambient_sound(self)
         }
 
@@ -1377,7 +1377,7 @@ macro_rules! abstract_horse_mob_hooks {
 
         fn on_damage(
             &self,
-            _damage_type: pumpkin_data::damage::DamageType,
+            _damage_type: sculith_data::damage::DamageType,
             _source: Option<&dyn $crate::entity::EntityBase>,
         ) {
             $crate::entity::passive::abstract_horse::AbstractHorse::on_hurt(self);

@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use pumpkin_data::{
+use sculith_data::{
     Block,
     block_properties::{HorizontalFacing, WallTorchLikeProperties},
 };

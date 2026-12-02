@@ -9,7 +9,7 @@ use crate::{
     },
     server::Server,
 };
-use pumpkin_gametest::GameTestRunner;
+use sculith_gametest::GameTestRunner;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};

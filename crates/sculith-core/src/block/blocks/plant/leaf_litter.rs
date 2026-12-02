@@ -1,6 +1,6 @@
-use pumpkin_data::BlockStateId;
-use pumpkin_data::{Block, BlockDirection};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::BlockStateId;
+use sculith_data::{Block, BlockDirection};
+use sculith_macros::sculith_block;
 
 use crate::block::{
     BlockBehaviour, CanPlaceAtArgs, CanUpdateAtArgs, GetStateForNeighborUpdateArgs, OnPlaceArgs,
@@ -8,9 +8,9 @@ use crate::block::{
 
 use super::segmented::Segmented;
 
-type LeafLitterProperties = pumpkin_data::block_properties::LeafLitterLikeProperties;
+type LeafLitterProperties = sculith_data::block_properties::LeafLitterLikeProperties;
 
-#[pumpkin_block("minecraft:leaf_litter")]
+#[sculith_block("minecraft:leaf_litter")]
 pub struct LeafLitterBlock;
 
 impl BlockBehaviour for LeafLitterBlock {

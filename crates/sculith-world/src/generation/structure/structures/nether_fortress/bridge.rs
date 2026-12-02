@@ -1,4 +1,4 @@
-use pumpkin_data::{Block, block_properties::OakFenceLikeProperties};
+use sculith_data::{Block, block_properties::OakFenceLikeProperties};
 use sculith_util::{
     BlockDirection,
     math::block_box::BlockBox,
@@ -93,20 +93,20 @@ impl StructurePieceBase for BridgePiece {
         props.north = true;
         props.south = true;
         let _fence_ns =
-            pumpkin_data::BlockState::from_id(props.to_state_id(&Block::NETHER_BRICK_FENCE));
+            sculith_data::BlockState::from_id(props.to_state_id(&Block::NETHER_BRICK_FENCE));
 
         // fence_ns + east (left wall)
         props.east = true;
         props.north = true;
         props.south = true;
         let fence_east =
-            pumpkin_data::BlockState::from_id(props.to_state_id(&Block::NETHER_BRICK_FENCE));
+            sculith_data::BlockState::from_id(props.to_state_id(&Block::NETHER_BRICK_FENCE));
 
         // fence_ns + west (right wall)
         props.east = false;
         props.west = true;
         let fence_west =
-            pumpkin_data::BlockState::from_id(props.to_state_id(&Block::NETHER_BRICK_FENCE));
+            sculith_data::BlockState::from_id(props.to_state_id(&Block::NETHER_BRICK_FENCE));
 
         p.fill_with_outline(chunk, &bb, false, 0, 1, 1, 0, 4, 1, fence_east, fence_east);
         p.fill_with_outline(chunk, &bb, false, 0, 3, 4, 0, 4, 4, fence_east, fence_east);

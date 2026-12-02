@@ -1,6 +1,6 @@
 use std::sync::{Arc, Weak};
 
-use pumpkin_data::entity::EntityType;
+use sculith_data::entity::EntityType;
 
 use super::track_target::TrackTargetGoal;
 use super::{Controls, Goal};

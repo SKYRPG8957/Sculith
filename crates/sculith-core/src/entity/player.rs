@@ -37,11 +37,11 @@ use arc_swap::ArcSwap;
 use crossbeam::atomic::AtomicCell;
 use crossbeam::channel::Receiver;
 use crossbeam::queue::SegQueue;
-use pumpkin_data::dimension::Dimension;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_inventory::Inventory;
-use pumpkin_inventory::player::ender_chest_inventory::EnderChestInventory;
 use sculith_config::PVPConfig;
+use sculith_data::dimension::Dimension;
+use sculith_data::fluid::Fluid;
+use sculith_inventory::Inventory;
+use sculith_inventory::player::ender_chest_inventory::EnderChestInventory;
 use sculith_protocol::RawPacket;
 use sculith_protocol::bedrock::client::play_status::CPlayStatus;
 use sculith_protocol::bedrock::client::set_time::CSetTime;
@@ -257,40 +257,40 @@ use crate::net::bedrock::play::{
     bedrock_inventory_slot, bedrock_player_inventory_slot, send_bedrock_cursor_stack,
     send_bedrock_inventory_slot,
 };
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::block_properties::HorizontalFacing;
-use pumpkin_data::damage::DamageScaling;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::data_component_impl::{AttributeModifiersImpl, EnchantmentsImpl, Operation};
-use pumpkin_data::data_component_impl::{
+use sculith_data::attributes::Attributes;
+use sculith_data::block_properties::HorizontalFacing;
+use sculith_data::damage::DamageScaling;
+use sculith_data::damage::DamageType;
+use sculith_data::data_component_impl::{AttributeModifiersImpl, EnchantmentsImpl, Operation};
+use sculith_data::data_component_impl::{
     BlocksAttacksImpl, EquipmentSlot, EquippableImpl, GliderImpl, ToolImpl, WeaponImpl,
 };
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_data::entity::{EntityPose, EntityStatus, EntityType, MovementEmission};
-use pumpkin_data::item_stack::{DamageResult, ItemStack};
-use pumpkin_data::particle::Particle;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::statistic::StatisticCategory;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{
+use sculith_data::effect::StatusEffect;
+use sculith_data::entity::{EntityPose, EntityStatus, EntityType, MovementEmission};
+use sculith_data::item_stack::{DamageResult, ItemStack};
+use sculith_data::particle::Particle;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::statistic::StatisticCategory;
+use sculith_data::tag::Taggable;
+use sculith_data::{
     Block, BlockState, BlockStateId, Enchantment, screen::WindowType, tag, translation,
 };
-use pumpkin_inventory::crafting::crafting_inventory::CraftingInventory;
-use pumpkin_inventory::double::DoubleInventory;
-use pumpkin_inventory::generic_container_screen_handler::GenericContainerScreenHandler;
-use pumpkin_inventory::mount_screen_handler::MountScreenHandler;
-use pumpkin_inventory::player::{
+use sculith_inventory::crafting::crafting_inventory::CraftingInventory;
+use sculith_inventory::double::DoubleInventory;
+use sculith_inventory::generic_container_screen_handler::GenericContainerScreenHandler;
+use sculith_inventory::mount_screen_handler::MountScreenHandler;
+use sculith_inventory::player::{
     player_inventory::PlayerInventory, player_screen_handler::PlayerScreenHandler,
 };
-use pumpkin_inventory::screen_handler::{
+use sculith_inventory::screen_handler::{
     ClickType, InventoryPlayer, ScreenHandler, ScreenHandlerBehaviour, ScreenHandlerFactory,
     ScreenHandlerListener, SharedScreenHandler,
 };
-use pumpkin_inventory::slot::Slot;
-use pumpkin_inventory::sync_handler::SyncHandler;
-use pumpkin_macros::send_cancellable;
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
+use sculith_inventory::slot::Slot;
+use sculith_inventory::sync_handler::SyncHandler;
+use sculith_macros::send_cancellable;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use sculith_protocol::IdOr;
 use sculith_protocol::SoundEvent;
 use sculith_protocol::bedrock::client::container_open::CContainerOpen;
@@ -361,7 +361,7 @@ use super::item::ItemEntity;
 use super::living::LivingEntity;
 use super::mob::warden_spawn_tracker::WardenSpawnTracker;
 use super::{Entity, EntityBase, GearDamage, NBTStorage, NBTStorageInit};
-use pumpkin_data::potion::Effect;
+use sculith_data::potion::Effect;
 const MAX_CACHED_SIGNATURES: u8 = 128; // Vanilla: 128
 const MAX_PREVIOUS_MESSAGES: u8 = 20; // Vanilla: 20
 
@@ -999,7 +999,7 @@ impl Player {
             .and_then(|m| m.model.as_deref())
             .is_some_and(|model| model == "slim");
 
-        let client = pumpkin_auth::client();
+        let client = sculith_auth::client();
         let bytes = client.get(&url).send().await.ok()?.bytes().await.ok()?;
         let (width, height, mut rgba) = decode_skin_png(&bytes)?;
 
@@ -1658,8 +1658,8 @@ impl Player {
     /// Opens the player's ender chest screen.
     pub fn open_ender_chest(self: &Arc<Self>) -> Option<u8> {
         self.increment_stat(
-            pumpkin_data::statistic::StatisticCategory::Custom,
-            pumpkin_data::statistic::CustomStatistic::OpenEnderchest as i32,
+            sculith_data::statistic::StatisticCategory::Custom,
+            sculith_data::statistic::CustomStatistic::OpenEnderchest as i32,
             1,
         );
         let inventory = self.ender_chest_inventory();
@@ -1955,7 +1955,7 @@ impl Player {
         let is_bedrock = matches!(self.client.as_ref(), ClientPlatform::Bedrock(_));
         let attack_cooldown_progress = if !is_bedrock
             && let Some(min_charge) = item_stack
-                .get_data_component::<pumpkin_data::data_component_impl::MinimumAttackChargeImpl>(
+                .get_data_component::<sculith_data::data_component_impl::MinimumAttackChargeImpl>(
             )
             && min_charge.charge > 0.0
         {
@@ -2005,7 +2005,7 @@ impl Player {
         let pos = victim_entity.pos.load();
         let attack_type = AttackType::new(self, attack_cooldown_progress as f32);
 
-        let is_mace_smash = item_stack.item.id == pumpkin_data::item::Item::MACE.id
+        let is_mace_smash = item_stack.item.id == sculith_data::item::Item::MACE.id
             && can_smash_attack(&self.living_entity);
         // Vanilla adds the weapon's damage bonus before the critical hit multiplier.
         if is_mace_smash {
@@ -2032,7 +2032,7 @@ impl Player {
                 DamageType::MACE_SMASH
             } else {
                 item_stack
-                    .get_data_component::<pumpkin_data::data_component_impl::DamageTypeImpl>()
+                    .get_data_component::<sculith_data::data_component_impl::DamageTypeImpl>()
                     .map_or(DamageType::PLAYER_ATTACK, |dt| dt.damage_type)
             },
             None,
@@ -2256,7 +2256,7 @@ impl Player {
     /// Broadcasts the equipment behind a changed player screen slot (armor, offhand, held hotbar slot)
     pub fn sync_screen_slot_equipment(&self, screen_slot: usize, stack: &ItemStack) {
         if let Some(slot) =
-            pumpkin_inventory::screen_handler::player_screen_equipment_slot(screen_slot)
+            sculith_inventory::screen_handler::player_screen_equipment_slot(screen_slot)
         {
             self.enqueue_equipment_change(&slot, stack);
         } else if (36..45).contains(&screen_slot)
@@ -2412,10 +2412,10 @@ impl Player {
         }
 
         let break_sound = expected
-            .get_data_component::<pumpkin_data::data_component_impl::BreakSoundImpl>()
+            .get_data_component::<sculith_data::data_component_impl::BreakSoundImpl>()
             .and_then(|bs| match bs.sound {
-                pumpkin_data::data_component_impl::IdOr::Id(s) => Some(s),
-                pumpkin_data::data_component_impl::IdOr::Value(_) => None,
+                sculith_data::data_component_impl::IdOr::Id(s) => Some(s),
+                sculith_data::data_component_impl::IdOr::Value(_) => None,
             });
         if result == DamageResult::Broken {
             self.increment_stat(
@@ -2426,7 +2426,7 @@ impl Player {
             if let Some(sound) = break_sound {
                 self.world().play_sound(
                     sound,
-                    pumpkin_data::sound::SoundCategory::Players,
+                    sculith_data::sound::SoundCategory::Players,
                     &self.living_entity.entity.pos.load(),
                 );
             }
@@ -2742,7 +2742,7 @@ impl Player {
             .entity
             .set_pos(bed_head_pos.to_f64().add_raw(0.0, 0.6875, 0.0));
         self.get_entity().set_synced_data(
-            pumpkin_data::tracked_data::player::SLEEPING_POS_ID,
+            sculith_data::tracked_data::player::SLEEPING_POS_ID,
             Some(bed_head_pos),
         );
         self.get_entity().set_velocity(Vector3::default());
@@ -2862,8 +2862,8 @@ impl Player {
                 let block_pos = entity.block_pos.load();
                 let world = entity.world.load();
                 let (fluid, _) = world.get_fluid_and_fluid_state(&block_pos);
-                let is_water_block = fluid.id == pumpkin_data::fluid::Fluid::WATER.id
-                    || fluid.id == pumpkin_data::fluid::Fluid::FLOWING_WATER.id;
+                let is_water_block = fluid.id == sculith_data::fluid::Fluid::WATER.id
+                    || fluid.id == sculith_data::fluid::Fluid::FLOWING_WATER.id;
 
                 entity.set_swimming(
                     is_sprinting && is_under_water && !is_passenger && is_water_block,
@@ -2973,7 +2973,7 @@ impl Player {
         self.living_entity.entity.set_pose(EntityPose::Standing);
         self.living_entity.entity.set_pos(self.position());
         self.living_entity.entity.set_synced_data(
-            pumpkin_data::tracked_data::player::SLEEPING_POS_ID,
+            sculith_data::tracked_data::player::SLEEPING_POS_ID,
             None::<BlockPos>,
         );
 
@@ -3202,7 +3202,7 @@ impl Player {
         let je_packet = CBlockUpdate::new(location, (state_id as i32).into());
         let be_packet = sculith_protocol::bedrock::client::update_block::CUpdateBlock::new(
             location,
-            pumpkin_data::BlockState::to_be_network_id(pumpkin_data::BlockStateId::new_or_air(
+            sculith_data::BlockState::to_be_network_id(sculith_data::BlockStateId::new_or_air(
                 state_id,
             )),
         );
@@ -3968,7 +3968,7 @@ impl Player {
                 }
             }
             self.world().emit_game_event(
-                pumpkin_data::game_event::GameEvent::ElytraGlide.name(),
+                sculith_data::game_event::GameEvent::ElytraGlide.name(),
                 entity.pos.load(),
             );
         }
@@ -4449,8 +4449,8 @@ impl Player {
         let entity = self.get_entity();
         if let Some(vehicle) = entity.get_vehicle() {
             let entity_type = vehicle.get_entity().entity_type;
-            if entity_type.has_tag(&pumpkin_data::tag::EntityType::MINECRAFT_BOAT)
-                || entity_type.has_tag(&pumpkin_data::tag::EntityType::C_BOATS)
+            if entity_type.has_tag(&sculith_data::tag::EntityType::MINECRAFT_BOAT)
+                || entity_type.has_tag(&sculith_data::tag::EntityType::C_BOATS)
                 || entity_type == &EntityType::OAK_BOAT
                 || entity_type == &EntityType::SPRUCE_BOAT
                 || entity_type == &EntityType::BIRCH_BOAT
@@ -4474,7 +4474,7 @@ impl Player {
             {
                 return statistics::CustomStatistic::BoatOneCm;
             }
-            if entity_type.has_tag(&pumpkin_data::tag::EntityType::C_MINECARTS)
+            if entity_type.has_tag(&sculith_data::tag::EntityType::C_MINECARTS)
                 || entity_type == &EntityType::MINECART
                 || entity_type == &EntityType::CHEST_MINECART
                 || entity_type == &EntityType::FURNACE_MINECART
@@ -4525,7 +4525,7 @@ impl Player {
         let pos = entity.block_pos.load();
         let world = entity.world.load_full();
         let block = world.get_block(&pos);
-        if block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_CLIMBABLE) {
+        if block.has_tag(&sculith_data::tag::Block::MINECRAFT_CLIMBABLE) {
             return statistics::CustomStatistic::ClimbOneCm;
         }
 
@@ -5100,11 +5100,11 @@ impl Player {
                     return;
                 }
 
-                if new_world.dimension == pumpkin_data::dimension::Dimension::THE_NETHER {
+                if new_world.dimension == sculith_data::dimension::Dimension::THE_NETHER {
                     self.trigger_advancement(crate::entity::player::advancement::trigger::AdvancementTrigger::EnterDimension {
                         dimension: "the_nether".to_string(),
                     });
-                } else if new_world.dimension == pumpkin_data::dimension::Dimension::THE_END {
+                } else if new_world.dimension == sculith_data::dimension::Dimension::THE_END {
                     self.trigger_advancement(crate::entity::player::advancement::trigger::AdvancementTrigger::EnterDimension {
                         dimension: "the_end".to_string(),
                     });
@@ -5578,7 +5578,7 @@ impl Player {
         &self,
         caller: &dyn crate::entity::EntityBase,
         amount: f32,
-        damage_type: pumpkin_data::damage::DamageType,
+        damage_type: sculith_data::damage::DamageType,
     ) -> bool {
         self.damage_with_context(caller, amount, damage_type, None, None, None)
     }
@@ -5587,7 +5587,7 @@ impl Player {
         &self,
         caller: &dyn crate::entity::EntityBase,
         amount: f32,
-        damage_type: pumpkin_data::damage::DamageType,
+        damage_type: sculith_data::damage::DamageType,
         position: Option<Vector3<f64>>,
         source: Option<&dyn crate::entity::EntityBase>,
         cause: Option<&dyn crate::entity::EntityBase>,
@@ -5602,7 +5602,7 @@ impl Player {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .invulnerable
             && !damage_type
-                .has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_BYPASSES_INVULNERABILITY)
+                .has_tag(&sculith_data::tag::DamageType::MINECRAFT_BYPASSES_INVULNERABILITY)
         {
             return false;
         }
@@ -5654,12 +5654,12 @@ impl Player {
     }
 
     pub fn damage_generic(&self, amount: f32) -> bool {
-        use pumpkin_data::damage::DamageType;
+        use sculith_data::damage::DamageType;
         self.living_entity.damage(self, amount, DamageType::GENERIC)
     }
 
     pub fn kill(&self) {
-        use pumpkin_data::damage::DamageType;
+        use sculith_data::damage::DamageType;
         self.reset_mining();
         let health = self.living_entity.health.load();
         self.living_entity
@@ -6251,19 +6251,19 @@ impl Player {
     pub fn send_client_information(&self) {
         let config = self.config.load();
         self.living_entity.entity.set_synced_data(
-            pumpkin_data::tracked_data::player::PLAYER_MODE_CUSTOMISATION,
+            sculith_data::tracked_data::player::PLAYER_MODE_CUSTOMISATION,
             config.skin_parts,
         );
         self.living_entity.entity.set_synced_data(
-            pumpkin_data::tracked_data::player::PLAYER_MAIN_HAND,
+            sculith_data::tracked_data::player::PLAYER_MAIN_HAND,
             config.main_hand as u8,
         );
         self.living_entity.entity.set_synced_data(
-            pumpkin_data::tracked_data::player::PLAYER_MODE_CUSTOMIZATION_ID,
+            sculith_data::tracked_data::player::PLAYER_MODE_CUSTOMIZATION_ID,
             config.skin_parts,
         );
         self.living_entity.entity.set_synced_data(
-            pumpkin_data::tracked_data::player::MAIN_ARM_ID,
+            sculith_data::tracked_data::player::MAIN_ARM_ID,
             config.main_hand as u8,
         );
     }
@@ -6348,11 +6348,11 @@ impl Player {
             || gamemode == GameMode::Spectator
             || (gamemode == GameMode::Creative
                 && held
-                    .get_data_component::<pumpkin_data::data_component_impl::ToolImpl>()
+                    .get_data_component::<sculith_data::data_component_impl::ToolImpl>()
                     .is_some_and(|t| !t.can_destroy_blocks_in_creative))
             || (gamemode == GameMode::Adventure
                 && !held
-                    .get_data_component::<pumpkin_data::data_component_impl::CanBreakImpl>()
+                    .get_data_component::<sculith_data::data_component_impl::CanBreakImpl>()
                     .is_some_and(|c| c.matches_block(block)))
     }
 
@@ -6465,10 +6465,7 @@ impl Player {
                         .iter()
                         .all(|modifier| modifier.id != Self::EFFICIENCY_ATTRIBUTE_MODIFIER_ID)
                 });
-        if server
-            .item_registry
-            .get_pumpkin_item(held.item.id)
-            .is_some()
+        if server.item_registry.item_behaviour(held.item.id).is_some()
             || (synced_efficiency != efficiency && !initial_plain_tool)
         {
             return None;
@@ -6513,14 +6510,14 @@ impl Player {
     ) {
         if let ClientPlatform::Bedrock(client) = self.client.as_ref() {
             let packet = match chat_type {
-                pumpkin_data::world::MSG_COMMAND_INCOMING => SText {
+                sculith_data::world::MSG_COMMAND_INCOMING => SText {
                     r#type: TextPacketType::Whisper,
                     ..SText::new(
                         message.0.to_bedrock_string(),
                         sender_name.0.to_bedrock_string(),
                     )
                 },
-                pumpkin_data::world::MSG_COMMAND_OUTGOING => {
+                sculith_data::world::MSG_COMMAND_OUTGOING => {
                     let Some(target) = target_name else { return };
                     SText::translation(
                         translation::bedrock::COMMANDS_MESSAGE_DISPLAY_OUTGOING.to_owned(),
@@ -6684,7 +6681,7 @@ impl Player {
     }
 
     fn tick_inventory_item_components(&self, server: &Server) {
-        use pumpkin_data::data_component_impl::{LodestoneTrackerImpl, MapPostProcessingImpl};
+        use sculith_data::data_component_impl::{LodestoneTrackerImpl, MapPostProcessingImpl};
 
         let needs_tick = |stack: &ItemStack| -> bool {
             !stack.is_empty()
@@ -6764,8 +6761,8 @@ impl Player {
     }
 
     pub fn tick_maps(&self, server: &Server) {
-        use pumpkin_data::data_component_impl::MapIdImpl;
-        use pumpkin_data::item::Item;
+        use sculith_data::data_component_impl::MapIdImpl;
+        use sculith_data::item::Item;
 
         self.tick_inventory_item_components(server);
 
@@ -6803,9 +6800,9 @@ impl Player {
                             ((((yaw * 16.0 / 360.0).round() as i32 + 8) % 16 + 16) % 16) as i8;
 
                         let decoration_type = if is_off_map {
-                            &pumpkin_data::map_decoration::MapDecorationType::PLAYER_OFF_MAP
+                            &sculith_data::map_decoration::MapDecorationType::PLAYER_OFF_MAP
                         } else {
-                            &pumpkin_data::map_decoration::MapDecorationType::PLAYER
+                            &sculith_data::map_decoration::MapDecorationType::PLAYER
                         };
 
                         let mut icons = vec![MapIcon {
@@ -7240,7 +7237,7 @@ impl Player {
 
         if let Some(anvil_handler) = screen_handler
             .as_any_mut()
-            .downcast_mut::<pumpkin_inventory::anvil::AnvilScreenHandler>()
+            .downcast_mut::<sculith_inventory::anvil::AnvilScreenHandler>()
         {
             anvil_handler.set_item_name(packet.item_name, self.has_infinite_materials());
         }
@@ -7268,8 +7265,8 @@ impl Player {
                 true,
             );
             self.world().play_sound(
-                pumpkin_data::sound::Sound::BlockChestLocked,
-                pumpkin_data::sound::SoundCategory::Blocks,
+                sculith_data::sound::Sound::BlockChestLocked,
+                sculith_data::sound::SoundCategory::Blocks,
                 &pos.to_centered_f64(),
             );
             return None;
@@ -8166,7 +8163,7 @@ impl Player {
 
     pub fn has_advancement(
         &self,
-        advancement: &'static pumpkin_data::advancement::Advancement,
+        advancement: &'static sculith_data::advancement::Advancement,
     ) -> bool {
         self.advancements.try_lock().is_ok_and(|advancements| {
             advancements
@@ -8177,7 +8174,7 @@ impl Player {
         })
     }
 
-    pub fn has_item_in_inventory(&self, item: &pumpkin_data::item::Item) -> bool {
+    pub fn has_item_in_inventory(&self, item: &sculith_data::item::Item) -> bool {
         let main_inv = self
             .inventory
             .main_inventory
@@ -8203,7 +8200,7 @@ impl Player {
 
     pub fn trigger_advancement_criterion(
         &self,
-        advancement: &'static pumpkin_data::advancement::Advancement,
+        advancement: &'static sculith_data::advancement::Advancement,
         criterion: &str,
     ) {
         let Some((player, result)) =
@@ -9952,7 +9949,7 @@ impl InventoryPlayer for Player {
         item: &ItemStack,
         option: i32,
         exp_level_cost: i32,
-        enchantments_to_add: &mut Vec<(&'static pumpkin_data::Enchantment, i32)>,
+        enchantments_to_add: &mut Vec<(&'static sculith_data::Enchantment, i32)>,
     ) -> bool {
         let Some(player_arc) = self.world().get_player_by_uuid(self.gameprofile.id) else {
             return false;
@@ -9983,8 +9980,8 @@ impl InventoryPlayer for Player {
         if let Some(pos) = self.open_container_pos.load() {
             let world = self.world();
             let state = world.get_block_state(&pos);
-            let block = pumpkin_data::Block::from_state_id(state.id);
-            if block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_ANVIL) {
+            let block = sculith_data::Block::from_state_id(state.id);
+            if block.has_tag(&sculith_data::tag::Block::MINECRAFT_ANVIL) {
                 if !self.has_infinite_materials() && rand::random::<f32>() < 0.12 {
                     if let Some(new_state) =
                         crate::block::blocks::anvil::AnvilBlock::damage(state.id)
@@ -9995,27 +9992,27 @@ impl InventoryPlayer for Player {
                             sculith_world::world::BlockFlags::NOTIFY_ALL,
                         );
                         world.sync_world_event(
-                            pumpkin_data::world::WorldEvent::SoundAnvilUsed,
+                            sculith_data::world::WorldEvent::SoundAnvilUsed,
                             pos,
                             0,
                         );
                     } else {
                         world.set_block_state(
                             &pos,
-                            pumpkin_data::BlockStateId::AIR,
+                            sculith_data::BlockStateId::AIR,
                             sculith_world::world::BlockFlags::NOTIFY_ALL,
                         );
                         world.sync_world_event(
-                            pumpkin_data::world::WorldEvent::SoundAnvilBroken,
+                            sculith_data::world::WorldEvent::SoundAnvilBroken,
                             pos,
                             0,
                         );
                     }
                 } else {
-                    world.sync_world_event(pumpkin_data::world::WorldEvent::SoundAnvilUsed, pos, 0);
+                    world.sync_world_event(sculith_data::world::WorldEvent::SoundAnvilUsed, pos, 0);
                 }
             } else {
-                world.sync_world_event(pumpkin_data::world::WorldEvent::SoundAnvilUsed, pos, 0);
+                world.sync_world_event(sculith_data::world::WorldEvent::SoundAnvilUsed, pos, 0);
             }
         }
     }
@@ -10030,7 +10027,7 @@ impl InventoryPlayer for Player {
                     xp_amount as u32,
                 );
             }
-            world.sync_world_event(pumpkin_data::world::WorldEvent::SoundGrindstoneUsed, pos, 0);
+            world.sync_world_event(sculith_data::world::WorldEvent::SoundGrindstoneUsed, pos, 0);
         }
     }
 
@@ -10042,7 +10039,7 @@ impl InventoryPlayer for Player {
         );
     }
 
-    fn on_recipe_crafted(&self, item: &pumpkin_data::item_stack::ItemStack) {
+    fn on_recipe_crafted(&self, item: &sculith_data::item_stack::ItemStack) {
         let key = item.item.registry_key.to_string();
         self.trigger_advancement(
             crate::entity::player::advancement::trigger::AdvancementTrigger::RecipeCrafted {
@@ -10069,13 +10066,13 @@ impl InventoryPlayer for Player {
         self.world().get_world_age()
     }
 
-    fn sync_container_world_event(&self, event: pumpkin_data::world::WorldEvent) {
+    fn sync_container_world_event(&self, event: sculith_data::world::WorldEvent) {
         if let Some(pos) = self.open_container_pos.load() {
             self.world().sync_world_event(event, pos, 0);
         }
     }
 
-    fn on_crafted_post_process(&self, stack: &mut pumpkin_data::item_stack::ItemStack) {
+    fn on_crafted_post_process(&self, stack: &mut sculith_data::item_stack::ItemStack) {
         if let Some(server) = self.world().server.upgrade() {
             crate::world::map::resolve_map_post_processing(stack, &server);
         }
@@ -10098,8 +10095,8 @@ mod tests {
         read_last_death_location, read_personal_crafting_inputs, read_root_vehicle,
         write_last_death_location, write_personal_crafting_inputs, write_root_vehicle,
     };
-    use pumpkin_data::{Block, item::Item, item_stack::ItemStack, screen::WindowType};
-    use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+    use sculith_data::{Block, item::Item, item_stack::ItemStack, screen::WindowType};
+    use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
     use sculith_protocol::bedrock::network_item::ContainerName;
     use sculith_util::math::{position::BlockPos, vector3::Vector3};
     use uuid::Uuid;

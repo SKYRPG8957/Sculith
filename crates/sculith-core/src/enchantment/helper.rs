@@ -5,13 +5,13 @@ use crate::entity::player::Player;
 use crate::entity::projectile::arrow::ArrowEntity;
 use crate::entity::{Entity, EntityBase};
 use crate::world::World;
-use pumpkin_data::data_component_impl::EnchantmentsImpl;
-use pumpkin_data::dimension::Dimension;
-use pumpkin_data::enchantment::{Enchantment, EnchantmentEntityEffect, EnchantmentTarget};
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::tag::{self, Taggable};
+use sculith_data::data_component_impl::EnchantmentsImpl;
+use sculith_data::dimension::Dimension;
+use sculith_data::enchantment::{Enchantment, EnchantmentEntityEffect, EnchantmentTarget};
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::tag::{self, Taggable};
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 
@@ -26,8 +26,8 @@ impl EnchantmentHelper {
         caller: &dyn crate::entity::EntityBase,
     ) -> i32 {
         use crate::entity::living::attribute_modifier_slot_matches;
-        use pumpkin_data::data_component_impl::EquipmentSlot;
-        use pumpkin_inventory::Inventory;
+        use sculith_data::data_component_impl::EquipmentSlot;
+        use sculith_inventory::Inventory;
         let Some(living) = caller.get_living_entity() else {
             return 0;
         };

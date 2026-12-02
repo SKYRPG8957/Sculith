@@ -1,6 +1,6 @@
 use std::sync::{Arc, LazyLock};
 
-use pumpkin_data::translation;
+use sculith_data::translation;
 use sculith_util::PermissionLvl;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;

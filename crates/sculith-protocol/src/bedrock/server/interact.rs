@@ -1,13 +1,13 @@
 // Last verified for v2169
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use sculith_util::math::vector3::Vector3;
 
 use crate::{codec::var_ulong::VarULong, serial::PacketRead};
 
 /// Sent by the client when interacting with an entity (mounting, NPC dialogue, opening inventory).
 #[derive(Debug, PacketRead)]
-#[packet(pumpkin_data::bedrock_packet::INTERACT)]
+#[packet(sculith_data::bedrock_packet::INTERACT)]
 pub struct SInteract {
     /// Type of interaction performed.
     pub action: Action,

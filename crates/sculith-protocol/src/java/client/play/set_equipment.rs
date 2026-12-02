@@ -5,8 +5,8 @@ use crate::{
     codec::item_stack_seralizer::ItemStackSerializer,
     ser::{NetworkReadExt, NetworkWriteExt, ReadingError, WritingError},
 };
-use pumpkin_data::packet::clientbound::play::SET_EQUIPMENT;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::SET_EQUIPMENT;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 #[must_use]
@@ -136,9 +136,9 @@ impl<'a> ServerPacket<'a> for CSetEquipment {
 
 #[cfg(test)]
 mod tests {
-    use pumpkin_data::item::Item;
-    use pumpkin_data::item_stack::ItemStack;
-    use pumpkin_data::packet::clientbound::play::SET_EQUIPMENT;
+    use sculith_data::item::Item;
+    use sculith_data::item_stack::ItemStack;
+    use sculith_data::packet::clientbound::play::SET_EQUIPMENT;
     use sculith_util::version::JavaMinecraftVersion;
 
     use crate::{

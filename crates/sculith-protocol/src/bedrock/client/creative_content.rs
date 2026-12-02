@@ -1,6 +1,6 @@
 use std::io::{Error, Read, Write};
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::{
     bedrock::network_item::NetworkItemDescriptor,
@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// Sent by the server to populate the creative inventory menu with item categories, groups, and items.
-#[packet(pumpkin_data::bedrock_packet::CREATIVE_CONTENT)]
+#[packet(sculith_data::bedrock_packet::CREATIVE_CONTENT)]
 pub struct CCreativeContent<'a> {
     /// Creative tab groups with category icons and display names.
     pub groups: &'a [CreativeGroupInfoPayload],
@@ -34,7 +34,7 @@ impl PacketWrite for CCreativeContent<'_> {
 
 /// The creative inventory groups and items parsed from a packet body.
 #[derive(PacketRead)]
-#[packet(pumpkin_data::bedrock_packet::CREATIVE_CONTENT)]
+#[packet(sculith_data::bedrock_packet::CREATIVE_CONTENT)]
 pub struct CCreativeContentPayload {
     pub groups: Vec<CreativeGroupInfoPayload>,
     pub entries: Vec<CreativeItemEntryPayload>,

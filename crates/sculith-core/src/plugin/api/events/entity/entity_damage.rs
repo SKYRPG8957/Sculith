@@ -1,5 +1,5 @@
-use pumpkin_data::damage::DamageType;
-use pumpkin_macros::{Event, cancellable};
+use sculith_data::damage::DamageType;
+use sculith_macros::{Event, cancellable};
 
 /// An event that occurs when an entity takes damage.
 #[cancellable]

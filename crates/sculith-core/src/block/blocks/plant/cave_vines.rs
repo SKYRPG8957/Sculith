@@ -1,9 +1,9 @@
-use pumpkin_data::block_properties::{CaveVinesLikeProperties, CaveVinesPlantLikeProperties};
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::{Block, BlockDirection, BlockId, BlockStateId};
 use rand::RngExt;
+use sculith_data::block_properties::{CaveVinesLikeProperties, CaveVinesPlantLikeProperties};
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::{Block, BlockDirection, BlockId, BlockStateId};
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::{BlockAccessor, BlockFlags};
@@ -47,7 +47,7 @@ impl CaveVinesBlock {
                     let params = crate::world::loot::LootContextParameters {
                         world: Some(world),
                         position: Some(pos.to_centered_f64()),
-                        block_state: Some(pumpkin_data::BlockState::from_id(state_id)),
+                        block_state: Some(sculith_data::BlockState::from_id(state_id)),
                         this_entity: Some(player as &dyn crate::entity::EntityBase),
                         ..Default::default()
                     };

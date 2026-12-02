@@ -4,7 +4,7 @@ use crate::{
     bedrock::client::start_game::Experiments,
     serial::{PacketRead, PacketWrite},
 };
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 /// Identifies a specific pack instance and sub-pack layer in the active resource pack stack.
 #[derive(PacketRead, PacketWrite)]
@@ -19,7 +19,7 @@ pub struct PackInstanceId {
 
 /// Sent by the server to define the order in which resource and behavior packs are applied by the client.
 #[derive(PacketRead, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::RESOURCE_PACK_STACK)]
+#[packet(sculith_data::bedrock_packet::RESOURCE_PACK_STACK)]
 pub struct CResourcePackStackPacket {
     /// If true, textures from the resource packs are strictly required to join.
     pub texture_pack_required: bool,

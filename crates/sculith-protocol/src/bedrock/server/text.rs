@@ -2,13 +2,13 @@ use crate::{
     codec::var_uint::VarUInt,
     serial::{PacketRead, PacketReadSlice, PacketWrite, read_str_slice},
 };
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use std::borrow::Cow;
 use std::io::{Error, Read, Write};
 
 /// Transmits in-game chat messages, system alerts, popups, and raw JSON text between client and server.
 #[derive(Debug)]
-#[packet(pumpkin_data::bedrock_packet::TEXT)]
+#[packet(sculith_data::bedrock_packet::TEXT)]
 pub struct SText<'a> {
     /// Whether translation is requested for localization strings in the message.
     pub needs_translation: bool,

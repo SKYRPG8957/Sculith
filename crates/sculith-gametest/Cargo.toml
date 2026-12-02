@@ -1,0 +1,24 @@
+[package]
+name = "sculith-gametest"
+version.workspace = true
+description = "Minecraft GameTest framework for Sculith."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+sculith-data = { workspace = true, features = ["block"] }
+sculith-macros.workspace = true
+sculith-nbt.workspace = true
+sculith-util.workspace = true
+sculith-world.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["rt", "macros"] }
+
+[lints]
+workspace = true

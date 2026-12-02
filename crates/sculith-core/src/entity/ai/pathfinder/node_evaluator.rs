@@ -1,5 +1,5 @@
-use pumpkin_data::attributes::Attributes;
 use rustc_hash::FxHashMap;
+use sculith_data::attributes::Attributes;
 use std::sync::atomic::Ordering;
 
 use sculith_util::math::{position::BlockPos, vector3::Vector3};

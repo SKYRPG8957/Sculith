@@ -1,9 +1,9 @@
-use pumpkin_data::{
+use rand::RngExt;
+use sculith_data::{
     Block, BlockDirection, BlockId, BlockStateId, FacingExt,
     block_properties::AmethystClusterLikeProperties, fluid::Fluid,
 };
-use pumpkin_macros::pumpkin_block;
-use rand::RngExt;
+use sculith_macros::sculith_block;
 use sculith_world::{tick::TickPriority, world::BlockFlags};
 
 use crate::block::{
@@ -75,7 +75,7 @@ impl WallMountedBlock for AmethystBlock {
     }
 }
 
-#[pumpkin_block("minecraft:budding_amethyst")]
+#[sculith_block("minecraft:budding_amethyst")]
 pub struct BuddingAmethystBlock;
 
 impl BlockBehaviour for BuddingAmethystBlock {

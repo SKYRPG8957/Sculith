@@ -8,9 +8,9 @@ use jungle::JungleFoliagePlacer;
 use mega_pine::MegaPineFoliagePlacer;
 use pine::PineFoliagePlacer;
 use poplar::PoplarFoliagePlacer;
-use pumpkin_data::BlockDirection;
-use pumpkin_data::block_properties::{BlockProperties, OakLeavesLikeProperties};
 use random_spread::RandomSpreadFoliagePlacer;
+use sculith_data::BlockDirection;
+use sculith_data::block_properties::{BlockProperties, OakLeavesLikeProperties};
 use sculith_util::{
     math::{int_provider::IntProvider, position::BlockPos, vector3::Vector3},
     random::{RandomGenerator, RandomImpl},
@@ -163,8 +163,8 @@ impl FoliagePlacer {
         }
         let mut block_state = foliage_provider
             .get_for_bonemeal(random, pos)
-            .unwrap_or(pumpkin_data::Block::AIR.default_state);
-        if block == pumpkin_data::Block::WATER.default_state.id || block.is_waterlogged() {
+            .unwrap_or(sculith_data::Block::AIR.default_state);
+        if block == sculith_data::Block::WATER.default_state.id || block.is_waterlogged() {
             block_state = block_state.set_waterlogged(true).unwrap_or(block_state);
         }
         chunk.set_block_state(&pos.0, block_state);

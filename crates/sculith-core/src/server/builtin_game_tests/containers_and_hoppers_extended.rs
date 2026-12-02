@@ -1,11 +1,11 @@
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockStateId,
     block_properties::{
         CrafterLikeProperties, FacingHopper, FurnaceLikeProperties, HopperLikeProperties,
         Orientation,
     },
 };
-use pumpkin_gametest::{GameTestHelper, GameTestResult};
+use sculith_gametest::{GameTestHelper, GameTestResult};
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 
 use super::build_stone_floor;

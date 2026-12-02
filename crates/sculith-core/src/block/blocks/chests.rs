@@ -3,21 +3,21 @@ use std::sync::Arc;
 use crate::block::entities::BlockEntity;
 use crate::block::entities::chest::ChestBlockEntity;
 use crate::block::entities::trapped_chest::TrappedChestBlockEntity;
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::{ChestLikeProperties, ChestType, HorizontalFacing};
-use pumpkin_data::entity::EntityPose;
-use pumpkin_data::loot_table::get_loot_table;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::{Block, BlockDirection, translation};
-use pumpkin_inventory::Inventory;
-use pumpkin_inventory::double::DoubleInventory;
-use pumpkin_inventory::generic_container_screen_handler::{create_generic_9x3, create_generic_9x6};
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
-use pumpkin_inventory::screen_handler::{
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::{ChestLikeProperties, ChestType, HorizontalFacing};
+use sculith_data::entity::EntityPose;
+use sculith_data::loot_table::get_loot_table;
+use sculith_data::sound::Sound;
+use sculith_data::tag::{self, Taggable};
+use sculith_data::{Block, BlockDirection, translation};
+use sculith_inventory::Inventory;
+use sculith_inventory::double::DoubleInventory;
+use sculith_inventory::generic_container_screen_handler::{create_generic_9x3, create_generic_9x6};
+use sculith_inventory::player::player_inventory::PlayerInventory;
+use sculith_inventory::screen_handler::{
     InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
 };
-use pumpkin_macros::{pumpkin_block, pumpkin_block_from_tag};
+use sculith_macros::{sculith_block, sculith_block_from_tag};
 use sculith_util::GameMode;
 use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::position::BlockPos;
@@ -37,7 +37,7 @@ use crate::entity::passive::tamable::TamableAnimal;
 use crate::entity::player::Player;
 use crate::world::World;
 use crate::world::loot::{LootContextParameters, fill_chest_inventory_handle};
-use pumpkin_data::BlockState;
+use sculith_data::BlockState;
 
 struct ChestScreenFactory {
     inventory: Arc<dyn Inventory>,
@@ -68,12 +68,12 @@ impl ScreenHandlerFactory for ChestScreenFactory {
 
     fn get_display_name(&self) -> TextComponent {
         if self.inventory.size() > 27 {
-            pumpkin_macros::translate_cross!(
+            sculith_macros::translate_cross!(
                 translation::java::CONTAINER_CHESTDOUBLE,
                 translation::bedrock::CONTAINER_CHESTDOUBLE
             )
         } else {
-            pumpkin_macros::translate_cross!(
+            sculith_macros::translate_cross!(
                 translation::java::CONTAINER_CHEST,
                 translation::bedrock::CONTAINER_CHEST
             )
@@ -312,7 +312,7 @@ fn get_chest_screen_handler_factory(
                     luck: args
                         .player
                         .living_entity
-                        .get_attribute_value(&pumpkin_data::attributes::Attributes::LUCK)
+                        .get_attribute_value(&sculith_data::attributes::Attributes::LUCK)
                         as f32,
                     ..Default::default()
                 },
@@ -383,12 +383,12 @@ fn get_chest_screen_handler_factory(
 
 fn normal_use_chest_impl(args: &NormalUseArgs<'_>) -> BlockActionResult {
     let stat = if args.block.id == Block::TRAPPED_CHEST.id {
-        pumpkin_data::statistic::CustomStatistic::TriggerTrappedChest
+        sculith_data::statistic::CustomStatistic::TriggerTrappedChest
     } else {
-        pumpkin_data::statistic::CustomStatistic::OpenChest
+        sculith_data::statistic::CustomStatistic::OpenChest
     };
     args.player.increment_stat(
-        pumpkin_data::statistic::StatisticCategory::Custom,
+        sculith_data::statistic::StatisticCategory::Custom,
         stat as i32,
         1,
     );
@@ -433,7 +433,7 @@ fn broken_chest_impl(args: &BrokenArgs<'_>) {
     }
 }
 
-#[pumpkin_block_from_tag("c:chests/wooden")]
+#[sculith_block_from_tag("c:chests/wooden")]
 pub struct ChestBlock;
 
 impl BlockBehaviour for ChestBlock {
@@ -474,7 +474,7 @@ impl BlockBehaviour for ChestBlock {
 }
 
 /// Copper chests have the same behavior as wooden chests but also oxidize over time.
-#[pumpkin_block_from_tag("minecraft:copper_chests")]
+#[sculith_block_from_tag("minecraft:copper_chests")]
 pub struct CopperChestBlock;
 
 impl CopperChestBlock {
@@ -597,7 +597,7 @@ impl BlockBehaviour for CopperChestBlock {
 }
 
 /// Trapped chests have the same behavior as wooden chests but also emit redstone power based on viewer count.
-#[pumpkin_block("minecraft:trapped_chest")]
+#[sculith_block("minecraft:trapped_chest")]
 pub struct TrappedChestBlock;
 
 impl BlockBehaviour for TrappedChestBlock {

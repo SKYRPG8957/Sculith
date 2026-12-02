@@ -1,6 +1,6 @@
 use std::sync::atomic::Ordering::{Acquire, Relaxed};
 
-use pumpkin_data::{
+use sculith_data::{
     BlockStateId,
     attributes::Attributes,
     entity::EntityType,
@@ -547,7 +547,7 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use pumpkin_data::Block;
+    use sculith_data::Block;
     use sculith_world::{chunk::ChunkData, level::SyncChunk};
 
     use super::*;

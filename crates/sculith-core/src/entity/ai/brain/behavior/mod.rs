@@ -73,7 +73,7 @@ pub trait BehaviorControl: Send + Sync {
 }
 
 pub(super) struct ActivityBehaviors {
-    pub activity: pumpkin_data::environment_attribute::Activity,
+    pub activity: sculith_data::environment_attribute::Activity,
     pub behaviors: Vec<Box<dyn BehaviorControl>>,
 }
 

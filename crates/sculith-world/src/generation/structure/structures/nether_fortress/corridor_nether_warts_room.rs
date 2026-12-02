@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     Block,
     block_properties::{HorizontalFacing, OakFenceLikeProperties, WhiteWoolStairsLikeProperties},
 };
@@ -77,7 +77,7 @@ impl StructurePieceBase for CorridorNetherWartsRoomPiece {
             props.east = east;
             props.north = north;
             props.south = south;
-            pumpkin_data::BlockState::from_id(props.to_state_id(&Block::NETHER_BRICK_FENCE))
+            sculith_data::BlockState::from_id(props.to_state_id(&Block::NETHER_BRICK_FENCE))
         };
         let f_ew = fence(true, true, false, false);
         let f_ns = fence(false, false, true, true);
@@ -133,15 +133,15 @@ impl StructurePieceBase for CorridorNetherWartsRoomPiece {
         let mut stair_props = WhiteWoolStairsLikeProperties::default(&Block::NETHER_BRICK_STAIRS);
         stair_props.facing = HorizontalFacing::North;
         let stair_n =
-            pumpkin_data::BlockState::from_id(stair_props.to_state_id(&Block::NETHER_BRICK_STAIRS));
+            sculith_data::BlockState::from_id(stair_props.to_state_id(&Block::NETHER_BRICK_STAIRS));
 
         stair_props.facing = HorizontalFacing::East;
         let stair_e =
-            pumpkin_data::BlockState::from_id(stair_props.to_state_id(&Block::NETHER_BRICK_STAIRS));
+            sculith_data::BlockState::from_id(stair_props.to_state_id(&Block::NETHER_BRICK_STAIRS));
 
         stair_props.facing = HorizontalFacing::West;
         let stair_w =
-            pumpkin_data::BlockState::from_id(stair_props.to_state_id(&Block::NETHER_BRICK_STAIRS));
+            sculith_data::BlockState::from_id(stair_props.to_state_id(&Block::NETHER_BRICK_STAIRS));
 
         for j in 0..=6i32 {
             let k = j + 4;

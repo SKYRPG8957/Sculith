@@ -1,4 +1,4 @@
-use pumpkin_data::translation;
+use sculith_data::translation;
 use sculith_util::PermissionLvl;
 use sculith_util::difficulty::Difficulty;
 use sculith_util::math::position::BlockPos;

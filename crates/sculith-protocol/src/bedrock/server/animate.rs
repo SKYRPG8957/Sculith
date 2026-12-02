@@ -2,7 +2,7 @@
 
 use std::{io::Error, str::FromStr};
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::{
     bedrock::enum_as_str::EnumAsStr,
@@ -78,7 +78,7 @@ impl ToString for ActorSwingSource {
 
 /// Plays animations (arm swing, critical strike particles, waking up) on an actor.
 #[derive(Debug, PacketRead, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::ANIMATE)]
+#[packet(sculith_data::bedrock_packet::ANIMATE)]
 pub struct SAnimate {
     /// Type of animation to display.
     pub action: AnimateAction,

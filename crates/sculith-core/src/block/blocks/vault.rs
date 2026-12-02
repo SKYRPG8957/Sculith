@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::{LadderLikeProperties, VaultLikeProperties, VaultState};
-use pumpkin_data::item::Item;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::{LadderLikeProperties, VaultLikeProperties, VaultState};
+use sculith_data::item::Item;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_macros::sculith_block;
 use sculith_world::world::BlockFlags;
 
 use crate::block::entities::vault::VaultBlockEntity;
@@ -13,7 +13,7 @@ use crate::block::{BlockBehaviour, OnPlaceArgs, PlacedArgs, UseWithItemArgs};
 use crate::entity::EntityBase;
 use crate::world::loot::{LootContextParameters, generate_loot_from_handle};
 
-#[pumpkin_block("minecraft:vault")]
+#[sculith_block("minecraft:vault")]
 pub struct VaultBlock;
 
 impl BlockBehaviour for VaultBlock {

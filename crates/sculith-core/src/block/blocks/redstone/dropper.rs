@@ -13,18 +13,18 @@ use crate::entity::{Entity, EntityBase};
 
 use crate::block::entities::dropper::DropperBlockEntity;
 use crate::block::entities::hopper::HopperBlockEntity;
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::Facing;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::world::WorldEvent;
-use pumpkin_data::{FacingExt, translation};
-use pumpkin_inventory::Inventory;
-use pumpkin_inventory::generic_container_screen_handler::create_generic_3x3;
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
-use pumpkin_inventory::screen_handler::{
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::Facing;
+use sculith_data::entity::EntityType;
+use sculith_data::world::WorldEvent;
+use sculith_data::{FacingExt, translation};
+use sculith_inventory::Inventory;
+use sculith_inventory::generic_container_screen_handler::create_generic_3x3;
+use sculith_inventory::player::player_inventory::PlayerInventory;
+use sculith_inventory::screen_handler::{
     InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::text::TextComponent;
 use sculith_world::tick::TickPriority;
@@ -46,17 +46,17 @@ impl ScreenHandlerFactory for DropperScreenFactory {
     }
 
     fn get_display_name(&self) -> TextComponent {
-        pumpkin_macros::translate_cross!(
+        sculith_macros::translate_cross!(
             translation::java::CONTAINER_DROPPER,
             translation::bedrock::CONTAINER_DROPPER
         )
     }
 }
 
-#[pumpkin_block("minecraft:dropper")]
+#[sculith_block("minecraft:dropper")]
 pub struct DropperBlock;
 
-type DispenserLikeProperties = pumpkin_data::block_properties::DispenserLikeProperties;
+type DispenserLikeProperties = sculith_data::block_properties::DispenserLikeProperties;
 
 fn triangle<R: Rng>(rng: &mut R, min: f64, max: f64) -> f64 {
     (rng.random::<f64>() - rng.random::<f64>()).mul_add(max, min)
@@ -94,8 +94,8 @@ impl BlockBehaviour for DropperBlock {
             player: args.player,
         }) {
             args.player.increment_stat(
-                pumpkin_data::statistic::StatisticCategory::Custom,
-                pumpkin_data::statistic::CustomStatistic::InspectDropper as i32,
+                sculith_data::statistic::StatisticCategory::Custom,
+                sculith_data::statistic::CustomStatistic::InspectDropper as i32,
                 1,
             );
             args.player

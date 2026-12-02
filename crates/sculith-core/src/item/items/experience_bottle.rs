@@ -6,10 +6,10 @@ use crate::entity::player::Player;
 use crate::entity::projectile::experience_bottle::ExperienceBottleEntity;
 use crate::entity::{Entity, EntityBase};
 use crate::item::{ItemBehaviour, ItemMetadata};
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::statistic::StatisticCategory;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::statistic::StatisticCategory;
 use sculith_util::Hand;
 
 const ROLL: f32 = -20.0;

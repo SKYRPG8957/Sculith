@@ -1,7 +1,7 @@
 use crate::entity::player::Player;
 use crate::entity::player::advancement::PlayerAdvancement;
 use crate::entity::player::advancement::predicate::{self, CriterionConditions};
-use pumpkin_data::item_stack::ItemStack;
+use sculith_data::item_stack::ItemStack;
 use sculith_util::math::position::BlockPos;
 
 const CONSUME_ITEM_TRIGGER: &str = "minecraft:consume_item";
@@ -53,7 +53,7 @@ fn matches_durability_change(
             item.matches(item_id, 1, &[])
                 && vehicle_type.as_ref().is_none_or(|expected| {
                     vehicle.is_some_and(|actual| {
-                        expected.matches(pumpkin_data::tag::RegistryKey::EntityType, actual)
+                        expected.matches(sculith_data::tag::RegistryKey::EntityType, actual)
                     })
                 })
         }
@@ -423,10 +423,10 @@ impl Player {
                 let dimension = world.dimension.minecraft_name;
                 let step_pos = BlockPos::new(block_pos.0.x, block_pos.0.y - 1, block_pos.0.z);
                 let step_block = Some(
-                    pumpkin_data::Block::from_state_id(world.get_block_state(&step_pos).id).name,
+                    sculith_data::Block::from_state_id(world.get_block_state(&step_pos).id).name,
                 );
                 let current_block =
-                    pumpkin_data::Block::from_state_id(world.get_block_state(&block_pos).id).name;
+                    sculith_data::Block::from_state_id(world.get_block_state(&block_pos).id).name;
                 let stepping_block = if current_block == "powder_snow" {
                     Some("powder_snow")
                 } else {
@@ -440,7 +440,7 @@ impl Player {
                     .and_then(|guard| {
                         guard
                             .equipment
-                            .get(&pumpkin_data::data_component_impl::EquipmentSlot::FEET)
+                            .get(&sculith_data::data_component_impl::EquipmentSlot::FEET)
                             .filter(|stack| !stack.is_empty())
                             .map(|stack| stack.item.registry_key.to_string())
                     });
@@ -514,7 +514,7 @@ impl Player {
             AdvancementTrigger::EnterBlock { block_id } => {
                 self.trigger_criterion_event("minecraft:enter_block", |cond| match cond {
                     CriterionConditions::EnterBlock(pred) => {
-                        pred.matches(pumpkin_data::tag::RegistryKey::Block, &block_id)
+                        pred.matches(sculith_data::tag::RegistryKey::Block, &block_id)
                     }
                     CriterionConditions::Custom { .. } => true,
                     _ => false,
@@ -684,7 +684,7 @@ impl Player {
                             let Some(actual) = looking_at.as_deref() else {
                                 return false;
                             };
-                            if !expected.matches(pumpkin_data::tag::RegistryKey::EntityType, actual)
+                            if !expected.matches(sculith_data::tag::RegistryKey::EntityType, actual)
                             {
                                 return false;
                             }
@@ -707,7 +707,7 @@ impl Player {
             AdvancementTrigger::SlideDownBlock { block_id } => {
                 self.trigger_criterion_event("minecraft:slide_down_block", |cond| match cond {
                     CriterionConditions::SlideDownBlock(pred) => {
-                        pred.matches(pumpkin_data::tag::RegistryKey::Block, &block_id)
+                        pred.matches(sculith_data::tag::RegistryKey::Block, &block_id)
                     }
                     CriterionConditions::Custom { .. } => true,
                     _ => false,
@@ -845,7 +845,7 @@ impl Player {
                             let Some(actual) = vehicle_type.as_deref() else {
                                 return false;
                             };
-                            if !vt.matches(pumpkin_data::tag::RegistryKey::EntityType, actual) {
+                            if !vt.matches(sculith_data::tag::RegistryKey::EntityType, actual) {
                                 return false;
                             }
                         }
@@ -941,7 +941,7 @@ impl Player {
                         for dy in -8..=8 {
                             for dz in -8..=8 {
                                 let check = BlockPos::new(pos.0.x + dx, pos.0.y + dy, pos.0.z + dz);
-                                if world.get_block(&check) == &pumpkin_data::Block::SCULK_CATALYST {
+                                if world.get_block(&check) == &sculith_data::Block::SCULK_CATALYST {
                                     return true;
                                 }
                             }
@@ -1058,7 +1058,7 @@ impl Player {
                             let Some(actual_v) = vehicle_type.as_deref() else {
                                 return false;
                             };
-                            if !vt.matches(pumpkin_data::tag::RegistryKey::EntityType, actual_v) {
+                            if !vt.matches(sculith_data::tag::RegistryKey::EntityType, actual_v) {
                                 return false;
                             }
                         }
@@ -1066,7 +1066,7 @@ impl Player {
                             let Some(actual_p) = passenger_type.as_deref() else {
                                 return false;
                             };
-                            if !pt.matches(pumpkin_data::tag::RegistryKey::EntityType, actual_p) {
+                            if !pt.matches(sculith_data::tag::RegistryKey::EntityType, actual_p) {
                                 return false;
                             }
                         }

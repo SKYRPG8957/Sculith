@@ -3,7 +3,7 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU32, Ordering},
 };
 
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 
 use super::BlockEntity;
@@ -73,7 +73,7 @@ impl BlockEntity for CommandBlockEntity {
         self.position
     }
 
-    fn from_nbt(nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+    fn from_nbt(nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
     where
         Self: Sized,
     {
@@ -117,10 +117,10 @@ impl BlockEntity for CommandBlockEntity {
 
     fn bedrock_block_actor_data(
         &self,
-        state_id: pumpkin_data::BlockStateId,
+        state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
         let conditional =
-            pumpkin_data::block_properties::CommandBlockProperties::from_state_id(state_id)
+            sculith_data::block_properties::CommandBlockProperties::from_state_id(state_id)
                 .conditional;
         let command = self
             .command

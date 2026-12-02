@@ -5,8 +5,8 @@ use std::{
 };
 
 use bytes::Bytes;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_nbt::{
+use sculith_data::item_stack::ItemStack;
+use sculith_nbt::{
     Nbt,
     compound::NbtCompound,
     deserializer::{NbtReadHelper, NbtReadHelperBedrockDisk},

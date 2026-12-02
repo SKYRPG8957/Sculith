@@ -1,7 +1,7 @@
-use pumpkin_data::recipes::RecipeCategoryTypes;
+use sculith_data::recipes::RecipeCategoryTypes;
 
-use pumpkin_data::item::Item;
-use pumpkin_data::tag::Taggable;
+use sculith_data::item::Item;
+use sculith_data::tag::Taggable;
 
 #[derive(Clone, Debug)]
 pub enum OwnedRecipeIngredient {

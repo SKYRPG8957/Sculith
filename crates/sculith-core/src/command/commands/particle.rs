@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use pumpkin_data::particle::Particle;
-use pumpkin_data::translation;
+use sculith_data::particle::Particle;
+use sculith_data::translation;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_protocol::java::client::play::CParticle;
 use sculith_util::PermissionLvl;

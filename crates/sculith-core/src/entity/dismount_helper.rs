@@ -1,7 +1,7 @@
-use pumpkin_data::block_properties::{CampfireLikeProperties, TrapdoorProperties};
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::tag::{Block as BlockTag, Taggable};
-use pumpkin_data::{Block, BlockState};
+use sculith_data::block_properties::{CampfireLikeProperties, TrapdoorProperties};
+use sculith_data::entity::EntityType;
+use sculith_data::tag::{Block as BlockTag, Taggable};
+use sculith_data::{Block, BlockState};
 use sculith_util::math::boundingbox::{BoundingBox, EntityDimensions};
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;

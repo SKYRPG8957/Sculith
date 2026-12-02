@@ -4,12 +4,12 @@ use crate::entity::EntityBase;
 use crate::entity::player::Player;
 use crate::server::Server;
 use crate::world::World;
-use pumpkin_command::errors::command_syntax_error::CommandSyntaxError;
-use pumpkin_command::errors::error_types::CommandErrorType;
-pub use pumpkin_command::source::{
+use sculith_command::errors::command_syntax_error::CommandSyntaxError;
+use sculith_command::errors::error_types::CommandErrorType;
+pub use sculith_command::source::{
     ResultValueTaker, ReturnValue, ReturnValueCallable, ReturnValueCallback,
 };
-use pumpkin_data::translation;
+use sculith_data::translation;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector2::Vector2;
 use sculith_util::math::vector3::Vector3;
@@ -463,7 +463,7 @@ impl CommandSource {
     }
 }
 
-impl pumpkin_command::source::CommandSource for CommandSource {
+impl sculith_command::source::CommandSource for CommandSource {
     fn send_message(&self, message: TextComponent) {
         self.send_message(message);
     }
@@ -503,12 +503,12 @@ impl pumpkin_command::source::CommandSource for CommandSource {
             .is_none()
         {
             Err(
-                pumpkin_command::argument_types::coordinates::block_pos::NOT_LOADED_ERROR_TYPE
+                sculith_command::argument_types::coordinates::block_pos::NOT_LOADED_ERROR_TYPE
                     .create_without_context(),
             )
         } else if !world.is_in_build_limit(*pos) {
             Err(
-                pumpkin_command::argument_types::coordinates::block_pos::OUT_OF_WORLD_ERROR_TYPE
+                sculith_command::argument_types::coordinates::block_pos::OUT_OF_WORLD_ERROR_TYPE
                     .create_without_context(),
             )
         } else {

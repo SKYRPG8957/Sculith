@@ -1,11 +1,11 @@
 use crate::block::entities::{BlockEntity, block_entity_from_nbt, campfire::CampfireBlockEntity};
 use crossbeam::channel::Receiver;
 use dashmap::DashMap;
-use pumpkin_data::chunk::Biome;
-use pumpkin_data::item::{BedrockItem, BedrockItemVersion};
-use pumpkin_data::packet::CURRENT_MC_VERSION;
-use pumpkin_data::poi_type::PoiType;
 use rayon::prelude::*;
+use sculith_data::chunk::Biome;
+use sculith_data::item::{BedrockItem, BedrockItemVersion};
+use sculith_data::packet::CURRENT_MC_VERSION;
+use sculith_data::poi_type::PoiType;
 use sculith_protocol::bedrock::client::item_registry::{CItemRegistry, ItemData};
 use sculith_protocol::bedrock::client::level_event::{CLevelEvent, LevelEvent};
 use sculith_protocol::bedrock::client::{
@@ -83,7 +83,7 @@ use crate::{
         Entity, EntityBase, effect::bedrock_particles::BedrockEffectParticles, player::Player,
         projectile::regional::regional_thrown_item, r#type::load_static_entity_from_nbt,
     },
-    error::PumpkinError,
+    error::SculithError,
     net::{ClientPlatform, bedrock::BedrockClient, java::JavaClient},
     plugin::{
         block::block_break::BlockBreakEvent,
@@ -99,15 +99,19 @@ pub use explosion::{
     BlockInteraction, DefaultExplosionDamageCalculator, Explosion, ExplosionDamageCalculator,
     ExplosionInteraction, SimpleExplosionDamageCalculator,
 };
-use pumpkin_data::block_properties::{blocks_movement, is_air};
-use pumpkin_data::block_rotation::{Mirror, Rotation};
-use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_data::dimension::Dimension;
-use pumpkin_data::entity::MobCategory;
-use pumpkin_data::fluid::FluidState;
-use pumpkin_data::noise_settings::NoiseSettings;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::{
+use rand::seq::{IndexedRandom, SliceRandom};
+use rand::{RngExt, rng};
+use scoreboard::Scoreboard;
+use sculith_config::BasicConfiguration;
+use sculith_data::block_properties::{blocks_movement, is_air};
+use sculith_data::block_rotation::{Mirror, Rotation};
+use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::dimension::Dimension;
+use sculith_data::entity::MobCategory;
+use sculith_data::fluid::FluidState;
+use sculith_data::noise_settings::NoiseSettings;
+use sculith_data::tag::{self, Taggable};
+use sculith_data::{
     Block, BlockId, BlockStateId,
     entity::{EntityStatus, EntityType},
     fluid::Fluid,
@@ -116,15 +120,11 @@ use pumpkin_data::{
     sound::{Sound, SoundCategory},
     world::{RAW, WorldEvent},
 };
-use pumpkin_data::{BlockDirection, BlockState, HorizontalFacingExt, translation};
-use pumpkin_inventory::Inventory;
-use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
-use pumpkin_inventory::screen_handler::InventoryPlayer;
-use pumpkin_nbt::compound::NbtCompound;
-use rand::seq::{IndexedRandom, SliceRandom};
-use rand::{RngExt, rng};
-use scoreboard::Scoreboard;
-use sculith_config::BasicConfiguration;
+use sculith_data::{BlockDirection, BlockState, HorizontalFacingExt, translation};
+use sculith_inventory::Inventory;
+use sculith_inventory::crafting::recipe_provider::RecipeProvider;
+use sculith_inventory::screen_handler::InventoryPlayer;
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::bedrock::client::set_actor_data::{CSetActorData, PropertySyncData};
 use sculith_protocol::bedrock::client::start_game::{CStartGame, ServerTelemetryData};
 use sculith_protocol::java::client::play::{
@@ -221,13 +221,13 @@ pub mod scoreboard;
 pub mod weather;
 
 pub use environment::EnvironmentAttributes;
-pub use pumpkin_data::environment_attribute::{Activity, MoonPhase};
+pub use sculith_data::environment_attribute::{Activity, MoonPhase};
 
 use crate::world::natural_spawner::{SpawnState, spawn_for_chunk};
 use crate::world::player_touch::{pickup_body, touch_entities};
 pub(crate) use player_touch::pickup_area;
-use pumpkin_data::effect::StatusEffect;
 use sculith_config::lighting::LightingEngineConfig;
+use sculith_data::effect::StatusEffect;
 use sculith_world::chunk::ChunkHeightmapType::{self, MotionBlocking, WorldSurface};
 use uuid::Uuid;
 use weather::Weather;
@@ -249,7 +249,7 @@ fn bedrock_chest_block_actor(
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-impl PumpkinError for GetBlockError {
+impl SculithError for GetBlockError {
     fn is_kick(&self) -> bool {
         false
     }
@@ -1018,7 +1018,7 @@ impl World {
         (java, bedrock)
     }
 
-    pub fn send_add_mob_effect(&self, entity: &Entity, effect: &pumpkin_data::potion::Effect) {
+    pub fn send_add_mob_effect(&self, entity: &Entity, effect: &sculith_data::potion::Effect) {
         let mut flags: i8 = 0;
         if effect.ambient {
             flags |= 0x01;
@@ -1443,7 +1443,7 @@ impl World {
 
         if was_fully_filtered && let Some(sender) = sender_player {
             let filter_notice =
-                TextComponent::translate(pumpkin_data::translation::java::CHAT_FILTERED_FULL, [])
+                TextComponent::translate(sculith_data::translation::java::CHAT_FILTERED_FULL, [])
                     .color_named(sculith_util::text::color::NamedColor::Red)
                     .italic();
             sender.send_system_message(&filter_notice);
@@ -1559,11 +1559,11 @@ impl World {
             let mut buf = Vec::new();
             for meta in [
                 Metadata::new(
-                    pumpkin_data::tracked_data::player::PLAYER_MODE_CUSTOMISATION,
+                    sculith_data::tracked_data::player::PLAYER_MODE_CUSTOMISATION,
                     skin_parts,
                 ),
                 Metadata::new(
-                    pumpkin_data::tracked_data::player::PLAYER_MODE_CUSTOMIZATION_ID,
+                    sculith_data::tracked_data::player::PLAYER_MODE_CUSTOMIZATION_ID,
                     skin_parts,
                 ),
             ] {
@@ -1625,7 +1625,7 @@ impl World {
             offset,
             max_speed,
             particle_count,
-            (pumpkin_data::particle::Particle::Block.to_id() as i32).into(),
+            (sculith_data::particle::Particle::Block.to_id() as i32).into(),
             &data,
         );
         self.broadcast_packet_all(&packet);
@@ -1654,7 +1654,7 @@ impl World {
             offset,
             max_speed,
             particle_count,
-            (pumpkin_data::particle::Particle::Item.to_id() as i32).into(),
+            (sculith_data::particle::Particle::Item.to_id() as i32).into(),
             &data,
         );
         self.broadcast_packet_all(&packet);
@@ -1666,8 +1666,8 @@ impl World {
 
     pub fn play_sound_event(
         &self,
-        sound: &pumpkin_data::data_component_impl::IdOr<
-            pumpkin_data::data_component_impl::SoundEvent,
+        sound: &sculith_data::data_component_impl::IdOr<
+            sculith_data::data_component_impl::SoundEvent,
         >,
         category: SoundCategory,
         position: &Vector3<f64>,
@@ -1677,8 +1677,8 @@ impl World {
 
     pub fn play_sound_event_fine(
         &self,
-        sound: &pumpkin_data::data_component_impl::IdOr<
-            pumpkin_data::data_component_impl::SoundEvent,
+        sound: &sculith_data::data_component_impl::IdOr<
+            sculith_data::data_component_impl::SoundEvent,
         >,
         category: SoundCategory,
         position: &Vector3<f64>,
@@ -1700,8 +1700,8 @@ impl World {
     pub fn play_sound_event_expect(
         &self,
         player: &Player,
-        sound: &pumpkin_data::data_component_impl::IdOr<
-            pumpkin_data::data_component_impl::SoundEvent,
+        sound: &sculith_data::data_component_impl::IdOr<
+            sculith_data::data_component_impl::SoundEvent,
         >,
         category: SoundCategory,
         position: &Vector3<f64>,
@@ -1767,7 +1767,7 @@ impl World {
     /// Spawns a cluster of particles in the world for all players in range.
     pub fn spawn_particles(
         &self,
-        particle: pumpkin_data::particle::Particle,
+        particle: sculith_data::particle::Particle,
         pos: Vector3<f64>,
         count: u32,
         offset: Vector3<f32>,
@@ -2384,7 +2384,7 @@ impl World {
                 if let Some(block_entity) = self.get_block_entity(block_pos)
                     && let Some(nbt) = block_entity.chunk_data_nbt()
                 {
-                    let bytes = pumpkin_nbt::Nbt::from(nbt).write_unnamed();
+                    let bytes = sculith_nbt::Nbt::from(nbt).write_unnamed();
                     Self::broadcast_java_clients(
                         &CBlockEntityData::new(
                             *block_pos,
@@ -2529,8 +2529,8 @@ impl World {
                 for scheduled_tick in batch {
                     let pos = scheduled_tick.position;
                     let block = world.get_block(&pos);
-                    if let Some(pumpkin_block) = world.block_registry.get_pumpkin_block(block.id) {
-                        pumpkin_block.on_scheduled_tick(OnScheduledTickArgs {
+                    if let Some(sculith_block) = world.block_registry.block_behaviour(block.id) {
+                        sculith_block.on_scheduled_tick(OnScheduledTickArgs {
                             world: &world,
                             block,
                             position: &pos,
@@ -2549,8 +2549,8 @@ impl World {
                 for scheduled_tick in batch {
                     let pos = scheduled_tick.position;
                     let fluid = world.get_fluid(&pos);
-                    if let Some(pumpkin_fluid) = world.block_registry.get_pumpkin_fluid(fluid.id) {
-                        pumpkin_fluid.on_scheduled_tick(&world, fluid, &pos);
+                    if let Some(fluid_behaviour) = world.block_registry.fluid_behaviour(fluid.id) {
+                        fluid_behaviour.on_scheduled_tick(&world, fluid, &pos);
                     }
                 }
             });
@@ -2576,10 +2576,9 @@ impl World {
                         };
 
                     if let Some(block) = block
-                        && let Some(pumpkin_block) =
-                            world.block_registry.get_pumpkin_block(block.id)
+                        && let Some(sculith_block) = world.block_registry.block_behaviour(block.id)
                     {
-                        pumpkin_block.random_tick(RandomTickArgs {
+                        sculith_block.random_tick(RandomTickArgs {
                             world: &world,
                             block,
                             position: &pos,
@@ -2587,10 +2586,10 @@ impl World {
                     }
 
                     if let Some(fluid) = fluid
-                        && let Some(pumpkin_fluid) =
-                            world.block_registry.get_pumpkin_fluid(fluid.id)
+                        && let Some(fluid_behaviour) =
+                            world.block_registry.fluid_behaviour(fluid.id)
                     {
-                        pumpkin_fluid.random_tick(fluid, &world, &pos);
+                        fluid_behaviour.random_tick(fluid, &world, &pos);
                     }
                 }
             });
@@ -2835,9 +2834,9 @@ impl World {
                     let fluid = Self::get_fluid_from_state_id(neighbor);
                     if self
                         .block_registry
-                        .get_pumpkin_block(neighbor.to_block_id())
+                        .block_behaviour(neighbor.to_block_id())
                         .is_some()
-                        || self.block_registry.get_pumpkin_fluid(fluid.id).is_some()
+                        || self.block_registry.fluid_behaviour(fluid.id).is_some()
                     {
                         return None;
                     }
@@ -3327,7 +3326,7 @@ impl World {
             let (top_block, top_state_id) = self.get_block_and_state_id(&top_pos);
             let next_snow_state = if top_block == &Block::SNOW {
                 let mut props =
-                    pumpkin_data::block_properties::SnowLikeProperties::from_state_id(top_state_id);
+                    sculith_data::block_properties::SnowLikeProperties::from_state_id(top_state_id);
                 let cap = max_snow_height.min(8) as u8;
                 (props.layers < cap).then(|| {
                     props.layers += 1;
@@ -3363,9 +3362,9 @@ impl World {
             let (below_block, below_state_id) = self.get_block_and_state_id(&below_pos);
             if matches!(
                 below_block.id,
-                pumpkin_data::BlockId::CAULDRON
-                    | pumpkin_data::BlockId::WATER_CAULDRON
-                    | pumpkin_data::BlockId::POWDER_SNOW_CAULDRON
+                sculith_data::BlockId::CAULDRON
+                    | sculith_data::BlockId::WATER_CAULDRON
+                    | sculith_data::BlockId::POWDER_SNOW_CAULDRON
             ) {
                 crate::block::blocks::cauldron::CauldronBlock::handle_precipitation(
                     self,
@@ -3378,7 +3377,7 @@ impl World {
         }
     }
 
-    fn should_freeze_at(&self, biome: &pumpkin_data::biome::Biome, pos: &BlockPos) -> bool {
+    fn should_freeze_at(&self, biome: &sculith_data::biome::Biome, pos: &BlockPos) -> bool {
         if biome
             .weather
             .warm_enough_to_rain(pos.0.x, pos.0.y, pos.0.z, self.sea_level)
@@ -3397,9 +3396,9 @@ impl World {
         }
         let is_water = |neighbor: BlockPos| {
             !self.level.is_chunk_loaded(&neighbor.chunk_position())
-                || pumpkin_data::tag::Taggable::has_tag(
+                || sculith_data::tag::Taggable::has_tag(
                     self.get_fluid(&neighbor),
-                    &pumpkin_data::tag::Fluid::MINECRAFT_WATER,
+                    &sculith_data::tag::Fluid::MINECRAFT_WATER,
                 )
         };
         !(is_water(pos.west())
@@ -3408,7 +3407,7 @@ impl World {
             && is_water(pos.south()))
     }
 
-    fn should_snow_at(&self, biome: &pumpkin_data::biome::Biome, pos: &BlockPos) -> bool {
+    fn should_snow_at(&self, biome: &sculith_data::biome::Biome, pos: &BlockPos) -> bool {
         if !biome.weather.has_precipitation()
             || biome
                 .weather
@@ -3442,9 +3441,9 @@ impl World {
         let difficulty = crate::entity::mob::equipment::RegionalDifficulty::at(self, pos.to_f64());
         let is_trap = self.level_info.load().game_rules.spawn_mobs
             && rng().random::<f64>() < f64::from(difficulty.effective_difficulty) * 0.01
-            && !pumpkin_data::tag::Taggable::has_tag(
+            && !sculith_data::tag::Taggable::has_tag(
                 self.get_block(&pos.down()),
-                &pumpkin_data::tag::Block::MINECRAFT_LIGHTNING_RODS,
+                &sculith_data::tag::Block::MINECRAFT_LIGHTNING_RODS,
             );
         if is_trap {
             let horse = crate::entity::r#type::from_type(
@@ -3992,7 +3991,7 @@ impl World {
         let (groups, entries) = CREATIVE_CONTENT.get_or_init(|| {
             use crate::net::bedrock::play::player_inventory::decode_bedrock_creative_nbt;
 
-            let groups = pumpkin_data::bedrock_creative::CREATIVE_GROUPS
+            let groups = sculith_data::bedrock_creative::CREATIVE_GROUPS
                 .iter()
                 .map(|g| {
                     let creative_category = match g.category {
@@ -4026,7 +4025,7 @@ impl World {
                 })
                 .collect::<Vec<_>>();
 
-            let entries = pumpkin_data::bedrock_creative::CREATIVE_ENTRIES
+            let entries = sculith_data::bedrock_creative::CREATIVE_ENTRIES
                 .iter()
                 .enumerate()
                 .map(|(i, e)| CreativeItemEntryPayload {
@@ -4399,8 +4398,8 @@ impl World {
         {
             let version = client.version.load();
             let mut tags = Vec::new();
-            for &key in pumpkin_data::tag::RegistryKey::NETWORK_KEYS {
-                if pumpkin_data::tag::get_registry_key_tags(version, key)
+            for &key in sculith_data::tag::RegistryKey::NETWORK_KEYS {
+                if sculith_data::tag::get_registry_key_tags(version, key)
                     .is_some_and(|map| !map.is_empty())
                 {
                     tags.push(key);
@@ -4428,14 +4427,14 @@ impl World {
             let mut buf = Vec::new();
             {
                 let meta = Metadata::new(
-                    pumpkin_data::tracked_data::player::PLAYER_MODE_CUSTOMISATION,
+                    sculith_data::tracked_data::player::PLAYER_MODE_CUSTOMISATION,
                     config.skin_parts,
                 );
                 let _ = meta.write(&mut buf, &CURRENT_MC_VERSION);
             };
             {
                 let meta = Metadata::new(
-                    pumpkin_data::tracked_data::player::PLAYER_MODE_CUSTOMIZATION_ID,
+                    sculith_data::tracked_data::player::PLAYER_MODE_CUSTOMIZATION_ID,
                     config.skin_parts,
                 );
                 let _ = meta.write(&mut buf, &CURRENT_MC_VERSION);
@@ -4656,7 +4655,7 @@ impl World {
         let be_offhand_equipment = sculith_protocol::bedrock::client::CMobEquipment {
             target_runtime_id: (from.entity_id() as u64).into(),
             item: (&from.inventory.get_slot(
-                pumpkin_inventory::player::player_inventory::PlayerInventory::OFF_HAND_SLOT,
+                sculith_inventory::player::player_inventory::PlayerInventory::OFF_HAND_SLOT,
             ))
                 .into(),
             slot: 0,
@@ -6235,8 +6234,8 @@ impl World {
             && self.is_in_spawn_protection(player, position)
         {
             player.send_system_message(&TextComponent::translate_cross(
-                pumpkin_data::translation::java::BUILD_SPAWN_PROTECTION,
-                pumpkin_data::translation::java::BUILD_SPAWN_PROTECTION,
+                sculith_data::translation::java::BUILD_SPAWN_PROTECTION,
+                sculith_data::translation::java::BUILD_SPAWN_PROTECTION,
                 [TextComponent::text(player.gameprofile.name.clone())],
             ));
             return None;
@@ -6476,7 +6475,7 @@ impl World {
     #[must_use]
     pub fn get_sky_darken(&self) -> i32 {
         let sky_light_level = self.environment_attributes().get_dimension_value_f32(
-            pumpkin_data::environment_attribute::EnvironmentAttribute::GameplaySkyLightLevel,
+            sculith_data::environment_attribute::EnvironmentAttribute::GameplaySkyLightLevel,
         );
         (15.0 - sky_light_level).clamp(0.0, 15.0) as i32
     }
@@ -6495,7 +6494,7 @@ impl World {
     #[must_use]
     pub fn monsters_burn(&self, pos: &BlockPos) -> bool {
         self.environment_attributes().get_value_bool(
-            pumpkin_data::environment_attribute::EnvironmentAttribute::GameplayMonstersBurn,
+            sculith_data::environment_attribute::EnvironmentAttribute::GameplayMonstersBurn,
             pos,
         )
     }
@@ -6504,7 +6503,7 @@ impl World {
     #[must_use]
     pub fn bees_stay_in_hive(&self, pos: &BlockPos) -> bool {
         self.environment_attributes().get_value_bool(
-            pumpkin_data::environment_attribute::EnvironmentAttribute::GameplayBeesStayInHive,
+            sculith_data::environment_attribute::EnvironmentAttribute::GameplayBeesStayInHive,
             pos,
         )
     }
@@ -6513,7 +6512,7 @@ impl World {
     #[must_use]
     pub fn creaking_active(&self, pos: &BlockPos) -> bool {
         self.environment_attributes().get_value_bool(
-            pumpkin_data::environment_attribute::EnvironmentAttribute::GameplayCreakingActive,
+            sculith_data::environment_attribute::EnvironmentAttribute::GameplayCreakingActive,
             pos,
         )
     }
@@ -6522,7 +6521,7 @@ impl World {
     #[must_use]
     pub fn eyeblossom_open(&self, pos: &BlockPos) -> Option<bool> {
         self.environment_attributes().get_value_tri_state(
-            pumpkin_data::environment_attribute::EnvironmentAttribute::GameplayEyeblossomOpen,
+            sculith_data::environment_attribute::EnvironmentAttribute::GameplayEyeblossomOpen,
             pos,
         )
     }
@@ -6539,7 +6538,7 @@ impl World {
     #[must_use]
     pub fn get_sun_angle(&self, pos: &BlockPos) -> f32 {
         let sun_angle_deg = self.environment_attributes().get_value_f32(
-            pumpkin_data::environment_attribute::EnvironmentAttribute::VisualSunAngle,
+            sculith_data::environment_attribute::EnvironmentAttribute::VisualSunAngle,
             pos,
         );
         sun_angle_deg * (std::f32::consts::PI / 180.0)
@@ -6560,7 +6559,7 @@ impl World {
     #[must_use]
     pub fn can_pillager_patrol_spawn(&self, pos: &BlockPos) -> bool {
         self.environment_attributes().get_value_bool(
-            pumpkin_data::environment_attribute::EnvironmentAttribute::GameplayCanPillagerPatrolSpawn,
+            sculith_data::environment_attribute::EnvironmentAttribute::GameplayCanPillagerPatrolSpawn,
             pos,
         )
     }
@@ -6568,7 +6567,7 @@ impl World {
     #[must_use]
     pub fn surface_slime_spawn_chance(&self, pos: &BlockPos) -> f32 {
         self.environment_attributes().get_value_f32(
-            pumpkin_data::environment_attribute::EnvironmentAttribute::GameplaySurfaceSlimeSpawnChance,
+            sculith_data::environment_attribute::EnvironmentAttribute::GameplaySurfaceSlimeSpawnChance,
             pos,
         )
     }
@@ -6827,7 +6826,7 @@ impl World {
     }
 
     pub fn strike_lightning(self: &Arc<Self>, pos: Vector3<f64>, effect_only: bool) {
-        use pumpkin_data::entity::EntityType;
+        use sculith_data::entity::EntityType;
         use uuid::Uuid;
         let server_ref = self.server.upgrade();
         if let Some(server_ref) = server_ref {
@@ -6999,12 +6998,12 @@ impl World {
     pub fn has_structure_piece_at(
         &self,
         pos: BlockPos,
-        structures: &pumpkin_data::tag::Tag,
+        structures: &sculith_data::tag::Tag,
     ) -> bool {
         let wanted: Vec<_> = structures
             .0
             .iter()
-            .filter_map(|name| pumpkin_data::structures::StructureKeys::from_name(name))
+            .filter_map(|name| sculith_data::structures::StructureKeys::from_name(name))
             .collect();
         self.level
             .world_gen
@@ -7025,18 +7024,18 @@ impl World {
         players.choose(&mut rng()).cloned()
     }
 
-    pub(crate) fn get_fluid_from_state_id(id: BlockStateId) -> &'static pumpkin_data::fluid::Fluid {
+    pub(crate) fn get_fluid_from_state_id(id: BlockStateId) -> &'static sculith_data::fluid::Fluid {
         if let Some(fluid) = Fluid::from_state_id(id) {
             return fluid.to_flowing();
         }
         // These blocks contain source water without a `waterlogged` property.
         if matches!(
             id.to_block_id(),
-            pumpkin_data::BlockId::KELP
-                | pumpkin_data::BlockId::KELP_PLANT
-                | pumpkin_data::BlockId::SEAGRASS
-                | pumpkin_data::BlockId::TALL_SEAGRASS
-                | pumpkin_data::BlockId::BUBBLE_COLUMN
+            sculith_data::BlockId::KELP
+                | sculith_data::BlockId::KELP_PLANT
+                | sculith_data::BlockId::SEAGRASS
+                | sculith_data::BlockId::TALL_SEAGRASS
+                | sculith_data::BlockId::BUBBLE_COLUMN
         ) || id.is_waterlogged()
         {
             &Fluid::FLOWING_WATER
@@ -7058,12 +7057,12 @@ impl World {
 
         if matches!(
             id.to_block_id(),
-            pumpkin_data::BlockId::WATER | pumpkin_data::BlockId::LAVA
+            sculith_data::BlockId::WATER | sculith_data::BlockId::LAVA
         ) {
             // LiquidBlock#getFluidState: source, amounts 7..1, then falling amount 8.
             // The fluid family's first state is not the state of the actual block.
             let level =
-                pumpkin_data::block_properties::WaterLikeProperties::from_state_id(id).level;
+                sculith_data::block_properties::WaterLikeProperties::from_state_id(id).level;
             let amount = if level == 0 || level >= 8 {
                 8
             } else {
@@ -7074,7 +7073,7 @@ impl World {
             state.is_source = level == 0;
             state.is_still = state.is_source;
             state.falling = level >= 8;
-            state.block_state_id = pumpkin_data::block_properties::WaterLikeProperties {
+            state.block_state_id = sculith_data::block_properties::WaterLikeProperties {
                 level: level.min(8),
             }
             .to_state_id(id.to_block());
@@ -7084,7 +7083,7 @@ impl World {
         (fluid, state)
     }
 
-    pub fn get_fluid(&self, position: &BlockPos) -> &'static pumpkin_data::fluid::Fluid {
+    pub fn get_fluid(&self, position: &BlockPos) -> &'static sculith_data::fluid::Fluid {
         let id = self.get_block_state_id(position);
         Self::get_fluid_from_state_id(id)
     }
@@ -7093,8 +7092,8 @@ impl World {
         &self,
         position: &BlockPos,
     ) -> (
-        &'static pumpkin_data::Block,
-        &'static pumpkin_data::fluid::Fluid,
+        &'static sculith_data::Block,
+        &'static sculith_data::fluid::Fluid,
     ) {
         let id = self.get_block_state_id(position);
         (id.to_block(), Self::get_fluid_from_state_id(id))
@@ -7109,9 +7108,9 @@ impl World {
     pub fn fluid_state_has_tag(
         &self,
         position: &BlockPos,
-        tag: &'static pumpkin_data::tag::Tag,
+        tag: &'static sculith_data::tag::Tag,
     ) -> bool {
-        use pumpkin_data::tag::Taggable;
+        use sculith_data::tag::Taggable;
         let (fluid, state) = self.get_fluid_and_fluid_state(position);
         let fluid = if !state.is_source {
             fluid
@@ -7209,8 +7208,8 @@ impl World {
             return;
         }
 
-        if let Some(pumpkin_block) = self.block_registry.get_pumpkin_block(block.id) {
-            pumpkin_block.on_neighbor_update(OnNeighborUpdateArgs {
+        if let Some(sculith_block) = self.block_registry.block_behaviour(block.id) {
+            sculith_block.on_neighbor_update(OnNeighborUpdateArgs {
                 world: self,
                 block,
                 position,
@@ -7220,9 +7219,9 @@ impl World {
         }
 
         if let Some(fluid) = fluid
-            && let Some(pumpkin_fluid) = self.block_registry.get_pumpkin_fluid(fluid.id)
+            && let Some(fluid_behaviour) = self.block_registry.fluid_behaviour(fluid.id)
         {
-            pumpkin_fluid.on_neighbor_update(self, fluid, position, false);
+            fluid_behaviour.on_neighbor_update(self, fluid, position, false);
         }
     }
 
@@ -7364,7 +7363,7 @@ impl World {
             input.state_id
         } else {
             let shaped = self.update_from_neighbor_shapes(input.state_id, pos);
-            if pumpkin_data::block_properties::is_air(shaped) {
+            if sculith_data::block_properties::is_air(shaped) {
                 input.state_id
             } else {
                 shaped
@@ -7687,7 +7686,7 @@ impl World {
         let chunk_pos = block_pos.chunk_position();
 
         if let Some(nbt) = block_entity.chunk_data_nbt() {
-            let bytes = pumpkin_nbt::Nbt::from(nbt.clone()).write_unnamed();
+            let bytes = sculith_nbt::Nbt::from(nbt.clone()).write_unnamed();
             let mut full_nbt = nbt;
             full_nbt.put_string("id", block_entity.resource_location().to_string());
             full_nbt.put_int("x", block_pos.0.x);
@@ -8237,7 +8236,7 @@ impl World {
         if event.cancelled {
             return;
         }
-        if let Some(kind) = pumpkin_data::game_event::GameEvent::from_name(&event.event_key) {
+        if let Some(kind) = sculith_data::game_event::GameEvent::from_name(&event.event_key) {
             self.post_game_event(kind, event.position, context);
         }
     }
@@ -8397,7 +8396,7 @@ impl World {
         chunk.mark_dirty(true);
     }
 
-    pub fn set_custom_data(&self, namespace: &str, key: &str, value: pumpkin_nbt::tag::NbtTag) {
+    pub fn set_custom_data(&self, namespace: &str, key: &str, value: sculith_nbt::tag::NbtTag) {
         let mut custom_data = self
             .custom_data
             .lock()
@@ -8407,7 +8406,7 @@ impl World {
             .child_tags
             .remove(namespace)
             .and_then(|tag| match tag {
-                pumpkin_nbt::tag::NbtTag::Compound(compound) => Some(compound),
+                sculith_nbt::tag::NbtTag::Compound(compound) => Some(compound),
                 _ => None,
             })
             .unwrap_or_default();
@@ -8415,11 +8414,11 @@ impl World {
         namespace_data.child_tags.insert(key.into(), value);
         custom_data.child_tags.insert(
             namespace.into(),
-            pumpkin_nbt::tag::NbtTag::Compound(namespace_data),
+            sculith_nbt::tag::NbtTag::Compound(namespace_data),
         );
     }
 
-    pub fn get_custom_data(&self, namespace: &str, key: &str) -> Option<pumpkin_nbt::tag::NbtTag> {
+    pub fn get_custom_data(&self, namespace: &str, key: &str) -> Option<sculith_nbt::tag::NbtTag> {
         let custom_data = self
             .custom_data
             .lock()
@@ -8437,7 +8436,7 @@ impl World {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
 
-        let Some(pumpkin_nbt::tag::NbtTag::Compound(mut namespace_data)) =
+        let Some(sculith_nbt::tag::NbtTag::Compound(mut namespace_data)) =
             custom_data.child_tags.remove(namespace)
         else {
             return;
@@ -8447,7 +8446,7 @@ impl World {
         if !namespace_data.is_empty() {
             custom_data.child_tags.insert(
                 namespace.into(),
-                pumpkin_nbt::tag::NbtTag::Compound(namespace_data),
+                sculith_nbt::tag::NbtTag::Compound(namespace_data),
             );
         }
     }
@@ -8461,14 +8460,14 @@ impl World {
         pos: &BlockPos,
         namespace: &str,
         key: &str,
-        value: pumpkin_nbt::tag::NbtTag,
+        value: sculith_nbt::tag::NbtTag,
     ) {
         let mut entry = self.custom_block_entity_data.entry(*pos).or_default();
         let mut namespace_data = entry
             .child_tags
             .remove(namespace)
             .and_then(|tag| match tag {
-                pumpkin_nbt::tag::NbtTag::Compound(compound) => Some(compound),
+                sculith_nbt::tag::NbtTag::Compound(compound) => Some(compound),
                 _ => None,
             })
             .unwrap_or_default();
@@ -8476,7 +8475,7 @@ impl World {
         namespace_data.child_tags.insert(key.into(), value);
         entry.child_tags.insert(
             namespace.into(),
-            pumpkin_nbt::tag::NbtTag::Compound(namespace_data),
+            sculith_nbt::tag::NbtTag::Compound(namespace_data),
         );
     }
 
@@ -8485,7 +8484,7 @@ impl World {
         pos: &BlockPos,
         namespace: &str,
         key: &str,
-    ) -> Option<pumpkin_nbt::tag::NbtTag> {
+    ) -> Option<sculith_nbt::tag::NbtTag> {
         self.custom_block_entity_data
             .get(pos)?
             .get(namespace)?
@@ -8496,7 +8495,7 @@ impl World {
 
     pub fn remove_block_entity_custom_data(&self, pos: &BlockPos, namespace: &str, key: &str) {
         if let Some(mut entry) = self.custom_block_entity_data.get_mut(pos) {
-            let Some(pumpkin_nbt::tag::NbtTag::Compound(mut namespace_data)) =
+            let Some(sculith_nbt::tag::NbtTag::Compound(mut namespace_data)) =
                 entry.child_tags.remove(namespace)
             else {
                 return;
@@ -8506,7 +8505,7 @@ impl World {
             if !namespace_data.is_empty() {
                 entry.child_tags.insert(
                     namespace.into(),
-                    pumpkin_nbt::tag::NbtTag::Compound(namespace_data),
+                    sculith_nbt::tag::NbtTag::Compound(namespace_data),
                 );
             }
         }
@@ -8572,8 +8571,8 @@ impl World {
                 } else {
                     format!("minecraft:{key}")
                 };
-                pumpkin_data::loot_table::get_loot_table(key)
-                    .or_else(|| pumpkin_data::loot_table::get_loot_table(&full_key))
+                sculith_data::loot_table::get_loot_table(key)
+                    .or_else(|| sculith_data::loot_table::get_loot_table(&full_key))
                     .map(crate::world::loot::LootTableHandle::Static)
             },
             |server| server.datapack_manager.get_loot_table(key),
@@ -8700,7 +8699,7 @@ fn bedrock_block_breaking_rate(speed: f32) -> i32 {
 /// independent of simulation distance.
 fn natural_spawn_chunk_count(player_chunks: impl Iterator<Item = Vector2<i32>>) -> i32 {
     let offsets =
-        pumpkin_data::chunk_view_lut::get_chebyshev_square(natural_spawner::SPAWN_DISTANCE_CHUNK);
+        sculith_data::chunk_view_lut::get_chebyshev_square(natural_spawner::SPAWN_DISTANCE_CHUNK);
     let mut chunks = FxHashSet::default();
     for center in player_chunks {
         for &(dx, dz) in offsets {
@@ -8771,7 +8770,7 @@ impl WorldPortalExt for WorldPortal {
 
     fn can_place_at(
         &self,
-        block: &pumpkin_data::Block,
+        block: &sculith_data::Block,
         state: &BlockState,
         block_accessor: &dyn BlockAccessor,
         block_pos: &BlockPos,
@@ -8971,12 +8970,12 @@ fn block_entity_nbt(block_entity: &dyn BlockEntity) -> NbtCompound {
 mod tests {
     use std::sync::{Arc, PoisonError};
 
-    use pumpkin_data::{
+    use sculith_data::{
         Block,
         block_properties::{ChestLikeProperties, ChestType, HorizontalFacing, WaterLikeProperties},
         fluid::Fluid,
     };
-    use pumpkin_nbt::compound::NbtCompound;
+    use sculith_nbt::compound::NbtCompound;
     use sculith_util::math::position::BlockPos;
     use sculith_util::math::vector2::Vector2;
     use uuid::Uuid;
@@ -9220,7 +9219,7 @@ mod tests {
 
     #[test]
     fn game_rules_registry() {
-        use pumpkin_data::game_rules::{GameRule, GameRuleRegistry, GameRuleValue};
+        use sculith_data::game_rules::{GameRule, GameRuleRegistry, GameRuleValue};
 
         let mut registry = GameRuleRegistry::default();
         match registry.get(&GameRule::KeepInventory) {
@@ -9265,7 +9264,7 @@ mod tests {
             },
             passive::cow::CowEntity,
         };
-        use pumpkin_data::entity::EntityType;
+        use sculith_data::entity::EntityType;
         use sculith_util::math::{vector2::Vector2, vector3::Vector3};
         use sculith_world::{chunk::ChunkData, world::BlockFlags};
         use std::sync::Arc;
@@ -9358,7 +9357,7 @@ mod tests {
             },
             passive::cow::CowEntity,
         };
-        use pumpkin_data::{dimension::Dimension, entity::EntityType};
+        use sculith_data::{dimension::Dimension, entity::EntityType};
         use sculith_util::math::{vector2::Vector2, vector3::Vector3};
         use std::sync::Arc;
         for unload in [false, true] {
@@ -9418,7 +9417,7 @@ mod tests {
         use crate::entity::{
             Entity, EntityBase, ai::test_support::world, boss::wither::WitherEntity,
         };
-        use pumpkin_data::entity::EntityType;
+        use sculith_data::entity::EntityType;
         use sculith_util::math::vector3::Vector3;
         use std::sync::Arc;
         let folder = tempfile::tempdir()?;
@@ -9474,7 +9473,7 @@ mod tests {
     async fn passive_cadence_selects_persistent_categories_by_world_age()
     -> Result<(), Box<dyn std::error::Error>> {
         use crate::world::natural_spawner::SpawnState;
-        use pumpkin_data::entity::MobCategory;
+        use sculith_data::entity::MobCategory;
 
         let folder = tempfile::tempdir()?;
         let world = crate::entity::ai::test_support::world(&folder);

@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::entity::{EntityStatus, EntityType};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::entity::{EntityStatus, EntityType};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
 
 use crate::{

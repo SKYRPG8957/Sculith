@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use pumpkin_data::block_properties::{NetherWartLikeProperties, blocks_movement};
-use pumpkin_data::dimension::Dimension;
-use pumpkin_data::{Block, BlockDirection, BlockId, BlockState, BlockStateId, Enchantment};
 use rand::RngExt;
+use sculith_data::block_properties::{NetherWartLikeProperties, blocks_movement};
+use sculith_data::dimension::Dimension;
+use sculith_data::{Block, BlockDirection, BlockId, BlockState, BlockStateId, Enchantment};
 use sculith_util::GameMode;
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;

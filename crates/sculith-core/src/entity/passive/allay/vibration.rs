@@ -1,10 +1,10 @@
-use pumpkin_data::{
+use sculith_data::{
     BlockDirection,
     game_event::{GameEvent, PositionSourceType},
     particle::Particle,
     tag::{self, Taggable},
 };
-use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_protocol::{codec::var_int::VarInt, java::client::play::CParticle, ser::WritingError};
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 use uuid::Uuid;
@@ -359,7 +359,7 @@ mod tests {
         Entity,
         ai::{brain::memory::types, test_support::world},
     };
-    use pumpkin_data::entity::EntityType;
+    use sculith_data::entity::EntityType;
 
     #[test]
     fn entity_destination_particle_matches_vanilla_stream_codec() -> Result<(), WritingError> {
@@ -388,7 +388,7 @@ mod tests {
         let origin = BlockPos::new(2, 64, 2).to_centered_f64();
         world.set_block_state(
             &blocker,
-            pumpkin_data::Block::STONE.default_state.id,
+            sculith_data::Block::STONE.default_state.id,
             sculith_world::world::BlockFlags::empty(),
         );
         VibrationListener(&allay).handle_game_event(
@@ -410,7 +410,7 @@ mod tests {
         );
         world.set_block_state(
             &blocker,
-            pumpkin_data::Block::WHITE_WOOL.default_state.id,
+            sculith_data::Block::WHITE_WOOL.default_state.id,
             sculith_world::world::BlockFlags::empty(),
         );
         VibrationListener(&allay).handle_game_event(

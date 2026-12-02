@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use pumpkin_data::BlockState;
-use pumpkin_data::enchantment::{LevelBasedValue, ReplaceDiskPredicate};
-use pumpkin_data::game_event::GameEvent;
+use sculith_data::BlockState;
+use sculith_data::enchantment::{LevelBasedValue, ReplaceDiskPredicate};
+use sculith_data::game_event::GameEvent;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::world::BlockFlags;

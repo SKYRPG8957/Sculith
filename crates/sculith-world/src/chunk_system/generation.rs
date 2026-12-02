@@ -96,8 +96,8 @@ mod tests {
     };
     use crate::generation::get_world_gen;
     use crate::world::WorldPortalExt;
-    use pumpkin_data::BlockStateId;
-    use pumpkin_data::dimension::Dimension;
+    use sculith_data::BlockStateId;
+    use sculith_data::dimension::Dimension;
     use sculith_util::world_seed::Seed;
     use std::sync::Arc;
 
@@ -105,8 +105,8 @@ mod tests {
     impl WorldPortalExt for BlockRegistry {
         fn can_place_at(
             &self,
-            _block: &pumpkin_data::Block,
-            _state: &pumpkin_data::BlockState,
+            _block: &sculith_data::Block,
+            _state: &sculith_data::BlockState,
             _block_accessor: &dyn crate::world::BlockAccessor,
             _block_pos: &sculith_util::math::position::BlockPos,
         ) -> bool {
@@ -115,26 +115,26 @@ mod tests {
 
         fn mirror(
             &self,
-            block: &pumpkin_data::Block,
+            block: &sculith_data::Block,
             state_id: BlockStateId,
-            mirror: pumpkin_data::Mirror,
-        ) -> &'static pumpkin_data::BlockState {
+            mirror: sculith_data::Mirror,
+        ) -> &'static sculith_data::BlockState {
             block.mirror(state_id, mirror)
         }
 
         fn rotate(
             &self,
-            block: &pumpkin_data::Block,
+            block: &sculith_data::Block,
             state_id: BlockStateId,
-            rotation: pumpkin_data::Rotation,
-        ) -> &'static pumpkin_data::BlockState {
+            rotation: sculith_data::Rotation,
+        ) -> &'static sculith_data::BlockState {
             block.rotate(state_id, rotation)
         }
 
         fn spawn_mobs_for_chunk_generation(
             &self,
             _cache: &mut dyn crate::generation::proto_chunk::GenerationCache,
-            _biome: &'static pumpkin_data::chunk::Biome,
+            _biome: &'static sculith_data::chunk::Biome,
             _chunk_x: i32,
             _chunk_z: i32,
         ) {
@@ -144,8 +144,8 @@ mod tests {
     #[test]
     fn nether_lighting_clears_stale_sky_light_and_preserves_block_light() {
         use crate::chunk_system::Cache;
-        use pumpkin_data::Block;
         use sculith_config::lighting::LightingEngineConfig;
+        use sculith_data::Block;
 
         let dimension = Dimension::THE_NETHER;
         let world_gen = get_world_gen(
@@ -196,11 +196,11 @@ mod tests {
         for (dimension, terrain_state) in [
             (
                 Dimension::THE_NETHER,
-                pumpkin_data::Block::NETHERRACK.default_state.id,
+                sculith_data::Block::NETHERRACK.default_state.id,
             ),
             (
                 Dimension::THE_END,
-                pumpkin_data::Block::END_STONE.default_state.id,
+                sculith_data::Block::END_STONE.default_state.id,
             ),
         ] {
             let seed = Seed(42);
@@ -295,16 +295,16 @@ mod tests {
                         .get_block_state(&sculith_util::math::vector3::Vector3::new(x, y, z))
                         .to_block_id();
                     if [
-                        pumpkin_data::Block::DEEPSLATE_BRICKS.id,
-                        pumpkin_data::Block::POLISHED_DEEPSLATE.id,
-                        pumpkin_data::Block::REINFORCED_DEEPSLATE.id,
-                        pumpkin_data::Block::SCULK.id,
+                        sculith_data::Block::DEEPSLATE_BRICKS.id,
+                        sculith_data::Block::POLISHED_DEEPSLATE.id,
+                        sculith_data::Block::REINFORCED_DEEPSLATE.id,
+                        sculith_data::Block::SCULK.id,
                     ]
                     .contains(&block)
                     {
                         city_blocks += 1;
                     }
-                    if block == pumpkin_data::Block::JIGSAW.id {
+                    if block == sculith_data::Block::JIGSAW.id {
                         jigsaw_blocks += 1;
                     }
                 }
@@ -345,15 +345,15 @@ mod tests {
                         .get_block_state(&sculith_util::math::vector3::Vector3::new(x, y, z))
                         .to_block_id();
                     if [
-                        pumpkin_data::Block::DARK_OAK_LOG.id,
-                        pumpkin_data::Block::DARK_OAK_PLANKS.id,
-                        pumpkin_data::Block::DARK_OAK_FENCE.id,
+                        sculith_data::Block::DARK_OAK_LOG.id,
+                        sculith_data::Block::DARK_OAK_PLANKS.id,
+                        sculith_data::Block::DARK_OAK_FENCE.id,
                     ]
                     .contains(&block)
                     {
                         outpost_blocks += 1;
                     }
-                    if block == pumpkin_data::Block::JIGSAW.id {
+                    if block == sculith_data::Block::JIGSAW.id {
                         jigsaw_blocks += 1;
                     }
                 }
@@ -439,7 +439,7 @@ mod tests {
 
         for (x, y, z) in [(1173, 70, -1311), (1173, 70, -1305)] {
             let state = chunk.get_block_state(&sculith_util::math::vector3::Vector3::new(x, y, z));
-            assert_eq!(state.to_block_id(), pumpkin_data::Block::GRASS_BLOCK.id);
+            assert_eq!(state.to_block_id(), sculith_data::Block::GRASS_BLOCK.id);
         }
 
         let cage_chunk = generate_single_chunk(
@@ -454,6 +454,6 @@ mod tests {
         };
         let state =
             cage_chunk.get_block_state(&sculith_util::math::vector3::Vector3::new(1183, 68, -1330));
-        assert_eq!(state.to_block_id(), pumpkin_data::Block::GRASS_BLOCK.id);
+        assert_eq!(state.to_block_id(), sculith_data::Block::GRASS_BLOCK.id);
     }
 }

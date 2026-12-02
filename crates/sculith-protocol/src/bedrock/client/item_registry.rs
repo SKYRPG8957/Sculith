@@ -1,5 +1,5 @@
-use pumpkin_macros::packet;
-use pumpkin_nbt::NbtCompound;
+use sculith_macros::packet;
+use sculith_nbt::NbtCompound;
 
 use crate::{
     codec::var_int::VarInt,
@@ -8,7 +8,7 @@ use crate::{
 
 /// Sent by the server to register custom and vanilla item identifiers with their component definitions.
 #[derive(PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::ITEM_REGISTRY)]
+#[packet(sculith_data::bedrock_packet::ITEM_REGISTRY)]
 pub struct CItemRegistry {
     // https://mojang.github.io/bedrock-protocol-docs/docs/ItemRegistryPacket.html
     /// List of registered item definitions and their component NBT data.
@@ -37,7 +37,7 @@ pub struct ItemData {
 
 /// The registered item definitions as parsed from the Bedrock wire payload.
 #[derive(PacketRead)]
-#[packet(pumpkin_data::bedrock_packet::ITEM_REGISTRY)]
+#[packet(sculith_data::bedrock_packet::ITEM_REGISTRY)]
 pub struct CItemRegistryPayload {
     pub items: Vec<RegisteredItem>,
 }
@@ -53,7 +53,7 @@ pub struct RegisteredItem {
 
 #[cfg(test)]
 mod tests {
-    use pumpkin_nbt::Nbt;
+    use sculith_nbt::Nbt;
 
     use super::*;
 

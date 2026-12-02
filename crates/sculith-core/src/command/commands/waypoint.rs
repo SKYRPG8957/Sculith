@@ -1,4 +1,4 @@
-use pumpkin_data::translation;
+use sculith_data::translation;
 use sculith_protocol::java::client::play::{CWaypoint, WaypointIcon};
 use sculith_util::PermissionLvl;
 use sculith_util::math::position::BlockPos;
@@ -25,7 +25,7 @@ impl CommandExecutor for ListExecutor {
         let dimension = world.dimension.minecraft_name.to_string();
 
         context.source.send_feedback(
-            pumpkin_macros::translate_cross!(
+            sculith_macros::translate_cross!(
                 translation::java::COMMANDS_WAYPOINT_LIST_EMPTY,
                 translation::java::COMMANDS_WAYPOINT_LIST_EMPTY,
                 TextComponent::text(dimension)
@@ -85,7 +85,7 @@ impl CommandExecutor for ColorExecutor {
             ColorAction::Named => {
                 let color = TeamColorArgumentType::get(context, "color")?;
                 context.source.send_feedback(
-                    pumpkin_macros::translate_cross!(
+                    sculith_macros::translate_cross!(
                         translation::java::COMMANDS_WAYPOINT_MODIFY_COLOR,
                         translation::java::COMMANDS_WAYPOINT_MODIFY_COLOR,
                         TextComponent::text(color.name()).color_named(color)
@@ -97,7 +97,7 @@ impl CommandExecutor for ColorExecutor {
                 let rgb = HexColorArgumentType::get(context, "color")?;
                 let hex_str = format!("{:02X}{:02X}{:02X}", rgb.red, rgb.green, rgb.blue);
                 context.source.send_feedback(
-                    pumpkin_macros::translate_cross!(
+                    sculith_macros::translate_cross!(
                         translation::java::COMMANDS_WAYPOINT_MODIFY_COLOR,
                         translation::java::COMMANDS_WAYPOINT_MODIFY_COLOR,
                         TextComponent::text(hex_str)
@@ -107,7 +107,7 @@ impl CommandExecutor for ColorExecutor {
             }
             ColorAction::Reset => {
                 context.source.send_feedback(
-                    pumpkin_macros::translate_cross!(
+                    sculith_macros::translate_cross!(
                         translation::java::COMMANDS_WAYPOINT_MODIFY_COLOR_RESET,
                         translation::java::COMMANDS_WAYPOINT_MODIFY_COLOR_RESET
                     ),
@@ -160,7 +160,7 @@ impl CommandExecutor for StyleExecutor {
         }
 
         context.source.send_feedback(
-            pumpkin_macros::translate_cross!(
+            sculith_macros::translate_cross!(
                 translation::java::COMMANDS_WAYPOINT_MODIFY_STYLE,
                 translation::java::COMMANDS_WAYPOINT_MODIFY_STYLE
             ),

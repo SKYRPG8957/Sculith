@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::play::RESET_SCORE;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::RESET_SCORE;
+use sculith_macros::java_packet;
 
 use crate::ClientPacket;
 use crate::ser::NetworkWriteExt;

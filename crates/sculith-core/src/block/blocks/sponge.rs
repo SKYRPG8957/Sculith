@@ -1,16 +1,16 @@
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::math::vector3::Vector3;
 use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 
 use crate::block::{BlockBehaviour, OnNeighborUpdateArgs, PlacedArgs};
-use pumpkin_data::particle::Particle;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::{Block, BlockStateId};
+use sculith_data::particle::Particle;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::{Block, BlockStateId};
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::BlockFlags;
 
-#[pumpkin_block("minecraft:sponge")]
+#[sculith_block("minecraft:sponge")]
 pub struct SpongeBlock;
 
 impl SpongeBlock {
@@ -102,7 +102,7 @@ impl BlockBehaviour for SpongeBlock {
     }
 }
 
-#[pumpkin_block("minecraft:wet_sponge")]
+#[sculith_block("minecraft:wet_sponge")]
 pub struct WetSpongeBlock;
 
 impl BlockBehaviour for WetSpongeBlock {

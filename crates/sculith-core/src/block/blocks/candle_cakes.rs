@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockState, BlockStateId,
     block_properties::CandleCakeProperties,
     game_event::GameEvent,
@@ -8,7 +8,7 @@ use pumpkin_data::{
     item_stack::ItemStack,
     sound::{Sound, SoundCategory},
 };
-use pumpkin_macros::pumpkin_block_from_tag;
+use sculith_macros::sculith_block_from_tag;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::{BlockAccessor, BlockFlags};
 
@@ -58,7 +58,7 @@ pub fn candle_from_cake(block: &Block) -> &'static Item {
         .map_or(&Item::CANDLE, |index| CANDLE_MAP[index].0)
 }
 
-#[pumpkin_block_from_tag("minecraft:candle_cakes")]
+#[sculith_block_from_tag("minecraft:candle_cakes")]
 pub struct CandleCakeBlock;
 
 impl CandleCakeBlock {

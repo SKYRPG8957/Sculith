@@ -1,6 +1,6 @@
 use std::io::{Error, ErrorKind, Write};
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::{
     MAX_PACKET_DATA_SIZE,
@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// Encoded column, optional cache references and chunk payload sent to a Bedrock client.
-#[packet(pumpkin_data::bedrock_packet::LEVEL_CHUNK)]
+#[packet(sculith_data::bedrock_packet::LEVEL_CHUNK)]
 pub struct CLevelChunkPayload<'a> {
     pub chunk_x: VarInt,
     pub chunk_z: VarInt,

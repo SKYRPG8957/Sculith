@@ -4,19 +4,19 @@ use std::sync::{
 };
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::BlockState;
-use pumpkin_data::chicken_sound_variant::ChickenSoundVariant;
-use pumpkin_data::chicken_variant::ChickenVariant;
-use pumpkin_data::data_component::DataComponent;
-use pumpkin_data::data_component_impl::{
+use rand::RngExt;
+use sculith_data::BlockState;
+use sculith_data::chicken_sound_variant::ChickenSoundVariant;
+use sculith_data::chicken_variant::ChickenVariant;
+use sculith_data::data_component::DataComponent;
+use sculith_data::data_component_impl::{
     ChickenSoundVariantImpl, ChickenVariantImpl, DataComponentImpl,
 };
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::Sound;
-use pumpkin_nbt::compound::NbtCompound;
-use rand::RngExt;
+use sculith_data::entity::EntityType;
+use sculith_data::game_event::GameEvent;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::Sound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_util::math::position::BlockPos;
 
@@ -91,7 +91,7 @@ impl ChickenEntity {
                 3,
                 Box::new(TemptGoal::with_tag(
                     1.0,
-                    &pumpkin_data::tag::Item::MINECRAFT_CHICKEN_FOOD,
+                    &sculith_data::tag::Item::MINECRAFT_CHICKEN_FOOD,
                     false,
                 )),
             );
@@ -143,7 +143,7 @@ impl ChickenEntity {
         self.variant.store(raw_id, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::chicken::DATA_VARIANT_ID,
+            sculith_data::tracked_data::chicken::DATA_VARIANT_ID,
             VarInt(i32::from(raw_id)),
         );
     }
@@ -153,7 +153,7 @@ impl ChickenEntity {
             .store(sound_variant as u8, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::chicken::DATA_SOUND_VARIANT_ID,
+            sculith_data::tracked_data::chicken::DATA_SOUND_VARIANT_ID,
             VarInt(sound_variant as u8 as i32),
         );
     }
@@ -177,10 +177,10 @@ impl AgeableMob for ChickenEntity {
 
 impl Animal for ChickenEntity {
     fn is_food(&self, item_stack: &ItemStack) -> bool {
-        use pumpkin_data::tag::Taggable;
+        use sculith_data::tag::Taggable;
         item_stack
             .item
-            .has_tag(&pumpkin_data::tag::Item::MINECRAFT_CHICKEN_FOOD)
+            .has_tag(&sculith_data::tag::Item::MINECRAFT_CHICKEN_FOOD)
     }
 
     fn get_breed_offspring(&self, partner: &dyn EntityBase) -> Arc<dyn EntityBase> {
@@ -349,14 +349,14 @@ impl Mob for ChickenEntity {
         let entity = self.get_entity();
         let is_baby = entity.age.load(Ordering::Relaxed) < 0;
         if is_baby {
-            entity.set_synced_data(pumpkin_data::tracked_data::chicken::BABY_ID, true);
+            entity.set_synced_data(sculith_data::tracked_data::chicken::BABY_ID, true);
         }
         entity.set_synced_data(
-            pumpkin_data::tracked_data::chicken::DATA_VARIANT_ID,
+            sculith_data::tracked_data::chicken::DATA_VARIANT_ID,
             VarInt(self.variant.load(Ordering::Relaxed) as i32),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::chicken::DATA_SOUND_VARIANT_ID,
+            sculith_data::tracked_data::chicken::DATA_SOUND_VARIANT_ID,
             VarInt(self.sound_variant.load(Ordering::Relaxed) as i32),
         );
     }

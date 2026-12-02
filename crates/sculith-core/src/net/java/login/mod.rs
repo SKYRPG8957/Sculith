@@ -1,5 +1,5 @@
 use arc_swap::ArcSwap;
-use pumpkin_data::{packet::CURRENT_MC_VERSION, translation};
+use sculith_data::{packet::CURRENT_MC_VERSION, translation};
 use sculith_protocol::{
     ConnectionState, Label, Link, LinkType,
     java::client::{

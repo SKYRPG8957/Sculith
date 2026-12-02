@@ -1,11 +1,11 @@
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::tag::Taggable;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::tag::Taggable;
 use std::sync::Arc;
 
-use pumpkin_data::BlockState;
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_data::potion::Effect;
-use pumpkin_data::sound::Sound;
+use sculith_data::BlockState;
+use sculith_data::effect::StatusEffect;
+use sculith_data::potion::Effect;
+use sculith_data::sound::Sound;
 use sculith_util::math::position::BlockPos;
 
 use crate::entity::{
@@ -34,7 +34,7 @@ impl Mob for WitherSkeletonEntity {
     fn can_hold_item(&self, stack: &ItemStack) -> bool {
         !stack
             .item
-            .has_tag(&pumpkin_data::tag::Item::MINECRAFT_WITHER_SKELETON_DISLIKED_WEAPONS)
+            .has_tag(&sculith_data::tag::Item::MINECRAFT_WITHER_SKELETON_DISLIKED_WEAPONS)
     }
 
     fn wants_to_pick_up(&self, stack: &ItemStack) -> bool {

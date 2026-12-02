@@ -15,7 +15,7 @@
 //!
 //! ```ignore
 //! use sculith_world::generation::structure::template::{TemplateCache, TemplatePiece};
-//! use pumpkin_data::Rotation;
+//! use sculith_data::Rotation;
 //!
 //! // Load a template from the cache
 //! let template = TemplateCache::get("igloo/top").expect("Template not found");
@@ -30,10 +30,10 @@ pub mod processor;
 mod structure_template;
 mod template_piece;
 
-use pumpkin_data::BlockStateId;
-use pumpkin_data::Mirror;
-use pumpkin_data::Rotation;
-use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use sculith_data::BlockStateId;
+use sculith_data::Mirror;
+use sculith_data::Rotation;
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_util::math::vector3::Vector3;
 use sculith_util::random::{RandomImpl, hash_block_pos, legacy_rand::LegacyRand};
 
@@ -48,7 +48,7 @@ pub use processor::{
     StructureProcessor, clear_dynamic_processors, load_processor_list,
     register_dynamic_processor_list,
 };
-pub use pumpkin_data::{BlockState, Mirror as BlockMirror, Rotation as BlockRotation};
+pub use sculith_data::{BlockState, Mirror as BlockMirror, Rotation as BlockRotation};
 pub use structure_template::{
     JigsawBlockInfo, Palette, PaletteEntry, SimplePalette, StructureBlockInfo, StructureEntityInfo,
     StructurePlaceSettings, StructureTemplate, TemplateBlock, TemplateEntity,
@@ -177,7 +177,7 @@ pub fn place_template_with_options(
         let world_pos = Vector3::new(wx, wy, wz);
 
         if apply_waterlogging
-            && placer.get_block_state(&world_pos).to_block_id() == pumpkin_data::Block::WATER.id
+            && placer.get_block_state(&world_pos).to_block_id() == sculith_data::Block::WATER.id
             && let Some(waterlogged_state) = state.set_waterlogged(true)
         {
             state = waterlogged_state;
@@ -207,14 +207,14 @@ pub fn place_template_with_options(
             continue;
         }
         // Legacy pool elements ignore air after jigsaw replacement and custom processors.
-        if skip_air && state.id.to_block_id() == pumpkin_data::Block::AIR.id {
+        if skip_air && state.id.to_block_id() == sculith_data::Block::AIR.id {
             continue;
         }
 
         placer.set_block_state(&Vector3::new(wx, wy, wz), state);
 
         // Create block entities for interactive blocks (furnaces, chests, etc.)
-        let final_block = pumpkin_data::Block::from_id(state.id.to_block_id());
+        let final_block = sculith_data::Block::from_id(state.id.to_block_id());
         let block_entity_id = get_block_entity_id(final_block.name);
         if block_entity_nbt.is_some() || block_entity_id.is_some() {
             let fallback_id = block_entity_id.unwrap_or(final_block.name);
@@ -376,7 +376,7 @@ pub(crate) fn get_block_entity_id(block_name: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::Block;
+    use sculith_data::Block;
 
     struct CollectingPlacer(Vec<BlockStateId>);
 

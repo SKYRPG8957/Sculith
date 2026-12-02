@@ -1,7 +1,7 @@
 #![allow(clippy::print_stdout, clippy::needless_pass_by_value)]
 
 use crate::generation::{generator::WorldGenerator, get_world_gen, proto_chunk::ProtoChunk};
-use pumpkin_data::dimension::Dimension;
+use sculith_data::dimension::Dimension;
 use sculith_util::world_seed::Seed;
 
 #[derive(serde::Deserialize)]

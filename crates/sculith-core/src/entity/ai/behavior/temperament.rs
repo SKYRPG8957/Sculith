@@ -1,4 +1,4 @@
-use pumpkin_data::entity::MobCategory;
+use sculith_data::entity::MobCategory;
 
 /// How a mob treats players by default.
 ///
@@ -27,7 +27,7 @@ impl Temperament {
 #[cfg(test)]
 mod tests {
     use super::Temperament;
-    use pumpkin_data::entity::MobCategory;
+    use sculith_data::entity::MobCategory;
 
     #[test]
     fn neutral_monster_is_neutral() {

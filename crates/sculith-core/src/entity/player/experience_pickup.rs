@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use pumpkin_data::{enchantment::Enchantment, item_stack::ItemStack};
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
+use sculith_data::{enchantment::Enchantment, item_stack::ItemStack};
+use sculith_inventory::player::player_inventory::PlayerInventory;
 
 use crate::net::bedrock::BedrockClient;
 use crate::server::{Server, TickDeadline};

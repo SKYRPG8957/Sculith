@@ -3,9 +3,9 @@ use crate::block::{
     UseWithItemArgs, registry::BlockActionResult,
 };
 use crate::world::World;
-use pumpkin_data::block_properties::RedstoneOreLikeProperties;
-use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_data::{Block, BlockId};
+use sculith_data::block_properties::RedstoneOreLikeProperties;
+use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::{Block, BlockId};
 use sculith_util::Hand;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::BlockFlags;

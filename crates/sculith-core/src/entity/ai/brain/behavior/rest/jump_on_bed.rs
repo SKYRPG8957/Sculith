@@ -1,5 +1,5 @@
-use pumpkin_data::tag::{Block as BlockTag, Taggable};
 use rand::RngExt;
+use sculith_data::tag::{Block as BlockTag, Taggable};
 use sculith_util::math::position::BlockPos;
 
 use super::super::super::BrainTick;

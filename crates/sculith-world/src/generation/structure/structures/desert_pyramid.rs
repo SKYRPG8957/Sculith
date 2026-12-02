@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockState,
     block_properties::{HorizontalFacing, WhiteWoolStairsLikeProperties},
 };
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::{
     BlockDirection, HeightMap,
     math::{block_box::BlockBox, position::BlockPos},

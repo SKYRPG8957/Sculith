@@ -2,8 +2,8 @@ use std::io::Write;
 
 use crate::ser::NetworkWriteExt;
 use crate::{ClientPacket, VarInt, WritingError};
-use pumpkin_data::packet::clientbound::play::WAYPOINT;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::WAYPOINT;
+use sculith_macros::java_packet;
 use sculith_util::math::position::BlockPos;
 use sculith_util::version::JavaMinecraftVersion;
 use uuid::Uuid;

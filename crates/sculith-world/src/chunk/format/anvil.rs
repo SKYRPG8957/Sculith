@@ -158,7 +158,7 @@ impl Compression {
                 Some(Self::ZLIB_ID)
             }
             _ if data.starts_with(b"LZ4Block") => Some(Self::LZ4_ID),
-            [pumpkin_nbt::COMPOUND_ID, ..] => Some(Self::NO_COMPRESSION_ID),
+            [sculith_nbt::COMPOUND_ID, ..] => Some(Self::NO_COMPRESSION_ID),
             _ => None,
         }
     }

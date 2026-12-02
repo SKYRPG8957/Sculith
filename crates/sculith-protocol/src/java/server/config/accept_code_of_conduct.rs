@@ -1,5 +1,5 @@
-use pumpkin_data::packet::serverbound::config::ACCEPT_CODE_OF_CONDUCT;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::config::ACCEPT_CODE_OF_CONDUCT;
+use sculith_macros::java_packet;
 
 use crate::{ServerPacket, ser::ReadingError};
 use sculith_util::version::JavaMinecraftVersion;

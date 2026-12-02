@@ -1,12 +1,12 @@
 use crate::{entity::EntityBase, world::World};
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::data_component::DataComponent;
-use pumpkin_data::data_component_impl::{EnchantmentsImpl, MaxStackSizeImpl, get};
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::recipes::{CookingRecipeKind, get_cooking_recipe_with_ingredient};
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{BlockState, Enchantment};
+use sculith_data::damage::DamageType;
+use sculith_data::data_component::DataComponent;
+use sculith_data::data_component_impl::{EnchantmentsImpl, MaxStackSizeImpl, get};
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::recipes::{CookingRecipeKind, get_cooking_recipe_with_ingredient};
+use sculith_data::tag::Taggable;
+use sculith_data::{BlockState, Enchantment};
 pub use sculith_util::loot_table::{
     DynamicLootCondition, DynamicLootEntry, DynamicLootEntryKind, DynamicLootFunction,
     DynamicLootPool, DynamicLootTable, LootBonusFormula, LootCondition, LootEntityTarget,
@@ -20,7 +20,7 @@ mod predicates;
 
 /// Checks whether the original tool excludes every possible drop without rolling loot.
 fn has_no_drops_for_tool(table: &LootTable, tool: &ItemStack) -> bool {
-    let has_silk_touch = tool.get_enchantment_level(&pumpkin_data::Enchantment::SILK_TOUCH) > 0;
+    let has_silk_touch = tool.get_enchantment_level(&sculith_data::Enchantment::SILK_TOUCH) > 0;
     let has_shears = tool.item == &Item::SHEARS;
     let impossible = |condition| match condition {
         LootCondition::Never => true,
@@ -194,7 +194,7 @@ pub struct LootContextParameters<'a> {
 }
 
 fn attacker_enchantment_level(params: &LootContextParameters<'_>, name: &str) -> i32 {
-    let enchantment = pumpkin_data::Enchantment::from_name(name);
+    let enchantment = sculith_data::Enchantment::from_name(name);
     let Some(enchantment) = enchantment else {
         return 0;
     };
@@ -216,7 +216,7 @@ fn attacker_enchantment_level(params: &LootContextParameters<'_>, name: &str) ->
 }
 
 fn tool_enchantment_level(params: &LootContextParameters<'_>, name: &str) -> i32 {
-    pumpkin_data::Enchantment::from_name(name)
+    sculith_data::Enchantment::from_name(name)
         .and_then(|enchantment| {
             params
                 .tool
@@ -611,8 +611,8 @@ pub fn evaluate_predicate(predicate_name: &str, params: &LootContextParameters<'
     {
         return evaluate_predicate_value(&val, params);
     }
-    pumpkin_data::loot_table::get_loot_predicate(&full_key)
-        .or_else(|| pumpkin_data::loot_table::get_loot_predicate(predicate_name))
+    sculith_data::loot_table::get_loot_predicate(&full_key)
+        .or_else(|| sculith_data::loot_table::get_loot_predicate(predicate_name))
         .is_some_and(|val| evaluate_predicate_value(val, params))
 }
 
@@ -622,7 +622,7 @@ pub fn evaluate_predicate_value(
     params: &LootContextParameters<'_>,
 ) -> bool {
     sculith_util::loot_table::parser::parse_condition_with_predicates(value, &|name| {
-        pumpkin_data::loot_table::get_loot_predicate(name).cloned()
+        sculith_data::loot_table::get_loot_predicate(name).cloned()
     })
     .map_or_else(
         || {
@@ -634,12 +634,12 @@ pub fn evaluate_predicate_value(
         },
         |cond| {
             let has_silk_touch = params.tool.as_ref().is_some_and(|tool| {
-                tool.get_enchantment_level(&pumpkin_data::Enchantment::SILK_TOUCH) > 0
+                tool.get_enchantment_level(&sculith_data::Enchantment::SILK_TOUCH) > 0
             });
             let has_shears = params
                 .tool
                 .as_ref()
-                .is_some_and(|tool| tool.item.id == pumpkin_data::item::Item::SHEARS.id);
+                .is_some_and(|tool| tool.item.id == sculith_data::item::Item::SHEARS.id);
             let mut rng = Xoroshiro::from_seed(rand::random());
             check_dynamic_condition(&cond, has_silk_touch, has_shears, params, &mut rng)
         },
@@ -653,8 +653,8 @@ pub fn get_loot_table(key: &str) -> Option<LootTableHandle> {
     } else {
         format!("minecraft:{key}")
     };
-    pumpkin_data::loot_table::get_loot_table(key)
-        .or_else(|| pumpkin_data::loot_table::get_loot_table(&full_key))
+    sculith_data::loot_table::get_loot_table(key)
+        .or_else(|| sculith_data::loot_table::get_loot_table(&full_key))
         .map(LootTableHandle::Static)
 }
 
@@ -671,7 +671,7 @@ pub fn generate_loot_from_handle(
 }
 
 fn place_items_in_chest(
-    inventory: &std::sync::Arc<dyn pumpkin_inventory::Inventory>,
+    inventory: &std::sync::Arc<dyn sculith_inventory::Inventory>,
     mut items_to_place: Vec<ItemStack>,
     seed: i64,
 ) {
@@ -703,7 +703,7 @@ fn place_items_in_chest(
 }
 
 pub fn fill_chest_inventory_handle(
-    inventory: &std::sync::Arc<dyn pumpkin_inventory::Inventory>,
+    inventory: &std::sync::Arc<dyn sculith_inventory::Inventory>,
     handle: &LootTableHandle,
     seed: i64,
     params: &LootContextParameters<'_>,
@@ -713,7 +713,7 @@ pub fn fill_chest_inventory_handle(
 }
 
 pub fn fill_chest_inventory(
-    inventory: &std::sync::Arc<dyn pumpkin_inventory::Inventory>,
+    inventory: &std::sync::Arc<dyn sculith_inventory::Inventory>,
     table: &LootTable,
     seed: i64,
 ) {
@@ -771,10 +771,10 @@ fn shuffle_and_split_items(
 
 pub(crate) fn add_stew_effect(
     stack: &mut ItemStack,
-    effect: &pumpkin_data::effect::StatusEffect,
+    effect: &sculith_data::effect::StatusEffect,
     duration: i32,
 ) {
-    use pumpkin_data::data_component_impl::{SuspiciousStewEffect, SuspiciousStewEffectsImpl};
+    use sculith_data::data_component_impl::{SuspiciousStewEffect, SuspiciousStewEffectsImpl};
     let duration = if effect.instantaneous {
         duration
     } else {

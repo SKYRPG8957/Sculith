@@ -3,7 +3,7 @@ use sha2::{Digest, Sha256};
 use std::cell::RefCell;
 use std::sync::LazyLock;
 
-use pumpkin_data::chunk::{Biome, BiomeTree, NETHER_BIOME_SOURCE, OVERWORLD_BIOME_SOURCE};
+use sculith_data::chunk::{Biome, BiomeTree, NETHER_BIOME_SOURCE, OVERWORLD_BIOME_SOURCE};
 
 use crate::generation::noise::router::multi_noise_sampler::MultiNoiseSampler;
 pub mod end;
@@ -14,7 +14,7 @@ pub use position_finder::{
     Climate, ClimateSampler, DistanceMetric, FittestPositionFinder, FittestPositionFinderResult,
     ParameterList, RTree, RTreeLeaf, RTreeNode, RTreeSubTree, SpawnFinder, SpawnFinderResult,
 };
-pub use pumpkin_data::chunk::{
+pub use sculith_data::chunk::{
     Parameter, ParameterPoint, ParameterRange, TargetPoint, quantize_coord, unquantize_coord,
 };
 
@@ -341,13 +341,13 @@ impl ActiveBiomeSupplier {
     #[must_use]
     pub fn from_biome_source(
         source: Option<&crate::world_info::BiomeSource>,
-        dimension: &pumpkin_data::dimension::Dimension,
+        dimension: &sculith_data::dimension::Dimension,
     ) -> Self {
         match source {
             Some(crate::world_info::BiomeSource::Fixed { biome, .. }) => {
                 let clean = biome.strip_prefix("minecraft:").unwrap_or(biome);
-                let resolved = pumpkin_data::biome::Biome::from_name(clean)
-                    .unwrap_or(&pumpkin_data::biome::Biome::PLAINS);
+                let resolved = sculith_data::biome::Biome::from_name(clean)
+                    .unwrap_or(&sculith_data::biome::Biome::PLAINS);
                 Self::Fixed(FixedBiomeSupplier::new(resolved))
             }
             Some(crate::world_info::BiomeSource::WithPreset { preset, .. }) => {
@@ -373,10 +373,10 @@ impl ActiveBiomeSupplier {
     }
 
     #[must_use]
-    pub fn from_dimension(dimension: &pumpkin_data::dimension::Dimension) -> Self {
-        if dimension == &pumpkin_data::dimension::Dimension::THE_END {
+    pub fn from_dimension(dimension: &sculith_data::dimension::Dimension) -> Self {
+        if dimension == &sculith_data::dimension::Dimension::THE_END {
             Self::End(end::TheEndBiomeSupplier)
-        } else if dimension == &pumpkin_data::dimension::Dimension::THE_NETHER {
+        } else if dimension == &sculith_data::dimension::Dimension::THE_NETHER {
             Self::MultiNoise(MultiNoiseBiomeSupplier::NETHER)
         } else {
             Self::MultiNoise(MultiNoiseBiomeSupplier::OVERWORLD)
@@ -396,7 +396,7 @@ pub fn hash_seed(seed: u64) -> i64 {
 
 #[cfg(test)]
 mod test {
-    use pumpkin_data::{chunk::Biome, dimension::Dimension};
+    use sculith_data::{chunk::Biome, dimension::Dimension};
     use serde::Deserialize;
 
     use crate::{

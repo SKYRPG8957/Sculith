@@ -1,5 +1,5 @@
-use pumpkin_data::noise_router::WrapperType;
 use rustc_hash::FxHashMap;
+use sculith_data::noise_router::WrapperType;
 use sculith_util::math::vector3::Vector3;
 
 use crate::generation::{biome_coords, positions::chunk_pos};

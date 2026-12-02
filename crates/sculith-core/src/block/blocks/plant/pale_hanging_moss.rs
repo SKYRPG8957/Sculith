@@ -1,7 +1,7 @@
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockStateId, block_properties::PaleHangingMossLikeProperties,
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::{
     tick::TickPriority,
@@ -13,7 +13,7 @@ use crate::block::{
     OnScheduledTickArgs,
 };
 
-#[pumpkin_block("minecraft:pale_hanging_moss")]
+#[sculith_block("minecraft:pale_hanging_moss")]
 pub struct PaleHangingMossBlock;
 
 impl PaleHangingMossBlock {

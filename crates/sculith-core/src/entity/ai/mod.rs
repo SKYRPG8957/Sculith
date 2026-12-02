@@ -14,8 +14,8 @@ pub(crate) mod test_support {
     use std::sync::{Arc, Weak};
 
     use arc_swap::ArcSwap;
-    use pumpkin_data::dimension::Dimension;
     use sculith_config::world::LevelConfig;
+    use sculith_data::dimension::Dimension;
     use sculith_util::world_seed::Seed;
     use sculith_world::{level::Level, world_info::LevelData};
 

@@ -3,10 +3,10 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use pumpkin_data::BlockState;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::Sound;
+use sculith_data::BlockState;
+use sculith_data::entity::EntityType;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::Sound;
 use sculith_util::math::position::BlockPos;
 
 use crate::entity::ai::behavior::hunting::{self, Hunt};
@@ -102,7 +102,7 @@ impl PolarBearEntity {
         self.standing.store(standing, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::polar_bear::DATA_STANDING_ID,
+            sculith_data::tracked_data::polar_bear::DATA_STANDING_ID,
             standing,
         );
     }
@@ -155,10 +155,10 @@ impl Mob for PolarBearEntity {
         let entity = self.get_entity();
         let is_baby = entity.age.load(Ordering::Relaxed) < 0;
         if is_baby {
-            entity.set_synced_data(pumpkin_data::tracked_data::polar_bear::DATA_BABY_ID, true);
+            entity.set_synced_data(sculith_data::tracked_data::polar_bear::DATA_BABY_ID, true);
         }
         entity.set_synced_data(
-            pumpkin_data::tracked_data::polar_bear::DATA_STANDING_ID,
+            sculith_data::tracked_data::polar_bear::DATA_STANDING_ID,
             self.is_standing(),
         );
     }

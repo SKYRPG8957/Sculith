@@ -1,8 +1,8 @@
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::{damage::DamageType, sound::Sound};
+use sculith_data::entity::EntityType;
+use sculith_data::{damage::DamageType, sound::Sound};
 
 use crate::entity::ai::behavior::hunting::{self, Hunt};
 use crate::entity::ai::target_match::TargetMatch;

@@ -1,6 +1,6 @@
 use std::sync::Weak;
 
-use pumpkin_data::tag::{self, Taggable};
+use sculith_data::tag::{self, Taggable};
 use sculith_util::math::position::BlockPos;
 
 use super::move_to_target_pos::{MoveToTargetPos, MoveToTargetPosGoal};

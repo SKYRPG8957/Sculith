@@ -1,6 +1,6 @@
 use crate::entity::player::Player;
 use crate::item::{ItemBehaviour, ItemMetadata};
-use pumpkin_data::tag;
+use sculith_data::tag;
 use sculith_util::GameMode;
 
 pub struct SwordItem;

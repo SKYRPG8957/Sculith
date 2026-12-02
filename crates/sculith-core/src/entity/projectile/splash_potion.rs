@@ -8,8 +8,8 @@ use crate::{
     },
     server::Server,
 };
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::{Block, BlockId};
+use sculith_data::item_stack::ItemStack;
+use sculith_data::{Block, BlockId};
 use sculith_protocol::bedrock::client::level_event::{CLevelEvent, LevelEvent};
 use sculith_protocol::bedrock::client::set_actor_data::{
     MetadataValue, SyncedActorDataList, entity_data_key,
@@ -39,7 +39,7 @@ impl SplashPotionEntity {
 
         Self {
             thrown,
-            item_stack: RwLock::new(ItemStack::new(1, &pumpkin_data::item::Item::SPLASH_POTION)),
+            item_stack: RwLock::new(ItemStack::new(1, &sculith_data::item::Item::SPLASH_POTION)),
         }
     }
 
@@ -48,7 +48,7 @@ impl SplashPotionEntity {
         thrown.entity.set_velocity(Vector3::new(0.0, 0.1, 0.0));
         Self {
             thrown,
-            item_stack: RwLock::new(ItemStack::new(1, &pumpkin_data::item::Item::SPLASH_POTION)),
+            item_stack: RwLock::new(ItemStack::new(1, &sculith_data::item::Item::SPLASH_POTION)),
         }
     }
 
@@ -66,23 +66,23 @@ impl SplashPotionEntity {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Some(potion) = stack
-            .get_data_component::<pumpkin_data::data_component_impl::PotionContentsImpl>()
+            .get_data_component::<sculith_data::data_component_impl::PotionContentsImpl>()
             .and_then(|contents| contents.potion_id)
             .and_then(|id| u8::try_from(id).ok())
-            .and_then(pumpkin_data::potion::Potion::from_id)
+            .and_then(sculith_data::potion::Potion::from_id)
         else {
             return false;
         };
-        let (names, ids) = pumpkin_data::tag::Potion::MINECRAFT_HURTS_WATER_SENSITIVE_ENTITIES;
+        let (names, ids) = sculith_data::tag::Potion::MINECRAFT_HURTS_WATER_SENSITIVE_ENTITIES;
         names.contains(&potion.name) || ids.contains(&u16::from(potion.id))
     }
 }
 
 fn is_water_potion(stack: &ItemStack) -> bool {
     stack
-        .get_data_component::<pumpkin_data::data_component_impl::PotionContentsImpl>()
+        .get_data_component::<sculith_data::data_component_impl::PotionContentsImpl>()
         .and_then(|pc| pc.potion_id)
-        == Some(pumpkin_data::potion::Potion::WATER.id as i32)
+        == Some(sculith_data::potion::Potion::WATER.id as i32)
 }
 
 /// Extinguishes fire (including soul fire) at the hit position and its four horizontal neighbors.
@@ -139,7 +139,7 @@ impl EntityBase for SplashPotionEntity {
 
         // Sync the item stack
         entity.set_synced_data(
-            pumpkin_data::tracked_data::splash_potion::ITEM_STACK,
+            sculith_data::tracked_data::splash_potion::ITEM_STACK,
             sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer::from(stack.clone()),
         );
     }
@@ -186,7 +186,7 @@ impl EntityBase for SplashPotionEntity {
         // Send impact entity status (plays break particles)
         world.send_entity_status(
             self.get_entity(),
-            pumpkin_data::entity::EntityStatus::Death,
+            sculith_data::entity::EntityStatus::Death,
             sculith_protocol::bedrock::server::actor_event::ActorEventID::Death,
         );
 
@@ -195,8 +195,8 @@ impl EntityBase for SplashPotionEntity {
 
         // Play splash particles
         let has_instant = effects.iter().any(|(e, _, _, _, _, _)| {
-            e.id == pumpkin_data::effect::StatusEffect::INSTANT_DAMAGE.id
-                || e.id == pumpkin_data::effect::StatusEffect::INSTANT_HEALTH.id
+            e.id == sculith_data::effect::StatusEffect::INSTANT_DAMAGE.id
+                || e.id == sculith_data::effect::StatusEffect::INSTANT_HEALTH.id
         });
         let event_id = if has_instant { 2007 } else { 2002 };
 
@@ -234,7 +234,7 @@ impl EntityBase for SplashPotionEntity {
                     entity.damage_with_context(
                         entity.as_ref(),
                         1.0,
-                        pumpkin_data::damage::DamageType::INDIRECT_MAGIC,
+                        sculith_data::damage::DamageType::INDIRECT_MAGIC,
                         None,
                         Some(self),
                         owner.as_deref(),

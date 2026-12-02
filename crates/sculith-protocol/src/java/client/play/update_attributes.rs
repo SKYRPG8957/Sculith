@@ -1,8 +1,8 @@
 use std::io::Write;
 
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::packet::clientbound::play::UPDATE_ATTRIBUTES;
-use pumpkin_macros::java_packet;
+use sculith_data::attributes::Attributes;
+use sculith_data::packet::clientbound::play::UPDATE_ATTRIBUTES;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 use crate::codec::var_int::VarInt;
@@ -405,8 +405,8 @@ impl<'a> ServerPacket<'a> for CUpdateAttributes {
 
 #[cfg(test)]
 mod tests {
-    use pumpkin_data::attributes::Attributes;
-    use pumpkin_data::packet::clientbound::play::UPDATE_ATTRIBUTES;
+    use sculith_data::attributes::Attributes;
+    use sculith_data::packet::clientbound::play::UPDATE_ATTRIBUTES;
     use sculith_util::version::JavaMinecraftVersion;
 
     use crate::{ClientPacket, VarInt, packet::MultiVersionJavaPacket, ser::NetworkReadExt};

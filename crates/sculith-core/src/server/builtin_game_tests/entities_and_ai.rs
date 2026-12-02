@@ -1,5 +1,5 @@
-use pumpkin_data::Block;
-use pumpkin_gametest::{GameTestHelper, GameTestResult};
+use sculith_data::Block;
+use sculith_gametest::{GameTestHelper, GameTestResult};
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 
 use super::build_stone_floor;

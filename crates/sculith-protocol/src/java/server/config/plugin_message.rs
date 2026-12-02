@@ -1,5 +1,5 @@
-use pumpkin_data::packet::serverbound::config::CUSTOM_PAYLOAD;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::config::CUSTOM_PAYLOAD;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 use crate::{ReadingError, ServerPacket, ser::NetworkReadSliceExt};

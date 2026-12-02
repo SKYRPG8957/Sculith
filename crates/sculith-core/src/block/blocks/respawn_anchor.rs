@@ -1,10 +1,10 @@
 use crate::world::{Explosion, ExplosionInteraction};
-use pumpkin_data::block_properties::RespawnAnchorLikeProperties;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::item::Item;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::{BlockState, translation};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::block_properties::RespawnAnchorLikeProperties;
+use sculith_data::damage::DamageType;
+use sculith_data::item::Item;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::{BlockState, translation};
+use sculith_macros::sculith_block;
 use sculith_world::world::BlockFlags;
 
 use crate::block::registry::BlockActionResult;
@@ -15,7 +15,7 @@ use crate::block::{
 /// Vanilla `RespawnAnchorBlock.MAX_CHARGES`.
 const MAX_CHARGES: u8 = 4;
 
-#[pumpkin_block("minecraft:respawn_anchor")]
+#[sculith_block("minecraft:respawn_anchor")]
 pub struct RespawnAnchorBlock;
 
 impl BlockBehaviour for RespawnAnchorBlock {
@@ -24,7 +24,7 @@ impl BlockBehaviour for RespawnAnchorBlock {
         let mut props = RespawnAnchorLikeProperties::from_state_id(state_id);
 
         if args.item_stack.item.id != Item::GLOWSTONE.id || props.charges >= MAX_CHARGES {
-            if *args.equipment_slot == pumpkin_data::data_component_impl::EquipmentSlot::MAIN_HAND
+            if *args.equipment_slot == sculith_data::data_component_impl::EquipmentSlot::MAIN_HAND
                 && args.player.inventory().off_hand_item().item.id == Item::GLOWSTONE.id
                 && props.charges < MAX_CHARGES
             {
@@ -40,7 +40,7 @@ impl BlockBehaviour for RespawnAnchorBlock {
             BlockFlags::NOTIFY_ALL,
         );
         args.world.emit_game_event(
-            pumpkin_data::game_event::GameEvent::BlockChange.name(),
+            sculith_data::game_event::GameEvent::BlockChange.name(),
             args.position.to_centered_f64(),
         );
 
@@ -89,7 +89,7 @@ impl BlockBehaviour for RespawnAnchorBlock {
                 &pos.to_f64(),
             );
 
-            player.send_system_message(&pumpkin_macros::translate_cross!(
+            player.send_system_message(&sculith_macros::translate_cross!(
                 translation::java::BLOCK_MINECRAFT_SET_SPAWN,
                 translation::bedrock::TILE_BED_RESPAWNSET
             ));

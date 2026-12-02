@@ -2,7 +2,7 @@ use crate::{
     ServerPacket,
     ser::{NetworkReadExt, ReadingError},
 };
-use pumpkin_data::packet::serverbound::play::{PUNCH, SWING};
+use sculith_data::packet::serverbound::play::{PUNCH, SWING};
 use sculith_util::version::JavaMinecraftVersion;
 
 use crate::VarInt;

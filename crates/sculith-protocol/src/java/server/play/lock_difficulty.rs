@@ -1,5 +1,5 @@
-use pumpkin_data::packet::serverbound::play::LOCK_DIFFICULTY;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::LOCK_DIFFICULTY;
+use sculith_macros::java_packet;
 
 use crate::{
     ServerPacket,

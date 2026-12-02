@@ -1,0 +1,34 @@
+[package]
+name = "sculith-wasm-host-v0_1"
+version.workspace = true
+description = "Sculith WebAssembly plugin host for API v0.1."
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+sculith-core.workspace = true
+sculith-wasm-host-common.workspace = true
+sculith-config.workspace = true
+sculith-data = { workspace = true, features = ["default"] }
+sculith-inventory.workspace = true
+sculith-macros.workspace = true
+sculith-nbt.workspace = true
+sculith-protocol = { workspace = true, features = ["default"] }
+sculith-util.workspace = true
+sculith-world.workspace = true
+bytes.workspace = true
+rand.workspace = true
+serde_json.workspace = true
+sysinfo.workspace = true
+time = { workspace = true, features = ["parsing", "macros", "local-offset"] }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "sync", "time"] }
+tracing.workspace = true
+uuid.workspace = true
+wasmtime = { workspace = true }
+
+[lints]
+workspace = true

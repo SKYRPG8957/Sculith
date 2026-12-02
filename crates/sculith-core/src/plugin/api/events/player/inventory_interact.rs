@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
 use crate::entity::player::Player;
-use pumpkin_data::{item_stack::ItemStack, screen::WindowType};
-use pumpkin_inventory::screen_handler::ClickType;
-use pumpkin_macros::{Event, cancellable};
+use sculith_data::{item_stack::ItemStack, screen::WindowType};
+use sculith_inventory::screen_handler::ClickType;
+use sculith_macros::{Event, cancellable};
 
 use super::PlayerEvent;
 

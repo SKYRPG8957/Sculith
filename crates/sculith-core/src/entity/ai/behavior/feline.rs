@@ -2,8 +2,8 @@
 
 use std::sync::Weak;
 
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::tag;
+use sculith_data::entity::EntityType;
+use sculith_data::tag;
 
 use crate::entity::ai::behavior::fleeing::Flee;
 use crate::entity::ai::goal::breed::BreedGoal;

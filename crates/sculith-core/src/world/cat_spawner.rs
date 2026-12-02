@@ -1,10 +1,10 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::poi_type::PoiType;
-use pumpkin_data::tag;
 use rand::RngExt;
+use sculith_data::entity::EntityType;
+use sculith_data::poi_type::PoiType;
+use sculith_data::tag;
 use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;

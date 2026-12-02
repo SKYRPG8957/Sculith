@@ -65,7 +65,7 @@ pub struct TextComponentBase {
 impl TextComponentBase {
     /// Converts this component to an NBT compound tag for the latest Minecraft version.
     #[must_use]
-    pub fn to_nbt_compound(&self) -> pumpkin_nbt::NbtCompound {
+    pub fn to_nbt_compound(&self) -> sculith_nbt::NbtCompound {
         self.to_nbt_compound_for_version(&JavaMinecraftVersion::V_26_3)
     }
 
@@ -75,8 +75,8 @@ impl TextComponentBase {
     pub fn to_nbt_compound_for_version(
         &self,
         version: &JavaMinecraftVersion,
-    ) -> pumpkin_nbt::NbtCompound {
-        let mut compound = pumpkin_nbt::NbtCompound::new();
+    ) -> sculith_nbt::NbtCompound {
+        let mut compound = sculith_nbt::NbtCompound::new();
         match &*self.content {
             TextContent::Text { text } => {
                 compound.put_string("text", text.to_string());
@@ -176,7 +176,7 @@ impl TextComponentBase {
         }
 
         if let Some(ref click) = self.style.click_event {
-            let mut click_tag = pumpkin_nbt::NbtCompound::new();
+            let mut click_tag = sculith_nbt::NbtCompound::new();
             match click {
                 ClickEvent::OpenUrl { url } => {
                     click_tag.put_string("action", "open_url".to_string());
@@ -245,7 +245,7 @@ impl TextComponentBase {
         }
 
         if let Some(ref hover) = self.style.hover_event {
-            let mut hover_tag = pumpkin_nbt::NbtCompound::new();
+            let mut hover_tag = sculith_nbt::NbtCompound::new();
             if *version >= JavaMinecraftVersion::V_1_21_5 {
                 match hover {
                     HoverEvent::ShowText { value } => {
@@ -311,7 +311,7 @@ impl TextComponentBase {
                         components,
                     } => {
                         hover_tag.put_string("action", "show_item".to_string());
-                        let mut contents = pumpkin_nbt::NbtCompound::new();
+                        let mut contents = sculith_nbt::NbtCompound::new();
                         contents.put_string("id", id.to_string());
                         if let Some(cnt) = count {
                             contents.put_int("count", *cnt);
@@ -323,7 +323,7 @@ impl TextComponentBase {
                     }
                     HoverEvent::ShowEntity { id, uuid, name } => {
                         hover_tag.put_string("action", "show_entity".to_string());
-                        let mut contents = pumpkin_nbt::NbtCompound::new();
+                        let mut contents = sculith_nbt::NbtCompound::new();
                         contents.put_string("type", id.to_string());
                         contents.put_string("id", uuid.to_string());
                         if let Some(n) = name {
@@ -401,15 +401,15 @@ impl TextComponentBase {
     pub fn to_nbt_tag_for_version(
         &self,
         version: &JavaMinecraftVersion,
-    ) -> pumpkin_nbt::tag::NbtTag {
+    ) -> sculith_nbt::tag::NbtTag {
         if *version >= JavaMinecraftVersion::V_1_20_3
             && self.style.is_empty()
             && self.extra.is_empty()
             && let TextContent::Text { text } = &*self.content
         {
-            pumpkin_nbt::tag::NbtTag::String(text.to_string().into_boxed_str())
+            sculith_nbt::tag::NbtTag::String(text.to_string().into_boxed_str())
         } else {
-            pumpkin_nbt::tag::NbtTag::Compound(self.to_nbt_compound_for_version(version))
+            sculith_nbt::tag::NbtTag::Compound(self.to_nbt_compound_for_version(version))
         }
     }
 
@@ -906,7 +906,7 @@ impl TextComponentBase {
     }
 }
 
-fn nbt_compound_to_json(compound: &pumpkin_nbt::NbtCompound) -> serde_json::Value {
+fn nbt_compound_to_json(compound: &sculith_nbt::NbtCompound) -> serde_json::Value {
     let map = compound
         .child_tags
         .iter()
@@ -915,27 +915,27 @@ fn nbt_compound_to_json(compound: &pumpkin_nbt::NbtCompound) -> serde_json::Valu
     serde_json::Value::Object(map)
 }
 
-fn nbt_tag_to_json(tag: &pumpkin_nbt::tag::NbtTag) -> serde_json::Value {
+fn nbt_tag_to_json(tag: &sculith_nbt::tag::NbtTag) -> serde_json::Value {
     match tag {
-        pumpkin_nbt::tag::NbtTag::End => serde_json::Value::Null,
-        pumpkin_nbt::tag::NbtTag::Byte(b) => serde_json::json!(*b),
-        pumpkin_nbt::tag::NbtTag::Short(s) => serde_json::json!(*s),
-        pumpkin_nbt::tag::NbtTag::Int(i) => serde_json::json!(*i),
-        pumpkin_nbt::tag::NbtTag::Long(l) => serde_json::json!(*l),
-        pumpkin_nbt::tag::NbtTag::Float(f) => serde_json::json!(*f),
-        pumpkin_nbt::tag::NbtTag::Double(d) => serde_json::json!(*d),
-        pumpkin_nbt::tag::NbtTag::ByteArray(arr) => {
+        sculith_nbt::tag::NbtTag::End => serde_json::Value::Null,
+        sculith_nbt::tag::NbtTag::Byte(b) => serde_json::json!(*b),
+        sculith_nbt::tag::NbtTag::Short(s) => serde_json::json!(*s),
+        sculith_nbt::tag::NbtTag::Int(i) => serde_json::json!(*i),
+        sculith_nbt::tag::NbtTag::Long(l) => serde_json::json!(*l),
+        sculith_nbt::tag::NbtTag::Float(f) => serde_json::json!(*f),
+        sculith_nbt::tag::NbtTag::Double(d) => serde_json::json!(*d),
+        sculith_nbt::tag::NbtTag::ByteArray(arr) => {
             serde_json::Value::Array(arr.iter().map(|&x| serde_json::json!(x)).collect())
         }
-        pumpkin_nbt::tag::NbtTag::String(s) => serde_json::Value::String(s.to_string()),
-        pumpkin_nbt::tag::NbtTag::List(list) => {
+        sculith_nbt::tag::NbtTag::String(s) => serde_json::Value::String(s.to_string()),
+        sculith_nbt::tag::NbtTag::List(list) => {
             serde_json::Value::Array(list.iter().map(nbt_tag_to_json).collect())
         }
-        pumpkin_nbt::tag::NbtTag::Compound(c) => nbt_compound_to_json(c),
-        pumpkin_nbt::tag::NbtTag::IntArray(arr) => {
+        sculith_nbt::tag::NbtTag::Compound(c) => nbt_compound_to_json(c),
+        sculith_nbt::tag::NbtTag::IntArray(arr) => {
             serde_json::Value::Array(arr.iter().map(|&x| serde_json::json!(x)).collect())
         }
-        pumpkin_nbt::tag::NbtTag::LongArray(arr) => {
+        sculith_nbt::tag::NbtTag::LongArray(arr) => {
             serde_json::Value::Array(arr.iter().map(|&x| serde_json::json!(x)).collect())
         }
     }
@@ -1335,7 +1335,7 @@ impl TextComponent {
 
     /// Parses a text component from its NBT representation
     #[must_use]
-    pub fn from_nbt(tag: &pumpkin_nbt::tag::NbtTag) -> Self {
+    pub fn from_nbt(tag: &sculith_nbt::tag::NbtTag) -> Self {
         Self::deserialize(nbt_de::TagDeserializer(tag)).unwrap_or_else(|_| Self::empty())
     }
 
@@ -1365,7 +1365,7 @@ impl TextComponent {
     /// A new `TextComponent` that will be translated on the client.
     #[deprecated(
         since = "0.1.0",
-        note = "Use the `pumpkin_macros::translate_java!` macro instead for compile-time translation key and parameter checking."
+        note = "Use the `sculith_macros::translate_java!` macro instead for compile-time translation key and parameter checking."
     )]
     #[must_use]
     pub fn translate<K: Into<Cow<'static, str>>, W: Into<Vec<Self>>>(key: K, with: W) -> Self {
@@ -1391,7 +1391,7 @@ impl TextComponent {
     /// A new `TextComponent` that will be translated natively on both clients.
     #[deprecated(
         since = "0.1.0",
-        note = "Use the `pumpkin_macros::translate_cross!` macro instead for compile-time translation key and parameter checking."
+        note = "Use the `sculith_macros::translate_cross!` macro instead for compile-time translation key and parameter checking."
     )]
     #[must_use]
     pub fn translate_cross<
@@ -1584,7 +1584,7 @@ impl TextComponent {
 impl TextComponent {
     /// Creates a player sprite component.
     #[must_use]
-    pub fn player_sprite(profile: pumpkin_nbt::NbtCompound, hat: bool) -> Self {
+    pub fn player_sprite(profile: sculith_nbt::NbtCompound, hat: bool) -> Self {
         Self(TextComponentBase {
             content: Box::new(TextContent::PlayerSprite {
                 profile: ProfileNbt(profile),
@@ -1619,7 +1619,7 @@ impl TextComponent {
             .to_translated()
             .to_nbt_tag_for_version(version);
         let mut bytes = Vec::new();
-        let mut writer = pumpkin_nbt::serializer::NbtWriteHelperJava::new(&mut bytes);
+        let mut writer = sculith_nbt::serializer::NbtWriteHelperJava::new(&mut bytes);
         let _ = tag.serialize(&mut writer);
         bytes.into_boxed_slice()
     }
@@ -1629,7 +1629,7 @@ impl TextComponent {
     pub fn to_nbt_compound_for_version(
         &self,
         version: &JavaMinecraftVersion,
-    ) -> pumpkin_nbt::NbtCompound {
+    ) -> sculith_nbt::NbtCompound {
         self.0
             .clone()
             .to_translated()
@@ -1641,7 +1641,7 @@ impl TextComponent {
     pub fn to_nbt_tag_for_version(
         &self,
         version: &JavaMinecraftVersion,
-    ) -> pumpkin_nbt::tag::NbtTag {
+    ) -> sculith_nbt::tag::NbtTag {
         self.0
             .clone()
             .to_translated()
@@ -2010,7 +2010,7 @@ impl TextComponent {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct ProfileNbt(pub pumpkin_nbt::NbtCompound);
+pub struct ProfileNbt(pub sculith_nbt::NbtCompound);
 
 impl Eq for ProfileNbt {}
 
@@ -2030,7 +2030,7 @@ impl<'de> Deserialize<'de> for ProfileNbt {
     /// Reads what vanilla's `ResolvableProfile` codec reads: a player name, or a
     /// compound with `name`, `id`, `properties` or skin overrides.
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let mut profile = pumpkin_nbt::NbtCompound::new();
+        let mut profile = sculith_nbt::NbtCompound::new();
         match serde_json::Value::deserialize(deserializer)? {
             serde_json::Value::String(name) if is_valid_player_name(&name) => {
                 profile.put_string("name", name);
@@ -2042,7 +2042,7 @@ impl<'de> Deserialize<'de> for ProfileNbt {
                         let Ok(id) = serde_json::from_value::<[i32; 4]>(value) else {
                             return Err(serde::de::Error::custom("a profile id is four ints"));
                         };
-                        pumpkin_nbt::tag::NbtTag::IntArray(id.to_vec())
+                        sculith_nbt::tag::NbtTag::IntArray(id.to_vec())
                     } else if !is_valid_profile_field(&key, &value) {
                         return Err(serde::de::Error::custom(format!("invalid profile {key}")));
                     } else {
@@ -2054,7 +2054,7 @@ impl<'de> Deserialize<'de> for ProfileNbt {
             _ => return Err(serde::de::Error::custom("expected a name or a compound")),
         }
         // The profile is sent on as it is, and NBT can't hold a string over 65535 bytes.
-        let mut writer = pumpkin_nbt::serializer::NbtWriteHelperJava::new(std::io::sink());
+        let mut writer = sculith_nbt::serializer::NbtWriteHelperJava::new(std::io::sink());
         if profile.clone().serialize_content(&mut writer).is_err() {
             return Err(serde::de::Error::custom("the profile doesn't fit in NBT"));
         }
@@ -2219,10 +2219,10 @@ mod test {
 
         let expected_compound = msg_comp.0.to_translated().to_nbt_compound();
         let mut cursor = std::io::Cursor::new(&bytes[..]);
-        let mut reader = pumpkin_nbt::deserializer::NbtReadHelperJava::new(
-            pumpkin_nbt::deserializer::NbtStreamReader(&mut cursor),
+        let mut reader = sculith_nbt::deserializer::NbtReadHelperJava::new(
+            sculith_nbt::deserializer::NbtStreamReader(&mut cursor),
         );
-        let decoded = pumpkin_nbt::Nbt::read_unnamed(&mut reader).unwrap();
+        let decoded = sculith_nbt::Nbt::read_unnamed(&mut reader).unwrap();
         assert_eq!(decoded, expected_compound.into());
     }
 
@@ -2342,7 +2342,7 @@ mod test {
         let nbt = show
             .0
             .to_nbt_compound_for_version(&JavaMinecraftVersion::V_26_3);
-        let from_nbt = TextComponent::from_nbt(&pumpkin_nbt::tag::NbtTag::Compound(nbt));
+        let from_nbt = TextComponent::from_nbt(&sculith_nbt::tag::NbtTag::Compound(nbt));
         assert_eq!(from_nbt, show);
 
         let custom = TextComponent::text("custom").click_event(ClickEvent::Custom {
@@ -2355,7 +2355,7 @@ mod test {
         let nbt = custom
             .0
             .to_nbt_compound_for_version(&JavaMinecraftVersion::V_26_3);
-        let from_nbt = TextComponent::from_nbt(&pumpkin_nbt::tag::NbtTag::Compound(nbt));
+        let from_nbt = TextComponent::from_nbt(&sculith_nbt::tag::NbtTag::Compound(nbt));
         assert_eq!(from_nbt, custom);
     }
 
@@ -2367,10 +2367,10 @@ mod test {
 
     #[test]
     fn styled_components_parse_from_nbt() {
-        let mut styled = pumpkin_nbt::compound::NbtCompound::new();
+        let mut styled = sculith_nbt::compound::NbtCompound::new();
         styled.put_string("text", "hi".to_string());
         styled.put_string("color", "red".to_string());
-        let component = TextComponent::from_nbt(&pumpkin_nbt::tag::NbtTag::Compound(styled));
+        let component = TextComponent::from_nbt(&sculith_nbt::tag::NbtTag::Compound(styled));
         assert_eq!(component.0.style.color, Some(Color::Named(NamedColor::Red)));
         assert_eq!(component.get_text(), "hi");
     }
@@ -2416,7 +2416,7 @@ mod test {
         // NBT has no booleans, so `hat` comes back from it as the byte 0.
         for component in [head.clone(), TextComponent::text("a").add_child(head)] {
             let nbt = component.to_nbt_compound_for_version(&JavaMinecraftVersion::V_26_3);
-            let from_nbt = TextComponent::from_nbt(&pumpkin_nbt::tag::NbtTag::Compound(nbt));
+            let from_nbt = TextComponent::from_nbt(&sculith_nbt::tag::NbtTag::Compound(nbt));
             assert_eq!(from_nbt, component);
         }
     }
@@ -2447,11 +2447,11 @@ mod test {
         }
 
         // From NBT, as a creative client sends it in an item's lore.
-        let mut profile = pumpkin_nbt::NbtCompound::new();
+        let mut profile = sculith_nbt::NbtCompound::new();
         profile.put_byte("properties", 5);
         let nbt = TextComponent::player_sprite(profile, true)
             .to_nbt_compound_for_version(&JavaMinecraftVersion::V_26_3);
-        let from_nbt = TextComponent::from_nbt(&pumpkin_nbt::tag::NbtTag::Compound(nbt));
+        let from_nbt = TextComponent::from_nbt(&sculith_nbt::tag::NbtTag::Compound(nbt));
         assert_eq!(from_nbt, TextComponent::empty());
     }
 
@@ -2504,11 +2504,11 @@ mod test {
 #[cfg(test)]
 mod custom_name_nbt_tests {
     use super::TextComponent;
-    use pumpkin_nbt::tag::NbtTag;
+    use sculith_nbt::tag::NbtTag;
 
     #[test]
     fn list_form_appends_the_rest_to_the_first() {
-        let mut first = pumpkin_nbt::compound::NbtCompound::new();
+        let mut first = sculith_nbt::compound::NbtCompound::new();
         first.put_string("text", "A".to_string());
         first.put_string("color", "red".to_string());
         let tag = NbtTag::List(vec![
@@ -2523,7 +2523,7 @@ mod custom_name_nbt_tests {
 
     #[test]
     fn translation_arguments_may_be_numbers() {
-        let mut name = pumpkin_nbt::compound::NbtCompound::new();
+        let mut name = sculith_nbt::compound::NbtCompound::new();
         name.put_string("translate", "chat.type.text".to_string());
         name.put(
             "with",
@@ -2555,7 +2555,7 @@ mod custom_name_nbt_tests {
 
     #[test]
     fn every_style_flag_is_read_from_a_byte() {
-        let mut name = pumpkin_nbt::compound::NbtCompound::new();
+        let mut name = sculith_nbt::compound::NbtCompound::new();
         name.put_string("text", "x".to_string());
         for (flag, value) in [
             ("bold", 1),
@@ -2614,12 +2614,12 @@ mod custom_name_nbt_tests {
 
     #[test]
     fn plain_string_hover_entity_name_is_text() {
-        let mut hover = pumpkin_nbt::compound::NbtCompound::new();
+        let mut hover = sculith_nbt::compound::NbtCompound::new();
         hover.put_string("action", "show_entity".to_string());
         hover.put_string("id", "minecraft:pig".to_string());
         hover.put_string("uuid", "6ba1a740-9a3b-4b7c-8f2c-8f5a5c1a0a11".to_string());
         hover.put_string("name", "Piggy".to_string());
-        let mut name = pumpkin_nbt::compound::NbtCompound::new();
+        let mut name = sculith_nbt::compound::NbtCompound::new();
         name.put_string("text", "pig".to_string());
         name.put_compound("hover_event", hover);
         let component = TextComponent::from_nbt(&NbtTag::Compound(name));
@@ -2663,18 +2663,18 @@ mod custom_name_nbt_tests {
 
     #[test]
     fn show_item_components_are_read_from_nbt() {
-        let mut enchantments = pumpkin_nbt::compound::NbtCompound::new();
+        let mut enchantments = sculith_nbt::compound::NbtCompound::new();
         enchantments.put("minecraft:sharpness", NbtTag::Int(5));
-        let mut components = pumpkin_nbt::compound::NbtCompound::new();
+        let mut components = sculith_nbt::compound::NbtCompound::new();
         components.put_compound("minecraft:enchantments", enchantments);
         components.put("minecraft:ints", NbtTag::IntArray(vec![1, 2]));
         components.put("minecraft:longs", NbtTag::LongArray(vec![3]));
         components.put("minecraft:bytes", NbtTag::ByteArray(vec![4].into()));
-        let mut hover = pumpkin_nbt::compound::NbtCompound::new();
+        let mut hover = sculith_nbt::compound::NbtCompound::new();
         hover.put_string("action", "show_item".to_string());
         hover.put_string("id", "minecraft:diamond_sword".to_string());
         hover.put_compound("components", components);
-        let mut name = pumpkin_nbt::compound::NbtCompound::new();
+        let mut name = sculith_nbt::compound::NbtCompound::new();
         name.put_string("text", "[Sword]".to_string());
         name.put_compound("hover_event", hover);
         let component = TextComponent::from_nbt(&NbtTag::Compound(name));
@@ -2690,10 +2690,10 @@ mod custom_name_nbt_tests {
 
     #[test]
     fn plain_string_hover_value_is_text() {
-        let mut hover = pumpkin_nbt::compound::NbtCompound::new();
+        let mut hover = sculith_nbt::compound::NbtCompound::new();
         hover.put_string("action", "show_text".to_string());
         hover.put_string("value", "Tip".to_string());
-        let mut name = pumpkin_nbt::compound::NbtCompound::new();
+        let mut name = sculith_nbt::compound::NbtCompound::new();
         name.put_string("text", "Navigator".to_string());
         name.put_compound("hover_event", hover);
         let component = TextComponent::from_nbt(&NbtTag::Compound(name));
@@ -2703,14 +2703,14 @@ mod custom_name_nbt_tests {
 
     #[test]
     fn plain_strings_in_extra_are_text() {
-        let mut inner = pumpkin_nbt::compound::NbtCompound::new();
+        let mut inner = sculith_nbt::compound::NbtCompound::new();
         inner.put_string("text", String::new());
         inner.put_string("color", "red".to_string());
         inner.put(
             "extra",
             NbtTag::List(vec![NbtTag::String("Navigator".into())]),
         );
-        let mut name = pumpkin_nbt::compound::NbtCompound::new();
+        let mut name = sculith_nbt::compound::NbtCompound::new();
         name.put_string("text", String::new());
         name.put("italic", NbtTag::Byte(0));
         name.put("extra", NbtTag::List(vec![NbtTag::Compound(inner)]));

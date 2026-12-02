@@ -239,9 +239,9 @@ impl Behavior for MoveToTargetSink {
 
 #[cfg(test)]
 mod tests {
-    use pumpkin_data::attributes::Attributes;
-    use pumpkin_data::entity::EntityType;
-    use pumpkin_data::environment_attribute::Activity;
+    use sculith_data::attributes::Attributes;
+    use sculith_data::entity::EntityType;
+    use sculith_data::environment_attribute::Activity;
 
     use super::*;
     use crate::entity::ai::brain::Brain;

@@ -2,8 +2,8 @@ use crate::{
     ServerPacket,
     ser::{NetworkReadExt, ReadingError},
 };
-use pumpkin_data::packet::serverbound::play::CHANGE_GAME_MODE;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::CHANGE_GAME_MODE;
+use sculith_macros::java_packet;
 use sculith_util::GameMode;
 use sculith_util::version::JavaMinecraftVersion;
 

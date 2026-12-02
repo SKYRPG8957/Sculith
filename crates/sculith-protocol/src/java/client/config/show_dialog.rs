@@ -1,7 +1,7 @@
 use crate::IdOr;
 use crate::java::client::dialog::DialogNBT;
-use pumpkin_data::packet::clientbound::config::SHOW_DIALOG;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::config::SHOW_DIALOG;
+use sculith_macros::java_packet;
 
 use crate::ClientPacket;
 use sculith_util::version::JavaMinecraftVersion;

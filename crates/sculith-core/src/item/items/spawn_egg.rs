@@ -10,8 +10,8 @@ use crate::item::{ItemBehaviour, ItemMetadata};
 use crate::plugin::api::events::entity::creature_spawn::CreatureSpawnReason;
 use crate::server::Server;
 use crate::world::World;
-use pumpkin_data::data_component::DataComponent;
-use pumpkin_data::data_component_impl::{
+use sculith_data::data_component::DataComponent;
+use sculith_data::data_component_impl::{
     AxolotlVariantImpl, CatCollarImpl, CatSoundVariantImpl, CatVariantImpl,
     ChickenSoundVariantImpl, ChickenVariantImpl, CowSoundVariantImpl, CowVariantImpl,
     CustomNameImpl, EntityDataImpl, FoxVariantImpl, FrogVariantImpl, HorseVariantImpl,
@@ -20,16 +20,16 @@ use pumpkin_data::data_component_impl::{
     TropicalFishPatternColorImpl, TropicalFishPatternImpl, VillagerVariantImpl, WolfCollarImpl,
     WolfSoundVariantImpl, WolfVariantImpl, ZombieNautilusVariantImpl,
 };
-use pumpkin_data::dye_color::DyeColor;
-use pumpkin_data::entity::entity_from_egg;
-use pumpkin_data::entity::{EntityType, MobCategory};
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::statistic::StatisticCategory;
-use pumpkin_data::{Block, BlockDirection};
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::dye_color::DyeColor;
+use sculith_data::entity::entity_from_egg;
+use sculith_data::entity::{EntityType, MobCategory};
+use sculith_data::game_event::GameEvent;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::statistic::StatisticCategory;
+use sculith_data::{Block, BlockDirection};
+use sculith_inventory::player::player_inventory::PlayerInventory;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::math::wrap_degrees;
@@ -41,7 +41,7 @@ pub struct SpawnEggItem;
 
 impl ItemMetadata for SpawnEggItem {
     fn ids() -> Box<[u16]> {
-        pumpkin_data::entity::spawn_egg_ids()
+        sculith_data::entity::spawn_egg_ids()
     }
 }
 

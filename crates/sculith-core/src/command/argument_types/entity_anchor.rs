@@ -1,5 +1,5 @@
 use crate::entity::Entity;
-pub use pumpkin_command::argument_types::entity_anchor::*;
+pub use sculith_command::argument_types::entity_anchor::*;
 use sculith_util::math::vector3::Vector3;
 
 pub trait EntityAnchorExt {

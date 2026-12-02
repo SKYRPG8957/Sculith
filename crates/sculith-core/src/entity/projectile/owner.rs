@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 use uuid::Uuid;
 
 use crate::entity::player::Player;
@@ -10,7 +10,7 @@ use crate::entity::{Entity, EntityBase};
 use crate::server::Server;
 use crate::world::World;
 use crate::world::game_event::GameEventContext;
-use pumpkin_data::game_event::GameEvent;
+use sculith_data::game_event::GameEvent;
 
 /// Vanilla `EntityReference`: an entity known by UUID, found in any dimension.
 #[derive(Default)]

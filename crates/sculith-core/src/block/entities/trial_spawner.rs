@@ -1,19 +1,19 @@
 use rustc_hash::FxHashSet;
 use std::sync::{Arc, Mutex};
 
-use pumpkin_data::block_properties::{TrialSpawnerLikeProperties, TrialSpawnerState};
-use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::potion::Effect;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::trial_spawner::TrialSpawnerKey;
-use pumpkin_data::world::WorldEvent;
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
 use rand::RngExt;
+use sculith_data::block_properties::{TrialSpawnerLikeProperties, TrialSpawnerState};
+use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::effect::StatusEffect;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::potion::Effect;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::trial_spawner::TrialSpawnerKey;
+use sculith_data::world::WorldEvent;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use sculith_util::Difficulty;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -207,8 +207,8 @@ impl Default for TrialSpawnerConfig {
     }
 }
 
-impl From<&pumpkin_data::trial_spawner::TrialSpawnerConfigData> for TrialSpawnerConfig {
-    fn from(data: &pumpkin_data::trial_spawner::TrialSpawnerConfigData) -> Self {
+impl From<&sculith_data::trial_spawner::TrialSpawnerConfigData> for TrialSpawnerConfig {
+    fn from(data: &sculith_data::trial_spawner::TrialSpawnerConfigData) -> Self {
         let spawn_potentials = data
             .spawn_potentials
             .iter()
@@ -268,14 +268,14 @@ impl TrialSpawnerConfig {
 
     #[must_use]
     pub fn from_key(key: &str) -> Option<Self> {
-        if let Some(cfg) = pumpkin_data::trial_spawner::get_trial_spawner_config(key) {
+        if let Some(cfg) = sculith_data::trial_spawner::get_trial_spawner_config(key) {
             return Some(Self::from(cfg));
         }
         if let Some(trial_key) = TrialSpawnerKey::from_name(key) {
             return Some(Self::from(trial_key.normal_config()));
         }
         let with_normal = format!("{key}/normal");
-        if let Some(cfg) = pumpkin_data::trial_spawner::get_trial_spawner_config(&with_normal) {
+        if let Some(cfg) = sculith_data::trial_spawner::get_trial_spawner_config(&with_normal) {
             return Some(Self::from(cfg));
         }
         None
@@ -283,14 +283,14 @@ impl TrialSpawnerConfig {
 
     #[must_use]
     pub fn from_ominous_key(key: &str) -> Option<Self> {
-        if let Some(cfg) = pumpkin_data::trial_spawner::get_trial_spawner_config(key) {
+        if let Some(cfg) = sculith_data::trial_spawner::get_trial_spawner_config(key) {
             return Some(Self::from(cfg));
         }
         if let Some(trial_key) = TrialSpawnerKey::from_name(key) {
             return Some(Self::from(trial_key.ominous_config()));
         }
         let with_ominous = format!("{key}/ominous");
-        if let Some(cfg) = pumpkin_data::trial_spawner::get_trial_spawner_config(&with_ominous) {
+        if let Some(cfg) = sculith_data::trial_spawner::get_trial_spawner_config(&with_ominous) {
             return Some(Self::from(cfg));
         }
         None
@@ -512,7 +512,7 @@ impl Default for TrialSpawnerFullConfig {
 
 impl TrialSpawnerFullConfig {
     #[must_use]
-    pub fn from_key(key: &pumpkin_data::trial_spawner::TrialSpawnerKey) -> Self {
+    pub fn from_key(key: &sculith_data::trial_spawner::TrialSpawnerKey) -> Self {
         Self {
             normal: TrialSpawnerConfig::from(key.normal_config()),
             ominous: TrialSpawnerConfig::from(key.ominous_config()),
@@ -979,7 +979,7 @@ impl TrialSpawner {
     pub fn get_state(&self, world: &World, spawner_pos: BlockPos) -> TrialSpawnerState {
         let block_id = world.get_block_state_id(&spawner_pos);
         let block = world.get_block(&spawner_pos);
-        if block.id == pumpkin_data::BlockId::TRIAL_SPAWNER {
+        if block.id == sculith_data::BlockId::TRIAL_SPAWNER {
             TrialSpawnerLikeProperties::from_state_id(block_id).trial_spawner_state
         } else {
             TrialSpawnerState::Inactive
@@ -989,7 +989,7 @@ impl TrialSpawner {
     pub fn set_state(&self, world: &Arc<World>, spawner_pos: BlockPos, state: TrialSpawnerState) {
         let block_id = world.get_block_state_id(&spawner_pos);
         let block = world.get_block(&spawner_pos);
-        if block.id == pumpkin_data::BlockId::TRIAL_SPAWNER {
+        if block.id == sculith_data::BlockId::TRIAL_SPAWNER {
             let mut props = TrialSpawnerLikeProperties::from_state_id(block_id);
             if props.trial_spawner_state != state {
                 props.trial_spawner_state = state;
@@ -1005,7 +1005,7 @@ impl TrialSpawner {
     pub fn set_ominous(&self, world: &Arc<World>, spawner_pos: BlockPos, ominous: bool) {
         let block_id = world.get_block_state_id(&spawner_pos);
         let block = world.get_block(&spawner_pos);
-        if block.id == pumpkin_data::BlockId::TRIAL_SPAWNER {
+        if block.id == sculith_data::BlockId::TRIAL_SPAWNER {
             let mut props = TrialSpawnerLikeProperties::from_state_id(block_id);
             if props.ominous != ominous {
                 props.ominous = ominous;
@@ -1120,7 +1120,7 @@ impl TrialSpawner {
         if let Some(size) = slime_size {
             entity
                 .get_entity()
-                .set_synced_data(pumpkin_data::tracked_data::slime::ID_SIZE, i32::from(size));
+                .set_synced_data(sculith_data::tracked_data::slime::ID_SIZE, i32::from(size));
         }
 
         if let Some(equip) = equipment_loot_table
@@ -1142,7 +1142,7 @@ impl TrialSpawner {
             let mut equipment_changes = Vec::new();
             for item in items {
                 let slot = item
-                    .get_data_component::<pumpkin_data::data_component_impl::EquippableImpl>()
+                    .get_data_component::<sculith_data::data_component_impl::EquippableImpl>()
                     .map_or(EquipmentSlot::MAIN_HAND, |eq| eq.slot.clone());
                 equipment.put(&slot, item.clone());
                 equipment_changes.push((slot, item));
@@ -1604,7 +1604,7 @@ impl BlockEntity for TrialSpawnerBlockEntity {
     fn tick(&self, world: &Arc<World>) {
         let block_id = world.get_block_state_id(&self.position);
         let block = world.get_block(&self.position);
-        let is_ominous = if block.id == pumpkin_data::BlockId::TRIAL_SPAWNER {
+        let is_ominous = if block.id == sculith_data::BlockId::TRIAL_SPAWNER {
             TrialSpawnerLikeProperties::from_state_id(block_id).ominous
         } else {
             false

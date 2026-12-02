@@ -4,11 +4,11 @@ use crate::block::{
     OnPlaceArgs, OnScheduledTickArgs, RandomTickArgs,
 };
 use crate::world::World;
-use pumpkin_data::block_properties::{KelpProperties, WaterLikeProperties};
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockDirection, BlockId, BlockStateId, tag};
 use rand::RngExt;
+use sculith_data::block_properties::{KelpProperties, WaterLikeProperties};
+use sculith_data::fluid::Fluid;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockDirection, BlockId, BlockStateId, tag};
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::{BlockAccessor, BlockFlags};

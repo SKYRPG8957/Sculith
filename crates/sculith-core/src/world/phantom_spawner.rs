@@ -1,9 +1,9 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::statistic::CustomStatistic;
 use rand::RngExt;
+use sculith_data::entity::EntityType;
+use sculith_data::statistic::CustomStatistic;
 use sculith_util::math::vector3::Vector3;
 use uuid::Uuid;
 

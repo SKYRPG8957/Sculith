@@ -5,13 +5,13 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI32, Ordering::Relaxed},
 };
 
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::tracked_data;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::Sound;
+use sculith_data::tag::{self, Taggable};
+use sculith_data::tracked_data;
+use sculith_nbt::compound::NbtCompound;
 
 use super::abstract_fish::{self, AbstractFish, FishData};
 use crate::entity::{
@@ -35,8 +35,8 @@ use crate::entity::{
     },
     player::Player,
 };
-use pumpkin_data::data_component_impl::BucketEntityDataImpl;
-use pumpkin_data::environment_attribute::Activity;
+use sculith_data::data_component_impl::BucketEntityDataImpl;
+use sculith_data::environment_attribute::Activity;
 
 const TICKS_TO_BE_FROG: i32 = 24000;
 const GROW_UP_SOUND_VOLUME: f32 = 0.15;
@@ -247,8 +247,8 @@ impl crate::entity::custom_sound::CustomSound for TadpoleEntity {
         self.get_entity().entity_type.hurt_sound
     }
 
-    fn sound_category(&self) -> pumpkin_data::sound::SoundCategory {
-        pumpkin_data::sound::SoundCategory::Neutral
+    fn sound_category(&self) -> sculith_data::sound::SoundCategory {
+        sculith_data::sound::SoundCategory::Neutral
     }
 }
 

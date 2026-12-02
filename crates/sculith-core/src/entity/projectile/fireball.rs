@@ -2,10 +2,10 @@ use crate::entity::projectile::owner::ProjectileOwner;
 use std::sync::RwLock;
 use std::sync::atomic::Ordering;
 
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::damage::DamageType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer;
 use sculith_util::math::atomic_f32::AtomicF32;
 use sculith_util::math::vector3::Vector3;
@@ -79,7 +79,7 @@ impl FireballEntity {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = new_item.clone();
 
         self.get_entity().set_synced_data(
-            pumpkin_data::tracked_data::fireball::ITEM_STACK,
+            sculith_data::tracked_data::fireball::ITEM_STACK,
             ItemStackSerializer::from(new_item),
         );
     }
@@ -132,7 +132,7 @@ impl EntityBase for FireballEntity {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
 
         entity.set_synced_data(
-            pumpkin_data::tracked_data::fireball::ITEM_STACK,
+            sculith_data::tracked_data::fireball::ITEM_STACK,
             ItemStackSerializer::from(stack.clone()),
         );
     }

@@ -1,10 +1,10 @@
 use decorator::TreeDecorator;
 use foliage::FoliagePlacer;
-use pumpkin_data::BlockState;
-use pumpkin_data::block_properties::{BlockProperties, OakLeavesLikeProperties};
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{BlockId, tag};
 use root::RootPlacer;
+use sculith_data::BlockState;
+use sculith_data::block_properties::{BlockProperties, OakLeavesLikeProperties};
+use sculith_data::tag::Taggable;
+use sculith_data::{BlockId, tag};
 use sculith_util::{math::position::BlockPos, random::RandomGenerator};
 
 use trunk::TrunkPlacer;
@@ -181,7 +181,7 @@ impl TreeFeature {
 
                     shape[idx] = true;
 
-                    for direction in pumpkin_data::BlockDirection::all() {
+                    for direction in sculith_data::BlockDirection::all() {
                         let offset = direction.to_offset();
                         let neighbor_pos = pos.offset(offset);
                         if let Some(n_idx) =
@@ -243,7 +243,7 @@ impl TreeFeature {
             }
         };
 
-        let mut consume = |direction: pumpkin_data::BlockDirection, x: i32, y: i32, z: i32| {
+        let mut consume = |direction: sculith_data::BlockDirection, x: i32, y: i32, z: i32| {
             let pos = BlockPos::new(min_x + x, min_y + y, min_z + z);
             let neighbor_pos = pos.offset(direction.to_offset());
             Self::update_edge_pair(chunk, pos, direction, neighbor_pos);
@@ -256,10 +256,10 @@ impl TreeFeature {
                 for z in 0..=z_span as i32 {
                     let full = z != z_span as i32 && is_full(x, y, z);
                     if !last_full && full {
-                        consume(pumpkin_data::BlockDirection::North, x, y, z);
+                        consume(sculith_data::BlockDirection::North, x, y, z);
                     }
                     if last_full && !full {
-                        consume(pumpkin_data::BlockDirection::South, x, y, z - 1);
+                        consume(sculith_data::BlockDirection::South, x, y, z - 1);
                     }
                     last_full = full;
                 }
@@ -273,10 +273,10 @@ impl TreeFeature {
                 for y in 0..=y_span as i32 {
                     let full = y != y_span as i32 && is_full(x, y, z);
                     if !last_full && full {
-                        consume(pumpkin_data::BlockDirection::Down, x, y, z);
+                        consume(sculith_data::BlockDirection::Down, x, y, z);
                     }
                     if last_full && !full {
-                        consume(pumpkin_data::BlockDirection::Up, x, y - 1, z);
+                        consume(sculith_data::BlockDirection::Up, x, y - 1, z);
                     }
                     last_full = full;
                 }
@@ -290,10 +290,10 @@ impl TreeFeature {
                 for x in 0..=x_span as i32 {
                     let full = x != x_span as i32 && is_full(x, y, z);
                     if !last_full && full {
-                        consume(pumpkin_data::BlockDirection::West, x, y, z);
+                        consume(sculith_data::BlockDirection::West, x, y, z);
                     }
                     if last_full && !full {
-                        consume(pumpkin_data::BlockDirection::East, x - 1, y, z);
+                        consume(sculith_data::BlockDirection::East, x - 1, y, z);
                     }
                     last_full = full;
                 }
@@ -304,7 +304,7 @@ impl TreeFeature {
     fn update_edge_pair<T: GenerationCache>(
         chunk: &mut T,
         pos: BlockPos,
-        direction: pumpkin_data::BlockDirection,
+        direction: sculith_data::BlockDirection,
         neighbor_pos: BlockPos,
     ) {
         if let Some(new_state) = Self::get_updated_edge_state(chunk, pos, direction) {
@@ -320,10 +320,10 @@ impl TreeFeature {
     fn get_updated_edge_state<T: GenerationCache>(
         chunk: &T,
         pos: BlockPos,
-        dir_to_neighbor: pumpkin_data::BlockDirection,
+        dir_to_neighbor: sculith_data::BlockDirection,
     ) -> Option<&'static BlockState> {
-        use pumpkin_data::block_properties::VineLikeProperties;
-        use pumpkin_data::{Block, BlockDirection};
+        use sculith_data::block_properties::VineLikeProperties;
+        use sculith_data::{Block, BlockDirection};
 
         let state_id = GenerationCache::get_block_state(chunk, &pos.0);
         if BlockId::from_state_id(state_id) != BlockId::VINE

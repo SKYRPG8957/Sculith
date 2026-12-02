@@ -1,5 +1,5 @@
-use pumpkin_data::packet::serverbound::play::INTERACT;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::INTERACT;
+use sculith_macros::java_packet;
 use sculith_util::{math::vector3::Vector3, version::JavaMinecraftVersion};
 
 use crate::{

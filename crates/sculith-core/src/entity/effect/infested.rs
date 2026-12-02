@@ -1,8 +1,8 @@
 use uuid::Uuid;
 
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::sound::{Sound, SoundCategory};
+use sculith_data::damage::DamageType;
+use sculith_data::entity::EntityType;
+use sculith_data::sound::{Sound, SoundCategory};
 use sculith_util::math::vector3::Vector3;
 
 use crate::entity::effect::MobEffect;

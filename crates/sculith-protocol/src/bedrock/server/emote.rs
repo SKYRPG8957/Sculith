@@ -3,7 +3,7 @@
 use crate::codec::var_uint::VarUInt;
 use crate::codec::var_ulong::VarULong;
 use crate::serial::{PacketRead, PacketReadSlice, PacketWrite};
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use std::borrow::Cow;
 
 /// Flag indicating the emote was triggered server-side.
@@ -13,7 +13,7 @@ pub const EMOTE_FLAG_MUTE_CHAT: u8 = 1 << 1;
 
 /// Transmits player emote animations to the server and broadcasts them to nearby players.
 #[derive(Debug, PacketRead, PacketReadSlice, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::EMOTE)]
+#[packet(sculith_data::bedrock_packet::EMOTE)]
 pub struct SEmote<'a> {
     /// Runtime entity ID of the emoting player.
     pub actor_runtime_id: VarULong,

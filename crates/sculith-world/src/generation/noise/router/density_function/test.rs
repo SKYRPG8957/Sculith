@@ -4,7 +4,7 @@
     clippy::items_after_statements
 )]
 
-use pumpkin_data::noise_router::OVERWORLD_BASE_NOISE_ROUTER;
+use sculith_data::noise_router::OVERWORLD_BASE_NOISE_ROUTER;
 use sculith_util::math::vector3::Vector3;
 use std::sync::LazyLock;
 
@@ -843,7 +843,7 @@ fn normal_surface_noisified() {
 #[test]
 fn round_function_parity() {
     use super::math::round_to_integer;
-    use pumpkin_data::noise_router::RoundingOperation;
+    use sculith_data::noise_router::RoundingOperation;
 
     // Type 0: Floor
     assert_eq!(round_to_integer(1.7, RoundingOperation::Floor), 1.0);
@@ -874,7 +874,7 @@ fn round_function_parity() {
 fn gradient_function_parity() {
     use super::StaticIndependentChunkNoiseFunctionComponentImpl;
     use super::misc::Gradient;
-    use pumpkin_data::noise_router::{Axis, GradientData, Tiling};
+    use sculith_data::noise_router::{Axis, GradientData, Tiling};
 
     // Clamped sampler: from_y = 0, to_y = 10, from_val = 0.0, to_val = 100.0
     static CLAMPED_DATA: GradientData = GradientData {

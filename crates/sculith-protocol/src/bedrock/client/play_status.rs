@@ -1,6 +1,6 @@
 // Last verified for v2169
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::serial::{PacketRead, PacketWrite};
 
@@ -8,7 +8,7 @@ use crate::serial::{PacketRead, PacketWrite};
 #[derive(Clone, Copy, PacketRead, PacketWrite)]
 #[repr(i32)]
 #[serial(big_endian)]
-#[packet(pumpkin_data::bedrock_packet::PLAY_STATUS)]
+#[packet(sculith_data::bedrock_packet::PLAY_STATUS)]
 pub enum CPlayStatus {
     /// Authentication and login succeeded; client proceeds to resource pack handshake.
     LoginSuccess = 0,

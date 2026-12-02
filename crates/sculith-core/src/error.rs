@@ -1,4 +1,4 @@
-use pumpkin_inventory::InventoryError;
+use sculith_inventory::InventoryError;
 use sculith_protocol::ser::ReadingError;
 use sculith_world::data::player_data::PlayerDataError;
 use std::fmt::Display;
@@ -6,7 +6,7 @@ use tracing::Level;
 
 use crate::log_at_level;
 
-pub trait PumpkinError: Send + std::error::Error + Display {
+pub trait SculithError: Send + std::error::Error + Display {
     fn is_kick(&self) -> bool;
 
     fn log(&self) {
@@ -18,12 +18,12 @@ pub trait PumpkinError: Send + std::error::Error + Display {
     fn client_kick_reason(&self) -> Option<String>;
 }
 
-impl<ErrorType: PumpkinError + 'static> From<ErrorType> for Box<dyn PumpkinError> {
+impl<ErrorType: SculithError + 'static> From<ErrorType> for Box<dyn SculithError> {
     fn from(error: ErrorType) -> Self {
         Box::new(error)
     }
 }
-impl PumpkinError for InventoryError {
+impl SculithError for InventoryError {
     fn is_kick(&self) -> bool {
         use InventoryError::{
             ClosedContainerInteract, InvalidPacket, InvalidSlot, LockError,
@@ -55,7 +55,7 @@ impl PumpkinError for InventoryError {
     }
 }
 
-impl PumpkinError for ReadingError {
+impl SculithError for ReadingError {
     fn is_kick(&self) -> bool {
         true
     }
@@ -69,7 +69,7 @@ impl PumpkinError for ReadingError {
     }
 }
 
-impl PumpkinError for PlayerDataError {
+impl SculithError for PlayerDataError {
     fn is_kick(&self) -> bool {
         false
     }

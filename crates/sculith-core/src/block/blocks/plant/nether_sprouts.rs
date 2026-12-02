@@ -1,9 +1,9 @@
 use crate::block::{BlockBehaviour, CanPlaceAtArgs};
 use crate::block::{GetStateForNeighborUpdateArgs, blocks::plant::PlantBlockBase};
-use pumpkin_data::BlockStateId;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_macros::pumpkin_block;
-#[pumpkin_block("minecraft:nether_sprouts")]
+use sculith_data::BlockStateId;
+use sculith_data::tag::{self, Taggable};
+use sculith_macros::sculith_block;
+#[sculith_block("minecraft:nether_sprouts")]
 pub struct NetherSproutsBlock;
 
 impl BlockBehaviour for NetherSproutsBlock {

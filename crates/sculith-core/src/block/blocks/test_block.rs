@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use pumpkin_data::Block;
-use pumpkin_macros::pumpkin_block;
+use sculith_data::Block;
+use sculith_macros::sculith_block;
 use sculith_util::{GameMode, PermissionLvl};
 
 use crate::block::blocks::redstone::block_receives_redstone_power;
@@ -13,7 +13,7 @@ use crate::block::{
     OnNeighborUpdateArgs, OnScheduledTickArgs, PlacedArgs,
 };
 
-#[pumpkin_block("minecraft:test_block")]
+#[sculith_block("minecraft:test_block")]
 pub struct TestBlock;
 
 impl BlockBehaviour for TestBlock {
@@ -95,7 +95,7 @@ impl BlockBehaviour for TestBlock {
     }
 }
 
-#[pumpkin_block("minecraft:test_instance_block")]
+#[sculith_block("minecraft:test_instance_block")]
 pub struct TestInstanceBlock;
 
 impl BlockBehaviour for TestInstanceBlock {

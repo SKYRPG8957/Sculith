@@ -5,10 +5,10 @@ use crate::server::Server;
 use crate::world::World;
 use crate::world::game_event::GameEventContext;
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::BlockDirection;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::BlockDirection;
+use sculith_data::game_event::GameEvent;
+use sculith_data::tag::{self, Taggable};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::java::client::play::CEntityVelocity;
 use sculith_util::GameMode;
 use sculith_util::math::boundingbox::BoundingBox;
@@ -38,7 +38,7 @@ pub mod trident;
 pub mod wind_charge;
 pub mod wither_skull;
 
-use pumpkin_data::item_stack::ItemStack;
+use sculith_data::item_stack::ItemStack;
 
 /// Helper to apply projectile spawned enchantment effects matching vanilla `Projectile::applyOnProjectileSpawned`.
 pub fn apply_on_projectile_spawned(
@@ -205,7 +205,7 @@ fn handle_first_tick_bubble_column(projectile: &dyn EntityBase, world: &World) {
             for z in min.z..=max.z {
                 let pos = BlockPos::new(x, y, z);
                 let (block, state) = world.get_block_and_state(&pos);
-                if block == &pumpkin_data::Block::BUBBLE_COLUMN {
+                if block == &sculith_data::Block::BUBBLE_COLUMN {
                     bubble_column::entity_inside(world, &pos, state.id, projectile);
                 }
             }

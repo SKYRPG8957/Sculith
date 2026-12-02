@@ -6,16 +6,16 @@ use crate::entity::player::Player;
 use crate::entity::vehicle::minecart::MinecartEntity;
 use crate::item::{ItemBehaviour, ItemMetadata};
 use crate::server::Server;
-use pumpkin_data::BlockDirection;
-use pumpkin_data::block_properties::{
+use sculith_data::BlockDirection;
+use sculith_data::block_properties::{
     BlockProperties, PoweredRailLikeProperties, RailLikeProperties,
 };
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, tag};
+use sculith_data::entity::EntityType;
+use sculith_data::game_event::GameEvent;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, tag};
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::tag::{self, Taggable};
+use sculith_data::attributes::Attributes;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::tag::{self, Taggable};
 
 use super::super::BrainTick;
 use super::super::memory::{MemoryModuleId, types};

@@ -1,7 +1,7 @@
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::{Block, BlockId, BlockState};
+use sculith_data::tag::{self, Taggable};
+use sculith_data::{Block, BlockId, BlockState};
 
-use pumpkin_data::BlockStateId;
+use sculith_data::BlockStateId;
 use sculith_util::math::{int_provider::IntProvider, position::BlockPos};
 use sculith_util::random::{RandomGenerator, get_seed, xoroshiro128::Xoroshiro};
 
@@ -20,11 +20,11 @@ pub mod viewer;
 use crate::block::registry::BlockActionResult;
 use crate::entity::EntityBase;
 use crate::server::Server;
-use pumpkin_data::BlockDirection;
-use pumpkin_data::block_rotation::{Mirror, Rotation};
-use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_inventory::screen_handler::ScreenHandlerFactory;
+use sculith_data::BlockDirection;
+use sculith_data::block_rotation::{Mirror, Rotation};
+use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::item_stack::ItemStack;
+use sculith_inventory::screen_handler::ScreenHandlerFactory;
 use sculith_util::Hand;
 use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::vector3::Vector3;
@@ -268,11 +268,11 @@ impl BlockHitResult<'_> {
     #[must_use]
     pub fn get_hit_slot(
         &self,
-        block_facing: pumpkin_data::block_properties::HorizontalFacing,
+        block_facing: sculith_data::block_properties::HorizontalFacing,
         rows: usize,
         columns: usize,
     ) -> Option<usize> {
-        use pumpkin_data::block_properties::HorizontalFacing;
+        use sculith_data::block_properties::HorizontalFacing;
 
         let hit_direction = self.face.to_horizontal_facing()?;
         if block_facing != hit_direction {
@@ -609,7 +609,7 @@ pub(crate) fn block_experience_source<'a>(
 ) -> Option<&'a IntProvider> {
     let source = &block.experience.as_ref()?.experience;
     let silk_touch = tool
-        .is_some_and(|tool| tool.get_enchantment_level(&pumpkin_data::Enchantment::SILK_TOUCH) > 0);
+        .is_some_and(|tool| tool.get_enchantment_level(&sculith_data::Enchantment::SILK_TOUCH) > 0);
     (!silk_touch).then_some(source)
 }
 
@@ -692,7 +692,7 @@ pub fn container_comparator_output(args: &GetComparatorOutputArgs<'_>) -> Option
     Some(calculate_comparator_output(inventory.as_ref()))
 }
 
-pub fn calculate_comparator_output(inventory: &dyn pumpkin_inventory::Inventory) -> u8 {
+pub fn calculate_comparator_output(inventory: &dyn sculith_inventory::Inventory) -> u8 {
     let size = inventory.size();
     if size == 0 {
         return 0;

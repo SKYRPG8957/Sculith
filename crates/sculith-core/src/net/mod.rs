@@ -15,7 +15,7 @@ use std::{
     },
 };
 
-use pumpkin_data::translation;
+use sculith_data::translation;
 use sculith_protocol::{BClientPacket, ClientPacket, Property};
 use sculith_util::{
     Hand, ProfileAction,

@@ -1,4 +1,4 @@
-use pumpkin_plugin_api::{
+use sculith_plugin_api::{
     Context, Plugin, PluginMetadata, Result, Server,
     command::{CommandError, CommandNode, CommandSender, ConsumedArgs},
     commands::{Command, CommandHandler},
@@ -37,16 +37,16 @@ fn rank(level: i32) -> &'static str {
 }
 
 struct EarnExperience;
-impl pumpkin_plugin_api::events::EventHandler<pumpkin_plugin_api::events::PlayerExpChangeEvent>
+impl sculith_plugin_api::events::EventHandler<sculith_plugin_api::events::PlayerExpChangeEvent>
     for EarnExperience
 {
     fn handle(
         &self,
         _: Server,
-        event: pumpkin_plugin_api::events::EventData<
-            pumpkin_plugin_api::events::PlayerExpChangeEvent,
+        event: sculith_plugin_api::events::EventData<
+            sculith_plugin_api::events::PlayerExpChangeEvent,
         >,
-    ) -> pumpkin_plugin_api::events::EventData<pumpkin_plugin_api::events::PlayerExpChangeEvent>
+    ) -> sculith_plugin_api::events::EventData<sculith_plugin_api::events::PlayerExpChangeEvent>
     {
         if event.amount > 0 {
             let current = total_xp(
@@ -136,9 +136,9 @@ impl Plugin for Rpg {
         }
     }
     fn on_load(&self, ctx: Context) -> Result<()> {
-        ctx.register_event_handler::<pumpkin_plugin_api::events::PlayerExpChangeEvent, _>(
+        ctx.register_event_handler::<sculith_plugin_api::events::PlayerExpChangeEvent, _>(
             EarnExperience,
-            pumpkin_plugin_api::events::EventPriority::Lowest,
+            sculith_plugin_api::events::EventPriority::Lowest,
             false,
         )?;
         ctx.register_permission(&Permission {

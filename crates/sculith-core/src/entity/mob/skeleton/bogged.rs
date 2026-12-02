@@ -1,14 +1,14 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use pumpkin_data::BlockState;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tracked_data;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::BlockState;
+use sculith_data::entity::EntityType;
+use sculith_data::game_event::GameEvent;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tracked_data;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 

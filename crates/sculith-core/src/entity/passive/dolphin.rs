@@ -4,15 +4,15 @@ use std::sync::{
 };
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::tracked_data;
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::attributes::Attributes;
+use sculith_data::damage::DamageType;
+use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::{self, Taggable};
+use sculith_data::tracked_data;
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_util::math::vector3::Vector3;
 
@@ -218,7 +218,7 @@ impl Mob for DolphinEntity {
     }
 
     fn player_tick_range(&self) -> f64 {
-        10.0 * f64::from(pumpkin_data::data_component_impl::MobVisibilityImpl::MAX_VISIBILITY)
+        10.0 * f64::from(sculith_data::data_component_impl::MobVisibilityImpl::MAX_VISIBILITY)
     }
 
     fn tick_links(&self) -> Vec<i32> {
@@ -437,8 +437,8 @@ mod tests {
     use super::*;
     use crate::entity::ai::goal::Goal;
     use crate::entity::ai::test_support::world;
-    use pumpkin_data::effect::StatusEffect;
-    use pumpkin_data::entity::EntityType;
+    use sculith_data::effect::StatusEffect;
+    use sculith_data::entity::EntityType;
     use sculith_util::math::vector2::Vector2;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -589,7 +589,7 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let world = world(&folder);
         let chunk = sculith_world::chunk::ChunkData::empty_sync(0, 0);
-        chunk.set_block_absolute_y(0, 64, 0, pumpkin_data::Block::WATER.default_state.id);
+        chunk.set_block_absolute_y(0, 64, 0, sculith_data::Block::WATER.default_state.id);
         world.level.loaded_chunks.insert(Vector2::new(0, 0), chunk);
         let dolphin = DolphinEntity::new(Entity::new(
             world.clone(),
@@ -602,7 +602,7 @@ mod tests {
             dolphin.get_entity().air_supply.load(Ordering::Relaxed),
             4799
         );
-        living.add_effect(pumpkin_data::potion::Effect {
+        living.add_effect(sculith_data::potion::Effect {
             effect_type: &StatusEffect::BREATH_OF_THE_NAUTILUS,
             duration: 100,
             amplifier: 0,
@@ -616,7 +616,7 @@ mod tests {
             dolphin.get_entity().air_supply.load(Ordering::Relaxed),
             4799
         );
-        living.add_effect(pumpkin_data::potion::Effect {
+        living.add_effect(sculith_data::potion::Effect {
             effect_type: &StatusEffect::WATER_BREATHING,
             duration: 100,
             amplifier: 0,

@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use pumpkin_data::BlockDirection;
+use sculith_data::BlockDirection;
 use sculith_util::{
     math::position::BlockPos,
     random::{RandomGenerator, RandomImpl},

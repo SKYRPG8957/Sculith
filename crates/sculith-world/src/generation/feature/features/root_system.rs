@@ -1,4 +1,4 @@
-use pumpkin_data::{Block, BlockDirection};
+use sculith_data::{Block, BlockDirection};
 use sculith_util::{
     math::position::BlockPos,
     random::{RandomGenerator, RandomImpl},
@@ -33,7 +33,7 @@ impl RootSystemFeature {
         block_registry: &dyn WorldPortalExt,
         min_y: i8,
         height: u16,
-        feature_name: pumpkin_data::placed_feature::PlacedFeature,
+        feature_name: sculith_data::placed_feature::PlacedFeature,
         random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> bool {
@@ -72,7 +72,7 @@ impl RootSystemFeature {
 
     fn is_allowed_tree_space(
         &self,
-        block_id: pumpkin_data::BlockId,
+        block_id: sculith_data::BlockId,
         blocks_above_origin: i32,
     ) -> bool {
         if block_id == Block::AIR.id {
@@ -89,7 +89,7 @@ impl RootSystemFeature {
         block_registry: &dyn WorldPortalExt,
         min_y: i8,
         height: u16,
-        feature_name: pumpkin_data::placed_feature::PlacedFeature,
+        feature_name: sculith_data::placed_feature::PlacedFeature,
         random: &mut RandomGenerator,
         working_pos: &mut BlockPos,
         pos: BlockPos,

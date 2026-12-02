@@ -2,13 +2,13 @@ use crate::{
     codec::var_ulong::VarULong,
     serial::{PacketRead, PacketWrite},
 };
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use sculith_util::math::vector3::Vector3;
 use std::io::{Error, Read, Write};
 
 /// Sent by the server to update a player's movement, teleport, or view angle.
 #[derive(Debug)]
-#[packet(pumpkin_data::bedrock_packet::MOVE_PLAYER)]
+#[packet(sculith_data::bedrock_packet::MOVE_PLAYER)]
 pub struct CMovePlayer {
     /// Runtime entity ID of the player being moved.
     pub player_runtime_id: VarULong,

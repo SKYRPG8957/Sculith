@@ -12,7 +12,8 @@ use crate::{
     },
     world::World,
 };
-use pumpkin_data::{
+use rand::RngExt;
+use sculith_data::{
     Block, BlockStateId,
     block_properties::NetherWartLikeProperties,
     damage::DamageType,
@@ -21,13 +22,12 @@ use pumpkin_data::{
     item_stack::ItemStack,
     sound::{Sound, SoundCategory},
 };
-use pumpkin_macros::pumpkin_block;
-use rand::RngExt;
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::world::{BlockAccessor, BlockFlags};
 
-#[pumpkin_block("minecraft:sweet_berry_bush")]
+#[sculith_block("minecraft:sweet_berry_bush")]
 pub struct SweetBerryBushBlock;
 
 impl BlockBehaviour for SweetBerryBushBlock {
@@ -57,7 +57,7 @@ impl BlockBehaviour for SweetBerryBushBlock {
                             let params = crate::world::loot::LootContextParameters {
                                 world: Some(args.world),
                                 position: Some(args.position.to_centered_f64()),
-                                block_state: Some(pumpkin_data::BlockState::from_id(state_id)),
+                                block_state: Some(sculith_data::BlockState::from_id(state_id)),
                                 this_entity: Some(
                                     args.player.as_ref() as &dyn crate::entity::EntityBase
                                 ),

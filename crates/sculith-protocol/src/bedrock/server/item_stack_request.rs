@@ -5,7 +5,7 @@ use crate::{
     codec::{var_int::VarInt, var_uint::VarUInt},
     serial::{PacketRead, PacketWrite},
 };
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 const MAX_COLLECTION_LENGTH: u32 = 1024;
 
@@ -318,7 +318,7 @@ impl PacketRead for ItemStackRequest {
 
 /// A batch of item stack requests sent by the client to manipulate inventory slots.
 #[derive(Debug)]
-#[packet(pumpkin_data::bedrock_packet::ITEM_STACK_REQUEST)]
+#[packet(sculith_data::bedrock_packet::ITEM_STACK_REQUEST)]
 pub struct SItemStackRequest {
     /// List of item stack requests to execute sequentially.
     pub requests: Vec<ItemStackRequest>,

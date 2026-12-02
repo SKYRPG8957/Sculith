@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
-use pumpkin_data::{Block, BlockId, BlockState};
-use pumpkin_data::{Mirror, Rotation};
+use sculith_data::{Block, BlockId, BlockState};
+use sculith_data::{Mirror, Rotation};
 use sculith_util::HeightMap;
 use sculith_util::{
     BlockDirection,
@@ -471,9 +471,9 @@ impl StructurePiece {
     pub fn reorient(
         pos: &Vector3<i32>,
         block_state: &'static BlockState,
-        mut get_block_state: impl FnMut(&Vector3<i32>) -> pumpkin_data::BlockStateId,
+        mut get_block_state: impl FnMut(&Vector3<i32>) -> sculith_data::BlockStateId,
     ) -> &'static BlockState {
-        use pumpkin_data::block_properties::{ChestProperties, HorizontalFacing};
+        use sculith_data::block_properties::{ChestProperties, HorizontalFacing};
 
         let mut solid_neighbor: Option<HorizontalFacing> = None;
 
@@ -580,7 +580,7 @@ impl StructurePiece {
         loot_table: &str,
         block_state: Option<&'static BlockState>,
     ) -> bool {
-        use pumpkin_nbt::compound::NbtCompound;
+        use sculith_nbt::compound::NbtCompound;
 
         let world_pos = self.offset_pos(x, y, z);
         if !bb.contains_pos(&world_pos) {
@@ -620,11 +620,11 @@ impl StructurePiece {
         x: i32,
         y: i32,
         z: i32,
-        facing: pumpkin_data::block_properties::Facing,
+        facing: sculith_data::block_properties::Facing,
         loot_table: &str,
     ) -> bool {
-        use pumpkin_data::block_properties::DispenserLikeProperties;
-        use pumpkin_nbt::compound::NbtCompound;
+        use sculith_data::block_properties::DispenserLikeProperties;
+        use sculith_nbt::compound::NbtCompound;
 
         let world_pos = self.offset_pos(x, y, z);
         if !bb.contains_pos(&world_pos) {
@@ -802,11 +802,11 @@ impl StructurePiecesCollector {
     #[must_use]
     pub fn get_adjusted_bounding_box(
         &mut self,
-        key: &pumpkin_data::structures::StructureKeys,
+        key: &sculith_data::structures::StructureKeys,
     ) -> BlockBox {
         let bb = self.get_bounding_box();
-        let structure = pumpkin_data::structures::Structure::get(key);
-        if structure.terrain_adaptation == pumpkin_data::structures::TerrainAdaptation::None {
+        let structure = sculith_data::structures::Structure::get(key);
+        if structure.terrain_adaptation == sculith_data::structures::TerrainAdaptation::None {
             bb
         } else {
             bb.expand(12, 12, 12)
@@ -841,7 +841,7 @@ impl StructurePosition {
     #[must_use]
     pub fn get_adjusted_bounding_box(
         &self,
-        key: &pumpkin_data::structures::StructureKeys,
+        key: &sculith_data::structures::StructureKeys,
     ) -> BlockBox {
         self.collector
             .lock()
@@ -869,7 +869,7 @@ pub trait HeightSampler {
         _block_x: i32,
         _block_z: i32,
         _y: i32,
-    ) -> Option<&'static pumpkin_data::BlockState> {
+    ) -> Option<&'static sculith_data::BlockState> {
         None
     }
 }
@@ -891,7 +891,7 @@ pub struct StructureGeneratorContext<'a> {
     pub min_y: i32,
     pub height: u16,
     pub height_sampler: Option<&'a mut dyn HeightSampler>,
-    pub structure_key: Option<pumpkin_data::structures::StructureKeys>,
+    pub structure_key: Option<sculith_data::structures::StructureKeys>,
 }
 
 #[must_use]

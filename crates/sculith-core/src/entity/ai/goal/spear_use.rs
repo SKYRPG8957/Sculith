@@ -1,4 +1,4 @@
-use pumpkin_data::data_component_impl::{EquipmentSlot, KineticWeaponImpl};
+use sculith_data::data_component_impl::{EquipmentSlot, KineticWeaponImpl};
 use sculith_util::Hand;
 use sculith_util::math::vector3::Vector3;
 

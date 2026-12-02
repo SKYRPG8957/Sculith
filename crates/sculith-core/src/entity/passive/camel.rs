@@ -5,16 +5,16 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering},
 };
 
-use pumpkin_data::BlockState;
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::BlockState;
+use sculith_data::attributes::Attributes;
+use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::entity::EntityType;
+use sculith_data::game_event::GameEvent;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::{self, Taggable};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::boundingbox::{BoundingBox, EntityDimensions};
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::wrap_degrees;
@@ -33,7 +33,7 @@ use crate::entity::{
     player::Player,
 };
 use crate::world::World;
-use pumpkin_data::entity::EntityPose;
+use sculith_data::entity::EntityPose;
 use sculith_util::math::vector3::Vector3;
 
 const CAMEL_AGE_UP_SECONDS: i32 = 10;
@@ -91,7 +91,7 @@ impl CamelEntity {
     pub fn set_dashing(&self, dashing: bool) {
         let changed = self.dashing.swap(dashing, Ordering::Relaxed) != dashing;
         let entity = self.get_entity();
-        entity.set_synced_data(pumpkin_data::tracked_data::camel::DASH, dashing);
+        entity.set_synced_data(sculith_data::tracked_data::camel::DASH, dashing);
         // Any change of the synced flag after the first tick starts the cooldown if it is idle.
         if changed && entity.tick_count.load(Ordering::Relaxed) > 0 {
             let _ = self.dash_cooldown.compare_exchange(
@@ -221,7 +221,7 @@ impl CamelEntity {
     fn reset_last_pose_change_tick(&self, tick: i64) {
         self.last_pose_change_tick.store(tick, Ordering::Relaxed);
         self.get_entity().set_synced_data(
-            pumpkin_data::tracked_data::camel::LAST_POSE_CHANGE_TICK,
+            sculith_data::tracked_data::camel::LAST_POSE_CHANGE_TICK,
             tick,
         );
     }
@@ -499,9 +499,9 @@ impl Mob for CamelEntity {
     fn mob_init_data_tracker(&self) {
         self.init_horse_data_tracker();
         let entity = self.get_entity();
-        entity.set_synced_data(pumpkin_data::tracked_data::camel::DASH, self.is_dashing());
+        entity.set_synced_data(sculith_data::tracked_data::camel::DASH, self.is_dashing());
         entity.set_synced_data(
-            pumpkin_data::tracked_data::camel::LAST_POSE_CHANGE_TICK,
+            sculith_data::tracked_data::camel::LAST_POSE_CHANGE_TICK,
             self.last_pose_change_tick.load(Ordering::Relaxed),
         );
     }
@@ -583,7 +583,7 @@ impl Mob for CamelEntity {
         self.mob_entity.tick_brain(self);
         self.mob_entity.with_brain(self, |brain| {
             brain.set_active_activity_to_first_valid(&[
-                pumpkin_data::environment_attribute::Activity::Idle,
+                sculith_data::environment_attribute::Activity::Idle,
             ]);
         });
         let wants_to_move = self

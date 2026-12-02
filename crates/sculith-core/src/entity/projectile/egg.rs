@@ -1,5 +1,5 @@
 use crate::entity::projectile::owner::ProjectileOwner;
-use pumpkin_data::damage::DamageType;
+use sculith_data::damage::DamageType;
 use std::sync::RwLock;
 
 use crate::plugin::player::egg_throw::PlayerEggThrowEvent;
@@ -7,9 +7,9 @@ use crate::{
     entity::{Entity, EntityBase, projectile::ThrownItemEntity, r#type::from_type},
     server::Server,
 };
-use pumpkin_data::entity::{EntityStatus, EntityType};
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
+use sculith_data::entity::{EntityStatus, EntityType};
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
 use sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer;
 use sculith_util::math::vector3::Vector3;
@@ -74,7 +74,7 @@ impl EntityBase for EggEntity {
 
         // Sync the item stack so the client renders the correct color/variant
         entity.set_synced_data(
-            pumpkin_data::tracked_data::egg::ITEM_STACK,
+            sculith_data::tracked_data::egg::ITEM_STACK,
             ItemStackSerializer::from(stack.clone()),
         );
     }
@@ -129,7 +129,7 @@ impl EntityBase for EggEntity {
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             stack
-                .get_data_component::<pumpkin_data::data_component_impl::ChickenVariantImpl>()
+                .get_data_component::<sculith_data::data_component_impl::ChickenVariantImpl>()
                 .map(|comp| comp.value.clone())
         };
 

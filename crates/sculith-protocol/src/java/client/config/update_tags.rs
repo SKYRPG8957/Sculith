@@ -3,16 +3,16 @@ use std::io::Write;
 use crate::{ClientPacket, WritingError, ser::NetworkWriteExt};
 
 use crate::codec::var_int::VarInt;
-use pumpkin_data::{
+use sculith_data::{
     packet::clientbound::config::UPDATE_TAGS,
     tag::{RegistryKey, get_registry_key_tags},
 };
-use pumpkin_macros::java_packet;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 #[java_packet(UPDATE_TAGS)]
 pub struct CUpdateTags<'a> {
-    pub tags: &'a [pumpkin_data::tag::RegistryKey],
+    pub tags: &'a [sculith_data::tag::RegistryKey],
 }
 
 impl<'a> CUpdateTags<'a> {

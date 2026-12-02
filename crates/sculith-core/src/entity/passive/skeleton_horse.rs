@@ -3,13 +3,13 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI32, Ordering},
 };
 
-use pumpkin_data::BlockState;
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::BlockState;
+use sculith_data::attributes::Attributes;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::Sound;
+use sculith_data::tag::{self, Taggable};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 
 use crate::entity::ai::goal::skeleton_trap::SkeletonTrapGoal;

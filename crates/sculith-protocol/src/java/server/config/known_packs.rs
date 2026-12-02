@@ -3,8 +3,8 @@ use crate::{
     ServerPacket,
     ser::{NetworkReadExt, NetworkReadSliceExt, ReadingError},
 };
-use pumpkin_data::packet::serverbound::config::SELECT_KNOWN_PACKS;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::config::SELECT_KNOWN_PACKS;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 #[java_packet(SELECT_KNOWN_PACKS)]

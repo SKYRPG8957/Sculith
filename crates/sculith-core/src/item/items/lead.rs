@@ -6,13 +6,13 @@ use crate::entity::decoration::leash_knot::LeashKnotEntity;
 use crate::entity::player::Player;
 use crate::item::{ItemBehaviour, ItemMetadata};
 use crate::server::Server;
-use pumpkin_data::Block;
-use pumpkin_data::BlockDirection;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::Taggable;
+use sculith_data::Block;
+use sculith_data::BlockDirection;
+use sculith_data::game_event::GameEvent;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::Taggable;
 use sculith_util::math::boundingbox::{BoundingBox, EntityDimensions};
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -36,7 +36,7 @@ impl ItemBehaviour for LeadItem {
         block: &Block,
         _server: &Server,
     ) -> BlockActionResult {
-        if !block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_FENCES) {
+        if !block.has_tag(&sculith_data::tag::Block::MINECRAFT_FENCES) {
             return BlockActionResult::Pass;
         }
 

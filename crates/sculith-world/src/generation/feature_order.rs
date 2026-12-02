@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
-use pumpkin_data::chunk::Biome;
-use pumpkin_data::placed_feature::PlacedFeature;
+use sculith_data::chunk::Biome;
+use sculith_data::placed_feature::PlacedFeature;
 
 // The order of biomes in this array is used by FeatureSorter to break ties between otherwise independent features.
 const OVERWORLD_BIOMES: &[&Biome] = &[

@@ -3,10 +3,10 @@ use std::sync::{
     atomic::{AtomicU8, Ordering},
 };
 
-use pumpkin_data::BlockState;
-use pumpkin_data::{entity::EntityType, item::Item};
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::BlockState;
+use sculith_data::{entity::EntityType, item::Item};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 
 use crate::entity::{
@@ -26,12 +26,12 @@ use crate::entity::{
 use crate::world::World;
 use crate::world::loot::{LootContextParameters, generate_loot_from_handle};
 
-use pumpkin_data::chunk::Biome;
-use pumpkin_data::dye_color::DyeColor;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable, WorldgenBiome};
+use sculith_data::chunk::Biome;
+use sculith_data::dye_color::DyeColor;
+use sculith_data::game_event::GameEvent;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::{self, Taggable, WorldgenBiome};
 
 #[derive(Clone, Copy)]
 enum SheepColorProvider {
@@ -129,7 +129,7 @@ impl SheepEntity {
         let entity = &self.mob_entity.living_entity.entity;
         let _motion = entity.hold_actor_motion();
         self.color_and_sheared.store(byte, Ordering::Relaxed);
-        entity.set_synced_data(pumpkin_data::tracked_data::sheep::WOOL_ID, byte as i8);
+        entity.set_synced_data(sculith_data::tracked_data::sheep::WOOL_ID, byte as i8);
         if let Some(meta) = self.mob_metadata() {
             entity.send_bedrock_actor_data(&meta.to_bedrock_actor_data());
         }
@@ -260,9 +260,9 @@ impl Mob for SheepEntity {
 
     fn mob_get_component(
         &self,
-        component: pumpkin_data::data_component::DataComponent,
-    ) -> Option<Box<dyn pumpkin_data::data_component_impl::DataComponentImpl>> {
-        use pumpkin_data::{
+        component: sculith_data::data_component::DataComponent,
+    ) -> Option<Box<dyn sculith_data::data_component_impl::DataComponentImpl>> {
+        use sculith_data::{
             data_component::DataComponent, data_component_impl::SheepColorImpl, dye_color::DyeColor,
         };
         match component {
@@ -299,10 +299,10 @@ impl Mob for SheepEntity {
     fn mob_init_data_tracker(&self) {
         let entity = self.get_entity();
         if self.is_baby() {
-            entity.set_synced_data(pumpkin_data::tracked_data::sheep::DATA_BABY_ID, true);
+            entity.set_synced_data(sculith_data::tracked_data::sheep::DATA_BABY_ID, true);
         }
         entity.set_synced_data(
-            pumpkin_data::tracked_data::sheep::WOOL_ID,
+            sculith_data::tracked_data::sheep::WOOL_ID,
             self.get_packed_byte() as i8,
         );
     }

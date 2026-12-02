@@ -1,8 +1,8 @@
 use crate::block::entities::BlockEntity;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_inventory::{Clearable, Inventory, sync_write_items_to_nbt};
-use pumpkin_nbt::compound::NbtCompound;
 use rand::{RngExt, rng};
+use sculith_data::item_stack::ItemStack;
+use sculith_inventory::{Clearable, Inventory, sync_write_items_to_nbt};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 use std::any::Any;
 use std::array::from_fn;
@@ -24,7 +24,7 @@ impl BlockEntity for DispenserBlockEntity {
         self.metadata.write_nbt(nbt);
     }
 
-    fn from_nbt(nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+    fn from_nbt(nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
     where
         Self: Sized,
     {
@@ -36,7 +36,7 @@ impl BlockEntity for DispenserBlockEntity {
             metadata: super::ContainerMetadata::from_nbt(nbt),
         };
 
-        pumpkin_inventory::sync_read_items_from_nbt(
+        sculith_inventory::sync_read_items_from_nbt(
             nbt,
             dispenser
                 .items
@@ -69,7 +69,7 @@ impl BlockEntity for DispenserBlockEntity {
         super::collect_container_items_from_slice(&*items, stack);
     }
 
-    fn get_lock(&self) -> Option<pumpkin_data::data_component_impl::LockImpl> {
+    fn get_lock(&self) -> Option<sculith_data::data_component_impl::LockImpl> {
         self.metadata.get_lock()
     }
 
@@ -115,7 +115,7 @@ impl BlockEntity for DispenserBlockEntity {
 
     fn bedrock_block_actor_data(
         &self,
-        _state_id: pumpkin_data::BlockStateId,
+        _state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
         Some(crate::block::entities::bedrock::build_container_actor(
             "Dispenser",

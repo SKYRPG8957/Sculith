@@ -1,5 +1,5 @@
-use pumpkin_data::{Block, block_properties::BubbleColumnLikeProperties};
-use pumpkin_gametest::{GameTestHelper, GameTestResult};
+use sculith_data::{Block, block_properties::BubbleColumnLikeProperties};
+use sculith_gametest::{GameTestHelper, GameTestResult};
 use sculith_util::math::position::BlockPos;
 
 use super::build_stone_floor;

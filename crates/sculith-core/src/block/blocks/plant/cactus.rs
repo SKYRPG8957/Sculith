@@ -1,9 +1,9 @@
-use pumpkin_data::block_properties::CactusLikeProperties;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockDirection, BlockState, BlockStateId, tag};
-use pumpkin_macros::pumpkin_block;
 use rand::RngExt;
+use sculith_data::block_properties::CactusLikeProperties;
+use sculith_data::damage::DamageType;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockDirection, BlockState, BlockStateId, tag};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::{BlockAccessor, BlockFlags};
@@ -14,7 +14,7 @@ use crate::block::{
 };
 use crate::world::World;
 
-#[pumpkin_block("minecraft:cactus")]
+#[sculith_block("minecraft:cactus")]
 pub struct CactusBlock;
 
 impl BlockBehaviour for CactusBlock {

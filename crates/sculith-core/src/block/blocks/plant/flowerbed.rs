@@ -1,4 +1,4 @@
-use pumpkin_data::{BlockId, BlockStateId, item::Item, item_stack::ItemStack};
+use sculith_data::{BlockId, BlockStateId, item::Item, item_stack::ItemStack};
 use sculith_world::world::BlockFlags;
 
 use crate::block::blocks::plant::PlantBlockBase;
@@ -10,7 +10,7 @@ use crate::block::{
 
 use super::segmented::Segmented;
 
-type FlowerbedProperties = pumpkin_data::block_properties::PinkPetalsLikeProperties;
+type FlowerbedProperties = sculith_data::block_properties::PinkPetalsLikeProperties;
 
 pub struct FlowerbedBlock;
 

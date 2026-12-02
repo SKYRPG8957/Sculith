@@ -1,9 +1,9 @@
 use crate::block::entities::BlockEntity;
 use crate::world::World;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_inventory::{Clearable, Inventory, sync_write_items_to_nbt};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::game_event::GameEvent;
+use sculith_data::item_stack::ItemStack;
+use sculith_inventory::{Clearable, Inventory, sync_write_items_to_nbt};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 use std::any::Any;
 use std::array::from_fn;
@@ -31,7 +31,7 @@ impl BlockEntity for ShelfBlockEntity {
         }
     }
 
-    fn from_nbt(nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+    fn from_nbt(nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
     where
         Self: Sized,
     {
@@ -45,7 +45,7 @@ impl BlockEntity for ShelfBlockEntity {
             world: OnceLock::new(),
         };
 
-        pumpkin_inventory::sync_read_items_from_nbt(
+        sculith_inventory::sync_read_items_from_nbt(
             nbt,
             shelf
                 .items
@@ -97,7 +97,7 @@ impl BlockEntity for ShelfBlockEntity {
 
     fn bedrock_block_actor_data(
         &self,
-        _state_id: pumpkin_data::BlockStateId,
+        _state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
         let items = self.items.try_read().ok()?;
         Some(
@@ -116,7 +116,7 @@ impl BlockEntity for ShelfBlockEntity {
 
     fn apply_item_components(&self, stack: &ItemStack) {
         let Some(container) =
-            stack.get_data_component::<pumpkin_data::data_component_impl::ContainerImpl>()
+            stack.get_data_component::<sculith_data::data_component_impl::ContainerImpl>()
         else {
             return;
         };

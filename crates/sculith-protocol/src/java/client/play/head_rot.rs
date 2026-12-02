@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::play::ROTATE_HEAD;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::ROTATE_HEAD;
+use sculith_macros::java_packet;
 
 use crate::{
     ClientPacket, ServerPacket, VarInt,

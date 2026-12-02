@@ -19,21 +19,21 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::LazyLock;
 
-use pumpkin_data::AttributeModifierSlot;
-use pumpkin_data::Enchantment;
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::data_component_impl::{
+use rand::RngExt;
+use sculith_data::AttributeModifierSlot;
+use sculith_data::Enchantment;
+use sculith_data::attributes::Attributes;
+use sculith_data::data_component_impl::{
     AttributeModifiersImpl, CustomNameImpl, EnchantmentsImpl, EquipmentSlot, EquipmentType,
     EquippableImpl, IDSet, Operation,
 };
-use pumpkin_data::enchantment_provider::EnchantmentProvider;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::SoundCategory;
-use pumpkin_data::tag::{Tag, Taggable};
-use rand::RngExt;
+use sculith_data::enchantment_provider::EnchantmentProvider;
+use sculith_data::entity::EntityType;
+use sculith_data::game_event::GameEvent;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::SoundCategory;
+use sculith_data::tag::{Tag, Taggable};
 use sculith_util::difficulty::Difficulty;
 use sculith_util::math::vector3::Vector3;
 
@@ -1063,13 +1063,13 @@ impl EquipmentSlotContainer {
     }
 }
 
-impl pumpkin_inventory::Clearable for EquipmentSlotContainer {
+impl sculith_inventory::Clearable for EquipmentSlotContainer {
     fn clear(&self) {
-        pumpkin_inventory::Inventory::set_stack(self, 0, ItemStack::EMPTY.clone());
+        sculith_inventory::Inventory::set_stack(self, 0, ItemStack::EMPTY.clone());
     }
 }
 
-impl pumpkin_inventory::Inventory for EquipmentSlotContainer {
+impl sculith_inventory::Inventory for EquipmentSlotContainer {
     fn size(&self) -> usize {
         1
     }
@@ -1163,9 +1163,9 @@ mod tests {
 
     #[test]
     fn mob_spawn_equipment_enchantment_provider_applies_enchantments() {
-        use pumpkin_data::data_component_impl::EquipmentSlot;
-        use pumpkin_data::item::Item;
-        use pumpkin_data::item_stack::ItemStack;
+        use sculith_data::data_component_impl::EquipmentSlot;
+        use sculith_data::item::Item;
+        use sculith_data::item_stack::ItemStack;
 
         let mut stack = ItemStack::new(1, &Item::DIAMOND_SWORD);
         super::apply_vanilla_enchantments(&mut stack, &EquipmentSlot::MAIN_HAND, 1.0);
@@ -1174,9 +1174,9 @@ mod tests {
 
     #[test]
     fn pillager_crossbow_enchantments() {
-        use pumpkin_data::Enchantment;
-        use pumpkin_data::item::Item;
-        use pumpkin_data::item_stack::ItemStack;
+        use sculith_data::Enchantment;
+        use sculith_data::item::Item;
+        use sculith_data::item_stack::ItemStack;
 
         let mut stack = ItemStack::new(1, &Item::CROSSBOW);
         super::apply_pillager_crossbow_enchantments(&mut stack, None);
@@ -1193,9 +1193,9 @@ mod tests {
 
     #[test]
     fn vindicator_weapon_enchantments() {
-        use pumpkin_data::Enchantment;
-        use pumpkin_data::item::Item;
-        use pumpkin_data::item_stack::ItemStack;
+        use sculith_data::Enchantment;
+        use sculith_data::item::Item;
+        use sculith_data::item_stack::ItemStack;
 
         let mut stack = ItemStack::new(1, &Item::IRON_AXE);
         super::apply_vindicator_weapon_enchantments(&mut stack, Some(1));

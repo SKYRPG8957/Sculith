@@ -3,9 +3,9 @@ use crate::entity::EntityBase;
 use crate::entity::ai::target_predicate::TargetPredicate;
 use crate::entity::mob::Mob;
 use crate::entity::player::Player;
-use pumpkin_data::item::Item;
-use pumpkin_data::tag::{self, Taggable};
 use rand::RngExt;
+use sculith_data::item::Item;
+use sculith_data::tag::{self, Taggable};
 use std::sync::{Arc, Weak};
 
 pub struct BegGoal {
@@ -50,7 +50,7 @@ impl BegGoal {
         mob.get_mob_entity()
             .living_entity
             .entity
-            .set_synced_data(pumpkin_data::tracked_data::wolf::INTERESTED_ID, value);
+            .set_synced_data(sculith_data::tracked_data::wolf::INTERESTED_ID, value);
     }
 }
 

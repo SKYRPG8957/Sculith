@@ -29,7 +29,7 @@ impl ChunkLoading {
             let range = (Self::MAX_LEVEL - level - 1).max(0) as u8;
             for r in 0..=range {
                 let ring_level = level + r as i8;
-                for &(dx, dy) in pumpkin_data::chunk_view_lut::get_chebyshev_ring(r) {
+                for &(dx, dy) in sculith_data::chunk_view_lut::get_chebyshev_ring(r) {
                     let new_pos = ticket_pos.add_raw(dx as i32, dy as i32);
                     let i = temp.entry(new_pos).or_insert(Self::MAX_LEVEL);
                     *i = min(*i, ring_level);
@@ -209,7 +209,7 @@ impl ChunkLoading {
         let max_range = (Self::MAX_LEVEL - level - 1).max(0) as u8;
         for r in 0..=max_range {
             let ring_level = level + r as i8;
-            for &(dx, dy) in pumpkin_data::chunk_view_lut::get_chebyshev_ring(r) {
+            for &(dx, dy) in sculith_data::chunk_view_lut::get_chebyshev_ring(r) {
                 let p = pos.add_raw(dx as i32, dy as i32);
                 match self.pos_level.entry(p) {
                     Entry::Occupied(mut entry) => {
@@ -268,7 +268,7 @@ impl ChunkLoading {
 
         for r in 0..=range {
             let removed_contrib = old_level + r as i8;
-            for &(dx, dy) in pumpkin_data::chunk_view_lut::get_chebyshev_ring(r) {
+            for &(dx, dy) in sculith_data::chunk_view_lut::get_chebyshev_ring(r) {
                 let p = pos.add_raw(dx as i32, dy as i32);
                 let cur = *self.pos_level.get(&p).unwrap_or(&Self::MAX_LEVEL);
                 if cur == removed_contrib {

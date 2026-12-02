@@ -1,6 +1,6 @@
 use crate::VarInt;
-use pumpkin_data::packet::serverbound::play::CONTAINER_BUTTON_CLICK;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::CONTAINER_BUTTON_CLICK;
+use sculith_macros::java_packet;
 
 use crate::{
     ServerPacket,

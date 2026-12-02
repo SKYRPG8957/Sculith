@@ -5,14 +5,14 @@ use crate::{
     },
     world::World,
 };
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockStateId,
     fluid::{EnumVariants, Falling, Fluid, FluidProperties, Level},
 };
 use sculith_util::math::position::BlockPos;
 use sculith_world::{chunk::RegionalFluidTick, tick::TickPriority, world::BlockFlags};
 use std::sync::Arc;
-pub type FlowingFluidProperties = pumpkin_data::fluid::FlowingWaterLikeFluidProperties;
+pub type FlowingFluidProperties = sculith_data::fluid::FlowingWaterLikeFluidProperties;
 
 pub(crate) fn regional_flow_events_unobserved(world: &World) -> bool {
     !world.server.upgrade().is_some_and(|server| {
@@ -24,10 +24,10 @@ pub(crate) fn regional_flow_events_unobserved(world: &World) -> bool {
 pub(super) fn regional_fluid_neighbor_is_inert(world: &World, state: BlockStateId) -> bool {
     let fluid = World::get_fluid_from_state_id(state);
     fluid == &Fluid::EMPTY
-        && world.block_registry.get_pumpkin_fluid(fluid.id).is_none()
+        && world.block_registry.fluid_behaviour(fluid.id).is_none()
         && world
             .block_registry
-            .get_pumpkin_block(state.to_block_id())
+            .block_behaviour(state.to_block_id())
             .is_none()
 }
 

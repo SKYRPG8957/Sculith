@@ -1,5 +1,5 @@
 use crate::{generation::proto_chunk::GenerationCache, world::WorldPortalExt};
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockId, BlockState,
     block_properties::{LadderLikeProperties, SeaPickleLikeProperties},
     tag,

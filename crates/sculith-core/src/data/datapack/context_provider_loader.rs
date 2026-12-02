@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::Path;
 
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use serde_json::Value;
 use tracing::warn;
 
@@ -50,8 +50,8 @@ pub fn load_embedded_context_providers(
     float_registry: &mut ContextProviderRegistry,
 ) -> (usize, usize) {
     let int_before = int_registry.len();
-    for &id in pumpkin_data::context_provider::all_context_int_provider_names() {
-        if let Some(content) = pumpkin_data::context_provider::get_context_int_provider_json(id)
+    for &id in sculith_data::context_provider::all_context_int_provider_names() {
+        if let Some(content) = sculith_data::context_provider::get_context_int_provider_json(id)
             && let Ok(val) = serde_json::from_str::<Value>(content)
         {
             let tag = json_value_to_nbt(&val);
@@ -61,8 +61,8 @@ pub fn load_embedded_context_providers(
     let int_count = int_registry.len() - int_before;
 
     let float_before = float_registry.len();
-    for &id in pumpkin_data::context_provider::all_context_float_provider_names() {
-        if let Some(content) = pumpkin_data::context_provider::get_context_float_provider_json(id)
+    for &id in sculith_data::context_provider::all_context_float_provider_names() {
+        if let Some(content) = sculith_data::context_provider::get_context_float_provider_json(id)
             && let Ok(val) = serde_json::from_str::<Value>(content)
         {
             let tag = json_value_to_nbt(&val);

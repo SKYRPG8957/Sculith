@@ -53,8 +53,8 @@ use crate::entity::EntityBase;
 use crate::entity::r#type::from_type;
 use crate::world::scoreboard::Scoreboard;
 use crate::world::stopwatches::Stopwatches;
-use pumpkin_data::translation;
-use pumpkin_nbt::tag::NbtTag;
+use sculith_data::translation;
+use sculith_nbt::tag::NbtTag;
 use sculith_util::PermissionLvl;
 use sculith_util::identifier::Identifier;
 use sculith_util::math::position::BlockPos;
@@ -1695,8 +1695,8 @@ mod tests {
     use crate::data::VanillaData;
     use crate::server::Server;
     use crate::world::scoreboard::{NoTarget, ScoreboardObjective};
-    use pumpkin_data::{Block, dimension::Dimension};
     use sculith_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig, world};
+    use sculith_data::{Block, dimension::Dimension};
     use sculith_protocol::java::client::play::RenderType;
     use sculith_world::world::BlockFlags;
 

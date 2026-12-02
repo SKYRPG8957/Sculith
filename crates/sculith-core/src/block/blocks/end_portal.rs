@@ -5,12 +5,12 @@ use crate::block::GetInsideCollisionShapeArgs;
 use crate::block::OnEntityCollisionArgs;
 use crate::block::PlacedArgs;
 use crate::block::entities::end_portal::EndPortalBlockEntity;
-use pumpkin_data::dimension::Dimension;
-use pumpkin_macros::pumpkin_block;
+use sculith_data::dimension::Dimension;
+use sculith_macros::sculith_block;
 use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::vector3::Vector3;
 
-#[pumpkin_block("minecraft:end_portal")]
+#[sculith_block("minecraft:end_portal")]
 pub struct EndPortalBlock;
 
 impl BlockBehaviour for EndPortalBlock {

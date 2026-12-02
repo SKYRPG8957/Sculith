@@ -7,11 +7,6 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use pumpkin_data::{
-    Block, data_component_impl::EquipmentSlot, dimension::Dimension, entity::EntityType,
-    item::Item, item_stack::ItemStack,
-};
-use pumpkin_inventory::screen_handler::ScreenHandler;
 use sculith_core::{
     plugin::inventory::craft_item::CraftItemEvent,
     plugin::inventory::inventory_creative::InventoryCreativeEvent,
@@ -34,6 +29,11 @@ use sculith_core::{
     resource_pack::PackEdit,
     server::Server,
 };
+use sculith_data::{
+    Block, data_component_impl::EquipmentSlot, dimension::Dimension, entity::EntityType,
+    item::Item, item_stack::ItemStack,
+};
+use sculith_inventory::screen_handler::ScreenHandler;
 use sculith_protocol::{
     ConnectionState, ServerPacket,
     bedrock::server::{login::SLogin, request_network_settings::SRequestNetworkSettings},
@@ -590,7 +590,7 @@ impl EventHandler<PacketReceivedEvent> for Observer {
     ) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             if event.player.gameprofile.name != "TrackerDataNative"
-                || event.packet_id != pumpkin_data::bedrock_packet::NETWORK_STACK_LATENCY
+                || event.packet_id != sculith_data::bedrock_packet::NETWORK_STACK_LATENCY
                 || event.payload.get(..8) != Some(TRACKER_MOTION_TRIGGER.to_le_bytes().as_slice())
             {
                 return;
@@ -625,13 +625,13 @@ impl EventHandler<PacketSentEvent> for Observer {
         Box::pin(async move {
             let name = &event.player.gameprofile.name;
             let id = if name == "TrackerNative"
-                && event.packet_id == pumpkin_data::bedrock_packet::ADD_ACTOR
+                && event.packet_id == sculith_data::bedrock_packet::ADD_ACTOR
             {
                 VarLong::read(&mut event.payload.as_ref())
                     .ok()
                     .and_then(|id| i32::try_from(id.0).ok())
             } else if name == "TrackerDataNative"
-                && event.packet_id == pumpkin_data::bedrock_packet::SET_ACTOR_MOTION
+                && event.packet_id == sculith_data::bedrock_packet::SET_ACTOR_MOTION
             {
                 VarULong::read(&mut event.payload.as_ref())
                     .ok()

@@ -1,8 +1,8 @@
 use crate::block::GetStateForNeighborUpdateArgs;
 use crate::block::{BlockBehaviour, BlockMetadata, CanPlaceAtArgs};
-use pumpkin_data::BlockStateId;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockId, tag};
+use sculith_data::BlockStateId;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockId, tag};
 
 pub struct FungusBlock;
 

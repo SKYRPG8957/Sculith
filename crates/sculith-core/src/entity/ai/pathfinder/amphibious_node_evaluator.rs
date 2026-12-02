@@ -1,5 +1,5 @@
-use pumpkin_data::BlockDirection;
-use pumpkin_data::tag::{self, Taggable};
+use sculith_data::BlockDirection;
+use sculith_data::tag::{self, Taggable};
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 
 use crate::entity::ai::pathfinder::{

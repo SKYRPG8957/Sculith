@@ -1,7 +1,7 @@
 // Last verified for v2169
 
-use pumpkin_macros::packet;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_macros::packet;
+use sculith_nbt::compound::NbtCompound;
 
 use crate::{
     codec::{var_int::VarInt, var_long::VarLong},
@@ -10,7 +10,7 @@ use crate::{
 
 /// Opens or refreshes a Bedrock merchant screen with its complete offer list.
 #[derive(PacketRead, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::UPDATE_TRADE)]
+#[packet(sculith_data::bedrock_packet::UPDATE_TRADE)]
 pub struct CUpdateTrade {
     /// Window identifier of the active trade screen.
     pub container_id: u8,

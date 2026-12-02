@@ -6,7 +6,7 @@ use std::{
 };
 use tracing::error;
 
-use pumpkin_nbt::{
+use sculith_nbt::{
     compound::NbtCompound,
     nbt_compress::{read_gzip_compound_tag, write_gzip_compound_tag},
     tag::NbtTag,
@@ -557,8 +557,8 @@ pub struct LevelDat {
 #[cfg(test)]
 mod test {
 
-    use pumpkin_data::game_rules::GameRuleRegistry;
-    use pumpkin_nbt::{
+    use sculith_data::game_rules::GameRuleRegistry;
+    use sculith_nbt::{
         compound::NbtCompound,
         nbt_compress::{read_gzip_compound_tag, write_gzip_compound_tag},
         tag::NbtTag,
@@ -1031,14 +1031,14 @@ mod test {
 
     #[test]
     fn serialize_level_dat() {
-        let mut data_comp = pumpkin_nbt::compound::NbtCompound::new();
+        let mut data_comp = sculith_nbt::compound::NbtCompound::new();
         data_comp.put_int("DataVersion", LEVEL_DAT.data.data_version);
         data_comp.put_long("LastPlayed", LEVEL_DAT.data.last_played);
 
-        let mut root = pumpkin_nbt::compound::NbtCompound::new();
+        let mut root = sculith_nbt::compound::NbtCompound::new();
         root.put_compound("Data", data_comp);
 
-        let bytes = pumpkin_nbt::Nbt::from(root).write();
+        let bytes = sculith_nbt::Nbt::from(root).write();
         assert!(!bytes.is_empty());
     }
 

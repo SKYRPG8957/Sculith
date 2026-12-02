@@ -1,4 +1,4 @@
-use pumpkin_data::chunk::DoublePerlinNoiseParameters;
+use sculith_data::chunk::DoublePerlinNoiseParameters;
 use sculith_util::{
     noise::{
         perlin::{Noise, NormalNoise},

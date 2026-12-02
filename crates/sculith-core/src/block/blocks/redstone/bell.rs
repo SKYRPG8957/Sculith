@@ -10,13 +10,13 @@ use crate::block::{
 };
 use crate::entity::EntityBase;
 use crate::world::World;
-use pumpkin_data::HorizontalFacingExt;
-use pumpkin_data::block_properties::{Axis, BellAttachment, BellLikeProperties, HorizontalFacing};
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::sound::SoundCategory;
-use pumpkin_data::{Block, BlockDirection, BlockState, BlockStateId};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::HorizontalFacingExt;
+use sculith_data::block_properties::{Axis, BellAttachment, BellLikeProperties, HorizontalFacing};
+use sculith_data::game_event::GameEvent;
+use sculith_data::sound::Sound;
+use sculith_data::sound::SoundCategory;
+use sculith_data::{Block, BlockDirection, BlockState, BlockStateId};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::{BlockAccessor, BlockFlags};
 
@@ -86,7 +86,7 @@ fn is_point_on_bell(
     }
 }
 
-#[pumpkin_block("minecraft:bell")]
+#[sculith_block("minecraft:bell")]
 pub struct BellBlock;
 
 impl BellBlock {
@@ -153,8 +153,8 @@ impl BlockBehaviour for BellBlock {
         }
 
         args.player.increment_stat(
-            pumpkin_data::statistic::StatisticCategory::Custom,
-            pumpkin_data::statistic::CustomStatistic::BellRing as i32,
+            sculith_data::statistic::StatisticCategory::Custom,
+            sculith_data::statistic::CustomStatistic::BellRing as i32,
             1,
         );
 
@@ -299,8 +299,8 @@ impl BlockBehaviour for BellBlock {
         ) && let Some(player) = player
         {
             player.increment_stat(
-                pumpkin_data::statistic::StatisticCategory::Custom,
-                pumpkin_data::statistic::CustomStatistic::BellRing as i32,
+                sculith_data::statistic::StatisticCategory::Custom,
+                sculith_data::statistic::CustomStatistic::BellRing as i32,
                 1,
             );
         }

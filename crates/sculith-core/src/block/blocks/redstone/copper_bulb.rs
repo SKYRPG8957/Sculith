@@ -10,19 +10,19 @@ use crate::block::{
     RandomTickArgs,
 };
 use crate::world::World;
-use pumpkin_data::Block;
-use pumpkin_data::BlockId;
-use pumpkin_data::BlockStateId;
-use pumpkin_data::sound::{Sound, SoundCategory};
+use sculith_data::Block;
+use sculith_data::BlockId;
+use sculith_data::BlockStateId;
+use sculith_data::sound::{Sound, SoundCategory};
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::BlockFlags;
 
-type CopperBulbLikeProperties = pumpkin_data::block_properties::CopperBulbLikeProperties;
+type CopperBulbLikeProperties = sculith_data::block_properties::CopperBulbLikeProperties;
 
 pub struct CopperBulbBlock;
 
 impl ChangeOverTimeBlock<WeatherState> for CopperBulbBlock {
-    fn get_age(&self, block: &pumpkin_data::Block) -> Option<WeatherState> {
+    fn get_age(&self, block: &sculith_data::Block) -> Option<WeatherState> {
         get_weather_state(block)
     }
 
@@ -30,15 +30,15 @@ impl ChangeOverTimeBlock<WeatherState> for CopperBulbBlock {
         get_chance_modifier(age)
     }
 
-    fn get_next(&self, block: &pumpkin_data::Block) -> Option<&'static pumpkin_data::Block> {
+    fn get_next(&self, block: &sculith_data::Block) -> Option<&'static sculith_data::Block> {
         get_next(block)
     }
 
-    fn get_previous(&self, block: &pumpkin_data::Block) -> Option<&'static pumpkin_data::Block> {
+    fn get_previous(&self, block: &sculith_data::Block) -> Option<&'static sculith_data::Block> {
         get_previous(block)
     }
 
-    fn get_first(&self, block: &pumpkin_data::Block) -> Option<&'static pumpkin_data::Block> {
+    fn get_first(&self, block: &sculith_data::Block) -> Option<&'static sculith_data::Block> {
         get_first(block)
     }
 }

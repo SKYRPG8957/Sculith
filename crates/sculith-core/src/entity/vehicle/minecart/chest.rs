@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use pumpkin_data::translation;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::translation;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::text::TextComponent;
 
 use crate::entity::player::Player;

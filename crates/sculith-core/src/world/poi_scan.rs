@@ -1,4 +1,4 @@
-use pumpkin_data::poi_type::PoiType;
+use sculith_data::poi_type::PoiType;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::chunk::ChunkData;
@@ -60,7 +60,7 @@ pub(crate) fn scan_chunk(storage: &mut PoiStorage, chunk: &ChunkData) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::Block;
+    use sculith_data::Block;
 
     #[test]
     fn scan_section_finds_poi_blocks() {

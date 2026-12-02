@@ -14,7 +14,7 @@ use crate::net::authentication::lookup_profile_by_name_blocking;
 use crate::net::{GameProfile, offline_uuid};
 use crate::server::Server;
 use arc_swap::ArcSwap;
-use pumpkin_data::translation;
+use sculith_data::translation;
 use std::sync::Arc;
 use uuid::Uuid;
 

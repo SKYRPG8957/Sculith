@@ -1,7 +1,7 @@
 #![allow(clippy::print_stdout, clippy::needless_pass_by_value)]
 
 use crate::generation::{generator::WorldGenerator, get_world_gen, proto_chunk::ProtoChunk};
-use pumpkin_data::dimension::Dimension;
+use sculith_data::dimension::Dimension;
 use sculith_util::world_seed::Seed;
 
 #[derive(serde::Deserialize)]
@@ -90,7 +90,7 @@ fn verify_dimension_structure_starts(seed: u64, dim: Dimension, dump: &Dimension
 
         for expected_start in &chunk_dump.starts {
             let Some(key) =
-                pumpkin_data::structures::StructureKeys::from_name(&expected_start.structure)
+                sculith_data::structures::StructureKeys::from_name(&expected_start.structure)
             else {
                 println!(
                     "Skipping unimplemented structure key {}",

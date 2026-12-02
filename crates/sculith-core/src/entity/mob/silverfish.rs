@@ -1,10 +1,10 @@
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::{Arc, Weak};
 
-use pumpkin_data::BlockState;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::sound::Sound;
+use sculith_data::BlockState;
+use sculith_data::damage::DamageType;
+use sculith_data::entity::EntityType;
+use sculith_data::sound::Sound;
 use sculith_util::math::position::BlockPos;
 
 use crate::entity::ai::behavior::hunting::{self, Hunt};

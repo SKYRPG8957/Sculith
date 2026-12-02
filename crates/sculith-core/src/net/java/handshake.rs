@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     packet::{CURRENT_MC_VERSION, LOWEST_SUPPORTED_MC_VERSION},
     translation,
 };

@@ -3,12 +3,12 @@ use crate::block::{
     AttackArgs, GetStateForNeighborUpdateArgs, NormalUseArgs, OnNeighborUpdateArgs, OnPlaceArgs,
     UseWithItemArgs,
 };
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::{Axis, NoteblockInstrument};
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::{Block, BlockDirection, block_properties::NoteBlockLikeProperties};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::{Axis, NoteblockInstrument};
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::{self, Taggable};
+use sculith_data::{Block, BlockDirection, block_properties::NoteBlockLikeProperties};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::BlockFlags;
 
@@ -20,7 +20,7 @@ use crate::{
 
 use super::redstone::block_receives_redstone_power;
 
-#[pumpkin_block("minecraft:note_block")]
+#[sculith_block("minecraft:note_block")]
 pub struct NoteBlock;
 
 impl NoteBlock {
@@ -44,7 +44,7 @@ impl NoteBlock {
             }
             world.add_synced_block_event(*pos, 0, 0);
             world.emit_game_event_with_context(
-                pumpkin_data::game_event::GameEvent::NoteBlockPlay.name(),
+                sculith_data::game_event::GameEvent::NoteBlockPlay.name(),
                 pos.to_centered_f64(),
                 &GameEventContext {
                     source_entity: source,
@@ -116,8 +116,8 @@ impl BlockBehaviour for NoteBlock {
         );
 
         args.player.increment_stat(
-            pumpkin_data::statistic::StatisticCategory::Custom,
-            pumpkin_data::statistic::CustomStatistic::TuneNoteblock as i32,
+            sculith_data::statistic::StatisticCategory::Custom,
+            sculith_data::statistic::CustomStatistic::TuneNoteblock as i32,
             1,
         );
 
@@ -133,8 +133,8 @@ impl BlockBehaviour for NoteBlock {
             Some(args.player.as_ref()),
         );
         args.player.increment_stat(
-            pumpkin_data::statistic::StatisticCategory::Custom,
-            pumpkin_data::statistic::CustomStatistic::PlayNoteblock as i32,
+            sculith_data::statistic::StatisticCategory::Custom,
+            sculith_data::statistic::CustomStatistic::PlayNoteblock as i32,
             1,
         );
     }
@@ -179,8 +179,8 @@ impl BlockBehaviour for NoteBlock {
             let Some(sound_name) = custom_sound else {
                 return false;
             };
-            let sound_event = pumpkin_data::data_component_impl::IdOr::Value(
-                pumpkin_data::data_component_impl::SoundEvent {
+            let sound_event = sculith_data::data_component_impl::IdOr::Value(
+                sculith_data::data_component_impl::SoundEvent {
                     sound_name,
                     range: None,
                 },

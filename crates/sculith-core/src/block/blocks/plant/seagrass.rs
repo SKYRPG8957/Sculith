@@ -1,10 +1,10 @@
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockState, BlockStateId,
     block_properties::{DoubleBlockHalf, TallSeagrassLikeProperties, WaterLikeProperties},
     fluid::Fluid,
     tag::{self, Taggable},
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::{
     tick::TickPriority,
@@ -15,7 +15,7 @@ use crate::block::{
     BlockBehaviour, BonemealArgs, CanPlaceAtArgs, GetStateForNeighborUpdateArgs,
     blocks::plant::PlantBlockBase,
 };
-#[pumpkin_block("minecraft:seagrass")]
+#[sculith_block("minecraft:seagrass")]
 pub struct SeaGrassBlock;
 impl BlockBehaviour for SeaGrassBlock {
     fn can_place_at(&self, args: CanPlaceAtArgs<'_>) -> bool {

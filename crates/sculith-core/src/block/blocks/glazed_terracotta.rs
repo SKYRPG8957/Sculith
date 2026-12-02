@@ -1,9 +1,9 @@
 use crate::block::{BlockBehaviour, OnPlaceArgs};
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::WallTorchLikeProperties;
-use pumpkin_macros::pumpkin_block_from_tag;
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::WallTorchLikeProperties;
+use sculith_macros::sculith_block_from_tag;
 
-#[pumpkin_block_from_tag("minecraft:glazed_terracotta")]
+#[sculith_block_from_tag("minecraft:glazed_terracotta")]
 pub struct GlazedTerracottaBlock;
 
 impl BlockBehaviour for GlazedTerracottaBlock {

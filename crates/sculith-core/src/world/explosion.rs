@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use pumpkin_data::{
+use rustc_hash::FxHashMap;
+use sculith_data::{
     Block, BlockState, BlockStateId,
     attributes::Attributes,
     damage::DamageType,
@@ -10,7 +11,6 @@ use pumpkin_data::{
     sound::Sound,
     tag::{Tag, Taggable},
 };
-use rustc_hash::FxHashMap;
 use sculith_util::math::{boundingbox::BoundingBox, position::BlockPos, vector3::Vector3};
 use sculith_world::chunk::ChunkData;
 
@@ -54,7 +54,7 @@ pub trait ExplosionDamageCalculator: Send + Sync {
         _world: &World,
         _pos: &BlockPos,
         block: &Block,
-        fluid: &pumpkin_data::fluid::FluidState,
+        fluid: &sculith_data::fluid::FluidState,
     ) -> Option<f32> {
         if block.default_state.is_air() && fluid.is_empty {
             None
@@ -145,7 +145,7 @@ impl ExplosionDamageCalculator for SimpleExplosionDamageCalculator {
         _world: &World,
         _pos: &BlockPos,
         block: &Block,
-        fluid: &pumpkin_data::fluid::FluidState,
+        fluid: &sculith_data::fluid::FluidState,
     ) -> Option<f32> {
         if let Some(immune_tag) = self.immune_blocks {
             return block.has_tag(immune_tag).then_some(3_600_000.0);
@@ -684,9 +684,9 @@ impl<'a> Explosion<'a> {
             BlockInteraction::TriggerBlock => {
                 let blocks = self.get_blocks_to_destroy(world);
                 for (pos, (block, _state)) in &blocks {
-                    let pumpkin_block = world.block_registry.get_pumpkin_block(block.id);
-                    if let Some(pumpkin_block) = pumpkin_block {
-                        pumpkin_block.explode(ExplodeArgs {
+                    let sculith_block = world.block_registry.block_behaviour(block.id);
+                    if let Some(sculith_block) = sculith_block {
+                        sculith_block.explode(ExplodeArgs {
                             world,
                             block,
                             position: pos,
@@ -719,9 +719,9 @@ impl<'a> Explosion<'a> {
                 let explosion_radius = decay_drops.then_some(self.power);
 
                 for (pos, (block, state)) in &blocks {
-                    let pumpkin_block = world.block_registry.get_pumpkin_block(block.id);
+                    let sculith_block = world.block_registry.block_behaviour(block.id);
 
-                    if pumpkin_block.is_none_or(|s| s.should_drop_items_on_explosion()) {
+                    if sculith_block.is_none_or(|s| s.should_drop_items_on_explosion()) {
                         let is_raining = world.is_raining();
                         let is_thundering = world.is_thundering();
                         let params = LootContextParameters {
@@ -743,8 +743,8 @@ impl<'a> Explosion<'a> {
                     world.set_block_state(pos, BlockStateId::AIR, BlockFlags::NOTIFY_ALL);
                     world.close_container_screens_at(pos);
 
-                    if let Some(pumpkin_block) = pumpkin_block {
-                        pumpkin_block.explode(ExplodeArgs {
+                    if let Some(sculith_block) = sculith_block {
+                        sculith_block.explode(ExplodeArgs {
                             world,
                             block,
                             position: pos,
@@ -764,7 +764,7 @@ mod tests {
     use super::{
         BlockInteraction, Explosion, ExplosionDamageCalculator, SimpleExplosionDamageCalculator,
     };
-    use pumpkin_data::{Block, fluid::Fluid, particle::Particle, sound::Sound, tag};
+    use sculith_data::{Block, fluid::Fluid, particle::Particle, sound::Sound, tag};
     use sculith_util::math::{position::BlockPos, vector3::Vector3};
 
     #[test]

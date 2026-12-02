@@ -8,9 +8,9 @@ use std::{
 };
 
 use bytes::{Buf, BufMut, Bytes};
-use pumpkin_data::{Block, BlockId, BlockStateId, chunk::ChunkStatus, fluid::Fluid};
-use pumpkin_nbt::compound::NbtCompound;
 use rustc_hash::FxHashMap;
+use sculith_data::{Block, BlockId, BlockStateId, chunk::ChunkStatus, fluid::Fluid};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::resource_location::{FromResourceLocation, ResourceLocation, ToResourceLocation};
 
 use crate::{
@@ -80,7 +80,7 @@ impl Dirtiable for ChunkData {
 /// the file. The datafixer writes ints. Reading only bytes would map every int
 /// section to `Y = 0`, and they would overwrite each other.
 fn section_y(section: &NbtCompound) -> i32 {
-    use pumpkin_nbt::tag::NbtTag;
+    use sculith_nbt::tag::NbtTag;
 
     match section.get("Y") {
         Some(NbtTag::Byte(value)) => i32::from(*value),
@@ -100,7 +100,7 @@ fn lowest_biome_section_y(root_tag: &NbtCompound) -> Option<i32> {
     sections
         .iter()
         .filter_map(|tag| match tag {
-            pumpkin_nbt::tag::NbtTag::Compound(compound) if compound.has("biomes") => {
+            sculith_nbt::tag::NbtTag::Compound(compound) if compound.has("biomes") => {
                 Some(section_y(compound))
             }
             _ => None,
@@ -109,32 +109,32 @@ fn lowest_biome_section_y(root_tag: &NbtCompound) -> Option<i32> {
         .map(|y| y.min(0))
 }
 
-fn extract_u16_array(tag: &pumpkin_nbt::tag::NbtTag) -> Option<Box<[BlockStateId]>> {
+fn extract_u16_array(tag: &sculith_nbt::tag::NbtTag) -> Option<Box<[BlockStateId]>> {
     match tag {
-        pumpkin_nbt::tag::NbtTag::IntArray(arr) => Some(
+        sculith_nbt::tag::NbtTag::IntArray(arr) => Some(
             arr.iter()
                 .map(|&x| BlockStateId::new_or_air(x as u16))
                 .collect(),
         ),
-        pumpkin_nbt::tag::NbtTag::ByteArray(arr) => Some(
+        sculith_nbt::tag::NbtTag::ByteArray(arr) => Some(
             arr.iter()
                 .map(|&x| BlockStateId::new_or_air(x as u16))
                 .collect(),
         ),
-        pumpkin_nbt::tag::NbtTag::LongArray(arr) => Some(
+        sculith_nbt::tag::NbtTag::LongArray(arr) => Some(
             arr.iter()
                 .map(|&x| BlockStateId::new_or_air(x as u16))
                 .collect(),
         ),
-        pumpkin_nbt::tag::NbtTag::List(list) => {
+        sculith_nbt::tag::NbtTag::List(list) => {
             let ids: Box<[BlockStateId]> = list
                 .iter()
                 .map(|t| match t {
-                    pumpkin_nbt::tag::NbtTag::Int(x) => BlockStateId::new_or_air(*x as u16),
-                    pumpkin_nbt::tag::NbtTag::Short(x) => BlockStateId::new_or_air(*x as u16),
-                    pumpkin_nbt::tag::NbtTag::Byte(x) => BlockStateId::new_or_air(*x as u16),
-                    pumpkin_nbt::tag::NbtTag::Long(x) => BlockStateId::new_or_air(*x as u16),
-                    pumpkin_nbt::tag::NbtTag::String(s) => {
+                    sculith_nbt::tag::NbtTag::Int(x) => BlockStateId::new_or_air(*x as u16),
+                    sculith_nbt::tag::NbtTag::Short(x) => BlockStateId::new_or_air(*x as u16),
+                    sculith_nbt::tag::NbtTag::Byte(x) => BlockStateId::new_or_air(*x as u16),
+                    sculith_nbt::tag::NbtTag::Long(x) => BlockStateId::new_or_air(*x as u16),
+                    sculith_nbt::tag::NbtTag::String(s) => {
                         let entry =
                             crate::generation::structure::template::PaletteEntry::new(s.to_string());
                         if let Some(state) =
@@ -146,7 +146,7 @@ fn extract_u16_array(tag: &pumpkin_nbt::tag::NbtTag) -> Option<Box<[BlockStateId
                         }
                         BlockStateId::AIR
                     }
-                    pumpkin_nbt::tag::NbtTag::Compound(compound) => {
+                    sculith_nbt::tag::NbtTag::Compound(compound) => {
                         if let Ok(entry) =
                             crate::generation::structure::template::PaletteEntry::from_nbt_compound(
                                 compound,
@@ -169,20 +169,20 @@ fn extract_u16_array(tag: &pumpkin_nbt::tag::NbtTag) -> Option<Box<[BlockStateId
     }
 }
 
-fn extract_u8_array(tag: &pumpkin_nbt::tag::NbtTag) -> Option<Box<[u8]>> {
+fn extract_u8_array(tag: &sculith_nbt::tag::NbtTag) -> Option<Box<[u8]>> {
     match tag {
-        pumpkin_nbt::tag::NbtTag::ByteArray(arr) => Some(arr.iter().map(|&x| x as u8).collect()),
-        pumpkin_nbt::tag::NbtTag::IntArray(arr) => Some(arr.iter().map(|&x| x as u8).collect()),
-        pumpkin_nbt::tag::NbtTag::List(list) => {
+        sculith_nbt::tag::NbtTag::ByteArray(arr) => Some(arr.iter().map(|&x| x as u8).collect()),
+        sculith_nbt::tag::NbtTag::IntArray(arr) => Some(arr.iter().map(|&x| x as u8).collect()),
+        sculith_nbt::tag::NbtTag::List(list) => {
             let bytes: Box<[u8]> = list
                 .iter()
                 .map(|t| match t {
-                    pumpkin_nbt::tag::NbtTag::Byte(x) => *x as u8,
-                    pumpkin_nbt::tag::NbtTag::Int(x) => *x as u8,
-                    pumpkin_nbt::tag::NbtTag::Short(x) => *x as u8,
-                    pumpkin_nbt::tag::NbtTag::String(s) => {
+                    sculith_nbt::tag::NbtTag::Byte(x) => *x as u8,
+                    sculith_nbt::tag::NbtTag::Int(x) => *x as u8,
+                    sculith_nbt::tag::NbtTag::Short(x) => *x as u8,
+                    sculith_nbt::tag::NbtTag::String(s) => {
                         let name = s.strip_prefix("minecraft:").unwrap_or(s);
-                        pumpkin_data::biome::Biome::from_name(name).map_or(0, |b| b.id)
+                        sculith_data::biome::Biome::from_name(name).map_or(0, |b| b.id)
                     }
                     _ => 0,
                 })
@@ -193,7 +193,7 @@ fn extract_u8_array(tag: &pumpkin_nbt::tag::NbtTag) -> Option<Box<[u8]>> {
     }
 }
 
-fn parse_scheduled_tick<T>(nbt: &pumpkin_nbt::compound::NbtCompound) -> Option<ScheduledTick<T>>
+fn parse_scheduled_tick<T>(nbt: &sculith_nbt::compound::NbtCompound) -> Option<ScheduledTick<T>>
 where
     T: FromResourceLocation,
 {
@@ -229,11 +229,11 @@ impl ChunkData {
             && chunk_data[2] == 0x00;
 
         let mut cursor = std::io::Cursor::new(chunk_data);
-        let mut reader = pumpkin_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
+        let mut reader = sculith_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
         let nbt = if is_named {
-            pumpkin_nbt::Nbt::read(&mut reader)
+            sculith_nbt::Nbt::read(&mut reader)
         } else {
-            pumpkin_nbt::Nbt::read_unnamed(&mut reader)
+            sculith_nbt::Nbt::read_unnamed(&mut reader)
         }
         .map_err(|e| ChunkParsingError::ErrorDeserializingChunk(e.to_string()))?;
 
@@ -275,7 +275,7 @@ impl ChunkData {
         let mut max_y_section = min_y_section;
         if let Some(sections_list) = root_tag.get_list("sections") {
             for section_tag in sections_list {
-                if let pumpkin_nbt::tag::NbtTag::Compound(section_compound) = section_tag {
+                if let sculith_nbt::tag::NbtTag::Compound(section_compound) = section_tag {
                     let y = section_y(section_compound) as i8;
                     if y > max_y_section {
                         max_y_section = y;
@@ -293,7 +293,7 @@ impl ChunkData {
 
         if let Some(sections_list) = root_tag.get_list("sections") {
             for section_tag in sections_list {
-                if let pumpkin_nbt::tag::NbtTag::Compound(section_compound) = section_tag {
+                if let sculith_nbt::tag::NbtTag::Compound(section_compound) = section_tag {
                     let y = section_y(section_compound);
                     let Ok(index) = usize::try_from(y.saturating_sub(i32::from(min_y_section)))
                     else {
@@ -417,7 +417,7 @@ impl ChunkData {
         let mut block_ticks = Vec::new();
         if let Some(list) = root_tag.get_list("block_ticks") {
             for tag in list {
-                if let pumpkin_nbt::tag::NbtTag::Compound(compound) = tag
+                if let sculith_nbt::tag::NbtTag::Compound(compound) = tag
                     && let Some(tick) = parse_scheduled_tick::<&'static Block>(compound)
                 {
                     block_ticks.push(tick);
@@ -428,7 +428,7 @@ impl ChunkData {
         let mut fluid_ticks = Vec::new();
         if let Some(list) = root_tag.get_list("fluid_ticks") {
             for tag in list {
-                if let pumpkin_nbt::tag::NbtTag::Compound(compound) = tag
+                if let sculith_nbt::tag::NbtTag::Compound(compound) = tag
                     && let Some(tick) = parse_scheduled_tick::<&'static Fluid>(compound)
                 {
                     fluid_ticks.push(tick);
@@ -439,7 +439,7 @@ impl ChunkData {
         let mut block_entities = FxHashMap::default();
         if let Some(list) = root_tag.get_list("block_entities") {
             for tag in list {
-                if let pumpkin_nbt::tag::NbtTag::Compound(nbt) = tag
+                if let sculith_nbt::tag::NbtTag::Compound(nbt) = tag
                     && let Some(x) = nbt.get_int("x")
                     && let Some(y) = nbt.get_int("y")
                     && let Some(z) = nbt.get_int("z")
@@ -495,7 +495,7 @@ impl ChunkData {
 
     #[allow(clippy::too_many_lines)]
     pub fn internal_to_bytes(&self) -> Bytes {
-        use pumpkin_nbt::tag::NbtTag;
+        use sculith_nbt::tag::NbtTag;
 
         fn extract_light_ref(light: Option<&LightContainer>) -> Option<&[u8]> {
             match light {
@@ -619,7 +619,7 @@ impl ChunkData {
                 .palette
                 .iter()
                 .map(|&val| {
-                    let name = pumpkin_data::biome::Biome::from_id(val)
+                    let name = sculith_data::biome::Biome::from_id(val)
                         .map_or("plains", |b| b.registry_id);
                     let full_name = if name.starts_with("minecraft:") {
                         name.to_string()
@@ -694,7 +694,7 @@ impl ChunkData {
             root_compound.put_compound("PumpkinCustomData", custom_data.clone());
         }
 
-        let nbt = pumpkin_nbt::Nbt::from(root_compound);
+        let nbt = sculith_nbt::Nbt::from(root_compound);
         nbt.write()
     }
 
@@ -849,13 +849,13 @@ impl ChunkData {
 
         out.put_u32(block_entities_nbt.len() as u32);
         for entity_comp in block_entities_nbt {
-            let bytes = pumpkin_nbt::Nbt::new(String::new(), entity_comp).write_unnamed();
+            let bytes = sculith_nbt::Nbt::new(String::new(), entity_comp).write_unnamed();
             out.put_u32(bytes.len() as u32);
             out.extend_from_slice(&bytes);
         }
 
         if has_custom {
-            let bytes = pumpkin_nbt::Nbt::new(String::new(), custom_data.clone()).write_unnamed();
+            let bytes = sculith_nbt::Nbt::new(String::new(), custom_data.clone()).write_unnamed();
             out.put_u32(bytes.len() as u32);
             out.extend_from_slice(&bytes);
         }
@@ -1096,8 +1096,8 @@ impl ChunkData {
                 ));
             }
             let mut cursor = std::io::Cursor::new(&buf[..len]);
-            let mut reader = pumpkin_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
-            let nbt = pumpkin_nbt::Nbt::read_unnamed(&mut reader)
+            let mut reader = sculith_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
+            let nbt = sculith_nbt::Nbt::read_unnamed(&mut reader)
                 .map_err(|e| ChunkParsingError::ErrorDeserializingChunk(e.to_string()))?
                 .root_tag;
             buf.advance(len);
@@ -1122,8 +1122,8 @@ impl ChunkData {
                 ));
             }
             let mut cursor = std::io::Cursor::new(&buf[..len]);
-            let mut reader = pumpkin_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
-            let nbt = pumpkin_nbt::Nbt::read_unnamed(&mut reader)
+            let mut reader = sculith_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
+            let nbt = sculith_nbt::Nbt::read_unnamed(&mut reader)
                 .map_err(|e| ChunkParsingError::ErrorDeserializingChunk(e.to_string()))?
                 .root_tag;
             buf.advance(len);
@@ -1151,7 +1151,7 @@ impl ChunkData {
         })
     }
 
-    pub fn set_custom_data(&self, namespace: &str, key: &str, value: pumpkin_nbt::tag::NbtTag) {
+    pub fn set_custom_data(&self, namespace: &str, key: &str, value: sculith_nbt::tag::NbtTag) {
         let mut custom_data = self
             .custom_data
             .lock()
@@ -1161,7 +1161,7 @@ impl ChunkData {
             .child_tags
             .remove(namespace)
             .and_then(|tag| match tag {
-                pumpkin_nbt::tag::NbtTag::Compound(compound) => Some(compound),
+                sculith_nbt::tag::NbtTag::Compound(compound) => Some(compound),
                 _ => None,
             })
             .unwrap_or_default();
@@ -1169,12 +1169,12 @@ impl ChunkData {
         namespace_data.child_tags.insert(key.into(), value);
         custom_data.child_tags.insert(
             namespace.into(),
-            pumpkin_nbt::tag::NbtTag::Compound(namespace_data),
+            sculith_nbt::tag::NbtTag::Compound(namespace_data),
         );
         self.dirty.store(true, Ordering::Relaxed);
     }
 
-    pub fn get_custom_data(&self, namespace: &str, key: &str) -> Option<pumpkin_nbt::tag::NbtTag> {
+    pub fn get_custom_data(&self, namespace: &str, key: &str) -> Option<sculith_nbt::tag::NbtTag> {
         let custom_data = self
             .custom_data
             .lock()
@@ -1192,7 +1192,7 @@ impl ChunkData {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
 
-        let Some(pumpkin_nbt::tag::NbtTag::Compound(mut namespace_data)) =
+        let Some(sculith_nbt::tag::NbtTag::Compound(mut namespace_data)) =
             custom_data.child_tags.remove(namespace)
         else {
             return;
@@ -1202,7 +1202,7 @@ impl ChunkData {
         if !namespace_data.is_empty() {
             custom_data.child_tags.insert(
                 namespace.into(),
-                pumpkin_nbt::tag::NbtTag::Compound(namespace_data),
+                sculith_nbt::tag::NbtTag::Compound(namespace_data),
             );
         }
         self.dirty.store(true, Ordering::Relaxed);
@@ -1259,20 +1259,20 @@ impl ChunkEntityData {
             && chunk_data[1] == 0x00
             && chunk_data[2] == 0x00;
         let mut cursor = std::io::Cursor::new(chunk_data);
-        let mut reader = pumpkin_nbt::deserializer::NbtReadHelperJava::new(
-            pumpkin_nbt::deserializer::NbtStreamReader(&mut cursor),
+        let mut reader = sculith_nbt::deserializer::NbtReadHelperJava::new(
+            sculith_nbt::deserializer::NbtStreamReader(&mut cursor),
         );
         let nbt = if is_named {
-            pumpkin_nbt::Nbt::read(&mut reader)
+            sculith_nbt::Nbt::read(&mut reader)
         } else {
-            pumpkin_nbt::Nbt::read_unnamed(&mut reader)
+            sculith_nbt::Nbt::read_unnamed(&mut reader)
         }
         .map_err(|e| ChunkParsingError::ErrorDeserializingChunk(e.to_string()))?;
 
         let pos_array = match (nbt.get_int("Position-X"), nbt.get_int("Position-Z")) {
             (Some(x), Some(z)) => [x, z],
             _ => {
-                if let Some(pumpkin_nbt::tag::NbtTag::IntArray(pos)) = nbt.get("Position") {
+                if let Some(sculith_nbt::tag::NbtTag::IntArray(pos)) = nbt.get("Position") {
                     if pos.len() >= 2 {
                         [pos[0], pos[1]]
                     } else {
@@ -1292,10 +1292,10 @@ impl ChunkEntityData {
         }
 
         let entities = match nbt.get("Entities") {
-            Some(pumpkin_nbt::tag::NbtTag::List(list)) => list
+            Some(sculith_nbt::tag::NbtTag::List(list)) => list
                 .iter()
                 .filter_map(|t| match t {
-                    pumpkin_nbt::tag::NbtTag::Compound(c) => Some(c.clone()),
+                    sculith_nbt::tag::NbtTag::Compound(c) => Some(c.clone()),
                     _ => None,
                 })
                 .collect(),
@@ -1324,15 +1324,15 @@ impl ChunkEntityData {
         root.put_int("DataVersion", WORLD_DATA_VERSION);
         root.put(
             "Position",
-            pumpkin_nbt::tag::NbtTag::IntArray(vec![pos.x, pos.y]),
+            sculith_nbt::tag::NbtTag::IntArray(vec![pos.x, pos.y]),
         );
-        let entities_tag: Vec<pumpkin_nbt::tag::NbtTag> = records
+        let entities_tag: Vec<sculith_nbt::tag::NbtTag> = records
             .iter()
-            .map(|c| pumpkin_nbt::tag::NbtTag::Compound(c.clone()))
+            .map(|c| sculith_nbt::tag::NbtTag::Compound(c.clone()))
             .collect();
         root.put_list("Entities", entities_tag);
 
-        let nbt = pumpkin_nbt::Nbt::from(root);
+        let nbt = sculith_nbt::Nbt::from(root);
         nbt.write()
     }
 
@@ -1483,12 +1483,12 @@ impl Default for LightContainer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::{
+    use sculith_data::{
         Block,
         block_properties::{RedstoneOreLikeProperties, TargetProperties},
     };
-    use pumpkin_nbt::compound::NbtCompound;
-    use pumpkin_nbt::tag::NbtTag;
+    use sculith_nbt::compound::NbtCompound;
+    use sculith_nbt::tag::NbtTag;
 
     #[test]
     fn regional_batch_saves_the_blocks_and_timers_together() {
@@ -1570,8 +1570,8 @@ mod tests {
         );
         let bytes = chunk.internal_to_bytes();
         let mut cursor = std::io::Cursor::new(bytes.as_ref());
-        let mut reader = pumpkin_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
-        let saved = pumpkin_nbt::Nbt::read(&mut reader).unwrap();
+        let mut reader = sculith_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
+        let saved = sculith_nbt::Nbt::read(&mut reader).unwrap();
         let sections = saved.get_list("sections").unwrap();
         let mut has_marker = false;
         for section in sections {
@@ -1628,7 +1628,7 @@ mod tests {
         section
     }
 
-    fn test_chunk(sections: Vec<NbtCompound>) -> pumpkin_nbt::Nbt {
+    fn test_chunk(sections: Vec<NbtCompound>) -> sculith_nbt::Nbt {
         let mut root = NbtCompound::new();
         root.put_int("DataVersion", 5023);
         root.put_int("xPos", 0);
@@ -1638,7 +1638,7 @@ mod tests {
             "sections",
             NbtTag::List(sections.into_iter().map(NbtTag::Compound).collect()),
         );
-        pumpkin_nbt::Nbt::new(String::new(), root)
+        sculith_nbt::Nbt::new(String::new(), root)
     }
 
     #[test]
@@ -1795,10 +1795,10 @@ mod tests {
 
         let repeater_state = Block::REPEATER
             .from_properties(&[
-                pumpkin_data::Property::Facing(pumpkin_data::block_properties::Facing::North),
-                pumpkin_data::Property::Delay(2),
-                pumpkin_data::Property::Locked(false),
-                pumpkin_data::Property::Powered(false),
+                sculith_data::Property::Facing(sculith_data::block_properties::Facing::North),
+                sculith_data::Property::Delay(2),
+                sculith_data::Property::Locked(false),
+                sculith_data::Property::Powered(false),
             ])
             .to_state_id(&Block::REPEATER);
         assert_eq!(result[1], repeater_state);
@@ -1815,11 +1815,11 @@ mod tests {
         assert_eq!(result.len(), 2);
         assert_eq!(
             result[0],
-            pumpkin_data::biome::Biome::from_name("plains").unwrap().id
+            sculith_data::biome::Biome::from_name("plains").unwrap().id
         );
         assert_eq!(
             result[1],
-            pumpkin_data::biome::Biome::from_name("the_void")
+            sculith_data::biome::Biome::from_name("the_void")
                 .unwrap()
                 .id
         );

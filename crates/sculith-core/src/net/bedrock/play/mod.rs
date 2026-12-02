@@ -3,11 +3,11 @@ use std::{
     sync::{Arc, atomic::Ordering},
 };
 
-use pumpkin_data::{
+use sculith_data::{
     data_component_impl::{ConsumableImpl, ConsumeAnimation, EquipmentSlot, FoodImpl},
     item_stack::ItemStack,
 };
-use pumpkin_inventory::{
+use sculith_inventory::{
     player::player_inventory::PlayerInventory,
     screen_handler::{InventoryPlayer, ScreenHandler},
 };
@@ -50,7 +50,7 @@ use sculith_protocol::{
 };
 use sculith_util::{GameMode, Hand, math::position::BlockPos, text::TextComponent};
 
-use pumpkin_inventory::Inventory;
+use sculith_inventory::Inventory;
 
 use crate::{
     entity::{EntityBase, player::Player},
@@ -64,7 +64,7 @@ use crate::{
     server::{Server, seasonal_events},
     world::{BlockBreakingProgress, chunker},
 };
-use pumpkin_data::BlockDirection;
+use sculith_data::BlockDirection;
 use tracing::{debug, info};
 
 /// The offhand is slot 1 of Bedrock's hand container (`HandSlot::Offhand`) in item stack requests

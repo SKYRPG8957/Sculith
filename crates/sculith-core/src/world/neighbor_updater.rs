@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use pumpkin_data::{Block, BlockDirection, BlockId, BlockStateId};
+use sculith_data::{Block, BlockDirection, BlockId, BlockStateId};
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::BlockFlags;
 use tracing::error;
@@ -242,7 +242,7 @@ mod tests {
         CascadeGuard, MAX_CHAINED_UPDATES, PENDING_UPDATES, UpdateKind, UpdateStack,
         cascade_in_progress,
     };
-    use pumpkin_data::{BlockDirection, BlockId};
+    use sculith_data::{BlockDirection, BlockId};
     use sculith_util::math::position::BlockPos;
     use sculith_util::math::vector3::Vector3;
     use sculith_world::world::BlockFlags;
@@ -337,7 +337,7 @@ mod tests {
                 position: BlockPos(Vector3::new(4, 0, 0)),
                 direction: BlockDirection::Up,
                 neighbor_position: BlockPos(Vector3::new(4, 1, 0)),
-                neighbor_state_id: pumpkin_data::BlockStateId::AIR,
+                neighbor_state_id: sculith_data::BlockStateId::AIR,
                 flags: BlockFlags::NOTIFY_ALL,
             }),
         );

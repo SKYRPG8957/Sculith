@@ -1,8 +1,8 @@
-use pumpkin_data::packet::clientbound::play::SET_TITLES_ANIMATION;
+use sculith_data::packet::clientbound::play::SET_TITLES_ANIMATION;
 
 use crate::ClientPacket;
 use crate::ser::NetworkWriteExt;
-use pumpkin_macros::java_packet;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 #[java_packet(SET_TITLES_ANIMATION)]

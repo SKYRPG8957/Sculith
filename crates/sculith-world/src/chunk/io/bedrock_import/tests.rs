@@ -1,4 +1,4 @@
-use pumpkin_data::biome::Biome;
+use sculith_data::biome::Biome;
 
 use crate::world_info::WorldInfoReader;
 
@@ -14,20 +14,20 @@ fn named_tag(nbt: &mut Vec<u8>, type_id: u8, key: &str, bytes: &[u8]) {
 }
 
 fn block_entry(nbt: &mut Vec<u8>, name: &str, states: &[u8]) {
-    nbt.extend_from_slice(&[pumpkin_nbt::COMPOUND_ID, 0, 0]);
+    nbt.extend_from_slice(&[sculith_nbt::COMPOUND_ID, 0, 0]);
     let mut string = u16::try_from(name.len()).unwrap().to_le_bytes().to_vec();
     string.extend_from_slice(name.as_bytes());
-    named_tag(nbt, pumpkin_nbt::STRING_ID, "name", &string);
-    named_tag(nbt, pumpkin_nbt::COMPOUND_ID, "states", states);
+    named_tag(nbt, sculith_nbt::STRING_ID, "name", &string);
+    named_tag(nbt, sculith_nbt::COMPOUND_ID, "states", states);
     nbt.push(0);
 }
 
 fn write_world(source: &Path, corrupt: bool, flat_layers: &str) {
     fs::create_dir(source).unwrap();
-    let mut nbt = vec![pumpkin_nbt::COMPOUND_ID, 0, 0];
+    let mut nbt = vec![sculith_nbt::COMPOUND_ID, 0, 0];
     named_tag(
         &mut nbt,
-        pumpkin_nbt::LONG_ID,
+        sculith_nbt::LONG_ID,
         "RandomSeed",
         &(-764i64).to_le_bytes(),
     );
@@ -37,7 +37,7 @@ fn write_world(source: &Path, corrupt: bool, flat_layers: &str) {
         ("SpawnY", -59),
         ("SpawnZ", 3),
     ] {
-        named_tag(&mut nbt, pumpkin_nbt::INT_ID, name, &value.to_le_bytes());
+        named_tag(&mut nbt, sculith_nbt::INT_ID, name, &value.to_le_bytes());
     }
     string_tag(&mut nbt, "FlatWorldLayers", flat_layers);
     nbt.push(0);
@@ -85,7 +85,7 @@ fn write_world(source: &Path, corrupt: bool, flat_layers: &str) {
     let mut fluid_state = Vec::new();
     named_tag(
         &mut fluid_state,
-        pumpkin_nbt::INT_ID,
+        sculith_nbt::INT_ID,
         "liquid_depth",
         &[0; 4],
     );
@@ -115,7 +115,7 @@ fn snapshot(source: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 fn string_tag(nbt: &mut Vec<u8>, key: &str, value: &str) {
     let mut bytes = u16::try_from(value.len()).unwrap().to_le_bytes().to_vec();
     bytes.extend_from_slice(value.as_bytes());
-    named_tag(nbt, pumpkin_nbt::STRING_ID, key, &bytes);
+    named_tag(nbt, sculith_nbt::STRING_ID, key, &bytes);
 }
 
 fn container(nbt: &mut Vec<u8>, kind: &str, x: i32, items: &[(u8, &str, u8)]) {
@@ -123,20 +123,20 @@ fn container(nbt: &mut Vec<u8>, kind: &str, x: i32, items: &[(u8, &str, u8)]) {
 }
 
 fn container_at(nbt: &mut Vec<u8>, kind: &str, pos: BlockPos, items: &[(u8, &str, u8)]) {
-    nbt.extend_from_slice(&[pumpkin_nbt::COMPOUND_ID, 0, 0]);
+    nbt.extend_from_slice(&[sculith_nbt::COMPOUND_ID, 0, 0]);
     string_tag(nbt, "id", kind);
     for (name, value) in [("x", pos.0.x), ("y", pos.0.y), ("z", pos.0.z)] {
-        named_tag(nbt, pumpkin_nbt::INT_ID, name, &value.to_le_bytes());
+        named_tag(nbt, sculith_nbt::INT_ID, name, &value.to_le_bytes());
     }
-    let mut list = vec![pumpkin_nbt::COMPOUND_ID];
+    let mut list = vec![sculith_nbt::COMPOUND_ID];
     list.extend_from_slice(&i32::try_from(items.len()).unwrap().to_le_bytes());
     for &(slot, item, count) in items {
         string_tag(&mut list, "Name", item);
-        named_tag(&mut list, pumpkin_nbt::BYTE_ID, "Slot", &[slot]);
-        named_tag(&mut list, pumpkin_nbt::BYTE_ID, "Count", &[count]);
+        named_tag(&mut list, sculith_nbt::BYTE_ID, "Slot", &[slot]);
+        named_tag(&mut list, sculith_nbt::BYTE_ID, "Count", &[count]);
         list.push(0);
     }
-    named_tag(nbt, pumpkin_nbt::LIST_ID, "Items", &list);
+    named_tag(nbt, sculith_nbt::LIST_ID, "Items", &list);
     nbt.push(0);
 }
 
@@ -149,16 +149,16 @@ fn paired_chest(
 ) {
     container(nbt, "Chest", x, items);
     assert_eq!(nbt.pop(), Some(0));
-    named_tag(nbt, pumpkin_nbt::INT_ID, "pairx", &pair_x.to_le_bytes());
-    named_tag(nbt, pumpkin_nbt::INT_ID, "pairz", &0i32.to_le_bytes());
+    named_tag(nbt, sculith_nbt::INT_ID, "pairx", &pair_x.to_le_bytes());
+    named_tag(nbt, sculith_nbt::INT_ID, "pairz", &0i32.to_le_bytes());
     if let Some(lead) = lead {
-        named_tag(nbt, pumpkin_nbt::BYTE_ID, "pairlead", &[u8::from(lead)]);
+        named_tag(nbt, sculith_nbt::BYTE_ID, "pairlead", &[u8::from(lead)]);
     }
     nbt.push(0);
 }
 
 fn assert_imported_chest_halves(chunk: &ChunkData) {
-    use pumpkin_data::block_properties::{ChestLikeProperties, ChestType};
+    use sculith_data::block_properties::{ChestLikeProperties, ChestType};
 
     let entities = chunk
         .pending_block_entities
@@ -186,7 +186,7 @@ fn assert_imported_chest_halves(chunk: &ChunkData) {
 }
 
 fn chunk_with_chest_pair_blocks() -> (ChunkData, BlockStateId) {
-    use pumpkin_data::block_properties::{ChestLikeProperties, ChestType, HorizontalFacing};
+    use sculith_data::block_properties::{ChestLikeProperties, ChestType, HorizontalFacing};
 
     let single = ChestLikeProperties {
         facing: HorizontalFacing::North,
@@ -339,7 +339,7 @@ fn paired_chests_accept_omitted_leads_and_reject_conflicting_flags()
 
 #[test]
 fn cross_chunk_chests_require_both_halves_and_preserve_legacy_exports() {
-    use pumpkin_data::block_properties::{ChestLikeProperties, ChestType, HorizontalFacing};
+    use sculith_data::block_properties::{ChestLikeProperties, ChestType, HorizontalFacing};
 
     let terrain = terrain::TerrainRegistry::load().unwrap();
     let items = storage::item_registry();
@@ -521,7 +521,7 @@ fn round_trip_storage_item(
     source: &NbtCompound,
     terrain: &terrain::TerrainRegistry,
     items: &storage::StorageItemRegistry,
-) -> (pumpkin_data::item_stack::ItemStack, NbtCompound) {
+) -> (sculith_data::item_stack::ItemStack, NbtCompound) {
     let stack = storage::convert_stack(source, terrain, items).unwrap();
     let mut saved = NbtCompound::new();
     stack.write_item_stack(&mut saved);
@@ -539,7 +539,7 @@ fn round_trip_storage_item(
 
 #[test]
 fn storage_armor_appearance_round_trips_and_respects_import_versions() {
-    use pumpkin_data::{
+    use sculith_data::{
         data_component_impl::{DyedColorImpl, TrimImpl},
         trim_material::TrimMaterial,
         trim_pattern::TrimPattern,
@@ -626,7 +626,7 @@ fn storage_restores_text_and_durability_version_gates() {
 
 #[test]
 fn storage_item_versions_guard_potion_and_enchantment_round_trips() {
-    use pumpkin_data::{
+    use sculith_data::{
         Enchantment,
         data_component_impl::{EnchantmentsImpl, PotionContentsImpl, StoredEnchantmentsImpl},
         potion::Potion,
@@ -738,7 +738,7 @@ fn storage_decay_stays_out_of_older_exports() {
 
 #[test]
 fn storage_tipped_arrows_keep_native_variants_and_original_export_scope() {
-    use pumpkin_data::item::Item;
+    use sculith_data::item::Item;
 
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -818,7 +818,7 @@ fn named_storage_preserves_legacy_export_scope_and_checks_java_name_length() {
         .set_block_absolute_y(15, -60, 0, Block::BARREL.default_state.id);
     let mut unnamed = Vec::new();
     container(&mut unnamed, "Barrel", -1, &[]);
-    assert_eq!(unnamed.pop(), Some(pumpkin_nbt::END_ID));
+    assert_eq!(unnamed.pop(), Some(sculith_nbt::END_ID));
     let too_long = "🌍".repeat(11_000);
     for (items, name, expected) in [
         (
@@ -834,7 +834,7 @@ fn named_storage_preserves_legacy_export_scope_and_checks_java_name_length() {
     ] {
         let mut raw = unnamed.clone();
         string_tag(&mut raw, "CustomName", name);
-        raw.push(pumpkin_nbt::END_ID);
+        raw.push(sculith_nbt::END_ID);
         let mut stats = ImportStats::default();
         assert!(
             !storage::import_record(&raw, &mut chunk, &terrain, items, &mut stats, |_| Ok(None))
@@ -852,9 +852,9 @@ fn storage_export_replaces_slots_and_keeps_unsupported_compound_bytes() {
     let pos = BlockPos::new(-1, -60, 0);
     let mut raw = Vec::new();
     container(&mut raw, "Chest", -1, &[(0, "minecraft:iron_ingot", 19)]);
-    assert_eq!(raw.pop(), Some(pumpkin_nbt::END_ID));
+    assert_eq!(raw.pop(), Some(sculith_nbt::END_ID));
     string_tag(&mut raw, "CustomName", "길드 창고");
-    raw.push(pumpkin_nbt::END_ID);
+    raw.push(sculith_nbt::END_ID);
     let boundary = raw.len();
     container(&mut raw, "Furnace", -2, &[]);
     let terrain = terrain::TerrainRegistry::load().unwrap();
@@ -879,11 +879,11 @@ fn storage_export_replaces_slots_and_keeps_unsupported_compound_bytes() {
         .set_block_absolute_y(15, -60, 0, Block::CHEST.default_state.id);
     let mut entity = original.pending_block_entities.get_mut().unwrap()[&pos].clone();
     assert_eq!(entity.get_string("CustomName"), Some("길드 창고"));
-    let mut entry = pumpkin_nbt::compound::NbtCompound::new();
+    let mut entry = sculith_nbt::compound::NbtCompound::new();
     entry.put_byte("Slot", 8);
     entry.put_string("id", "minecraft:diamond".into());
     entry.put_int("count", 3);
-    entity.put_list("Items", vec![pumpkin_nbt::tag::NbtTag::Compound(entry)]);
+    entity.put_list("Items", vec![sculith_nbt::tag::NbtTag::Compound(entry)]);
     shared
         .pending_block_entities
         .get_mut()
@@ -943,11 +943,11 @@ fn write_storage_column(db: &DB, position: BlockPos, id: i32, count: u8) -> Vec<
     let mut states = Vec::new();
     named_tag(
         &mut states,
-        pumpkin_nbt::INT_ID,
+        sculith_nbt::INT_ID,
         "facing_direction",
         &2i32.to_le_bytes(),
     );
-    named_tag(&mut states, pumpkin_nbt::BYTE_ID, "open_bit", &[0]);
+    named_tag(&mut states, sculith_nbt::BYTE_ID, "open_bit", &[0]);
     states.push(END_ID);
     let mut section = vec![9, 1, height, 0];
     block_entry(&mut section, "minecraft:barrel", &states);
@@ -1016,7 +1016,7 @@ fn storage_export_routes_same_coordinates_to_each_dimension() {
             .unwrap()
             .clone();
         item.put_int("count", 10 + id as i32);
-        entity.put_list("Items", vec![pumpkin_nbt::tag::NbtTag::Compound(item)]);
+        entity.put_list("Items", vec![sculith_nbt::tag::NbtTag::Compound(item)]);
         let encoded =
             AnvilRegion::encode_chunk(chunk.internal_to_bytes(), &AnvilChunkConfig::default())
                 .unwrap();
@@ -1220,7 +1220,7 @@ fn distinguishes_saved_dimensions_at_the_same_coordinates() {
         if dimension == 2 {
             key[13] = 1;
             let mut states = Vec::new();
-            named_tag(&mut states, pumpkin_nbt::BYTE_ID, "infiniburn_bit", &[1]);
+            named_tag(&mut states, sculith_nbt::BYTE_ID, "infiniburn_bit", &[1]);
             states.push(END_ID);
             let mut platform = vec![9, 1, 1, 0];
             block_entry(&mut platform, "minecraft:bedrock", &states);
@@ -1280,7 +1280,7 @@ fn malformed_block_entities_leave_no_destination() {
     let mut key = (-1i32).to_le_bytes().to_vec();
     key.extend_from_slice(&0i32.to_le_bytes());
     key.push(BLOCK_ENTITY);
-    db.put(&key, &[pumpkin_nbt::COMPOUND_ID, 0]).unwrap();
+    db.put(&key, &[sculith_nbt::COMPOUND_ID, 0]).unwrap();
     db.close().unwrap();
     let before = snapshot(&source);
     let error = import_terrain(&source, &destination).unwrap_err();
@@ -1290,7 +1290,7 @@ fn malformed_block_entities_leave_no_destination() {
 }
 
 fn write_livestock_fixture(source: &Path, pos: Vector2<i32>) {
-    use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+    use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 
     write_world(source, false, FLAT_LAYERS);
     let db = DB::open(source.join("db"), Options::default()).unwrap();
@@ -1327,30 +1327,30 @@ fn write_livestock_fixture(source: &Path, pos: Vector2<i32>) {
     };
     let key = [0, 0, 0, 1, 0, 0, 0, 243];
     let mut bytes = encode(record.clone());
-    assert_eq!(bytes.pop(), Some(pumpkin_nbt::END_ID));
+    assert_eq!(bytes.pop(), Some(sculith_nbt::END_ID));
     let mut component = Vec::new();
     named_tag(
         &mut component,
-        pumpkin_nbt::STRING_ID,
+        sculith_nbt::STRING_ID,
         "StorageKey",
         &[8, 0, 0, 0, 0, 1, 0, 0, 0, 243],
     );
-    component.push(pumpkin_nbt::END_ID);
+    component.push(sculith_nbt::END_ID);
     let mut internal = Vec::new();
     named_tag(
         &mut internal,
-        pumpkin_nbt::COMPOUND_ID,
+        sculith_nbt::COMPOUND_ID,
         "EntityStorageKeyComponent",
         &component,
     );
-    internal.push(pumpkin_nbt::END_ID);
+    internal.push(sculith_nbt::END_ID);
     named_tag(
         &mut bytes,
-        pumpkin_nbt::COMPOUND_ID,
+        sculith_nbt::COMPOUND_ID,
         "internalComponents",
         &internal,
     );
-    bytes.push(pumpkin_nbt::END_ID);
+    bytes.push(sculith_nbt::END_ID);
     put(key, bytes);
     let linked = [0, 0, 0, 1, 0, 0, 0, 244];
     let mut attached = record.clone();
@@ -1526,11 +1526,11 @@ fn write_player_fixture(source: &Path, key: &str, body_key: &str, dimensions: [i
         ("SpawnDimension", dimensions[1]),
         ("SpawnBlockPositionX", i32::MIN),
     ] {
-        named_tag(&mut body, pumpkin_nbt::INT_ID, name, &value.to_le_bytes());
+        named_tag(&mut body, sculith_nbt::INT_ID, name, &value.to_le_bytes());
     }
     named_tag(
         &mut body,
-        pumpkin_nbt::FLOAT_ID,
+        sculith_nbt::FLOAT_ID,
         "PlayerLevelProgress",
         &(7.0f32 / 15.0).to_le_bytes(),
     );
@@ -1539,25 +1539,25 @@ fn write_player_fixture(source: &Path, key: &str, body_key: &str, dimensions: [i
         ("Pos", position.as_slice()),
         ("Rotation", [47.0, -18.0].as_slice()),
     ] {
-        let mut list = vec![pumpkin_nbt::FLOAT_ID];
+        let mut list = vec![sculith_nbt::FLOAT_ID];
         list.extend_from_slice(&u32::try_from(values.len()).unwrap().to_le_bytes());
         for &value in values {
             list.extend_from_slice(&f32::to_le_bytes(value));
         }
-        named_tag(&mut body, pumpkin_nbt::LIST_ID, name, &list);
+        named_tag(&mut body, sculith_nbt::LIST_ID, name, &list);
     }
     let mut inventory = vec![COMPOUND_ID, 1, 0, 0, 0];
     string_tag(&mut inventory, "Name", "minecraft:potion");
     named_tag(
         &mut inventory,
-        pumpkin_nbt::SHORT_ID,
+        sculith_nbt::SHORT_ID,
         "Damage",
         &14i16.to_le_bytes(),
     );
-    named_tag(&mut inventory, pumpkin_nbt::BYTE_ID, "Slot", &[12]);
-    named_tag(&mut inventory, pumpkin_nbt::BYTE_ID, "Count", &[1]);
+    named_tag(&mut inventory, sculith_nbt::BYTE_ID, "Slot", &[12]);
+    named_tag(&mut inventory, sculith_nbt::BYTE_ID, "Count", &[1]);
     inventory.push(END_ID);
-    named_tag(&mut body, pumpkin_nbt::LIST_ID, "Inventory", &inventory);
+    named_tag(&mut body, sculith_nbt::LIST_ID, "Inventory", &inventory);
     body.push(END_ID);
 
     let db = DB::open(source.join("db"), Options::default()).unwrap();

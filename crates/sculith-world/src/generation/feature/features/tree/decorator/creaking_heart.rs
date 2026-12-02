@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockState,
     block_properties::{Axis, CreakingHeartLikeProperties, CreakingHeartState},
     tag,

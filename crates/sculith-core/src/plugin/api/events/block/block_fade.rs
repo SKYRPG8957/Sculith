@@ -1,5 +1,5 @@
-use pumpkin_data::Block;
-use pumpkin_macros::{Event, cancellable};
+use sculith_data::Block;
+use sculith_macros::{Event, cancellable};
 use sculith_util::math::position::BlockPos;
 
 /// An event that occurs when a block fades or melts away (e.g. ice, snow).

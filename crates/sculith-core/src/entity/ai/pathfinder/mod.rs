@@ -15,8 +15,8 @@ use crate::entity::ai::pathfinder::path::Path;
 use crate::entity::ai::pathfinder::pathfinding_context::PathfindingContext;
 use crate::entity::ai::pathfinder::swim_node_evaluator::SwimNodeEvaluator;
 use crate::entity::ai::pathfinder::walk_node_evaluator::WalkNodeEvaluator;
-use pumpkin_data::attributes::Attributes;
 use rustc_hash::{FxHashMap, FxHashSet};
+use sculith_data::attributes::Attributes;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -922,7 +922,7 @@ impl PathNavigation {
             target = Self::find_surface_position_with(world, target, |pos| {
                 terrain
                     .block_state(world, *pos)
-                    .unwrap_or(pumpkin_data::BlockStateId::AIR)
+                    .unwrap_or(sculith_data::BlockStateId::AIR)
                     .to_state()
             });
         }
@@ -1052,7 +1052,7 @@ impl PathNavigation {
     fn find_surface_position_with(
         world: &World,
         mut pos: BlockPos,
-        get_block: impl Fn(&BlockPos) -> &'static pumpkin_data::BlockState,
+        get_block: impl Fn(&BlockPos) -> &'static sculith_data::BlockState,
     ) -> BlockPos {
         let block_state = get_block(&pos);
         if block_state.is_air() {
@@ -2946,7 +2946,7 @@ impl DerefMut for Navigator {
 mod tests {
     use std::sync::Arc;
 
-    use pumpkin_data::{dimension::Dimension, entity::EntityType};
+    use sculith_data::{dimension::Dimension, entity::EntityType};
     use sculith_util::math::boundingbox::EntityDimensions;
 
     use super::*;
@@ -2974,7 +2974,7 @@ mod tests {
         let chunk = sculith_world::chunk::ChunkData::empty_sync(0, 0);
         for x in 2..14 {
             for z in 2..14 {
-                chunk.set_block_absolute_y(x, 63, z, pumpkin_data::Block::STONE.default_state.id);
+                chunk.set_block_absolute_y(x, 63, z, sculith_data::Block::STONE.default_state.id);
             }
         }
         world.level.loaded_chunks.insert(Vector2::new(0, 0), chunk);
@@ -3048,11 +3048,11 @@ mod tests {
         let chunk = sculith_world::chunk::ChunkData::empty_sync(0, 0);
         for x in 2..14 {
             for z in 2..14 {
-                chunk.set_block_absolute_y(x, 63, z, pumpkin_data::Block::STONE.default_state.id);
+                chunk.set_block_absolute_y(x, 63, z, sculith_data::Block::STONE.default_state.id);
             }
         }
-        chunk.set_block_absolute_y(8, 64, 7, pumpkin_data::Block::GLASS.default_state.id);
-        chunk.set_block_absolute_y(8, 65, 7, pumpkin_data::Block::GLASS.default_state.id);
+        chunk.set_block_absolute_y(8, 64, 7, sculith_data::Block::GLASS.default_state.id);
+        chunk.set_block_absolute_y(8, 65, 7, sculith_data::Block::GLASS.default_state.id);
         world.level.loaded_chunks.insert(pos, chunk);
         let living = LivingEntity::new(Entity::new(
             world.clone(),
@@ -3155,14 +3155,14 @@ mod tests {
         let terrain = RegionalTerrain::new(0, extent.clone());
         assert_eq!(
             terrain.block_state(&world, position),
-            Some(pumpkin_data::BlockStateId::AIR)
+            Some(sculith_data::BlockStateId::AIR)
         );
-        chunk.set_block_absolute_y(7, 64, 7, pumpkin_data::Block::GLASS.default_state.id);
+        chunk.set_block_absolute_y(7, 64, 7, sculith_data::Block::GLASS.default_state.id);
         assert_eq!(terrain.try_commit(&world, || 1), None);
         let terrain = RegionalTerrain::new(0, extent);
         assert_eq!(
             terrain.block_state(&world, position),
-            Some(pumpkin_data::Block::GLASS.default_state.id)
+            Some(sculith_data::Block::GLASS.default_state.id)
         );
         assert_eq!(terrain.try_commit(&world, || 1), Some(1));
         assert_eq!(terrain.block_state(&world, BlockPos::new(16, 64, 7)), None);
@@ -3194,7 +3194,7 @@ mod tests {
         let world = world(&folder);
         let chunk = sculith_world::chunk::ChunkData::empty_sync(0, 0);
         for z in 0..=4 {
-            chunk.set_block_absolute_y(0, 64, z, pumpkin_data::Block::WATER.default_state.id);
+            chunk.set_block_absolute_y(0, 64, z, sculith_data::Block::WATER.default_state.id);
         }
         world.level.loaded_chunks.insert(
             sculith_util::math::vector2::Vector2::new(0, 0),
@@ -3203,10 +3203,10 @@ mod tests {
         let living = living(world.clone(), &EntityType::COD);
         living.entity.touching_water.store(true, Ordering::Relaxed);
         for plant in [
-            &pumpkin_data::Block::SEAGRASS,
-            &pumpkin_data::Block::TALL_SEAGRASS,
-            &pumpkin_data::Block::KELP,
-            &pumpkin_data::Block::KELP_PLANT,
+            &sculith_data::Block::SEAGRASS,
+            &sculith_data::Block::TALL_SEAGRASS,
+            &sculith_data::Block::KELP,
+            &sculith_data::Block::KELP_PLANT,
         ] {
             chunk.set_block_absolute_y(0, 64, 2, plant.default_state.id);
             let mut navigation = WaterBoundPathNavigation::new(false);

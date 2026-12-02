@@ -1,5 +1,5 @@
-use pumpkin_data::{Block, data_component_impl::EquipmentSlot, entity::EntityType, tracked_data};
 use rustc_hash::FxHashMap;
+use sculith_data::{Block, data_component_impl::EquipmentSlot, entity::EntityType, tracked_data};
 use sculith_protocol::bedrock::client::set_actor_data::{
     SyncedActorDataList, entity_data_flag, entity_data_key,
 };
@@ -348,12 +348,12 @@ pub fn get_speed_up_seconds_when_feeding(ticks_until_adult: i32) -> i32 {
 
 #[must_use]
 pub fn can_use_golden_dandelion(
-    stack: &pumpkin_data::item_stack::ItemStack,
+    stack: &sculith_data::item_stack::ItemStack,
     is_baby: bool,
     cooldown: i32,
     mob: &(impl Mob + ?Sized),
 ) -> bool {
-    use pumpkin_data::{
+    use sculith_data::{
         item::Item,
         tag::{self, Taggable},
     };
@@ -370,10 +370,10 @@ pub fn set_age_locked(
     mob: &(impl Mob + ?Sized),
     is_age_locked: impl Fn() -> bool,
     player: &crate::entity::player::Player,
-    stack: &mut pumpkin_data::item_stack::ItemStack,
+    stack: &mut sculith_data::item_stack::ItemStack,
     set_age_lock_data: impl FnOnce(),
 ) {
-    use pumpkin_data::sound::{Sound, SoundCategory};
+    use sculith_data::sound::{Sound, SoundCategory};
     let entity = mob.get_entity();
     set_age_lock_data();
     stack.decrement_unless_creative(player.gamemode.load(), 1);
@@ -484,7 +484,7 @@ pub trait AgeableMob: Mob {
     fn ageable_interact(
         &self,
         player: &std::sync::Arc<crate::entity::player::Player>,
-        stack: &mut pumpkin_data::item_stack::ItemStack,
+        stack: &mut sculith_data::item_stack::ItemStack,
     ) -> bool {
         if !can_use_golden_dandelion(
             stack,
@@ -549,7 +549,7 @@ pub trait AgeableMob: Mob {
         }
     }
 
-    fn write_ageable_nbt(&self, nbt: &mut pumpkin_nbt::compound::NbtCompound) {
+    fn write_ageable_nbt(&self, nbt: &mut sculith_nbt::compound::NbtCompound) {
         if self.can_be_a_baby() {
             nbt.put_int("Age", self.get_age());
             nbt.put_int(
@@ -560,7 +560,7 @@ pub trait AgeableMob: Mob {
         }
     }
 
-    fn read_ageable_nbt(&self, nbt: &pumpkin_nbt::compound::NbtCompound) {
+    fn read_ageable_nbt(&self, nbt: &sculith_nbt::compound::NbtCompound) {
         if self.can_be_a_baby() {
             let _motion = self.get_entity().hold_actor_motion();
             let data = self.get_ageable_data();

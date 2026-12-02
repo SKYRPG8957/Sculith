@@ -1,12 +1,12 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tracked_data;
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::damage::DamageType;
+use sculith_data::entity::EntityType;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tracked_data;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 

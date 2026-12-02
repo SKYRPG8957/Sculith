@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, TryLockError};
 
-use pumpkin_inventory::screen_handler::InventoryPlayer;
+use sculith_inventory::screen_handler::InventoryPlayer;
 use sculith_protocol::java::client::play::CSetSelectedSlot;
 use sculith_util::math::vector2::Vector2;
 use sculith_util::math::vector3::Vector3;

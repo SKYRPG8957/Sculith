@@ -384,8 +384,8 @@ mod tests {
     use aes::Aes128;
     use cfb8::Decryptor as Cfb8Decryptor;
     use flate2::read::ZlibDecoder;
-    use pumpkin_data::packet::clientbound::status::STATUS_RESPONSE;
-    use pumpkin_macros::java_packet;
+    use sculith_data::packet::clientbound::status::STATUS_RESPONSE;
+    use sculith_macros::java_packet;
     use sculith_util::version::JavaMinecraftVersion;
 
     /// Define a custom packet for testing maximum packet size

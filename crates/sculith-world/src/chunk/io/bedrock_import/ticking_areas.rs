@@ -1,7 +1,7 @@
 use std::{collections::BTreeMap, path::Path};
 
 use leveldb::{DB, WriteBatch};
-use pumpkin_nbt::{Nbt, compound::NbtCompound, tag::NbtTag};
+use sculith_nbt::{Nbt, compound::NbtCompound, tag::NbtTag};
 use sculith_util::math::vector2::Vector2;
 use uuid::Uuid;
 

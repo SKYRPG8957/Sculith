@@ -3,7 +3,7 @@ use super::*;
 use crate::block::BlockPlacement;
 use crate::entity::player::ItemUseSnapshot;
 use crate::item::registry::should_try_block_placement;
-use pumpkin_data::block_properties::BlockProperties;
+use sculith_data::block_properties::BlockProperties;
 
 impl JavaClient {
     #[allow(clippy::too_many_lines)]
@@ -175,11 +175,11 @@ fn trigger_item_used_on_block_advancement(
     block: &Block,
     used_item: &ItemStack,
 ) {
-    let state = pumpkin_data::block_properties::CopperBulbLikeProperties::handles_block_id(
+    let state = sculith_data::block_properties::CopperBulbLikeProperties::handles_block_id(
         block.id,
     )
     .then(|| {
-        let props = pumpkin_data::block_properties::CopperBulbLikeProperties::from_state_id(
+        let props = sculith_data::block_properties::CopperBulbLikeProperties::from_state_id(
             world.get_block_state(position).id,
         );
         ("lit".to_string(), props.r#lit.to_string())

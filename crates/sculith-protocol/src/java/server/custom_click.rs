@@ -2,7 +2,7 @@
 
 use std::io::{Cursor, Write};
 
-use pumpkin_nbt::{
+use sculith_nbt::{
     BYTE_ARRAY_ID, COMPOUND_ID, END_ID, INT_ARRAY_ID, LIST_ID, LONG_ARRAY_ID,
     deserializer::{NbtReadHelper, NbtReadHelperJava},
     tag::NbtTag,
@@ -64,7 +64,7 @@ fn validate(payload: &[u8]) -> Result<(), ReadingError> {
     Ok(())
 }
 
-fn nbt_error(error: &pumpkin_nbt::Error) -> ReadingError {
+fn nbt_error(error: &sculith_nbt::Error) -> ReadingError {
     ReadingError::Message(format!("invalid custom-action NBT: {error}"))
 }
 
@@ -73,13 +73,13 @@ fn skip_tag<'a>(
     tag: u8,
     depth: usize,
     nodes: &mut usize,
-) -> Result<(), pumpkin_nbt::Error> {
+) -> Result<(), sculith_nbt::Error> {
     *nodes = nodes
         .checked_sub(1)
-        .ok_or(pumpkin_nbt::Error::LargeLength(MAX_PAYLOAD_BYTES))?;
+        .ok_or(sculith_nbt::Error::LargeLength(MAX_PAYLOAD_BYTES))?;
     match tag {
         COMPOUND_ID | LIST_ID if depth >= MAX_TAG_DEPTH => {
-            Err(pumpkin_nbt::Error::MaxDepthExceeded)
+            Err(sculith_nbt::Error::MaxDepthExceeded)
         }
         COMPOUND_ID => loop {
             let child = reader.get_u8()?;
@@ -92,11 +92,11 @@ fn skip_tag<'a>(
         LIST_ID => {
             let child = reader.get_u8()?;
             if child > LONG_ARRAY_ID {
-                return Err(pumpkin_nbt::Error::UnknownTagId(child));
+                return Err(sculith_nbt::Error::UnknownTagId(child));
             }
             let length = count(reader, 1)?;
             if child == END_ID && length != 0 {
-                return Err(pumpkin_nbt::Error::InvalidListTag(child));
+                return Err(sculith_nbt::Error::InvalidListTag(child));
             }
             for _ in 0..length {
                 skip_tag(reader, child, depth + 1, nodes)?;
@@ -119,11 +119,11 @@ fn skip_tag<'a>(
 fn count<'a>(
     reader: &mut impl NbtReadHelper<'a>,
     width: usize,
-) -> Result<usize, pumpkin_nbt::Error> {
+) -> Result<usize, sculith_nbt::Error> {
     let length = reader.get_i32()?;
-    let length = usize::try_from(length).map_err(|_| pumpkin_nbt::Error::NegativeLength(length))?;
+    let length = usize::try_from(length).map_err(|_| sculith_nbt::Error::NegativeLength(length))?;
     if length > MAX_PAYLOAD_BYTES / width {
-        return Err(pumpkin_nbt::Error::LargeLength(length));
+        return Err(sculith_nbt::Error::LargeLength(length));
     }
     Ok(length)
 }

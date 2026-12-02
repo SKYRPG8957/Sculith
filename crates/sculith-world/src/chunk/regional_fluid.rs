@@ -1,6 +1,6 @@
 use super::{BlockPalette, ChunkData, has_random_ticking_fluid, has_random_ticks};
 use crate::tick::{ScheduledTick, TickPriority};
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockStateId, HorizontalFacingExt, block_properties::HorizontalFacing,
     fluid::Fluid,
 };
@@ -224,7 +224,7 @@ impl ChunkData {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::fluid::{Falling, FlowingWaterLikeFluidProperties, FluidProperties, Level};
+    use sculith_data::fluid::{Falling, FlowingWaterLikeFluidProperties, FluidProperties, Level};
     use std::cell::Cell;
 
     #[test]

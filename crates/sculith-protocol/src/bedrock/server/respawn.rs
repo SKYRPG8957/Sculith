@@ -1,6 +1,6 @@
 // Last verified for v2169
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use sculith_util::math::vector3::Vector3;
 
 use crate::{
@@ -10,7 +10,7 @@ use crate::{
 
 /// Bidirectional packet managing player respawning and client spawn readiness.
 #[derive(PacketRead, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::RESPAWN)]
+#[packet(sculith_data::bedrock_packet::RESPAWN)]
 pub struct SRespawn {
     /// World coordinates where the player is to respawn.
     pub position: Vector3<f32>,

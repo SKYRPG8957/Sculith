@@ -1,13 +1,13 @@
 // Last verified for v2169
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use sculith_util::math::{vector2::Vector2, vector3::Vector3};
 
 use crate::{codec::var_ulong::VarULong, serial::PacketWrite};
 
 /// Sent by the server to correct the client's predicted movement under server authoritative movement.
 #[derive(PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::CORRECT_PLAYER_MOVE_PREDICTION)]
+#[packet(sculith_data::bedrock_packet::CORRECT_PLAYER_MOVE_PREDICTION)]
 pub struct CCorrectPlayerMovePrediction {
     /// Prediction mode type (e.g. player movement vs vehicle movement).
     pub prediction_type: u8,

@@ -1,9 +1,9 @@
 use crate::block::{BlockBehaviour, OnPlaceArgs, PathComputationType};
-use pumpkin_data::block_properties::EndRodLikeProperties;
-use pumpkin_data::{Block, BlockState, BlockStateId};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::block_properties::EndRodLikeProperties;
+use sculith_data::{Block, BlockState, BlockStateId};
+use sculith_macros::sculith_block;
 
-#[pumpkin_block("minecraft:end_rod")]
+#[sculith_block("minecraft:end_rod")]
 pub struct EndRodBlock;
 
 impl BlockBehaviour for EndRodBlock {

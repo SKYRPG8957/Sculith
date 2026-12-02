@@ -5,7 +5,7 @@ use crate::{
     entity::{Entity, EntityBase, projectile::owner::EntityReference},
     server::Server,
 };
-use pumpkin_data::{effect::StatusEffect, item::Item};
+use sculith_data::{effect::StatusEffect, item::Item};
 use sculith_protocol::bedrock::client::set_actor_data::{
     CSetActorData, MetadataValue, PropertySyncData, SyncedActorDataList, entity_data_key,
 };
@@ -14,7 +14,7 @@ use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::vector3::Vector3;
 
 type EffectEntry = (&'static StatusEffect, i32, u8, bool, bool, bool);
-use pumpkin_data::item_stack::ItemStack;
+use sculith_data::item_stack::ItemStack;
 
 #[derive(Clone)]
 struct ParticleMeta {
@@ -73,7 +73,7 @@ impl AreaEffectCloudEntity {
             .store(true, std::sync::atomic::Ordering::Relaxed);
         let cloud = Self {
             entity,
-            item_stack: Mutex::new(ItemStack::new(0, &pumpkin_data::item::Item::GLASS_BOTTLE)),
+            item_stack: Mutex::new(ItemStack::new(0, &sculith_data::item::Item::GLASS_BOTTLE)),
             effects: Mutex::new(Vec::new()),
             radius: Mutex::new(3.0),
             duration: Mutex::new(600), // default for lingering potions
@@ -134,7 +134,7 @@ impl AreaEffectCloudEntity {
             / Self::DRAGON_BREATH_DURATION as f32;
         Arc::new(Self {
             entity,
-            item_stack: Mutex::new(ItemStack::new(0, &pumpkin_data::item::Item::DRAGON_BREATH)),
+            item_stack: Mutex::new(ItemStack::new(0, &sculith_data::item::Item::DRAGON_BREATH)),
             effects: Mutex::new(vec![(
                 &StatusEffect::INSTANT_DAMAGE,
                 1,
@@ -203,7 +203,7 @@ impl EntityBase for AreaEffectCloudEntity {
         let meta = if is_dragon_breath {
             ParticleMeta {
                 particle_id: sculith_protocol::codec::var_int::VarInt(
-                    pumpkin_data::particle::Particle::DragonBreath as i32,
+                    sculith_data::particle::Particle::DragonBreath as i32,
                 ),
                 data: Box::new(1.0f32.to_be_bytes()),
             }
@@ -212,19 +212,19 @@ impl EntityBase for AreaEffectCloudEntity {
             let data_bytes = color.to_be_bytes();
             ParticleMeta {
                 particle_id: sculith_protocol::codec::var_int::VarInt(
-                    pumpkin_data::particle::Particle::EntityEffect as i32,
+                    sculith_data::particle::Particle::EntityEffect as i32,
                 ),
                 data: Box::new(data_bytes),
             }
         };
 
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::area_effect_cloud::PARTICLE,
+            sculith_data::tracked_data::area_effect_cloud::PARTICLE,
             meta,
         );
 
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::area_effect_cloud::RADIUS,
+            sculith_data::tracked_data::area_effect_cloud::RADIUS,
             radius,
         );
 
@@ -235,7 +235,7 @@ impl EntityBase for AreaEffectCloudEntity {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let is_waiting = 0 < wait_time;
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::area_effect_cloud::WAITING,
+            sculith_data::tracked_data::area_effect_cloud::WAITING,
             is_waiting,
         );
     }
@@ -305,7 +305,7 @@ impl EntityBase for AreaEffectCloudEntity {
         // When the waiting period ends, notify clients so they render full particles
         if age == wait_time && wait_time > 0 {
             self.entity.set_synced_data(
-                pumpkin_data::tracked_data::area_effect_cloud::WAITING,
+                sculith_data::tracked_data::area_effect_cloud::WAITING,
                 false,
             );
             let mut actor_data = SyncedActorDataList::new();
@@ -338,7 +338,7 @@ impl EntityBase for AreaEffectCloudEntity {
             // Send new radius
             drop(radius);
             self.entity.set_synced_data(
-                pumpkin_data::tracked_data::area_effect_cloud::RADIUS,
+                sculith_data::tracked_data::area_effect_cloud::RADIUS,
                 current_radius,
             );
             if age % 5 == 0 {
@@ -394,9 +394,9 @@ impl EntityBase for AreaEffectCloudEntity {
                 continue;
             }
             if *cand_clone.get_entity().entity_type
-                == pumpkin_data::entity::EntityType::AREA_EFFECT_CLOUD
+                == sculith_data::entity::EntityType::AREA_EFFECT_CLOUD
                 || *cand_clone.get_entity().entity_type
-                    == pumpkin_data::entity::EntityType::ENDER_DRAGON
+                    == sculith_data::entity::EntityType::ENDER_DRAGON
                 || !cand_clone.get_entity().is_alive()
                 || cand_clone.is_spectator()
             {
@@ -449,8 +449,8 @@ impl EntityBase for AreaEffectCloudEntity {
                 for (eff, _, _, _, _, _) in &effs_clone {
                     // Instant effects always apply
                     let is_instant = eff.id
-                        == pumpkin_data::effect::StatusEffect::INSTANT_DAMAGE.id
-                        || eff.id == pumpkin_data::effect::StatusEffect::INSTANT_HEALTH.id;
+                        == sculith_data::effect::StatusEffect::INSTANT_DAMAGE.id
+                        || eff.id == sculith_data::effect::StatusEffect::INSTANT_HEALTH.id;
                     if is_instant {
                         will_apply = true;
                         break;
@@ -515,7 +515,7 @@ impl EntityBase for AreaEffectCloudEntity {
 
                 // Send updated radius to clients
                 self.entity.set_synced_data(
-                    pumpkin_data::tracked_data::area_effect_cloud::RADIUS,
+                    sculith_data::tracked_data::area_effect_cloud::RADIUS,
                     current_radius,
                 );
                 let mut actor_data = SyncedActorDataList::new();

@@ -1,6 +1,6 @@
 use std::sync::{Arc, atomic::Ordering};
 
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 
 use crate::block::entities::chiseled_bookshelf::ChiseledBookshelfBlockEntity;
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
     entity::{EntityBase, player::Player},
     world::World,
 };
-use pumpkin_data::{
+use sculith_data::{
     BlockStateId,
     block_properties::ChiseledBookshelfLikeProperties,
     game_event::GameEvent,
@@ -22,10 +22,10 @@ use pumpkin_data::{
     tag,
     tag::Taggable,
 };
-use pumpkin_inventory::screen_handler::InventoryPlayer;
+use sculith_inventory::screen_handler::InventoryPlayer;
 use sculith_util::math::position::BlockPos;
 
-#[pumpkin_block("minecraft:chiseled_bookshelf")]
+#[sculith_block("minecraft:chiseled_bookshelf")]
 pub struct ChiseledBookshelfBlock;
 
 impl ChiseledBookshelfBlock {

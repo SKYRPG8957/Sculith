@@ -1,6 +1,6 @@
-use pumpkin_codecs::codec::list::validate_fixed_size;
-use pumpkin_codecs::{DataResult, FlatTryFrom, comap_flat_map_codec_impl};
-use pumpkin_nbt::tag::NbtTag;
+use sculith_codecs::codec::list::validate_fixed_size;
+use sculith_codecs::{DataResult, FlatTryFrom, comap_flat_map_codec_impl};
+use sculith_nbt::tag::NbtTag;
 use serde::{Deserialize, Serialize};
 
 /// Represents a 3D rotation using Euler angles in degrees.

@@ -1,14 +1,14 @@
 use std::sync::Arc;
 use std::sync::Mutex;
 
-use pumpkin_data::translation;
-use pumpkin_inventory::Inventory;
-use pumpkin_inventory::beacon_screen_handler::create_beacon_handler;
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
-use pumpkin_inventory::screen_handler::{
+use sculith_data::translation;
+use sculith_inventory::Inventory;
+use sculith_inventory::beacon_screen_handler::create_beacon_handler;
+use sculith_inventory::player::player_inventory::PlayerInventory;
+use sculith_inventory::screen_handler::{
     InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::text::TextComponent;
 
 use crate::block::registry::BlockActionResult;
@@ -31,14 +31,14 @@ impl ScreenHandlerFactory for BeaconScreenFactory {
     }
 
     fn get_display_name(&self) -> TextComponent {
-        pumpkin_macros::translate_cross!(
+        sculith_macros::translate_cross!(
             translation::java::CONTAINER_BEACON,
             translation::bedrock::CONTAINER_BEACON
         )
     }
 }
 
-#[pumpkin_block("minecraft:beacon")]
+#[sculith_block("minecraft:beacon")]
 pub struct BeaconBlock;
 
 impl BlockBehaviour for BeaconBlock {
@@ -52,8 +52,8 @@ impl BlockBehaviour for BeaconBlock {
         })
         .map_or(BlockActionResult::Fail, |factory| {
             args.player.increment_stat(
-                pumpkin_data::statistic::StatisticCategory::Custom,
-                pumpkin_data::statistic::CustomStatistic::InteractWithBeacon as i32,
+                sculith_data::statistic::StatisticCategory::Custom,
+                sculith_data::statistic::CustomStatistic::InteractWithBeacon as i32,
                 1,
             );
 

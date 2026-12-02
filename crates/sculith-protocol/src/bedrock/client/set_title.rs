@@ -4,11 +4,11 @@ use crate::{
     codec::var_int::VarInt,
     serial::{PacketRead, PacketWrite},
 };
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 /// Displays or controls on-screen titles, subtitles, or action bar notices.
 #[derive(PacketRead, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::SET_TITLE)]
+#[packet(sculith_data::bedrock_packet::SET_TITLE)]
 pub struct CSetTitle {
     /// Operation type to perform (show text, adjust timing, clear, or reset).
     pub title_type: TitleType,

@@ -1,7 +1,7 @@
 use std::any::Any;
 
 use crate::item::{ItemBehaviour, ItemMetadata};
-use pumpkin_data::item::Item;
+use sculith_data::item::Item;
 
 pub struct ClockItem;
 

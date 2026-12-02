@@ -1,4 +1,4 @@
-use pumpkin_data::{Block, block_properties::OakFenceLikeProperties};
+use sculith_data::{Block, block_properties::OakFenceLikeProperties};
 use sculith_util::{BlockDirection, math::block_box::BlockBox, random::RandomGenerator};
 
 use crate::{
@@ -72,7 +72,7 @@ impl StructurePieceBase for SmallCorridorPiece {
             let mut props = OakFenceLikeProperties::default(&Block::NETHER_BRICK_FENCE);
             props.north = north;
             props.south = south;
-            pumpkin_data::BlockState::from_id(props.to_state_id(&Block::NETHER_BRICK_FENCE))
+            sculith_data::BlockState::from_id(props.to_state_id(&Block::NETHER_BRICK_FENCE))
         };
         let f_ns = fence(true, true);
 

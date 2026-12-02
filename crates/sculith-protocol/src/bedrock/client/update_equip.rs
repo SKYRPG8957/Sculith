@@ -1,5 +1,5 @@
-use pumpkin_macros::packet;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_macros::packet;
+use sculith_nbt::compound::NbtCompound;
 
 use crate::{
     codec::{var_int::VarInt, var_long::VarLong},
@@ -11,7 +11,7 @@ pub const HORSE_CONTAINER_TYPE: u8 = 12;
 
 /// Opens a mount equipment screen (horse, llama) on the client.
 #[derive(PacketRead, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::UPDATE_EQUIP)]
+#[packet(sculith_data::bedrock_packet::UPDATE_EQUIP)]
 pub struct CUpdateEquip {
     pub container_id: u8,
     pub container_type: u8,

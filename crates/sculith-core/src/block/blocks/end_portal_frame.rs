@@ -1,14 +1,14 @@
-use pumpkin_data::{BlockState, BlockStateId};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::{BlockState, BlockStateId};
+use sculith_macros::sculith_block;
 
 use crate::{
     block::{BlockBehaviour, GetComparatorOutputArgs, OnPlaceArgs, PathComputationType},
     entity::EntityBase,
 };
 
-type EndPortalFrameProperties = pumpkin_data::block_properties::EndPortalFrameLikeProperties;
+type EndPortalFrameProperties = sculith_data::block_properties::EndPortalFrameLikeProperties;
 
-#[pumpkin_block("minecraft:end_portal_frame")]
+#[sculith_block("minecraft:end_portal_frame")]
 pub struct EndPortalFrameBlock;
 
 impl BlockBehaviour for EndPortalFrameBlock {

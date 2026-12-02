@@ -1,16 +1,16 @@
 use std::collections::VecDeque;
 use std::sync::Arc;
 
-use pumpkin_data::HorizontalFacingExt;
-use pumpkin_data::block_properties::{AcaciaShelfLikeProperties, HorizontalFacing, SideChainPart};
-use pumpkin_data::data_component_impl::{EquipmentSlot, UseEffectsImpl};
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::{Block, BlockState, BlockStateId};
-use pumpkin_inventory::Inventory;
-use pumpkin_macros::pumpkin_block_from_tag;
+use sculith_data::HorizontalFacingExt;
+use sculith_data::block_properties::{AcaciaShelfLikeProperties, HorizontalFacing, SideChainPart};
+use sculith_data::data_component_impl::{EquipmentSlot, UseEffectsImpl};
+use sculith_data::fluid::Fluid;
+use sculith_data::game_event::GameEvent;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::{self, Taggable};
+use sculith_data::{Block, BlockState, BlockStateId};
+use sculith_inventory::Inventory;
+use sculith_macros::sculith_block_from_tag;
 use sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer;
 use sculith_protocol::java::client::play::CSetPlayerInventory;
 use sculith_util::GameMode;
@@ -28,7 +28,7 @@ use crate::block::{
 use crate::entity::EntityBase;
 use crate::world::World;
 
-#[pumpkin_block_from_tag("minecraft:wooden_shelves")]
+#[sculith_block_from_tag("minecraft:wooden_shelves")]
 pub struct ShelfBlock;
 
 impl ShelfBlock {
@@ -522,7 +522,7 @@ const fn side_chain_disconnected_from_left(part: SideChainPart) -> SideChainPart
 mod tests {
     use super::*;
     use crate::block::BlockHitResult;
-    use pumpkin_data::BlockDirection;
+    use sculith_data::BlockDirection;
     use sculith_util::math::vector3::Vector3;
 
     #[test]

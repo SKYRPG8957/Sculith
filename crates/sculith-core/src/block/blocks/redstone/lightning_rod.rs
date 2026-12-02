@@ -10,16 +10,16 @@ use crate::block::{
     RandomTickArgs,
 };
 use crate::world::World;
-use pumpkin_data::block_properties::LightningRodLikeProperties;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::world::WorldEvent;
-use pumpkin_data::{Block, BlockState, BlockStateId, FacingExt};
-use pumpkin_macros::pumpkin_block_from_tag;
+use sculith_data::block_properties::LightningRodLikeProperties;
+use sculith_data::fluid::Fluid;
+use sculith_data::world::WorldEvent;
+use sculith_data::{Block, BlockState, BlockStateId, FacingExt};
+use sculith_macros::sculith_block_from_tag;
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::BlockFlags;
 
-#[pumpkin_block_from_tag("minecraft:lightning_rods")]
+#[sculith_block_from_tag("minecraft:lightning_rods")]
 pub struct LightningRodBlock;
 
 impl ChangeOverTimeBlock<WeatherState> for LightningRodBlock {
@@ -60,9 +60,9 @@ impl LightningRodBlock {
             world.schedule_block_tick(block, *pos, 8, TickPriority::Normal);
 
             let axis_data = match props.facing.to_block_direction().to_axis() {
-                pumpkin_data::block_properties::Axis::X => 0,
-                pumpkin_data::block_properties::Axis::Y => 1,
-                pumpkin_data::block_properties::Axis::Z => 2,
+                sculith_data::block_properties::Axis::X => 0,
+                sculith_data::block_properties::Axis::Y => 1,
+                sculith_data::block_properties::Axis::Z => 2,
             };
             world.sync_world_event(WorldEvent::ParticlesElectricSpark, *pos, axis_data);
         }

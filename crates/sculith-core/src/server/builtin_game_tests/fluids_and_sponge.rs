@@ -1,5 +1,5 @@
-use pumpkin_data::{Block, fluid::FluidProperties};
-use pumpkin_gametest::{GameTestHelper, GameTestResult};
+use sculith_data::{Block, fluid::FluidProperties};
+use sculith_gametest::{GameTestHelper, GameTestResult};
 use sculith_util::math::position::BlockPos;
 
 use super::build_stone_floor;
@@ -29,18 +29,18 @@ pub(super) async fn test_water_lava_interactions(helper: GameTestHelper) -> Game
 
     let lava_cobble_pos = BlockPos::new(2, 1, 3);
     let water_adj_pos = BlockPos::new(1, 1, 3);
-    let mut flowing_lava = pumpkin_data::fluid::FlowingWaterLikeFluidProperties::default(
-        &pumpkin_data::fluid::Fluid::FLOWING_LAVA,
+    let mut flowing_lava = sculith_data::fluid::FlowingWaterLikeFluidProperties::default(
+        &sculith_data::fluid::Fluid::FLOWING_LAVA,
     );
-    flowing_lava.level = pumpkin_data::fluid::Level::L2;
-    flowing_lava.falling = pumpkin_data::fluid::Falling::False;
+    flowing_lava.level = sculith_data::fluid::Level::L2;
+    flowing_lava.falling = sculith_data::fluid::Falling::False;
     helper
         .set_block_default(&water_adj_pos, &Block::WATER)
         .await?;
     helper
         .set_block(
             &lava_cobble_pos,
-            flowing_lava.to_state_id(&pumpkin_data::fluid::Fluid::FLOWING_LAVA),
+            flowing_lava.to_state_id(&sculith_data::fluid::Fluid::FLOWING_LAVA),
         )
         .await?;
     helper
@@ -59,7 +59,7 @@ pub(super) async fn test_water_lava_interactions(helper: GameTestHelper) -> Game
     helper
         .set_block(
             &basalt_pos,
-            flowing_lava.to_state_id(&pumpkin_data::fluid::Fluid::FLOWING_LAVA),
+            flowing_lava.to_state_id(&sculith_data::fluid::Fluid::FLOWING_LAVA),
         )
         .await?;
     helper

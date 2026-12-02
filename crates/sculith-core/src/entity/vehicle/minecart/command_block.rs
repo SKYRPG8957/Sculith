@@ -3,8 +3,8 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering},
 };
 
-use pumpkin_data::tracked_data;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::tracked_data;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::{
     PermissionLvl, math::vector2::Vector2, text::TextComponent, version::JavaMinecraftVersion,
 };

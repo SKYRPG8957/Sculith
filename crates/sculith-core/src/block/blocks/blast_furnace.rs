@@ -5,16 +5,16 @@ use crate::block::entities::{
     PropertyDelegate, blasting_furnace::BlastingFurnaceBlockEntity,
     furnace_like_block_entity::ExperienceContainer,
 };
-use pumpkin_data::{
+use sculith_data::{
     BlockStateId, block_properties::FurnaceLikeProperties, screen::WindowType, translation,
 };
-use pumpkin_inventory::Inventory;
-use pumpkin_inventory::{
+use sculith_inventory::Inventory;
+use sculith_inventory::{
     furnace_like::furnace_like_screen_handler::FurnaceLikeScreenHandler,
     player::player_inventory::PlayerInventory,
     screen_handler::{InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler},
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 
 use crate::{
     block::{
@@ -66,14 +66,14 @@ impl ScreenHandlerFactory for BlastingFurnaceScreenFactory {
     }
 
     fn get_display_name(&self) -> sculith_util::text::TextComponent {
-        pumpkin_macros::translate_cross!(
+        sculith_macros::translate_cross!(
             translation::java::CONTAINER_BLAST_FURNACE,
             translation::bedrock::TILE_BLAST_FURNACE_NAME
         )
     }
 }
 
-#[pumpkin_block("minecraft:blast_furnace")]
+#[sculith_block("minecraft:blast_furnace")]
 pub struct BlastFurnaceBlock;
 
 impl BlockBehaviour for BlastFurnaceBlock {
@@ -86,8 +86,8 @@ impl BlockBehaviour for BlastFurnaceBlock {
             player: args.player,
         }) {
             args.player.increment_stat(
-                pumpkin_data::statistic::StatisticCategory::Custom,
-                pumpkin_data::statistic::CustomStatistic::InteractWithBlastFurnace as i32,
+                sculith_data::statistic::StatisticCategory::Custom,
+                sculith_data::statistic::CustomStatistic::InteractWithBlastFurnace as i32,
                 1,
             );
             args.player

@@ -3,11 +3,11 @@ use std::sync::{
     atomic::{AtomicU8, Ordering},
 };
 
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::damage::DamageType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_protocol::java::client::play::Metadata;
 use sculith_util::math::vector3::Vector3;
@@ -41,7 +41,7 @@ impl CushionEntity {
 
     fn sync_color(&self) {
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::cushion::COLOR,
+            sculith_data::tracked_data::cushion::COLOR,
             VarInt(i32::from(self.color())),
         );
     }
@@ -71,9 +71,9 @@ impl CushionEntity {
     #[must_use]
     pub fn color_from_item(item: &Item) -> u8 {
         for (id, comp) in item.components {
-            if *id == pumpkin_data::data_component::DataComponent::CushionColor {
-                return pumpkin_data::data_component_impl::get::<
-                    pumpkin_data::data_component_impl::CushionColorImpl,
+            if *id == sculith_data::data_component::DataComponent::CushionColor {
+                return sculith_data::data_component_impl::get::<
+                    sculith_data::data_component_impl::CushionColorImpl,
                 >(*comp)
                 .color
                 .id();
@@ -85,7 +85,7 @@ impl CushionEntity {
     #[must_use]
     pub fn color_from_stack(stack: &ItemStack) -> u8 {
         stack
-            .get_data_component::<pumpkin_data::data_component_impl::CushionColorImpl>()
+            .get_data_component::<sculith_data::data_component_impl::CushionColorImpl>()
             .map_or_else(|| Self::color_from_item(stack.get_item()), |c| c.color.id())
     }
 
@@ -123,7 +123,7 @@ impl EntityBase for CushionEntity {
     fn java_spawn_metadata(&self, version: JavaMinecraftVersion) -> Option<Box<[u8]>> {
         let mut metadata = Vec::new();
         Metadata::new(
-            pumpkin_data::tracked_data::cushion::COLOR,
+            sculith_data::tracked_data::cushion::COLOR,
             VarInt(i32::from(self.color())),
         )
         .write(&mut metadata, &version)

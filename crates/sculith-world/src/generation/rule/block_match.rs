@@ -1,4 +1,4 @@
-use pumpkin_data::{BlockId, BlockStateId};
+use sculith_data::{BlockId, BlockStateId};
 
 pub struct BlockMatchRuleTest {
     pub block: BlockId,

@@ -164,7 +164,7 @@ pub fn receive_velocity_plugin_response(
 mod tests {
     use std::{error::Error, sync::Weak, time::Duration};
 
-    use pumpkin_data::packet::CURRENT_MC_VERSION;
+    use sculith_data::packet::CURRENT_MC_VERSION;
     use sculith_protocol::{
         ConnectionState, VarInt, java::packet_decoder::TCPNetworkDecoder,
         packet::MultiVersionJavaPacket, ser::NetworkWriteExt,

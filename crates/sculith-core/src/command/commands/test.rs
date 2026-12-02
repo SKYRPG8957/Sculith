@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use pumpkin_data::translation::java;
-use pumpkin_gametest::{GameTestBatchReport, GameTestReporter, GameTestRetryOptions};
+use sculith_data::translation::java;
+use sculith_gametest::{GameTestBatchReport, GameTestReporter, GameTestRetryOptions};
 use sculith_protocol::java::client::play::SuggestionProviders;
 use sculith_util::PermissionLvl;
 use sculith_util::identifier::Identifier;
@@ -173,7 +173,7 @@ impl CommandExecutor for RunExecutor {
 
         context
             .source
-            .send_message(pumpkin_macros::translate_cross!(
+            .send_message(sculith_macros::translate_cross!(
                 java::COMMANDS_TEST_RUN_RUNNING,
                 java::COMMANDS_TEST_RUN_RUNNING,
                 TextComponent::text(selected.len().to_string()),
@@ -206,7 +206,7 @@ impl CommandExecutor for RunExecutor {
             ));
 
             info!(
-                target: "pumpkin::gametest",
+                target: "sculith::gametest",
                 test = %test_id,
                 test_x,
                 test_z,

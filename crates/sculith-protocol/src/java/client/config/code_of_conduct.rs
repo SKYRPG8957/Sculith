@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::config::CODE_OF_CONDUCT;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::config::CODE_OF_CONDUCT;
+use sculith_macros::java_packet;
 
 use crate::ClientPacket;
 use crate::ser::NetworkWriteExt;

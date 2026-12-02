@@ -14,7 +14,7 @@ macro_rules! impl_block_entity_for_chest {
                 self.position
             }
 
-            fn from_nbt(nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+            fn from_nbt(nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
             where
                 Self: Sized,
             {
@@ -42,7 +42,7 @@ macro_rules! impl_block_entity_for_chest {
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .is_some();
                 if !has_loot_table {
-                    pumpkin_inventory::sync_read_items_from_nbt(
+                    sculith_inventory::sync_read_items_from_nbt(
                         nbt,
                         chest
                             .items
@@ -54,8 +54,8 @@ macro_rules! impl_block_entity_for_chest {
                 chest
             }
 
-            fn write_nbt(&self, nbt: &mut pumpkin_nbt::compound::NbtCompound) {
-                use pumpkin_inventory::Inventory;
+            fn write_nbt(&self, nbt: &mut sculith_nbt::compound::NbtCompound) {
+                use sculith_inventory::Inventory;
 
                 let loot_table_key = {
                     let guard = self
@@ -87,7 +87,7 @@ macro_rules! impl_block_entity_for_chest {
                 );
             }
 
-            fn get_inventory(self: Arc<Self>) -> Option<Arc<dyn pumpkin_inventory::Inventory>> {
+            fn get_inventory(self: Arc<Self>) -> Option<Arc<dyn sculith_inventory::Inventory>> {
                 Some(self)
             }
 
@@ -110,8 +110,8 @@ macro_rules! impl_block_entity_for_chest {
                     .store(false, std::sync::atomic::Ordering::Relaxed);
             }
 
-            fn chunk_data_nbt(&self) -> Option<pumpkin_nbt::compound::NbtCompound> {
-                let mut nbt = pumpkin_nbt::compound::NbtCompound::new();
+            fn chunk_data_nbt(&self) -> Option<sculith_nbt::compound::NbtCompound> {
+                let mut nbt = sculith_nbt::compound::NbtCompound::new();
                 let has_loot_table = self
                     .loot_table
                     .lock()
@@ -119,7 +119,7 @@ macro_rules! impl_block_entity_for_chest {
                     .is_some();
                 if !has_loot_table {
                     if let Ok(items) = self.items.try_read() {
-                        pumpkin_inventory::sync_write_items_to_nbt(&*items, &mut nbt);
+                        sculith_inventory::sync_write_items_to_nbt(&*items, &mut nbt);
                     }
                 }
                 self.metadata.write_custom_name(&mut nbt);
@@ -128,8 +128,8 @@ macro_rules! impl_block_entity_for_chest {
 
             fn bedrock_block_actor_data(
                 &self,
-                state_id: pumpkin_data::BlockStateId,
-            ) -> Option<pumpkin_nbt::compound::NbtCompound> {
+                state_id: sculith_data::BlockStateId,
+            ) -> Option<sculith_nbt::compound::NbtCompound> {
                 let name = self
                     .metadata
                     .get_custom_name()
@@ -163,7 +163,7 @@ macro_rules! impl_block_entity_for_chest {
             fn apply_item_components(&self, stack: &ItemStack) {
                 self.metadata.apply_item_components(stack);
                 if let Some(loot) = stack
-                    .get_data_component::<pumpkin_data::data_component_impl::ContainerLootImpl>()
+                    .get_data_component::<sculith_data::data_component_impl::ContainerLootImpl>()
                 {
                     *self
                         .loot_table
@@ -191,7 +191,7 @@ macro_rules! impl_block_entity_for_chest {
                 $crate::block::entities::collect_container_items_from_slice(&*items, stack);
             }
 
-            fn get_lock(&self) -> Option<pumpkin_data::data_component_impl::LockImpl> {
+            fn get_lock(&self) -> Option<sculith_data::data_component_impl::LockImpl> {
                 self.metadata.get_lock()
             }
 
@@ -206,7 +206,7 @@ macro_rules! impl_block_entity_for_chest {
 #[macro_export]
 macro_rules! impl_inventory_for_chest {
     ($struct_name:ty) => {
-        impl pumpkin_inventory::Inventory for $struct_name {
+        impl sculith_inventory::Inventory for $struct_name {
             fn size(&self) -> usize {
                 Self::INVENTORY_SIZE
             }
@@ -285,14 +285,14 @@ macro_rules! impl_inventory_for_chest {
 #[macro_export]
 macro_rules! impl_clearable_for_chest {
     ($struct_name:ty) => {
-        impl pumpkin_inventory::Clearable for $struct_name {
+        impl sculith_inventory::Clearable for $struct_name {
             fn clear(&self) {
                 let mut items = self
                     .items
                     .write()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 items.fill_with(|| ItemStack::EMPTY.clone());
-                <$struct_name as pumpkin_inventory::Inventory>::mark_dirty(self);
+                <$struct_name as sculith_inventory::Inventory>::mark_dirty(self);
             }
         }
     };
@@ -387,18 +387,18 @@ macro_rules! impl_chest_helper_methods {
 
                 let (block, state) = world.get_block_and_state(&self.position);
                 let properties =
-                    pumpkin_data::block_properties::ChestLikeProperties::from_state_id(state.id);
+                    sculith_data::block_properties::ChestLikeProperties::from_state_id(state.id);
                 let position = match properties.r#type {
-                    pumpkin_data::block_properties::ChestType::Left => return,
-                    pumpkin_data::block_properties::ChestType::Single => {
+                    sculith_data::block_properties::ChestType::Left => return,
+                    sculith_data::block_properties::ChestType::Single => {
                         sculith_util::math::vector3::Vector3::new(
                             self.position.0.x as f64 + 0.5,
                             self.position.0.y as f64 + 0.5,
                             self.position.0.z as f64 + 0.5,
                         )
                     }
-                    pumpkin_data::block_properties::ChestType::Right => {
-                        let direction = pumpkin_data::HorizontalFacingExt::to_block_direction(
+                    sculith_data::block_properties::ChestType::Right => {
+                        let direction = sculith_data::HorizontalFacingExt::to_block_direction(
                             &properties.facing.rotate_counter_clockwise(),
                         )
                         .to_offset();
@@ -412,18 +412,18 @@ macro_rules! impl_chest_helper_methods {
 
                 let sound = if block
                     .id
-                    .has_tag(pumpkin_data::tag::Block::MINECRAFT_COPPER_CHESTS)
+                    .has_tag(sculith_data::tag::Block::MINECRAFT_COPPER_CHESTS)
                 {
                     $crate::block::blocks::chests::CopperChestBlock::get_hinge_sound(block, open)
                 } else if open {
-                    pumpkin_data::sound::Sound::BlockChestOpen
+                    sculith_data::sound::Sound::BlockChestOpen
                 } else {
-                    pumpkin_data::sound::Sound::BlockChestClose
+                    sculith_data::sound::Sound::BlockChestClose
                 };
 
                 world.play_sound_fine(
                     sound,
-                    pumpkin_data::sound::SoundCategory::Blocks,
+                    sculith_data::sound::SoundCategory::Blocks,
                     &position,
                     0.5,
                     sculith_util::random::RandomImpl::next_f32(&mut rng) * 0.1 + 0.9,
@@ -439,18 +439,18 @@ macro_rules! impl_chest_helper_methods {
 #[must_use]
 pub fn build_chest_actor(
     position: sculith_util::math::position::BlockPos,
-    state_id: pumpkin_data::BlockStateId,
+    state_id: sculith_data::BlockStateId,
     custom_name: Option<&str>,
-) -> Option<pumpkin_nbt::compound::NbtCompound> {
-    use pumpkin_data::{
+) -> Option<sculith_nbt::compound::NbtCompound> {
+    use sculith_data::{
         BlockState,
         block_properties::{ChestLikeProperties, ChestType},
         tag::Taggable,
     };
 
     let (block, _) = BlockState::from_id_with_block(state_id);
-    if !block.has_tag(&pumpkin_data::tag::Block::C_CHESTS_WOODEN)
-        && !block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_COPPER_CHESTS)
+    if !block.has_tag(&sculith_data::tag::Block::C_CHESTS_WOODEN)
+        && !block.has_tag(&sculith_data::tag::Block::MINECRAFT_COPPER_CHESTS)
     {
         return None;
     }
@@ -480,7 +480,7 @@ pub fn build_chest_actor(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::Block;
+    use sculith_data::Block;
     use sculith_util::math::position::BlockPos;
 
     #[test]

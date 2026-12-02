@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::config::POST_EFFECTS;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::config::POST_EFFECTS;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 use crate::ClientPacket;

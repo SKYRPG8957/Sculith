@@ -1,4 +1,4 @@
-use pumpkin_data::entity::EntityType;
+use sculith_data::entity::EntityType;
 
 use crate::entity::ai::goal::active_target::{ActiveTargetGoal, TargetCondition};
 use crate::entity::ai::goal::goal_selector::GoalSelector;

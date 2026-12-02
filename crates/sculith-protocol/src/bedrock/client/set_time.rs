@@ -1,12 +1,12 @@
 // Last verified for v2169
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::{codec::var_int::VarInt, serial::PacketWrite};
 
 /// Sent by the server to synchronize the day-night cycle time (in ticks) with the client.
 #[derive(PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::SET_TIME)]
+#[packet(sculith_data::bedrock_packet::SET_TIME)]
 pub struct CSetTime {
     /// In-game time of day in ticks.
     pub time: VarInt,

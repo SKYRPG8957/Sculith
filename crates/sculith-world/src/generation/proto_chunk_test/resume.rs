@@ -7,14 +7,14 @@ use crate::chunk_system::{
 use crate::generation::{
     biome_coords, generator::WorldGenerator, get_world_gen, proto_chunk::ProtoChunk,
 };
-use pumpkin_data::dimension::Dimension;
+use sculith_data::dimension::Dimension;
 use sculith_util::world_seed::Seed;
 
 use super::surface_biomes;
 
 #[test]
 fn terrain_biome_lookup_crosses_chunk_boundary() {
-    use pumpkin_data::chunk::Biome;
+    use sculith_data::chunk::Biome;
 
     let seed = Seed(1_786_192_857_164_469_025);
     let world_gen = get_world_gen(seed, Dimension::OVERWORLD, false, Vec::new(), String::new());
@@ -61,7 +61,7 @@ fn terrain_biome_lookup_crosses_chunk_boundary() {
 fn generation_cache_resolves_blended_biome_through_owning_chunk() {
     use crate::chunk_system::{Chunk, generation_cache::Cache};
     use crate::generation::proto_chunk::GenerationCache;
-    use pumpkin_data::chunk::Biome;
+    use sculith_data::chunk::Biome;
 
     let seed = Seed(1_786_192_857_164_469_025);
     let world_gen = get_world_gen(seed, Dimension::OVERWORLD, false, Vec::new(), String::new());
@@ -88,7 +88,7 @@ fn generation_cache_resolves_blended_biome_through_owning_chunk() {
 #[test]
 fn nether_complex_references_use_selected_structure() {
     use crate::generation::structure::placement::get_structure_chunk_in_region;
-    use pumpkin_data::structures::{StructureKeys, StructurePlacementType, StructureSet};
+    use sculith_data::structures::{StructureKeys, StructurePlacementType, StructureSet};
 
     let seed = Seed(0);
     let world_gen = get_world_gen(
@@ -137,8 +137,8 @@ fn nether_complex_references_use_selected_structure() {
 #[test]
 fn structure_references_are_rebuilt_when_resuming_generation() {
     use crate::chunk_system::chunk_state::Chunk;
-    use pumpkin_data::structures::StructureKeys;
     use sculith_config::lighting::LightingEngineConfig;
+    use sculith_data::structures::StructureKeys;
 
     let seed = Seed(1_782_124_772_053_846_960);
     let world_gen = get_world_gen(seed, Dimension::OVERWORLD, false, Vec::new(), String::new());
@@ -170,7 +170,7 @@ fn resumes_uniform_sections_and_biomes_at_saved_heights() {
         ChunkData, ChunkSections,
         palette::{BiomePalette, BlockPalette},
     };
-    use pumpkin_data::{Block, BlockStateId, chunk::Biome};
+    use sculith_data::{Block, BlockStateId, chunk::Biome};
     use sculith_util::math::vector3::Vector3;
 
     let floor = Dimension::OVERWORLD.min_y;
@@ -222,8 +222,8 @@ fn resumes_uniform_sections_and_biomes_at_saved_heights() {
 #[test]
 fn block_entities_survive_chunk_data_resume() {
     use crate::chunk_system::chunk_state::Chunk;
-    use pumpkin_nbt::compound::NbtCompound;
     use sculith_config::lighting::LightingEngineConfig;
+    use sculith_nbt::compound::NbtCompound;
 
     let seed = Seed(4242);
     let world_gen = get_world_gen(seed, Dimension::OVERWORLD, false, Vec::new(), String::new());
@@ -290,7 +290,7 @@ fn heightmap_roundtrip_through_chunk_data_resume() {
     let Chunk::Level(chunk_data) = staged else {
         unreachable!()
     };
-    assert_eq!(chunk_data.status, pumpkin_data::chunk::ChunkStatus::Terrain);
+    assert_eq!(chunk_data.status, sculith_data::chunk::ChunkStatus::Terrain);
 
     let mut resumed = ProtoChunk::from_chunk_data(&chunk_data, &world_gen);
     assert_eq!(resumed.stage, StagedChunkEnum::Noise);

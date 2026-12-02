@@ -1,7 +1,7 @@
-use pumpkin_data::block_properties::ScaffoldingLikeProperties;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::{Block, BlockDirection, BlockStateId};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::block_properties::ScaffoldingLikeProperties;
+use sculith_data::fluid::Fluid;
+use sculith_data::{Block, BlockDirection, BlockStateId};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::{BlockAccessor, BlockFlags};
@@ -12,7 +12,7 @@ use crate::block::{
 };
 use crate::entity::falling::FallingEntity;
 
-#[pumpkin_block("minecraft:scaffolding")]
+#[sculith_block("minecraft:scaffolding")]
 pub struct ScaffoldingBlock;
 
 impl ScaffoldingBlock {

@@ -1,4 +1,4 @@
-use pumpkin_data::enchantment::LevelBasedValue;
+use sculith_data::enchantment::LevelBasedValue;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct RemoveBinomial {

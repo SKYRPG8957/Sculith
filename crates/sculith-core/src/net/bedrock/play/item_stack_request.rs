@@ -1,9 +1,9 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 use crate::block::entities::beacon::BeaconBlockEntity;
-use pumpkin_data::screen::WindowType;
-use pumpkin_inventory::mount_screen_handler::MountScreenHandler;
-use pumpkin_inventory::{
+use sculith_data::screen::WindowType;
+use sculith_inventory::mount_screen_handler::MountScreenHandler;
+use sculith_inventory::{
     anvil::anvil_screen_handler::AnvilScreenHandler, beacon_screen_handler::BeaconScreenHandler,
     cartography_table_screen_handler::CartographyTableScreenHandler,
     grindstone_screen_handler::GrindstoneScreenHandler, loom_screen_handler::LoomScreenHandler,
@@ -184,7 +184,7 @@ impl BedrockClient {
                                 }
 
                                 let merchant_result = screen_handler.window_type()
-                                    == Some(pumpkin_data::screen::WindowType::Merchant)
+                                    == Some(sculith_data::screen::WindowType::Merchant)
                                     && matches!(
                                         source.container_name.container_name,
                                         ContainerName::CreatedOutput
@@ -198,7 +198,7 @@ impl BedrockClient {
                                     }
                                     let Some(handler) = screen_handler
                                     .as_any_mut()
-                                    .downcast_mut::<pumpkin_inventory::merchant::merchant_screen_handler::MerchantScreenHandler>()
+                                    .downcast_mut::<sculith_inventory::merchant::merchant_screen_handler::MerchantScreenHandler>()
                                 else {
                                     result = 1;
                                     break;
@@ -391,7 +391,7 @@ impl BedrockClient {
                         ItemStackRequestAction::Destroy { count, source }
                         | ItemStackRequestAction::Consume { count, source } => {
                             if screen_handler.window_type()
-                                == Some(pumpkin_data::screen::WindowType::Merchant)
+                                == Some(sculith_data::screen::WindowType::Merchant)
                                 && matches!(
                                     source.container_name.container_name,
                                     ContainerName::TradeIngredient1
@@ -461,11 +461,11 @@ impl BedrockClient {
                             repetitions,
                         } => {
                             if screen_handler.window_type()
-                                == Some(pumpkin_data::screen::WindowType::Merchant)
+                                == Some(sculith_data::screen::WindowType::Merchant)
                             {
                                 let Some(handler) = screen_handler
                                 .as_any_mut()
-                                .downcast_mut::<pumpkin_inventory::merchant::merchant_screen_handler::MerchantScreenHandler>()
+                                .downcast_mut::<sculith_inventory::merchant::merchant_screen_handler::MerchantScreenHandler>()
                             else {
                                 result = 1;
                                 break;
@@ -497,7 +497,7 @@ impl BedrockClient {
                             }
 
                             if screen_handler.window_type()
-                                == Some(pumpkin_data::screen::WindowType::Stonecutter)
+                                == Some(sculith_data::screen::WindowType::Stonecutter)
                             {
                                 let Some(handler) = screen_handler
                                     .as_any_mut()
@@ -524,9 +524,9 @@ impl BedrockClient {
                                                 .result_id
                                                 .strip_prefix("minecraft:")
                                                 .unwrap_or(&r.result_id);
-                                            pumpkin_data::item::Item::from_registry_key(item_id)
+                                            sculith_data::item::Item::from_registry_key(item_id)
                                                 .and_then(|item| {
-                                                    pumpkin_data::item::JavaToBedrockItemMapping::from_java_item_id(
+                                                    sculith_data::item::JavaToBedrockItemMapping::from_java_item_id(
                                                         item.id,
                                                     )
                                                 })
@@ -581,7 +581,7 @@ impl BedrockClient {
                             }
 
                             if screen_handler.window_type()
-                                == Some(pumpkin_data::screen::WindowType::Enchantment)
+                                == Some(sculith_data::screen::WindowType::Enchantment)
                             {
                                 let button_id = if recipe_id.0 < 3 {
                                     recipe_id.0 as i32
@@ -773,7 +773,7 @@ impl BedrockClient {
                             filter_string_index,
                         } => {
                             if screen_handler.window_type()
-                                == Some(pumpkin_data::screen::WindowType::Anvil)
+                                == Some(sculith_data::screen::WindowType::Anvil)
                                 && let Some(anvil) = screen_handler
                                     .as_any_mut()
                                     .downcast_mut::<AnvilScreenHandler>()
@@ -803,7 +803,7 @@ impl BedrockClient {
                             repetitions: _,
                         } => {
                             if screen_handler.window_type()
-                                == Some(pumpkin_data::screen::WindowType::Grindstone)
+                                == Some(sculith_data::screen::WindowType::Grindstone)
                                 && let Some(grindstone) = screen_handler
                                     .as_any_mut()
                                     .downcast_mut::<GrindstoneScreenHandler>()
@@ -823,7 +823,7 @@ impl BedrockClient {
                             repetitions: _,
                         } => {
                             if screen_handler.window_type()
-                                == Some(pumpkin_data::screen::WindowType::Loom)
+                                == Some(sculith_data::screen::WindowType::Loom)
                                 && let Some(loom) = screen_handler
                                     .as_any_mut()
                                     .downcast_mut::<LoomScreenHandler>()
@@ -1050,7 +1050,7 @@ pub(crate) fn map_bedrock_container_slot(
                     None
                 }
             } else if screen_handler.window_type()
-                == Some(pumpkin_data::screen::WindowType::Crafting)
+                == Some(sculith_data::screen::WindowType::Crafting)
             {
                 if slot_id < 9 {
                     Some(1 + slot_id as usize)
@@ -1068,17 +1068,17 @@ pub(crate) fn map_bedrock_container_slot(
                 Some(0)
             } else if let Some(window_type) = screen_handler.window_type() {
                 match window_type {
-                    pumpkin_data::screen::WindowType::Crafting => Some(0),
-                    pumpkin_data::screen::WindowType::Stonecutter => Some(1),
-                    pumpkin_data::screen::WindowType::Anvil
-                    | pumpkin_data::screen::WindowType::Furnace
-                    | pumpkin_data::screen::WindowType::BlastFurnace
-                    | pumpkin_data::screen::WindowType::Smoker
-                    | pumpkin_data::screen::WindowType::Grindstone
-                    | pumpkin_data::screen::WindowType::Merchant
-                    | pumpkin_data::screen::WindowType::CartographyTable => Some(2),
-                    pumpkin_data::screen::WindowType::Loom
-                    | pumpkin_data::screen::WindowType::Smithing => Some(3),
+                    sculith_data::screen::WindowType::Crafting => Some(0),
+                    sculith_data::screen::WindowType::Stonecutter => Some(1),
+                    sculith_data::screen::WindowType::Anvil
+                    | sculith_data::screen::WindowType::Furnace
+                    | sculith_data::screen::WindowType::BlastFurnace
+                    | sculith_data::screen::WindowType::Smoker
+                    | sculith_data::screen::WindowType::Grindstone
+                    | sculith_data::screen::WindowType::Merchant
+                    | sculith_data::screen::WindowType::CartographyTable => Some(2),
+                    sculith_data::screen::WindowType::Loom
+                    | sculith_data::screen::WindowType::Smithing => Some(3),
                     _ => None,
                 }
             } else {
@@ -1087,37 +1087,37 @@ pub(crate) fn map_bedrock_container_slot(
         }
         ContainerName::AnvilInput => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::Anvil)
+            Some(sculith_data::screen::WindowType::Anvil)
         )
         .then_some(0),
         ContainerName::AnvilMaterial => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::Anvil)
+            Some(sculith_data::screen::WindowType::Anvil)
         )
         .then_some(1),
         ContainerName::AnvilResultPreview => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::Anvil)
+            Some(sculith_data::screen::WindowType::Anvil)
         )
         .then_some(2),
         ContainerName::BeaconPayment => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::Beacon)
+            Some(sculith_data::screen::WindowType::Beacon)
         )
         .then_some(0),
         ContainerName::BrewingStandResult => (matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::BrewingStand)
+            Some(sculith_data::screen::WindowType::BrewingStand)
         ) && slot_id < 3)
             .then_some(slot_id as usize),
         ContainerName::BrewingStandInput => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::BrewingStand)
+            Some(sculith_data::screen::WindowType::BrewingStand)
         )
         .then_some(3),
         ContainerName::BrewingStandFuel => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::BrewingStand)
+            Some(sculith_data::screen::WindowType::BrewingStand)
         )
         .then_some(4),
         ContainerName::FurnaceIngredient
@@ -1125,133 +1125,133 @@ pub(crate) fn map_bedrock_container_slot(
         | ContainerName::SmokerIngredient => matches!(
             screen_handler.window_type(),
             Some(
-                pumpkin_data::screen::WindowType::Furnace
-                    | pumpkin_data::screen::WindowType::BlastFurnace
-                    | pumpkin_data::screen::WindowType::Smoker
+                sculith_data::screen::WindowType::Furnace
+                    | sculith_data::screen::WindowType::BlastFurnace
+                    | sculith_data::screen::WindowType::Smoker
             )
         )
         .then_some(0),
         ContainerName::FurnaceFuel => matches!(
             screen_handler.window_type(),
             Some(
-                pumpkin_data::screen::WindowType::Furnace
-                    | pumpkin_data::screen::WindowType::BlastFurnace
-                    | pumpkin_data::screen::WindowType::Smoker
+                sculith_data::screen::WindowType::Furnace
+                    | sculith_data::screen::WindowType::BlastFurnace
+                    | sculith_data::screen::WindowType::Smoker
             )
         )
         .then_some(1),
         ContainerName::FurnaceResult => matches!(
             screen_handler.window_type(),
             Some(
-                pumpkin_data::screen::WindowType::Furnace
-                    | pumpkin_data::screen::WindowType::BlastFurnace
-                    | pumpkin_data::screen::WindowType::Smoker
+                sculith_data::screen::WindowType::Furnace
+                    | sculith_data::screen::WindowType::BlastFurnace
+                    | sculith_data::screen::WindowType::Smoker
             )
         )
         .then_some(2),
         ContainerName::EnchantingInput => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::Enchantment)
+            Some(sculith_data::screen::WindowType::Enchantment)
         )
         .then_some(0),
         ContainerName::EnchantingMaterial => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::Enchantment)
+            Some(sculith_data::screen::WindowType::Enchantment)
         )
         .then_some(1),
         ContainerName::GrindstoneInput => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::Grindstone)
+            Some(sculith_data::screen::WindowType::Grindstone)
         )
         .then_some(0),
         ContainerName::GrindstoneAdditional => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::Grindstone)
+            Some(sculith_data::screen::WindowType::Grindstone)
         )
         .then_some(1),
         ContainerName::GrindstoneResultPreview => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::Grindstone)
+            Some(sculith_data::screen::WindowType::Grindstone)
         )
         .then_some(2),
         ContainerName::LoomInput => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::Loom)
+            Some(sculith_data::screen::WindowType::Loom)
         )
         .then_some(0),
         ContainerName::LoomDye => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::Loom)
+            Some(sculith_data::screen::WindowType::Loom)
         )
         .then_some(1),
         ContainerName::LoomMaterial => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::Loom)
+            Some(sculith_data::screen::WindowType::Loom)
         )
         .then_some(2),
         ContainerName::LoomResultPreview => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::Loom)
+            Some(sculith_data::screen::WindowType::Loom)
         )
         .then_some(3),
         ContainerName::StonecutterInput => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::Stonecutter)
+            Some(sculith_data::screen::WindowType::Stonecutter)
         )
         .then_some(0),
         ContainerName::StonecutterResultPreview => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::Stonecutter)
+            Some(sculith_data::screen::WindowType::Stonecutter)
         )
         .then_some(1),
         ContainerName::CartographyInput => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::CartographyTable)
+            Some(sculith_data::screen::WindowType::CartographyTable)
         )
         .then_some(0),
         ContainerName::CartographyAdditional => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::CartographyTable)
+            Some(sculith_data::screen::WindowType::CartographyTable)
         )
         .then_some(1),
         ContainerName::CartographyResultPreview => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::CartographyTable)
+            Some(sculith_data::screen::WindowType::CartographyTable)
         )
         .then_some(2),
         ContainerName::SmithingTableTemplate => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::Smithing)
+            Some(sculith_data::screen::WindowType::Smithing)
         )
         .then_some(0),
         ContainerName::SmithingTableInput => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::Smithing)
+            Some(sculith_data::screen::WindowType::Smithing)
         )
         .then_some(1),
         ContainerName::SmithingTableMaterial => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::Smithing)
+            Some(sculith_data::screen::WindowType::Smithing)
         )
         .then_some(2),
         ContainerName::SmithingTableResultPreview => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::Smithing)
+            Some(sculith_data::screen::WindowType::Smithing)
         )
         .then_some(3),
         ContainerName::TradeIngredient1 | ContainerName::Trade2Ingredient1 => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::Merchant)
+            Some(sculith_data::screen::WindowType::Merchant)
         )
         .then_some(0),
         ContainerName::TradeIngredient2 | ContainerName::Trade2Ingredient2 => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::Merchant)
+            Some(sculith_data::screen::WindowType::Merchant)
         )
         .then_some(1),
         ContainerName::TradeResultPreview | ContainerName::Trade2ResultPreview => matches!(
             screen_handler.window_type(),
-            Some(pumpkin_data::screen::WindowType::Merchant)
+            Some(sculith_data::screen::WindowType::Merchant)
         )
         .then_some(2),
         _ => ((slot_id as usize) < container_slots).then_some(slot_id as usize),
@@ -1713,8 +1713,8 @@ fn refresh_specialized_screen_results(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::item::Item;
-    use pumpkin_inventory::{
+    use sculith_data::item::Item;
+    use sculith_inventory::{
         SimpleInventory, build_equipment_slots,
         crafting::crafting_screen_handler::CraftingTableScreenHandler,
         entity_equipment::EntityEquipment,

@@ -1,11 +1,11 @@
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use sculith_util::math::position::BlockPos;
 
 use crate::serial::PacketWrite;
 
 /// Sent by the server to open the sign text editor on the Bedrock client.
 #[derive(PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::OPEN_SIGN)]
+#[packet(sculith_data::bedrock_packet::OPEN_SIGN)]
 pub struct COpenSign {
     /// Position of the sign being edited.
     pub position: BlockPos,

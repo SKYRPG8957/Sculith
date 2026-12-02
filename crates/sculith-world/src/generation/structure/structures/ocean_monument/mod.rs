@@ -4,8 +4,8 @@ mod rooms;
 
 use std::sync::{Arc, Mutex};
 
-use pumpkin_data::{Block, BlockState};
-use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use sculith_data::{Block, BlockState};
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_util::{
     BlockDirection,
     math::{block_box::BlockBox, position::BlockPos, vector3::Vector3},
@@ -52,7 +52,7 @@ pub(crate) fn has_valid_biomes(
 ) -> bool {
     let start_x = get_center_x(chunk_x);
     let start_z = get_center_z(chunk_z);
-    let start_biomes = pumpkin_data::tag::WorldgenBiome::MINECRAFT_HAS_STRUCTURE_OCEAN_MONUMENT.1;
+    let start_biomes = sculith_data::tag::WorldgenBiome::MINECRAFT_HAS_STRUCTURE_OCEAN_MONUMENT.1;
     if !start_biomes.contains(
         &(biome_supplier
             .biome(
@@ -74,7 +74,7 @@ pub(crate) fn has_valid_biomes(
     let max_y = biome_coords::from_block(sea_level + 29);
     let min_z = biome_coords::from_block(center_z - 29);
     let max_z = biome_coords::from_block(center_z + 29);
-    let allowed = pumpkin_data::tag::WorldgenBiome::MINECRAFT_REQUIRED_OCEAN_MONUMENT_SURROUNDING.1;
+    let allowed = sculith_data::tag::WorldgenBiome::MINECRAFT_REQUIRED_OCEAN_MONUMENT_SURROUNDING.1;
 
     (min_x..=max_x).all(|x| {
         (min_z..=max_z).all(|z| {
@@ -504,7 +504,7 @@ fn box_from_corners(first: Vector3<i32>, second: Vector3<i32>) -> BlockBox {
 
 #[cfg(test)]
 mod tests {
-    use pumpkin_data::{Block, dimension::Dimension};
+    use sculith_data::{Block, dimension::Dimension};
     use sculith_util::{
         BlockDirection,
         math::block_box::BlockBox,

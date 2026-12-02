@@ -1,6 +1,6 @@
 use std::io::{Error, ErrorKind, Read, Write};
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use sculith_util::math::{position::BlockPos, vector2::Vector2};
 
 use crate::{
@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// Sent by the server to update the center anchor position and radius around which chunks remain loaded on the client.
-#[packet(pumpkin_data::bedrock_packet::NETWORK_CHUNK_PUBLISHER_UPDATE)]
+#[packet(sculith_data::bedrock_packet::NETWORK_CHUNK_PUBLISHER_UPDATE)]
 pub struct CNetworkChunkPublisherUpdate {
     // https://mojang.github.io/bedrock-protocol-docs/html/NetworkChunkPublisherUpdatePacket.html
     /// Center block position of the loaded area.

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockState,
     block_properties::{
         AttachFace, EastRedstone, Facing, HorizontalFacing, LeverLikeProperties, NorthRedstone,

@@ -1,10 +1,10 @@
-use pumpkin_data::tag::Taggable;
+use sculith_data::tag::Taggable;
 use std::sync::{Arc, Weak};
 
-use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
+use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
 use sculith_util::Difficulty;
 
 use crate::entity::{
@@ -96,7 +96,7 @@ impl SkeletonEntityBase {
 pub fn wants_to_pick_up<M: Mob + ?Sized>(mob: &M, stack: &ItemStack) -> bool {
     !stack
         .item
-        .has_tag(&pumpkin_data::tag::Item::MINECRAFT_SPEARS)
+        .has_tag(&sculith_data::tag::Item::MINECRAFT_SPEARS)
         && mob.can_hold_item(stack)
 }
 

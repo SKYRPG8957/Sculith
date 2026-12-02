@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak, atomic::Ordering::Relaxed};
 
-use pumpkin_data::game_event::GameEvent;
 use rustc_hash::FxHashMap;
+use sculith_data::game_event::GameEvent;
 use sculith_util::math::{position::BlockPos, vector2::Vector2};
 
 use crate::{

@@ -1,11 +1,11 @@
 use std::io::{Cursor, Write};
 
-use pumpkin_data::{
+use sculith_data::{
     meta_data_type::MetaDataType,
     packet::clientbound::play::SET_ENTITY_DATA,
     tracked_data::{TrackedData, TrackedId},
 };
-use pumpkin_macros::java_packet;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 use crate::{
@@ -514,7 +514,7 @@ impl MetadataSerializer for Option<uuid::Uuid> {
     }
 }
 
-impl MetadataSerializer for pumpkin_data::data_component_impl::ProfileImpl {
+impl MetadataSerializer for sculith_data::data_component_impl::ProfileImpl {
     fn write_metadata(
         &self,
         writer: &mut impl std::io::Write,
@@ -529,7 +529,7 @@ impl MetadataSerializer for pumpkin_data::data_component_impl::ProfileImpl {
 mod tests {
     use std::io::{Cursor, Read};
 
-    use pumpkin_data::{meta_data_type::MetaDataType, particle::Particle};
+    use sculith_data::{meta_data_type::MetaDataType, particle::Particle};
     use sculith_util::version::JavaMinecraftVersion;
 
     use crate::{VarInt, ser::NetworkWriteExt};
@@ -561,7 +561,7 @@ mod tests {
         };
         let mut bytes = Vec::new();
         Metadata::new(
-            pumpkin_data::tracked_data::area_effect_cloud::DATA_PARTICLE,
+            sculith_data::tracked_data::area_effect_cloud::DATA_PARTICLE,
             particle,
         )
         .write(&mut bytes, &version)
@@ -569,7 +569,7 @@ mod tests {
 
         assert_eq!(
             bytes[0],
-            pumpkin_data::tracked_data::area_effect_cloud::DATA_PARTICLE.get(&version)
+            sculith_data::tracked_data::area_effect_cloud::DATA_PARTICLE.get(&version)
         );
         assert_eq!(bytes[1], MetaDataType::PARTICLE.id(version) as u8);
 

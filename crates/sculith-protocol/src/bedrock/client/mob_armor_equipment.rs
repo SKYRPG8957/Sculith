@@ -1,6 +1,6 @@
 // Last verified for v2225
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::{
     bedrock::network_item::NetworkItemStackDescriptor,
@@ -10,7 +10,7 @@ use crate::{
 
 /// Sent by the server to synchronize the armor and body equipment worn by an actor.
 #[derive(PacketRead, PacketWrite, Debug)]
-#[packet(pumpkin_data::bedrock_packet::MOB_ARMOUR_EQUIPMENT)]
+#[packet(sculith_data::bedrock_packet::MOB_ARMOUR_EQUIPMENT)]
 pub struct CMobArmorEquipment {
     /// Runtime entity ID of the equipped actor.
     pub target_runtime_id: VarULong,

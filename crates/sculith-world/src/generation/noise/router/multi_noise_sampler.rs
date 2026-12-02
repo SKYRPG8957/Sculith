@@ -1,4 +1,4 @@
-use pumpkin_data::noise_router::{Axis, WrapperType};
+use sculith_data::noise_router::{Axis, WrapperType};
 use sculith_util::math::vector3::Vector3;
 
 use crate::{
@@ -256,7 +256,7 @@ impl<'a> MultiNoiseSampler<'a> {
 
 #[cfg(test)]
 mod test {
-    use pumpkin_data::noise_router::OVERWORLD_BASE_NOISE_ROUTER;
+    use sculith_data::noise_router::OVERWORLD_BASE_NOISE_ROUTER;
 
     use crate::{
         GlobalRandomConfig, biome::multi_noise::NoiseValuePoint,

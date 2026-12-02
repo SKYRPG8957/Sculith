@@ -5,7 +5,7 @@
 
 use std::sync::Arc;
 
-use pumpkin_data::{Mirror, Rotation};
+use sculith_data::{Mirror, Rotation};
 use sculith_util::{
     math::{block_box::BlockBox, vector3::Vector3},
     random::RandomGenerator,
@@ -223,7 +223,7 @@ impl TemplatePiece {
 
             // Handle waterlogging if enabled
             if self.place_settings.should_apply_waterlogging()
-                && chunk.get_block_state(&world_pos).to_block_id() == pumpkin_data::Block::WATER.id
+                && chunk.get_block_state(&world_pos).to_block_id() == sculith_data::Block::WATER.id
                 && let Some(waterlogged_state) = state.set_waterlogged(true)
             {
                 state = waterlogged_state;
@@ -232,11 +232,11 @@ impl TemplatePiece {
             // Place the block
             chunk.set_block_state(world_pos.x, world_pos.y, world_pos.z, state);
 
-            let final_block = pumpkin_data::Block::from_id(state.id.to_block_id());
+            let final_block = sculith_data::Block::from_id(state.id.to_block_id());
             let block_entity_id = super::get_block_entity_id(final_block.name);
             if block_entity_nbt.is_some() || block_entity_id.is_some() {
                 let fallback_id = block_entity_id.unwrap_or(final_block.name);
-                let mut placed_nbt = pumpkin_nbt::compound::NbtCompound::new();
+                let mut placed_nbt = sculith_nbt::compound::NbtCompound::new();
 
                 placed_nbt.put_string("id", fallback_id.to_string());
                 placed_nbt.put_int("x", world_pos.x);

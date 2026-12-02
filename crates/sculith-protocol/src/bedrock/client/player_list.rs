@@ -3,7 +3,7 @@ use crate::{
     serial::{PacketRead, PacketWrite},
 };
 use bytes::Bytes;
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use std::io::{Error, ErrorKind, Read, Write};
 use uuid::Uuid;
 
@@ -18,7 +18,7 @@ const DEFAULT_SKIN_GEOMETRY: &[u8] = include_bytes!(concat!(
 ));
 
 /// Sent by the server to add or remove players from the in-game pause screen player list.
-#[packet(pumpkin_data::bedrock_packet::PLAYER_LIST)]
+#[packet(sculith_data::bedrock_packet::PLAYER_LIST)]
 pub struct CPlayerList {
     /// Action type (`ACTION_ADD` = 0 to add, `ACTION_REMOVE` = 1 to remove).
     pub action: u8,
@@ -55,7 +55,7 @@ impl CPlayerList {
 
 /// Player list additions and removals read from the wire.
 #[derive(PacketRead)]
-#[packet(pumpkin_data::bedrock_packet::PLAYER_LIST)]
+#[packet(sculith_data::bedrock_packet::PLAYER_LIST)]
 pub struct CPlayerListPayload {
     pub entries: Vec<PlayerListChange>,
 }

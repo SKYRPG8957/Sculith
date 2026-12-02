@@ -1,6 +1,6 @@
 // Last verified for v2169
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::{
     bedrock::network_item::{FullContainerName, NetworkItemStackDescriptor},
@@ -10,7 +10,7 @@ use crate::{
 
 /// Sent by the server to synchronize the entire contents of an inventory or container window.
 #[derive(PacketRead, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::INVENTORY_CONTENT)]
+#[packet(sculith_data::bedrock_packet::INVENTORY_CONTENT)]
 pub struct CInventoryContent {
     /// Window ID of the container being populated.
     pub container_id: VarUInt,

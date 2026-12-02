@@ -7,10 +7,11 @@ use crate::entity::ai::behavior::hunting::{self, Hunt};
 use crate::entity::ai::target_match::TargetMatch;
 use crate::entity::attributes::Modifier;
 use crate::entity::attributes::ModifierOperation;
-use pumpkin_data::{BlockStateId, attributes::Attributes};
+use sculith_data::{BlockStateId, attributes::Attributes};
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::{
+use rand::RngExt;
+use sculith_data::{
     damage::DamageType,
     data_component_impl::EquipmentSlot,
     enchantment_provider::EnchantmentProvider,
@@ -22,8 +23,7 @@ use pumpkin_data::{
     tag::Taggable,
     world::WorldEvent,
 };
-use pumpkin_nbt::compound::NbtCompound;
-use rand::RngExt;
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 use sculith_world::block::BlockStateCodec;
@@ -63,7 +63,7 @@ const STARE_CONE_SIZE: f64 = 0.025;
 const LINE_OF_SIGHT_RANGE: f64 = 128.0;
 
 fn is_projectile_damage(dt: DamageType) -> bool {
-    let (names, _) = pumpkin_data::tag::DamageType::MINECRAFT_IS_PROJECTILE;
+    let (names, _) = sculith_data::tag::DamageType::MINECRAFT_IS_PROJECTILE;
     names.contains(&dt.message_id)
 }
 
@@ -326,7 +326,7 @@ impl EndermanEntity {
         self.mob_entity
             .living_entity
             .entity
-            .set_synced_data(pumpkin_data::tracked_data::enderman::CREEPY, creepy);
+            .set_synced_data(sculith_data::tracked_data::enderman::CREEPY, creepy);
     }
 
     pub fn is_creepy(&self) -> bool {
@@ -338,7 +338,7 @@ impl EndermanEntity {
         self.mob_entity
             .living_entity
             .entity
-            .set_synced_data(pumpkin_data::tracked_data::enderman::STARED_AT, provoked);
+            .set_synced_data(sculith_data::tracked_data::enderman::STARED_AT, provoked);
     }
 
     pub fn set_carried_block(&self, block_state: Option<BlockStateId>) {
@@ -347,7 +347,7 @@ impl EndermanEntity {
         self.mob_entity
             .living_entity
             .entity
-            .set_synced_data(pumpkin_data::tracked_data::enderman::CARRY_STATE, value);
+            .set_synced_data(sculith_data::tracked_data::enderman::CARRY_STATE, value);
     }
 
     pub fn get_carried_block(&self) -> Option<BlockStateId> {
@@ -448,7 +448,7 @@ impl Mob for EndermanEntity {
                     .and_then(|id| u16::try_from(id).ok())
                     .and_then(BlockStateId::new)
             });
-        self.set_carried_block(carried.filter(|id| !pumpkin_data::block_properties::is_air(*id)));
+        self.set_carried_block(carried.filter(|id| !sculith_data::block_properties::is_air(*id)));
         self.read_anger_nbt(nbt);
     }
 
@@ -475,11 +475,11 @@ impl Mob for EndermanEntity {
             return;
         }
 
-        let (block, state) = pumpkin_data::BlockState::from_id_with_block(block_state_id);
+        let (block, state) = sculith_data::BlockState::from_id_with_block(block_state_id);
         let Some(loot_table) = block.loot_table.and_then(|key| world.get_loot_table(key)) else {
             return;
         };
-        let mut tool = pumpkin_data::item_stack::ItemStack::new(1, &Item::DIAMOND_AXE);
+        let mut tool = sculith_data::item_stack::ItemStack::new(1, &Item::DIAMOND_AXE);
         EnchantmentProvider::ENDERMAN_LOOT_DROP.apply_to_stack(&mut tool, 0.0);
         let params = crate::world::loot::LootContextParameters {
             world: Some(&world),

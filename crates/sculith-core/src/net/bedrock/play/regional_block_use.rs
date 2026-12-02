@@ -1,12 +1,12 @@
 use std::sync::{Arc, atomic::Ordering::Relaxed};
 
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockStateId,
     data_component_impl::{BlockStateImpl, BlockTransformerImpl},
     item::{Item, JavaToBedrockItemMapping},
     statistic::StatisticCategory,
 };
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
+use sculith_inventory::player::player_inventory::PlayerInventory;
 use sculith_protocol::{
     RawPacket,
     bedrock::server::{
@@ -360,10 +360,7 @@ impl BedrockClient {
             || !matches_item_type_and_count(&data.item_in_hand, &held)
             || held.get_data_component::<BlockStateImpl>().is_some()
             || held.get_data_component::<BlockTransformerImpl>().is_some()
-            || server
-                .item_registry
-                .get_pumpkin_item(held.item.id)
-                .is_some()
+            || server.item_registry.item_behaviour(held.item.id).is_some()
         {
             return None;
         }

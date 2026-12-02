@@ -1,5 +1,5 @@
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockId, BlockStateId, tag};
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockId, BlockStateId, tag};
 
 use crate::block::{BlockBehaviour, BlockMetadata, CanPlaceAtArgs, GetStateForNeighborUpdateArgs};
 

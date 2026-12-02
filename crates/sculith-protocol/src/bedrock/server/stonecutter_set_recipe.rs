@@ -1,10 +1,10 @@
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::{codec::var_int::VarInt, serial::PacketRead};
 
 /// Sent by the client when selecting a recipe in the stonecutter container.
 #[derive(Debug, PartialEq, Eq, PacketRead)]
-#[packet(pumpkin_data::bedrock_packet::SERVERBOUND_STONECUTTER_SET_RECIPE)]
+#[packet(sculith_data::bedrock_packet::SERVERBOUND_STONECUTTER_SET_RECIPE)]
 pub struct SStonecutterSetRecipe {
     /// Container ID of the stonecutter.
     pub container_id: u8,

@@ -1,11 +1,11 @@
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::entity::EntityStatus;
-use pumpkin_data::particle::Particle;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::entity::EntityStatus;
+use sculith_data::particle::Particle;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
 use sculith_util::math::vector3::Vector3;
 

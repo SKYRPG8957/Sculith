@@ -1,6 +1,6 @@
 use crate::entity::player::Player;
 use dashmap::DashMap;
-use pumpkin_data::dimension::Dimension;
+use sculith_data::dimension::Dimension;
 use sculith_util::math::{position::BlockPos, vector2::Vector2};
 use std::sync::{Arc, Mutex};
 
@@ -143,11 +143,11 @@ pub struct MapDecoration {
 
 /// Resolves `minecraft:map_post_processing` (`MapItem.onCraftedPostProcess`) on a crafted map stack.
 pub fn resolve_map_post_processing(
-    stack: &mut pumpkin_data::item_stack::ItemStack,
+    stack: &mut sculith_data::item_stack::ItemStack,
     server: &crate::server::Server,
 ) -> bool {
-    use pumpkin_data::data_component::DataComponent;
-    use pumpkin_data::data_component_impl::{MapIdImpl, MapPostProcessing, MapPostProcessingImpl};
+    use sculith_data::data_component::DataComponent;
+    use sculith_data::data_component_impl::{MapIdImpl, MapPostProcessing, MapPostProcessingImpl};
 
     let Some(post) = stack
         .get_data_component::<MapPostProcessingImpl>()

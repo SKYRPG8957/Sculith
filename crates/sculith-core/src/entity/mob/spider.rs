@@ -1,13 +1,13 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
-use pumpkin_data::BlockState;
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::potion::Effect;
-use pumpkin_data::sound::Sound;
 use rand::RngExt;
+use sculith_data::BlockState;
+use sculith_data::attributes::Attributes;
+use sculith_data::effect::StatusEffect;
+use sculith_data::entity::EntityType;
+use sculith_data::potion::Effect;
+use sculith_data::sound::Sound;
 use sculith_util::difficulty::Difficulty;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -102,7 +102,7 @@ impl SpiderEntity {
         set_wall_climbing(
             self,
             &self.is_climbing,
-            pumpkin_data::tracked_data::spider::DATA_FLAGS_ID,
+            sculith_data::tracked_data::spider::DATA_FLAGS_ID,
             climbing,
         );
     }
@@ -112,7 +112,7 @@ impl SpiderEntity {
 pub fn set_wall_climbing(
     mob: &dyn Mob,
     climbing: &AtomicBool,
-    flags: pumpkin_data::tracked_data::TrackedData,
+    flags: sculith_data::tracked_data::TrackedData,
     next: bool,
 ) {
     if climbing.swap(next, Ordering::Relaxed) != next {
@@ -128,7 +128,7 @@ pub fn set_wall_climbing(
 pub fn tick_wall_climbing(
     mob: &dyn Mob,
     climbing: &AtomicBool,
-    flags: pumpkin_data::tracked_data::TrackedData,
+    flags: sculith_data::tracked_data::TrackedData,
 ) {
     let entity = &mob.get_mob_entity().living_entity.entity;
     if entity.is_alive() {
@@ -242,7 +242,7 @@ impl Mob for SpiderEntity {
         tick_wall_climbing(
             self,
             &self.is_climbing,
-            pumpkin_data::tracked_data::spider::DATA_FLAGS_ID,
+            sculith_data::tracked_data::spider::DATA_FLAGS_ID,
         );
     }
 }

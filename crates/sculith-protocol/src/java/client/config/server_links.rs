@@ -1,6 +1,6 @@
 use crate::Link;
-use pumpkin_data::packet::clientbound::config::SERVER_LINKS;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::config::SERVER_LINKS;
+use sculith_macros::java_packet;
 
 use crate::ClientPacket;
 use crate::ser::NetworkWriteExt;

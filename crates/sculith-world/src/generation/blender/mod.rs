@@ -6,9 +6,9 @@ use crate::generation::noise::perlin::DoublePerlinNoiseSampler;
 use crate::generation::noise::router::multi_noise_sampler::MultiNoiseSampler;
 use crate::generation::proto_chunk::GenerationCache;
 use blending_data::BlendingData;
-use pumpkin_data::chunk::Biome;
-use pumpkin_data::noise_parameter::DoublePerlinNoiseParameters;
 use rustc_hash::FxHashMap;
+use sculith_data::chunk::Biome;
+use sculith_data::noise_parameter::DoublePerlinNoiseParameters;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::random::xoroshiro128::Xoroshiro;
 

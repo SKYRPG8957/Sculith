@@ -16,12 +16,12 @@ use crate::generation::surface::rule::try_apply_material_rule;
 use crate::generation::surface::terrain::SurfaceTerrainBuilder;
 use crate::generation::surface::{MaterialRuleContext, steep_material_condition};
 use crate::generation::{biome_coords, section_coords};
-use pumpkin_data::block_state::BlockState;
-use pumpkin_data::carver::{CarverAdditionalConfig, CarverConfig};
+use sculith_data::block_state::BlockState;
+use sculith_data::carver::{CarverAdditionalConfig, CarverConfig};
 #[cfg(test)]
-use pumpkin_data::dimension::Dimension;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::material_rule::MaterialRule;
+use sculith_data::dimension::Dimension;
+use sculith_data::fluid::Fluid;
+use sculith_data::material_rule::MaterialRule;
 use sculith_util::math::vector2::Vector2;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::random::{RandomGenerator, RandomImpl};
@@ -45,12 +45,12 @@ impl CarverBlockIds {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            air: pumpkin_data::Block::AIR.default_state,
-            cave_air: pumpkin_data::Block::CAVE_AIR.default_state,
-            lava: pumpkin_data::Block::LAVA.default_state,
-            dirt: pumpkin_data::Block::DIRT.default_state,
-            grass_block: pumpkin_data::Block::GRASS_BLOCK.default_state,
-            mycelium: pumpkin_data::Block::MYCELIUM.default_state,
+            air: sculith_data::Block::AIR.default_state,
+            cave_air: sculith_data::Block::CAVE_AIR.default_state,
+            lava: sculith_data::Block::LAVA.default_state,
+            dirt: sculith_data::Block::DIRT.default_state,
+            grass_block: sculith_data::Block::GRASS_BLOCK.default_state,
+            mycelium: sculith_data::Block::MYCELIUM.default_state,
         }
     }
 }
@@ -346,9 +346,9 @@ fn apply_carving_mask(run: &mut CarveRun, mask: &mask::CarvingMask) {
     let chunk_x = run.chunk.x;
     let chunk_z = run.chunk.z;
     let overworld = run.ctx.carver_aquifer.is_some();
-    let bedrock_id = pumpkin_data::Block::BEDROCK.default_state.id;
-    let grass_block_id = pumpkin_data::Block::GRASS_BLOCK.default_state.id;
-    let mycelium_id = pumpkin_data::Block::MYCELIUM.default_state.id;
+    let bedrock_id = sculith_data::Block::BEDROCK.default_state.id;
+    let grass_block_id = sculith_data::Block::GRASS_BLOCK.default_state.id;
+    let mycelium_id = sculith_data::Block::MYCELIUM.default_state.id;
 
     mask.visit(|x, z, bottom_y, top_y| {
         let mut has_grass = false;
@@ -476,9 +476,9 @@ fn schedule_fluid_tick_for_state(
     z: i32,
     state: &'static BlockState,
 ) {
-    if state.id == pumpkin_data::Block::WATER.default_state.id {
+    if state.id == sculith_data::Block::WATER.default_state.id {
         chunk.schedule_fluid_tick(x, y, z, &Fluid::WATER);
-    } else if state.id == pumpkin_data::Block::LAVA.default_state.id {
+    } else if state.id == sculith_data::Block::LAVA.default_state.id {
         chunk.schedule_fluid_tick(x, y, z, &Fluid::LAVA);
     }
 }
@@ -554,8 +554,8 @@ fn with_carve_run_options<F>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::Block;
-    use pumpkin_data::material_rule::{
+    use sculith_data::Block;
+    use sculith_data::material_rule::{
         BlockMaterialRule, ConditionMaterialRule, MaterialCondition, SequenceMaterialRule,
         WaterMaterialCondition,
     };
@@ -702,8 +702,8 @@ mod tests {
 
     #[test]
     fn biome_carvers_driven_by_data() {
-        use pumpkin_data::biome::Biome;
-        use pumpkin_data::carver::{CANYON, CAVE, CAVE_EXTRA_UNDERGROUND, NETHER_CAVE};
+        use sculith_data::biome::Biome;
+        use sculith_data::carver::{CANYON, CAVE, CAVE_EXTRA_UNDERGROUND, NETHER_CAVE};
 
         assert_eq!(Biome::PLAINS.carvers.len(), 3);
         assert!(std::ptr::eq(Biome::PLAINS.carvers[0], &CAVE));

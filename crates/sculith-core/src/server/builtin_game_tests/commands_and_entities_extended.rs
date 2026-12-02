@@ -1,9 +1,9 @@
-use pumpkin_data::{
+use sculith_data::{
     Block,
     block_properties::{CommandBlockLikeProperties, Facing},
 };
-use pumpkin_gametest::{GameTestHelper, GameTestResult};
-use pumpkin_nbt::NbtCompound;
+use sculith_gametest::{GameTestHelper, GameTestResult};
+use sculith_nbt::NbtCompound;
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 
 use super::build_stone_floor;

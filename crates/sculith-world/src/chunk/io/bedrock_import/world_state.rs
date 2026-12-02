@@ -1,7 +1,7 @@
 use std::{fs, path::Path};
 
-use pumpkin_data::{bedrock_game_rules::BEDROCK_RULES, game_rules::GameRuleValue};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::{bedrock_game_rules::BEDROCK_RULES, game_rules::GameRuleValue};
+use sculith_nbt::compound::NbtCompound;
 
 use crate::world_info::LevelData;
 

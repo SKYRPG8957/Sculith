@@ -1,10 +1,10 @@
 use crate::entity::living::{LivingEntity, attributes_by_id};
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_data::entity::EntityType;
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
 use rustc_hash::FxHashMap;
+use sculith_data::attributes::Attributes;
+use sculith_data::effect::StatusEffect;
+use sculith_data::entity::EntityType;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use sculith_protocol::bedrock::client::add_actor::SyncedAttribute;
 use sculith_protocol::bedrock::client::update_attributes::{
     AttributeData as BedrockAttribute, CUpdateAttributes as BedrockAttributeUpdate,
@@ -530,8 +530,8 @@ impl AttributeRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::attributes::Attributes;
-    use pumpkin_data::entity::EntityType;
+    use sculith_data::attributes::Attributes;
+    use sculith_data::entity::EntityType;
 
     #[test]
     fn player_base_attributes() {

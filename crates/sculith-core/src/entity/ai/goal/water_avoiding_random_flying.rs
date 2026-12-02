@@ -24,7 +24,7 @@ impl WaterAvoidingRandomFlyingGoal {
     }
 
     fn parrot_position(mob: &dyn Mob) -> Option<Vector3<f64>> {
-        use pumpkin_data::tag::{self, Taggable};
+        use sculith_data::tag::{self, Taggable};
         use sculith_util::math::position::BlockPos;
         let entity = mob.get_entity();
         let world = entity.world.load();

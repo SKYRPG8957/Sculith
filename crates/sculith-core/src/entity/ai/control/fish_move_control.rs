@@ -1,4 +1,4 @@
-use pumpkin_data::attributes::Attributes;
+use sculith_data::attributes::Attributes;
 use sculith_util::math::vector3::Vector3;
 
 use super::{

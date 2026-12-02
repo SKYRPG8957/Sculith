@@ -7,11 +7,11 @@ use crate::entity::EntityBase;
 use crate::entity::player::Player;
 use crate::net::ClientPlatform;
 use indexmap::IndexMap;
-use pumpkin_data::advancement_data::{
+use sculith_data::advancement_data::{
     AdvancementCriterion, AdvancementNode, AdvancementProgressData, AdvancementRequirement,
     AdvancementReward, Criteria,
 };
-use pumpkin_data::{ADVANCEMENT_TREE, Advancement, translation};
+use sculith_data::{ADVANCEMENT_TREE, Advancement, translation};
 use sculith_protocol::bedrock::server::text::SText;
 use sculith_protocol::java::client::play::{
     CSelectAdvancementsTab, CSystemChatMessage, CUpdateAdvancements,
@@ -767,7 +767,7 @@ impl Serialize for PlayerAdvancement {
 mod tests {
     use super::*;
     use crate::data::advancement_data::AdvancementManager;
-    use pumpkin_data::Advancement;
+    use sculith_data::Advancement;
     use tempfile::tempdir;
 
     #[test]

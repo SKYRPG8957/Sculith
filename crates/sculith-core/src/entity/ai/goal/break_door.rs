@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use pumpkin_data::BlockStateId;
-use pumpkin_data::world::WorldEvent;
 use rand::RngExt;
+use sculith_data::BlockStateId;
+use sculith_data::world::WorldEvent;
 use sculith_util::Difficulty;
 use sculith_world::world::BlockFlags;
 

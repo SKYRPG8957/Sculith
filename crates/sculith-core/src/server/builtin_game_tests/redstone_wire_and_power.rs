@@ -1,11 +1,11 @@
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockStateId,
     block_properties::{
         EastRedstone, HorizontalFacing, NorthRedstone, RedstoneWireLikeProperties,
         RepeaterLikeProperties, SouthRedstone, WestRedstone,
     },
 };
-use pumpkin_gametest::{GameTestHelper, GameTestResult};
+use sculith_gametest::{GameTestHelper, GameTestResult};
 use sculith_util::math::position::BlockPos;
 
 use super::build_stone_floor;

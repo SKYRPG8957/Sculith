@@ -1,4 +1,4 @@
-use pumpkin_data::{Block, BlockState, block_properties::KelpLikeProperties};
+use sculith_data::{Block, BlockState, block_properties::KelpLikeProperties};
 use sculith_util::{
     math::position::BlockPos,
     random::{RandomGenerator, RandomImpl},
@@ -18,7 +18,7 @@ impl TwistingVinesFeature {
         chunk: &mut T,
         _min_y: i8,
         _height: u16,
-        _feature_name: pumpkin_data::placed_feature::PlacedFeature,
+        _feature_name: sculith_data::placed_feature::PlacedFeature,
         random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> bool {

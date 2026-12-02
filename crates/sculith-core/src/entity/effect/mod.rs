@@ -10,10 +10,10 @@ pub mod weaving;
 pub mod wind_charged;
 pub mod wither;
 
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
+use sculith_data::damage::DamageType;
+use sculith_data::effect::StatusEffect;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use tracing::warn;
 
 use crate::entity::living::LivingEntity;
@@ -80,7 +80,7 @@ pub fn get_mob_effect(effect: &'static StatusEffect) -> Option<&'static dyn MobE
     }
 }
 
-impl NBTStorage for pumpkin_data::potion::Effect {
+impl NBTStorage for sculith_data::potion::Effect {
     fn write_nbt(&self, nbt: &mut NbtCompound) {
         nbt.put("id", self.effect_type.minecraft_name);
         if self.amplifier > 0 {
@@ -98,7 +98,7 @@ impl NBTStorage for pumpkin_data::potion::Effect {
     }
 }
 
-impl NBTStorageInit for pumpkin_data::potion::Effect {
+impl NBTStorageInit for sculith_data::potion::Effect {
     fn create_from_nbt(nbt: &mut NbtCompound) -> Option<Self> {
         let Some(effect_id) = nbt.get_string("id") else {
             warn!("Unable to read effect. Effect id is not present");

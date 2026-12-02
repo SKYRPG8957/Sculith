@@ -3,12 +3,12 @@ use crate::entity::living::LivingEntity;
 use crate::entity::player::Player;
 use crate::server::Server;
 use core::f64;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::world::WorldEvent;
+use sculith_data::damage::DamageType;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::Sound;
+use sculith_data::world::WorldEvent;
 use sculith_protocol::{
     codec::item_stack_seralizer::ItemStackSerializer, java::client::play::Metadata,
 };
@@ -173,7 +173,7 @@ impl EntityBase for EyeOfEnder {
 
     fn init_data_tracker(&self) {
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::eye_of_ender::ITEM_STACK,
+            sculith_data::tracked_data::eye_of_ender::ITEM_STACK,
             ItemStackSerializer::from(
                 self.item_stack
                     .lock()
@@ -219,7 +219,7 @@ impl EntityBase for EyeOfEnder {
         }
 
         let metadata = Metadata::new(
-            pumpkin_data::tracked_data::eye_of_ender::ITEM_STACK,
+            sculith_data::tracked_data::eye_of_ender::ITEM_STACK,
             ItemStackSerializer::from(
                 self.item_stack
                     .lock()
@@ -229,7 +229,7 @@ impl EntityBase for EyeOfEnder {
         );
         let mut data = Vec::new();
         if metadata
-            .write(&mut data, &pumpkin_data::packet::CURRENT_MC_VERSION)
+            .write(&mut data, &sculith_data::packet::CURRENT_MC_VERSION)
             .is_ok()
         {
             data.push(255);

@@ -1,7 +1,7 @@
 use std::io::{Error, Write};
 
-use pumpkin_data::{item::BedrockItem, trim_material::TrimMaterial, trim_pattern::TrimPattern};
-use pumpkin_macros::packet;
+use sculith_data::{item::BedrockItem, trim_material::TrimMaterial, trim_pattern::TrimPattern};
+use sculith_macros::packet;
 
 use crate::{codec::var_uint::VarUInt, serial::PacketWrite};
 
@@ -41,7 +41,7 @@ const MATERIALS: [(TrimMaterial, &str, &BedrockItem); 11] = [
 ];
 
 /// Publishes the vanilla trim patterns and their materials on Bedrock login.
-#[packet(pumpkin_data::bedrock_packet::TRIM_DATA)]
+#[packet(sculith_data::bedrock_packet::TRIM_DATA)]
 pub struct CTrimData;
 
 impl PacketWrite for CTrimData {

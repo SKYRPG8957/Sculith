@@ -1,4 +1,4 @@
-use pumpkin_data::{Block, BlockStateId, tag, tag::Taggable};
+use sculith_data::{Block, BlockStateId, tag, tag::Taggable};
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::BlockAccessor;
 

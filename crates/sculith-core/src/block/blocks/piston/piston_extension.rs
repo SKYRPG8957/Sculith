@@ -1,14 +1,14 @@
-use pumpkin_data::{Block, BlockState, FacingExt};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::{Block, BlockState, FacingExt};
+use sculith_macros::sculith_block;
 use sculith_world::world::BlockFlags;
 
 use crate::block::{BlockBehaviour, BrokenArgs, PathComputationType};
 
 use super::piston::PistonProps;
 
-pub(crate) type MovingPistonProps = pumpkin_data::block_properties::MovingPistonLikeProperties;
+pub(crate) type MovingPistonProps = sculith_data::block_properties::MovingPistonLikeProperties;
 
-#[pumpkin_block("minecraft:moving_piston")]
+#[sculith_block("minecraft:moving_piston")]
 pub struct PistonExtensionBlock;
 
 impl BlockBehaviour for PistonExtensionBlock {

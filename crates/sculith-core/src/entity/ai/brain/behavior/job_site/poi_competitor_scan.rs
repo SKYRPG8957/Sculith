@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use pumpkin_data::poi_type::PoiType;
-use pumpkin_data::villager::VillagerProfession;
+use sculith_data::poi_type::PoiType;
+use sculith_data::villager::VillagerProfession;
 
 use super::super::super::BrainTick;
 use super::super::super::memory::{GlobalPos, MemoryStatus, types};

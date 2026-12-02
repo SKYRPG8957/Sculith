@@ -1,8 +1,8 @@
-use pumpkin_data::packet::clientbound::play::BLOCK_UPDATE;
+use sculith_data::packet::clientbound::play::BLOCK_UPDATE;
 use sculith_util::math::position::BlockPos;
 use sculith_util::version::JavaMinecraftVersion;
 
-use pumpkin_macros::java_packet;
+use sculith_macros::java_packet;
 use std::io::Write;
 
 use crate::{

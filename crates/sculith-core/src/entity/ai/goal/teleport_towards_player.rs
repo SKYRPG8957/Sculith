@@ -9,7 +9,7 @@ use crate::entity::mob::enderman::EndermanEntity;
 use crate::entity::mob::neutral::NeutralMob;
 use crate::entity::player::Player;
 use crate::world::World;
-use pumpkin_data::attributes::Attributes;
+use sculith_data::attributes::Attributes;
 
 const STARE_CLOSE_DISTANCE_SQ: f64 = 16.0;
 const TELEPORT_FAR_DISTANCE_SQ: f64 = 256.0;

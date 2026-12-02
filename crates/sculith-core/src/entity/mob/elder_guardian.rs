@@ -1,10 +1,10 @@
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Weak};
 
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::potion::Effect;
+use sculith_data::damage::DamageType;
+use sculith_data::effect::StatusEffect;
+use sculith_data::entity::EntityType;
+use sculith_data::potion::Effect;
 use sculith_protocol::java::client::play::{CGameEvent, GameEvent};
 
 use crate::entity::ai::behavior::hunting;

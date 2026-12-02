@@ -13,14 +13,14 @@ use crate::block::OnScheduledTickArgs;
 use crate::block::OnStateReplacedArgs;
 use crate::block::PlacedArgs;
 use crate::entity::EntityBase;
-use pumpkin_data::Block;
-use pumpkin_data::BlockDirection;
-use pumpkin_data::BlockId;
-use pumpkin_data::BlockStateId;
-use pumpkin_data::FacingExt;
-use pumpkin_data::HorizontalFacingExt;
-use pumpkin_data::block_properties::Facing;
-use pumpkin_data::world::WorldEvent;
+use sculith_data::Block;
+use sculith_data::BlockDirection;
+use sculith_data::BlockId;
+use sculith_data::BlockStateId;
+use sculith_data::FacingExt;
+use sculith_data::HorizontalFacingExt;
+use sculith_data::block_properties::Facing;
+use sculith_data::world::WorldEvent;
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::BlockAccessor;
@@ -79,8 +79,8 @@ fn clear_recent_toggles(world: &World, pos: BlockPos) {
     clear_recent_toggles_raw(world_id, pos);
 }
 
-type RWallTorchProps = pumpkin_data::block_properties::FurnaceLikeProperties;
-type RTorchProps = pumpkin_data::block_properties::RedstoneOreLikeProperties;
+type RWallTorchProps = sculith_data::block_properties::FurnaceLikeProperties;
+type RTorchProps = sculith_data::block_properties::RedstoneOreLikeProperties;
 
 use crate::block::{BlockBehaviour, BlockMetadata};
 use crate::world::World;

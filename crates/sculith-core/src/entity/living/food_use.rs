@@ -1,9 +1,9 @@
-use pumpkin_data::data_component_impl::{
+use sculith_data::data_component_impl::{
     AttributeModifiersImpl, BlocksAttacksImpl, EquippableImpl, FoodImpl, KineticWeaponImpl,
     OminousBottleAmplifierImpl, PotionContentsImpl, SuspiciousStewEffectsImpl, UseRemainderImpl,
     food::ConsumableImpl,
 };
-use pumpkin_data::{item_stack::ItemStack, tracked_data};
+use sculith_data::{item_stack::ItemStack, tracked_data};
 use sculith_protocol::bedrock::client::set_actor_data::{
     MetadataValue, SyncedActorDataList, entity_data_flag, entity_data_key,
 };

@@ -20,10 +20,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use tracing::{info, warn};
 
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::registry::RegistryEntryData;
-use pumpkin_nbt::tag::NbtTag;
-use pumpkin_nbt::{NbtCompound, nbt_compress::read_gzip_compound_tag};
+use sculith_data::damage::DamageType;
+use sculith_data::registry::RegistryEntryData;
+use sculith_nbt::tag::NbtTag;
+use sculith_nbt::{NbtCompound, nbt_compress::read_gzip_compound_tag};
 use sculith_protocol::codec::recipe::DynamicRecipe;
 use sculith_util::loot_table::DynamicLootTable;
 
@@ -126,7 +126,7 @@ impl DatapackManager {
             dynamic_registries: RwLock::new(HashMap::new()),
             dynamic_registry_manager: Arc::new(
                 dynamic_registry_manager::DynamicRegistryManager::new(
-                    pumpkin_data::packet::CURRENT_MC_VERSION,
+                    sculith_data::packet::CURRENT_MC_VERSION,
                 ),
             ),
             trade_registry: RwLock::new(TradeRegistry::new()),
@@ -305,8 +305,8 @@ impl DatapackManager {
             .or_else(|| guard.get(id))
             .cloned()
             .or_else(|| {
-                pumpkin_data::loot_table::get_loot_predicate(&full_id)
-                    .or_else(|| pumpkin_data::loot_table::get_loot_predicate(id))
+                sculith_data::loot_table::get_loot_predicate(&full_id)
+                    .or_else(|| sculith_data::loot_table::get_loot_predicate(id))
                     .cloned()
             })
     }
@@ -529,8 +529,8 @@ impl DatapackManager {
             return Some(LootTableHandle::Dynamic(table.clone()));
         }
 
-        pumpkin_data::loot_table::get_loot_table(key)
-            .or_else(|| pumpkin_data::loot_table::get_loot_table(&full_key))
+        sculith_data::loot_table::get_loot_table(key)
+            .or_else(|| sculith_data::loot_table::get_loot_table(&full_key))
             .map(LootTableHandle::Static)
     }
 
@@ -549,10 +549,10 @@ impl DatapackManager {
         {
             return None;
         }
-        apply(pumpkin_data::loot_table::get_loot_table(key).or_else(|| {
+        apply(sculith_data::loot_table::get_loot_table(key).or_else(|| {
             full_key
                 .as_deref()
-                .and_then(pumpkin_data::loot_table::get_loot_table)
+                .and_then(sculith_data::loot_table::get_loot_table)
         }))
     }
 
@@ -750,7 +750,7 @@ impl DatapackManager {
     }
 
     #[must_use]
-    pub fn get_all_synced_registries(&self) -> Vec<pumpkin_data::registry::Registry> {
+    pub fn get_all_synced_registries(&self) -> Vec<sculith_data::registry::Registry> {
         self.dynamic_registry_manager.get_synced_registries()
     }
 
@@ -1503,8 +1503,8 @@ fn build_damage_type_registry(
             continue;
         };
         let path = id.split_once(':').map_or(id.as_str(), |(_, p)| p);
-        let numeric_id = pumpkin_data::damage::DamageType::from_name(path)
-            .or_else(|| pumpkin_data::damage::DamageType::from_name(&id))
+        let numeric_id = sculith_data::damage::DamageType::from_name(path)
+            .or_else(|| sculith_data::damage::DamageType::from_name(&id))
             .map_or_else(
                 || {
                     let nid = next_custom_id;
@@ -1533,7 +1533,7 @@ fn build_damage_type_registry(
         );
     }
 
-    pumpkin_command::argument_types::resource::register_dynamic_damage_types(
+    sculith_command::argument_types::resource::register_dynamic_damage_types(
         Box::new(move |req_id: &str| static_map.get(req_id).copied()),
         names,
     );

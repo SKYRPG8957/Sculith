@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use pumpkin_data::tag;
-use pumpkin_data::{BlockDirection, HorizontalFacingExt};
+use sculith_data::tag;
+use sculith_data::{BlockDirection, HorizontalFacingExt};
 use sculith_util::math::position::{BlockPos, OutwardIterator};
 
 use super::super::BrainTick;
@@ -64,7 +64,7 @@ pub fn create(range: i32, speed_modifier: f32) -> OneShot {
             return true;
         }
         let found = candidates(body_pos, range).find(|pos| {
-            tick.world.get_fluid(pos).id == pumpkin_data::fluid::Fluid::EMPTY.id
+            tick.world.get_fluid(pos).id == sculith_data::fluid::Fluid::EMPTY.id
                 && has_no_collision(tick, pos)
                 && tick
                     .world

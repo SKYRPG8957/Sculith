@@ -9,18 +9,18 @@ use crate::entity::{Entity, EntityBase};
 use crate::item::{ItemBehaviour, ItemMetadata};
 use crate::server::Server;
 use crate::world::World;
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::data_component_impl::{
+use sculith_data::attributes::Attributes;
+use sculith_data::damage::DamageType;
+use sculith_data::data_component_impl::{
     AttackRangeImpl, AttributeModifiersImpl, EnchantmentsImpl, EquipmentSlot, KineticWeaponImpl,
     Operation, PiercingWeaponImpl, WeaponImpl,
 };
-use pumpkin_data::entity::{EntityStatus, EntityType};
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::SoundCategory;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Enchantment, tag};
+use sculith_data::entity::{EntityStatus, EntityType};
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::SoundCategory;
+use sculith_data::tag::Taggable;
+use sculith_data::{Enchantment, tag};
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
 use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::position::BlockPos;

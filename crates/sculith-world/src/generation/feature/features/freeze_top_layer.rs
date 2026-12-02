@@ -1,10 +1,10 @@
 use crate::generation::proto_chunk::GenerationCache;
 use crate::lighting::engine::{BlockLightProvider, LightProvider};
-use pumpkin_data::block_properties::{
+use sculith_data::block_properties::{
     BlockProperties, GrassBlockLikeProperties, SnowLikeProperties,
 };
-use pumpkin_data::tag;
-use pumpkin_data::{Block, BlockId, BlockState, BlockStateId};
+use sculith_data::tag;
+use sculith_data::{Block, BlockId, BlockState, BlockStateId};
 use sculith_util::math::position::BlockPos;
 use sculith_util::random::RandomGenerator;
 
@@ -15,7 +15,7 @@ impl FreezeTopLayerFeature {
         chunk: &mut T,
         _min_y: i8,
         _height: u16,
-        _feature_name: pumpkin_data::placed_feature::PlacedFeature,
+        _feature_name: sculith_data::placed_feature::PlacedFeature,
         _random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> bool {
@@ -146,9 +146,9 @@ mod tests {
     use super::*;
     use crate::generation::generator::{GeneratorInit, VanillaGenerator, WorldGenerator};
     use crate::generation::proto_chunk::ProtoChunk;
-    use pumpkin_data::chunk::Biome;
-    use pumpkin_data::dimension::Dimension;
-    use pumpkin_data::placed_feature::PlacedFeature;
+    use sculith_data::chunk::Biome;
+    use sculith_data::dimension::Dimension;
+    use sculith_data::placed_feature::PlacedFeature;
     use sculith_util::math::vector3::Vector3;
     use sculith_util::random::RandomGenerator;
     use sculith_util::random::legacy_rand::LegacyRand;
@@ -179,7 +179,7 @@ mod tests {
         );
     }
 
-    fn top_state_id(chunk: &ProtoChunk, x: i32) -> pumpkin_data::BlockStateId {
+    fn top_state_id(chunk: &ProtoChunk, x: i32) -> sculith_data::BlockStateId {
         assert_eq!(
             chunk.top_motion_blocking_block_height_exclusive(x, 0),
             TOP_Y,

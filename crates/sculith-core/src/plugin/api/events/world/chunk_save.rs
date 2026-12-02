@@ -1,5 +1,5 @@
 use crate::world::World;
-use pumpkin_macros::{Event, cancellable};
+use sculith_macros::{Event, cancellable};
 use sculith_world::chunk::ChunkData;
 use std::sync::Arc;
 use tokio::sync::RwLock;

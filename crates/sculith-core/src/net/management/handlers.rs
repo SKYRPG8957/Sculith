@@ -4,13 +4,13 @@ use std::{
     sync::{Arc, LazyLock, atomic::Ordering},
 };
 
-use pumpkin_data::{
+use rustc_hash::FxHashMap;
+use sculith_config::{op::Op, whitelist::WhitelistEntry};
+use sculith_data::{
     game_rules::{GameRule, GameRuleValue},
     packet::CURRENT_MC_VERSION,
     translation,
 };
-use rustc_hash::FxHashMap;
-use sculith_config::{op::Op, whitelist::WhitelistEntry};
 use sculith_util::permission::PermissionLvl;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -304,7 +304,7 @@ async fn execute_method(
                         if player.gameprofile.id == uuid {
                             player.kick(
                                 DisconnectReason::Kicked,
-                                &pumpkin_macros::translate_cross!(
+                                &sculith_macros::translate_cross!(
                                     translation::java::MULTIPLAYER_DISCONNECT_BANNED,
                                     translation::bedrock::DISCONNECT_KICKED
                                 ),
@@ -400,7 +400,7 @@ async fn execute_method(
                             if player.gameprofile.id == uuid {
                                 player.kick(
                                     DisconnectReason::Kicked,
-                                    &pumpkin_macros::translate_cross!(
+                                    &sculith_macros::translate_cross!(
                                         translation::java::MULTIPLAYER_DISCONNECT_BANNED,
                                         translation::bedrock::DISCONNECT_KICKED
                                     ),
@@ -482,7 +482,7 @@ async fn execute_method(
                             if player.client.address().ip() == ip {
                                 player.kick(
                                     DisconnectReason::Kicked,
-                                    &pumpkin_macros::translate_cross!(
+                                    &sculith_macros::translate_cross!(
                                         translation::java::MULTIPLAYER_DISCONNECT_BANNED_IP_REASON,
                                         translation::bedrock::DISCONNECT_KICKED
                                     ),
@@ -575,7 +575,7 @@ async fn execute_method(
                                 if player.client.address().ip() == ip {
                                     player.kick(
                                             DisconnectReason::Kicked,
-                                            &pumpkin_macros::translate_cross!(
+                                            &sculith_macros::translate_cross!(
                                                 translation::java::MULTIPLAYER_DISCONNECT_BANNED_IP_REASON,
                                                 translation::bedrock::DISCONNECT_KICKED
                                             ),
@@ -619,7 +619,7 @@ async fn execute_method(
                 if let Some(player) = target {
                     let message = req.message.as_ref().map_or_else(
                         || {
-                            pumpkin_macros::translate_cross!(
+                            sculith_macros::translate_cross!(
                                 translation::java::MULTIPLAYER_DISCONNECT_KICKED,
                                 translation::bedrock::DISCONNECT_KICKED
                             )

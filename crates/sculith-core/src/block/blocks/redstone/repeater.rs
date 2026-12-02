@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockState, BlockStateId, HorizontalFacingExt,
     block_properties::HorizontalFacing,
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::BlockFlags;
@@ -21,9 +21,9 @@ use crate::{
 
 use super::abstract_redstone_gate::{RedstoneGateBlock, RedstoneGateBlockProperties};
 
-type RepeaterProperties = pumpkin_data::block_properties::RepeaterLikeProperties;
+type RepeaterProperties = sculith_data::block_properties::RepeaterLikeProperties;
 
-#[pumpkin_block("minecraft:repeater")]
+#[sculith_block("minecraft:repeater")]
 pub struct RepeaterBlock;
 
 impl BlockBehaviour for RepeaterBlock {

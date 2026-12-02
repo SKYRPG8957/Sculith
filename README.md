@@ -72,4 +72,4 @@ Contributions, bug reports, and feature discussions are welcome. Read [CONTRIBUT
 
 Sculith is licensed under the **GNU General Public License v3.0** ([LICENSE](LICENSE)). Commercial hosting and distribution are permitted under GPL-3.0; distributed modified binaries must provide corresponding source code.
 
-Plugin SDK crates (`pumpkin-plugin-api`, `pumpkin-plugin-wit`, `pumpkin-plugin-utils`) remain permissively licensed under **MIT OR Apache-2.0**. See [UPSTREAM.md](UPSTREAM.md) for upstream attribution and third-party notices.
+Plugin SDK crates (`sculith-plugin-api`, `sculith-plugin-wit`, `sculith-plugin-utils`) remain permissively licensed under **MIT OR Apache-2.0**. See [UPSTREAM.md](UPSTREAM.md) for upstream attribution and third-party notices.

@@ -1,6 +1,6 @@
-use pumpkin_data::block_properties::{DoubleBlockHalf, TallSeagrassLikeProperties};
-use pumpkin_data::{Block, BlockId, BlockState, BlockStateId};
 use rand::RngExt;
+use sculith_data::block_properties::{DoubleBlockHalf, TallSeagrassLikeProperties};
+use sculith_data::{Block, BlockId, BlockState, BlockStateId};
 use sculith_util::math::position::BlockPos;
 use sculith_util::random::{RandomGenerator, RandomImpl, xoroshiro128::Xoroshiro};
 use sculith_world::generation::feature::{

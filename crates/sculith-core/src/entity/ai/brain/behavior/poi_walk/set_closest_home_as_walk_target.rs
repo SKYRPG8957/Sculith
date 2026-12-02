@@ -1,6 +1,6 @@
-use pumpkin_data::poi_type::PoiType;
 use rand::RngExt;
 use rustc_hash::FxHashMap;
+use sculith_data::poi_type::PoiType;
 use sculith_world::poi::Occupancy;
 
 use super::super::OneShot;

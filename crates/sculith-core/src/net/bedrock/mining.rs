@@ -3,7 +3,7 @@ use std::{
     time::Instant,
 };
 
-use pumpkin_data::{Block, BlockState, BlockStateId};
+use sculith_data::{Block, BlockState, BlockStateId};
 use sculith_protocol::{
     RawPacket,
     bedrock::{
@@ -233,7 +233,7 @@ impl BedrockClient {
                     .try_with_block_state(target, |_, state| {
                         let block = Block::from_state_id(state);
                         if state.to_state().is_air()
-                            || server.block_registry.get_pumpkin_block(block.id).is_some()
+                            || server.block_registry.block_behaviour(block.id).is_some()
                         {
                             return None;
                         }
@@ -756,7 +756,7 @@ impl BedrockClient {
         };
         let state = clock.target.state.to_state();
         let block = Block::from_state_id(state.id);
-        if !eligible() || server.block_registry.get_pumpkin_block(block.id).is_some() {
+        if !eligible() || server.block_registry.block_behaviour(block.id).is_some() {
             return None;
         }
         let (actual, tool) = player.try_bedrock_mining_progress(server, &position, state, block)?;

@@ -4,17 +4,17 @@ use crate::block::{
     BlockBehaviour, BonemealArgs, BrokenArgs, CanPlaceAtArgs, GetStateForNeighborUpdateArgs,
     OnPlaceArgs, PlacedArgs,
 };
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::{Axis, DoubleBlockHalf, SmallDripleafLikeProperties};
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockDirection, tag};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::{Axis, DoubleBlockHalf, SmallDripleafLikeProperties};
+use sculith_data::fluid::Fluid;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockDirection, tag};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::{BlockAccessor, BlockFlags};
 
-#[pumpkin_block("minecraft:small_dripleaf")]
+#[sculith_block("minecraft:small_dripleaf")]
 pub struct SmallDripleafBlock;
 
 impl SmallDripleafBlock {

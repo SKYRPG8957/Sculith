@@ -7,7 +7,7 @@ use crate::command::{
     string_reader::StringReader,
     suggestion::suggestions::{Suggestions, SuggestionsBuilder},
 };
-use pumpkin_data::translation;
+use sculith_data::translation;
 
 /// Floor division that wraps on `i32::MIN / -1` instead of panicking.
 const fn floor_div(target: i32, source: i32) -> i32 {

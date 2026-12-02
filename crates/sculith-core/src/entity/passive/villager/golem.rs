@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use pumpkin_data::entity::EntityType;
+use sculith_data::entity::EntityType;
 
 use crate::entity::EntityBase;
 use crate::entity::ai::brain::BrainState;

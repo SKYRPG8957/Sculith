@@ -1,6 +1,6 @@
 use std::io::{Error, ErrorKind, Read};
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use sculith_util::math::position::BlockPos;
 
 use crate::bedrock::network_item::NetworkItemDescriptor;
@@ -170,7 +170,7 @@ pub struct ReleaseItemTransactionData {
 
 #[derive(Debug)]
 /// Sent by the client when performing complex inventory interactions, item usages, and entity attacks.
-#[packet(pumpkin_data::bedrock_packet::INVENTORY_TRANSACTION)]
+#[packet(sculith_data::bedrock_packet::INVENTORY_TRANSACTION)]
 pub struct SInventoryTransaction {
     /// Legacy transaction request ID used for rollback tracking.
     pub legacy_request_id: VarInt,

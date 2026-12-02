@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockState, Mirror, Rotation,
     block_properties::{ChestLikeProperties, HorizontalFacing},
 };
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::{
     HeightMap,
     math::{block_box::BlockBox, position::BlockPos, vector3::Vector3},
@@ -627,7 +627,7 @@ impl StructurePieceBase for OceanRuinPiece {
                 let mut modified_entry = palette_entry.clone();
                 if let Some(waterlogged) =
                     modified_entry.properties.iter_mut().find_map(|p| match p {
-                        pumpkin_data::Property::Waterlogged(w) => Some(w),
+                        sculith_data::Property::Waterlogged(w) => Some(w),
                         _ => None,
                     })
                 {

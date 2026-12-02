@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use pumpkin_data::dimension::Dimension;
-use pumpkin_data::tag::{self, Taggable};
 use rustc_hash::FxHashSet;
+use sculith_data::dimension::Dimension;
+use sculith_data::tag::{self, Taggable};
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 
 use super::super::OneShot;
@@ -107,7 +107,7 @@ const fn cooldown_decision(same_node: bool, remaining_cooldown: i32) -> (i32, bo
     }
 }
 
-fn is_mob_interactable_door(block: &'static pumpkin_data::Block) -> bool {
+fn is_mob_interactable_door(block: &'static sculith_data::Block) -> bool {
     block.has_tag(&tag::Block::MINECRAFT_MOB_INTERACTABLE_DOORS)
         && block.has_tag(&tag::Block::MINECRAFT_DOORS)
 }

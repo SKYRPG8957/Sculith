@@ -1,19 +1,19 @@
 use std::sync::Arc;
 
-use pumpkin_data::Block;
-use pumpkin_data::BlockDirection;
-use pumpkin_data::BlockStateId;
-use pumpkin_data::HorizontalFacingExt;
-use pumpkin_data::block_properties::AttachFace;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_macros::pumpkin_block_from_tag;
+use sculith_data::Block;
+use sculith_data::BlockDirection;
+use sculith_data::BlockStateId;
+use sculith_data::HorizontalFacingExt;
+use sculith_data::block_properties::AttachFace;
+use sculith_data::game_event::GameEvent;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_macros::sculith_block_from_tag;
 use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::{ScheduledTick, TickPriority};
 use sculith_world::world::BlockFlags;
 
-type ButtonLikeProperties = pumpkin_data::block_properties::LeverLikeProperties;
+type ButtonLikeProperties = sculith_data::block_properties::LeverLikeProperties;
 
 use crate::block::blocks::abstract_wall_mounting::WallMountedBlock;
 use crate::block::blocks::redstone::lever::LeverLikePropertiesExt;
@@ -108,7 +108,7 @@ fn get_sound(block: &Block, on: bool) -> Sound {
     }
 }
 
-#[pumpkin_block_from_tag("minecraft:buttons")]
+#[sculith_block_from_tag("minecraft:buttons")]
 pub struct ButtonBlock;
 
 impl BlockBehaviour for ButtonBlock {

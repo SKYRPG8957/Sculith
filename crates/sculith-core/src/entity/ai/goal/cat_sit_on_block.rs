@@ -1,8 +1,8 @@
 use std::sync::Weak;
 
-use pumpkin_data::Block;
-use pumpkin_data::block_properties::{BedPart, FurnaceLikeProperties, WhiteBedLikeProperties};
-use pumpkin_data::tag::{self, Taggable};
+use sculith_data::Block;
+use sculith_data::block_properties::{BedPart, FurnaceLikeProperties, WhiteBedLikeProperties};
+use sculith_data::tag::{self, Taggable};
 use sculith_util::math::position::BlockPos;
 
 use super::move_to_target_pos::{MoveToTargetPos, MoveToTargetPosGoal};

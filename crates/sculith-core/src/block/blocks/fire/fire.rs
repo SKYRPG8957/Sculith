@@ -1,12 +1,12 @@
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::HorizontalAxis;
-use pumpkin_data::dimension::Dimension;
-use pumpkin_data::environment_attribute::EnvironmentAttribute;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::{Block, BlockDirection};
-use pumpkin_macros::pumpkin_block;
 use rand::RngExt;
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::HorizontalAxis;
+use sculith_data::dimension::Dimension;
+use sculith_data::environment_attribute::EnvironmentAttribute;
+use sculith_data::fluid::Fluid;
+use sculith_data::tag::{self, Taggable};
+use sculith_data::{Block, BlockDirection};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::tick::TickPriority;
@@ -21,11 +21,11 @@ use crate::block::{
 use crate::world::World;
 use crate::world::portal::nether::NetherPortal;
 
-type FireProperties = pumpkin_data::block_properties::FireLikeProperties;
+type FireProperties = sculith_data::block_properties::FireLikeProperties;
 
 use super::FireBlockBase;
 
-#[pumpkin_block("minecraft:fire")]
+#[sculith_block("minecraft:fire")]
 pub struct FireBlock;
 
 impl FireBlock {

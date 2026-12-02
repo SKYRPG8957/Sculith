@@ -1,9 +1,9 @@
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::math::vector3::Vector3;
 
 use crate::block::{BlockBehaviour, OnEntityStepArgs, OnLandedUponArgs};
 
-#[pumpkin_block("minecraft:slime_block")]
+#[sculith_block("minecraft:slime_block")]
 pub struct SlimeBlock;
 
 impl BlockBehaviour for SlimeBlock {

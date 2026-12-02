@@ -4,7 +4,7 @@
 //     hash::{DefaultHasher, Hash, Hasher},
 // };
 
-// use pumpkin_data::{chunk::DoublePerlinNoiseParameters, noise_router::{self, BaseNoiseFunctionComponent}};
+// use sculith_data::{chunk::DoublePerlinNoiseParameters, noise_router::{self, BaseNoiseFunctionComponent}};
 // use serde::Deserialize;
 
 // // I do a lot of leaking here, but its only for testing

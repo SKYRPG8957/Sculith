@@ -1,10 +1,10 @@
-use pumpkin_data::{
+use sculith_data::{
     Block,
     block_properties::{
         BeeNestLikeProperties, DispenserLikeProperties, Facing, RespawnAnchorLikeProperties,
     },
 };
-use pumpkin_gametest::{GameTestHelper, GameTestResult};
+use sculith_gametest::{GameTestHelper, GameTestResult};
 use sculith_util::math::position::BlockPos;
 
 use super::build_stone_floor;

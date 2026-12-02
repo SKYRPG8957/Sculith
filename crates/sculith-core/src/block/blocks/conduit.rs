@@ -2,19 +2,19 @@ use crate::block::entities::conduit::ConduitBlockEntity;
 use crate::block::{
     BlockBehaviour, GetStateForNeighborUpdateArgs, OnPlaceArgs, PathComputationType, PlacedArgs,
 };
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::{BlockState, BlockStateId};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::fluid::Fluid;
+use sculith_data::{BlockState, BlockStateId};
+use sculith_macros::sculith_block;
 use sculith_world::tick::TickPriority;
 use std::sync::Arc;
 
-#[pumpkin_block("minecraft:conduit")]
+#[sculith_block("minecraft:conduit")]
 pub struct ConduitBlock;
 
 impl BlockBehaviour for ConduitBlock {
     fn on_place(&self, args: OnPlaceArgs<'_>) -> BlockStateId {
         let mut props =
-            pumpkin_data::block_properties::MangroveRootsLikeProperties::default(args.block);
+            sculith_data::block_properties::MangroveRootsLikeProperties::default(args.block);
         props.r#waterlogged = args.replacing.water_source();
 
         props.to_state_id(args.block)

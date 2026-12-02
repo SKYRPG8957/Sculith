@@ -4,7 +4,7 @@ pub mod v1_18;
 
 pub use light::ChunkLightExt;
 
-use pumpkin_data::packet::clientbound::play::LEVEL_CHUNK_WITH_LIGHT;
+use sculith_data::packet::clientbound::play::LEVEL_CHUNK_WITH_LIGHT;
 use sculith_protocol::ClientPacket;
 use sculith_protocol::packet::MultiVersionJavaPacket;
 use sculith_protocol::ser::WritingError;
@@ -75,14 +75,14 @@ mod tests {
         let chunk = ChunkData::empty(0, 0);
         chunk
             .section
-            .set_block_absolute_y(0, 64, 0, pumpkin_data::Block::STONE.default_state.id);
+            .set_block_absolute_y(0, 64, 0, sculith_data::Block::STONE.default_state.id);
         chunk
             .section
-            .set_block_absolute_y(1, 64, 1, pumpkin_data::Block::DIRT.default_state.id);
+            .set_block_absolute_y(1, 64, 1, sculith_data::Block::DIRT.default_state.id);
 
-        let mut nbt = pumpkin_nbt::compound::NbtCompound::new();
+        let mut nbt = sculith_nbt::compound::NbtCompound::new();
         nbt.put_string("id", "minecraft:chest".to_string());
-        let mut custom = pumpkin_nbt::compound::NbtCompound::new();
+        let mut custom = sculith_nbt::compound::NbtCompound::new();
         let private_marker = "sculith_private_block_fixture";
         custom.put_string("unshared", private_marker.to_string());
         for tag in [

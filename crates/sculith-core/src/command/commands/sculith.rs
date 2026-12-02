@@ -3,7 +3,7 @@ use crate::command::{
     context::command_context::CommandContext,
     node::{CommandExecutor, CommandExecutorResult, dispatcher::CommandDispatcher},
 };
-use pumpkin_data::packet::CURRENT_MC_VERSION;
+use sculith_data::packet::CURRENT_MC_VERSION;
 use sculith_util::{
     PermissionLvl,
     permission::{Permission, PermissionDefault, PermissionRegistry},

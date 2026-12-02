@@ -9,19 +9,19 @@ use crate::block::{
     OnStateReplacedArgs, PathComputationType, PlacedArgs, UseWithItemArgs,
 };
 use crate::world::World;
-use pumpkin_data::block_properties::LecternLikeProperties;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::world::WorldEvent;
-use pumpkin_data::{Block, BlockDirection, BlockState, BlockStateId, tag, translation};
-use pumpkin_inventory::Inventory;
-use pumpkin_inventory::lectern_screen_handler::{LecternController, LecternScreenHandler};
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
-use pumpkin_inventory::screen_handler::{
+use sculith_data::block_properties::LecternLikeProperties;
+use sculith_data::game_event::GameEvent;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::Taggable;
+use sculith_data::world::WorldEvent;
+use sculith_data::{Block, BlockDirection, BlockState, BlockStateId, tag, translation};
+use sculith_inventory::Inventory;
+use sculith_inventory::lectern_screen_handler::{LecternController, LecternScreenHandler};
+use sculith_inventory::player::player_inventory::PlayerInventory;
+use sculith_inventory::screen_handler::{
     InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_util::text::TextComponent;
 use sculith_world::tick::TickPriority;
@@ -88,14 +88,14 @@ impl ScreenHandlerFactory for LecternScreenFactory {
     }
 
     fn get_display_name(&self) -> TextComponent {
-        pumpkin_macros::translate_cross!(
+        sculith_macros::translate_cross!(
             translation::java::CONTAINER_LECTERN,
             translation::bedrock::TILE_LECTERN_NAME
         )
     }
 }
 
-#[pumpkin_block("minecraft:lectern")]
+#[sculith_block("minecraft:lectern")]
 pub struct LecternBlock;
 
 impl LecternBlock {
@@ -169,8 +169,8 @@ impl BlockBehaviour for LecternBlock {
         })
         .map_or(BlockActionResult::Consume, |factory| {
             args.player.increment_stat(
-                pumpkin_data::statistic::StatisticCategory::Custom,
-                pumpkin_data::statistic::CustomStatistic::InteractWithLectern as i32,
+                sculith_data::statistic::StatisticCategory::Custom,
+                sculith_data::statistic::CustomStatistic::InteractWithLectern as i32,
                 1,
             );
 

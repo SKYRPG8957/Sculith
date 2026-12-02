@@ -6,7 +6,7 @@ use crate::{
     server::Server,
 };
 use arc_swap::ArcSwap;
-use pumpkin_auth::jwt::AuthError;
+use sculith_auth::jwt::AuthError;
 use sculith_protocol::bedrock::{
     client::{
         network_settings::CNetworkSettings, play_status::CPlayStatus,
@@ -72,12 +72,12 @@ async fn verify_oidc_token_path(
     server: &Server,
     token: &str,
     self_signed: bool,
-) -> Result<pumpkin_auth::jwt::PlayerClaims, LoginError> {
+) -> Result<sculith_auth::jwt::PlayerClaims, LoginError> {
     let token = token.to_string();
     let (tx, rx) = tokio::sync::oneshot::channel();
     if self_signed {
         server.compute_pool.spawn(move || {
-            let res = pumpkin_auth::jwt::verify_oidc_token_self_signed(&token)
+            let res = sculith_auth::jwt::verify_oidc_token_self_signed(&token)
                 .map_err(LoginError::ChainValidationFailed);
             let _ = tx.send(res);
         });
@@ -89,7 +89,7 @@ async fn verify_oidc_token_path(
             .clone();
 
         server.compute_pool.spawn(move || {
-            let res = pumpkin_auth::jwt::verify_oidc_token(&token, &issuer, &jwks)
+            let res = sculith_auth::jwt::verify_oidc_token(&token, &issuer, &jwks)
                 .map_err(LoginError::ChainValidationFailed);
             let _ = tx.send(res);
         });

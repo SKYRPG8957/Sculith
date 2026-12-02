@@ -1,5 +1,5 @@
-use pumpkin_data::block_properties::{Axis, PaleOakWoodLikeProperties};
-use pumpkin_data::{BlockDirection, BlockState, BlockStateId};
+use sculith_data::block_properties::{Axis, PaleOakWoodLikeProperties};
+use sculith_data::{BlockDirection, BlockState, BlockStateId};
 use sculith_util::math::int_provider::IntProvider;
 use sculith_util::math::position::BlockPos;
 use sculith_util::random::{RandomGenerator, RandomImpl};

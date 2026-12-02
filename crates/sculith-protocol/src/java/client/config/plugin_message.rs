@@ -1,7 +1,7 @@
 use std::io::Write;
 
-use pumpkin_data::packet::clientbound::config::CUSTOM_PAYLOAD;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::config::CUSTOM_PAYLOAD;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 use crate::{

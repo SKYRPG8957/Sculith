@@ -2,14 +2,14 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI8, Ordering::Relaxed};
 
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::tracked_data;
-use pumpkin_data::world::WorldEvent;
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::damage::DamageType;
+use sculith_data::entity::EntityType;
+use sculith_data::sound::Sound;
+use sculith_data::tag::{self, Taggable};
+use sculith_data::tracked_data;
+use sculith_data::world::WorldEvent;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::chunk::ChunkHeightmapType;
@@ -320,7 +320,7 @@ impl CustomSound for BatEntity {
 mod tests {
     use super::*;
     use crate::entity::ai::test_support::world;
-    use pumpkin_data::entity::EntityType;
+    use sculith_data::entity::EntityType;
 
     #[tokio::test]
     async fn bat_flags_preserve_other_bits_when_resting_changes()
@@ -354,7 +354,7 @@ mod tests {
         use crate::block::blocks::redstone::pressure_plate::{
             PressurePlate, plate::PressurePlateBlock, weighted::WeightedPressurePlateBlock,
         };
-        use pumpkin_data::Block;
+        use sculith_data::Block;
 
         let folder = tempfile::tempdir()?;
         let world = world(&folder);

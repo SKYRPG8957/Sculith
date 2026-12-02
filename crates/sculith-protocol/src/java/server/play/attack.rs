@@ -2,8 +2,8 @@ use crate::{
     ServerPacket,
     ser::{NetworkReadExt, ReadingError},
 };
-use pumpkin_data::packet::serverbound::play::ATTACK;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::ATTACK;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 use crate::codec::var_int::VarInt;

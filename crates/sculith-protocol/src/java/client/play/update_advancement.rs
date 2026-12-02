@@ -1,9 +1,9 @@
 use crate::codec::item_stack_seralizer::ItemStackTemplateSerializer;
 use crate::codec::var_int::VarInt;
-use pumpkin_data::Advancement;
-use pumpkin_data::advancement_data::AdvancementProgressData;
-use pumpkin_data::packet::clientbound::play::UPDATE_ADVANCEMENTS;
-use pumpkin_macros::java_packet;
+use sculith_data::Advancement;
+use sculith_data::advancement_data::AdvancementProgressData;
+use sculith_data::packet::clientbound::play::UPDATE_ADVANCEMENTS;
+use sculith_macros::java_packet;
 use sculith_util::identifier::Identifier;
 
 use crate::ClientPacket;

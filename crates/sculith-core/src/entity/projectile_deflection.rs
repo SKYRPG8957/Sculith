@@ -1,6 +1,6 @@
 use crate::entity::{Entity, EntityBase};
-use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
+use sculith_data::sound::Sound;
+use sculith_data::tag::{self, Taggable};
 use sculith_util::math::vector3::Vector3;
 use std::sync::atomic::Ordering;
 use uuid::Uuid;

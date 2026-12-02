@@ -2,15 +2,15 @@ use std::sync::Arc;
 
 use crate::block::entities::{has_block_block_entity, piston::PistonBlockEntity};
 use crate::entity::EntityBase;
-use pumpkin_data::BlockId;
-use pumpkin_data::{
+use rand::RngExt;
+use rustc_hash::FxHashMap;
+use sculith_data::BlockId;
+use sculith_data::{
     Block, BlockDirection, BlockState, BlockStateId, FacingExt,
     block_properties::{MovingPistonLikeProperties, PistonHeadLikeProperties, PistonType},
     block_state::PistonBehavior,
     sound::{Sound, SoundCategory},
 };
-use rand::RngExt;
-use rustc_hash::FxHashMap;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::BlockFlags;
 
@@ -24,7 +24,7 @@ use crate::{
 
 use super::PistonHandler;
 
-pub(crate) type PistonProps = pumpkin_data::block_properties::StickyPistonLikeProperties;
+pub(crate) type PistonProps = sculith_data::block_properties::StickyPistonLikeProperties;
 
 pub struct PistonBlock;
 
@@ -65,9 +65,9 @@ impl PistonBlock {
             return false;
         }
         match state.piston_behavior {
-            pumpkin_data::block_state::PistonBehavior::Destroy => return can_break,
-            pumpkin_data::block_state::PistonBehavior::Block => return false,
-            pumpkin_data::block_state::PistonBehavior::PushOnly => return dir == piston_dir,
+            sculith_data::block_state::PistonBehavior::Destroy => return can_break,
+            sculith_data::block_state::PistonBehavior::Block => return false,
+            sculith_data::block_state::PistonBehavior::PushOnly => return dir == piston_dir,
             _ => {}
         }
         !has_block_block_entity(block)
@@ -166,7 +166,7 @@ impl PistonBlock {
                 pitch,
             );
             world.emit_game_event(
-                pumpkin_data::game_event::GameEvent::BlockActivate.name(),
+                sculith_data::game_event::GameEvent::BlockActivate.name(),
                 pos.to_centered_f64(),
             );
             return true;
@@ -275,7 +275,7 @@ impl PistonBlock {
             pitch,
         );
         world.emit_game_event(
-            pumpkin_data::game_event::GameEvent::BlockDeactivate.name(),
+            sculith_data::game_event::GameEvent::BlockDeactivate.name(),
             pos.to_centered_f64(),
         );
         true

@@ -1,4 +1,4 @@
-use pumpkin_macros::Event;
+use sculith_macros::Event;
 
 /// The reason a [`ServerLoadEvent`] fired.
 #[derive(Clone, Copy, Debug)]

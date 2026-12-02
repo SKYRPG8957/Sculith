@@ -1,10 +1,10 @@
-use pumpkin_data::{
+use rand::RngExt;
+use sculith_data::{
     Block, BlockDirection, BlockStateId,
     block_properties::{BambooLeaves, BambooLikeProperties},
     tag::Taggable,
 };
-use pumpkin_macros::pumpkin_block;
-use rand::RngExt;
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::{BlockAccessor, BlockFlags};
 
@@ -12,7 +12,7 @@ use crate::block::{
     BlockBehaviour, CanPlaceAtArgs, GetStateForNeighborUpdateArgs, blocks::plant::PlantBlockBase,
 };
 
-#[pumpkin_block("minecraft:bamboo_sapling")]
+#[sculith_block("minecraft:bamboo_sapling")]
 pub struct BambooSaplingBlock;
 
 impl BlockBehaviour for BambooSaplingBlock {
@@ -77,6 +77,6 @@ impl PlantBlockBase for BambooSaplingBlock {
 
     fn can_plant_on_top(&self, block_accessor: &dyn BlockAccessor, pos: &BlockPos) -> bool {
         let block = block_accessor.get_block(pos);
-        block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_SUPPORTS_BAMBOO)
+        block.has_tag(&sculith_data::tag::Block::MINECRAFT_SUPPORTS_BAMBOO)
     }
 }

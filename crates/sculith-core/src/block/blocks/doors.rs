@@ -1,13 +1,13 @@
-use pumpkin_data::BlockDirection;
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::Axis;
-use pumpkin_data::block_properties::DoorHinge;
-use pumpkin_data::block_properties::DoubleBlockHalf;
-use pumpkin_data::block_properties::HorizontalFacing;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockState, tag};
-use pumpkin_macros::pumpkin_block_from_tag;
+use sculith_data::BlockDirection;
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::Axis;
+use sculith_data::block_properties::DoorHinge;
+use sculith_data::block_properties::DoubleBlockHalf;
+use sculith_data::block_properties::HorizontalFacing;
+use sculith_data::sound::Sound;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockState, tag};
+use sculith_macros::sculith_block_from_tag;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::world::BlockAccessor;
@@ -31,7 +31,7 @@ use sculith_util::GameMode;
 
 use super::BlockToggle;
 
-type DoorProperties = pumpkin_data::block_properties::OakDoorLikeProperties;
+type DoorProperties = sculith_data::block_properties::OakDoorLikeProperties;
 
 fn other_half(position: BlockPos, half: DoubleBlockHalf) -> BlockPos {
     match half {
@@ -178,7 +178,7 @@ fn get_hinge(
     }
 }
 
-#[pumpkin_block_from_tag("minecraft:doors")]
+#[sculith_block_from_tag("minecraft:doors")]
 pub struct DoorBlock;
 
 impl DoorBlock {

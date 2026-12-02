@@ -1,9 +1,9 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use criterion::{BatchSize, Criterion, criterion_group, criterion_main};
-use pumpkin_data::BlockStateId;
-use pumpkin_data::dimension::Dimension;
 use sculith_config::lighting::LightingEngineConfig;
+use sculith_data::BlockStateId;
+use sculith_data::dimension::Dimension;
 use sculith_util::world_seed::Seed;
 use sculith_world::ProtoChunk;
 use sculith_world::chunk_system::{Cache, Chunk, StagedChunkEnum, generate_single_chunk};
@@ -19,8 +19,8 @@ struct BlockRegistry;
 impl WorldPortalExt for BlockRegistry {
     fn can_place_at(
         &self,
-        _block: &pumpkin_data::Block,
-        _state: &pumpkin_data::BlockState,
+        _block: &sculith_data::Block,
+        _state: &sculith_data::BlockState,
         _block_accessor: &dyn sculith_world::world::BlockAccessor,
         _block_pos: &sculith_util::math::position::BlockPos,
     ) -> bool {
@@ -29,26 +29,26 @@ impl WorldPortalExt for BlockRegistry {
 
     fn mirror(
         &self,
-        block: &pumpkin_data::Block,
+        block: &sculith_data::Block,
         state_id: BlockStateId,
-        mirror: pumpkin_data::Mirror,
-    ) -> &'static pumpkin_data::BlockState {
+        mirror: sculith_data::Mirror,
+    ) -> &'static sculith_data::BlockState {
         block.mirror(state_id, mirror)
     }
 
     fn rotate(
         &self,
-        block: &pumpkin_data::Block,
+        block: &sculith_data::Block,
         state_id: BlockStateId,
-        rotation: pumpkin_data::Rotation,
-    ) -> &'static pumpkin_data::BlockState {
+        rotation: sculith_data::Rotation,
+    ) -> &'static sculith_data::BlockState {
         block.rotate(state_id, rotation)
     }
 
     fn spawn_mobs_for_chunk_generation(
         &self,
         _cache: &mut dyn sculith_world::generation::proto_chunk::GenerationCache,
-        _biome: &'static pumpkin_data::chunk::Biome,
+        _biome: &'static sculith_data::chunk::Biome,
         _chunk_x: i32,
         _chunk_z: i32,
     ) {

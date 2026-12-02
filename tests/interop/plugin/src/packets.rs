@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use pumpkin_plugin_api::{
+use sculith_plugin_api::{
     events::{EventData, PacketSentEvent},
     wit::pumpkin::plugin::{player::Player, sounds::SoundCategory},
 };

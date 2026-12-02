@@ -1,4 +1,4 @@
-use pumpkin_data::{Block, BlockState, block_properties::PaleHangingMossLikeProperties};
+use sculith_data::{Block, BlockState, block_properties::PaleHangingMossLikeProperties};
 use sculith_util::{
     math::position::BlockPos,
     random::{RandomGenerator, RandomImpl},

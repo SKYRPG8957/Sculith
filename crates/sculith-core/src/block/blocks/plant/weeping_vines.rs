@@ -4,9 +4,9 @@ use crate::block::{
     OnPlaceArgs, OnScheduledTickArgs, RandomTickArgs,
 };
 use crate::world::World;
-use pumpkin_data::block_properties::WeepingVinesProperties;
-use pumpkin_data::{Block, BlockDirection, BlockId, BlockStateId};
 use rand::RngExt;
+use sculith_data::block_properties::WeepingVinesProperties;
+use sculith_data::{Block, BlockDirection, BlockId, BlockStateId};
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::{BlockAccessor, BlockFlags};

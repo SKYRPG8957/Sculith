@@ -3,7 +3,7 @@ use crate::{
     codec::{var_int::VarInt, var_uint::VarUInt},
     serial::{PacketRead, PacketWrite},
 };
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use std::io::{Error, ErrorKind, Read, Write};
 use uuid::Uuid;
 
@@ -353,7 +353,7 @@ impl PacketWrite for BedrockRecipe {
 }
 
 /// Sent by the server to send all crafting and smelting recipes available in the world.
-#[packet(pumpkin_data::bedrock_packet::CRAFTING_DATA)]
+#[packet(sculith_data::bedrock_packet::CRAFTING_DATA)]
 pub struct CCraftingData {
     /// Additional shaped and shapeless recipes (or incremental recipes when `clean_recipes` is false).
     pub recipes: Vec<BedrockRecipe>,
@@ -381,21 +381,21 @@ impl PacketWrite for CCraftingData {
             .collect::<Vec<_>>();
 
         if self.clean_recipes {
-            VarUInt(pumpkin_data::bedrock_recipe::SHAPED_COUNT + shaped.len() as u32)
+            VarUInt(sculith_data::bedrock_recipe::SHAPED_COUNT + shaped.len() as u32)
                 .write(writer)?;
-            writer.write_all(pumpkin_data::bedrock_recipe::SHAPED_RECIPES)?;
+            writer.write_all(sculith_data::bedrock_recipe::SHAPED_RECIPES)?;
             for recipe in shaped {
                 recipe.write(writer)?;
             }
 
-            VarUInt(pumpkin_data::bedrock_recipe::SHAPELESS_COUNT + shapeless.len() as u32)
+            VarUInt(sculith_data::bedrock_recipe::SHAPELESS_COUNT + shapeless.len() as u32)
                 .write(writer)?;
-            writer.write_all(pumpkin_data::bedrock_recipe::SHAPELESS_RECIPES)?;
+            writer.write_all(sculith_data::bedrock_recipe::SHAPELESS_RECIPES)?;
             for recipe in shapeless {
                 recipe.write(writer)?;
             }
 
-            writer.write_all(pumpkin_data::bedrock_recipe::TAIL_SECTIONS)?;
+            writer.write_all(sculith_data::bedrock_recipe::TAIL_SECTIONS)?;
         } else {
             VarUInt(shaped.len() as u32).write(writer)?;
             for recipe in shaped {
@@ -422,7 +422,7 @@ impl PacketWrite for CCraftingData {
 
 /// All recipe tables carried by a Bedrock crafting data packet.
 #[derive(PacketRead)]
-#[packet(pumpkin_data::bedrock_packet::CRAFTING_DATA)]
+#[packet(sculith_data::bedrock_packet::CRAFTING_DATA)]
 pub struct CCraftingDataPayload {
     pub shaped: Vec<BedrockShapedRecipe>,
     pub shapeless: Vec<BedrockShapelessRecipe>,
@@ -667,7 +667,7 @@ mod tests {
             stack_size,
             aux_value: VarUInt(0),
             block_runtime_id: VarInt(0),
-            nbt_data: pumpkin_nbt::Nbt::default(),
+            nbt_data: sculith_nbt::Nbt::default(),
             place_on_blocks: Vec::new(),
             destroy_blocks: Vec::new(),
             shield_blocking_tick: 0,
@@ -701,7 +701,7 @@ mod tests {
 
     fn assert_tail_sections(cursor: &mut Cursor<&[u8]>, expected_next_net_id: u32) {
         let multi_len = VarUInt::read(cursor).unwrap().0;
-        assert_eq!(multi_len, pumpkin_data::bedrock_recipe::MULTI_COUNT);
+        assert_eq!(multi_len, sculith_data::bedrock_recipe::MULTI_COUNT);
         let mut multi_uuids = Vec::new();
         for _ in 0..multi_len {
             multi_uuids.push(read_bedrock_uuid(cursor));
@@ -714,7 +714,7 @@ mod tests {
         let user_data_len = VarUInt::read(cursor).unwrap().0;
         assert_eq!(
             user_data_len,
-            pumpkin_data::bedrock_recipe::USER_DATA_SHAPELESS_COUNT
+            sculith_data::bedrock_recipe::USER_DATA_SHAPELESS_COUNT
         );
         for _ in 0..user_data_len {
             let _ = read_shapeless(cursor);
@@ -726,7 +726,7 @@ mod tests {
         let smithing_transform_len = VarUInt::read(cursor).unwrap().0;
         assert_eq!(
             smithing_transform_len,
-            pumpkin_data::bedrock_recipe::SMITHING_TRANSFORM_COUNT
+            sculith_data::bedrock_recipe::SMITHING_TRANSFORM_COUNT
         );
         for _ in 0..smithing_transform_len {
             let _id = read_str(cursor);
@@ -741,7 +741,7 @@ mod tests {
         let smithing_trim_len = VarUInt::read(cursor).unwrap().0;
         assert_eq!(
             smithing_trim_len,
-            pumpkin_data::bedrock_recipe::SMITHING_TRIM_COUNT
+            sculith_data::bedrock_recipe::SMITHING_TRIM_COUNT
         );
         let mut max_static_net_id = 0;
         for _ in 0..smithing_trim_len {
@@ -757,7 +757,7 @@ mod tests {
         let potion_mix_len = VarUInt::read(cursor).unwrap().0;
         assert_eq!(
             potion_mix_len,
-            pumpkin_data::bedrock_recipe::POTION_MIX_COUNT
+            sculith_data::bedrock_recipe::POTION_MIX_COUNT
         );
         for _ in 0..(potion_mix_len * 6) {
             let _ = VarInt::read(cursor).unwrap().0;
@@ -766,7 +766,7 @@ mod tests {
         let container_mix_len = VarUInt::read(cursor).unwrap().0;
         assert_eq!(
             container_mix_len,
-            pumpkin_data::bedrock_recipe::CONTAINER_MIX_COUNT
+            sculith_data::bedrock_recipe::CONTAINER_MIX_COUNT
         );
         for _ in 0..(container_mix_len * 3) {
             let _ = VarInt::read(cursor).unwrap().0;
@@ -777,7 +777,7 @@ mod tests {
 
     #[test]
     fn full_bedrock_crafting_data_wire_payload_decodes_cleanly() {
-        let dynamic_net_id = pumpkin_data::bedrock_recipe::NEXT_RECIPE_NETWORK_ID;
+        let dynamic_net_id = sculith_data::bedrock_recipe::NEXT_RECIPE_NETWORK_ID;
         let packet = CCraftingData {
             recipes: sample_dynamic_recipes(dynamic_net_id),
             clean_recipes: true,
@@ -788,7 +788,7 @@ mod tests {
         let mut cursor = Cursor::new(encoded.as_slice());
 
         let shaped_len = VarUInt::read(&mut cursor).unwrap().0;
-        assert_eq!(shaped_len, pumpkin_data::bedrock_recipe::SHAPED_COUNT + 1);
+        assert_eq!(shaped_len, sculith_data::bedrock_recipe::SHAPED_COUNT + 1);
         let mut last_shaped_id = 0;
         for _ in 0..shaped_len {
             last_shaped_id = read_shaped(&mut cursor);
@@ -798,7 +798,7 @@ mod tests {
         let shapeless_len = VarUInt::read(&mut cursor).unwrap().0;
         assert_eq!(
             shapeless_len,
-            pumpkin_data::bedrock_recipe::SHAPELESS_COUNT + 1
+            sculith_data::bedrock_recipe::SHAPELESS_COUNT + 1
         );
         let mut last_shapeless_id = 0;
         for _ in 0..shapeless_len {

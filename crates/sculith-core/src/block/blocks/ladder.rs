@@ -2,17 +2,17 @@ use crate::block::{
     BlockBehaviour, BlockIsReplacing, CanPlaceAtArgs, GetStateForNeighborUpdateArgs, OnPlaceArgs,
 };
 use crate::entity::EntityBase;
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::{Facing, LadderLikeProperties};
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::{Block, BlockDirection, FacingExt, HorizontalFacingExt};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::{Facing, LadderLikeProperties};
+use sculith_data::fluid::Fluid;
+use sculith_data::{Block, BlockDirection, FacingExt, HorizontalFacingExt};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::BlockAccessor;
 
-#[pumpkin_block("minecraft:ladder")]
+#[sculith_block("minecraft:ladder")]
 pub struct LadderBlock;
 
 impl BlockBehaviour for LadderBlock {

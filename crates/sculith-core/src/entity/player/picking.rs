@@ -1,7 +1,7 @@
 use std::sync::{Arc, atomic::Ordering};
 
-use pumpkin_data::{data_component_impl::EquipmentSlot, item_stack::ItemStack};
-use pumpkin_inventory::{player::player_inventory::PlayerInventory, screen_handler::ScreenHandler};
+use sculith_data::{data_component_impl::EquipmentSlot, item_stack::ItemStack};
+use sculith_inventory::{player::player_inventory::PlayerInventory, screen_handler::ScreenHandler};
 use sculith_protocol::{
     bedrock::{
         client::{inventory_content::CInventoryContent, player_hotbar::CPlayerHotbar},

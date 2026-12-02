@@ -1,7 +1,7 @@
 use std::sync::LazyLock;
 
-use pumpkin_data::game_rules::{GameRule, GameRuleRegistry, GameRuleValue};
 use rustc_hash::FxHashSet;
+use sculith_data::game_rules::{GameRule, GameRuleRegistry, GameRuleValue};
 use sculith_util::PermissionLvl;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use sculith_util::text::TextComponent;

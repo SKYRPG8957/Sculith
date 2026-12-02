@@ -1,10 +1,10 @@
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::serial::PacketRead;
 
 /// Sent when a player picks a targeted entity.
 #[derive(Debug, PacketRead)]
-#[packet(pumpkin_data::bedrock_packet::ACTOR_PICK_REQUEST)]
+#[packet(sculith_data::bedrock_packet::ACTOR_PICK_REQUEST)]
 pub struct SActorPickRequest {
     /// Unlike most actor IDs, this field is a fixed little-endian integer.
     pub entity_unique_id: i64,

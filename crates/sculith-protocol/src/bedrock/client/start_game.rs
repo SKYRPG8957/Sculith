@@ -5,14 +5,14 @@ use crate::{
     codec::{var_int::VarInt, var_long::VarLong, var_uint::VarUInt, var_ulong::VarULong},
     serial::{PacketRead, PacketWrite},
 };
-use pumpkin_macros::packet;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_macros::packet;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 use uuid::Uuid;
 
 /// Sent by the server to initialize the client's world, spawn coordinates, gamerules, and entity runtime ID.
 #[derive(PacketRead, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::START_GAME)]
+#[packet(sculith_data::bedrock_packet::START_GAME)]
 pub struct CStartGame {
     /// Persistent unique ID of the player entity across sessions.
     pub entity_id: VarLong,

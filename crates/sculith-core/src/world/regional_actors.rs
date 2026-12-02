@@ -6,8 +6,8 @@ use std::{
 };
 
 use dashmap::try_result::TryResult;
-use pumpkin_data::entity::EntityType;
 use rustc_hash::{FxHashMap, FxHashSet};
+use sculith_data::entity::EntityType;
 use sculith_util::math::vector2::Vector2;
 
 use crate::{
@@ -687,14 +687,14 @@ mod tests {
         time::{Duration, Instant},
     };
 
-    use pumpkin_data::{
-        Block, BlockStateId, effect::StatusEffect, entity::EntityType, item::Item,
-        item_stack::ItemStack, potion::Effect,
-    };
-    use pumpkin_nbt::NbtCompound;
     use sculith_config::{
         AdvancedConfiguration, BasicConfiguration, telemetry::TelemetryConfig, world::WorldPreset,
     };
+    use sculith_data::{
+        Block, BlockStateId, effect::StatusEffect, entity::EntityType, item::Item,
+        item_stack::ItemStack, potion::Effect,
+    };
+    use sculith_nbt::NbtCompound;
     use sculith_util::math::{position::BlockPos, vector3::Vector3};
     use sculith_world::chunk::ChunkData;
 
@@ -1215,7 +1215,7 @@ mod tests {
 
     #[tokio::test]
     async fn falling_livestock_shares_the_motion_deadline_with_its_world() {
-        use pumpkin_data::Block;
+        use sculith_data::Block;
         use sculith_util::math::{boundingbox::BoundingBox, position::BlockPos};
         use sculith_world::world::BlockFlags;
 
@@ -1307,7 +1307,7 @@ mod tests {
 
     #[tokio::test]
     async fn stationary_livestock_matures_with_its_region_and_updates_the_index() {
-        use pumpkin_data::Block;
+        use sculith_data::Block;
         use sculith_util::math::{boundingbox::BoundingBox, position::BlockPos};
         use sculith_world::world::BlockFlags;
 

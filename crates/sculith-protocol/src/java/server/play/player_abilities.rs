@@ -1,5 +1,5 @@
-use pumpkin_data::packet::serverbound::play::PLAYER_ABILITIES;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::PLAYER_ABILITIES;
+use sculith_macros::java_packet;
 
 // The vanilla client sends this packet when the player starts/stops flying. Bitmask 0x02 is set when the player is flying.
 

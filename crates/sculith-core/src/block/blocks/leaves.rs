@@ -1,8 +1,8 @@
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockState, BlockStateId, block_properties::OakLeavesLikeProperties,
     tag, tag::Taggable,
 };
-use pumpkin_macros::pumpkin_block_from_tag;
+use sculith_macros::sculith_block_from_tag;
 use sculith_util::math::position::BlockPos;
 use sculith_world::{
     tick::TickPriority,
@@ -18,7 +18,7 @@ use crate::world::loot::LootContextParameters;
 
 pub const DECAY_DISTANCE: u8 = 7;
 
-#[pumpkin_block_from_tag("minecraft:leaves")]
+#[sculith_block_from_tag("minecraft:leaves")]
 pub struct LeavesBlock;
 
 #[must_use]
@@ -68,9 +68,9 @@ impl BlockBehaviour for LeavesBlock {
         let current_props = OakLeavesLikeProperties::from_state_id(args.state_id);
         if current_props.waterlogged {
             args.world.schedule_fluid_tick(
-                &pumpkin_data::fluid::Fluid::WATER,
+                &sculith_data::fluid::Fluid::WATER,
                 *args.position,
-                pumpkin_data::fluid::Fluid::WATER.flow_speed as u8,
+                sculith_data::fluid::Fluid::WATER.flow_speed as u8,
                 TickPriority::Normal,
             );
         }

@@ -3,14 +3,14 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-use pumpkin_data::BlockState;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::BlockState;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::{self, Taggable};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 
 use crate::entity::{
@@ -85,7 +85,7 @@ impl GoatEntity {
         self.is_screaming.store(screaming, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::goat::DATA_IS_SCREAMING_GOAT,
+            sculith_data::tracked_data::goat::DATA_IS_SCREAMING_GOAT,
             screaming,
         );
     }
@@ -99,7 +99,7 @@ impl GoatEntity {
         self.has_left_horn.store(has_horn, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::goat::DATA_HAS_LEFT_HORN,
+            sculith_data::tracked_data::goat::DATA_HAS_LEFT_HORN,
             has_horn,
         );
     }
@@ -113,7 +113,7 @@ impl GoatEntity {
         self.has_right_horn.store(has_horn, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::goat::DATA_HAS_RIGHT_HORN,
+            sculith_data::tracked_data::goat::DATA_HAS_RIGHT_HORN,
             has_horn,
         );
     }
@@ -187,18 +187,18 @@ impl Mob for GoatEntity {
         let entity = self.get_entity();
         let is_baby = entity.age.load(Ordering::Relaxed) < 0;
         if is_baby {
-            entity.set_synced_data(pumpkin_data::tracked_data::goat::DATA_BABY_ID, true);
+            entity.set_synced_data(sculith_data::tracked_data::goat::DATA_BABY_ID, true);
         }
         entity.set_synced_data(
-            pumpkin_data::tracked_data::goat::DATA_IS_SCREAMING_GOAT,
+            sculith_data::tracked_data::goat::DATA_IS_SCREAMING_GOAT,
             self.is_screaming(),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::goat::DATA_HAS_LEFT_HORN,
+            sculith_data::tracked_data::goat::DATA_HAS_LEFT_HORN,
             self.has_left_horn(),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::goat::DATA_HAS_RIGHT_HORN,
+            sculith_data::tracked_data::goat::DATA_HAS_RIGHT_HORN,
             self.has_right_horn(),
         );
     }

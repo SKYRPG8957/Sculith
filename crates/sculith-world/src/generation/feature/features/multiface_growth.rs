@@ -1,4 +1,4 @@
-use pumpkin_data::{Block, BlockDirection, BlockState, block_properties::GlowLichenLikeProperties};
+use sculith_data::{Block, BlockDirection, BlockState, block_properties::GlowLichenLikeProperties};
 use sculith_util::{
     math::position::BlockPos,
     random::{RandomGenerator, RandomImpl},
@@ -7,13 +7,13 @@ use sculith_util::{
 use crate::generation::proto_chunk::GenerationCache;
 
 pub struct MultifaceGrowthFeature {
-    pub place_block: pumpkin_data::BlockId,
+    pub place_block: sculith_data::BlockId,
     pub search_range: i32,
     pub can_place_on_floor: bool,
     pub can_place_on_ceiling: bool,
     pub can_place_on_wall: bool,
     pub chance_of_spreading: f32,
-    pub can_be_placed_on: Vec<pumpkin_data::BlockId>,
+    pub can_be_placed_on: Vec<sculith_data::BlockId>,
 }
 
 impl MultifaceGrowthFeature {
@@ -23,7 +23,7 @@ impl MultifaceGrowthFeature {
         chunk: &mut T,
         _min_y: i8,
         _height: u16,
-        _feature: pumpkin_data::placed_feature::PlacedFeature,
+        _feature: sculith_data::placed_feature::PlacedFeature,
         random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> bool {

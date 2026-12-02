@@ -1,5 +1,5 @@
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use sculith_data::item_stack::ItemStack;
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_util::math::position::BlockPos;
 
 /// Fluent builder for constructing Bedrock block-actor NBT compounds.

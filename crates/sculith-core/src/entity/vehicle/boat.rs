@@ -9,15 +9,15 @@ use crate::entity::{Entity, EntityBase, living::LivingEntity};
 use crate::server::Server;
 use crate::world::game_event::GameEventContext;
 
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::data_component_impl::CustomNameImpl;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::translation;
-use pumpkin_inventory::Inventory;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::damage::DamageType;
+use sculith_data::data_component_impl::CustomNameImpl;
+use sculith_data::entity::EntityType;
+use sculith_data::game_event::GameEvent;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::translation;
+use sculith_inventory::Inventory;
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::bedrock::client::set_actor_data::{
     MetadataValue, SyncedActorDataList, entity_data_flag, entity_data_key,
 };
@@ -122,8 +122,8 @@ impl BoatEntity {
 
         self.vehicle.entity.send_meta_data(
             &[
-                Metadata::new(pumpkin_data::tracked_data::boat::ID_PADDLE_LEFT, left),
-                Metadata::new(pumpkin_data::tracked_data::boat::ID_PADDLE_RIGHT, right),
+                Metadata::new(sculith_data::tracked_data::boat::ID_PADDLE_LEFT, left),
+                Metadata::new(sculith_data::tracked_data::boat::ID_PADDLE_RIGHT, right),
             ],
             None,
         );

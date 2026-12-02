@@ -7,7 +7,7 @@ use std::io::Write;
 /// Writes an NBT compound tag to the writer, formatted appropriately for the target Minecraft version.
 pub fn write_compound_nbt(
     mut write: impl Write,
-    comp: &pumpkin_nbt::compound::NbtCompound,
+    comp: &sculith_nbt::compound::NbtCompound,
     version: JavaMinecraftVersion,
 ) -> Result<(), WritingError> {
     write.write_compound_nbt_with_version(Some(comp), &version)

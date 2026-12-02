@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::translation;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::translation;
 use sculith_util::PermissionLvl;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use sculith_util::text::TextComponent;

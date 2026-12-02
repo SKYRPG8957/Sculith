@@ -6,9 +6,9 @@ use std::{
 };
 
 use dashmap::try_result::TryResult;
-use pumpkin_data::entity::EntityType;
-use pumpkin_nbt::compound::NbtCompound;
 use rustc_hash::{FxHashMap, FxHashSet};
+use sculith_data::entity::EntityType;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::{position::BlockPos, vector2::Vector2, vector3::Vector3};
 use sculith_world::{
     chunk::{ChunkEntityData, io::Dirtiable},
@@ -865,10 +865,10 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::{effect::StatusEffect, item::Item, item_stack::ItemStack, potion::Effect};
     use sculith_config::{
         AdvancedConfiguration, BasicConfiguration, telemetry::TelemetryConfig, world::WorldPreset,
     };
+    use sculith_data::{effect::StatusEffect, item::Item, item_stack::ItemStack, potion::Effect};
     use std::{
         any::Any,
         sync::atomic::AtomicBool,

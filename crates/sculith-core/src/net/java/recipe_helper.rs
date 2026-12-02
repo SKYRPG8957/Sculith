@@ -1,7 +1,7 @@
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::recipes::RecipeIngredientTypes;
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::recipes::RecipeIngredientTypes;
+use sculith_inventory::player::player_inventory::PlayerInventory;
 use sculith_protocol::codec::recipe::OwnedRecipeIngredient;
 
 #[derive(Clone, Copy)]

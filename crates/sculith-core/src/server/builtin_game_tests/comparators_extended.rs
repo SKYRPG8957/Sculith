@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     Block,
     block_properties::{
         CakeLikeProperties, ComparatorLikeProperties, ComposterLikeProperties,
@@ -8,7 +8,7 @@ use pumpkin_data::{
         WaterCauldronLikeProperties, WestRedstone,
     },
 };
-use pumpkin_gametest::{GameTestHelper, GameTestResult};
+use sculith_gametest::{GameTestHelper, GameTestResult};
 use sculith_util::math::position::BlockPos;
 
 use super::build_stone_floor;

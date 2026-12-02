@@ -2,8 +2,8 @@ use crate::{
     ClientPacket, ServerPacket,
     ser::{NetworkReadExt, NetworkReadSliceExt, NetworkWriteExt, ReadingError, WritingError},
 };
-use pumpkin_data::packet::clientbound::play::DEBUG_CHUNK_VALUE;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::DEBUG_CHUNK_VALUE;
+use sculith_macros::java_packet;
 use sculith_util::{math::vector2::Vector2, version::JavaMinecraftVersion};
 
 #[java_packet(DEBUG_CHUNK_VALUE)]

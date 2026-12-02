@@ -1,9 +1,9 @@
 use std::sync::{Arc, Mutex};
 
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::environment_attribute::DayTimeline;
-use pumpkin_data::tag::{self, Taggable};
 use rand::RngExt;
+use sculith_data::entity::EntityType;
+use sculith_data::environment_attribute::DayTimeline;
+use sculith_data::tag::{self, Taggable};
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::chunk::ChunkHeightmapType;

@@ -1,13 +1,13 @@
 // Last verified for v2169
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use sculith_util::math::vector3::Vector3;
 
 use crate::{codec::var_ulong::VarULong, serial::PacketWrite};
 
 /// Sent by the server to set the movement velocity of an entity (e.g. knockback or explosion velocity).
 #[derive(PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::SET_ACTOR_MOTION)]
+#[packet(sculith_data::bedrock_packet::SET_ACTOR_MOTION)]
 pub struct CSetActorMotion {
     /// Runtime entity ID of the target actor.
     pub target_runtime_id: VarULong,

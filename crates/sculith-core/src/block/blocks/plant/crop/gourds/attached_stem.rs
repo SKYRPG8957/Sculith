@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockId, BlockStateId,
     block_properties::{WallTorchLikeProperties, WheatLikeProperties},
     tag::{self, Taggable},

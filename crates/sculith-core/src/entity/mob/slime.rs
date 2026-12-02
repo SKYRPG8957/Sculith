@@ -1,10 +1,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::sound::Sound;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::attributes::Attributes;
+use sculith_data::entity::EntityType;
+use sculith_data::sound::Sound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::Difficulty;
 use sculith_util::math::boundingbox::EntityDimensions;
 use sculith_util::math::position::BlockPos;
@@ -134,7 +134,7 @@ impl SlimeEntity {
         };
         entity.set_default_dimensions(scaled_dimensions);
 
-        entity.set_synced_data(pumpkin_data::tracked_data::slime::ID_SIZE, actual_size);
+        entity.set_synced_data(sculith_data::tracked_data::slime::ID_SIZE, actual_size);
         if let Some(meta) = self.mob_metadata() {
             entity.send_bedrock_actor_data(&meta.to_bedrock_actor_data());
         }
@@ -176,7 +176,7 @@ impl SlimeEntity {
         // Swamp/Surface Spawning
         // TODO: fix
         // let biome = world.get_biome(pos);
-        // if biome.has_tag(&pumpkin_data::tag::WorldgenBiome::MINECRAFT_ALLOWS_SURFACE_SLIME_SPAWNS)
+        // if biome.has_tag(&sculith_data::tag::WorldgenBiome::MINECRAFT_ALLOWS_SURFACE_SLIME_SPAWNS)
         //     && pos.0.y > 50
         //     && pos.0.y < 70
         // {

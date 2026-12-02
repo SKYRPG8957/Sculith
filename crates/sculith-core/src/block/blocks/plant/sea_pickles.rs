@@ -5,11 +5,11 @@ use crate::block::{
     OnPlaceArgs, PathComputationType,
 };
 use crate::entity::EntityBase;
-use pumpkin_data::entity::EntityPose;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockDirection, BlockState, BlockStateId, tag};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::entity::EntityPose;
+use sculith_data::fluid::Fluid;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockDirection, BlockState, BlockStateId, tag};
+use sculith_macros::sculith_block;
 use sculith_util::{
     math::position::BlockPos,
     random::{RandomImpl, get_seed, legacy_rand::LegacyRand},
@@ -19,9 +19,9 @@ use sculith_world::{
     world::{BlockAccessor, BlockFlags},
 };
 
-type SeaPickleProperties = pumpkin_data::block_properties::SeaPickleLikeProperties;
+type SeaPickleProperties = sculith_data::block_properties::SeaPickleLikeProperties;
 
-#[pumpkin_block("minecraft:sea_pickle")]
+#[sculith_block("minecraft:sea_pickle")]
 pub struct SeaPickleBlock;
 
 impl SeaPickleBlock {

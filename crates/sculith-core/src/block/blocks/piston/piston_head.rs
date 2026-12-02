@@ -1,6 +1,6 @@
-use pumpkin_data::block_properties::{MovingPistonLikeProperties, PistonType};
-use pumpkin_data::{Block, BlockState, BlockStateId, FacingExt};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::block_properties::{MovingPistonLikeProperties, PistonType};
+use sculith_data::{Block, BlockState, BlockStateId, FacingExt};
+use sculith_macros::sculith_block;
 use sculith_util::GameMode;
 use sculith_world::world::BlockFlags;
 
@@ -11,9 +11,9 @@ use crate::block::{
 
 use super::piston::PistonProps;
 
-pub(crate) type PistonHeadProperties = pumpkin_data::block_properties::PistonHeadLikeProperties;
+pub(crate) type PistonHeadProperties = sculith_data::block_properties::PistonHeadLikeProperties;
 
-#[pumpkin_block("minecraft:piston_head")]
+#[sculith_block("minecraft:piston_head")]
 pub struct PistonHeadBlock;
 
 impl PistonHeadBlock {

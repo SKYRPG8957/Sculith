@@ -1,5 +1,5 @@
-use pumpkin_data::packet::serverbound::play::SPECTATOR_ACTION;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::SPECTATOR_ACTION;
+use sculith_macros::java_packet;
 
 use crate::{
     ServerPacket, VarInt,

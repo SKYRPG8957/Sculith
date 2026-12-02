@@ -834,8 +834,8 @@ fn build_heartbeat_payload_inner(
     HeartbeatPayload {
         server_type: "pumpkin".to_string(),
         server_version: env!("CARGO_PKG_VERSION").to_string(),
-        minecraft_version: pumpkin_data::packet::CURRENT_MC_VERSION.to_string(),
-        protocol_version: pumpkin_data::packet::CURRENT_MC_VERSION.protocol_version(),
+        minecraft_version: sculith_data::packet::CURRENT_MC_VERSION.to_string(),
+        protocol_version: sculith_data::packet::CURRENT_MC_VERSION.protocol_version(),
         online_players: server.get_player_count(),
         max_players,
         online_mode,
@@ -876,7 +876,7 @@ pub fn start_telemetry_with_config(server: Arc<Server>, config: &TelemetryConfig
     );
 
     let user_agent = format!("Sculith-Server/{}", env!("CARGO_PKG_VERSION"));
-    let http_client = match pumpkin_auth::client_builder()
+    let http_client = match sculith_auth::client_builder()
         .timeout(Duration::from_secs(10))
         .user_agent(&user_agent)
         .build()
@@ -1263,7 +1263,7 @@ mod tests {
         });
 
         let endpoint = format!("http://127.0.0.1:{port}/v1/heartbeat");
-        let http_client = pumpkin_auth::client_builder().build().unwrap();
+        let http_client = sculith_auth::client_builder().build().unwrap();
         let client = TelemetryClient::new(signing_key, http_client, endpoint);
 
         let payload = HeartbeatPayload {
@@ -1317,7 +1317,7 @@ mod tests {
             .unwrap()
             .as_secs()
             .to_string();
-        let response = pumpkin_auth::client_builder()
+        let response = sculith_auth::client_builder()
             .build()
             .unwrap()
             .post(format!("http://127.0.0.1:{port}/v1/heartbeat"))

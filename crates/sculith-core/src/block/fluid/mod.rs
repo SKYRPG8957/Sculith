@@ -14,9 +14,9 @@ pub mod flowing {
 use super::{BlockIsReplacing, BlockPlacement, registry::BlockActionResult};
 use crate::entity::{EntityBase, player::Player};
 use crate::{server::Server, world::World};
-use pumpkin_data::BlockDirection;
-use pumpkin_data::BlockStateId;
-use pumpkin_data::{fluid::Fluid, item::Item};
+use sculith_data::BlockDirection;
+use sculith_data::BlockStateId;
+use sculith_data::{fluid::Fluid, item::Item};
 use sculith_util::math::position::BlockPos;
 use std::sync::Arc;
 

@@ -6,13 +6,13 @@ use std::{
 
 use base64::Engine as _;
 use bytes::Bytes;
-use pumpkin_data::{
+use sculith_data::{
     data_component_impl::{BlocksAttacksImpl, EnchantmentsImpl, StoredEnchantmentsImpl},
     item::{Item, JavaToBedrockItemMapping},
     item_stack::{ItemStack, bedrock},
     statistic::StatisticCategory,
 };
-use pumpkin_inventory::{
+use sculith_inventory::{
     container_click::SLOT_INDEX_OUTSIDE,
     crafting::{
         crafting_inventory::CraftingInventory,
@@ -623,21 +623,21 @@ fn player_slot(player: &Player, slot: &dyn Slot) -> Option<usize> {
 }
 
 /// 크리에이티브 카탈로그의 Base64 Bedrock 디스크 NBT를 복원한다.
-pub fn decode_bedrock_creative_nbt(nbt_b64: &str) -> pumpkin_nbt::Nbt {
+pub fn decode_bedrock_creative_nbt(nbt_b64: &str) -> sculith_nbt::Nbt {
     if nbt_b64.is_empty() {
-        return pumpkin_nbt::Nbt::default();
+        return sculith_nbt::Nbt::default();
     }
     let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(nbt_b64) else {
-        return pumpkin_nbt::Nbt::default();
+        return sculith_nbt::Nbt::default();
     };
     let mut cursor = Cursor::new(bytes.as_slice());
-    let mut reader = pumpkin_nbt::deserializer::NbtReadHelperBedrockDisk::new(&mut cursor);
-    pumpkin_nbt::Nbt::read(&mut reader).unwrap_or_default()
+    let mut reader = sculith_nbt::deserializer::NbtReadHelperBedrockDisk::new(&mut cursor);
+    sculith_nbt::Nbt::read(&mut reader).unwrap_or_default()
 }
 
 fn creative_stack(network_id: u32) -> Option<ItemStack> {
     let index = network_id.checked_sub(1)? as usize;
-    let entry = pumpkin_data::bedrock_creative::CREATIVE_ENTRIES.get(index)?;
+    let entry = sculith_data::bedrock_creative::CREATIVE_ENTRIES.get(index)?;
     let contents = potion_contents_from_bedrock(entry.item_id, entry.item_aux_value);
     let item = if bedrock::is_tipped_arrow(entry.item_id, entry.item_aux_value) {
         &Item::TIPPED_ARROW
@@ -1717,15 +1717,15 @@ impl BedrockClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::{
+    use sculith_data::{
         data_component_impl::PotionDurationScaleImpl, effect::StatusEffect, item::BedrockItem,
     };
-    use pumpkin_inventory::{build_equipment_slots, entity_equipment::EntityEquipment};
+    use sculith_inventory::{build_equipment_slots, entity_equipment::EntityEquipment};
 
     #[test]
     fn creative_bedrock_arrows_keep_their_tipped_effects() {
         let arrow = |aux| {
-            let index = pumpkin_data::bedrock_creative::CREATIVE_ENTRIES
+            let index = sculith_data::bedrock_creative::CREATIVE_ENTRIES
                 .iter()
                 .position(|entry| {
                     entry.item_id == BedrockItem::ARROW.id && entry.item_aux_value == aux
@@ -1754,16 +1754,16 @@ mod tests {
 
     #[test]
     fn creative_bedrock_enchanted_books_keep_stored_enchantments() {
-        use pumpkin_data::enchantment::Enchantment;
+        use sculith_data::enchantment::Enchantment;
 
-        let group = pumpkin_data::bedrock_creative::CREATIVE_GROUPS
+        let group = sculith_data::bedrock_creative::CREATIVE_GROUPS
             .iter()
             .find(|group| group.name == "itemGroup.name.enchantedBook")
             .unwrap();
         let group_nbt = decode_bedrock_creative_nbt(group.icon_nbt_b64);
         assert!(bedrock::enchantments_from_nbt(&group_nbt) == [(&Enchantment::PROTECTION, 1)]);
 
-        let prot4_index = pumpkin_data::bedrock_creative::CREATIVE_ENTRIES
+        let prot4_index = sculith_data::bedrock_creative::CREATIVE_ENTRIES
             .iter()
             .position(|entry| {
                 if entry.item_id != BedrockItem::ENCHANTED_BOOK.id {

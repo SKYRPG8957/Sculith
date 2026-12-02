@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockId, BlockState, Mirror, Rotation, block_properties::blocks_movement,
     structures::StructureKeys,
 };
@@ -497,7 +497,7 @@ impl RuinedPortalPiece {
             if chunk.get_block_state(&world_pos).to_block_id() == Block::WATER.id
                 && placed_entry
                     .properties
-                    .contains(&pumpkin_data::Property::Waterlogged(true))
+                    .contains(&sculith_data::Property::Waterlogged(true))
             {
                 if let Some(waterlogged_state) =
                     BlockStateResolver::resolve(&placed_entry, rotation, mirror)
@@ -517,7 +517,7 @@ impl RuinedPortalPiece {
                 crate::generation::structure::template::get_block_entity_id(final_block.name);
             if block_entity_nbt.is_some() || block_entity_id.is_some() {
                 let fallback_id = block_entity_id.unwrap_or(final_block.name);
-                let mut placed_nbt = pumpkin_nbt::compound::NbtCompound::new();
+                let mut placed_nbt = sculith_nbt::compound::NbtCompound::new();
 
                 placed_nbt.put_string("id", fallback_id.to_string());
                 placed_nbt.put_int("x", world_pos.x);
@@ -678,7 +678,7 @@ impl RuinedPortalPiece {
     }
 
     fn maybe_add_vines(random: &mut RandomGenerator, chunk: &mut ProtoChunk, pos: Vector3<i32>) {
-        use pumpkin_data::Property;
+        use sculith_data::Property;
         let state = chunk.get_block_state(&pos);
         let block_id = state.to_block_id();
         if block_id != Block::AIR.id && block_id != Block::VINE.id {
@@ -719,7 +719,7 @@ impl RuinedPortalPiece {
             if chunk.get_block_state(&above).to_block_id() == Block::AIR.id {
                 let entry = PaletteEntry::with_properties(
                     "minecraft:jungle_leaves".to_string(),
-                    vec![pumpkin_data::Property::Persistent(true)],
+                    vec![sculith_data::Property::Persistent(true)],
                 );
                 if let Some(leaves_state) =
                     BlockStateResolver::resolve(&entry, Rotation::None, Mirror::None)
@@ -881,7 +881,7 @@ fn make_settings(
         })
         .add_processor(StructureProcessor::ProtectedBlocks(
             crate::generation::structure::template::processor::BlockTagFilter::Static(
-                pumpkin_data::tag::Block::MINECRAFT_FEATURES_CANNOT_REPLACE.1,
+                sculith_data::tag::Block::MINECRAFT_FEATURES_CANNOT_REPLACE.1,
             ),
         ))
         .add_processor(StructureProcessor::LavaSubmergedBlock);

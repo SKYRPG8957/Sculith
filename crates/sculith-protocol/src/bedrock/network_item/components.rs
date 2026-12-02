@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     data_component_impl::{
         DyedColorImpl, EnchantmentGlintOverrideImpl, EnchantmentsImpl, LoreImpl,
         PotionContentsImpl, StoredEnchantmentsImpl, TrimImpl,
@@ -6,7 +6,7 @@ use pumpkin_data::{
     item::Item,
     item_stack::{ItemStack, bedrock},
 };
-use pumpkin_nbt::{Nbt, NbtCompound, tag::NbtTag};
+use sculith_nbt::{Nbt, NbtCompound, tag::NbtTag};
 use sculith_util::{text::TextComponent, translation::Locale};
 
 pub use bedrock::potion_contents_from_bedrock;

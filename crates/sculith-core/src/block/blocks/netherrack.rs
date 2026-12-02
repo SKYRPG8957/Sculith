@@ -1,12 +1,12 @@
 use crate::block::BlockBehaviour;
-use pumpkin_data::block_state::BlockStateId;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, tag};
 use rand::random;
+use sculith_data::block_state::BlockStateId;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, tag};
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::BlockFlags;
 
-#[pumpkin_block("minecraft:netherrack")]
+#[sculith_block("minecraft:netherrack")]
 pub struct NetherrackBlock;
 
 impl BlockBehaviour for NetherrackBlock {

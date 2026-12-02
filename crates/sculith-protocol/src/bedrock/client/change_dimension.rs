@@ -1,13 +1,13 @@
 // Last verified for v2169
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use sculith_util::math::vector3::Vector3;
 
 use crate::{codec::var_int::VarInt, serial::PacketWrite};
 
 /// Transitions the player to a different dimension with a loading screen.
 #[derive(PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::CHANGE_DIMENSION)]
+#[packet(sculith_data::bedrock_packet::CHANGE_DIMENSION)]
 pub struct CChangeDimension {
     /// Target dimension identifier (0: Overworld, 1: Nether, 2: The End).
     ///

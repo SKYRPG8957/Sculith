@@ -1,4 +1,4 @@
-use pumpkin_data::dimension::Dimension;
+use sculith_data::dimension::Dimension;
 
 use crate::entity::passive::villager::VillagerEntity;
 
@@ -51,8 +51,8 @@ impl Sensor for SecondaryPoiSensor {
 
 #[cfg(test)]
 mod tests {
-    use pumpkin_data::Block;
-    use pumpkin_data::villager::VillagerProfession;
+    use sculith_data::Block;
+    use sculith_data::villager::VillagerProfession;
 
     #[test]
     fn professions_expose_their_secondary_poi_blocks() {

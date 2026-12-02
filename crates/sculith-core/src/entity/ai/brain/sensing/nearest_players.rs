@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use pumpkin_data::attributes::Attributes;
+use sculith_data::attributes::Attributes;
 
 use super::super::BrainTick;
 use super::super::memory::{MemoryModuleId, types};

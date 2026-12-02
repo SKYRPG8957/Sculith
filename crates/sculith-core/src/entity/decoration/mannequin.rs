@@ -3,14 +3,14 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU8, Ordering},
 };
 
-use pumpkin_data::{
+use sculith_data::{
     attributes::Attributes,
     data_component::DataComponent,
     data_component_impl::{DataComponentImpl, ProfileImpl},
     entity::EntityPose,
     tracked_data,
 };
-use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_util::{text::TextComponent, version::JavaMinecraftVersion};
 
@@ -328,7 +328,7 @@ impl EntityBase for MannequinEntity {
 mod tests {
     use super::*;
     use crate::entity::ai::test_support::world;
-    use pumpkin_data::{data_component_impl::ProfileProperty, entity::EntityType};
+    use sculith_data::{data_component_impl::ProfileProperty, entity::EntityType};
     use sculith_util::math::vector3::Vector3;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;

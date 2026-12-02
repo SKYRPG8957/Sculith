@@ -6,16 +6,16 @@ use crate::entity::player::Player;
 use crate::item::{ItemBehaviour, ItemMetadata};
 use crate::server::Server;
 use crate::world::World;
-use pumpkin_data::block_properties::{
+use rand::RngExt;
+use sculith_data::block_properties::{
     BlockProperties, HorizontalFacing, LadderLikeProperties, WaterLikeProperties,
 };
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::world::WorldEvent;
-use pumpkin_data::{Block, BlockDirection, BlockState, BlockStateId};
-use rand::RngExt;
+use sculith_data::game_event::GameEvent;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::tag::{self, Taggable};
+use sculith_data::world::WorldEvent;
+use sculith_data::{Block, BlockDirection, BlockState, BlockStateId};
 use sculith_util::gamemode::GameMode;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;

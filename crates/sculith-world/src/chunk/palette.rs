@@ -1,6 +1,6 @@
 use std::{collections::HashMap, hash::Hash};
 
-use pumpkin_data::{
+use sculith_data::{
     BlockState, BlockStateId,
     block_properties::{has_random_ticks, is_air, is_liquid},
     fluid::Fluid,
@@ -35,9 +35,9 @@ pub fn has_random_ticking_fluid(id: BlockStateId) -> bool {
 pub fn bedrock_water_state(id: BlockStateId) -> BlockStateId {
     let state = BlockState::from_id(id);
     if state.is_waterlogged() || (state.is_liquid() && Fluid::from_state_id(id).is_none()) {
-        pumpkin_data::Block::WATER.default_state.id
+        sculith_data::Block::WATER.default_state.id
     } else {
-        pumpkin_data::Block::AIR.default_state.id
+        sculith_data::Block::AIR.default_state.id
     }
 }
 
@@ -680,7 +680,7 @@ impl BiomePalette {
             Self::Homogeneous(registry_id) => BeNetworkSerialization {
                 bits_per_entry: 0,
                 palette: NetworkPalette::Single(
-                    pumpkin_data::biome::Biome::from_id(*registry_id)
+                    sculith_data::biome::Biome::from_id(*registry_id)
                         .map_or(1, |b| b.be_network_id),
                 ),
                 packed_data: Box::new([]),
@@ -743,7 +743,7 @@ impl BiomePalette {
                         data.palette
                             .iter()
                             .map(|&id| {
-                                pumpkin_data::biome::Biome::from_id(id)
+                                sculith_data::biome::Biome::from_id(id)
                                     .map_or(1, |b| b.be_network_id)
                             })
                             .collect::<Vec<_>>()
@@ -789,8 +789,8 @@ impl BlockPalette {
     /// entry is the default for every position not occupied by water.
     #[must_use]
     pub fn convert_be_water_network(&self) -> Option<BeNetworkSerialization<u32>> {
-        let air = pumpkin_data::Block::AIR.default_state.id;
-        let water = pumpkin_data::Block::WATER.default_state.id;
+        let air = sculith_data::Block::AIR.default_state.id;
+        let water = sculith_data::Block::WATER.default_state.id;
         match self {
             Self::Homogeneous(id) => {
                 (bedrock_water_state(*id) != air).then_some(BeNetworkSerialization {
@@ -1344,7 +1344,7 @@ pub(crate) const BIOME_NETWORK_MAX_BITS: u8 = 7;
 #[cfg(test)]
 mod tests {
     use super::{BlockPalette, NetworkPalette, PalettedContainer};
-    use pumpkin_data::{Block, BlockStateId};
+    use sculith_data::{Block, BlockStateId};
 
     #[test]
     fn matching_visits_distinct_values_after_mutations() {

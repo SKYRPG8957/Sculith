@@ -1,6 +1,6 @@
 use super::cave::get_height;
 use super::{Carver, CarverOutput};
-use pumpkin_data::carver::{CarverAdditionalConfig, CarverConfig};
+use sculith_data::carver::{CarverAdditionalConfig, CarverConfig};
 use sculith_util::math::vector2::Vector2;
 use sculith_util::random::{RandomGenerator, RandomImpl};
 use std::f32::consts::PI;
@@ -202,7 +202,7 @@ impl CanyonCarver {
 mod tests {
     use super::*;
     use crate::generation::carver::mask::CarvingMask;
-    use pumpkin_data::carver::CANYON;
+    use sculith_data::carver::CANYON;
     use sculith_util::random::RandomGenerator;
 
     #[test]

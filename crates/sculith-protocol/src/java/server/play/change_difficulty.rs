@@ -1,5 +1,5 @@
-use pumpkin_data::packet::serverbound::play::CHANGE_DIFFICULTY;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::CHANGE_DIFFICULTY;
+use sculith_macros::java_packet;
 use sculith_util::{difficulty::Difficulty, version::JavaMinecraftVersion};
 
 use crate::{

@@ -1,6 +1,6 @@
-use pumpkin_data::item::Item;
-pub use pumpkin_data::villager::{VillagerProfession, VillagerType};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::item::Item;
+pub use sculith_data::villager::{VillagerProfession, VillagerType};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
 use serde::Serialize;
 
@@ -8,8 +8,8 @@ pub const BREEDING_FOOD_THRESHOLD: i32 = 12;
 
 #[must_use]
 pub fn get_food_points(item: &Item) -> i32 {
-    use pumpkin_data::data_component::DataComponent;
-    use pumpkin_data::data_component_impl::{VillagerFoodImpl, get};
+    use sculith_data::data_component::DataComponent;
+    use sculith_data::data_component_impl::{VillagerFoodImpl, get};
 
     for (id, component) in item.components {
         if *id == DataComponent::VillagerFood {

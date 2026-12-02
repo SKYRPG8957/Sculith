@@ -3,17 +3,17 @@ use crate::block::{
     is_exception_for_connection,
 };
 use crate::world::World;
-use pumpkin_data::block_properties::HorizontalFacing;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockDirection, BlockState, BlockStateId, HorizontalFacingExt, tag};
-use pumpkin_macros::pumpkin_block_from_tag;
+use sculith_data::block_properties::HorizontalFacing;
+use sculith_data::fluid::Fluid;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockDirection, BlockState, BlockStateId, HorizontalFacingExt, tag};
+use sculith_macros::sculith_block_from_tag;
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
 
-type GlassPaneProperties = pumpkin_data::block_properties::OakFenceLikeProperties;
+type GlassPaneProperties = sculith_data::block_properties::OakFenceLikeProperties;
 
-#[pumpkin_block_from_tag("c:glass_panes")]
+#[sculith_block_from_tag("c:glass_panes")]
 pub struct GlassPaneBlock;
 
 impl BlockBehaviour for GlassPaneBlock {

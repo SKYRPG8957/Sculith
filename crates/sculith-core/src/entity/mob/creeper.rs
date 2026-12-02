@@ -3,13 +3,13 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI32, Ordering},
 };
 
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::{
+use sculith_data::item_stack::ItemStack;
+use sculith_data::{
     entity::EntityType,
     item::Item,
     sound::{Sound, SoundCategory},
 };
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
 
 use crate::entity::ai::behavior::hunting::{self, Hunt};
@@ -97,7 +97,7 @@ impl CreeperEntity {
         self.mob_entity
             .living_entity
             .entity
-            .set_synced_data(pumpkin_data::tracked_data::creeper::FUSE_ID, VarInt(speed));
+            .set_synced_data(sculith_data::tracked_data::creeper::FUSE_ID, VarInt(speed));
     }
 
     pub fn explode(&self) {
@@ -197,7 +197,7 @@ impl Mob for CreeperEntity {
         self.mob_entity
             .living_entity
             .entity
-            .set_synced_data(pumpkin_data::tracked_data::creeper::CHARGED, true);
+            .set_synced_data(sculith_data::tracked_data::creeper::CHARGED, true);
         self.mob_entity
             .living_entity
             .on_lightning_strike(caller, lightning);
@@ -262,7 +262,7 @@ impl Mob for CreeperEntity {
         );
 
         self.ignited.store(true, Ordering::Relaxed);
-        entity.set_synced_data(pumpkin_data::tracked_data::creeper::IS_IGNITED, true);
+        entity.set_synced_data(sculith_data::tracked_data::creeper::IS_IGNITED, true);
 
         if player.gamemode.load() != sculith_util::GameMode::Creative {
             let _ = item_stack.damage_item(1);
@@ -280,7 +280,7 @@ impl CreeperEntity {
     pub fn set_charged(&self, charged: bool) {
         self.charged.store(charged, Ordering::Relaxed);
         let entity = &self.mob_entity.living_entity.entity;
-        entity.set_synced_data(pumpkin_data::tracked_data::creeper::CHARGED, charged);
+        entity.set_synced_data(sculith_data::tracked_data::creeper::CHARGED, charged);
         if let Some(meta) = self.mob_metadata() {
             entity.send_bedrock_actor_data(&meta.to_bedrock_actor_data());
         }
@@ -293,7 +293,7 @@ impl CreeperEntity {
     pub fn set_ignited(&self, ignited: bool) {
         self.ignited.store(ignited, Ordering::Relaxed);
         let entity = &self.mob_entity.living_entity.entity;
-        entity.set_synced_data(pumpkin_data::tracked_data::creeper::IS_IGNITED, ignited);
+        entity.set_synced_data(sculith_data::tracked_data::creeper::IS_IGNITED, ignited);
         if let Some(meta) = self.mob_metadata() {
             entity.send_bedrock_actor_data(&meta.to_bedrock_actor_data());
         }

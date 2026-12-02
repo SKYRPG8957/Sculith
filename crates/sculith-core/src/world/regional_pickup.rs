@@ -2,9 +2,9 @@
 
 use std::sync::{Arc, atomic::Ordering::Relaxed};
 
-use pumpkin_data::{Block, statistic::StatisticCategory};
-use pumpkin_inventory::Inventory;
 use rustc_hash::FxHashMap;
+use sculith_data::{Block, statistic::StatisticCategory};
+use sculith_inventory::Inventory;
 use sculith_util::math::{position::BlockPos, vector2::Vector2};
 
 use crate::{

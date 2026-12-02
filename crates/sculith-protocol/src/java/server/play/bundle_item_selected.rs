@@ -1,5 +1,5 @@
-use pumpkin_data::packet::serverbound::play::BUNDLE_ITEM_SELECTED;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::BUNDLE_ITEM_SELECTED;
+use sculith_macros::java_packet;
 
 use crate::VarInt;
 

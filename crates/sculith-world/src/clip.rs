@@ -1,6 +1,6 @@
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockDirection, BlockState};
+use sculith_data::fluid::Fluid;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockDirection, BlockState};
 use sculith_util::math::{boundingbox::BoundingBox, position::BlockPos, vector3::Vector3};
 
 use crate::world::BlockAccessor;
@@ -302,7 +302,7 @@ fn check_block(
         ),
         ClipBlock::FallDamageResetting => {
             if Block::from_state_id(state.id)
-                .has_tag(&pumpkin_data::tag::Block::MINECRAFT_FALL_DAMAGE_RESETTING)
+                .has_tag(&sculith_data::tag::Block::MINECRAFT_FALL_DAMAGE_RESETTING)
             {
                 let world_min = block_pos.0.to_f64();
                 let world_max = world_min.add_raw(1.0, 1.0, 1.0);
@@ -447,8 +447,8 @@ pub fn traverse_blocks<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::BlockStateId;
     use rustc_hash::FxHashMap;
+    use sculith_data::BlockStateId;
 
     struct TestWorld {
         blocks: FxHashMap<BlockPos, BlockStateId>,

@@ -7,9 +7,9 @@ use super::{
     LootTable, LootTableHandle, RandomImpl, Taggable, Xoroshiro, add_stew_effect,
     apply_bonus_formula, check_condition, check_dynamic_condition, get_loot_table, smelt,
 };
-use pumpkin_data::data_component::DataComponent;
-use pumpkin_data::data_component_impl::DataComponentImpl;
-use pumpkin_data::effect::StatusEffect;
+use sculith_data::data_component::DataComponent;
+use sculith_data::data_component_impl::DataComponentImpl;
+use sculith_data::effect::StatusEffect;
 
 #[derive(Clone, Copy)]
 pub(super) enum Table<'a> {
@@ -219,7 +219,7 @@ pub(super) fn generate(
     let has_silk_touch = params
         .tool
         .as_ref()
-        .is_some_and(|tool| tool.get_enchantment_level(&pumpkin_data::Enchantment::SILK_TOUCH) > 0);
+        .is_some_and(|tool| tool.get_enchantment_level(&sculith_data::Enchantment::SILK_TOUCH) > 0);
     let has_shears = params
         .tool
         .as_ref()

@@ -3,8 +3,8 @@ use std::fmt;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::environment_attribute::Activity;
+use sculith_data::attributes::Attributes;
+use sculith_data::environment_attribute::Activity;
 use sculith_util::math::position::BlockPos;
 
 use crate::entity::mob::Mob;
@@ -512,7 +512,7 @@ mod tests {
 
     use super::*;
     use crate::entity::ai::test_support::world;
-    use pumpkin_data::entity::EntityType;
+    use sculith_data::entity::EntityType;
     use sculith_util::math::vector3::Vector3;
 
     struct ProbeMob(MobEntity);
@@ -867,7 +867,7 @@ mod tests {
             brain.set(
                 types::HOME,
                 memory::GlobalPos::new(
-                    &pumpkin_data::dimension::Dimension::OVERWORLD,
+                    &sculith_data::dimension::Dimension::OVERWORLD,
                     BlockPos::new(0, 64, 0),
                 ),
             );
@@ -894,7 +894,7 @@ mod tests {
             )),
             Arc::default(),
         );
-        let mut nbt = pumpkin_nbt::compound::NbtCompound::new();
+        let mut nbt = sculith_nbt::compound::NbtCompound::new();
         mob.write_custom_nbt(&mut nbt);
         let saved = nbt
             .get_compound("Brain")
@@ -908,7 +908,7 @@ mod tests {
     #[tokio::test]
     async fn brains_come_from_the_provider_and_refresh_keeps_saved_memories()
     -> Result<(), Box<dyn std::error::Error>> {
-        use pumpkin_data::dimension::Dimension;
+        use sculith_data::dimension::Dimension;
         use sculith_util::math::position::BlockPos;
         let folder = tempfile::tempdir()?;
         let world = world(&folder);

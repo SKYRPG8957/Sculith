@@ -1,15 +1,15 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use pumpkin_data::packet::CURRENT_MC_VERSION;
-use pumpkin_data::translation::java as translation;
-use pumpkin_data::{Block, Mirror, Rotation};
-use pumpkin_gametest::{
+use sculith_data::packet::CURRENT_MC_VERSION;
+use sculith_data::translation::java as translation;
+use sculith_data::{Block, Mirror, Rotation};
+use sculith_gametest::{
     GameTestBatchReport, GameTestDefinition, GameTestReporter, GameTestRetryOptions,
     GameTestStructureTemplate, TestType,
 };
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::text::TextComponent;
@@ -254,7 +254,7 @@ pub fn lookup_test_instance(server: &Server, raw_test_id: &str) -> Option<GameTe
         .datapack_manager
         .get_test_instance(&canonical_id)
         .or_else(|| {
-            pumpkin_gametest::registered_test_definitions()
+            sculith_gametest::registered_test_definitions()
                 .into_iter()
                 .find_map(|(id, def)| (id == canonical_id).then_some(def))
         })

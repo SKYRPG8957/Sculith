@@ -3,16 +3,16 @@ use crate::block::{
     PlacedArgs,
 };
 use crate::entity::EntityBase;
-use pumpkin_data::block_properties::{Facing, WallTorchLikeProperties, WhiteBannerLikeProperties};
-use pumpkin_data::{Block, BlockDirection, BlockStateId, FacingExt, HorizontalFacingExt};
-use pumpkin_macros::pumpkin_block_from_tag;
+use sculith_data::block_properties::{Facing, WallTorchLikeProperties, WhiteBannerLikeProperties};
+use sculith_data::{Block, BlockDirection, BlockStateId, FacingExt, HorizontalFacingExt};
+use sculith_macros::sculith_block_from_tag;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::BlockAccessor;
 
 use crate::block::entities::banner::BannerBlockEntity;
 use std::sync::Arc;
 
-#[pumpkin_block_from_tag("minecraft:banners")]
+#[sculith_block_from_tag("minecraft:banners")]
 pub struct BannerBlock;
 
 fn is_wall_banner(block: &Block) -> bool {

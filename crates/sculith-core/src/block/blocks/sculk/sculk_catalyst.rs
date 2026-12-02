@@ -1,5 +1,5 @@
 use crate::block::{BlockBehaviour, BlockMetadata, OnPlaceArgs, OnScheduledTickArgs};
-use pumpkin_data::{BlockId, BlockStateId, block_properties::SculkCatalystLikeProperties};
+use sculith_data::{BlockId, BlockStateId, block_properties::SculkCatalystLikeProperties};
 use sculith_world::world::BlockFlags;
 
 pub struct SculkCatalystBlock;

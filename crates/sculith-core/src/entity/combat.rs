@@ -4,11 +4,11 @@ use std::sync::atomic::Ordering;
 use crate::entity::EntityBase;
 use crate::entity::decoration::armor_stand::ArmorStandEntity;
 use crate::entity::living::LivingEntity;
-use pumpkin_data::data_component::DataComponent;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::world::WorldEvent;
-use pumpkin_data::{
+use sculith_data::data_component::DataComponent;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::tag::Taggable;
+use sculith_data::world::WorldEvent;
+use sculith_data::{
     Enchantment,
     attributes::Attributes,
     particle::Particle,
@@ -376,25 +376,25 @@ impl FallLocation {
             .load()
             .unwrap_or_else(|| living.entity.block_pos.load());
         let block = world.get_block(&pos);
-        if block == &pumpkin_data::Block::LADDER
-            || block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_TRAPDOORS)
+        if block == &sculith_data::Block::LADDER
+            || block.has_tag(&sculith_data::tag::Block::MINECRAFT_TRAPDOORS)
         {
             Self::Ladder
-        } else if block == &pumpkin_data::Block::VINE {
+        } else if block == &sculith_data::Block::VINE {
             Self::Vines
-        } else if block == &pumpkin_data::Block::WEEPING_VINES
-            || block == &pumpkin_data::Block::WEEPING_VINES_PLANT
+        } else if block == &sculith_data::Block::WEEPING_VINES
+            || block == &sculith_data::Block::WEEPING_VINES_PLANT
         {
             Self::WeepingVines
-        } else if block == &pumpkin_data::Block::TWISTING_VINES
-            || block == &pumpkin_data::Block::TWISTING_VINES_PLANT
+        } else if block == &sculith_data::Block::TWISTING_VINES
+            || block == &sculith_data::Block::TWISTING_VINES_PLANT
         {
             Self::TwistingVines
-        } else if block == &pumpkin_data::Block::SCAFFOLDING {
+        } else if block == &sculith_data::Block::SCAFFOLDING {
             Self::Scaffolding
         } else if living.entity.is_in_water() {
             Self::Water
-        } else if block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_CLIMBABLE) {
+        } else if block.has_tag(&sculith_data::tag::Block::MINECRAFT_CLIMBABLE) {
             Self::OtherClimbable
         } else {
             Self::Generic
@@ -404,7 +404,7 @@ impl FallLocation {
 
 #[derive(Clone)]
 pub struct CombatEntry {
-    pub damage_type: pumpkin_data::damage::DamageType,
+    pub damage_type: sculith_data::damage::DamageType,
     pub damage: f32,
     pub fall_location: Option<FallLocation>,
     pub fall_distance: f32,
@@ -440,7 +440,7 @@ impl CombatTracker {
         is_alive: bool,
         fall_distance: f32,
         fall_location: FallLocation,
-        damage_type: pumpkin_data::damage::DamageType,
+        damage_type: sculith_data::damage::DamageType,
         damage: f32,
         source: Option<&dyn EntityBase>,
         cause: Option<&dyn EntityBase>,
@@ -452,7 +452,7 @@ impl CombatTracker {
         let attacker_name = attacker.map(super::EntityBase::get_display_name);
         let attacker_is_living = attacker.is_some_and(|e| e.get_living_entity().is_some());
         let attacker_is_player = attacker.is_some_and(|e| {
-            e.get_entity().entity_type == &pumpkin_data::entity::EntityType::PLAYER
+            e.get_entity().entity_type == &sculith_data::entity::EntityType::PLAYER
         });
 
         // Check for custom named item in attacker's main hand
@@ -464,7 +464,7 @@ impl CombatTracker {
                         .get_stack_in_hand(sculith_util::Hand::Right);
                     if !hand_stack.is_empty()
                     && let Some(custom_name) = hand_stack
-                        .get_data_component::<pumpkin_data::data_component_impl::CustomNameImpl>()
+                        .get_data_component::<sculith_data::data_component_impl::CustomNameImpl>()
                 {
                     return Some(custom_name.name.clone());
                 }
@@ -475,10 +475,10 @@ impl CombatTracker {
                         .unwrap_or_else(std::sync::PoisonError::into_inner);
                     if let Some(stack) = equip_guard
                     .equipment
-                    .get(&pumpkin_data::data_component_impl::EquipmentSlot::MAIN_HAND)
+                    .get(&sculith_data::data_component_impl::EquipmentSlot::MAIN_HAND)
                     && !stack.is_empty()
                     && let Some(custom_name) = stack
-                        .get_data_component::<pumpkin_data::data_component_impl::CustomNameImpl>()
+                        .get_data_component::<sculith_data::data_component_impl::CustomNameImpl>()
                 {
                     return Some(custom_name.name.clone());
                 }
@@ -590,7 +590,7 @@ impl CombatTracker {
         let knock_off_entry = self.get_most_significant_fall();
 
         match killing_damage_type.death_message_type {
-            pumpkin_data::damage::DeathMessageType::FallVariants => {
+            sculith_data::damage::DeathMessageType::FallVariants => {
                 if let Some(knock_off) = knock_off_entry {
                     Self::get_fall_message(victim_name, knock_off, killing_blow)
                 } else {
@@ -602,7 +602,7 @@ impl CombatTracker {
                     )
                 }
             }
-            pumpkin_data::damage::DeathMessageType::IntentionalGameDesign => {
+            sculith_data::damage::DeathMessageType::IntentionalGameDesign => {
                 let death_msg = format!("death.attack.{}", killing_damage_type.message_id);
                 let link = sculith_util::text::TextComponent::text("[")
                     .add_child(sculith_util::text::TextComponent::translate_cross(
@@ -624,7 +624,7 @@ impl CombatTracker {
                     [victim_name, link],
                 )
             }
-            pumpkin_data::damage::DeathMessageType::Default => {
+            sculith_data::damage::DeathMessageType::Default => {
                 self.get_default_death_message(victim_name, killing_blow, kill_credit_name)
             }
         }
@@ -641,14 +641,14 @@ impl CombatTracker {
             let previous = (i > 0).then(|| &self.entries[i - 1]);
             let damage_type = entry.damage_type;
             let is_fake_fall = damage_type
-                .has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_ALWAYS_MOST_SIGNIFICANT_FALL);
+                .has_tag(&sculith_data::tag::DamageType::MINECRAFT_ALWAYS_MOST_SIGNIFICANT_FALL);
             let fall_distance = if is_fake_fall {
                 f32::MAX
             } else {
                 entry.fall_distance
             };
 
-            if (damage_type.has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_IS_FALL)
+            if (damage_type.has_tag(&sculith_data::tag::DamageType::MINECRAFT_IS_FALL)
                 || is_fake_fall)
                 && fall_distance > 0.0
                 && (result.is_none() || fall_distance > best_fall)
@@ -683,9 +683,9 @@ impl CombatTracker {
         killing_blow: &CombatEntry,
     ) -> sculith_util::text::TextComponent {
         let knock_off_type = knock_off_entry.damage_type;
-        if !knock_off_type.has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_IS_FALL)
+        if !knock_off_type.has_tag(&sculith_data::tag::DamageType::MINECRAFT_IS_FALL)
             && !knock_off_type
-                .has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_ALWAYS_MOST_SIGNIFICANT_FALL)
+                .has_tag(&sculith_data::tag::DamageType::MINECRAFT_ALWAYS_MOST_SIGNIFICANT_FALL)
         {
             let killer_name = killing_blow.attacker_name.as_ref();
             let attacker_name = knock_off_entry.attacker_name.as_ref();
@@ -794,7 +794,7 @@ impl CombatTracker {
 
 #[cfg(test)]
 mod tests {
-    use pumpkin_data::item::Item;
+    use sculith_data::item::Item;
 
     use super::*;
 

@@ -5,12 +5,12 @@
 #![allow(unused_labels, deprecated)]
 
 #[macro_use]
-extern crate pumpkin_macros;
+extern crate sculith_macros;
 
 use crate::crash::CrashReport;
 use crate::data::VanillaData;
 use crate::logging::{
-    ConsoleWriter, GzipRollingLogger, PumpkinCommandCompleter, ReadlineLogWrapper,
+    ConsoleWriter, GzipRollingLogger, ReadlineLogWrapper, SculithCommandCompleter,
 };
 use crate::net::bedrock::{
     BedrockClient,
@@ -122,14 +122,14 @@ pub fn init_logger(advanced_config: &AdvancedConfiguration) {
 
         let (logger, rl): (
             ConsoleWriter,
-            Option<Editor<PumpkinCommandCompleter, FileHistory>>,
+            Option<Editor<SculithCommandCompleter, FileHistory>>,
         ) = if advanced_config.commands.use_tty && stdin().is_terminal() {
             let rl_config = Config::builder()
                 .auto_add_history(true)
                 .completion_type(rustyline::CompletionType::List)
                 .edit_mode(rustyline::EditMode::Emacs)
                 .build();
-            let helper = PumpkinCommandCompleter::new();
+            let helper = SculithCommandCompleter::new();
 
             match Editor::with_config(rl_config) {
                 Ok(mut rl) => {
@@ -850,7 +850,7 @@ fn setup_stdin_console(server: &Server, console: ConsoleInput) {
 }
 
 fn setup_console(
-    mut rl: Editor<PumpkinCommandCompleter, FileHistory>,
+    mut rl: Editor<SculithCommandCompleter, FileHistory>,
     server: &Arc<Server>,
     console: ConsoleInput,
 ) {

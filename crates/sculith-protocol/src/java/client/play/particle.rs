@@ -1,7 +1,7 @@
 use std::io::Write;
 
-use pumpkin_data::packet::clientbound::play::LEVEL_PARTICLES;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::LEVEL_PARTICLES;
+use sculith_macros::java_packet;
 use sculith_util::{math::vector3::Vector3, version::JavaMinecraftVersion};
 
 use crate::{
@@ -66,8 +66,8 @@ impl<'a> CParticle<'a> {
 }
 
 #[must_use]
-pub const fn particle_name_for_v1_7(particle: pumpkin_data::particle::Particle) -> &'static str {
-    use pumpkin_data::particle::Particle::{
+pub const fn particle_name_for_v1_7(particle: sculith_data::particle::Particle) -> &'static str {
+    use sculith_data::particle::Particle::{
         AngryVillager, Block, BlockCrumble, BlockMarker, Bubble, BubbleColumnUp, BubblePop,
         CampfireSignalSmoke, Cloud, Composter, Crit, DamageIndicator, DragonBreath,
         DrippingDripstoneLava, DrippingDripstoneWater, DrippingLava, DrippingWater, Dust,
@@ -120,40 +120,40 @@ pub const fn particle_name_for_v1_7(particle: pumpkin_data::particle::Particle) 
 #[must_use]
 pub fn particle_id_from_1_7_name(name: &str) -> i32 {
     match name {
-        "explode" => pumpkin_data::particle::Particle::Poof as i32,
-        "largeexplode" => pumpkin_data::particle::Particle::Explosion as i32,
-        "hugeexplosion" => pumpkin_data::particle::Particle::ExplosionEmitter as i32,
-        "fireworksSpark" => pumpkin_data::particle::Particle::Firework as i32,
-        "bubble" => pumpkin_data::particle::Particle::Bubble as i32,
-        "splash" => pumpkin_data::particle::Particle::Splash as i32,
-        "wake" => pumpkin_data::particle::Particle::Fishing as i32,
-        "suspended" | "depthsuspend" => pumpkin_data::particle::Particle::Underwater as i32,
-        "crit" => pumpkin_data::particle::Particle::Crit as i32,
-        "magicCrit" => pumpkin_data::particle::Particle::EnchantedHit as i32,
-        "smoke" => pumpkin_data::particle::Particle::Smoke as i32,
-        "largesmoke" => pumpkin_data::particle::Particle::LargeSmoke as i32,
-        "spell" | "instantSpell" => pumpkin_data::particle::Particle::InstantEffect as i32,
-        "mobSpell" => pumpkin_data::particle::Particle::EntityEffect as i32,
-        "mobSpellAmbient" => pumpkin_data::particle::Particle::Effect as i32,
-        "witchMagic" => pumpkin_data::particle::Particle::Witch as i32,
-        "dripWater" => pumpkin_data::particle::Particle::DrippingWater as i32,
-        "dripLava" => pumpkin_data::particle::Particle::DrippingLava as i32,
-        "angryVillager" => pumpkin_data::particle::Particle::AngryVillager as i32,
-        "happyVillager" => pumpkin_data::particle::Particle::HappyVillager as i32,
-        "townaura" => pumpkin_data::particle::Particle::Mycelium as i32,
-        "note" => pumpkin_data::particle::Particle::Note as i32,
-        "portal" => pumpkin_data::particle::Particle::Portal as i32,
-        "enchantmenttable" => pumpkin_data::particle::Particle::Enchant as i32,
-        "flame" => pumpkin_data::particle::Particle::Flame as i32,
-        "lava" => pumpkin_data::particle::Particle::Lava as i32,
-        "cloud" => pumpkin_data::particle::Particle::Cloud as i32,
-        "reddust" => pumpkin_data::particle::Particle::Dust as i32,
-        "snowballpoof" | "snowshovel" => pumpkin_data::particle::Particle::ItemSnowball as i32,
-        "slime" => pumpkin_data::particle::Particle::ItemSlime as i32,
-        "heart" => pumpkin_data::particle::Particle::Heart as i32,
-        "barrier" => pumpkin_data::particle::Particle::BlockMarker as i32,
-        "droplet" => pumpkin_data::particle::Particle::Rain as i32,
-        _ => pumpkin_data::particle::Particle::from_name(name).map_or(0, |p| p as i32),
+        "explode" => sculith_data::particle::Particle::Poof as i32,
+        "largeexplode" => sculith_data::particle::Particle::Explosion as i32,
+        "hugeexplosion" => sculith_data::particle::Particle::ExplosionEmitter as i32,
+        "fireworksSpark" => sculith_data::particle::Particle::Firework as i32,
+        "bubble" => sculith_data::particle::Particle::Bubble as i32,
+        "splash" => sculith_data::particle::Particle::Splash as i32,
+        "wake" => sculith_data::particle::Particle::Fishing as i32,
+        "suspended" | "depthsuspend" => sculith_data::particle::Particle::Underwater as i32,
+        "crit" => sculith_data::particle::Particle::Crit as i32,
+        "magicCrit" => sculith_data::particle::Particle::EnchantedHit as i32,
+        "smoke" => sculith_data::particle::Particle::Smoke as i32,
+        "largesmoke" => sculith_data::particle::Particle::LargeSmoke as i32,
+        "spell" | "instantSpell" => sculith_data::particle::Particle::InstantEffect as i32,
+        "mobSpell" => sculith_data::particle::Particle::EntityEffect as i32,
+        "mobSpellAmbient" => sculith_data::particle::Particle::Effect as i32,
+        "witchMagic" => sculith_data::particle::Particle::Witch as i32,
+        "dripWater" => sculith_data::particle::Particle::DrippingWater as i32,
+        "dripLava" => sculith_data::particle::Particle::DrippingLava as i32,
+        "angryVillager" => sculith_data::particle::Particle::AngryVillager as i32,
+        "happyVillager" => sculith_data::particle::Particle::HappyVillager as i32,
+        "townaura" => sculith_data::particle::Particle::Mycelium as i32,
+        "note" => sculith_data::particle::Particle::Note as i32,
+        "portal" => sculith_data::particle::Particle::Portal as i32,
+        "enchantmenttable" => sculith_data::particle::Particle::Enchant as i32,
+        "flame" => sculith_data::particle::Particle::Flame as i32,
+        "lava" => sculith_data::particle::Particle::Lava as i32,
+        "cloud" => sculith_data::particle::Particle::Cloud as i32,
+        "reddust" => sculith_data::particle::Particle::Dust as i32,
+        "snowballpoof" | "snowshovel" => sculith_data::particle::Particle::ItemSnowball as i32,
+        "slime" => sculith_data::particle::Particle::ItemSlime as i32,
+        "heart" => sculith_data::particle::Particle::Heart as i32,
+        "barrier" => sculith_data::particle::Particle::BlockMarker as i32,
+        "droplet" => sculith_data::particle::Particle::Rain as i32,
+        _ => sculith_data::particle::Particle::from_name(name).map_or(0, |p| p as i32),
     }
 }
 
@@ -166,7 +166,7 @@ impl ClientPacket for CParticle<'_> {
         let mut write = write;
 
         if *version <= JavaMinecraftVersion::V_1_7_6 {
-            let name = pumpkin_data::particle::Particle::from_id(self.particle_id.0 as u16)
+            let name = sculith_data::particle::Particle::from_id(self.particle_id.0 as u16)
                 .map_or("smoke", particle_name_for_v1_7);
             write.write_string_bounded(name, 64)?;
         } else if *version < JavaMinecraftVersion::V_1_20_5 {
@@ -295,7 +295,7 @@ impl<'a> ServerPacket<'a> for CParticle<'a> {
 mod tests {
     use std::io::Cursor;
 
-    use pumpkin_data::particle::Particle;
+    use sculith_data::particle::Particle;
     use sculith_util::{math::vector3::Vector3, version::JavaMinecraftVersion};
 
     use crate::{ClientPacket, VarInt};

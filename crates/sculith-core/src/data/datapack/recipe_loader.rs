@@ -1,4 +1,4 @@
-use pumpkin_data::recipes::RecipeCategoryTypes;
+use sculith_data::recipes::RecipeCategoryTypes;
 use sculith_protocol::codec::recipe::{
     DynamicRecipe, OwnedBrewingRecipe, OwnedCookingRecipe, OwnedCookingRecipeType,
     OwnedCraftingRecipe, OwnedRecipeIngredient, OwnedRecipeResult, OwnedSmithingTransformRecipe,

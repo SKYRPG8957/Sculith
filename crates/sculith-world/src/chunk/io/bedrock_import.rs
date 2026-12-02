@@ -12,20 +12,20 @@ use std::{
 use leveldb::{
     CompactionMode, Compressor, CompressorList, DB, Options, Snapshot, Status, StatusCode,
 };
-use pumpkin_data::{
+use sculith_config::chunk::AnvilChunkConfig;
+use sculith_data::{
     Block, BlockStateId,
     bedrock_game_rules::BEDROCK_RULES,
     biome::Biome,
     dimension::Dimension,
     game_rules::{GameRuleRegistry, GameRuleValue},
 };
-use pumpkin_nbt::{
+use sculith_nbt::{
     COMPOUND_ID, END_ID, Nbt,
     compound::NbtCompound,
     deserializer::{NbtReadHelper, NbtReadHelperBedrockDisk},
     tag::NbtTag,
 };
-use sculith_config::chunk::AnvilChunkConfig;
 use sculith_util::{
     math::{position::BlockPos, vector2::Vector2},
     world_seed::Seed,
@@ -86,7 +86,7 @@ pub enum Error {
     #[error("LevelDB: {0}")]
     Database(#[from] Status),
     #[error("Bedrock NBT: {0}")]
-    Nbt(#[from] pumpkin_nbt::Error),
+    Nbt(#[from] sculith_nbt::Error),
     #[error("World settings: {0}")]
     Settings(#[from] serde_json::Error),
     #[error("Anvil metadata: {0}")]

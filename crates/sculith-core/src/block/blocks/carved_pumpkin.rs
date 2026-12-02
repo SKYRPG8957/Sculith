@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockId, BlockStateId, block_properties::WallTorchLikeProperties,
     entity::EntityType, world::WorldEvent,
 };

@@ -1,4 +1,4 @@
-use pumpkin_macros::{Event, cancellable};
+use sculith_macros::{Event, cancellable};
 
 /// Why a mob picked or dropped its target.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

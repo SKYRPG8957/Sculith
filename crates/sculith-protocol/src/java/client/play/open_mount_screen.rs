@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::play::MOUNT_SCREEN_OPEN;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::MOUNT_SCREEN_OPEN;
+use sculith_macros::java_packet;
 
 use crate::{ClientPacket, codec::var_int::VarInt, ser::NetworkWriteExt};
 use sculith_util::version::JavaMinecraftVersion;

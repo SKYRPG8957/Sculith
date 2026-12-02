@@ -1,11 +1,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use leveldb::DB;
-use pumpkin_data::{
+use sculith_data::{
     attributes::Attributes, chicken_sound_variant::ChickenSoundVariant,
     cow_sound_variant::CowSoundVariant, entity::EntityType, pig_sound_variant::PigSoundVariant,
 };
-use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_util::math::{position::BlockPos, vector2::Vector2};
 use uuid::Uuid;
 

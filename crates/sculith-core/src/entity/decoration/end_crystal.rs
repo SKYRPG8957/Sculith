@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::entity::{Entity, EntityBase, living::LivingEntity};
 use crate::world::{Explosion, ExplosionInteraction};
-use pumpkin_data::{
+use sculith_data::{
     damage::DamageType,
     tag::{self, Taggable},
 };
@@ -31,7 +31,7 @@ impl EndCrystalEntity {
     pub fn set_show_bottom(&self, show_bottom: bool) {
         self.show_bottom.store(show_bottom, Ordering::Relaxed);
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::end_crystal::SHOW_BOTTOM,
+            sculith_data::tracked_data::end_crystal::SHOW_BOTTOM,
             show_bottom,
         );
     }
@@ -46,7 +46,7 @@ impl EndCrystalEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = beam_target;
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::end_crystal::BEAM_TARGET,
+            sculith_data::tracked_data::end_crystal::BEAM_TARGET,
             beam_target,
         );
     }

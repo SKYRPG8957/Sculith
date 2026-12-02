@@ -14,22 +14,22 @@ use crate::block::{
 use crate::entity::EntityBase;
 use crate::entity::ai::pathfinder::node::Coordinate;
 use crate::world::World;
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::{
+use rand::RngExt;
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::{
     BigDripleafLikeProperties, HorizontalFacing, Tilt, WaterLikeProperties,
 };
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockDirection, tag};
-use pumpkin_macros::pumpkin_block;
-use rand::RngExt;
+use sculith_data::fluid::Fluid;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockDirection, tag};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::{BlockAccessor, BlockFlags};
 
-#[pumpkin_block("minecraft:big_dripleaf")]
+#[sculith_block("minecraft:big_dripleaf")]
 pub struct BigDripleafBlock;
 
 impl BigDripleafBlock {

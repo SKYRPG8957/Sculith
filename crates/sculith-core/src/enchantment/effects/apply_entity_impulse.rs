@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use pumpkin_data::enchantment::LevelBasedValue;
+use sculith_data::enchantment::LevelBasedValue;
 use sculith_util::math::vector3::Vector3;
 
 use super::EnchantmentEntityEffectExt;

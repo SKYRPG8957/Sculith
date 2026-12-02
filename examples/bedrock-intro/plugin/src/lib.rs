@@ -6,7 +6,7 @@ use std::{
     },
 };
 
-use pumpkin_plugin_api::{
+use sculith_plugin_api::{
     Context, Plugin, PluginMetadata, Result, Server,
     command::{CommandError, CommandSender, ConsumedArgs},
     commands::{Command, CommandHandler},

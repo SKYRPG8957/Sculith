@@ -1,6 +1,6 @@
 use crate::entity::player::advancement::PlayerAdvancement;
-use pumpkin_data::advancement_data::AdvancementNode;
-use pumpkin_data::{ADVANCEMENT_TREE, Advancement};
+use sculith_data::advancement_data::AdvancementNode;
+use sculith_data::{ADVANCEMENT_TREE, Advancement};
 use std::cmp::PartialEq;
 
 static VISIBILITY_DEPTH: usize = 3;

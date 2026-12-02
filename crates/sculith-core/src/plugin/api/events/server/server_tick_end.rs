@@ -1,4 +1,4 @@
-use pumpkin_macros::Event;
+use sculith_macros::Event;
 
 /// An event that fires at the end of every server tick.
 #[derive(Event, Clone)]

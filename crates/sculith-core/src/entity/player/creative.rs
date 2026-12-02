@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use pumpkin_data::item_stack::ItemStack;
+use sculith_data::item_stack::ItemStack;
 use sculith_util::GameMode;
 
 use crate::plugin::inventory::inventory_creative::InventoryCreativeEvent;

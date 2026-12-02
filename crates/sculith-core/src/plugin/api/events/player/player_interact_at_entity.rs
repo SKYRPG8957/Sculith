@@ -1,6 +1,6 @@
 use super::PlayerEvent;
 use crate::entity::player::Player;
-use pumpkin_macros::{Event, cancellable};
+use sculith_macros::{Event, cancellable};
 use std::sync::Arc;
 
 /// An event that occurs when a player interacts at a specific location on an entity.

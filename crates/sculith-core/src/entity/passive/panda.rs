@@ -3,13 +3,13 @@ use std::sync::{
     atomic::{AtomicI32, AtomicU8, Ordering},
 };
 
-use pumpkin_data::BlockState;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::BlockState;
+use sculith_data::entity::EntityType;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::Sound;
+use sculith_data::tag::{self, Taggable};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_util::math::position::BlockPos;
 
@@ -169,7 +169,7 @@ impl PandaEntity {
         self.main_gene.store(gene.id(), Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::panda::MAIN_GENE_ID,
+            sculith_data::tracked_data::panda::MAIN_GENE_ID,
             gene.id() as i8,
         );
     }
@@ -183,7 +183,7 @@ impl PandaEntity {
         self.hidden_gene.store(gene.id(), Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::panda::HIDDEN_GENE_ID,
+            sculith_data::tracked_data::panda::HIDDEN_GENE_ID,
             gene.id() as i8,
         );
     }
@@ -199,7 +199,7 @@ impl PandaEntity {
         self.flags.store(new_flags, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::panda::DATA_ID_FLAGS,
+            sculith_data::tracked_data::panda::DATA_ID_FLAGS,
             new_flags as i8,
         );
     }
@@ -260,9 +260,9 @@ impl Animal for PandaEntity {
 impl Mob for PandaEntity {
     fn can_dispenser_equip_into_slot(
         &self,
-        slot: &pumpkin_data::data_component_impl::EquipmentSlot,
+        slot: &sculith_data::data_component_impl::EquipmentSlot,
     ) -> bool {
-        *slot == pumpkin_data::data_component_impl::EquipmentSlot::MAIN_HAND
+        *slot == sculith_data::data_component_impl::EquipmentSlot::MAIN_HAND
             && self.mob_entity.can_pick_up_loot()
     }
 
@@ -305,30 +305,30 @@ impl Mob for PandaEntity {
         let entity = self.get_entity();
         let is_baby = entity.age.load(Ordering::Relaxed) < 0;
         if is_baby {
-            entity.set_synced_data(pumpkin_data::tracked_data::panda::DATA_BABY_ID, true);
+            entity.set_synced_data(sculith_data::tracked_data::panda::DATA_BABY_ID, true);
         }
         entity.set_synced_data(
-            pumpkin_data::tracked_data::panda::MAIN_GENE_ID,
+            sculith_data::tracked_data::panda::MAIN_GENE_ID,
             self.main_gene.load(Ordering::Relaxed) as i8,
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::panda::HIDDEN_GENE_ID,
+            sculith_data::tracked_data::panda::HIDDEN_GENE_ID,
             self.hidden_gene.load(Ordering::Relaxed) as i8,
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::panda::DATA_ID_FLAGS,
+            sculith_data::tracked_data::panda::DATA_ID_FLAGS,
             self.flags.load(Ordering::Relaxed) as i8,
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::panda::UNHAPPY_COUNTER,
+            sculith_data::tracked_data::panda::UNHAPPY_COUNTER,
             VarInt(self.unhappy_counter.load(Ordering::Relaxed)),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::panda::SNEEZE_COUNTER,
+            sculith_data::tracked_data::panda::SNEEZE_COUNTER,
             VarInt(self.sneeze_counter.load(Ordering::Relaxed)),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::panda::EAT_COUNTER,
+            sculith_data::tracked_data::panda::EAT_COUNTER,
             VarInt(self.eat_counter.load(Ordering::Relaxed)),
         );
     }

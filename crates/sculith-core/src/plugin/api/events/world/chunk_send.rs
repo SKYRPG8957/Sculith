@@ -1,7 +1,7 @@
 use crate::net::chunk_sender::PreparedChunk;
 use crate::server::Server;
 use crate::world::World;
-use pumpkin_macros::{Event, cancellable};
+use sculith_macros::{Event, cancellable};
 use sculith_util::math::vector2::Vector2;
 use sculith_world::chunk::ChunkData;
 use sculith_world::level::SyncChunk;

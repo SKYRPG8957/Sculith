@@ -1,7 +1,7 @@
 use std::io::Cursor;
 
-use pumpkin_data::{BlockState, BlockStateId};
-use pumpkin_nbt::{
+use sculith_data::{BlockState, BlockStateId};
+use sculith_nbt::{
     Nbt,
     deserializer::{NbtReadHelper, NbtReadHelperBedrockDisk},
 };

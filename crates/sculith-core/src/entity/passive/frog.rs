@@ -6,11 +6,11 @@ use std::sync::{
     atomic::{AtomicI32, Ordering},
 };
 
-use pumpkin_data::BlockState;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::BlockState;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::Sound;
+use sculith_data::tag::{self, Taggable};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_util::math::position::BlockPos;
 
@@ -28,7 +28,7 @@ use crate::entity::{
 };
 use crate::world::World;
 
-use pumpkin_data::frog_variant::FrogVariant;
+use sculith_data::frog_variant::FrogVariant;
 
 const FROG_FALL_DAMAGE_REDUCTION: i32 = 5;
 const HEAD_ROT_SPEED: f32 = 35.0;
@@ -113,7 +113,7 @@ impl FrogEntity {
     pub fn set_variant_id(&self, raw_id: i32) {
         self.variant.store(raw_id, Ordering::Relaxed);
         let entity = self.get_entity();
-        entity.set_synced_data(pumpkin_data::tracked_data::frog::VARIANT, VarInt(raw_id));
+        entity.set_synced_data(sculith_data::tracked_data::frog::VARIANT, VarInt(raw_id));
     }
 
     #[must_use]
@@ -137,7 +137,7 @@ impl FrogEntity {
         if self.tongue_target_id.swap(id, Ordering::Relaxed) != id {
             // OPTIONAL_UNSIGNED_INT uses zero for absent and id + 1 for present.
             self.get_entity().set_synced_data(
-                pumpkin_data::tracked_data::frog::DATA_TONGUE_TARGET_ID,
+                sculith_data::tracked_data::frog::DATA_TONGUE_TARGET_ID,
                 VarInt(id + 1),
             );
         }
@@ -270,7 +270,7 @@ impl Mob for FrogEntity {
         self.finalize_spawn_super(group_data)
     }
 
-    fn finalize_spawn_in_biome(&self, biome: &'static pumpkin_data::chunk::Biome) {
+    fn finalize_spawn_in_biome(&self, biome: &'static sculith_data::chunk::Biome) {
         self.select_variant_for_biome(biome.registry_id);
         self.mob_entity
             .with_brain(self, |brain| ai::init_memories(brain, self));
@@ -278,9 +278,9 @@ impl Mob for FrogEntity {
 
     fn mob_get_component(
         &self,
-        component: pumpkin_data::data_component::DataComponent,
-    ) -> Option<Box<dyn pumpkin_data::data_component_impl::DataComponentImpl>> {
-        use pumpkin_data::{data_component::DataComponent, data_component_impl::FrogVariantImpl};
+        component: sculith_data::data_component::DataComponent,
+    ) -> Option<Box<dyn sculith_data::data_component_impl::DataComponentImpl>> {
+        use sculith_data::{data_component::DataComponent, data_component_impl::FrogVariantImpl};
         match component {
             DataComponent::FrogVariant => Some(Box::new(FrogVariantImpl {
                 value: format!("minecraft:{}", self.get_variant().to_name()).into(),
@@ -332,7 +332,7 @@ impl Mob for FrogEntity {
     fn mob_init_data_tracker(&self) {
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::frog::VARIANT,
+            sculith_data::tracked_data::frog::VARIANT,
             VarInt(self.variant.load(Ordering::Relaxed)),
         );
     }

@@ -4,9 +4,9 @@ use std::sync::atomic::Ordering;
 use crate::entity::EntityBase;
 use crate::entity::player::Player;
 use crate::item::{ItemBehaviour, ItemMetadata};
-use pumpkin_data::data_component_impl::CustomNameImpl;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
+use sculith_data::data_component_impl::CustomNameImpl;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
 
 pub struct NameTagItem;
 

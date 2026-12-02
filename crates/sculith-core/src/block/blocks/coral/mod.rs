@@ -1,7 +1,7 @@
-use pumpkin_data::Block;
-use pumpkin_data::BlockDirection;
-use pumpkin_data::tag::Taggable;
 use rand::RngExt;
+use sculith_data::Block;
+use sculith_data::BlockDirection;
+use sculith_data::tag::Taggable;
 use sculith_util::math::position::BlockPos;
 
 use crate::world::World;
@@ -14,7 +14,7 @@ pub fn scan_for_water(world: &World, pos: &BlockPos) -> bool {
     for direction in BlockDirection::all() {
         let neighbor_pos = pos.offset(direction.to_offset());
         let block = world.get_fluid(&neighbor_pos);
-        if block.has_tag(&pumpkin_data::tag::Fluid::MINECRAFT_WATER) {
+        if block.has_tag(&sculith_data::tag::Fluid::MINECRAFT_WATER) {
             return true;
         }
     }

@@ -5,12 +5,12 @@ use crate::block::{
     OnScheduledTickArgs, PathComputationType, RandomTickArgs,
 };
 use crate::world::World;
-use pumpkin_data::block_properties::FarmlandLikeProperties;
-use pumpkin_data::tag;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockDirection, BlockState, BlockStateId};
-use pumpkin_macros::pumpkin_block;
 use rand::RngExt;
+use sculith_data::block_properties::FarmlandLikeProperties;
+use sculith_data::tag;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockDirection, BlockState, BlockStateId};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::tick::TickPriority;
@@ -19,7 +19,7 @@ use sculith_world::world::BlockFlags;
 
 type FarmlandProperties = FarmlandLikeProperties;
 
-#[pumpkin_block("minecraft:farmland")]
+#[sculith_block("minecraft:farmland")]
 pub struct FarmlandBlock;
 
 impl BlockBehaviour for FarmlandBlock {

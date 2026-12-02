@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 
-use pumpkin_data::entity::{EntityPose, EntityType};
 use rand::RngExt;
+use sculith_data::entity::{EntityPose, EntityType};
 
 use super::data::{BREEDING_FOOD_THRESHOLD, VillagerData, VillagerProfession, VillagerType};
 use crate::entity::Entity;

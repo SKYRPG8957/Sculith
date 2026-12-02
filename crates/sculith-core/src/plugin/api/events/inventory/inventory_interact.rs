@@ -1,5 +1,5 @@
 use crate::entity::player::Player;
-use pumpkin_macros::{Event, cancellable};
+use sculith_macros::{Event, cancellable};
 use std::sync::Arc;
 
 /// Base event triggered during inventory interaction.

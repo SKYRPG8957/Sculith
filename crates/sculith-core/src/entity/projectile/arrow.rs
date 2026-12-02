@@ -12,12 +12,12 @@ use crate::{
     server::Server,
 };
 use bytes::BufMut;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::data_component_impl::PotionDurationScaleImpl;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::Sound;
+use sculith_data::damage::DamageType;
+use sculith_data::data_component_impl::PotionDurationScaleImpl;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::Sound;
 use sculith_protocol::java::client::play::{CGameEvent, GameEvent, Metadata};
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -177,13 +177,13 @@ impl ArrowEntity {
         }
     }
 
-    fn write_item_stack_nbt(item_stack: &ItemStack, nbt: &mut pumpkin_nbt::compound::NbtCompound) {
-        let mut item = pumpkin_nbt::compound::NbtCompound::new();
+    fn write_item_stack_nbt(item_stack: &ItemStack, nbt: &mut sculith_nbt::compound::NbtCompound) {
+        let mut item = sculith_nbt::compound::NbtCompound::new();
         item_stack.copy_with_count(1).write_item_stack(&mut item);
         nbt.put_compound("item", item);
     }
 
-    fn read_item_stack_nbt(nbt: &pumpkin_nbt::compound::NbtCompound) -> Option<ItemStack> {
+    fn read_item_stack_nbt(nbt: &sculith_nbt::compound::NbtCompound) -> Option<ItemStack> {
         nbt.get_compound("item")
             .and_then(ItemStack::read_item_stack)
             .map(|item_stack| item_stack.copy_with_count(1))
@@ -193,9 +193,9 @@ impl ArrowEntity {
         item_stack.copy_with_count(1)
     }
 
-    const fn spectral_glowing_effect() -> pumpkin_data::potion::Effect {
-        pumpkin_data::potion::Effect {
-            effect_type: &pumpkin_data::effect::StatusEffect::GLOWING,
+    const fn spectral_glowing_effect() -> sculith_data::potion::Effect {
+        sculith_data::potion::Effect {
+            effect_type: &sculith_data::effect::StatusEffect::GLOWING,
             duration: 200,
             amplifier: 0,
             ambient: false,
@@ -208,7 +208,7 @@ impl ArrowEntity {
     #[must_use]
     pub fn get_effect_color(item_stack: &ItemStack) -> i32 {
         if let Some(pc) =
-            item_stack.get_data_component::<pumpkin_data::data_component_impl::PotionContentsImpl>()
+            item_stack.get_data_component::<sculith_data::data_component_impl::PotionContentsImpl>()
         {
             if let Some(color) = pc.custom_color {
                 return color;
@@ -301,14 +301,14 @@ impl ArrowEntity {
         self.is_critical.store(critical, Ordering::Relaxed);
         let flags = self.get_flags();
         self.entity
-            .set_synced_data(pumpkin_data::tracked_data::abstract_arrow::ID_FLAGS, flags);
+            .set_synced_data(sculith_data::tracked_data::abstract_arrow::ID_FLAGS, flags);
     }
 
     pub fn set_no_physics(&self, no_physics: bool) {
         self.entity.no_physics.store(no_physics, Ordering::Relaxed);
         let flags = self.get_flags();
         self.entity
-            .set_synced_data(pumpkin_data::tracked_data::abstract_arrow::ID_FLAGS, flags);
+            .set_synced_data(sculith_data::tracked_data::abstract_arrow::ID_FLAGS, flags);
     }
 
     #[must_use]
@@ -328,7 +328,7 @@ impl ArrowEntity {
     pub fn set_pierce_level(&self, level: u8) {
         self.pierce_level.store(level, Ordering::Relaxed);
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::abstract_arrow::PIERCE_LEVEL,
+            sculith_data::tracked_data::abstract_arrow::PIERCE_LEVEL,
             level,
         );
     }
@@ -379,7 +379,7 @@ impl EntityBase for ArrowEntity {
         Some(&self.owner)
     }
 
-    fn write_custom_nbt(&self, nbt: &mut pumpkin_nbt::compound::NbtCompound) {
+    fn write_custom_nbt(&self, nbt: &mut sculith_nbt::compound::NbtCompound) {
         let item_stack = self
             .item_stack
             .read()
@@ -395,7 +395,7 @@ impl EntityBase for ArrowEntity {
         nbt.put_byte("pickup", self.pickup.to_byte() as i8);
     }
 
-    fn read_custom_nbt(&self, nbt: &pumpkin_nbt::compound::NbtCompound) {
+    fn read_custom_nbt(&self, nbt: &sculith_nbt::compound::NbtCompound) {
         if let Some(item_stack) = Self::read_item_stack_nbt(nbt) {
             *self
                 .item_stack
@@ -422,13 +422,13 @@ impl EntityBase for ArrowEntity {
         let in_ground = self.flight.is_in_ground();
 
         if entity.entity_type.id == EntityType::SPECTRAL_ARROW.id {
-            entity.set_synced_data(pumpkin_data::tracked_data::spectral_arrow::ID_FLAGS, flags);
+            entity.set_synced_data(sculith_data::tracked_data::spectral_arrow::ID_FLAGS, flags);
             entity.set_synced_data(
-                pumpkin_data::tracked_data::spectral_arrow::PIERCE_LEVEL,
+                sculith_data::tracked_data::spectral_arrow::PIERCE_LEVEL,
                 pierce,
             );
             entity.set_synced_data(
-                pumpkin_data::tracked_data::spectral_arrow::IN_GROUND,
+                sculith_data::tracked_data::spectral_arrow::IN_GROUND,
                 in_ground,
             );
         } else {
@@ -437,10 +437,10 @@ impl EntityBase for ArrowEntity {
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let color = Self::get_effect_color(&item_stack);
-            entity.set_synced_data(pumpkin_data::tracked_data::arrow::ID_FLAGS, flags);
-            entity.set_synced_data(pumpkin_data::tracked_data::arrow::PIERCE_LEVEL, pierce);
-            entity.set_synced_data(pumpkin_data::tracked_data::arrow::IN_GROUND, in_ground);
-            entity.set_synced_data(pumpkin_data::tracked_data::arrow::ID_EFFECT_COLOR, color);
+            entity.set_synced_data(sculith_data::tracked_data::arrow::ID_FLAGS, flags);
+            entity.set_synced_data(sculith_data::tracked_data::arrow::PIERCE_LEVEL, pierce);
+            entity.set_synced_data(sculith_data::tracked_data::arrow::IN_GROUND, in_ground);
+            entity.set_synced_data(sculith_data::tracked_data::arrow::ID_EFFECT_COLOR, color);
         }
 
         if self.is_on_fire() {
@@ -458,21 +458,21 @@ impl EntityBase for ArrowEntity {
         let mut buf = Vec::new();
         if shared_flags != 0 {
             let _ = Metadata::new(
-                pumpkin_data::tracked_data::entity::DATA_SHARED_FLAGS_ID,
+                sculith_data::tracked_data::entity::DATA_SHARED_FLAGS_ID,
                 shared_flags,
             )
             .write(&mut buf, &version);
         }
         if entity.entity_type.id == EntityType::SPECTRAL_ARROW.id {
-            let _ = Metadata::new(pumpkin_data::tracked_data::spectral_arrow::ID_FLAGS, flags)
+            let _ = Metadata::new(sculith_data::tracked_data::spectral_arrow::ID_FLAGS, flags)
                 .write(&mut buf, &version);
             let _ = Metadata::new(
-                pumpkin_data::tracked_data::spectral_arrow::PIERCE_LEVEL,
+                sculith_data::tracked_data::spectral_arrow::PIERCE_LEVEL,
                 pierce,
             )
             .write(&mut buf, &version);
             let _ = Metadata::new(
-                pumpkin_data::tracked_data::spectral_arrow::IN_GROUND,
+                sculith_data::tracked_data::spectral_arrow::IN_GROUND,
                 in_ground,
             )
             .write(&mut buf, &version);
@@ -482,14 +482,14 @@ impl EntityBase for ArrowEntity {
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let color = Self::get_effect_color(&item_stack);
-            let _ = Metadata::new(pumpkin_data::tracked_data::arrow::ID_FLAGS, flags)
+            let _ = Metadata::new(sculith_data::tracked_data::arrow::ID_FLAGS, flags)
                 .write(&mut buf, &version);
-            let _ = Metadata::new(pumpkin_data::tracked_data::arrow::PIERCE_LEVEL, pierce)
+            let _ = Metadata::new(sculith_data::tracked_data::arrow::PIERCE_LEVEL, pierce)
                 .write(&mut buf, &version);
-            let _ = Metadata::new(pumpkin_data::tracked_data::arrow::IN_GROUND, in_ground)
+            let _ = Metadata::new(sculith_data::tracked_data::arrow::IN_GROUND, in_ground)
                 .write(&mut buf, &version);
             if color != -1 {
-                let _ = Metadata::new(pumpkin_data::tracked_data::arrow::ID_EFFECT_COLOR, color)
+                let _ = Metadata::new(sculith_data::tracked_data::arrow::ID_EFFECT_COLOR, color)
                     .write(&mut buf, &version);
             }
         }
@@ -607,7 +607,7 @@ impl EntityBase for ArrowEntity {
         let mut stack = Self::pickup_item_stack(&item_stack);
         if player.is_creative() || player.inventory.insert_stack_anywhere(&mut stack) {
             player.increment_stat(
-                pumpkin_data::statistic::StatisticCategory::PickedUp,
+                sculith_data::statistic::StatisticCategory::PickedUp,
                 stack.item.id as i32,
                 1,
             );
@@ -627,7 +627,7 @@ impl ArrowEntity {
     fn on_hit_block(&self, pos: &BlockPos) {
         let entity = self.get_entity();
         let world = entity.world.load();
-        if world.get_block(pos) == &pumpkin_data::Block::TARGET
+        if world.get_block(pos) == &sculith_data::Block::TARGET
             && let Some(player) = self.owner.get_player(&world)
         {
             player.trigger_advancement(
@@ -763,7 +763,7 @@ impl ArrowEntity {
         }
         let resistance = (1.0
             - living
-                .get_attribute_value(&pumpkin_data::attributes::Attributes::KNOCKBACK_RESISTANCE))
+                .get_attribute_value(&sculith_data::attributes::Attributes::KNOCKBACK_RESISTANCE))
         .max(0.0);
         let velocity = self.entity.velocity.load();
         let push = Vector3::new(velocity.x, 0.0, velocity.z).normalize()
@@ -798,7 +798,7 @@ impl AbstractArrow for ArrowEntity {
     fn set_in_ground(&self, in_ground: bool) {
         self.flight.in_ground.store(in_ground, Ordering::Relaxed);
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::abstract_arrow::IN_GROUND,
+            sculith_data::tracked_data::abstract_arrow::IN_GROUND,
             in_ground,
         );
     }
@@ -807,13 +807,13 @@ impl AbstractArrow for ArrowEntity {
 #[cfg(test)]
 mod tests {
     use super::ArrowEntity;
-    use pumpkin_data::data_component::DataComponent;
-    use pumpkin_data::data_component_impl::{
+    use sculith_data::data_component::DataComponent;
+    use sculith_data::data_component_impl::{
         DataComponentImpl, PotionContentsImpl, PotionDurationScaleImpl,
     };
-    use pumpkin_data::entity::EntityType;
-    use pumpkin_data::item::Item;
-    use pumpkin_data::item_stack::ItemStack;
+    use sculith_data::entity::EntityType;
+    use sculith_data::item::Item;
+    use sculith_data::item_stack::ItemStack;
 
     fn tipped_payload(count: u8) -> ItemStack {
         let mut tipped = ItemStack::new(32, &Item::TIPPED_ARROW);
@@ -857,7 +857,7 @@ mod tests {
     #[test]
     fn arrow_nbt_payload_round_trips() {
         let payload = tipped_payload(1);
-        let mut nbt = pumpkin_nbt::compound::NbtCompound::new();
+        let mut nbt = sculith_nbt::compound::NbtCompound::new();
 
         ArrowEntity::write_item_stack_nbt(&payload, &mut nbt);
         let restored = ArrowEntity::read_item_stack_nbt(&nbt).expect("arrow payload should decode");
@@ -881,7 +881,7 @@ mod tests {
 
         assert_eq!(
             effect.effect_type,
-            &pumpkin_data::effect::StatusEffect::GLOWING
+            &sculith_data::effect::StatusEffect::GLOWING
         );
         assert_eq!(effect.duration, 200);
         assert_eq!(effect.amplifier, 0);

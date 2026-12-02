@@ -1,11 +1,11 @@
-use pumpkin_data::BlockDirection;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::sound::SoundCategory;
-use pumpkin_data::{Block, BlockStateId};
 use rand::{RngExt, rng};
+use sculith_data::BlockDirection;
+use sculith_data::game_event::GameEvent;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::Sound;
+use sculith_data::sound::SoundCategory;
+use sculith_data::{Block, BlockStateId};
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::world::BlockFlags;
@@ -44,7 +44,7 @@ impl ItemBehaviour for FireChargeItem {
             let player_arc = world.get_player_by_uuid(player.gameprofile.id);
             let mut event = crate::plugin::api::events::block::block_ignite::BlockIgniteEvent::new(
                 location,
-                &pumpkin_data::Block::FIRE,
+                &sculith_data::Block::FIRE,
                 player_arc,
             );
             server_ref

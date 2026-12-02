@@ -15,7 +15,7 @@ use crate::entity::EntityBase;
 use crate::entity::equipment_break_status;
 use crate::entity::player::statistics::StatisticCategory;
 use crate::entity::player::{ChatMode, ChatSession, Player};
-use crate::error::PumpkinError;
+use crate::error::SculithError;
 use crate::log_at_level;
 use crate::net::PlayerConfig;
 use crate::net::java::JavaClient;
@@ -31,19 +31,19 @@ use crate::block::entities::command_block::CommandBlockEntity;
 use crate::block::entities::jigsaw_block::JigsawBlockEntity;
 use crate::server::{Server, seasonal_events};
 use crate::world::{BlockBreakingProgress, World, chunker};
-use pumpkin_data::block_properties::CommandBlockLikeProperties;
-use pumpkin_data::data_component::DataComponent;
-use pumpkin_data::data_component_impl::{
+use sculith_data::block_properties::CommandBlockLikeProperties;
+use sculith_data::data_component::DataComponent;
+use sculith_data::data_component_impl::{
     BlocksAttacksImpl, ConsumableImpl, DataComponentImpl, EquipmentSlot, FoodImpl,
     WritableBookContentImpl, WrittenBookContentImpl,
 };
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::{Advancement, Block, BlockDirection, translation};
-use pumpkin_inventory::InventoryError;
-use pumpkin_inventory::merchant::merchant_screen_handler::MerchantScreenHandler;
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
-use pumpkin_inventory::screen_handler::ScreenHandler;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::{Advancement, Block, BlockDirection, translation};
+use sculith_inventory::InventoryError;
+use sculith_inventory::merchant::merchant_screen_handler::MerchantScreenHandler;
+use sculith_inventory::player::player_inventory::PlayerInventory;
+use sculith_inventory::screen_handler::ScreenHandler;
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_protocol::java::client::play::{
@@ -87,7 +87,7 @@ impl std::fmt::Display for BlockPlacingError {
     }
 }
 
-impl PumpkinError for BlockPlacingError {
+impl SculithError for BlockPlacingError {
     fn is_kick(&self) -> bool {
         match self {
             Self::BlockOutOfReach | Self::BlockOutOfWorld | Self::InvalidGamemode => false,
@@ -131,7 +131,7 @@ pub enum ChatError {
     InvalidPublicKey,
 }
 
-impl PumpkinError for ChatError {
+impl SculithError for ChatError {
     fn is_kick(&self) -> bool {
         true
     }

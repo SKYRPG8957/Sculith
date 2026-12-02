@@ -1,11 +1,11 @@
 // Last verified for v2169
 
 use crate::{codec::var_int::VarInt, serial::PacketRead};
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 /// Sent by the client to sync inventory UI layout options and selected crafting tabs.
 #[derive(PacketRead)]
-#[packet(pumpkin_data::bedrock_packet::SET_PLAYER_INVENTORY_OPTIONS)]
+#[packet(sculith_data::bedrock_packet::SET_PLAYER_INVENTORY_OPTIONS)]
 pub struct SSetPlayerInventoryOptions {
     // TODO: enum InventoryLeftTabIndex
     /// Selected left inventory category tab.

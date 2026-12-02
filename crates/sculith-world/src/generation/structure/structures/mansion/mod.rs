@@ -3,8 +3,8 @@ mod placer;
 
 use std::sync::{Arc, Mutex};
 
-use pumpkin_data::{Block, Mirror, Rotation};
-use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use sculith_data::{Block, Mirror, Rotation};
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_util::{
     math::{block_box::BlockBox, position::BlockPos, vector3::Vector3},
     random::{RandomGenerator, RandomImpl},
@@ -300,7 +300,7 @@ impl MansionTemplatePiece {
             if chunk.get_block_state(&position).to_block_id() == Block::WATER.id
                 && let Some(waterlogged) =
                     placed_entry.properties.iter_mut().find_map(|p| match p {
-                        pumpkin_data::Property::Waterlogged(w) => Some(w),
+                        sculith_data::Property::Waterlogged(w) => Some(w),
                         _ => None,
                     })
             {
@@ -361,7 +361,7 @@ impl MansionTemplatePiece {
         position: Vector3<i32>,
     ) {
         if let Some(facing) = marker.strip_prefix("Chest") {
-            use pumpkin_data::block_properties::{Facing, Property};
+            use sculith_data::block_properties::{Facing, Property};
             let direction = match facing {
                 "West" => Direction::West,
                 "East" => Direction::East,
@@ -521,7 +521,7 @@ fn transformed_palette(
     mirror: TemplateMirror,
     rotation: Rotation,
 ) -> PaletteEntry {
-    let properties = pumpkin_data::transform_block_properties(
+    let properties = sculith_data::transform_block_properties(
         &palette.name,
         &palette.properties,
         rotation,
@@ -570,7 +570,7 @@ mod tests {
             name.to_string(),
             properties
                 .iter()
-                .filter_map(|(key, value)| pumpkin_data::Property::from_str_pair(key, value))
+                .filter_map(|(key, value)| sculith_data::Property::from_str_pair(key, value))
                 .collect(),
         )
     }

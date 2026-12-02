@@ -1,9 +1,9 @@
-use pumpkin_data::block_properties::{CocoaLikeProperties, HorizontalFacing};
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{
+use sculith_data::block_properties::{CocoaLikeProperties, HorizontalFacing};
+use sculith_data::tag::Taggable;
+use sculith_data::{
     Block, BlockState, BlockStateId, FacingExt, HorizontalFacingExt, Mirror, Rotation, tag,
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::{BlockAccessor, BlockFlags};
 
@@ -17,7 +17,7 @@ pub const MAX_AGE: u8 = 2;
 
 type CocoaProperties = CocoaLikeProperties;
 
-#[pumpkin_block("minecraft:cocoa")]
+#[sculith_block("minecraft:cocoa")]
 pub struct CocoaBlock;
 
 impl CocoaBlock {

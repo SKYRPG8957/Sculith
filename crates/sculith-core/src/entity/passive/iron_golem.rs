@@ -3,15 +3,15 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering},
 };
 
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::entity::{EntityStatus, EntityType};
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::{BlockDirection, BlockState};
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::attributes::Attributes;
+use sculith_data::damage::DamageType;
+use sculith_data::entity::{EntityStatus, EntityType};
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::Sound;
+use sculith_data::{BlockDirection, BlockState};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::bedrock::server::ActorEventID;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -116,7 +116,7 @@ impl IronGolemEntity {
         self.player_created.store(value, Ordering::Relaxed);
         let entity = self.get_entity();
         let flag: u8 = u8::from(value);
-        entity.set_synced_data(pumpkin_data::tracked_data::iron_golem::FLAGS_ID, flag);
+        entity.set_synced_data(sculith_data::tracked_data::iron_golem::FLAGS_ID, flag);
     }
 
     pub fn offer_flower(&self, offer: bool) {
@@ -323,7 +323,7 @@ impl Mob for IronGolemEntity {
     fn mob_init_data_tracker(&self) {
         let entity = self.get_entity();
         let flag: u8 = u8::from(self.is_player_created());
-        entity.set_synced_data(pumpkin_data::tracked_data::iron_golem::FLAGS_ID, flag);
+        entity.set_synced_data(sculith_data::tracked_data::iron_golem::FLAGS_ID, flag);
     }
 
     fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {

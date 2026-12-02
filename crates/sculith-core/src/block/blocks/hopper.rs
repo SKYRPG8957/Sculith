@@ -13,15 +13,15 @@ use crate::block::{
 use crate::world::World;
 
 use crate::block::entities::hopper::HopperBlockEntity;
-use pumpkin_data::block_properties::FacingHopper;
-use pumpkin_data::{Block, BlockDirection, BlockState, BlockStateId, translation};
-use pumpkin_inventory::Inventory;
-use pumpkin_inventory::generic_container_screen_handler::create_hopper;
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
-use pumpkin_inventory::screen_handler::{
+use sculith_data::block_properties::FacingHopper;
+use sculith_data::{Block, BlockDirection, BlockState, BlockStateId, translation};
+use sculith_inventory::Inventory;
+use sculith_inventory::generic_container_screen_handler::create_hopper;
+use sculith_inventory::player::player_inventory::PlayerInventory;
+use sculith_inventory::screen_handler::{
     InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_util::text::TextComponent;
 use sculith_world::world::BlockFlags;
@@ -42,17 +42,17 @@ impl ScreenHandlerFactory for HopperBlockScreenFactory {
     }
 
     fn get_display_name(&self) -> TextComponent {
-        pumpkin_macros::translate_cross!(
+        sculith_macros::translate_cross!(
             translation::java::CONTAINER_HOPPER,
             translation::bedrock::CONTAINER_HOPPER
         )
     }
 }
 
-#[pumpkin_block("minecraft:hopper")]
+#[sculith_block("minecraft:hopper")]
 pub struct HopperBlock;
 
-type HopperLikeProperties = pumpkin_data::block_properties::HopperLikeProperties;
+type HopperLikeProperties = sculith_data::block_properties::HopperLikeProperties;
 
 impl BlockBehaviour for HopperBlock {
     fn normal_use(&self, args: NormalUseArgs<'_>) -> BlockActionResult {
@@ -64,8 +64,8 @@ impl BlockBehaviour for HopperBlock {
             player: args.player,
         }) {
             args.player.increment_stat(
-                pumpkin_data::statistic::StatisticCategory::Custom,
-                pumpkin_data::statistic::CustomStatistic::InspectHopper as i32,
+                sculith_data::statistic::StatisticCategory::Custom,
+                sculith_data::statistic::CustomStatistic::InspectHopper as i32,
                 1,
             );
             args.player

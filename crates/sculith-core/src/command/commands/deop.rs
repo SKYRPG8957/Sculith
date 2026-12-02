@@ -16,8 +16,8 @@ const DESCRIPTION: &str = "Revokes operator status from a player.";
 const PERMISSION: &str = "minecraft:command.deop";
 
 const ERROR_DEOP_FAILED: CommandErrorType<0> = CommandErrorType::new(
-    pumpkin_data::translation::java::COMMANDS_DEOP_FAILED,
-    pumpkin_data::translation::bedrock::COMMANDS_DEOP_FAILED,
+    sculith_data::translation::java::COMMANDS_DEOP_FAILED,
+    sculith_data::translation::bedrock::COMMANDS_DEOP_FAILED,
 );
 
 struct DeopExecutor;
@@ -53,8 +53,8 @@ impl CommandExecutor for DeopExecutor {
                 player.publish_permission_lvl(server, &command_dispatcher);
             }
             let msg = TextComponent::translate_cross(
-                pumpkin_data::translation::java::COMMANDS_DEOP_SUCCESS,
-                pumpkin_data::translation::bedrock::COMMANDS_DEOP_SUCCESS,
+                sculith_data::translation::java::COMMANDS_DEOP_SUCCESS,
+                sculith_data::translation::bedrock::COMMANDS_DEOP_SUCCESS,
                 [TextComponent::text(profile.name.clone())],
             );
             context.source.send_feedback(msg, true);

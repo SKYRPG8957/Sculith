@@ -4,16 +4,16 @@ use crate::entity::EntityBase;
 use crate::server::StorageTransferError;
 use crate::world::World;
 use crate::world::loot::{LootContextParameters, fill_chest_inventory_handle};
-use pumpkin_data::block_properties::{FacingHopper, HopperLikeProperties};
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::loot_table::get_loot_table;
-use pumpkin_data::tag;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockDirection, BlockId, BlockStateId};
-use pumpkin_inventory::{Clearable, Inventory, sync_write_items_to_nbt};
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
 use rand::RngExt;
+use sculith_data::block_properties::{FacingHopper, HopperLikeProperties};
+use sculith_data::item_stack::ItemStack;
+use sculith_data::loot_table::get_loot_table;
+use sculith_data::tag;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockDirection, BlockId, BlockStateId};
+use sculith_inventory::{Clearable, Inventory, sync_write_items_to_nbt};
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -83,7 +83,7 @@ impl BlockEntity for HopperBlockEntity {
         self.metadata.write_nbt(nbt);
     }
 
-    fn from_nbt(nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+    fn from_nbt(nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
     where
         Self: Sized,
     {
@@ -98,7 +98,7 @@ impl BlockEntity for HopperBlockEntity {
             metadata: super::ContainerMetadata::from_nbt(nbt),
         };
 
-        pumpkin_inventory::sync_read_items_from_nbt(
+        sculith_inventory::sync_read_items_from_nbt(
             nbt,
             hopper
                 .items
@@ -177,7 +177,7 @@ impl BlockEntity for HopperBlockEntity {
 
     fn bedrock_block_actor_data(
         &self,
-        _state_id: pumpkin_data::BlockStateId,
+        _state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
         Some(crate::block::entities::bedrock::build_container_actor(
             "Hopper",
@@ -212,7 +212,7 @@ impl BlockEntity for HopperBlockEntity {
         super::collect_container_items_from_slice(&*items, stack);
     }
 
-    fn get_lock(&self) -> Option<pumpkin_data::data_component_impl::LockImpl> {
+    fn get_lock(&self) -> Option<sculith_data::data_component_impl::LockImpl> {
         self.metadata.get_lock()
     }
 
@@ -919,7 +919,7 @@ impl Clearable for HopperBlockEntity {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::{Block, item::Item};
+    use sculith_data::{Block, item::Item};
 
     #[test]
     fn hopper_state_yields_its_properties() {

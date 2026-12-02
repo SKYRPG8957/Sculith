@@ -4,8 +4,8 @@ use std::sync::{
 };
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::{entity::EntityType, world::WorldEvent};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::{entity::EntityType, world::WorldEvent};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 
 use crate::{
@@ -310,7 +310,7 @@ impl BlockEntity for MobSpawnerBlockEntity {
         });
     }
 
-    fn from_nbt(nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+    fn from_nbt(nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
     where
         Self: Sized,
     {
@@ -340,7 +340,7 @@ impl BlockEntity for MobSpawnerBlockEntity {
 
     fn bedrock_block_actor_data(
         &self,
-        _state_id: pumpkin_data::BlockStateId,
+        _state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
         let entity_id = self.entity_type.load().map_or_else(String::new, |et| {
             super::bedrock::bedrock_item_name(et.resource_name)

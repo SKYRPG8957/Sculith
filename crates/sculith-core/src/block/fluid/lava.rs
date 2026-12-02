@@ -8,7 +8,7 @@ use crate::{
     entity::EntityBase,
     world::World,
 };
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockState, BlockStateId,
     damage::DamageType,
     fluid::{Falling, Fluid, FluidProperties, Level},
@@ -19,7 +19,7 @@ use sculith_util::math::position::BlockPos;
 use sculith_util::math::{vector2::Vector2, vector3::Vector3};
 use sculith_world::{chunk::RegionalFluidTick, tick::TickPriority, world::BlockFlags};
 use std::sync::Arc;
-type FlowingFluidProperties = pumpkin_data::fluid::FlowingWaterLikeFluidProperties;
+type FlowingFluidProperties = sculith_data::fluid::FlowingWaterLikeFluidProperties;
 
 pub struct FlowingLava;
 
@@ -137,7 +137,7 @@ impl FlowingLava {
             let neighbor_pos = block_pos.offset(dir.to_offset());
             if world
                 .get_fluid(&neighbor_pos)
-                .has_tag(&pumpkin_data::tag::Fluid::MINECRAFT_WATER)
+                .has_tag(&sculith_data::tag::Fluid::MINECRAFT_WATER)
             {
                 let block = if is_still {
                     Block::OBSIDIAN

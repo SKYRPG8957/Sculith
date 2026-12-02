@@ -4,8 +4,8 @@ use crate::VarInt;
 use crate::codec::item_stack_seralizer::ItemStackSerializer;
 use crate::{ClientPacket, WritingError, ser::NetworkWriteExt};
 
-use pumpkin_data::packet::clientbound::play::SET_PLAYER_INVENTORY;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::SET_PLAYER_INVENTORY;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 #[java_packet(SET_PLAYER_INVENTORY)]

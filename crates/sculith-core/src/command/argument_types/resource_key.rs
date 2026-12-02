@@ -7,7 +7,7 @@ use crate::command::errors::error_types::CommandErrorType;
 use crate::command::string_reader::StringReader;
 use crate::command::suggestion::suggestions::{Suggestions, SuggestionsBuilder};
 use crate::world::World;
-use pumpkin_data::{Advancement, translation};
+use sculith_data::{Advancement, translation};
 use sculith_util::identifier::Identifier;
 use sculith_util::resource::ResourceKey;
 use sculith_util::text::TextComponent;
@@ -68,7 +68,7 @@ impl ArgumentType<CommandSource> for ResourceKeyArgument {
                 .filter_and_suggest_iter(advancements.iter().map(ToString::to_string))
                 .build()
         } else if self.0 == BIOME_REGISTRY {
-            let biomes = pumpkin_data::biome::Biome::ALL
+            let biomes = sculith_data::biome::Biome::ALL
                 .iter()
                 .map(|biome| format!("minecraft:{}", biome.registry_id));
             suggestions_builder.filter_and_suggest_iter(biomes).build()
@@ -122,15 +122,15 @@ impl ResourceKeyArgument {
         })
     }
 
-    /// Returns a [`CommandContext`]'s parsed resource key argument as a [`Biome`](pumpkin_data::biome::Biome).
+    /// Returns a [`CommandContext`]'s parsed resource key argument as a [`Biome`](sculith_data::biome::Biome).
     pub fn get_biome(
         context: &CommandContext,
         name: &str,
-    ) -> Result<&'static pumpkin_data::biome::Biome, CommandSyntaxError> {
+    ) -> Result<&'static sculith_data::biome::Biome, CommandSyntaxError> {
         let resource_key: &ResourceKey =
             Self::get_registry_key(context, name, BIOME_REGISTRY, &ERROR_INVALID_BIOME)?;
         let path = resource_key.identifier.path();
-        pumpkin_data::biome::Biome::from_name(path).ok_or_else(|| {
+        sculith_data::biome::Biome::from_name(path).ok_or_else(|| {
             ERROR_INVALID_BIOME
                 .create_without_context(TextComponent::text(resource_key.identifier.to_string()))
         })

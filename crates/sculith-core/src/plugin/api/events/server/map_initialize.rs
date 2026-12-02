@@ -1,4 +1,4 @@
-use pumpkin_macros::Event;
+use sculith_macros::Event;
 
 /// An event that occurs when a map is initialized.
 #[derive(Event, Clone)]

@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::play::OPEN_SIGN_EDITOR;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::OPEN_SIGN_EDITOR;
+use sculith_macros::java_packet;
 use sculith_util::math::position::BlockPos;
 
 use crate::ClientPacket;

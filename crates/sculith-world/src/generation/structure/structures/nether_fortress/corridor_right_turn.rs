@@ -1,4 +1,4 @@
-use pumpkin_data::{Block, block_properties::OakFenceLikeProperties};
+use sculith_data::{Block, block_properties::OakFenceLikeProperties};
 use sculith_util::{
     BlockDirection,
     math::block_box::BlockBox,
@@ -83,7 +83,7 @@ impl StructurePieceBase for CorridorRightTurnPiece {
             props.east = east;
             props.north = north;
             props.south = south;
-            pumpkin_data::BlockState::from_id(props.to_state_id(&Block::NETHER_BRICK_FENCE))
+            sculith_data::BlockState::from_id(props.to_state_id(&Block::NETHER_BRICK_FENCE))
         };
         let f_ew = fence(true, true, false, false);
         let f_ns = fence(false, false, true, true);

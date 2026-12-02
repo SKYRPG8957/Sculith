@@ -1,4 +1,4 @@
-use pumpkin_data::packet::clientbound::play::{CHAT, SYSTEM_CHAT};
+use sculith_data::packet::clientbound::play::{CHAT, SYSTEM_CHAT};
 use sculith_util::text::TextComponent;
 use sculith_util::version::JavaMinecraftVersion;
 

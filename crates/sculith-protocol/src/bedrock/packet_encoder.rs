@@ -10,7 +10,7 @@ use bytes::Bytes;
 use flate2::{Compression, write::DeflateEncoder};
 #[cfg(not(target_family = "wasm"))]
 use libdeflater::{CompressionLvl, Compressor};
-use pumpkin_data::bedrock_packet::{
+use sculith_data::bedrock_packet::{
     BIOME_DEFINITION_LIST, CLIENT_CACHE_MISS_RESPONSE, CRAFTING_DATA, CREATIVE_CONTENT,
     ITEM_REGISTRY, JIGSAW_STRUCTURE_DATA, LEVEL_CHUNK, PLAYER_LIST, VOXEL_SHAPES,
 };
@@ -40,7 +40,7 @@ fn canonical_frame_header(packet: &[u8]) -> Option<i32> {
 }
 
 const fn shares_world_batch(header: i32) -> bool {
-    use pumpkin_data::bedrock_packet::{
+    use sculith_data::bedrock_packet::{
         MOVE_ACTOR_DELTA, MOVE_PLAYER, SET_ACTOR_MOTION, UPDATE_BLOCK,
     };
 
@@ -595,7 +595,7 @@ mod tests {
         let mut encoder = BedrockBatchEncoder::new();
         encoder.set_compression((256, 4));
         let mut frame: Vec<u8> = (0..53_721).map(|i| (i % 211) as u8).collect();
-        frame[0] = pumpkin_data::bedrock_packet::LEVEL_CHUNK as u8;
+        frame[0] = sculith_data::bedrock_packet::LEVEL_CHUNK as u8;
         let barrier = std::sync::Barrier::new(8);
         std::thread::scope(|scope| {
             let callers: Vec<_> = (0..8)
@@ -624,7 +624,7 @@ mod tests {
     #[test]
     fn large_terrain_reuses_only_identical_negotiated_frames() {
         let mut encoder = BedrockBatchEncoder::new();
-        let mut chunk = vec![pumpkin_data::bedrock_packet::LEVEL_CHUNK as u8; 24824];
+        let mut chunk = vec![sculith_data::bedrock_packet::LEVEL_CHUNK as u8; 24824];
         assert!(
             encoder
                 .try_share_large_terrain_frame(&chunk)
@@ -674,7 +674,7 @@ mod tests {
     fn terrain_cache_keeps_two_revisions_in_one_shard() {
         let mut encoder = BedrockBatchEncoder::new();
         encoder.set_compression((256, 4));
-        let original = vec![pumpkin_data::bedrock_packet::LEVEL_CHUNK as u8; 24824];
+        let original = vec![sculith_data::bedrock_packet::LEVEL_CHUNK as u8; 24824];
         let mut revised = original.clone();
         revised[20000] ^= 1;
         let encode = |raw: &[u8]| encoder.try_share_large_terrain_frame(raw).unwrap().unwrap();
@@ -731,7 +731,7 @@ mod tests {
 
     #[test]
     fn reused_terrain_stream_matches_fresh_output_across_negotiated_thresholds() {
-        let id = pumpkin_data::bedrock_packet::LEVEL_CHUNK as u16;
+        let id = sculith_data::bedrock_packet::LEVEL_CHUNK as u16;
         let mut raw = vec![id as u8];
         raw.extend((0..768).map(|i| (i % 113) as u8));
         for level in [1, 4, 9] {
@@ -843,7 +843,7 @@ mod batch_tests {
             },
             codec::var_ulong::VarULong,
         };
-        use pumpkin_data::bedrock_packet::{NETWORK_STACK_LATENCY, SET_ACTOR_MOTION, UPDATE_BLOCK};
+        use sculith_data::bedrock_packet::{NETWORK_STACK_LATENCY, SET_ACTOR_MOTION, UPDATE_BLOCK};
         use sculith_util::math::{position::BlockPos, vector3::Vector3};
 
         let mut update = vec![UPDATE_BLOCK as u8];

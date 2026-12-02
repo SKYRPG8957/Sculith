@@ -1,4 +1,4 @@
-use pumpkin_data::packet::clientbound::play::{SET_CARRIED_ITEM, SET_HELD_SLOT};
+use sculith_data::packet::clientbound::play::{SET_CARRIED_ITEM, SET_HELD_SLOT};
 use sculith_util::version::JavaMinecraftVersion;
 
 use crate::ClientPacket;

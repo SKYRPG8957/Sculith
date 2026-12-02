@@ -2,16 +2,16 @@ use crate::block::UseWithItemArgs;
 use crate::block::registry::BlockActionResult;
 use crate::entity::Entity;
 use crate::entity::item::ItemEntity;
-use pumpkin_data::Block;
-use pumpkin_data::block_properties::WallTorchLikeProperties;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_macros::pumpkin_block;
+use sculith_data::Block;
+use sculith_data::block_properties::WallTorchLikeProperties;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_macros::sculith_block;
 use sculith_world::world::BlockFlags;
 use std::sync::Arc;
 
-#[pumpkin_block("minecraft:pumpkin")]
+#[sculith_block("minecraft:pumpkin")]
 pub struct PumpkinBlock;
 
 impl crate::block::BlockBehaviour for PumpkinBlock {
@@ -28,8 +28,8 @@ impl crate::block::BlockBehaviour for PumpkinBlock {
                 .opposite()
         });
         args.world.play_sound(
-            pumpkin_data::sound::Sound::BlockPumpkinCarve,
-            pumpkin_data::sound::SoundCategory::Blocks,
+            sculith_data::sound::Sound::BlockPumpkinCarve,
+            sculith_data::sound::SoundCategory::Blocks,
             &args.position.to_f64(),
         );
         args.world.set_block_state(
@@ -61,11 +61,11 @@ impl crate::block::BlockBehaviour for PumpkinBlock {
         }
         args.player.damage_item_in_slot(args.equipment_slot, 1);
         args.world.emit_game_event(
-            pumpkin_data::game_event::GameEvent::Shear.name(),
+            sculith_data::game_event::GameEvent::Shear.name(),
             args.position.to_centered_f64(),
         );
         args.player.increment_stat(
-            pumpkin_data::statistic::StatisticCategory::Used,
+            sculith_data::statistic::StatisticCategory::Used,
             i32::from(Item::SHEARS.id),
             1,
         );

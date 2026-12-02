@@ -3,11 +3,11 @@ use crate::entity::EntityBase;
 use crate::entity::mob::equipment::equip_on_target;
 use crate::entity::player::Player;
 use crate::server::Server;
-use pumpkin_data::Block;
-use pumpkin_data::BlockDirection;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
 use rustc_hash::FxHashMap;
+use sculith_data::Block;
+use sculith_data::BlockDirection;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
 use sculith_util::Hand;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -56,22 +56,22 @@ impl ItemRegistry {
             return;
         }
 
-        if let Some(pumpkin_item) = self.get_pumpkin_item(item.id) {
-            pumpkin_item.normal_use_with_hand(item, player, yaw, pitch, hand);
+        if let Some(item_behaviour) = self.item_behaviour(item.id) {
+            item_behaviour.normal_use_with_hand(item, player, yaw, pitch, hand);
         } else if stack
-            .get_data_component::<pumpkin_data::data_component_impl::KineticWeaponImpl>()
+            .get_data_component::<sculith_data::data_component_impl::KineticWeaponImpl>()
             .is_some()
         {
             crate::item::items::spear::SpearItem
                 .normal_use_with_hand(item, player, yaw, pitch, hand);
         } else if stack
-            .get_data_component::<pumpkin_data::data_component_impl::InstrumentImpl>()
+            .get_data_component::<sculith_data::data_component_impl::InstrumentImpl>()
             .is_some()
         {
             crate::item::items::goat_horn::GoatHornItem
                 .normal_use_with_hand(item, player, yaw, pitch, hand);
         } else if stack
-            .get_data_component::<pumpkin_data::data_component_impl::RecipesImpl>()
+            .get_data_component::<sculith_data::data_component_impl::RecipesImpl>()
             .is_some()
         {
             crate::item::items::knowledge_book::KnowledgeBookItem
@@ -87,16 +87,16 @@ impl ItemRegistry {
     }
 
     pub fn on_stopped_using(&self, stack: &ItemStack, player: &Player) {
-        if let Some(behaviour) = self.get_pumpkin_item(stack.item.id) {
+        if let Some(behaviour) = self.item_behaviour(stack.item.id) {
             behaviour.on_stopped_using(stack, player);
         }
     }
 
     pub fn on_spear_jab(&self, stack: &ItemStack, player: &Player) {
-        if let Some(behaviour) = self.get_pumpkin_item(stack.item.id) {
+        if let Some(behaviour) = self.item_behaviour(stack.item.id) {
             behaviour.on_spear_jab(stack, player);
         } else if stack
-            .get_data_component::<pumpkin_data::data_component_impl::PiercingWeaponImpl>()
+            .get_data_component::<sculith_data::data_component_impl::PiercingWeaponImpl>()
             .is_some()
         {
             crate::item::items::spear::SpearItem.on_spear_jab(stack, player);
@@ -109,10 +109,10 @@ impl ItemRegistry {
         user: &dyn crate::entity::EntityBase,
         remaining_use_ticks: i32,
     ) {
-        if let Some(behaviour) = self.get_pumpkin_item(stack.item.id) {
+        if let Some(behaviour) = self.item_behaviour(stack.item.id) {
             behaviour.on_use_tick(stack, user, remaining_use_ticks);
         } else if stack
-            .get_data_component::<pumpkin_data::data_component_impl::KineticWeaponImpl>()
+            .get_data_component::<sculith_data::data_component_impl::KineticWeaponImpl>()
             .is_some()
         {
             crate::item::items::spear::SpearItem.on_use_tick(stack, user, remaining_use_ticks);
@@ -123,7 +123,7 @@ impl ItemRegistry {
     /// Returns `None` if the item has no registered behaviour or its duration is 0.
     #[must_use]
     pub fn get_use_duration(&self, item_id: u16) -> Option<i32> {
-        self.get_pumpkin_item(item_id)
+        self.item_behaviour(item_id)
             .map(|b| b.get_use_duration())
             .filter(|&d| d > 0)
     }
@@ -149,11 +149,11 @@ impl ItemRegistry {
             return BlockActionResult::Pass;
         }
 
-        let pumpkin_item = self.get_pumpkin_item(stack.item.id);
-        let result = if let Some(pumpkin_item) = pumpkin_item {
-            pumpkin_item.use_on_block(stack, player, location, face, cursor_pos, block, server)
+        let item_behaviour = self.item_behaviour(stack.item.id);
+        let result = if let Some(item_behaviour) = item_behaviour {
+            item_behaviour.use_on_block(stack, player, location, face, cursor_pos, block, server)
         } else if let Some(bt) = stack
-            .get_data_component::<pumpkin_data::data_component_impl::BlockTransformerImpl>()
+            .get_data_component::<sculith_data::data_component_impl::BlockTransformerImpl>()
             .map(|b| b.transformer.clone())
         {
             match bt.strip_prefix("minecraft:").unwrap_or(&bt) {
@@ -192,22 +192,21 @@ impl ItemRegistry {
             return;
         }
 
-        let pumpkin_item = self.get_pumpkin_item(stack.item.id);
-        if let Some(pumpkin_item) = pumpkin_item {
-            pumpkin_item.use_on_entity(stack, player, entity);
+        let item_behaviour = self.item_behaviour(stack.item.id);
+        if let Some(item_behaviour) = item_behaviour {
+            item_behaviour.use_on_entity(stack, player, entity);
         }
     }
 
     pub fn can_mine(&self, item: &Item, player: &Player) -> bool {
-        let pumpkin_block = self.get_pumpkin_item(item.id);
-        if let Some(pumpkin_block) = pumpkin_block {
-            return pumpkin_block.can_mine(player);
+        if let Some(behaviour) = self.item_behaviour(item.id) {
+            return behaviour.can_mine(player);
         }
         true
     }
 
     #[must_use]
-    pub fn get_pumpkin_item(&self, item: u16) -> Option<&Arc<dyn ItemBehaviour>> {
+    pub fn item_behaviour(&self, item: u16) -> Option<&Arc<dyn ItemBehaviour>> {
         self.items.get(&item)
     }
 }

@@ -12,7 +12,8 @@ use crate::entity::mob::warden_spawn_tracker::{MAX_WARNING_LEVEL, WardenSpawnTra
 use crate::entity::player::Player;
 use crate::entity::spawn_util::{SpawnStrategy, try_spawn_mob};
 use crate::world::World;
-use pumpkin_data::{
+use rand::RngExt;
+use sculith_data::{
     Block, BlockId, BlockStateId,
     block_properties::SculkShriekerLikeProperties,
     entity::EntityType,
@@ -21,7 +22,6 @@ use pumpkin_data::{
     sound::{Sound, SoundCategory},
     world::WorldEvent,
 };
-use rand::RngExt;
 use sculith_util::Difficulty;
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;

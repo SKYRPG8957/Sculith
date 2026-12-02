@@ -1,8 +1,8 @@
-use pumpkin_data::noise_settings::NoiseSettings;
-use pumpkin_data::placed_feature::PlacedFeature as PlacedFeatureKey;
-use pumpkin_data::structures::{Structure, StructureKeys, StructureType};
-use pumpkin_data::translation;
-use pumpkin_data::{Block, BlockStateId, Mirror, Rotation};
+use sculith_data::noise_settings::NoiseSettings;
+use sculith_data::placed_feature::PlacedFeature as PlacedFeatureKey;
+use sculith_data::structures::{Structure, StructureKeys, StructureType};
+use sculith_data::translation;
+use sculith_data::{Block, BlockStateId, Mirror, Rotation};
 use sculith_util::identifier::Identifier;
 use sculith_util::math::block_box::BlockBox;
 use sculith_util::math::position::BlockPos;
@@ -81,8 +81,8 @@ struct CommandBlockRegistry;
 impl WorldPortalExt for CommandBlockRegistry {
     fn can_place_at(
         &self,
-        block: &pumpkin_data::Block,
-        state: &pumpkin_data::BlockState,
+        block: &sculith_data::Block,
+        state: &sculith_data::BlockState,
         block_accessor: &dyn BlockAccessor,
         block_pos: &BlockPos,
     ) -> bool {
@@ -101,26 +101,26 @@ impl WorldPortalExt for CommandBlockRegistry {
 
     fn mirror(
         &self,
-        block: &pumpkin_data::Block,
+        block: &sculith_data::Block,
         state_id: BlockStateId,
         mirror: Mirror,
-    ) -> &'static pumpkin_data::BlockState {
+    ) -> &'static sculith_data::BlockState {
         block.mirror(state_id, mirror)
     }
 
     fn rotate(
         &self,
-        block: &pumpkin_data::Block,
+        block: &sculith_data::Block,
         state_id: BlockStateId,
         rotation: Rotation,
-    ) -> &'static pumpkin_data::BlockState {
+    ) -> &'static sculith_data::BlockState {
         block.rotate(state_id, rotation)
     }
 
     fn spawn_mobs_for_chunk_generation(
         &self,
         _cache: &mut dyn sculith_world::generation::proto_chunk::GenerationCache,
-        _biome: &'static pumpkin_data::biome::Biome,
+        _biome: &'static sculith_data::biome::Biome,
         _chunk_x: i32,
         _chunk_z: i32,
     ) {
@@ -170,7 +170,7 @@ impl CommandExecutor for PlaceTemplateExecutor {
         context.world().flush_block_updates();
 
         context.source.send_feedback(
-            pumpkin_macros::translate_cross!(
+            sculith_macros::translate_cross!(
                 translation::java::COMMANDS_PLACE_TEMPLATE_SUCCESS,
                 translation::bedrock::COMMANDS_PLACE_SUCCESS,
                 TextComponent::text(template_name),
@@ -260,7 +260,7 @@ impl CommandExecutor for PlaceJigsawExecutor {
         context.world().flush_block_updates();
 
         context.source.send_feedback(
-            pumpkin_macros::translate_cross!(
+            sculith_macros::translate_cross!(
                 translation::java::COMMANDS_PLACE_JIGSAW_SUCCESS,
                 translation::bedrock::COMMANDS_PLACE_SUCCESS,
                 TextComponent::text(block_pos.0.x.to_string()),
@@ -520,7 +520,7 @@ impl CommandExecutor for PlaceStructureExecutor {
         context.world().flush_block_updates();
 
         context.source.send_feedback(
-            pumpkin_macros::translate_cross!(
+            sculith_macros::translate_cross!(
                 translation::java::COMMANDS_PLACE_STRUCTURE_SUCCESS,
                 translation::bedrock::COMMANDS_PLACE_SUCCESS,
                 TextComponent::text(structure_name),
@@ -628,7 +628,7 @@ impl CommandExecutor for PlaceFeatureExecutor {
         context.world().flush_block_updates();
 
         context.source.send_feedback(
-            pumpkin_macros::translate_cross!(
+            sculith_macros::translate_cross!(
                 translation::java::COMMANDS_PLACE_FEATURE_SUCCESS,
                 translation::bedrock::COMMANDS_PLACE_SUCCESS,
                 TextComponent::text(feature_name),

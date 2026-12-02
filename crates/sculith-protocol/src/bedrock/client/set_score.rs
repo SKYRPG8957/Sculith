@@ -4,13 +4,13 @@ use crate::{
     codec::{var_int::VarInt, var_long::VarLong, var_uint::VarUInt},
     serial::{PacketRead, PacketWrite},
 };
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 const SCORE_ENTRY_VARIANTS: [&str; 4] =
     ["remove", "changeplayer", "changeentity", "changefakeplayer"];
 
 /// Updates or removes scoreboard entries displayed to the client.
-#[packet(pumpkin_data::bedrock_packet::SET_SCORE)]
+#[packet(sculith_data::bedrock_packet::SET_SCORE)]
 pub struct CSetScore {
     /// Action type determining whether scores are modified (0) or removed (1).
     pub action: VarInt, // 0 = change, 1 = remove

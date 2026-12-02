@@ -5,14 +5,14 @@ use crate::{
     codec::{var_long::VarLong, var_ulong::VarULong},
     serial::{PacketRead, PacketWrite},
 };
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use sculith_util::math::vector3::Vector3;
 
 use super::set_actor_data::SyncedActorDataList;
 
 /// Sent by the server to spawn a dropped item entity in the world.
 #[derive(PacketRead, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::ADD_ITEM_ACTOR)]
+#[packet(sculith_data::bedrock_packet::ADD_ITEM_ACTOR)]
 pub struct CAddItemActor {
     /// Persistent unique entity ID of the dropped item entity.
     pub target_actor_id: VarLong,

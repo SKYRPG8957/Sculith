@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use pumpkin_data::block_properties::SuspiciousSandLikeProperties;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::{Block, BlockId, BlockStateId};
+use sculith_data::block_properties::SuspiciousSandLikeProperties;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::{Block, BlockId, BlockStateId};
 use sculith_world::world::BlockFlags;
 
 use crate::block::blocks::falling::FallingBlock;

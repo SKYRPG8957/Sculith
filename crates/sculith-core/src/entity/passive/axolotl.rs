@@ -3,13 +3,13 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI32, Ordering},
 };
 
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::{self, Taggable};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
 
 use crate::entity::{
@@ -181,7 +181,7 @@ impl AxolotlEntity {
         self.variant.store(variant.id(), Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::axolotl::DATA_VARIANT,
+            sculith_data::tracked_data::axolotl::DATA_VARIANT,
             VarInt(variant.id()),
         );
     }
@@ -195,7 +195,7 @@ impl AxolotlEntity {
         self.playing_dead.store(playing_dead, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::axolotl::DATA_PLAYING_DEAD,
+            sculith_data::tracked_data::axolotl::DATA_PLAYING_DEAD,
             playing_dead,
         );
     }
@@ -209,7 +209,7 @@ impl AxolotlEntity {
         self.from_bucket.store(from_bucket, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::axolotl::FROM_BUCKET,
+            sculith_data::tracked_data::axolotl::FROM_BUCKET,
             from_bucket,
         );
     }
@@ -269,18 +269,18 @@ impl Mob for AxolotlEntity {
         let entity = self.get_entity();
         let is_baby = entity.age.load(Ordering::Relaxed) < 0;
         if is_baby {
-            entity.set_synced_data(pumpkin_data::tracked_data::axolotl::DATA_BABY_ID, true);
+            entity.set_synced_data(sculith_data::tracked_data::axolotl::DATA_BABY_ID, true);
         }
         entity.set_synced_data(
-            pumpkin_data::tracked_data::axolotl::DATA_VARIANT,
+            sculith_data::tracked_data::axolotl::DATA_VARIANT,
             VarInt(self.get_variant().id()),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::axolotl::DATA_PLAYING_DEAD,
+            sculith_data::tracked_data::axolotl::DATA_PLAYING_DEAD,
             self.is_playing_dead(),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::axolotl::FROM_BUCKET,
+            sculith_data::tracked_data::axolotl::FROM_BUCKET,
             self.is_from_bucket(),
         );
     }

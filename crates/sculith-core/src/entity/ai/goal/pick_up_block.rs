@@ -5,10 +5,10 @@ use crate::entity::EntityBase;
 use crate::entity::mob::Mob;
 use crate::entity::mob::enderman::EndermanEntity;
 use crate::world::game_event::GameEventContext;
-use pumpkin_data::BlockStateId;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::tag::{self, Taggable};
 use rand::RngExt;
+use sculith_data::BlockStateId;
+use sculith_data::game_event::GameEvent;
+use sculith_data::tag::{self, Taggable};
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 use sculith_world::world::BlockFlags;
 

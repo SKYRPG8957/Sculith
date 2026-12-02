@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::play::CONTAINER_SET_DATA;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::CONTAINER_SET_DATA;
+use sculith_macros::java_packet;
 
 use crate::VarInt;
 use crate::ser::{NetworkReadExt, NetworkWriteExt, ReadingError, WritingError};

@@ -1,5 +1,5 @@
-use pumpkin_data::packet::serverbound::play::{PICK_ITEM_FROM_BLOCK, PICK_ITEM_FROM_ENTITY};
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::{PICK_ITEM_FROM_BLOCK, PICK_ITEM_FROM_ENTITY};
+use sculith_macros::java_packet;
 use sculith_util::math::position::BlockPos;
 
 use crate::codec::var_int::VarInt;

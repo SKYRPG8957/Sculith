@@ -1,12 +1,12 @@
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockState, BlockStateId, Rotation,
     block_properties::{Axis, PaleOakWoodLikeProperties},
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 
 use crate::block::{BlockBehaviour, OnLandedUponArgs, OnPlaceArgs};
 
-#[pumpkin_block("minecraft:hay_block")]
+#[sculith_block("minecraft:hay_block")]
 pub struct HayBlock;
 
 impl BlockBehaviour for HayBlock {

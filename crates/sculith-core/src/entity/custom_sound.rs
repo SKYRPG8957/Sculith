@@ -1,5 +1,5 @@
 use crate::entity::mob::Mob;
-use pumpkin_data::sound::{Sound, SoundCategory};
+use sculith_data::sound::{Sound, SoundCategory};
 
 pub trait CustomSound: Mob {
     fn death_sound(&self) -> Option<Sound>;

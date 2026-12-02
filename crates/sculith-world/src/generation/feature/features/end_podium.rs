@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     Block,
     block_properties::{HorizontalFacing, WallTorchLikeProperties},
 };
@@ -112,7 +112,7 @@ impl EndPodiumFeature {
                 let props = WallTorchLikeProperties { facing };
                 let state = props.to_state_id(&Block::WALL_TORCH);
                 let target = Vector3::new(tx, center_of_pillar_y, tz);
-                chunk.set_block_state(&target, pumpkin_data::BlockState::from_id(state));
+                chunk.set_block_state(&target, sculith_data::BlockState::from_id(state));
             }
         }
 

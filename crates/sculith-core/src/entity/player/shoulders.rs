@@ -1,8 +1,8 @@
 use super::Player;
 use crate::entity::{EntityBase, passive::parrot::ParrotEntity};
-use pumpkin_data::{entity::EntityType, entity_variant::ParrotVariant, tracked_data::player};
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::{entity::EntityType, entity_variant::ParrotVariant, tracked_data::player};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_util::math::vector3::Vector3;
 use std::sync::atomic::Ordering::Relaxed;
@@ -187,7 +187,7 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::Shoulders;
-    use pumpkin_nbt::compound::NbtCompound;
+    use sculith_nbt::compound::NbtCompound;
 
     #[test]
     fn cancelled_shoulder_release_preserves_nbt_and_delays_retry() {

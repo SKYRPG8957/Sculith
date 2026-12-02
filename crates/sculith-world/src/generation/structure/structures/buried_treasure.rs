@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use pumpkin_data::Block;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::Block;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::{
     BlockDirection, HeightMap,
     math::{block_box::BlockBox, position::BlockPos, vector3::Vector3},

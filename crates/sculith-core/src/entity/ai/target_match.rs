@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use pumpkin_data::entity::{EntityType, MobCategory};
-use pumpkin_data::tag::{self, Tag, Taggable};
+use sculith_data::entity::{EntityType, MobCategory};
+use sculith_data::tag::{self, Tag, Taggable};
 use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::vector3::Vector3;
 

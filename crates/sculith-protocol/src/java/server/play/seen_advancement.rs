@@ -2,8 +2,8 @@ use crate::{
     ServerPacket,
     ser::{NetworkReadExt, NetworkReadSliceExt, ReadingError},
 };
-use pumpkin_data::packet::serverbound::play::SEEN_ADVANCEMENTS;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::SEEN_ADVANCEMENTS;
+use sculith_macros::java_packet;
 use sculith_util::identifier::Identifier;
 use sculith_util::version::JavaMinecraftVersion;
 

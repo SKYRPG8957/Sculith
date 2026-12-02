@@ -1,7 +1,7 @@
-use pumpkin_data::data_component_impl::{WritableBookContentImpl, WrittenBookContentImpl};
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
+use sculith_data::data_component_impl::{WritableBookContentImpl, WrittenBookContentImpl};
+use sculith_data::item_stack::ItemStack;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use sculith_util::math::position::BlockPos;
 use std::{
     any::Any,
@@ -13,7 +13,7 @@ use std::{
 
 use crate::block::entities::BlockEntity;
 use crate::world::World;
-use pumpkin_inventory::{Clearable, Inventory};
+use sculith_inventory::{Clearable, Inventory};
 
 pub struct LecternBlockEntity {
     pub position: BlockPos,
@@ -106,7 +106,7 @@ impl BlockEntity for LecternBlockEntity {
 
     fn bedrock_block_actor_data(
         &self,
-        _state_id: pumpkin_data::BlockStateId,
+        _state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
         let book_guard = self.book.lock().ok();
         let book = book_guard.as_deref();
@@ -286,7 +286,7 @@ pub fn build_lectern_actor(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::item::Item;
+    use sculith_data::item::Item;
 
     #[test]
     fn lectern_actor_builder() {

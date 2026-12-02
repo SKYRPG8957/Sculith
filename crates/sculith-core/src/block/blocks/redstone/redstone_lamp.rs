@@ -1,6 +1,6 @@
 use crate::block::{OnNeighborUpdateArgs, OnPlaceArgs, OnScheduledTickArgs};
-use pumpkin_data::{Block, BlockDirection, BlockStateId};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::{Block, BlockDirection, BlockStateId};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::{tick::TickPriority, world::BlockFlags};
 
@@ -9,9 +9,9 @@ use crate::block::registry::BlockRegistry;
 
 use super::block_receives_redstone_power;
 
-type RedstoneLampProperties = pumpkin_data::block_properties::RedstoneOreLikeProperties;
+type RedstoneLampProperties = sculith_data::block_properties::RedstoneOreLikeProperties;
 
-#[pumpkin_block("minecraft:redstone_lamp")]
+#[sculith_block("minecraft:redstone_lamp")]
 pub struct RedstoneLamp;
 
 impl RedstoneLamp {
@@ -43,7 +43,7 @@ impl RedstoneLamp {
             let neighbor_position = position.offset(direction.to_offset());
             let neighbor = read(neighbor_position)?;
             // Registered neighbors can respond to a shape update or emit power.
-            if registry.get_pumpkin_block(neighbor.to_block_id()).is_some() {
+            if registry.block_behaviour(neighbor.to_block_id()).is_some() {
                 return None;
             }
             if neighbor.to_state().is_solid_block() {
@@ -52,7 +52,7 @@ impl RedstoneLamp {
                     let source = neighbor_position.offset(side.to_offset());
                     if source != position
                         && registry
-                            .get_pumpkin_block(read(source)?.to_block_id())
+                            .block_behaviour(read(source)?.to_block_id())
                             .is_some()
                     {
                         return None;

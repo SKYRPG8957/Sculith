@@ -1,19 +1,19 @@
 use std::sync::Arc;
 
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::{
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::{
     Axis, CreakingHeartLikeProperties, CreakingHeartState, PaleOakWoodLikeProperties,
 };
-use pumpkin_data::environment_attribute::EnvironmentAttribute;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::environment_attribute::EnvironmentAttribute;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::{self, Taggable};
+use sculith_macros::sculith_block;
 use sculith_world::world::BlockFlags;
 
 use crate::block::entities::creaking_heart::CreakingHeartBlockEntity;
 use crate::block::{BlockBehaviour, BrokenArgs, OnNeighborUpdateArgs, OnPlaceArgs, PlacedArgs};
 
-#[pumpkin_block("minecraft:creaking_heart")]
+#[sculith_block("minecraft:creaking_heart")]
 pub struct CreakingHeartBlock;
 
 impl CreakingHeartBlock {
@@ -59,9 +59,9 @@ impl BlockBehaviour for CreakingHeartBlock {
     fn on_place(&self, args: OnPlaceArgs<'_>) -> BlockStateId {
         let mut props = CreakingHeartLikeProperties::from_state_id(args.block.default_state.id);
         props.axis = match args.direction {
-            pumpkin_data::BlockDirection::North | pumpkin_data::BlockDirection::South => Axis::Z,
-            pumpkin_data::BlockDirection::East | pumpkin_data::BlockDirection::West => Axis::X,
-            pumpkin_data::BlockDirection::Up | pumpkin_data::BlockDirection::Down => Axis::Y,
+            sculith_data::BlockDirection::North | sculith_data::BlockDirection::South => Axis::Z,
+            sculith_data::BlockDirection::East | sculith_data::BlockDirection::West => Axis::X,
+            sculith_data::BlockDirection::Up | sculith_data::BlockDirection::Down => Axis::Y,
         };
         props.creaking_heart_state = CreakingHeartState::Uprooted;
         props.to_state_id(args.block)

@@ -1,9 +1,9 @@
 use std::sync::Arc;
 
-use pumpkin_data::dimension::Dimension;
-use pumpkin_data::entity::{EntityStatus, EntityType};
-use pumpkin_data::poi_type::PoiType;
 use rand::RngExt;
+use sculith_data::dimension::Dimension;
+use sculith_data::entity::{EntityStatus, EntityType};
+use sculith_data::poi_type::PoiType;
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
 use sculith_util::math::position::BlockPos;
 use sculith_world::poi::Occupancy;

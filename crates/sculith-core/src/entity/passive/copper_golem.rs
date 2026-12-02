@@ -3,14 +3,14 @@ use std::sync::{
     atomic::{AtomicI32, AtomicI64, Ordering},
 };
 
-use pumpkin_data::BlockState;
-use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::BlockState;
+use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::{self, Taggable};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_util::math::position::BlockPos;
 
@@ -150,7 +150,7 @@ impl CopperGolemEntity {
         self.weather_state.store(state.id(), Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::copper_golem::WEATHER_STATE,
+            sculith_data::tracked_data::copper_golem::WEATHER_STATE,
             VarInt(state.id()),
         );
     }
@@ -164,7 +164,7 @@ impl CopperGolemEntity {
         self.state.store(state.id(), Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::copper_golem::COPPER_GOLEM_STATE,
+            sculith_data::tracked_data::copper_golem::COPPER_GOLEM_STATE,
             VarInt(state.id()),
         );
     }
@@ -277,11 +277,11 @@ impl Mob for CopperGolemEntity {
     fn mob_init_data_tracker(&self) {
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::copper_golem::WEATHER_STATE,
+            sculith_data::tracked_data::copper_golem::WEATHER_STATE,
             VarInt(self.get_weather_state().id()),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::copper_golem::COPPER_GOLEM_STATE,
+            sculith_data::tracked_data::copper_golem::COPPER_GOLEM_STATE,
             VarInt(self.get_state().id()),
         );
     }
@@ -305,7 +305,7 @@ impl Mob for CopperGolemEntity {
             }
             self.shear(SoundCategory::Players);
             world.emit_game_event(
-                pumpkin_data::game_event::GameEvent::Shear.name(),
+                sculith_data::game_event::GameEvent::Shear.name(),
                 entity.pos.load(),
             );
             let _ = player.damage_item_stack(item_stack, 1);

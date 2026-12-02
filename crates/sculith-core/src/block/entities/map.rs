@@ -2,8 +2,8 @@ use std::any::Any;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_protocol::java::client::play::{CMapItemData, MapPatch};
 use sculith_util::math::position::BlockPos;
@@ -185,7 +185,7 @@ impl BlockEntity for MapBlockEntity {
 
 /// Helper function to convert an RGB value to the closest Minecraft map color index.
 fn rgb_to_map_color(r: u8, g: u8, b: u8) -> u8 {
-    use pumpkin_data::map_color::MapColor;
+    use sculith_data::map_color::MapColor;
 
     // Brightness multipliers: 180 (low), 220 (normal), 255 (high), 135 (lowest)
     const BRIGHTNESS: &[(u8, u32)] = &[(0, 180), (1, 220), (2, 255), (3, 135)];

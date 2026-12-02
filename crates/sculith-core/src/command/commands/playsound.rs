@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::translation;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::translation;
 use sculith_protocol::IdOr;
 use sculith_protocol::java::client::play::CSoundEffect;
 use sculith_util::PermissionLvl;

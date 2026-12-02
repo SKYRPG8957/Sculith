@@ -1,4 +1,4 @@
-use pumpkin_data::damage::DamageType;
+use sculith_data::damage::DamageType;
 
 use crate::entity::{
     EntityBase,

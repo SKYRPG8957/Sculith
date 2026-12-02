@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use pumpkin_data::dimension::Dimension;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item_stack::ItemStack;
+use sculith_data::dimension::Dimension;
+use sculith_data::entity::EntityType;
+use sculith_data::item_stack::ItemStack;
 use sculith_util::math::vector3::Vector3;
 use uuid::Uuid;
 

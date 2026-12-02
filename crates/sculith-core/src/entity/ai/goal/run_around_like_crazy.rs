@@ -1,5 +1,5 @@
-use pumpkin_data::entity::EntityStatus;
 use rand::RngExt;
+use sculith_data::entity::EntityStatus;
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
 
 use super::{Controls, Goal};

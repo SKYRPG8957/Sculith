@@ -1,13 +1,13 @@
 use crate::VarInt;
 use crate::codec::data_component::{DataComponentCodec, deserialize, serialize};
 use crate::ser::{NetworkReadExt, NetworkWriteExt, ReadingError, WritingError};
-use pumpkin_data::data_component::DataComponent;
-use pumpkin_data::data_component_impl::{
+use sculith_data::data_component::DataComponent;
+use sculith_data::data_component_impl::{
     CustomDataImpl, CustomNameImpl, DataComponentImpl, ItemNameImpl,
 };
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_nbt::tag::NbtTag;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_nbt::tag::NbtTag;
 use sculith_util::text::TextComponent;
 use sculith_util::version::JavaMinecraftVersion;
 use std::borrow::Cow;
@@ -172,7 +172,7 @@ fn read_component_id(read: &mut impl NetworkReadExt) -> Result<DataComponent, Re
 
 fn decode_custom_name(component_data: &[u8]) -> Result<Box<dyn DataComponentImpl>, ReadingError> {
     let mut cursor = Cursor::new(component_data);
-    let mut nbt_reader = pumpkin_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
+    let mut nbt_reader = sculith_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
     let tag = NbtTag::deserialize(&mut nbt_reader)
         .map_err(|err| ReadingError::Message(format!("Failed to decode CustomName NBT: {err}")))?;
     let name = TextComponent::from_nbt(&tag);
@@ -181,7 +181,7 @@ fn decode_custom_name(component_data: &[u8]) -> Result<Box<dyn DataComponentImpl
 
 fn decode_item_name(component_data: &[u8]) -> Result<Box<dyn DataComponentImpl>, ReadingError> {
     let mut cursor = Cursor::new(component_data);
-    let mut nbt_reader = pumpkin_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
+    let mut nbt_reader = sculith_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
     let tag = NbtTag::deserialize(&mut nbt_reader)
         .map_err(|err| ReadingError::Message(format!("Failed to decode ItemName NBT: {err}")))?;
     let name = match tag {
@@ -201,12 +201,12 @@ fn decode_item_name(component_data: &[u8]) -> Result<Box<dyn DataComponentImpl>,
 
 fn decode_custom_data(component_data: &[u8]) -> Result<Box<dyn DataComponentImpl>, ReadingError> {
     let mut cursor = Cursor::new(component_data);
-    let mut nbt_reader = pumpkin_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
+    let mut nbt_reader = sculith_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
     let tag = NbtTag::deserialize(&mut nbt_reader)
         .map_err(|err| ReadingError::Message(format!("Failed to decode CustomData NBT: {err}")))?;
     let data = match tag {
         NbtTag::Compound(compound) => compound,
-        _ => pumpkin_nbt::compound::NbtCompound::new(),
+        _ => sculith_nbt::compound::NbtCompound::new(),
     };
     Ok(CustomDataImpl::new(data).to_dyn())
 }

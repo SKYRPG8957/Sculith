@@ -1,6 +1,6 @@
 use super::BlockEntity;
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use sculith_util::math::position::BlockPos;
 use std::sync::Mutex;
 
@@ -19,7 +19,7 @@ impl BlockEntity for BeehiveBlockEntity {
         self.position
     }
 
-    fn from_nbt(nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+    fn from_nbt(nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
     where
         Self: Sized,
     {
@@ -59,7 +59,7 @@ impl BlockEntity for BeehiveBlockEntity {
         {
             nbt.put(
                 "flower_pos",
-                pumpkin_nbt::tag::NbtTag::IntArray(vec![fp.0.x, fp.0.y, fp.0.z]),
+                sculith_nbt::tag::NbtTag::IntArray(vec![fp.0.x, fp.0.y, fp.0.z]),
             );
         }
     }
@@ -76,26 +76,26 @@ impl BlockEntity for BeehiveBlockEntity {
         {
             nbt.put(
                 "flower_pos",
-                pumpkin_nbt::tag::NbtTag::IntArray(vec![fp.0.x, fp.0.y, fp.0.z]),
+                sculith_nbt::tag::NbtTag::IntArray(vec![fp.0.x, fp.0.y, fp.0.z]),
             );
         }
         Some(nbt)
     }
 
-    fn collect_item_components(&self, stack: &mut pumpkin_data::item_stack::ItemStack) {
+    fn collect_item_components(&self, stack: &mut sculith_data::item_stack::ItemStack) {
         if let Ok(bees) = self.bees.lock()
             && let Some(bees) = bees.as_ref()
             && !bees.is_empty()
         {
-            stack.set_data_component(pumpkin_data::data_component_impl::BeesImpl {
+            stack.set_data_component(sculith_data::data_component_impl::BeesImpl {
                 bees: bees.clone(),
             });
         }
     }
 
-    fn apply_item_components(&self, stack: &pumpkin_data::item_stack::ItemStack) {
+    fn apply_item_components(&self, stack: &sculith_data::item_stack::ItemStack) {
         if let Some(bees) =
-            stack.get_data_component::<pumpkin_data::data_component_impl::BeesImpl>()
+            stack.get_data_component::<sculith_data::data_component_impl::BeesImpl>()
             && !bees.bees.is_empty()
         {
             *self

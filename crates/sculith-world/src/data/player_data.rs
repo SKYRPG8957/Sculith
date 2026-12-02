@@ -1,5 +1,5 @@
 use bytes::{Buf, BufMut};
-use pumpkin_nbt::{
+use sculith_nbt::{
     compound::NbtCompound,
     nbt_compress::{read_gzip_compound_tag, write_gzip_compound_tag_to_bytes},
 };

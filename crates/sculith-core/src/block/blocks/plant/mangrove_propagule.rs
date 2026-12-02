@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockStateId, block_properties::MangrovePropaguleLikeProperties, fluid::Fluid, tag,
     tag::Taggable,
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_util::random::{RandomGenerator, xoroshiro128::Xoroshiro};
 use sculith_world::{
@@ -21,7 +21,7 @@ use crate::world::World;
 
 pub const MAX_AGE: u8 = 4;
 
-#[pumpkin_block("mangrove_propagule")]
+#[sculith_block("mangrove_propagule")]
 pub struct MangrovePropaguleBlock;
 
 impl MangrovePropaguleBlock {

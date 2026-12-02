@@ -5,19 +5,19 @@ use crate::block::{
     OnPlaceArgs, PathComputationType,
 };
 use crate::entity::EntityBase;
-use pumpkin_data::BlockDirection;
-use pumpkin_data::block_properties::Half;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockState, BlockStateId, tag};
-use pumpkin_macros::pumpkin_block_from_tag;
+use sculith_data::BlockDirection;
+use sculith_data::block_properties::Half;
+use sculith_data::fluid::Fluid;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockState, BlockStateId, tag};
+use sculith_macros::sculith_block_from_tag;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::BlockFlags;
 
 use super::BlockToggle;
 
-type TrapDoorProperties = pumpkin_data::block_properties::OakTrapdoorLikeProperties;
+type TrapDoorProperties = sculith_data::block_properties::OakTrapdoorLikeProperties;
 
 pub(crate) fn manual_trapdoor_toggle(state: BlockStateId) -> Option<BlockToggle> {
     let block = state.to_block();
@@ -52,7 +52,7 @@ fn get_sound(block: &Block, open: bool) -> Sound {
     }
 }
 
-#[pumpkin_block_from_tag("minecraft:trapdoors")]
+#[sculith_block_from_tag("minecraft:trapdoors")]
 pub struct TrapDoorBlock;
 
 impl BlockBehaviour for TrapDoorBlock {
@@ -135,9 +135,9 @@ impl BlockBehaviour for TrapDoorBlock {
                     *args.position,
                 );
                 let game_event = if powered {
-                    pumpkin_data::game_event::GameEvent::BlockOpen
+                    sculith_data::game_event::GameEvent::BlockOpen
                 } else {
-                    pumpkin_data::game_event::GameEvent::BlockClose
+                    sculith_data::game_event::GameEvent::BlockClose
                 };
                 args.world
                     .emit_game_event(game_event.name(), args.position.to_centered_f64());

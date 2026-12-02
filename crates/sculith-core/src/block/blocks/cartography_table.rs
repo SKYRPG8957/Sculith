@@ -1,18 +1,18 @@
 use crate::block::registry::BlockActionResult;
 use crate::block::{BlockBehaviour, GetScreenHandlerFactoryArgs, NormalUseArgs};
 
-use pumpkin_data::translation;
-use pumpkin_inventory::cartography_table_screen_handler::CartographyTableScreenHandler;
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
-use pumpkin_inventory::screen_handler::{
+use sculith_data::translation;
+use sculith_inventory::cartography_table_screen_handler::CartographyTableScreenHandler;
+use sculith_inventory::player::player_inventory::PlayerInventory;
+use sculith_inventory::screen_handler::{
     InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::text::TextComponent;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-#[pumpkin_block("minecraft:cartography_table")]
+#[sculith_block("minecraft:cartography_table")]
 pub struct CartographyTableBlock;
 
 impl BlockBehaviour for CartographyTableBlock {
@@ -25,8 +25,8 @@ impl BlockBehaviour for CartographyTableBlock {
             player: args.player,
         }) {
             args.player.increment_stat(
-                pumpkin_data::statistic::StatisticCategory::Custom,
-                pumpkin_data::statistic::CustomStatistic::InteractWithCartographyTable as i32,
+                sculith_data::statistic::StatisticCategory::Custom,
+                sculith_data::statistic::CustomStatistic::InteractWithCartographyTable as i32,
                 1,
             );
             args.player

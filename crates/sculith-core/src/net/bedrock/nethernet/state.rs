@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Weak},
 };
 
-use pumpkin_auth::{jwt::Jwks, p384::ecdsa::SigningKey};
+use sculith_auth::{jwt::Jwks, p384::ecdsa::SigningKey};
 use tokio::sync::{OnceCell, mpsc};
 use tokio_util::sync::CancellationToken;
 

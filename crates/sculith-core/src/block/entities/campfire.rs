@@ -7,17 +7,17 @@ use crate::plugin::api::events::block::{
 use crate::plugin::api::events::entity::entity_spawn::EntitySpawnEvent;
 use crate::server::Server;
 use crate::world::World;
-use pumpkin_data::block_properties::CampfireLikeProperties;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::recipes::{
+use rand::{RngExt, rng};
+use sculith_data::block_properties::CampfireLikeProperties;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::recipes::{
     CookingRecipeKind, RecipeResultStruct, get_cooking_recipe_with_ingredient,
 };
-use pumpkin_data::{Block, BlockStateId};
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
-use rand::{RngExt, rng};
+use sculith_data::{Block, BlockStateId};
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::chunk::io::Dirtiable;
@@ -79,7 +79,7 @@ impl BlockEntity for CampfireBlockEntity {
 
     fn bedrock_block_actor_data(
         &self,
-        _state_id: pumpkin_data::BlockStateId,
+        _state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
         let items: [ItemStack; Self::SLOT_COUNT] = std::array::from_fn(|i| {
             self.items[i]
@@ -101,7 +101,7 @@ impl BlockEntity for CampfireBlockEntity {
 
     fn apply_item_components(&self, stack: &ItemStack) {
         if let Some(container) =
-            stack.get_data_component::<pumpkin_data::data_component_impl::ContainerImpl>()
+            stack.get_data_component::<sculith_data::data_component_impl::ContainerImpl>()
         {
             for (slot, item) in &container.items {
                 if let Some(cell) = self.items.get(*slot as usize) {

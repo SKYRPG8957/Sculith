@@ -4,23 +4,23 @@ use std::sync::{
 };
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::BlockState;
-use pumpkin_data::cow_sound_variant::CowSoundVariant;
-use pumpkin_data::data_component::DataComponent;
-use pumpkin_data::data_component_impl::{
+use rand::RngExt;
+use sculith_data::BlockState;
+use sculith_data::cow_sound_variant::CowSoundVariant;
+use sculith_data::data_component::DataComponent;
+use sculith_data::data_component_impl::{
     DataComponentImpl, MooshroomVariantImpl, SuspiciousStewEffect, SuspiciousStewEffectsImpl,
 };
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::entity_variant::MooshroomVariant;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::particle::Particle;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::suspicious_effects::get_suspicious_effects;
-use pumpkin_data::tag::Taggable;
-use pumpkin_nbt::compound::NbtCompound;
-use rand::RngExt;
+use sculith_data::entity::EntityType;
+use sculith_data::entity_variant::MooshroomVariant;
+use sculith_data::game_event::GameEvent;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::particle::Particle;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::suspicious_effects::get_suspicious_effects;
+use sculith_data::tag::Taggable;
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -83,7 +83,7 @@ impl MooshroomEntity {
                 3,
                 Box::new(TemptGoal::with_tag(
                     1.25,
-                    &pumpkin_data::tag::Item::MINECRAFT_COW_FOOD,
+                    &sculith_data::tag::Item::MINECRAFT_COW_FOOD,
                     false,
                 )),
             );
@@ -107,7 +107,7 @@ impl MooshroomEntity {
     pub fn set_variant(&self, variant: MooshroomVariant) {
         self.variant.store(variant.id(), Ordering::Relaxed);
         self.get_entity().set_synced_data(
-            pumpkin_data::tracked_data::mooshroom::DATA_TYPE,
+            sculith_data::tracked_data::mooshroom::DATA_TYPE,
             VarInt(variant.id()),
         );
     }
@@ -308,7 +308,7 @@ impl Animal for MooshroomEntity {
     fn is_food(&self, item_stack: &ItemStack) -> bool {
         item_stack
             .item
-            .has_tag(&pumpkin_data::tag::Item::MINECRAFT_COW_FOOD)
+            .has_tag(&sculith_data::tag::Item::MINECRAFT_COW_FOOD)
     }
 
     fn get_breed_offspring(&self, partner: &dyn EntityBase) -> Arc<dyn EntityBase> {
@@ -326,7 +326,7 @@ impl Animal for MooshroomEntity {
 
     fn animal_walk_target_value(&self, pos: &BlockPos) -> f32 {
         let world = self.get_entity().world.load();
-        if world.get_block(&pos.down()) == &pumpkin_data::Block::MYCELIUM {
+        if world.get_block(&pos.down()) == &sculith_data::Block::MYCELIUM {
             10.0
         } else {
             world.get_pathfinding_cost_from_light_levels(pos)
@@ -419,10 +419,10 @@ impl Mob for MooshroomEntity {
     fn mob_init_data_tracker(&self) {
         let entity = self.get_entity();
         if self.is_baby() {
-            entity.set_synced_data(pumpkin_data::tracked_data::mooshroom::DATA_BABY_ID, true);
+            entity.set_synced_data(sculith_data::tracked_data::mooshroom::DATA_BABY_ID, true);
         }
         entity.set_synced_data(
-            pumpkin_data::tracked_data::mooshroom::DATA_TYPE,
+            sculith_data::tracked_data::mooshroom::DATA_TYPE,
             VarInt(self.get_variant().id()),
         );
     }

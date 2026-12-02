@@ -7,8 +7,8 @@ use std::{
 };
 use xxhash_rust::xxh64::xxh64;
 
-use pumpkin_data::dimension::Dimension;
-use pumpkin_nbt::{Nbt, compound::NbtCompound};
+use sculith_data::dimension::Dimension;
+use sculith_nbt::{Nbt, compound::NbtCompound};
 use sculith_world::chunk::{
     BedrockSectionBlobs, ChunkData,
     palette::{BeNetworkSerialization, NetworkPalette},
@@ -61,7 +61,7 @@ pub struct CLevelChunk<'a> {
 }
 
 impl sculith_protocol::packet::Packet for CLevelChunk<'_> {
-    const PACKET_ID: i32 = pumpkin_data::bedrock_packet::LEVEL_CHUNK;
+    const PACKET_ID: i32 = sculith_data::bedrock_packet::LEVEL_CHUNK;
 }
 
 pub type ChunkBlob = (u64, Bytes);
@@ -302,8 +302,8 @@ impl PacketWrite for CLevelChunk<'_> {
 mod tests {
     use std::io::Cursor;
 
-    use pumpkin_data::{Block, BlockState};
-    use pumpkin_nbt::{Nbt, compound::NbtCompound, deserializer::NbtReadHelperBedrock};
+    use sculith_data::{Block, BlockState};
+    use sculith_nbt::{Nbt, compound::NbtCompound, deserializer::NbtReadHelperBedrock};
     use sculith_world::chunk::{ChunkData, ChunkSections};
 
     use super::{CLevelChunk, NETHER_SECTIONS, VERSION};

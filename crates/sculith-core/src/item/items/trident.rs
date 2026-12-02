@@ -8,13 +8,13 @@ use crate::entity::projectile::arrow::ArrowPickup;
 use crate::entity::projectile::trident::TridentEntity;
 use crate::entity::{Entity, EntityBase};
 use crate::item::{ItemBehaviour, ItemMetadata};
-use pumpkin_data::data_component_impl::{EnchantmentsImpl, EquipmentSlot};
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::{DamageResult, ItemStack};
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::statistic::StatisticCategory;
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
+use sculith_data::data_component_impl::{EnchantmentsImpl, EquipmentSlot};
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::{DamageResult, ItemStack};
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::statistic::StatisticCategory;
+use sculith_inventory::player::player_inventory::PlayerInventory;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::{GameMode, Hand};
 
@@ -41,7 +41,7 @@ impl TridentItem {
                 enchantments
                     .enchantment
                     .iter()
-                    .filter(|(e, _)| **e == pumpkin_data::Enchantment::RIPTIDE)
+                    .filter(|(e, _)| **e == sculith_data::Enchantment::RIPTIDE)
                     .map(|(_, level)| *level)
                     .max()
             })

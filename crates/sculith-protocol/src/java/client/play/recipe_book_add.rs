@@ -1,11 +1,11 @@
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::packet::clientbound::play::RECIPE_BOOK_ADD;
-use pumpkin_data::recipes::{
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::packet::clientbound::play::RECIPE_BOOK_ADD;
+use sculith_data::recipes::{
     CookingRecipeType, CraftingRecipeTypes, RECIPES_COOKING, RECIPES_CRAFTING, RecipeCategoryTypes,
     RecipeIngredientTypes, RecipeResultStruct,
 };
-use pumpkin_macros::java_packet;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 use std::borrow::Cow;
 use std::{collections::HashMap, io::Write};
@@ -113,12 +113,12 @@ fn resolve_item_tag(tag: &str, version: JavaMinecraftVersion) -> Option<Vec<&'st
     };
 
     let item_names =
-        pumpkin_data::tag::get_registry_key_tags(version, pumpkin_data::tag::RegistryKey::Item)
+        sculith_data::tag::get_registry_key_tags(version, sculith_data::tag::RegistryKey::Item)
             .and_then(|map| map.get(full_tag.as_ref()))
             .map(|t| t.0)
             .or_else(|| {
-                pumpkin_data::tag::get_tag_values(
-                    pumpkin_data::tag::RegistryKey::Item,
+                sculith_data::tag::get_tag_values(
+                    sculith_data::tag::RegistryKey::Item,
                     full_tag.as_ref(),
                 )
             })?;

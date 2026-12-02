@@ -1,5 +1,5 @@
-use pumpkin_data::sound::Sound;
-use pumpkin_data::{Block, BlockDirection, BlockId, BlockState, BlockStateId};
+use sculith_data::sound::Sound;
+use sculith_data::{Block, BlockDirection, BlockId, BlockState, BlockStateId};
 use sculith_util::math::position::BlockPos;
 
 use crate::{
@@ -25,7 +25,7 @@ pub(super) fn signal_strength(entity_count: usize, max_weight: usize) -> u8 {
     (count as f32 / max_weight as f32 * 15.0).ceil() as u8
 }
 
-type PressurePlateProps = pumpkin_data::block_properties::LightWeightedPressurePlateLikeProperties;
+type PressurePlateProps = sculith_data::block_properties::LightWeightedPressurePlateLikeProperties;
 
 impl BlockMetadata for WeightedPressurePlateBlock {
     fn ids() -> Box<[BlockId]> {

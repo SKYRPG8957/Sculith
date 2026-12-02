@@ -6,10 +6,10 @@ use crate::entity::EntityBase;
 use crate::entity::player::Player;
 use crate::entity::projectile::egg::EggEntity;
 use crate::item::{ItemBehaviour, ItemMetadata};
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::statistic::StatisticCategory;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::sound::Sound;
+use sculith_data::statistic::StatisticCategory;
 
 pub struct EggItem;
 
@@ -48,7 +48,7 @@ impl ItemBehaviour for EggItem {
         let world = player.world();
         world.play_sound_fine(
             Sound::EntityEggThrow,
-            pumpkin_data::sound::SoundCategory::Players,
+            sculith_data::sound::SoundCategory::Players,
             &position,
             THROW_SOUND_VOLUME,
             0.4 / (rng().random::<f32>() * 0.4 + 0.8),

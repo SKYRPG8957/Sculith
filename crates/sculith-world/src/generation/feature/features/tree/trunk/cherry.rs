@@ -1,4 +1,4 @@
-use pumpkin_data::{BlockState, BlockStateId};
+use sculith_data::{BlockState, BlockStateId};
 use sculith_util::math::int_provider::{IntProvider, UniformIntProvider};
 use sculith_util::math::position::BlockPos;
 use sculith_util::random::{RandomGenerator, RandomImpl};
@@ -8,7 +8,7 @@ use crate::generation::block_state_provider::BlockStateProvider;
 use crate::generation::feature::features::tree::TreeNode;
 use crate::generation::proto_chunk::GenerationCache;
 use crate::world::WorldPortalExt;
-use pumpkin_data::block_properties::{Axis, PaleOakWoodLikeProperties};
+use sculith_data::block_properties::{Axis, PaleOakWoodLikeProperties};
 
 pub struct CherryTrunkPlacer {
     pub count: IntProvider,

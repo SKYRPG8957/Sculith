@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     chunk::DoublePerlinNoiseParameters,
     noise_router::{
         BaseNoiseFunctionComponent, BaseNoiseRouters, BinaryOperation, LinearOperation,

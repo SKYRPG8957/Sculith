@@ -1,9 +1,9 @@
 use crate::entity::EntityBase;
 use crate::entity::projectile_deflection::{ProjectileDeflection, default_deflection};
-use pumpkin_data::sound::Sound;
+use sculith_data::sound::Sound;
 use std::sync::{Arc, Weak};
 
-use pumpkin_data::entity::EntityType;
+use sculith_data::entity::EntityType;
 
 use crate::entity::{
     Entity,

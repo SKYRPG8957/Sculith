@@ -20,7 +20,7 @@ impl OverlayFeature {
         block_registry: &dyn WorldPortalExt,
         min_y: i8,
         height: u16,
-        feature_name: pumpkin_data::placed_feature::PlacedFeature,
+        feature_name: sculith_data::placed_feature::PlacedFeature,
         random: &mut RandomGenerator,
         origin: BlockPos,
     ) -> bool {

@@ -1,5 +1,5 @@
-use pumpkin_data::packet::serverbound::play::SIGN_UPDATE;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::SIGN_UPDATE;
+use sculith_macros::java_packet;
 use sculith_util::{math::position::BlockPos, version::JavaMinecraftVersion};
 
 use crate::{

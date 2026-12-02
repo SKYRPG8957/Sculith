@@ -9,7 +9,7 @@ use crate::{
     },
 };
 
-use pumpkin_nbt::{
+use sculith_nbt::{
     compound::NbtCompound, deserializer::NbtReadHelper, serializer::NbtWriteHelperJava, tag::NbtTag,
 };
 use sculith_util::math::position::BlockPos;
@@ -54,59 +54,59 @@ impl serde::ser::Error for WritingError {
 
 struct NetworkReadDataSource<'a, R: NetworkReadExt + ?Sized>(&'a mut R);
 
-impl<'a, R: NetworkReadExt + ?Sized> pumpkin_nbt::deserializer::NbtDataSource<'a>
+impl<'a, R: NetworkReadExt + ?Sized> sculith_nbt::deserializer::NbtDataSource<'a>
     for NetworkReadDataSource<'a, R>
 {
-    fn read_u8(&mut self) -> Result<u8, pumpkin_nbt::Error> {
+    fn read_u8(&mut self) -> Result<u8, sculith_nbt::Error> {
         self.0.get_u8().map_err(|e| {
-            pumpkin_nbt::Error::Incomplete(std::io::Error::new(
+            sculith_nbt::Error::Incomplete(std::io::Error::new(
                 std::io::ErrorKind::UnexpectedEof,
                 e.to_string(),
             ))
         })
     }
 
-    fn read_bytes(&mut self, buf: &mut [u8]) -> Result<(), pumpkin_nbt::Error> {
+    fn read_bytes(&mut self, buf: &mut [u8]) -> Result<(), sculith_nbt::Error> {
         self.0.read_bytes_to_buf(buf).map_err(|e| {
-            pumpkin_nbt::Error::Incomplete(std::io::Error::new(
+            sculith_nbt::Error::Incomplete(std::io::Error::new(
                 std::io::ErrorKind::UnexpectedEof,
                 e.to_string(),
             ))
         })
     }
 
-    fn seek_relative(&mut self, offset: i64) -> Result<(), pumpkin_nbt::Error> {
+    fn seek_relative(&mut self, offset: i64) -> Result<(), sculith_nbt::Error> {
         if offset < 0 {
-            return Err(pumpkin_nbt::Error::Incomplete(std::io::Error::new(
+            return Err(sculith_nbt::Error::Incomplete(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
                 "negative seek not supported",
             )));
         }
         let mut skipped = vec![0u8; offset as usize];
         self.0.read_bytes_to_buf(&mut skipped).map_err(|e| {
-            pumpkin_nbt::Error::Incomplete(std::io::Error::new(
+            sculith_nbt::Error::Incomplete(std::io::Error::new(
                 std::io::ErrorKind::UnexpectedEof,
                 e.to_string(),
             ))
         })
     }
 
-    fn read_string(&mut self, len: usize) -> Result<Cow<'a, str>, pumpkin_nbt::Error> {
+    fn read_string(&mut self, len: usize) -> Result<Cow<'a, str>, sculith_nbt::Error> {
         let mut buf = vec![0u8; len];
         self.0.read_bytes_to_buf(&mut buf).map_err(|e| {
-            pumpkin_nbt::Error::Incomplete(std::io::Error::new(
+            sculith_nbt::Error::Incomplete(std::io::Error::new(
                 std::io::ErrorKind::UnexpectedEof,
                 e.to_string(),
             ))
         })?;
-        let string = pumpkin_nbt::cesu8::from_java_cesu8(&buf)?;
+        let string = sculith_nbt::cesu8::from_java_cesu8(&buf)?;
         Ok(Cow::Owned(string.into_owned()))
     }
 
-    fn read_byte_array(&mut self, len: usize) -> Result<Cow<'a, [i8]>, pumpkin_nbt::Error> {
+    fn read_byte_array(&mut self, len: usize) -> Result<Cow<'a, [i8]>, sculith_nbt::Error> {
         let mut buf = vec![0u8; len];
         self.0.read_bytes_to_buf(&mut buf).map_err(|e| {
-            pumpkin_nbt::Error::Incomplete(std::io::Error::new(
+            sculith_nbt::Error::Incomplete(std::io::Error::new(
                 std::io::ErrorKind::UnexpectedEof,
                 e.to_string(),
             ))
@@ -232,17 +232,17 @@ pub trait NetworkReadExt {
     ) -> Result<Option<NbtTag>, ReadingError> {
         if *version >= JavaMinecraftVersion::V_1_8 {
             let tag_id = self.get_u8()?;
-            if tag_id == pumpkin_nbt::END_ID {
+            if tag_id == sculith_nbt::END_ID {
                 return Ok(None);
             }
             let mut helper =
-                pumpkin_nbt::deserializer::NbtReadHelperJava::new(NetworkReadDataSource(self));
+                sculith_nbt::deserializer::NbtReadHelperJava::new(NetworkReadDataSource(self));
             if *version < JavaMinecraftVersion::V_1_20_2 {
                 let _name = helper
                     .get_string()
                     .map_err(|e| ReadingError::Message(e.to_string()))?;
             }
-            let tag = if tag_id == pumpkin_nbt::COMPOUND_ID {
+            let tag = if tag_id == sculith_nbt::COMPOUND_ID {
                 NbtTag::Compound(
                     NbtCompound::deserialize_content(&mut helper)
                         .map_err(|e| ReadingError::Message(e.to_string()))?,
@@ -265,17 +265,17 @@ pub trait NetworkReadExt {
                 .read_to_end(&mut decompressed)
                 .map_err(|e| ReadingError::Message(e.to_string()))?;
             let mut cursor = std::io::Cursor::new(decompressed);
-            let mut helper = pumpkin_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
+            let mut helper = sculith_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
             let tag_id = helper
                 .get_u8()
                 .map_err(|e| ReadingError::Message(e.to_string()))?;
-            if tag_id == pumpkin_nbt::END_ID {
+            if tag_id == sculith_nbt::END_ID {
                 return Ok(None);
             }
             let _name = helper
                 .get_string()
                 .map_err(|e| ReadingError::Message(e.to_string()))?;
-            let tag = if tag_id == pumpkin_nbt::COMPOUND_ID {
+            let tag = if tag_id == sculith_nbt::COMPOUND_ID {
                 NbtTag::Compound(
                     NbtCompound::deserialize_content(&mut helper)
                         .map_err(|e| ReadingError::Message(e.to_string()))?,
@@ -449,7 +449,7 @@ impl<'a> NetworkReadSliceExt<'a> for &'a [u8] {
                 .map_err(|e| ReadingError::Message(format!("Invalid component JSON: {e}")))
         } else {
             let mut cursor = std::io::Cursor::new(*self);
-            let mut nbt_reader = pumpkin_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
+            let mut nbt_reader = sculith_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
             let nbt = NbtTag::deserialize(&mut nbt_reader)
                 .map_err(|e| ReadingError::Message(format!("Invalid component NBT: {e}")))?;
             let bytes_read = cursor.position() as usize;
@@ -469,16 +469,16 @@ impl<'a> NetworkReadSliceExt<'a> for &'a [u8] {
             if self.is_empty() {
                 return Ok(None);
             }
-            if (*self)[0] == pumpkin_nbt::END_ID {
+            if (*self)[0] == sculith_nbt::END_ID {
                 *self = &(*self)[1..];
                 return Ok(None);
             }
             let mut cursor = std::io::Cursor::new(*self);
-            let mut helper = pumpkin_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
+            let mut helper = sculith_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
             let tag_id = helper
                 .get_u8()
                 .map_err(|e| ReadingError::Message(e.to_string()))?;
-            if tag_id == pumpkin_nbt::END_ID {
+            if tag_id == sculith_nbt::END_ID {
                 let pos = cursor.position() as usize;
                 *self = &(*self)[pos..];
                 return Ok(None);
@@ -488,7 +488,7 @@ impl<'a> NetworkReadSliceExt<'a> for &'a [u8] {
                     .get_string()
                     .map_err(|e| ReadingError::Message(e.to_string()))?;
             }
-            let tag = if tag_id == pumpkin_nbt::COMPOUND_ID {
+            let tag = if tag_id == sculith_nbt::COMPOUND_ID {
                 NbtTag::Compound(
                     NbtCompound::deserialize_content(&mut helper)
                         .map_err(|e| ReadingError::Message(e.to_string()))?,
@@ -519,17 +519,17 @@ impl<'a> NetworkReadSliceExt<'a> for &'a [u8] {
                 .read_to_end(&mut decompressed)
                 .map_err(|e| ReadingError::Message(e.to_string()))?;
             let mut cursor = std::io::Cursor::new(decompressed);
-            let mut helper = pumpkin_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
+            let mut helper = sculith_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
             let tag_id = helper
                 .get_u8()
                 .map_err(|e| ReadingError::Message(e.to_string()))?;
-            if tag_id == pumpkin_nbt::END_ID {
+            if tag_id == sculith_nbt::END_ID {
                 return Ok(None);
             }
             let _name = helper
                 .get_string()
                 .map_err(|e| ReadingError::Message(e.to_string()))?;
-            let tag = if tag_id == pumpkin_nbt::COMPOUND_ID {
+            let tag = if tag_id == sculith_nbt::COMPOUND_ID {
                 NbtTag::Compound(
                     NbtCompound::deserialize_content(&mut helper)
                         .map_err(|e| ReadingError::Message(e.to_string()))?,
@@ -1232,7 +1232,7 @@ impl<W: Write> NetworkWriteExt for W {
                         .map_err(|e| WritingError::Message(e.to_string()))?;
                 }
             } else {
-                self.write_u8(pumpkin_nbt::END_ID)?;
+                self.write_u8(sculith_nbt::END_ID)?;
             }
         } else {
             // <= 1.7.10

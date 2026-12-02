@@ -147,7 +147,7 @@ pub mod vault;
 
 use std::{cell::Cell, sync::Arc};
 
-use pumpkin_data::{
+use sculith_data::{
     BlockState, BlockStateId,
     game_event::GameEvent,
     sound::{Sound, SoundCategory},

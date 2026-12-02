@@ -1,4 +1,4 @@
-use pumpkin_data::chunk::Biome;
+use sculith_data::chunk::Biome;
 
 #[derive(Clone)]
 pub struct BlendingData {

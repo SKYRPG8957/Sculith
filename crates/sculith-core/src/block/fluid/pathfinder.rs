@@ -1,8 +1,8 @@
 use super::physics;
 use crate::block::fluid::flowing_trait::FlowingFluid;
 use crate::world::World;
-use pumpkin_data::BlockStateId;
-use pumpkin_data::{
+use sculith_data::BlockStateId;
+use sculith_data::{
     Block, BlockDirection,
     fluid::{EnumVariants, Falling, Fluid, FluidProperties, Level},
 };

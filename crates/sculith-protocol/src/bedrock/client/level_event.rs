@@ -1,13 +1,13 @@
 // Last verified for v2169
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use sculith_util::math::vector3::Vector3;
 
 use crate::{codec::var_int::VarInt, serial::PacketWrite};
 
 /// Broadcasts visual or auditory level-wide events, such as particles or block breaking.
 #[derive(PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::LEVEL_EVENT)]
+#[packet(sculith_data::bedrock_packet::LEVEL_EVENT)]
 pub struct CLevelEvent {
     /// Identifier corresponding to the specific level event action.
     pub event_id: VarInt,

@@ -1,8 +1,8 @@
 use crate::ClientPacket;
 use crate::VarInt;
 use crate::ser::NetworkWriteExt;
-use pumpkin_data::packet::clientbound::play::{ANIMATE, SWING_ANIMATION};
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::{ANIMATE, SWING_ANIMATION};
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 /// Triggers a specific animation for an entity that is visible to the client.

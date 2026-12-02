@@ -1,7 +1,7 @@
 #![allow(clippy::unreachable)]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 
-use pumpkin_data::{Block, dimension::Dimension};
+use sculith_data::{Block, dimension::Dimension};
 
 /// Embeds a JSON fixture
 #[cfg(test)]
@@ -92,7 +92,7 @@ pub fn bench_create_and_populate_noise(random_config: &GlobalRandomConfig) {
             settings.sea_level,
             Block::from_state_id(settings.default_fluid.id),
         ),
-        FluidLevel::new(-54, &pumpkin_data::Block::LAVA),
+        FluidLevel::new(-54, &sculith_data::Block::LAVA),
     );
 
     let start_x = chunk_pos::start_block_x(0);

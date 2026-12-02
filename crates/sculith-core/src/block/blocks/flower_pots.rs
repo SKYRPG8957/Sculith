@@ -2,16 +2,16 @@ use crate::block::registry::BlockActionResult;
 use crate::block::{
     BlockBehaviour, NormalUseArgs, PathComputationType, RandomTickArgs, UseWithItemArgs,
 };
-use pumpkin_data::flower_pot_transformations::get_potted_item;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::{Block, BlockId, BlockState};
-use pumpkin_macros::pumpkin_block_from_tag;
+use sculith_data::flower_pot_transformations::get_potted_item;
+use sculith_data::game_event::GameEvent;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::{Block, BlockId, BlockState};
+use sculith_macros::sculith_block_from_tag;
 use sculith_world::world::BlockFlags;
 
-#[pumpkin_block_from_tag("minecraft:flower_pots")]
+#[sculith_block_from_tag("minecraft:flower_pots")]
 pub struct FlowerPotBlock;
 
 fn get_plant_item_from_potted_block(block: &Block) -> Option<&'static Item> {
@@ -46,8 +46,8 @@ impl BlockBehaviour for FlowerPotBlock {
             args.position.to_centered_f64(),
         );
         args.player.increment_stat(
-            pumpkin_data::statistic::StatisticCategory::Custom,
-            pumpkin_data::statistic::CustomStatistic::PotFlower as i32,
+            sculith_data::statistic::StatisticCategory::Custom,
+            sculith_data::statistic::CustomStatistic::PotFlower as i32,
             1,
         );
         args.item_stack

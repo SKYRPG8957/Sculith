@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::config::CUSTOM_REPORT_DETAILS;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::config::CUSTOM_REPORT_DETAILS;
+use sculith_macros::java_packet;
 
 use crate::ClientPacket;
 use crate::codec::var_int::VarInt;

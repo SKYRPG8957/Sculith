@@ -1,12 +1,12 @@
 use std::sync::{Arc, atomic::Ordering::Relaxed};
 
-use pumpkin_data::data_component::DataComponent;
-use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_data::enchantment_provider::EnchantmentProvider;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
 use rand::RngExt;
+use sculith_data::data_component::DataComponent;
+use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::enchantment_provider::EnchantmentProvider;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
 use sculith_util::math::vector3::Vector3;
 use uuid::Uuid;
 

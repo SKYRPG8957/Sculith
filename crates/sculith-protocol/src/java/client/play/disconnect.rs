@@ -1,9 +1,9 @@
-use pumpkin_data::packet::clientbound::play::DISCONNECT;
+use sculith_data::packet::clientbound::play::DISCONNECT;
 use sculith_util::text::TextComponent;
 
 use crate::ClientPacket;
 use crate::ser::NetworkWriteExt;
-use pumpkin_macros::java_packet;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 /// Forces the client to disconnect from the server while in the "Play" state.

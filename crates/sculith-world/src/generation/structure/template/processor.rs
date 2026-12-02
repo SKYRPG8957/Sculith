@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockId, BlockState, Property,
     processor_list::{
         StaticAxis, StaticBlockEntityModifier, StaticHeightmapType, StaticPosRuleTest,
@@ -6,7 +6,7 @@ use pumpkin_data::{
     },
     tag::Taggable,
 };
-use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_util::{
     math::{int_provider::IntProvider, vector3::Vector3},
     random::{RandomImpl, hash_block_pos, legacy_rand::LegacyRand},
@@ -69,14 +69,14 @@ impl BlockTagFilter {
     pub fn from_tag_str(tag: &str) -> Self {
         let raw_tag = tag.strip_prefix('#').unwrap_or(tag);
         if let Some(ids) =
-            pumpkin_data::tag::get_tag_ids(pumpkin_data::tag::RegistryKey::Block, raw_tag)
+            sculith_data::tag::get_tag_ids(sculith_data::tag::RegistryKey::Block, raw_tag)
         {
             return Self::Static(ids);
         }
         if !raw_tag.contains(':') {
             let with_namespace = format!("minecraft:{raw_tag}");
-            if let Some(ids) = pumpkin_data::tag::get_tag_ids(
-                pumpkin_data::tag::RegistryKey::Block,
+            if let Some(ids) = sculith_data::tag::get_tag_ids(
+                sculith_data::tag::RegistryKey::Block,
                 &with_namespace,
             ) {
                 return Self::Static(ids);
@@ -567,7 +567,7 @@ fn get_random_facing_stairs(
     rng: &mut impl RandomImpl,
     stair_block: &'static Block,
 ) -> &'static BlockState {
-    use pumpkin_data::block_properties::{Facing, Half};
+    use sculith_data::block_properties::{Facing, Half};
     let facings = [Facing::North, Facing::South, Facing::East, Facing::West];
     let halves = [Half::Bottom, Half::Top];
     let facing = facings[rng.next_bounded_i32(4) as usize];
@@ -608,7 +608,7 @@ fn process_block_age(
             }
             return non_mossy[idx];
         }
-    } else if block_id.has_tag(pumpkin_data::tag::Block::MINECRAFT_STAIRS) {
+    } else if block_id.has_tag(sculith_data::tag::Block::MINECRAFT_STAIRS) {
         if rng.next_f32() < 0.5 {
             let non_mossy = [
                 Block::STONE_SLAB.default_state,
@@ -624,11 +624,11 @@ fn process_block_age(
             }
             return non_mossy[idx];
         }
-    } else if block_id.has_tag(pumpkin_data::tag::Block::MINECRAFT_SLABS) {
+    } else if block_id.has_tag(sculith_data::tag::Block::MINECRAFT_SLABS) {
         if rng.next_f32() < mossiness {
             return replace_preserving_properties(state, &Block::MOSSY_STONE_BRICK_SLAB);
         }
-    } else if block_id.has_tag(pumpkin_data::tag::Block::MINECRAFT_WALLS) {
+    } else if block_id.has_tag(sculith_data::tag::Block::MINECRAFT_WALLS) {
         if rng.next_f32() < mossiness {
             return replace_preserving_properties(state, &Block::MOSSY_STONE_BRICK_WALL);
         }

@@ -2,9 +2,9 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
 use std::sync::atomic::{AtomicBool, AtomicI32};
 
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::tracked_data::TrackedData;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::entity::EntityType;
+use sculith_data::tracked_data::TrackedData;
+use sculith_nbt::compound::NbtCompound;
 
 use crate::entity::mob::Mob;
 use crate::entity::r#type::from_type;

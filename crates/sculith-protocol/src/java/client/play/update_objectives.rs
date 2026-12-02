@@ -1,7 +1,7 @@
 use std::io::Write;
 
-use pumpkin_data::packet::clientbound::play::SET_OBJECTIVE;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::SET_OBJECTIVE;
+use sculith_macros::java_packet;
 use sculith_util::{text::TextComponent, version::JavaMinecraftVersion};
 
 use crate::{ClientPacket, NumberFormat, VarInt, WritingError, ser::NetworkWriteExt};
@@ -62,9 +62,9 @@ impl ClientPacket for CUpdateObjectives {
                             NumberFormat::Blank => p.write_var_int(&VarInt(0)),
                             NumberFormat::Styled(_style) => {
                                 p.write_var_int(&VarInt(1))?;
-                                let comp = pumpkin_nbt::compound::NbtCompound::new();
+                                let comp = sculith_nbt::compound::NbtCompound::new();
                                 // Write style properties if any
-                                let bytes = pumpkin_nbt::Nbt::from(comp).write_unnamed();
+                                let bytes = sculith_nbt::Nbt::from(comp).write_unnamed();
                                 p.write_all(&bytes).map_err(WritingError::IoError)
                             }
                             NumberFormat::Fixed(text_component) => {

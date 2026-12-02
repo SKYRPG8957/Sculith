@@ -2,12 +2,12 @@
 
 use crate::codec::var_uint::VarUInt;
 use crate::serial::{PacketRead, PacketReadSlice};
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use std::borrow::Cow;
 
 /// Sent by the client in response to a server-sent modal form dialog.
 #[derive(Debug, PacketRead, PacketReadSlice)]
-#[packet(pumpkin_data::bedrock_packet::MODAL_FORM_RESPONSE)]
+#[packet(sculith_data::bedrock_packet::MODAL_FORM_RESPONSE)]
 pub struct SModalFormResponse<'a> {
     /// Form ID corresponding to the request sent by the server.
     pub form_id: VarUInt,

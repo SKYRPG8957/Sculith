@@ -3,7 +3,7 @@ use std::sync::{
     atomic::Ordering::{AcqRel, Acquire, Relaxed},
 };
 
-use pumpkin_inventory::screen_handler::ScreenHandler;
+use sculith_inventory::screen_handler::ScreenHandler;
 use sculith_protocol::{
     RawPacket,
     bedrock::{
@@ -770,14 +770,14 @@ impl BedrockClient {
 pub(super) mod tests {
     use super::*;
     use futures::future::BoxFuture;
-    use pumpkin_data::{
-        Block, effect::StatusEffect, entity::EntityType, item::Item, item_stack::ItemStack,
-        potion::Effect,
-    };
-    use pumpkin_inventory::screen_handler::ScreenHandler;
     use sculith_config::{
         AdvancedConfiguration, BasicConfiguration, telemetry::TelemetryConfig, world::WorldPreset,
     };
+    use sculith_data::{
+        Block, effect::StatusEffect, entity::EntityType, item::Item, item_stack::ItemStack,
+        potion::Effect,
+    };
+    use sculith_inventory::screen_handler::ScreenHandler;
     use sculith_protocol::{
         bedrock::{
             client::{CMobEffect, CMovePlayer, update_attributes::CUpdateAttributes},
@@ -1537,7 +1537,7 @@ pub(super) mod tests {
         client: &Arc<BedrockClient>,
         chunk: Vector2<i32>,
     ) {
-        use pumpkin_data::{BlockStateId, statistic::StatisticCategory};
+        use sculith_data::{BlockStateId, statistic::StatisticCategory};
         use sculith_util::permission::PermissionLvl;
 
         let target = BlockPos::new(9, 100, 8);
@@ -1633,7 +1633,7 @@ pub(super) mod tests {
         target: BlockPos,
     ) {
         use PlayerActionType::{PredictDestroyBlock, StartDestroyBlock, StopDestroyBlock};
-        use pumpkin_data::{BlockState, BlockStateId};
+        use sculith_data::{BlockState, BlockStateId};
         use sculith_protocol::{
             bedrock::client::{CLevelEvent, CUpdateBlock, level_event::LevelEvent},
             codec::var_uint::VarUInt,
@@ -1759,7 +1759,7 @@ pub(super) mod tests {
             .write(&mut payload)
             .unwrap();
         Vector3::new(0.5f32, 1.0, 0.5).write(&mut payload).unwrap();
-        VarUInt(pumpkin_data::BlockState::to_be_network_id(
+        VarUInt(sculith_data::BlockState::to_be_network_id(
             Block::STONE.default_state.id,
         ))
         .write(&mut payload)
@@ -1791,7 +1791,7 @@ pub(super) mod tests {
         client: &Arc<BedrockClient>,
         chunk: Vector2<i32>,
     ) {
-        use pumpkin_data::{BlockStateId, entity::EntityType, statistic::StatisticCategory};
+        use sculith_data::{BlockStateId, entity::EntityType, statistic::StatisticCategory};
         use sculith_util::permission::PermissionLvl;
 
         let terrain = world.level.read_chunk_sync(&chunk, Arc::clone).unwrap();
@@ -1897,7 +1897,7 @@ pub(super) mod tests {
         west: Vector2<i32>,
     ) {
         let target = crate::entity::r#type::from_type(
-            &pumpkin_data::entity::EntityType::PIG,
+            &sculith_data::entity::EntityType::PIG,
             Vector3::new(520.0, 100.0, 8.0),
             world,
             uuid::Uuid::new_v4(),
@@ -2460,7 +2460,7 @@ pub(super) mod tests {
         chunk: Vector2<i32>,
     ) {
         use crate::entity::player::statistics::CustomStatistic;
-        use pumpkin_data::{BlockStateId, statistic::StatisticCategory};
+        use sculith_data::{BlockStateId, statistic::StatisticCategory};
         use sculith_util::permission::PermissionLvl;
 
         let entity = player.get_entity();
@@ -3223,7 +3223,7 @@ pub(super) mod tests {
     #[tokio::test]
     async fn chunk_delivery_pairs_only_actors_in_ready_batch_chunks()
     -> Result<(), Box<dyn std::error::Error>> {
-        use pumpkin_data::packet::CURRENT_MC_VERSION;
+        use sculith_data::packet::CURRENT_MC_VERSION;
         use sculith_protocol::bedrock::client::add_actor::CAddActor;
         use sculith_world::cylindrical_chunk_iterator::Cylindrical;
         use std::{io::Error, num::NonZero, sync::PoisonError};
@@ -3300,7 +3300,7 @@ pub(super) mod tests {
     )]
     async fn regional_movement_shares_only_the_viewers_that_received_packets()
     -> Result<(), Box<dyn std::error::Error>> {
-        use pumpkin_data::packet::CURRENT_MC_VERSION;
+        use sculith_data::packet::CURRENT_MC_VERSION;
         use sculith_protocol::java::client::play::CUpdateEntityRot;
         use sculith_world::cylindrical_chunk_iterator::Cylindrical;
         use std::{io::Error, num::NonZero, sync::PoisonError};
@@ -3430,7 +3430,7 @@ pub(super) mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn java_view_return_keeps_new_demand_when_an_old_batch_is_cancelled() {
         use crate::world::chunker;
-        use pumpkin_data::packet::CURRENT_MC_VERSION;
+        use sculith_data::packet::CURRENT_MC_VERSION;
 
         let directory = tempfile::tempdir().unwrap();
         let (_server, world, [_bedrock, java], bedrock_client) =
@@ -3574,7 +3574,7 @@ pub(super) mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn placement_callback_replacing_the_held_stack_invalidates_both_editions() {
         use crate::plugin::block::block_place::BlockPlaceEvent;
-        use pumpkin_data::BlockStateId;
+        use sculith_data::BlockStateId;
         use sculith_protocol::java::server::play::SUseItemOn;
 
         struct ReplaceGlassStack;
@@ -3666,7 +3666,7 @@ pub(super) mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn door_placement_validates_both_halves_before_consuming_the_item() {
         use crate::plugin::block::block_place::BlockPlaceEvent;
-        use pumpkin_data::{
+        use sculith_data::{
             BlockStateId,
             block_properties::{DoubleBlockHalf, OakDoorLikeProperties},
         };
@@ -3767,7 +3767,7 @@ pub(super) mod tests {
     async fn mixed_break_contenders_publish_one_drop_and_wear_one_tool() {
         use crate::entity::item::ItemEntity;
         use crate::plugin::block::block_break::BlockBreakEvent;
-        use pumpkin_data::{BlockState, BlockStateId};
+        use sculith_data::{BlockState, BlockStateId};
 
         let directory = tempfile::tempdir().unwrap();
         let (server, world, players, bedrock_client) = mixed_block_session(&directory).await;

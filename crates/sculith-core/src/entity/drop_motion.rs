@@ -3,7 +3,7 @@ use std::sync::{
     atomic::Ordering::{Relaxed, SeqCst},
 };
 
-use pumpkin_data::{BlockStateId, biome::Biome, fluid::Fluid};
+use sculith_data::{BlockStateId, biome::Biome, fluid::Fluid};
 use sculith_util::math::{
     boundingbox::BoundingBox, position::BlockPos, vector2::Vector2, vector3::Vector3,
 };
@@ -454,7 +454,7 @@ pub(super) fn regional_floor_collision(
         if floor.max.y > bounds.min.y
             || block.get_speed_factor() != 1.0
             || block.bounce_restitution != 0.0
-            || world.block_registry.get_pumpkin_block(block.id).is_some()
+            || world.block_registry.block_behaviour(block.id).is_some()
             || World::get_fluid_from_state_id(id).id != Fluid::EMPTY.id
         {
             return None;

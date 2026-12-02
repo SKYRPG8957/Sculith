@@ -1,5 +1,5 @@
 use crate::entity::player::Player;
-use pumpkin_macros::{Event, cancellable};
+use sculith_macros::{Event, cancellable};
 use std::sync::Arc;
 
 /// The type of animation performed by a player.

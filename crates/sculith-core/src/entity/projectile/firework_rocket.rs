@@ -4,12 +4,12 @@ use crate::{
     server::Server,
     world::World,
 };
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::data_component_impl::FireworksImpl;
-use pumpkin_data::entity::EntityStatus;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
+use sculith_data::damage::DamageType;
+use sculith_data::data_component_impl::FireworksImpl;
+use sculith_data::entity::EntityStatus;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
 use sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer;
 use sculith_protocol::codec::optional_int::OptionalInt;
@@ -225,18 +225,18 @@ impl EntityBase for FireworkRocketEntity {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::firework_rocket::ID_FIREWORKS_ITEM,
+            sculith_data::tracked_data::firework_rocket::ID_FIREWORKS_ITEM,
             ItemStackSerializer::from(stack),
         );
         if let Some(attached_id) = self.attached_to_entity {
             entity.set_synced_data(
-                pumpkin_data::tracked_data::firework_rocket::ATTACHED_TO_TARGET,
+                sculith_data::tracked_data::firework_rocket::ATTACHED_TO_TARGET,
                 OptionalInt(Some(attached_id)),
             );
         }
         if self.shot_at_angle.load(Ordering::Relaxed) {
             entity.set_synced_data(
-                pumpkin_data::tracked_data::firework_rocket::SHOT_AT_ANGLE,
+                sculith_data::tracked_data::firework_rocket::SHOT_AT_ANGLE,
                 true,
             );
         }

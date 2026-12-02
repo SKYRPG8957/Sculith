@@ -1,6 +1,6 @@
-use pumpkin_data::BlockStateId;
-use pumpkin_data::packet::clientbound::play::SECTION_BLOCKS_UPDATE;
-use pumpkin_macros::java_packet;
+use sculith_data::BlockStateId;
+use sculith_data::packet::clientbound::play::SECTION_BLOCKS_UPDATE;
+use sculith_macros::java_packet;
 use sculith_util::math::position::{BlockPos, chunk_section_from_pos, pack_local_chunk_section};
 use sculith_util::math::vector3::{self, Vector3};
 use sculith_util::version::JavaMinecraftVersion;

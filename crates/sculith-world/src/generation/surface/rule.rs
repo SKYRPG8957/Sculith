@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     BlockState,
     material_rule::{ConditionMaterialRule, MaterialRule, SequenceMaterialRule},
 };

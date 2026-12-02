@@ -1,18 +1,18 @@
 use crate::block::registry::BlockActionResult;
 use crate::block::{BlockBehaviour, GetScreenHandlerFactoryArgs, NormalUseArgs};
 
-use pumpkin_data::translation;
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
-use pumpkin_inventory::screen_handler::{
+use sculith_data::translation;
+use sculith_inventory::player::player_inventory::PlayerInventory;
+use sculith_inventory::screen_handler::{
     InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
 };
-use pumpkin_inventory::smithing_table_screen_handler::SmithingTableScreenHandler;
-use pumpkin_macros::pumpkin_block;
+use sculith_inventory::smithing_table_screen_handler::SmithingTableScreenHandler;
+use sculith_macros::sculith_block;
 use sculith_util::text::TextComponent;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-#[pumpkin_block("minecraft:smithing_table")]
+#[sculith_block("minecraft:smithing_table")]
 pub struct SmithingTableBlock;
 
 impl BlockBehaviour for SmithingTableBlock {
@@ -25,8 +25,8 @@ impl BlockBehaviour for SmithingTableBlock {
             player: args.player,
         }) {
             args.player.increment_stat(
-                pumpkin_data::statistic::StatisticCategory::Custom,
-                pumpkin_data::statistic::CustomStatistic::InteractWithSmithingTable as i32,
+                sculith_data::statistic::StatisticCategory::Custom,
+                sculith_data::statistic::CustomStatistic::InteractWithSmithingTable as i32,
                 1,
             );
             args.player

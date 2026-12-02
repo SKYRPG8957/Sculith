@@ -6,7 +6,7 @@ use crate::command::errors::error_types::CommandErrorType;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
 use crate::world::scoreboard::ScoreboardScore;
-use pumpkin_data::translation;
+use sculith_data::translation;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use sculith_util::text::TextComponent;

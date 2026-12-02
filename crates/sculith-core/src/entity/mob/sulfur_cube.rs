@@ -1,28 +1,28 @@
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
-use pumpkin_data::BlockState;
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::data_component::DataComponent;
-use pumpkin_data::data_component_impl::{
+use rand::RngExt;
+use sculith_data::BlockState;
+use sculith_data::attributes::Attributes;
+use sculith_data::damage::DamageType;
+use sculith_data::data_component::DataComponent;
+use sculith_data::data_component_impl::{
     BucketEntityDataImpl, DataComponentImpl, EquipmentSlot, Operation, SulfurCubeContentImpl,
 };
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::statistic::StatisticCategory;
-use pumpkin_data::sulfur_cube_archetype::{
+use sculith_data::entity::EntityType;
+use sculith_data::game_event::GameEvent;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::statistic::StatisticCategory;
+use sculith_data::sulfur_cube_archetype::{
     SulfurCubeArchetype, SulfurCubeContactDamage, SulfurCubeExplosion,
     SulfurCubeKnockbackModifiers, SulfurCubeSoundSettings,
 };
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::tracked_data;
-use pumpkin_data::translation;
-use pumpkin_nbt::compound::NbtCompound;
-use rand::RngExt;
+use sculith_data::tag::Taggable;
+use sculith_data::tracked_data;
+use sculith_data::translation;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::boundingbox::EntityDimensions;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -191,13 +191,13 @@ fn apply_vertical_position_angle_power_rotation(
 pub(crate) fn is_swallowable_item(stack: &ItemStack) -> bool {
     stack
         .item
-        .has_tag(&pumpkin_data::tag::Item::MINECRAFT_SULFUR_CUBE_SWALLOWABLE)
+        .has_tag(&sculith_data::tag::Item::MINECRAFT_SULFUR_CUBE_SWALLOWABLE)
 }
 
 fn is_food(stack: &ItemStack) -> bool {
     stack
         .item
-        .has_tag(&pumpkin_data::tag::Item::MINECRAFT_SULFUR_CUBE_FOOD)
+        .has_tag(&sculith_data::tag::Item::MINECRAFT_SULFUR_CUBE_FOOD)
 }
 
 const fn modifier_operation(operation: Operation) -> ModifierOperation {
@@ -853,7 +853,7 @@ impl Mob for SulfurCubeEntity {
             || self
                 .get_entity()
                 .entity_type
-                .has_tag(&pumpkin_data::tag::EntityType::MINECRAFT_CAN_BREATHE_UNDER_WATER)
+                .has_tag(&sculith_data::tag::EntityType::MINECRAFT_CAN_BREATHE_UNDER_WATER)
     }
 
     fn can_pick_up_loot(&self, _brain: Option<&crate::entity::ai::brain::BrainState>) -> bool {
@@ -948,20 +948,20 @@ impl Mob for SulfurCubeEntity {
             let burning_arrow = source
                 .and_then(|source| source.cast_any().downcast_ref::<ArrowEntity>())
                 .is_some_and(ArrowEntity::is_on_fire);
-            if damage_type.has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_IS_FIRE)
+            if damage_type.has_tag(&sculith_data::tag::DamageType::MINECRAFT_IS_FIRE)
                 || burning_arrow
             {
                 self.prime_time(false);
-            } else if damage_type.has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_IS_EXPLOSION) {
+            } else if damage_type.has_tag(&sculith_data::tag::DamageType::MINECRAFT_IS_EXPLOSION) {
                 self.prime_time(true);
             }
         }
         if !damage_type
-            .has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_SULFUR_CUBE_WITH_BLOCK_IMMUNE_TO)
+            .has_tag(&sculith_data::tag::DamageType::MINECRAFT_SULFUR_CUBE_WITH_BLOCK_IMMUNE_TO)
         {
             return None;
         }
-        if !damage_type.has_tag(&pumpkin_data::tag::DamageType::MINECRAFT_NO_KNOCKBACK) {
+        if !damage_type.has_tag(&sculith_data::tag::DamageType::MINECRAFT_NO_KNOCKBACK) {
             self.mob_entity
                 .living_entity
                 .deal_default_knockback(self, position, source, cause, amount);

@@ -11,7 +11,7 @@ use crate::command::string_reader::StringReader;
 use crate::command::suggestion::suggestions::{Suggestions, SuggestionsBuilder};
 use crate::entity::EntityBase;
 use crate::entity::player::Player;
-use pumpkin_data::translation;
+use sculith_data::translation;
 use std::sync::Arc;
 
 /// A [`CommandErrorType`] to tell that no entities could be found.

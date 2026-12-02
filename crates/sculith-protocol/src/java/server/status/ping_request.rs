@@ -2,8 +2,8 @@ use crate::{
     ServerPacket,
     ser::{NetworkReadExt, NetworkWriteExt, ReadingError},
 };
-use pumpkin_data::packet::serverbound::status::PING_REQUEST;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::status::PING_REQUEST;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 /// Sent by the client to measure the round-trip time (latency) to the server.

@@ -1,4 +1,4 @@
-use pumpkin_plugin_api::{
+use sculith_plugin_api::{
     Server,
     display::{EntityDisplayExt, ModelDisplayEntity},
     events::{EntitySpawnEvent, EventData, EventHandler},

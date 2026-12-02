@@ -1,5 +1,5 @@
-use pumpkin_data::block_properties::{DoubleBlockHalf, TallSeagrassLikeProperties};
-use pumpkin_data::{Block, BlockId, BlockStateId};
+use sculith_data::block_properties::{DoubleBlockHalf, TallSeagrassLikeProperties};
+use sculith_data::{Block, BlockId, BlockStateId};
 use sculith_world::world::BlockFlags;
 
 use crate::block::{

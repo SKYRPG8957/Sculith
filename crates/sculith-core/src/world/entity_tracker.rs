@@ -7,13 +7,13 @@ use std::sync::{Arc, MutexGuard, OnceLock, RwLock, RwLockReadGuard};
 use bytes::{BufMut, Bytes};
 use crossbeam::atomic::AtomicCell;
 use dashmap::{DashMap, mapref::entry::Entry, try_result::TryResult};
-use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::packet::CURRENT_MC_VERSION;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
+use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::effect::StatusEffect;
+use sculith_data::entity::EntityType;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::packet::CURRENT_MC_VERSION;
 use sculith_protocol::bedrock::client::move_actor_delta::{
     CMoveActorDelta, MOVE_ACTOR_DELTA_FLAG_HAS_HEAD_YAW, MOVE_ACTOR_DELTA_FLAG_HAS_PITCH,
     MOVE_ACTOR_DELTA_FLAG_HAS_X, MOVE_ACTOR_DELTA_FLAG_HAS_Y, MOVE_ACTOR_DELTA_FLAG_HAS_YAW,
@@ -1148,11 +1148,11 @@ impl TrackedEntity {
                 let mut buf = Vec::new();
                 for meta in [
                     Metadata::new(
-                        pumpkin_data::tracked_data::player::PLAYER_MODE_CUSTOMISATION,
+                        sculith_data::tracked_data::player::PLAYER_MODE_CUSTOMISATION,
                         skin_parts,
                     ),
                     Metadata::new(
-                        pumpkin_data::tracked_data::player::PLAYER_MODE_CUSTOMIZATION_ID,
+                        sculith_data::tracked_data::player::PLAYER_MODE_CUSTOMIZATION_ID,
                         skin_parts,
                     ),
                 ] {

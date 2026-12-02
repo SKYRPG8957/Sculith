@@ -5,19 +5,19 @@ use std::sync::{
 };
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::block_properties::TurtleEggLikeProperties;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::world::WorldEvent;
-use pumpkin_data::{Block, BlockState};
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::attributes::Attributes;
+use sculith_data::block_properties::TurtleEggLikeProperties;
+use sculith_data::damage::DamageType;
+use sculith_data::entity::EntityType;
+use sculith_data::game_event::GameEvent;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag;
+use sculith_data::tag::Taggable;
+use sculith_data::world::WorldEvent;
+use sculith_data::{Block, BlockState};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::world::BlockFlags;
@@ -187,7 +187,7 @@ impl TurtleEntity {
     pub fn set_has_egg(&self, has_egg: bool) {
         self.has_egg.store(has_egg, Ordering::Relaxed);
         let entity = self.get_entity();
-        entity.set_synced_data(pumpkin_data::tracked_data::turtle::HAS_EGG, has_egg);
+        entity.set_synced_data(sculith_data::tracked_data::turtle::HAS_EGG, has_egg);
     }
 
     #[must_use]
@@ -200,7 +200,7 @@ impl TurtleEntity {
             .store(i32::from(laying_egg), Ordering::Relaxed);
         self.laying_egg.store(laying_egg, Ordering::Relaxed);
         let entity = self.get_entity();
-        entity.set_synced_data(pumpkin_data::tracked_data::turtle::LAYING_EGG, laying_egg);
+        entity.set_synced_data(sculith_data::tracked_data::turtle::LAYING_EGG, laying_egg);
     }
 
     #[must_use]
@@ -431,11 +431,11 @@ impl Mob for TurtleEntity {
     fn mob_init_data_tracker(&self) {
         let entity = self.get_entity();
         if self.is_baby() {
-            entity.set_synced_data(pumpkin_data::tracked_data::turtle::DATA_BABY_ID, true);
+            entity.set_synced_data(sculith_data::tracked_data::turtle::DATA_BABY_ID, true);
         }
-        entity.set_synced_data(pumpkin_data::tracked_data::turtle::HAS_EGG, self.has_egg());
+        entity.set_synced_data(sculith_data::tracked_data::turtle::HAS_EGG, self.has_egg());
         entity.set_synced_data(
-            pumpkin_data::tracked_data::turtle::LAYING_EGG,
+            sculith_data::tracked_data::turtle::LAYING_EGG,
             self.is_laying_egg(),
         );
     }

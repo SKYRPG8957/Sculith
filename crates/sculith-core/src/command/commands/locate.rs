@@ -1,10 +1,10 @@
 use std::borrow::Cow;
 
-use pumpkin_data::biome::Biome;
-use pumpkin_data::structures::{StructureKeys, StructurePlacementType, StructureSet};
-use pumpkin_data::tag::{self, RegistryKey};
-use pumpkin_data::translation;
 use rustc_hash::FxHashSet;
+use sculith_data::biome::Biome;
+use sculith_data::structures::{StructureKeys, StructurePlacementType, StructureSet};
+use sculith_data::tag::{self, RegistryKey};
+use sculith_data::translation;
 use sculith_util::PermissionLvl;
 use sculith_util::math::position::BlockPos;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};

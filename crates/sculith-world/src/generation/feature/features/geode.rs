@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use pumpkin_data::{Block, BlockDirection, BlockId, BlockState, BlockStateId};
+use sculith_data::{Block, BlockDirection, BlockId, BlockState, BlockStateId};
 use sculith_util::{
     math::{int_provider::IntProvider, position::BlockPos},
     random::RandomGenerator,
@@ -79,7 +79,7 @@ impl GeodeFeature {
         }
     }
 
-    fn has_property(codec: &BlockStateCodec, property: pumpkin_data::PropertyKey) -> bool {
+    fn has_property(codec: &BlockStateCodec, property: sculith_data::PropertyKey) -> bool {
         let state = codec.get_state();
         // Obtain the block corresponding to this state id
         let block = Block::from_state_id(state.id);
@@ -96,7 +96,7 @@ impl GeodeFeature {
         block_registry: &dyn WorldPortalExt,
         _min_y: i8,
         _height: u16,
-        _feature_name: pumpkin_data::placed_feature::PlacedFeature,
+        _feature_name: sculith_data::placed_feature::PlacedFeature,
         random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> bool {
@@ -326,15 +326,15 @@ impl GeodeFeature {
 
                         // Set facing based on direction
                         let dir_name = match dir {
-                            pumpkin_data::BlockDirection::Up => "up",
-                            pumpkin_data::BlockDirection::Down => "down",
-                            pumpkin_data::BlockDirection::North => "north",
-                            pumpkin_data::BlockDirection::South => "south",
-                            pumpkin_data::BlockDirection::East => "east",
-                            pumpkin_data::BlockDirection::West => "west",
+                            sculith_data::BlockDirection::Up => "up",
+                            sculith_data::BlockDirection::Down => "down",
+                            sculith_data::BlockDirection::North => "north",
+                            sculith_data::BlockDirection::South => "south",
+                            sculith_data::BlockDirection::East => "east",
+                            sculith_data::BlockDirection::West => "west",
                         };
 
-                        if Self::has_property(&final_codec, pumpkin_data::PropertyKey::Facing) {
+                        if Self::has_property(&final_codec, sculith_data::PropertyKey::Facing) {
                             final_codec
                                 .properties
                                 .get_or_insert_with(HashMap::new)
@@ -342,7 +342,7 @@ impl GeodeFeature {
                         }
 
                         // Handle waterlogging dynamically based on the block we are replacing
-                        if Self::has_property(&final_codec, pumpkin_data::PropertyKey::Waterlogged)
+                        if Self::has_property(&final_codec, sculith_data::PropertyKey::Waterlogged)
                         {
                             final_codec
                                 .properties

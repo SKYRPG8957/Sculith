@@ -1,8 +1,8 @@
-use pumpkin_data::BlockState;
-use pumpkin_data::dimension::Dimension;
-use pumpkin_data::material_rule::MaterialRule;
-use pumpkin_data::noise_router::BaseNoiseRouters;
-use pumpkin_data::noise_settings::NoiseSettings;
+use sculith_data::BlockState;
+use sculith_data::dimension::Dimension;
+use sculith_data::material_rule::MaterialRule;
+use sculith_data::noise_router::BaseNoiseRouters;
+use sculith_data::noise_settings::NoiseSettings;
 
 use super::noise::router::proto_noise_router::ProtoNoiseRouters;
 use crate::generation::proto_chunk::TerrainCache;
@@ -15,8 +15,8 @@ pub trait GeneratorInit {
     fn new(seed: Seed, dimension: Dimension) -> Self;
 }
 
-use pumpkin_data::structures::{StructureKeys, StructurePlacementCalculator, StructureSet};
 use rustc_hash::{FxHashMap, FxHashSet};
+use sculith_data::structures::{StructureKeys, StructurePlacementCalculator, StructureSet};
 
 use std::sync::Arc;
 
@@ -35,7 +35,7 @@ pub trait CustomChunkGenerator: Send + Sync {
     fn dimension(&self) -> &Dimension;
     fn seed(&self) -> u64;
     fn default_block(&self) -> &'static BlockState {
-        pumpkin_data::Block::AIR.default_state
+        sculith_data::Block::AIR.default_state
     }
     fn biome_mixer_seed(&self) -> i64 {
         0
@@ -161,7 +161,7 @@ pub struct VanillaGenerator {
     pub structure_calculator: StructurePlacementCalculator,
     pub structure_allowed_biomes: FxHashMap<usize, Vec<u16>>,
     pub enabled_structure_sets: FxHashSet<usize>,
-    pub uniform_carvers: Option<&'static [&'static pumpkin_data::carver::CarverConfig]>,
+    pub uniform_carvers: Option<&'static [&'static sculith_data::carver::CarverConfig]>,
     pub possible_biomes: FxHashSet<u16>,
 }
 
@@ -274,7 +274,7 @@ impl VanillaGenerator {
         let uniform_carvers = {
             let mut iter = possible_biomes
                 .iter()
-                .filter_map(|&id| pumpkin_data::chunk::Biome::from_id(id as u8).map(|b| b.carvers));
+                .filter_map(|&id| sculith_data::chunk::Biome::from_id(id as u8).map(|b| b.carvers));
             iter.next().map_or(Some(&[][..]), |first| {
                 iter.all(|carvers| {
                     std::ptr::eq(first, carvers)
@@ -304,7 +304,7 @@ impl VanillaGenerator {
             .collect();
 
         let global_structure_cache = if dimension == Dimension::OVERWORLD {
-            let pumpkin_data::structures::StructurePlacementType::ConcentricRings(rings) =
+            let sculith_data::structures::StructurePlacementType::ConcentricRings(rings) =
                 &StructureSet::STRONGHOLDS.placement.placement_type
             else {
                 unreachable!()

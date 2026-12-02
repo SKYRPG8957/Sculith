@@ -3,9 +3,9 @@ use crate::server::Server;
 use crate::world::World;
 use core::f32;
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::Block;
-use pumpkin_data::entity::EntityType;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::Block;
+use sculith_data::entity::EntityType;
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -137,7 +137,7 @@ impl EntityBase for TNTEntity {
         let fuse = self.fuse.load(Relaxed).saturating_sub(1);
         self.fuse.store(fuse, Relaxed);
         entity.set_synced_data(
-            pumpkin_data::tracked_data::tnt::FUSE_ID,
+            sculith_data::tracked_data::tnt::FUSE_ID,
             VarInt(fuse as i32),
         );
 
@@ -162,11 +162,11 @@ impl EntityBase for TNTEntity {
 
     fn init_data_tracker(&self) {
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::tnt::FUSE_ID,
+            sculith_data::tracked_data::tnt::FUSE_ID,
             VarInt(self.fuse.load(Relaxed) as i32),
         );
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::tnt::BLOCK_STATE_ID,
+            sculith_data::tracked_data::tnt::BLOCK_STATE_ID,
             VarInt(i32::from(Block::TNT.default_state.id.as_u16())),
         );
     }

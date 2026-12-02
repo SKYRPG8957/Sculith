@@ -1,7 +1,7 @@
 use std::sync::atomic::Ordering::Relaxed;
 
-use pumpkin_data::Block;
-use pumpkin_data::tag::{self, Taggable};
+use sculith_data::Block;
+use sculith_data::tag::{self, Taggable};
 
 use super::{Controls, Goal, GoalReach};
 use crate::entity::mob::Mob;

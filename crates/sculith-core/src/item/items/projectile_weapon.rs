@@ -5,8 +5,8 @@ use crate::enchantment::EnchantmentHelper;
 use crate::entity::projectile::arrow::{ArrowEntity, ArrowPickup};
 use crate::entity::{Entity, EntityBase};
 use crate::world::World;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
 
 /// Abstraction for projectile-firing weapons (Bow, Crossbow), matching vanilla `ProjectileWeaponItem`.
 pub struct ProjectileWeaponItem;
@@ -41,7 +41,7 @@ impl ProjectileWeaponItem {
             ArrowEntity::entity_type_for_item(projectile.item),
         );
         let is_intangible = projectile
-            .get_data_component::<pumpkin_data::data_component_impl::IntangibleProjectileImpl>()
+            .get_data_component::<sculith_data::data_component_impl::IntangibleProjectileImpl>()
             .is_some();
         let pickup = if is_creative || is_intangible {
             ArrowPickup::CreativeOnly
@@ -118,7 +118,7 @@ impl ProjectileWeaponItem {
 
         let mut copy = projectile.copy_with_count(1);
         if ammo_to_use == 0 {
-            copy.set_data_component(pumpkin_data::data_component_impl::IntangibleProjectileImpl);
+            copy.set_data_component(sculith_data::data_component_impl::IntangibleProjectileImpl);
         }
 
         copy
@@ -169,7 +169,7 @@ impl ProjectileWeaponItem {
                         eye_y - 0.15,
                         shooter_pos.z,
                     ),
-                    &pumpkin_data::entity::EntityType::FIREWORK_ROCKET,
+                    &sculith_data::entity::EntityType::FIREWORK_ROCKET,
                 );
                 let rocket =
                     crate::entity::projectile::firework_rocket::FireworkRocketEntity::new_shot_at_angle(

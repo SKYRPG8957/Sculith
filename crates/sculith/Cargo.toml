@@ -19,9 +19,9 @@ path = "src/main.rs"
 
 [dependencies]
 sculith-core.workspace = true
-pumpkin-wasm-host.workspace = true
+sculith-wasm-host.workspace = true
 sculith-config.workspace = true
-pumpkin-data = { workspace = true, features = ["default"] }
+sculith-data = { workspace = true, features = ["default"] }
 sculith-util.workspace = true
 sculith-world.workspace = true
 
@@ -35,7 +35,7 @@ console-subscriber = { workspace = true, optional = true }
 [features]
 console-subscriber = ["dep:console-subscriber"]
 # Load plugins built against the v0.2 API. Off until the v0.2 ABI is finished.
-plugin-v0_2 = ["pumpkin-wasm-host/v0_2"]
+plugin-v0_2 = ["sculith-wasm-host/v0_2"]
 
 [lints]
 workspace = true

@@ -23,8 +23,8 @@ cargo test --locked -p sculith-protocol -p sculith-core --lib
 
 - **Formatting & Lints**: Code must pass `cargo fmt --all --check` and strict workspace Clippy rules (`-D warnings`). `unwrap()`, `expect()`, `panic!()`, `todo!()`, and `println!()` are denied in workspace lints; handle errors explicitly and log with `tracing`.
 - **Async / Threading**: Game simulation runs synchronously on world/region ticks. Keep disk/network I/O on Tokio and heavy CPU work on Rayon. Never hold synchronous mutexes or `DashMap` guards across `.await`.
-- **Generated Data**: Never hand-edit files under `crates/pumpkin-data/src/generated/`. Update `tools/pumpkin-codegen` and regenerate with `cargo run --locked -p pumpkin-codegen`.
-- **License Separation**: The server is GPL-3.0, while plugin SDK crates (`pumpkin-plugin-api`, `pumpkin-plugin-wit`, `pumpkin-plugin-utils`) are dual-licensed `MIT OR Apache-2.0`. Do not move GPL server code into permissive SDK crates.
+- **Generated Data**: Never hand-edit files under `crates/sculith-data/src/generated/`. Update `tools/sculith-codegen` and regenerate with `cargo run --locked -p sculith-codegen`.
+- **License Separation**: The server is GPL-3.0, while plugin SDK crates (`sculith-plugin-api`, `sculith-plugin-wit`, `sculith-plugin-utils`) are dual-licensed `MIT OR Apache-2.0`. Do not move GPL server code into permissive SDK crates.
 
 ## Testing
 

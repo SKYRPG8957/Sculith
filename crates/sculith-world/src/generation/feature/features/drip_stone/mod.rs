@@ -1,9 +1,9 @@
 use crate::generation::proto_chunk::GenerationCache;
-use pumpkin_data::block_properties::{
+use sculith_data::block_properties::{
     PointedDripstoneLikeProperties, SpeleothemThickness, VerticalDirection,
 };
-use pumpkin_data::tag;
-use pumpkin_data::{Block, BlockDirection, BlockId, BlockState};
+use sculith_data::tag;
+use sculith_data::{Block, BlockDirection, BlockId, BlockState};
 use sculith_util::math::position::BlockPos;
 
 pub mod cluster;

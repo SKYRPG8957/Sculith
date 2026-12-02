@@ -1,6 +1,6 @@
 use crate::entity::player::Player;
 use crate::item::{ItemBehaviour, ItemMetadata};
-use pumpkin_data::item::Item;
+use sculith_data::item::Item;
 use sculith_util::GameMode;
 
 pub struct MaceItem;

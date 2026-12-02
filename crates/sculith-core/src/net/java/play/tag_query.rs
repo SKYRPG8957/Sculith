@@ -1,6 +1,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
-use pumpkin_nbt::{Nbt, compound::NbtCompound};
+use sculith_nbt::{Nbt, compound::NbtCompound};
 use sculith_protocol::java::{
     client::play::CTagQueryResponse,
     server::play::{SBlockEntityTagQuery, SEntityTagQuery},

@@ -3,24 +3,24 @@ use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Weak};
 use uuid::Uuid;
 
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::{Item, JavaToBedrockItemMapping};
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::statistic::{CustomStatistic, StatisticCategory};
-use pumpkin_data::villager::{
+use rand::RngExt;
+use rand::seq::IndexedRandom;
+use sculith_data::effect::StatusEffect;
+use sculith_data::entity::EntityType;
+use sculith_data::item::{Item, JavaToBedrockItemMapping};
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::Sound;
+use sculith_data::statistic::{CustomStatistic, StatisticCategory};
+use sculith_data::villager::{
     TRADES_WANDERING_TRADER_BUYING, TRADES_WANDERING_TRADER_COMMON,
     TRADES_WANDERING_TRADER_UNCOMMON, VillagerTrade,
 };
-use pumpkin_inventory::SimpleInventory;
-use pumpkin_inventory::merchant::merchant_screen_handler::MerchantScreenHandler;
-use pumpkin_inventory::screen_handler::{
+use sculith_inventory::SimpleInventory;
+use sculith_inventory::merchant::merchant_screen_handler::MerchantScreenHandler;
+use sculith_inventory::screen_handler::{
     InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
 };
-use pumpkin_nbt::compound::NbtCompound;
-use rand::RngExt;
-use rand::seq::IndexedRandom;
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_protocol::java::client::play::CMerchantOffers;
@@ -88,7 +88,7 @@ fn add_offers_from_dynamic_trades(
             DynamicTradeModifier::RandomDyes => apply_random_dye(rng, &mut output),
             DynamicTradeModifier::RandomPotion => {
                 if let Some(potion_name) =
-                    pumpkin_data::tag::Potion::MINECRAFT_TRADEABLE.0.choose(rng)
+                    sculith_data::tag::Potion::MINECRAFT_TRADEABLE.0.choose(rng)
                 {
                     apply_potion(&mut output, potion_name);
                 }
@@ -371,7 +371,7 @@ impl WanderingTraderEntity {
     fn bedrock_trade_data(
         offers: &[sculith_protocol::java::client::play::MerchantOffer],
     ) -> NbtCompound {
-        use pumpkin_nbt::tag::NbtTag;
+        use sculith_nbt::tag::NbtTag;
 
         let mut recipes = Vec::with_capacity(offers.len());
         for (index, offer) in offers.iter().enumerate() {
@@ -484,7 +484,7 @@ impl WanderingTraderEntity {
         let entity = self.get_entity();
         let range = player
             .living_entity
-            .get_attribute_value(&pumpkin_data::attributes::Attributes::ENTITY_INTERACTION_RANGE)
+            .get_attribute_value(&sculith_data::attributes::Attributes::ENTITY_INTERACTION_RANGE)
             + 4.0;
         entity.is_alive()
             && self.mob_entity.living_entity.health.load() > 0.0
@@ -534,7 +534,7 @@ impl ScreenHandlerFactory for WanderingTraderEntity {
     fn create_screen_handler(
         &self,
         sync_id: u8,
-        player_inventory: &Arc<pumpkin_inventory::player::player_inventory::PlayerInventory>,
+        player_inventory: &Arc<sculith_inventory::player::player_inventory::PlayerInventory>,
         player: &dyn InventoryPlayer,
     ) -> Option<SharedScreenHandler> {
         let self_weak = self
@@ -668,7 +668,7 @@ impl Mob for WanderingTraderEntity {
         if let Some(target) = wander_target {
             nbt.put(
                 "wander_target",
-                pumpkin_nbt::tag::NbtTag::IntArray(vec![target.0.x, target.0.y, target.0.z]),
+                sculith_nbt::tag::NbtTag::IntArray(vec![target.0.x, target.0.y, target.0.z]),
             );
         }
 
@@ -702,10 +702,10 @@ impl Mob for WanderingTraderEntity {
                 recipe.put_int("specialPrice", offer.special_price);
                 recipe.put_int("demand", offer.demand);
 
-                recipes.push(pumpkin_nbt::tag::NbtTag::Compound(recipe));
+                recipes.push(sculith_nbt::tag::NbtTag::Compound(recipe));
             }
             let mut offers_compound = NbtCompound::new();
-            offers_compound.put("Recipes", pumpkin_nbt::tag::NbtTag::List(recipes));
+            offers_compound.put("Recipes", sculith_nbt::tag::NbtTag::List(recipes));
             nbt.put_compound("Offers", offers_compound);
         }
     }

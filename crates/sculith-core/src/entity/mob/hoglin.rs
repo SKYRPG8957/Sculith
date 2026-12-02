@@ -1,12 +1,12 @@
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::{Arc, Weak};
 
-use pumpkin_data::BlockState;
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::BlockState;
+use sculith_data::attributes::Attributes;
+use sculith_data::entity::EntityType;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 
@@ -111,7 +111,7 @@ impl HoglinEntity {
         self.immune_to_zombification
             .store(immune, Ordering::Relaxed);
         self.mob_entity.living_entity.entity.set_synced_data(
-            pumpkin_data::tracked_data::hoglin::DATA_IMMUNE_TO_ZOMBIFICATION,
+            sculith_data::tracked_data::hoglin::DATA_IMMUNE_TO_ZOMBIFICATION,
             immune,
         );
     }

@@ -1,10 +1,10 @@
 //! Sculk growth rules: sensor / shrieker placement above sculk.
 
-use pumpkin_data::Block;
-use pumpkin_data::BlockId;
-use pumpkin_data::BlockState;
-use pumpkin_data::block_properties::SculkSensorLikeProperties;
-use pumpkin_data::block_properties::SculkShriekerLikeProperties;
+use sculith_data::Block;
+use sculith_data::BlockId;
+use sculith_data::BlockState;
+use sculith_data::block_properties::SculkSensorLikeProperties;
+use sculith_data::block_properties::SculkShriekerLikeProperties;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::random::RandomGenerator;

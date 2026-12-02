@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::play::MERCHANT_OFFERS;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::MERCHANT_OFFERS;
+use sculith_macros::java_packet;
 
 use crate::ClientPacket;
 use crate::VarInt;
@@ -148,10 +148,10 @@ impl<'a> crate::ServerPacket<'a> for CMerchantOffers {
                 for _ in 0..comp_count {
                     let _comp_id = bytebuf.get_var_int()?;
                 }
-                let item = pumpkin_data::item::Item::from_id(item_id)
-                    .unwrap_or(&pumpkin_data::item::Item::AIR);
+                let item = sculith_data::item::Item::from_id(item_id)
+                    .unwrap_or(&sculith_data::item::Item::AIR);
                 let base_cost_a = ItemStackSerializer(std::borrow::Cow::Owned(
-                    pumpkin_data::item_stack::ItemStack::new(count, item),
+                    sculith_data::item_stack::ItemStack::new(count, item),
                 ));
                 let output = ItemStackSerializer::read_with_version(bytebuf, version)?;
                 let has_cost_b = bytebuf.get_bool()?;
@@ -162,10 +162,10 @@ impl<'a> crate::ServerPacket<'a> for CMerchantOffers {
                     for _ in 0..comp_count_b {
                         let _comp_id = bytebuf.get_var_int()?;
                     }
-                    let item_b = pumpkin_data::item::Item::from_id(item_id_b)
-                        .unwrap_or(&pumpkin_data::item::Item::AIR);
+                    let item_b = sculith_data::item::Item::from_id(item_id_b)
+                        .unwrap_or(&sculith_data::item::Item::AIR);
                     Some(ItemStackSerializer(std::borrow::Cow::Owned(
-                        pumpkin_data::item_stack::ItemStack::new(count_b, item_b),
+                        sculith_data::item_stack::ItemStack::new(count_b, item_b),
                     )))
                 } else {
                     None
@@ -225,7 +225,7 @@ impl<'a> crate::ServerPacket<'a> for CMerchantOffers {
 mod tests {
     use std::{borrow::Cow, io::Cursor};
 
-    use pumpkin_data::{
+    use sculith_data::{
         data_component::DataComponent,
         data_component_impl::{
             DataComponentImpl, DyedColorImpl, ItemNameImpl, MapIdImpl, SuspiciousStewEffect,

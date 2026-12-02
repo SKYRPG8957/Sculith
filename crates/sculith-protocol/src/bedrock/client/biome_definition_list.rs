@@ -1,7 +1,7 @@
 use std::io::{Error, Write};
 
-use pumpkin_data::bedrock_biome::BIOME_DEFINITIONS;
-use pumpkin_macros::packet;
+use sculith_data::bedrock_biome::BIOME_DEFINITIONS;
+use sculith_macros::packet;
 
 use crate::{
     codec::var_uint::VarUInt,
@@ -9,7 +9,7 @@ use crate::{
 };
 
 /// Sent by the server to synchronize all available biome definitions and properties with the client.
-#[packet(pumpkin_data::bedrock_packet::BIOME_DEFINITION_LIST)]
+#[packet(sculith_data::bedrock_packet::BIOME_DEFINITION_LIST)]
 pub struct CBiomeDefinitionList;
 
 impl PacketWrite for CBiomeDefinitionList {
@@ -20,7 +20,7 @@ impl PacketWrite for CBiomeDefinitionList {
 
 /// Biome definitions and the string table referenced by their indices.
 #[derive(PacketRead)]
-#[packet(pumpkin_data::bedrock_packet::BIOME_DEFINITION_LIST)]
+#[packet(sculith_data::bedrock_packet::BIOME_DEFINITION_LIST)]
 pub struct CBiomeDefinitionListPayload {
     pub biomes: Vec<BedrockBiomeDefinition>,
     pub strings: Vec<String>,
@@ -235,7 +235,7 @@ mod tests {
 
         assert_eq!(
             biome_count.0 as usize,
-            pumpkin_data::bedrock_biome::BIOME_COUNT
+            sculith_data::bedrock_biome::BIOME_COUNT
         );
         assert_eq!(biome_count.0, 89);
         assert!(BIOME_DEFINITIONS.len() > 100_000);

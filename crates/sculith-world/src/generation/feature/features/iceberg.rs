@@ -1,6 +1,6 @@
 use std::f64::consts;
 
-use pumpkin_data::{Block, BlockId, BlockState, block_properties::is_air};
+use sculith_data::{Block, BlockId, BlockState, block_properties::is_air};
 use sculith_util::{
     math::{position::BlockPos, vector3::Vector3},
     random::{RandomGenerator, RandomImpl},
@@ -19,7 +19,7 @@ impl IcebergFeature {
         chunk: &mut T,
         _min_y: i8,
         _height: u16,
-        _feature: pumpkin_data::placed_feature::PlacedFeature,
+        _feature: sculith_data::placed_feature::PlacedFeature,
         random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> bool {

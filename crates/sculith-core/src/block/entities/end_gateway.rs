@@ -1,6 +1,6 @@
 use super::BlockEntity;
-use pumpkin_data::Block;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::Block;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector2::Vector2;
 use sculith_util::math::vector3::Vector3;
@@ -28,7 +28,7 @@ impl BlockEntity for EndGatewayBlockEntity {
         self.position
     }
 
-    fn from_nbt(nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+    fn from_nbt(nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
     where
         Self: Sized,
     {
@@ -71,7 +71,7 @@ impl BlockEntity for EndGatewayBlockEntity {
         {
             nbt.put(
                 "exit_portal",
-                pumpkin_nbt::tag::NbtTag::IntArray(vec![exit.0.x, exit.0.y, exit.0.z]),
+                sculith_nbt::tag::NbtTag::IntArray(vec![exit.0.x, exit.0.y, exit.0.z]),
             );
         }
     }
@@ -89,7 +89,7 @@ impl BlockEntity for EndGatewayBlockEntity {
         {
             nbt.put(
                 "exit_portal",
-                pumpkin_nbt::tag::NbtTag::IntArray(vec![exit.0.x, exit.0.y, exit.0.z]),
+                sculith_nbt::tag::NbtTag::IntArray(vec![exit.0.x, exit.0.y, exit.0.z]),
             );
         }
         Some(nbt)
@@ -111,7 +111,7 @@ impl BlockEntity for EndGatewayBlockEntity {
 
     fn bedrock_block_actor_data(
         &self,
-        _state_id: pumpkin_data::BlockStateId,
+        _state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
         let age = self.age.try_lock().map_or(0, |g| *g);
         let exact = self.exact_teleport.try_lock().is_ok_and(|g| *g);
@@ -128,9 +128,9 @@ impl BlockEntity for EndGatewayBlockEntity {
             builder = builder.put_list(
                 "ExitPortal",
                 vec![
-                    pumpkin_nbt::tag::NbtTag::Int(exit.0.x),
-                    pumpkin_nbt::tag::NbtTag::Int(exit.0.y),
-                    pumpkin_nbt::tag::NbtTag::Int(exit.0.z),
+                    sculith_nbt::tag::NbtTag::Int(exit.0.x),
+                    sculith_nbt::tag::NbtTag::Int(exit.0.y),
+                    sculith_nbt::tag::NbtTag::Int(exit.0.z),
                 ],
             );
         }
@@ -229,7 +229,7 @@ impl EndGatewayBlockEntity {
     ) -> Option<Vector3<f64>> {
         let exit_portal_opt = self.exit_portal.lock().ok().and_then(|opt| *opt);
         if exit_portal_opt.is_none()
-            && current_level.dimension == pumpkin_data::dimension::Dimension::THE_END
+            && current_level.dimension == sculith_data::dimension::Dimension::THE_END
         {
             let exit_portal_pos =
                 Self::find_or_create_valid_teleport_pos(current_level, portal_entry_pos);
@@ -344,7 +344,7 @@ impl EndGatewayBlockEntity {
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
                 sections.iter().all(|s| match s {
                     sculith_world::chunk::palette::BlockPalette::Homogeneous(id) => {
-                        pumpkin_data::block_properties::is_air(*id)
+                        sculith_data::block_properties::is_air(*id)
                     }
                     sculith_world::chunk::palette::BlockPalette::Heterogeneous(_) => false,
                 })

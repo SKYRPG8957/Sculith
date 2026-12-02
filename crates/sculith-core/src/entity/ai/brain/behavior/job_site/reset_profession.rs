@@ -1,6 +1,6 @@
 use std::sync::atomic::Ordering;
 
-use pumpkin_data::villager::VillagerProfession;
+use sculith_data::villager::VillagerProfession;
 
 use super::super::super::memory::{MemoryStatus, types};
 use super::super::OneShot;

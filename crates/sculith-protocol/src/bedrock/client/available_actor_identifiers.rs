@@ -1,8 +1,8 @@
 use std::io::{Error, Write};
 
 use bytes::Bytes;
-use pumpkin_macros::packet;
-use pumpkin_nbt::NbtCompound;
+use sculith_macros::packet;
+use sculith_nbt::NbtCompound;
 
 use crate::serial::{PacketRead, PacketWrite};
 
@@ -12,7 +12,7 @@ pub const VANILLA_ACTOR_IDENTIFIERS: &[u8] = include_bytes!(concat!(
 ));
 
 /// Registers actor identifiers before their first spawn packet.
-#[packet(pumpkin_data::bedrock_packet::AVAILABLE_ACTOR_IDENTIFIERS)]
+#[packet(sculith_data::bedrock_packet::AVAILABLE_ACTOR_IDENTIFIERS)]
 pub struct CAvailableActorIdentifiers {
     pub identifiers: Bytes,
 }
@@ -26,7 +26,7 @@ impl PacketWrite for CAvailableActorIdentifiers {
 
 /// Parsed actor identifier registry carried by `CAvailableActorIdentifiers`.
 #[derive(PacketRead)]
-#[packet(pumpkin_data::bedrock_packet::AVAILABLE_ACTOR_IDENTIFIERS)]
+#[packet(sculith_data::bedrock_packet::AVAILABLE_ACTOR_IDENTIFIERS)]
 pub struct CAvailableActorIdentifiersPayload {
     pub identifiers: NbtCompound,
 }

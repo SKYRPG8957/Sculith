@@ -5,7 +5,7 @@ use std::sync::{
 
 use super::BlockEntity;
 use crate::block::entities::sign::Text;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 use std::sync::Mutex;
 
@@ -27,7 +27,7 @@ impl BlockEntity for HangingSignBlockEntity {
         self.position
     }
 
-    fn from_nbt(nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+    fn from_nbt(nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
     where
         Self: Sized,
     {
@@ -69,7 +69,7 @@ impl BlockEntity for HangingSignBlockEntity {
 
     fn bedrock_block_actor_data(
         &self,
-        _state_id: pumpkin_data::BlockStateId,
+        _state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
         Some(crate::block::entities::sign::build_sign_actor(
             self.position,
@@ -80,7 +80,7 @@ impl BlockEntity for HangingSignBlockEntity {
         ))
     }
 
-    fn collect_item_components(&self, stack: &mut pumpkin_data::item_stack::ItemStack) {
+    fn collect_item_components(&self, stack: &mut sculith_data::item_stack::ItemStack) {
         crate::block::entities::sign::collect_sign_item_components(
             &self.front_text,
             &self.back_text,
@@ -89,7 +89,7 @@ impl BlockEntity for HangingSignBlockEntity {
         );
     }
 
-    fn apply_item_components(&self, stack: &pumpkin_data::item_stack::ItemStack) {
+    fn apply_item_components(&self, stack: &sculith_data::item_stack::ItemStack) {
         crate::block::entities::sign::apply_sign_item_components(
             &self.front_text,
             &self.back_text,

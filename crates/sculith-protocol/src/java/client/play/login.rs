@@ -1,7 +1,7 @@
-use pumpkin_data::packet::clientbound::play::LOGIN;
+use sculith_data::packet::clientbound::play::LOGIN;
 use sculith_util::{resource_location::ResourceLocation, version::JavaMinecraftVersion};
 
-use pumpkin_macros::java_packet;
+use sculith_macros::java_packet;
 
 use crate::{
     ClientPacket, VarInt,
@@ -79,14 +79,14 @@ impl<'a> CLogin<'a> {
 #[must_use]
 pub fn build_v1_20_registry_codec(
     version: JavaMinecraftVersion,
-) -> pumpkin_nbt::compound::NbtCompound {
-    use pumpkin_nbt::compound::NbtCompound;
-    use pumpkin_nbt::deserializer::NbtReadHelperJava;
-    use pumpkin_nbt::tag::NbtTag;
+) -> sculith_nbt::compound::NbtCompound {
+    use sculith_nbt::compound::NbtCompound;
+    use sculith_nbt::deserializer::NbtReadHelperJava;
+    use sculith_nbt::tag::NbtTag;
     use std::io::Cursor;
 
     let mut root = NbtCompound::new();
-    let synced = pumpkin_data::registry::Registry::get_synced(version);
+    let synced = sculith_data::registry::Registry::get_synced(version);
 
     if version < JavaMinecraftVersion::V_1_16_2 {
         for reg in synced {
@@ -101,7 +101,7 @@ pub fn build_v1_20_registry_codec(
                     if let Some(ref data) = entry.data {
                         let mut cursor = Cursor::new(&data[..]);
                         let mut reader = NbtReadHelperJava::new(&mut cursor);
-                        if let Ok(element_nbt) = pumpkin_nbt::Nbt::read_unnamed(&mut reader) {
+                        if let Ok(element_nbt) = sculith_nbt::Nbt::read_unnamed(&mut reader) {
                             let mut entry_compound = element_nbt.root_tag;
                             entry_compound
                                 .put("name", NbtTag::String(entry.entry_id.clone().into()));
@@ -152,7 +152,7 @@ pub fn build_v1_20_registry_codec(
             if let Some(ref data) = entry.data {
                 let mut cursor = Cursor::new(&data[..]);
                 let mut reader = NbtReadHelperJava::new(&mut cursor);
-                if let Ok(element_nbt) = pumpkin_nbt::Nbt::read_unnamed(&mut reader) {
+                if let Ok(element_nbt) = sculith_nbt::Nbt::read_unnamed(&mut reader) {
                     entry_compound.put("element", NbtTag::Compound(element_nbt.root_tag));
                 }
             }
@@ -170,15 +170,15 @@ pub fn build_v1_20_registry_codec(
 pub fn get_dimension_type_nbt(
     version: JavaMinecraftVersion,
     dimension_name: &str,
-) -> pumpkin_nbt::compound::NbtCompound {
-    use pumpkin_nbt::compound::NbtCompound;
-    use pumpkin_nbt::deserializer::NbtReadHelperJava;
+) -> sculith_nbt::compound::NbtCompound {
+    use sculith_nbt::compound::NbtCompound;
+    use sculith_nbt::deserializer::NbtReadHelperJava;
     use std::io::Cursor;
 
     let target_dim = dimension_name
         .strip_prefix("minecraft:")
         .unwrap_or(dimension_name);
-    let synced = pumpkin_data::registry::Registry::get_synced(version);
+    let synced = sculith_data::registry::Registry::get_synced(version);
 
     for reg in synced {
         let reg_name = reg
@@ -196,7 +196,7 @@ pub fn get_dimension_type_nbt(
                 {
                     let mut cursor = Cursor::new(&data[..]);
                     let mut reader = NbtReadHelperJava::new(&mut cursor);
-                    if let Ok(element_nbt) = pumpkin_nbt::Nbt::read_unnamed(&mut reader) {
+                    if let Ok(element_nbt) = sculith_nbt::Nbt::read_unnamed(&mut reader) {
                         return element_nbt.root_tag;
                     }
                 }
@@ -206,7 +206,7 @@ pub fn get_dimension_type_nbt(
             {
                 let mut cursor = Cursor::new(&data[..]);
                 let mut reader = NbtReadHelperJava::new(&mut cursor);
-                if let Ok(element_nbt) = pumpkin_nbt::Nbt::read_unnamed(&mut reader) {
+                if let Ok(element_nbt) = sculith_nbt::Nbt::read_unnamed(&mut reader) {
                     return element_nbt.root_tag;
                 }
             }
@@ -258,13 +258,13 @@ impl ClientPacket for CLogin<'_> {
             write.write_list(self.dimension_names, |write, dim| write.write_string(dim))?;
             if !v1_20_2 {
                 let registry_codec = build_v1_20_registry_codec(*version);
-                let nbt_bytes = pumpkin_nbt::Nbt::new(String::new(), registry_codec).write();
+                let nbt_bytes = sculith_nbt::Nbt::new(String::new(), registry_codec).write();
                 write.write_all(&nbt_bytes)?;
                 if v1_16_2 && *version < JavaMinecraftVersion::V_1_19 {
                     // In 1.16.2 - 1.18.2, this field is the dimension type NBT Compound!
                     let dim_type_compound =
                         get_dimension_type_nbt(*version, self.spawn_data.dimension.minecraft_name);
-                    let dim_bytes = pumpkin_nbt::Nbt::new(String::new(), dim_type_compound).write();
+                    let dim_bytes = sculith_nbt::Nbt::new(String::new(), dim_type_compound).write();
                     write.write_all(&dim_bytes)?;
                 } else {
                     // In 1.16 - 1.16.1 and 1.19 - 1.20.1, this field is the dimension Identifier string
@@ -385,7 +385,7 @@ impl ClientPacket for CLogin<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::dimension::Dimension;
+    use sculith_data::dimension::Dimension;
 
     #[test]
     #[allow(clippy::too_many_lines)]
@@ -450,8 +450,8 @@ mod tests {
 
         // Read NBT registry codec
         let mut cursor = std::io::Cursor::new(slice);
-        let mut reader = pumpkin_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
-        let codec = pumpkin_nbt::Nbt::read(&mut reader).expect("NBT codec");
+        let mut reader = sculith_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
+        let codec = sculith_nbt::Nbt::read(&mut reader).expect("NBT codec");
         let nbt_len = cursor.position() as usize;
         slice = &slice[nbt_len..];
 

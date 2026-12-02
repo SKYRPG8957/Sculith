@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::config::CLEAR_DIALOG;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::config::CLEAR_DIALOG;
+use sculith_macros::java_packet;
 
 use crate::ClientPacket;
 use sculith_util::version::JavaMinecraftVersion;

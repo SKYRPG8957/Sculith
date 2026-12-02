@@ -1,9 +1,9 @@
-use pumpkin_data::structures::{
+use rayon::prelude::*;
+use sculith_data::structures::{
     ConcentricRingsStructurePlacement, FrequencyReductionMethod, RandomSpreadStructurePlacement,
     SpreadType, StructurePlacement, StructurePlacementCalculator, StructurePlacementType,
     StructureSet,
 };
-use rayon::prelude::*;
 use sculith_util::{
     math::floor_div,
     random::{
@@ -19,7 +19,7 @@ use crate::generation::noise::router::{
     multi_noise_sampler::MultiNoiseSampler, proto_noise_router::ProtoMultiNoiseRouter,
 };
 use dashmap::DashMap;
-use pumpkin_data::structures::StructureKeys;
+use sculith_data::structures::StructureKeys;
 
 use super::structures::StructurePosition;
 
@@ -258,8 +258,8 @@ impl GlobalStructureCache {
         let mut spread = placement.spread;
         let count = placement.count;
 
-        let preferred_biomes = pumpkin_data::tag::get_tag_ids(
-            pumpkin_data::tag::RegistryKey::WorldgenBiome,
+        let preferred_biomes = sculith_data::tag::get_tag_ids(
+            sculith_data::tag::RegistryKey::WorldgenBiome,
             placement
                 .preferred_biomes
                 .strip_prefix('#')
@@ -384,8 +384,8 @@ impl GlobalStructureCache {
             || {
                 bounds.fallback_router.get_or_init(|| {
                     let random_config = crate::GlobalRandomConfig::new(seed as u64, false);
-                    let base = pumpkin_data::noise_router::BaseNoiseRouters::from_dimension(
-                        &pumpkin_data::dimension::Dimension::OVERWORLD,
+                    let base = sculith_data::noise_router::BaseNoiseRouters::from_dimension(
+                        &sculith_data::dimension::Dimension::OVERWORLD,
                     );
                     crate::generation::noise::router::proto_noise_router::ProtoNoiseRouters::generate(
                         base,
@@ -532,7 +532,7 @@ impl GlobalStructureCache {
             Some(multi_noise.map_or_else(
                 || {
                     let random_config = crate::GlobalRandomConfig::new(seed as u64, false);
-                    let base = pumpkin_data::noise_router::BaseNoiseRouters::from_dimension(&pumpkin_data::dimension::Dimension::OVERWORLD);
+                    let base = sculith_data::noise_router::BaseNoiseRouters::from_dimension(&sculith_data::dimension::Dimension::OVERWORLD);
                     let base_router = crate::generation::noise::router::proto_noise_router::ProtoNoiseRouters::generate(base, &random_config);
                     Self::calculate_strongholds(seed, placement, &base_router.multi_noise)
                 },
@@ -704,7 +704,7 @@ fn is_start_chunk_random_spread(
 }
 #[cfg(test)]
 mod tests {
-    use pumpkin_data::structures::{
+    use sculith_data::structures::{
         ConcentricRingsStructurePlacement, RandomSpreadStructurePlacement,
         StructurePlacementCalculator, StructureSet,
     };
@@ -722,7 +722,7 @@ mod tests {
         use crate::{
             GlobalRandomConfig, generation::noise::router::proto_noise_router::ProtoNoiseRouters,
         };
-        use pumpkin_data::{dimension::Dimension, noise_router::BaseNoiseRouters};
+        use sculith_data::{dimension::Dimension, noise_router::BaseNoiseRouters};
 
         static RINGS: ConcentricRingsStructurePlacement = ConcentricRingsStructurePlacement {
             spread: 3,
@@ -766,7 +766,7 @@ mod tests {
                 scope.spawn(|| {
                     requests.wait();
                     cache.get_or_compute_structure_start(
-                        pumpkin_data::structures::StructureKeys::AncientCity,
+                        sculith_data::structures::StructureKeys::AncientCity,
                         0,
                         0,
                         || {
@@ -780,7 +780,7 @@ mod tests {
         });
         assert_eq!(computations.load(Ordering::Relaxed), 1);
         cache.get_or_compute_structure_start(
-            pumpkin_data::structures::StructureKeys::AncientCity,
+            sculith_data::structures::StructureKeys::AncientCity,
             0,
             0,
             || {

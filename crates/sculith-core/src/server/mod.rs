@@ -24,9 +24,9 @@ use arc_swap::ArcSwap;
 use connection_cache::{CachedBranding, CachedStatus};
 use crossbeam::queue::SegQueue;
 use key_store::KeyStore;
-use pumpkin_data::dimension::Dimension;
 use sculith_config::world::WorldPreset;
 use sculith_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig};
+use sculith_data::dimension::Dimension;
 use sculith_util::permission::PermissionManager;
 use sculith_util::text::color::NamedColor;
 use sculith_world::generation::generator::GeneratorInit;
@@ -87,7 +87,7 @@ mod world_openings;
 mod world_scheduler;
 
 struct SavedPlayer {
-    data: pumpkin_nbt::compound::NbtCompound,
+    data: sculith_nbt::compound::NbtCompound,
     restore_position: bool,
 }
 
@@ -181,7 +181,7 @@ pub struct Server {
     /// Handles cryptographic keys for secure communication.
     key_store: OnceCell<Arc<KeyStore>>,
     /// Bedrock OIDC provider keys, fetched on startup for 1.26.10+ token validation.
-    pub bedrock_oidc_keys: Arc<OnceCell<(String, pumpkin_auth::jwt::Jwks)>>,
+    pub bedrock_oidc_keys: Arc<OnceCell<(String, sculith_auth::jwt::Jwks)>>,
     /// Cached Bedrock server private key (process-lifetime). Generated on first Bedrock login and reused.
     /// Manages server status information.
     listing: std::sync::Mutex<CachedStatus>,
@@ -217,7 +217,7 @@ pub struct Server {
     pub player_data_storage: ServerPlayerData,
     /// Command storage for `/data` command
     pub command_storage:
-        std::sync::Mutex<std::collections::HashMap<String, pumpkin_nbt::compound::NbtCompound>>,
+        std::sync::Mutex<std::collections::HashMap<String, sculith_nbt::compound::NbtCompound>>,
     /// Global server stopwatches
     pub stopwatches: std::sync::Mutex<crate::world::stopwatches::Stopwatches>,
     /// Global server random sequences
@@ -276,23 +276,23 @@ pub struct Server {
 impl Server {
     pub(crate) async fn bedrock_auth_keys(
         &self,
-    ) -> Result<&(String, pumpkin_auth::jwt::Jwks), pumpkin_auth::jwt::AuthError> {
+    ) -> Result<&(String, sculith_auth::jwt::Jwks), sculith_auth::jwt::AuthError> {
         let auth = &self.advanced_config.networking.bedrock.authentication;
         self.bedrock_oidc_keys
             .get_or_try_init(|| async {
                 if !auth.enabled {
-                    return Err(pumpkin_auth::jwt::AuthError::PublicKeyBuild(
+                    return Err(sculith_auth::jwt::AuthError::PublicKeyBuild(
                         "Bedrock OIDC authentication is disabled".into(),
                     ));
                 }
-                let (issuer, jwks) = pumpkin_auth::jwt::fetch_oidc_jwks(
+                let (issuer, jwks) = sculith_auth::jwt::fetch_oidc_jwks(
                     auth.url.as_deref(),
                     auth.connect_timeout,
                     auth.read_timeout,
                 )
                 .await?;
                 if jwks.keys.is_empty() {
-                    return Err(pumpkin_auth::jwt::AuthError::PublicKeyBuild(
+                    return Err(sculith_auth::jwt::AuthError::PublicKeyBuild(
                         "Bedrock OIDC provider returned no signing keys".into(),
                     ));
                 }
@@ -1212,8 +1212,8 @@ impl Server {
         self.management_hub.broadcast_player_left(&player_dto);
 
         player.increment_stat(
-            pumpkin_data::statistic::StatisticCategory::Custom,
-            pumpkin_data::statistic::CustomStatistic::LeaveGame as i32,
+            sculith_data::statistic::StatisticCategory::Custom,
+            sculith_data::statistic::CustomStatistic::LeaveGame as i32,
             1,
         );
         // TODO: Config if we want decrease online

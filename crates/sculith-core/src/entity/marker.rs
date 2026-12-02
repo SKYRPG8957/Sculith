@@ -5,8 +5,8 @@ use crate::{
     net::{bedrock::BedrockClient, java::JavaClient},
     server::Server,
 };
-use pumpkin_data::damage::DamageType;
-use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use sculith_data::damage::DamageType;
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_util::math::vector3::Vector3;
 
 pub struct MarkerEntity {

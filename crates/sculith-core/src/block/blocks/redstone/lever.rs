@@ -4,13 +4,13 @@ use crate::block::{
     CanPlaceAtArgs, EmitsRedstonePowerArgs, GetRedstonePowerArgs, GetStateForNeighborUpdateArgs,
     OnPlaceArgs, OnStateReplacedArgs, blocks::abstract_wall_mounting::WallMountedBlock,
 };
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockStateId, HorizontalFacingExt,
     block_properties::{AttachFace, LeverLikeProperties},
     game_event::GameEvent,
     sound::{Sound, SoundCategory},
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::BlockFlags;
 
@@ -71,7 +71,7 @@ impl LeverToggle {
     }
 }
 
-#[pumpkin_block("minecraft:lever")]
+#[sculith_block("minecraft:lever")]
 pub struct LeverBlock;
 
 impl BlockBehaviour for LeverBlock {
@@ -203,7 +203,7 @@ impl LeverLikePropertiesExt for LeverLikeProperties {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pumpkin_data::block_properties::HorizontalFacing;
+    use sculith_data::block_properties::HorizontalFacing;
 
     #[test]
     fn regional_lever_checks_neighbors_on_the_far_side_of_its_support() {

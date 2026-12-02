@@ -1,8 +1,8 @@
 use block_match::BlockMatchRuleTest;
 use block_state_match::BlockStateMatchRuleTest;
-use pumpkin_data::BlockStateId;
 use random_block_match::RandomBlockMatchRuleTest;
 use random_block_state_match::RandomBlockStateMatchRuleTest;
+use sculith_data::BlockStateId;
 use sculith_util::random::RandomGenerator;
 use tag_match::TagMatchRuleTest;
 

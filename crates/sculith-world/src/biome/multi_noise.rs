@@ -1,4 +1,4 @@
-pub use pumpkin_data::chunk::{
+pub use sculith_data::chunk::{
     Parameter, ParameterPoint, ParameterRange, TargetPoint, quantize_coord, unquantize_coord,
 };
 
@@ -11,7 +11,7 @@ pub type NoiseValuePoint = TargetPoint;
 
 #[cfg(test)]
 mod test {
-    use pumpkin_data::dimension::Dimension;
+    use sculith_data::dimension::Dimension;
 
     use crate::ProtoChunk;
 

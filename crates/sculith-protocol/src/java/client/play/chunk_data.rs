@@ -4,9 +4,9 @@ use crate::ClientPacket;
 use crate::codec::var_int::VarInt;
 use crate::packet::MultiVersionJavaPacket;
 use crate::ser::{NetworkWriteExt, WritingError};
-use pumpkin_data::packet::clientbound::play::LEVEL_CHUNK_WITH_LIGHT;
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
+use sculith_data::packet::clientbound::play::LEVEL_CHUNK_WITH_LIGHT;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use sculith_util::version::JavaMinecraftVersion;
 
 use super::light_update::LightData;

@@ -86,12 +86,12 @@ impl ExperienceExecutor {
         };
 
         let bedrock_key = match self.exp_type {
-            ExpType::Points => pumpkin_data::translation::bedrock::COMMANDS_XP_SUCCESS,
+            ExpType::Points => sculith_data::translation::bedrock::COMMANDS_XP_SUCCESS,
             ExpType::Levels => {
                 if amount >= 0 {
-                    pumpkin_data::translation::bedrock::COMMANDS_XP_SUCCESS_LEVELS
+                    sculith_data::translation::bedrock::COMMANDS_XP_SUCCESS_LEVELS
                 } else {
-                    pumpkin_data::translation::bedrock::COMMANDS_XP_SUCCESS_NEGATIVE_LEVELS
+                    sculith_data::translation::bedrock::COMMANDS_XP_SUCCESS_NEGATIVE_LEVELS
                 }
             }
         };

@@ -2,8 +2,8 @@ use crate::{
     ServerPacket,
     ser::{NetworkReadExt, NetworkReadSliceExt, ReadingError},
 };
-use pumpkin_data::packet::serverbound::play::SET_COMMAND_BLOCK;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::SET_COMMAND_BLOCK;
+use sculith_macros::java_packet;
 use sculith_util::math::position::BlockPos;
 use sculith_util::version::JavaMinecraftVersion;
 

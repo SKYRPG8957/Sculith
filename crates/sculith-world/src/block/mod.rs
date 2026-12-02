@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
-use pumpkin_data::{Block, BlockState, BlockStateId, Property};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::{Block, BlockState, BlockStateId, Property};
+use sculith_nbt::compound::NbtCompound;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -98,14 +98,14 @@ impl BlockStateCodec {
 
 #[cfg(test)]
 mod test {
-    use pumpkin_data::BlockStateId;
+    use sculith_data::BlockStateId;
 
     use crate::chunk::palette::BLOCK_NETWORK_MAX_BITS;
 
     #[test]
     fn block_state_nbt_matches_vanilla_layout() {
         use super::BlockStateCodec;
-        use pumpkin_data::Block;
+        use sculith_data::Block;
 
         let state = Block::GRASS_BLOCK.default_state.id;
         let nbt = BlockStateCodec::state_to_nbt(state);

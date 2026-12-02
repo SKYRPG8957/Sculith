@@ -1,6 +1,6 @@
 // Last verified for v2169
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use sculith_util::math::position::BlockPos;
 
 use crate::{
@@ -10,7 +10,7 @@ use crate::{
 
 /// Updates the player or world spawn coordinates, affecting respawning and compass orientation.
 #[derive(Clone, Copy, PacketRead, PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::SET_SPAWN_POSITION)]
+#[packet(sculith_data::bedrock_packet::SET_SPAWN_POSITION)]
 pub struct CSetSpawnPosition {
     /// Determines whether this update configures a player-specific or world spawn location.
     pub spawn_position_type: SpawnPositionType,

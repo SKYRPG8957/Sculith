@@ -17,7 +17,7 @@ impl JavaClient {
         let valid_slot = packet.slot >= 1 && packet.slot as usize <= 45;
         let item_stack = packet
             .clicked_item
-            .to_stack_for_version(&pumpkin_data::packet::CURRENT_MC_VERSION);
+            .to_stack_for_version(&sculith_data::packet::CURRENT_MC_VERSION);
         let is_legal =
             item_stack.is_empty() || item_stack.item_count <= item_stack.get_max_stack_size();
         let before = valid_slot.then(|| {

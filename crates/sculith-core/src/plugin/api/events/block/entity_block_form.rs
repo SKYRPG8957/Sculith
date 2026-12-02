@@ -1,5 +1,5 @@
-use pumpkin_data::BlockStateId;
-use pumpkin_macros::{Event, cancellable};
+use sculith_data::BlockStateId;
+use sculith_macros::{Event, cancellable};
 use sculith_util::math::position::BlockPos;
 use std::sync::Arc;
 

@@ -2,11 +2,11 @@ use std::sync::atomic::{AtomicI32, AtomicU8, Ordering};
 use std::sync::{Arc, Weak};
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::BlockDirection;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::BlockDirection;
+use sculith_data::damage::DamageType;
+use sculith_data::entity::EntityType;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_protocol::java::client::play::CEntityPositionSync;
 use sculith_util::math::position::BlockPos;
@@ -117,7 +117,7 @@ impl ShulkerEntity {
         self.attach_face.store(face as u8, Ordering::Relaxed);
         let entity = &self.mob_entity.living_entity.entity;
         entity.set_synced_data(
-            pumpkin_data::tracked_data::shulker::ATTACH_FACE_ID,
+            sculith_data::tracked_data::shulker::ATTACH_FACE_ID,
             VarInt(face as i32),
         );
     }
@@ -131,7 +131,7 @@ impl ShulkerEntity {
         let val = color.unwrap_or(NO_COLOR);
         self.color.store(val, Ordering::Relaxed);
         let entity = &self.mob_entity.living_entity.entity;
-        entity.set_synced_data(pumpkin_data::tracked_data::shulker::COLOR, val as i8);
+        entity.set_synced_data(sculith_data::tracked_data::shulker::COLOR, val as i8);
     }
 
     pub fn get_raw_peek(&self) -> u8 {
@@ -163,7 +163,7 @@ impl ShulkerEntity {
 
         self.peek_amount.store(amount, Ordering::Relaxed);
 
-        entity.set_synced_data(pumpkin_data::tracked_data::shulker::PEEK_ID, amount);
+        entity.set_synced_data(sculith_data::tracked_data::shulker::PEEK_ID, amount);
     }
 
     pub fn is_closed(&self) -> bool {

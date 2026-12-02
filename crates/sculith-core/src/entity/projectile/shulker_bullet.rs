@@ -2,13 +2,13 @@ use crate::entity::projectile::owner::ProjectileOwner;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::particle::Particle;
-use pumpkin_data::potion::Effect;
-use pumpkin_data::sound::{Sound, SoundCategory};
 use rand::RngExt;
+use sculith_data::damage::DamageType;
+use sculith_data::effect::StatusEffect;
+use sculith_data::entity::EntityType;
+use sculith_data::particle::Particle;
+use sculith_data::potion::Effect;
+use sculith_data::sound::{Sound, SoundCategory};
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use uuid::Uuid;
@@ -21,7 +21,7 @@ use crate::entity::projectile::{
 use crate::entity::{Entity, EntityBase};
 use crate::server::Server;
 use crate::world::game_event::GameEventContext;
-use pumpkin_data::game_event::GameEvent;
+use sculith_data::game_event::GameEvent;
 use sculith_util::Difficulty;
 use sculith_world::clip::ClipBlock;
 
@@ -253,7 +253,7 @@ fn is_empty_block(world: &crate::world::World, from: &BlockPos, dir: u8) -> bool
     );
     world
         .get_block_state_if_loaded(&nb)
-        .is_none_or(pumpkin_data::BlockState::is_air)
+        .is_none_or(sculith_data::BlockState::is_air)
 }
 
 impl ShulkerBulletEntity {

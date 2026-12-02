@@ -7,8 +7,8 @@ use std::{io::Write, sync::Arc};
 
 use bytes::Bytes;
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::packet::CURRENT_MC_VERSION;
-use pumpkin_data::translation;
+use sculith_data::packet::CURRENT_MC_VERSION;
+use sculith_data::translation;
 use sculith_protocol::java::server::play::{
     SAttack, SBlockEntityTagQuery, SBundleItemSelected, SChangeDifficulty, SChangeGameMode,
     SChatAck, SChatCommand, SChatCommandSigned, SChatMessage, SChunkBatch, SClickSlot,
@@ -84,7 +84,7 @@ use crate::plugin::api::events::world::chunk_send::ChunkSend;
 use crate::plugin::player::player_custom_payload::PlayerCustomPayloadEvent;
 use crate::plugin::server::packet::PacketSentEvent;
 use crate::{
-    error::PumpkinError,
+    error::SculithError,
     server::{
         Server,
         player_commands::{PlayerCommandIngress, submit_inbound_player_command},
@@ -268,7 +268,7 @@ impl JavaClient {
                       || (self.last_packet_time.load().elapsed() > timeout_duration);
 
                     if has_timed_out {
-                        self.kick(pumpkin_macros::translate_cross!(translation::java::DISCONNECT_TIMEOUT, translation::bedrock::DISCONNECT_TIMEOUT)).await;
+                        self.kick(sculith_macros::translate_cross!(translation::java::DISCONNECT_TIMEOUT, translation::bedrock::DISCONNECT_TIMEOUT)).await;
                         break;
                     }
 
@@ -889,7 +889,7 @@ impl JavaClient {
         player: &Arc<Player>,
         server: &Arc<Server>,
         packet: &RawPacket,
-    ) -> Result<(), Box<dyn PumpkinError>> {
+    ) -> Result<(), Box<dyn SculithError>> {
         self.handle_queued_play_packet(player, server, packet, None)
     }
 
@@ -900,7 +900,7 @@ impl JavaClient {
         server: &Arc<Server>,
         packet: &RawPacket,
         commands: Option<PlayerCommandIngress<'_>>,
-    ) -> Result<(), Box<dyn PumpkinError>> {
+    ) -> Result<(), Box<dyn SculithError>> {
         // The multiversion plugin has converted older clients' packets to 26.3 by now.
         let version = CURRENT_MC_VERSION;
 
@@ -1407,8 +1407,8 @@ impl JavaClient {
 mod tests {
     use super::*;
     use crate::data::VanillaData;
-    use pumpkin_data::dimension::Dimension;
     use sculith_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig};
+    use sculith_data::dimension::Dimension;
     use sculith_protocol::java::client::play::CUpdateTime;
     use sculith_util::GameMode;
 

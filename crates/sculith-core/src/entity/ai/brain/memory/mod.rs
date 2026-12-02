@@ -1,8 +1,8 @@
 use std::fmt;
 use std::marker::PhantomData;
 
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 
 pub mod codec;
 pub mod global_pos;
@@ -399,7 +399,7 @@ impl PackedMemories {
 
 #[cfg(test)]
 mod tests {
-    use pumpkin_data::dimension::Dimension;
+    use sculith_data::dimension::Dimension;
     use sculith_util::math::position::BlockPos;
 
     use super::*;

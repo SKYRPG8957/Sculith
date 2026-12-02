@@ -11,8 +11,8 @@ use std::{
 };
 
 use bytes::{Buf, BufMut, Bytes};
-use pumpkin_nbt::{Nbt, compound::NbtCompound, tag::NbtTag};
 use rustc_hash::{FxHashMap, FxHashSet};
+use sculith_nbt::{Nbt, compound::NbtCompound, tag::NbtTag};
 use sculith_util::math::vector2::Vector2;
 use tokio::sync::{Notify, OwnedRwLockReadGuard, OwnedRwLockWriteGuard, RwLock};
 use tokio_util::sync::CancellationToken;
@@ -520,7 +520,7 @@ fn decode(mut bytes: Bytes, format: RegionFormat) -> io::Result<SaveCheckpoint> 
         let uuid = Uuid::from_u128(bytes.try_get_u128().map_err(|_| invalid())?);
         let nbt = frame(&mut bytes)?;
         let mut reader =
-            pumpkin_nbt::deserializer::NbtReadHelperJava::new(io::Cursor::new(nbt.as_ref()));
+            sculith_nbt::deserializer::NbtReadHelperJava::new(io::Cursor::new(nbt.as_ref()));
         let nbt = Nbt::read(&mut reader).map_err(|_| invalid())?;
         result.players.push((uuid, nbt.root_tag));
     }

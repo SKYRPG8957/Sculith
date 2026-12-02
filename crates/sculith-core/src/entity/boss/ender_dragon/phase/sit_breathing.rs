@@ -2,7 +2,7 @@ use super::EnderDragonPhase;
 use crate::entity::{
     Entity, area_effect_cloud::AreaEffectCloudEntity, boss::ender_dragon::EnderDragonEntity,
 };
-use pumpkin_data::entity::EntityType;
+use sculith_data::entity::EntityType;
 use sculith_util::math::vector3::Vector3;
 
 pub struct SitBreathingPhase;
@@ -52,12 +52,12 @@ impl super::Phase for SitBreathingPhase {
                 Entity::new(world.clone(), cloud_pos, &EntityType::AREA_EFFECT_CLOUD);
             let cloud = AreaEffectCloudEntity::create(
                 cloud_entity,
-                pumpkin_data::item_stack::ItemStack::new(
+                sculith_data::item_stack::ItemStack::new(
                     0,
-                    &pumpkin_data::item::Item::DRAGON_BREATH,
+                    &sculith_data::item::Item::DRAGON_BREATH,
                 ),
                 vec![(
-                    &pumpkin_data::effect::StatusEffect::INSTANT_DAMAGE,
+                    &sculith_data::effect::StatusEffect::INSTANT_DAMAGE,
                     1,
                     0,
                     false,

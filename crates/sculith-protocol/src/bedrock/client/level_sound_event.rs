@@ -1,13 +1,13 @@
 // Last verified for v2169
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use sculith_util::math::vector3::Vector3;
 
 use crate::{codec::var_int::VarInt, serial::PacketWrite};
 
 /// Plays a sound effect at a designated world position or associated with an actor.
 #[derive(PacketWrite)]
-#[packet(pumpkin_data::bedrock_packet::LEVEL_SOUND_EVENT)]
+#[packet(sculith_data::bedrock_packet::LEVEL_SOUND_EVENT)]
 pub struct CLevelSoundEvent {
     /// Canonical identifier string for the sound event.
     pub sound_event: String,

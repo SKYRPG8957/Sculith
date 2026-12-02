@@ -25,8 +25,8 @@ const DESCRIPTION: &str = "Triggers a transfer of a player to another server.";
 const PERMISSION: &str = "minecraft:command.transfer";
 
 const ERROR_NOT_PLAYER: CommandErrorType<0> = CommandErrorType::new(
-    pumpkin_data::translation::java::PERMISSIONS_REQUIRES_PLAYER,
-    pumpkin_data::translation::java::PERMISSIONS_REQUIRES_PLAYER,
+    sculith_data::translation::java::PERMISSIONS_REQUIRES_PLAYER,
+    sculith_data::translation::java::PERMISSIONS_REQUIRES_PLAYER,
 );
 
 fn transfer_players(

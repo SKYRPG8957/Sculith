@@ -13,23 +13,23 @@ use crate::block::{
 use crate::entity::Entity;
 use crate::entity::item::ItemEntity;
 use crate::world::World;
-use pumpkin_data::block_properties::{CrafterLikeProperties, HorizontalFacing, Orientation};
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::translation;
-use pumpkin_data::world::WorldEvent;
-use pumpkin_data::{Block, BlockDirection, BlockStateId, FacingExt};
-use pumpkin_inventory::crafter_screen_handler::CrafterScreenHandler;
-use pumpkin_inventory::crafting::crafting_screen_handler::match_crafting_recipe;
-use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
-use pumpkin_inventory::crafting::recipes::RecipeInputInventory;
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
-use pumpkin_inventory::screen_handler::{
+use sculith_data::block_properties::{CrafterLikeProperties, HorizontalFacing, Orientation};
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::translation;
+use sculith_data::world::WorldEvent;
+use sculith_data::{Block, BlockDirection, BlockStateId, FacingExt};
+use sculith_inventory::crafter_screen_handler::CrafterScreenHandler;
+use sculith_inventory::crafting::crafting_screen_handler::match_crafting_recipe;
+use sculith_inventory::crafting::recipe_provider::RecipeProvider;
+use sculith_inventory::crafting::recipes::RecipeInputInventory;
+use sculith_inventory::player::player_inventory::PlayerInventory;
+use sculith_inventory::screen_handler::{
     InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
 };
-use pumpkin_inventory::{Inventory, PropertyDelegate};
-use pumpkin_macros::pumpkin_block;
+use sculith_inventory::{Inventory, PropertyDelegate};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::text::TextComponent;
@@ -65,7 +65,7 @@ impl ScreenHandlerFactory for CrafterScreenFactory {
     }
 
     fn get_display_name(&self) -> TextComponent {
-        pumpkin_macros::translate_cross!(
+        sculith_macros::translate_cross!(
             translation::java::CONTAINER_CRAFTER,
             translation::bedrock::CONTAINER_CRAFTER
         )
@@ -114,7 +114,7 @@ const fn to_data3d(direction: BlockDirection) -> i32 {
     }
 }
 
-#[pumpkin_block("minecraft:crafter")]
+#[sculith_block("minecraft:crafter")]
 pub struct CrafterBlock;
 
 impl CrafterBlock {

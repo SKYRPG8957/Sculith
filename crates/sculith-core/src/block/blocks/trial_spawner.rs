@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 
 use crate::block::entities::trial_spawner::TrialSpawnerBlockEntity;
 use crate::block::{BlockBehaviour, BrokenArgs, PlacedArgs};
 
-#[pumpkin_block("minecraft:trial_spawner")]
+#[sculith_block("minecraft:trial_spawner")]
 pub struct TrialSpawnerBlock;
 
 impl BlockBehaviour for TrialSpawnerBlock {

@@ -3,14 +3,14 @@ use std::sync::{
     atomic::{AtomicI32, AtomicU64, Ordering},
 };
 
-use pumpkin_data::BlockState;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::BlockState;
+use sculith_data::damage::DamageType;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::{self, Taggable};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_util::math::position::BlockPos;
 
@@ -177,7 +177,7 @@ impl ArmadilloEntity {
         self.in_state_ticks.store(0, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::armadillo::ARMADILLO_STATE,
+            sculith_data::tracked_data::armadillo::ARMADILLO_STATE,
             VarInt(state.id()),
         );
     }
@@ -264,7 +264,7 @@ impl ArmadilloEntity {
         }
         world.play_sound(Sound::EntityArmadilloBrush, SoundCategory::Neutral, &pos);
         world.emit_game_event(
-            pumpkin_data::game_event::GameEvent::EntityInteract.name(),
+            sculith_data::game_event::GameEvent::EntityInteract.name(),
             pos,
         );
         true
@@ -445,10 +445,10 @@ impl Mob for ArmadilloEntity {
         let entity = self.get_entity();
         let is_baby = entity.age.load(Ordering::Relaxed) < 0;
         if is_baby {
-            entity.set_synced_data(pumpkin_data::tracked_data::armadillo::BABY_ID, true);
+            entity.set_synced_data(sculith_data::tracked_data::armadillo::BABY_ID, true);
         }
         entity.set_synced_data(
-            pumpkin_data::tracked_data::armadillo::ARMADILLO_STATE,
+            sculith_data::tracked_data::armadillo::ARMADILLO_STATE,
             VarInt(self.get_state().id()),
         );
     }

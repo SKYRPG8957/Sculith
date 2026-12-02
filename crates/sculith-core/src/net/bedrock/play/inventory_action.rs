@@ -2,7 +2,7 @@
 use super::*;
 use crate::block::BlockPlacement;
 use crate::{entity::player::ItemUseSnapshot, item::registry::should_try_block_placement};
-use pumpkin_data::{
+use sculith_data::{
     item::Item,
     tag::{self, Taggable},
 };
@@ -44,7 +44,7 @@ impl BedrockClient {
         world: &Arc<crate::world::World>,
         placement: &BlockPlacement,
         slot: VarInt,
-        placed_block: &pumpkin_data::Block,
+        placed_block: &sculith_data::Block,
     ) {
         let clicked = placement.clicked_pos;
         if Arc::ptr_eq(world, &player.world()) && player.can_interact_with_block_at(&clicked, 1.0) {
@@ -134,7 +134,7 @@ impl BedrockClient {
                         if !held_item.are_equal(before_use) {
                             if before_use.is_damageable() && held_item.is_empty() {
                                 player.increment_stat(
-                                    pumpkin_data::statistic::StatisticCategory::Broken,
+                                    sculith_data::statistic::StatisticCategory::Broken,
                                     i32::from(before_use.item.id),
                                     1,
                                 );
@@ -164,7 +164,7 @@ impl BedrockClient {
                         let item_id = stack.item.id;
                         let before = stack.clone();
                         player.increment_stat(
-                            pumpkin_data::statistic::StatisticCategory::Used,
+                            sculith_data::statistic::StatisticCategory::Used,
                             item_id as i32,
                             1,
                         );
@@ -180,7 +180,7 @@ impl BedrockClient {
 
                         if should_try_block_placement(&item_result)
                             && let Some(placed_block) =
-                                pumpkin_data::Block::from_item_id(stack.item.id)
+                                sculith_data::Block::from_item_id(stack.item.id)
                         {
                             let placed = server
                                 .block_registry
@@ -216,7 +216,7 @@ impl BedrockClient {
                         }
                         if before.is_damageable() && stack.is_empty() {
                             player.increment_stat(
-                                pumpkin_data::statistic::StatisticCategory::Broken,
+                                sculith_data::statistic::StatisticCategory::Broken,
                                 item_id as i32,
                                 1,
                             );
@@ -245,7 +245,7 @@ impl BedrockClient {
                     let mut event = PlayerInteractEvent::new(
                         player,
                         InteractAction::RightClickAir,
-                        &pumpkin_data::Block::AIR,
+                        &sculith_data::Block::AIR,
                         None,
                     );
                     server.plugin_manager.fire_blocking(&server, &mut event);
@@ -256,7 +256,7 @@ impl BedrockClient {
 
                     if !held.is_empty() {
                         player.increment_stat(
-                            pumpkin_data::statistic::StatisticCategory::Used,
+                            sculith_data::statistic::StatisticCategory::Used,
                             held.item.id as i32,
                             1,
                         );
@@ -378,13 +378,13 @@ impl BedrockClient {
                         }
                         if native_interaction.is_none() && !stack.are_equal(&before) {
                             player.increment_stat(
-                                pumpkin_data::statistic::StatisticCategory::Used,
+                                sculith_data::statistic::StatisticCategory::Used,
                                 item_id as i32,
                                 1,
                             );
                             if before.is_damageable() && stack.is_empty() {
                                 player.increment_stat(
-                                    pumpkin_data::statistic::StatisticCategory::Broken,
+                                    sculith_data::statistic::StatisticCategory::Broken,
                                     item_id as i32,
                                     1,
                                 );

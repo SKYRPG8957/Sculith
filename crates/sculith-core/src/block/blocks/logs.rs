@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockId, BlockState, BlockStateId, Rotation,
     block_properties::{Axis, PaleOakWoodLikeProperties},
     tag,

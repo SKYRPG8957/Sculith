@@ -1,5 +1,5 @@
 use bytes::Bytes;
-use pumpkin_macros::Event;
+use sculith_macros::Event;
 use std::sync::Arc;
 
 use crate::entity::player::Player;

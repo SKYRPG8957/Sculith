@@ -5,8 +5,8 @@ use std::{
 };
 
 use arc_swap::ArcSwap;
-use pumpkin_data::dimension::Dimension;
 use rustc_hash::FxHashSet;
+use sculith_data::dimension::Dimension;
 use sculith_util::{Difficulty, world_seed::Seed};
 use sculith_world::{
     level::LevelFolder,

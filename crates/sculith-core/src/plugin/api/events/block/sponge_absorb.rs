@@ -1,4 +1,4 @@
-use pumpkin_macros::{Event, cancellable};
+use sculith_macros::{Event, cancellable};
 use sculith_util::math::position::BlockPos;
 
 /// An event that occurs when a sponge absorbs water.

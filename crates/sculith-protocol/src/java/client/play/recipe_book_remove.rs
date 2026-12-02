@@ -2,8 +2,8 @@ use crate::{
     ClientPacket, ServerPacket, VarInt,
     ser::{NetworkReadExt, NetworkWriteExt, ReadingError, WritingError},
 };
-use pumpkin_data::packet::clientbound::play::RECIPE_BOOK_REMOVE;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::RECIPE_BOOK_REMOVE;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 #[java_packet(RECIPE_BOOK_REMOVE)]

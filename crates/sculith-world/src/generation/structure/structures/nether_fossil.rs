@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use pumpkin_data::{Block, BlockDirection, BlockState, Mirror, Rotation};
+use sculith_data::{Block, BlockDirection, BlockState, Mirror, Rotation};
 use sculith_util::{
     math::{block_box::BlockBox, position::BlockPos, vector3::Vector3},
     random::{
@@ -71,7 +71,7 @@ impl StructureGenerator for NetherFossilGenerator {
 
         let structure = context
             .structure_key
-            .map(|key| pumpkin_data::structures::Structure::get(&key));
+            .map(|key| sculith_data::structures::Structure::get(&key));
 
         let initial_y = if let Some(hp) = structure.and_then(|s| s.start_height) {
             hp.get(&mut context.random, context.min_y as i8, context.height)
@@ -296,7 +296,7 @@ fn make_settings(rotation: Rotation) -> StructurePlaceSettings {
 mod tests {
     use super::*;
     use crate::generation::structure::structures::HeightSampler;
-    use pumpkin_data::Block;
+    use sculith_data::Block;
 
     struct MockColumnSampler {
         ground_y: i32,
@@ -334,7 +334,7 @@ mod tests {
                 min_y: 0,
                 height: 128,
                 height_sampler: Some(&mut sampler),
-                structure_key: Some(pumpkin_data::structures::StructureKeys::NetherFossil),
+                structure_key: Some(sculith_data::structures::StructureKeys::NetherFossil),
             };
             if let Some(pos) = NetherFossilGenerator.get_structure_position(context) {
                 assert!(
@@ -363,7 +363,7 @@ mod tests {
             min_y: 0,
             height: 128,
             height_sampler: Some(&mut sampler),
-            structure_key: Some(pumpkin_data::structures::StructureKeys::NetherFossil),
+            structure_key: Some(sculith_data::structures::StructureKeys::NetherFossil),
         };
         assert!(
             NetherFossilGenerator

@@ -3,11 +3,11 @@ use std::sync::{
     atomic::{AtomicI32, AtomicU8, Ordering},
 };
 
-use pumpkin_data::BlockState;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::BlockState;
+use sculith_data::entity::EntityType;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::tag::{self, Taggable};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 
 use crate::entity::ai::behavior::hunting::{self, Hunt};
@@ -156,7 +156,7 @@ impl BeeEntity {
         self.flags.store(new_flags, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::bee::DATA_FLAGS_ID,
+            sculith_data::tracked_data::bee::DATA_FLAGS_ID,
             new_flags as i8,
         );
     }
@@ -323,10 +323,10 @@ impl Mob for BeeEntity {
         let entity = self.get_entity();
         let is_baby = entity.age.load(Ordering::Relaxed) < 0;
         if is_baby {
-            entity.set_synced_data(pumpkin_data::tracked_data::bee::DATA_BABY_ID, true);
+            entity.set_synced_data(sculith_data::tracked_data::bee::DATA_BABY_ID, true);
         }
         entity.set_synced_data(
-            pumpkin_data::tracked_data::bee::DATA_FLAGS_ID,
+            sculith_data::tracked_data::bee::DATA_FLAGS_ID,
             self.flags.load(Ordering::Relaxed) as i8,
         );
     }

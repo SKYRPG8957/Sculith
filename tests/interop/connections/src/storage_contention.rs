@@ -6,8 +6,6 @@ use std::{
     time::Duration,
 };
 
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_inventory::{Inventory, slot::Slot};
 use sculith_core::{
     entity::player::Player,
     plugin::{
@@ -16,6 +14,8 @@ use sculith_core::{
     },
     server::Server,
 };
+use sculith_data::item_stack::ItemStack;
+use sculith_inventory::{Inventory, slot::Slot};
 use sculith_protocol::{
     RawPacket,
     bedrock::{SubClient, packet_encoder::BedrockBatchEncoder},
@@ -62,7 +62,7 @@ impl EventHandler<PacketReceivedEvent> for Probe {
                     true
                 }
                 "RaceChestBed"
-                    if event.packet_id == pumpkin_data::bedrock_packet::ITEM_STACK_REQUEST =>
+                    if event.packet_id == sculith_data::bedrock_packet::ITEM_STACK_REQUEST =>
                 {
                     false
                 }

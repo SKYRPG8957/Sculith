@@ -1,6 +1,6 @@
-use pumpkin_data::dye_color::DyeColor;
-use pumpkin_data::packet::CURRENT_MC_VERSION;
-use pumpkin_data::tracked_data::{self, TrackedData};
+use sculith_data::dye_color::DyeColor;
+use sculith_data::packet::CURRENT_MC_VERSION;
+use sculith_data::tracked_data::{self, TrackedData};
 use sculith_protocol::VarInt;
 use sculith_protocol::bedrock::client::set_actor_data::{
     MetadataValue, SyncedActorDataList, entity_data_flag, entity_data_key,

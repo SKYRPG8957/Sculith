@@ -3,7 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering::Relaxed};
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::boundingbox::BoundingBox;
 use uuid::Uuid;
 
@@ -361,7 +361,7 @@ mod tests {
         DEFAULT_ANGER_DURATION, NO_ANGER_END_TIME, NeutralData, anger_end_time_from_nbt,
         is_angry_at_time, should_stop_being_angry,
     };
-    use pumpkin_nbt::compound::NbtCompound;
+    use sculith_nbt::compound::NbtCompound;
     use std::sync::atomic::Ordering::Relaxed;
 
     #[test]

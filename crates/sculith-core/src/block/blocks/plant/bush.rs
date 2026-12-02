@@ -1,5 +1,5 @@
-use pumpkin_data::{BlockDirection, BlockId, BlockStateId};
 use rand::seq::SliceRandom;
+use sculith_data::{BlockDirection, BlockId, BlockStateId};
 use sculith_world::world::BlockFlags;
 
 use crate::block::{

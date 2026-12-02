@@ -1,4 +1,4 @@
-use pumpkin_data::{Block, BlockDirection};
+use sculith_data::{Block, BlockDirection};
 use sculith_util::{
     math::position::BlockPos,
     random::{RandomGenerator, RandomImpl},
@@ -13,7 +13,7 @@ impl GlowstoneBlobFeature {
         chunk: &mut T,
         _min_y: i8,
         _height: u16,
-        _feature: pumpkin_data::placed_feature::PlacedFeature,
+        _feature: sculith_data::placed_feature::PlacedFeature,
         random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> bool {

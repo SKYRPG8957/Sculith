@@ -1,5 +1,5 @@
 use crate::{codec::var_int::VarInt, serial::PacketRead};
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 use std::io::{Error, Read};
 
 /// Typed value payload for an ability toggle request.
@@ -29,7 +29,7 @@ impl PacketRead for AbilityValue {
 
 /// Sent by the client to request permission to modify a player ability (such as flying).
 #[derive(PacketRead)]
-#[packet(pumpkin_data::bedrock_packet::REQUEST_ABILITY)]
+#[packet(sculith_data::bedrock_packet::REQUEST_ABILITY)]
 pub struct SRequestAbility {
     /// Identifier of the requested ability.
     pub ability: VarInt,

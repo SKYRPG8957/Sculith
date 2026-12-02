@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::data_component_impl::EquipmentSlot;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 

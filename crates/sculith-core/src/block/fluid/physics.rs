@@ -1,6 +1,6 @@
-use pumpkin_data::BlockState;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, fluid::Fluid, tag};
+use sculith_data::BlockState;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, fluid::Fluid, tag};
 
 /// Check if a specific block can be replaced by fluid (based on block properties)
 #[must_use]
@@ -56,5 +56,5 @@ pub fn can_be_replaced(block_state: &BlockState, block: &Block, fluid: &Fluid) -
         || id == Block::AIR.id
         || block.has_tag(&tag::Block::MINECRAFT_WOOL_CARPETS)
         // Only use PistonBehavior::Destroy if it didn't pass the checks above
-        || block_state.piston_behavior == pumpkin_data::block_state::PistonBehavior::Destroy
+        || block_state.piston_behavior == sculith_data::block_state::PistonBehavior::Destroy
 }

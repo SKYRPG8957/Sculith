@@ -121,7 +121,7 @@ pub async fn check_for_updates_from_url(
     read_timeout_ms: u32,
 ) -> Result<Option<GitHubRelease>, reqwest::Error> {
     let user_agent = format!("Sculith-Server/{CARGO_PKG_VERSION}");
-    let client = pumpkin_auth::client_builder()
+    let client = sculith_auth::client_builder()
         .connect_timeout(Duration::from_millis(u64::from(connect_timeout_ms)))
         .timeout(Duration::from_millis(u64::from(read_timeout_ms)))
         .user_agent(&user_agent)

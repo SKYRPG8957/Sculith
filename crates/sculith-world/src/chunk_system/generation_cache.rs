@@ -6,12 +6,12 @@ use crate::generation::generator;
 use crate::generation::height_limit::HeightLimitView;
 use crate::generation::proto_chunk::GenerationCache;
 use crate::world::{BlockAccessor, WorldPortalExt};
-use pumpkin_data::biome::Biome;
-use pumpkin_data::block_properties::is_air;
-use pumpkin_data::fluid::{Fluid, FluidState};
-use pumpkin_data::{Block, BlockState, BlockStateId};
-use pumpkin_nbt::compound::NbtCompound;
 use sculith_config::lighting::LightingEngineConfig;
+use sculith_data::biome::Biome;
+use sculith_data::block_properties::is_air;
+use sculith_data::fluid::{Fluid, FluidState};
+use sculith_data::{Block, BlockState, BlockStateId};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::HeightMap;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -271,11 +271,11 @@ impl GenerationCache for Cache {
             let fluid = if id.is_waterlogged()
                 || matches!(
                     id.to_block_id(),
-                    pumpkin_data::BlockId::KELP
-                        | pumpkin_data::BlockId::KELP_PLANT
-                        | pumpkin_data::BlockId::SEAGRASS
-                        | pumpkin_data::BlockId::TALL_SEAGRASS
-                        | pumpkin_data::BlockId::BUBBLE_COLUMN
+                    sculith_data::BlockId::KELP
+                        | sculith_data::BlockId::KELP_PLANT
+                        | sculith_data::BlockId::SEAGRASS
+                        | sculith_data::BlockId::TALL_SEAGRASS
+                        | sculith_data::BlockId::BUBBLE_COLUMN
                 ) {
                 Fluid::WATER
             } else {
@@ -789,7 +789,7 @@ impl Cache {
 mod tests {
     use super::{Chunk, SurfaceBiomeNeighborhood};
     use crate::chunk::ChunkData;
-    use pumpkin_data::biome::Biome;
+    use sculith_data::biome::Biome;
 
     #[test]
     fn surface_biome_snapshot_copies_level_chunk_palettes() {

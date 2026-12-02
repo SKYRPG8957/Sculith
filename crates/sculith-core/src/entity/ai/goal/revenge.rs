@@ -8,7 +8,7 @@ use crate::entity::ai::goal::track_target::TrackTargetGoal;
 use crate::entity::ai::target_predicate::TargetPredicate;
 use crate::entity::ai::util::goal_utils;
 use crate::entity::mob::Mob;
-use pumpkin_data::entity::EntityType;
+use sculith_data::entity::EntityType;
 
 /// A function pointer also covers whole hierarchies, like every raider.
 pub type EntityTypeFilter = fn(&'static EntityType) -> bool;

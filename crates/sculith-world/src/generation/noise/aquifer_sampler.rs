@@ -1,4 +1,4 @@
-use pumpkin_data::{Block, BlockState, noise_settings::NoiseSettings};
+use sculith_data::{Block, BlockState, noise_settings::NoiseSettings};
 use sculith_util::{
     math::{clamped_map, floor_div, vector3::Vector3},
     random::{RandomImpl, xoroshiro128::XoroshiroSplitter},
@@ -879,7 +879,7 @@ impl AquiferSamplerImpl for AquiferSampler {
 mod random_positions_and_hypot {
     use std::sync::LazyLock;
 
-    use pumpkin_data::{
+    use sculith_data::{
         BlockStateId, dimension::Dimension, noise_router::OVERWORLD_BASE_NOISE_ROUTER,
         noise_settings::NoiseSettings,
     };
@@ -2641,7 +2641,7 @@ mod random_positions_and_hypot {
                 aquifer
                     .apply_internal(&mut router, &pos, &mut height_estimator, sample)
                     .0,
-                result.map(pumpkin_data::BlockStateId::to_state)
+                result.map(sculith_data::BlockStateId::to_state)
             );
         }
     }

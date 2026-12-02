@@ -1,10 +1,10 @@
 use std::cell::Cell;
 use std::sync::Arc;
 
-use pumpkin_data::translation;
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
 use rand::RngExt;
+use sculith_data::translation;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use sculith_util::PermissionLvl;
 use sculith_util::identifier::Identifier;
 use sculith_util::math::position::BlockPos;

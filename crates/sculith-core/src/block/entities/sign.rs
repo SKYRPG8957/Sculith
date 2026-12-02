@@ -6,13 +6,13 @@ use std::sync::{
 use super::BlockEntity;
 use crate::entity::player::Player;
 use crate::world::World;
-use pumpkin_data::packet::CURRENT_MC_VERSION;
-use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use sculith_data::packet::CURRENT_MC_VERSION;
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_util::math::position::BlockPos;
 use sculith_util::text::TextComponent;
 use sculith_util::text::click::ClickEvent;
 
-pub use pumpkin_data::dye_color::DyeColor;
+pub use sculith_data::dye_color::DyeColor;
 
 /// Extra reach allowed when checking that a sign editor is still near the sign.
 ///
@@ -353,7 +353,7 @@ impl BlockEntity for SignBlockEntity {
         self.position
     }
 
-    fn from_nbt(nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+    fn from_nbt(nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
     where
         Self: Sized,
     {
@@ -395,7 +395,7 @@ impl BlockEntity for SignBlockEntity {
 
     fn bedrock_block_actor_data(
         &self,
-        _state_id: pumpkin_data::BlockStateId,
+        _state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
         Some(build_sign_actor(
             self.position,
@@ -406,11 +406,11 @@ impl BlockEntity for SignBlockEntity {
         ))
     }
 
-    fn collect_item_components(&self, stack: &mut pumpkin_data::item_stack::ItemStack) {
+    fn collect_item_components(&self, stack: &mut sculith_data::item_stack::ItemStack) {
         collect_sign_item_components(&self.front_text, &self.back_text, &self.is_waxed, stack);
     }
 
-    fn apply_item_components(&self, stack: &pumpkin_data::item_stack::ItemStack) {
+    fn apply_item_components(&self, stack: &sculith_data::item_stack::ItemStack) {
         apply_sign_item_components(&self.front_text, &self.back_text, &self.is_waxed, stack);
         // Item data must not be able to enable op-level click commands.
         self.allow_op_features.store(false, Ordering::Relaxed);
@@ -425,9 +425,9 @@ pub(crate) fn apply_sign_item_components(
     front_text: &SignText,
     back_text: &SignText,
     is_waxed: &AtomicBool,
-    stack: &pumpkin_data::item_stack::ItemStack,
+    stack: &sculith_data::item_stack::ItemStack,
 ) {
-    use pumpkin_data::data_component_impl::{SignTextBackImpl, SignTextFrontImpl, WaxedImpl};
+    use sculith_data::data_component_impl::{SignTextBackImpl, SignTextFrontImpl, WaxedImpl};
 
     if let Some(front) = stack.get_data_component::<SignTextFrontImpl>() {
         front_text.set_color(front.color);
@@ -461,9 +461,9 @@ pub(crate) fn collect_sign_item_components(
     front_text: &SignText,
     back_text: &SignText,
     is_waxed: &AtomicBool,
-    stack: &mut pumpkin_data::item_stack::ItemStack,
+    stack: &mut sculith_data::item_stack::ItemStack,
 ) {
-    use pumpkin_data::data_component_impl::{SignTextBackImpl, SignTextFrontImpl, WaxedImpl};
+    use sculith_data::data_component_impl::{SignTextBackImpl, SignTextFrontImpl, WaxedImpl};
     use std::borrow::Cow;
 
     let to_cow_lines = |lines: [Box<str>; 4]| -> [Cow<'static, str>; 4] {
@@ -1010,9 +1010,9 @@ mod tests {
         let sign = SignBlockEntity::empty(BlockPos::new(1, 64, 2));
         sign.allow_op_features.store(true, Ordering::Relaxed);
 
-        sign.apply_item_components(&pumpkin_data::item_stack::ItemStack::new(
+        sign.apply_item_components(&sculith_data::item_stack::ItemStack::new(
             1,
-            &pumpkin_data::item::Item::OAK_SIGN,
+            &sculith_data::item::Item::OAK_SIGN,
         ));
 
         assert!(!sign.allow_op_features.load(Ordering::Relaxed));

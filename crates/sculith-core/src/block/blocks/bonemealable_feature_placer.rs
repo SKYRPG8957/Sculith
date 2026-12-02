@@ -1,6 +1,6 @@
-use pumpkin_data::configured_feature::ConfiguredFeature as FeatureKey;
-use pumpkin_data::placed_feature::PlacedFeature;
-use pumpkin_data::{Block, BlockId};
+use sculith_data::configured_feature::ConfiguredFeature as FeatureKey;
+use sculith_data::placed_feature::PlacedFeature;
+use sculith_data::{Block, BlockId};
 use sculith_util::random::{RandomGenerator, xoroshiro128::Xoroshiro};
 use sculith_world::generation::feature::configured_features::CONFIGURED_FEATURES;
 use sculith_world::generation::height_limit::HeightLimitView;

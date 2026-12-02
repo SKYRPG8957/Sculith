@@ -1,13 +1,13 @@
 use std::{any::Any, sync::Arc};
 
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::{Block, block_properties::BLOCK_ENTITY_TYPES};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::{Block, block_properties::BLOCK_ENTITY_TYPES};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 
 use crate::world::World;
-use pumpkin_data::BlockStateId;
-use pumpkin_inventory::Inventory;
+use sculith_data::BlockStateId;
+use sculith_inventory::Inventory;
 
 pub mod barrel;
 pub mod beacon;
@@ -66,7 +66,7 @@ pub mod trial_spawner;
 pub mod vault;
 
 pub use furnace_like_block_entity::ExperienceContainer;
-pub use pumpkin_inventory::PropertyDelegate;
+pub use sculith_inventory::PropertyDelegate;
 
 //TODO: We need a mark_dirty for chests
 pub trait BlockEntity: Any + Send + Sync {
@@ -107,7 +107,7 @@ pub trait BlockEntity: Any + Send + Sync {
             .split(':')
             .next_back()
             .unwrap_or("");
-        pumpkin_data::block_properties::BLOCK_ENTITY_TYPES
+        sculith_data::block_properties::BLOCK_ENTITY_TYPES
             .iter()
             .position(|block_entity_name| *block_entity_name == name)
             .unwrap_or(0) as u32
@@ -138,7 +138,7 @@ pub trait BlockEntity: Any + Send + Sync {
     /// Restores the state from the item stack the block was placed from.
     fn apply_item_components(&self, _stack: &ItemStack) {}
 
-    fn get_lock(&self) -> Option<pumpkin_data::data_component_impl::LockImpl> {
+    fn get_lock(&self) -> Option<sculith_data::data_component_impl::LockImpl> {
         None
     }
 
@@ -192,7 +192,7 @@ pub trait BlockEntity: Any + Send + Sync {
 #[derive(Default)]
 pub struct ContainerMetadata {
     pub custom_name: std::sync::Mutex<Option<sculith_util::text::TextComponent>>,
-    pub lock: std::sync::Mutex<Option<pumpkin_data::data_component_impl::LockImpl>>,
+    pub lock: std::sync::Mutex<Option<sculith_data::data_component_impl::LockImpl>>,
 }
 
 impl ContainerMetadata {
@@ -201,12 +201,12 @@ impl ContainerMetadata {
         let custom_name = nbt
             .get("CustomName")
             .or_else(|| nbt.get("custom_name"))
-            .and_then(pumpkin_data::data_component_impl::CustomNameImpl::read_data)
+            .and_then(sculith_data::data_component_impl::CustomNameImpl::read_data)
             .map(|c| c.name);
         let lock = nbt
             .get("lock")
             .or_else(|| nbt.get("Lock"))
-            .and_then(pumpkin_data::data_component_impl::LockImpl::read_data);
+            .and_then(sculith_data::data_component_impl::LockImpl::read_data);
         Self {
             custom_name: std::sync::Mutex::new(custom_name),
             lock: std::sync::Mutex::new(lock),
@@ -214,7 +214,7 @@ impl ContainerMetadata {
     }
 
     pub fn write_nbt(&self, nbt: &mut NbtCompound) {
-        use pumpkin_data::data_component_impl::DataComponentImpl;
+        use sculith_data::data_component_impl::DataComponentImpl;
         self.write_custom_name(nbt);
         if let Some(lock) = self
             .lock
@@ -228,7 +228,7 @@ impl ContainerMetadata {
 
     /// Writes the visible container name to saved or client NBT.
     pub fn write_custom_name(&self, nbt: &mut NbtCompound) {
-        use pumpkin_data::data_component_impl::{CustomNameImpl, DataComponentImpl};
+        use sculith_data::data_component_impl::{CustomNameImpl, DataComponentImpl};
         if let Some(name) = self.get_custom_name() {
             nbt.put("CustomName", CustomNameImpl { name }.write_data());
         }
@@ -236,7 +236,7 @@ impl ContainerMetadata {
 
     pub fn apply_item_components(&self, stack: &ItemStack) {
         if let Some(name) =
-            stack.get_data_component::<pumpkin_data::data_component_impl::CustomNameImpl>()
+            stack.get_data_component::<sculith_data::data_component_impl::CustomNameImpl>()
         {
             *self
                 .custom_name
@@ -244,7 +244,7 @@ impl ContainerMetadata {
                 .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(name.name.clone());
         }
         if let Some(lock) =
-            stack.get_data_component::<pumpkin_data::data_component_impl::LockImpl>()
+            stack.get_data_component::<sculith_data::data_component_impl::LockImpl>()
         {
             *self
                 .lock
@@ -260,7 +260,7 @@ impl ContainerMetadata {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
         {
-            stack.set_data_component(pumpkin_data::data_component_impl::CustomNameImpl { name });
+            stack.set_data_component(sculith_data::data_component_impl::CustomNameImpl { name });
         }
     }
 
@@ -277,7 +277,7 @@ impl ContainerMetadata {
     }
 
     #[must_use]
-    pub fn get_lock(&self) -> Option<pumpkin_data::data_component_impl::LockImpl> {
+    pub fn get_lock(&self) -> Option<sculith_data::data_component_impl::LockImpl> {
         self.lock
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -295,7 +295,7 @@ impl ContainerMetadata {
 
 pub fn apply_container_items_to_slice(stack: &ItemStack, items: &mut [ItemStack]) -> bool {
     let Some(container) =
-        stack.get_data_component::<pumpkin_data::data_component_impl::ContainerImpl>()
+        stack.get_data_component::<sculith_data::data_component_impl::ContainerImpl>()
     else {
         return false;
     };
@@ -315,7 +315,7 @@ pub fn collect_container_items_from_slice(items: &[ItemStack], stack: &mut ItemS
         .map(|(slot, item)| (slot as u8, item.clone()))
         .collect();
     if !contents.is_empty() {
-        stack.set_data_component(pumpkin_data::data_component_impl::ContainerImpl {
+        stack.set_data_component(sculith_data::data_component_impl::ContainerImpl {
             items: contents,
         });
     }
@@ -489,8 +489,8 @@ pub fn create_block_entity_for_state(
     state_id: BlockStateId,
     position: BlockPos,
 ) -> Option<Arc<dyn BlockEntity>> {
-    use pumpkin_data::BlockState;
-    use pumpkin_data::block_properties::{HopperLikeProperties, StructureblockMode};
+    use sculith_data::BlockState;
+    use sculith_data::block_properties::{HopperLikeProperties, StructureblockMode};
 
     let state = BlockState::from_id(state_id);
     if state.block_entity_type == u16::MAX {
@@ -525,7 +525,7 @@ pub fn create_block_entity(
     block_entity_type_id: u16,
     position: BlockPos,
 ) -> Option<Arc<dyn BlockEntity>> {
-    use pumpkin_data::block_properties::FacingHopper;
+    use sculith_data::block_properties::FacingHopper;
     if block_entity_type_id == u16::MAX {
         return None;
     }
@@ -551,7 +551,7 @@ pub fn create_block_entity(
             position,
         ))),
         "piston" => Some(Arc::new(piston::PistonBlockEntity::from_nbt(
-            &pumpkin_nbt::compound::NbtCompound::new(),
+            &sculith_nbt::compound::NbtCompound::new(),
             position,
         ))),
         "brewing_stand" => Some(Arc::new(brewing_stand::BrewingStandBlockEntity::new(
@@ -636,9 +636,9 @@ pub fn create_block_entity(
 #[cfg(test)]
 mod test {
     use super::{BlockEntity, block_entity_from_nbt, furnace::FurnaceBlockEntity};
-    use pumpkin_data::{item::Item, item_stack::ItemStack};
-    use pumpkin_inventory::Inventory;
-    use pumpkin_nbt::compound::NbtCompound;
+    use sculith_data::{item::Item, item_stack::ItemStack};
+    use sculith_inventory::Inventory;
+    use sculith_nbt::compound::NbtCompound;
     use sculith_util::math::position::BlockPos;
     use std::sync::Arc;
 

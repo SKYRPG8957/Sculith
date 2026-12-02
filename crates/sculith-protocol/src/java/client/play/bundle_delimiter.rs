@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::play::BUNDLE_DELIMITER;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::BUNDLE_DELIMITER;
+use sculith_macros::java_packet;
 
 use crate::ClientPacket;
 use sculith_util::version::JavaMinecraftVersion;

@@ -1,13 +1,13 @@
 use super::BlockEntity;
 use crate::world::World;
 use crate::world::loot::{LootContextParameters, fill_chest_inventory_handle};
-use pumpkin_data::data_component_impl::{
+use sculith_data::data_component_impl::{
     ContainerImpl, ContainerLootImpl, DataComponentImpl, PotDecorationsImpl,
 };
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_inventory::{Clearable, Inventory};
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
+use sculith_data::item_stack::ItemStack;
+use sculith_inventory::{Clearable, Inventory};
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use sculith_util::math::position::BlockPos;
 use std::any::Any;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
@@ -32,7 +32,7 @@ impl BlockEntity for DecoratedPotBlockEntity {
         self.position
     }
 
-    fn from_nbt(nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+    fn from_nbt(nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
     where
         Self: Sized,
     {
@@ -112,7 +112,7 @@ impl BlockEntity for DecoratedPotBlockEntity {
 
     fn bedrock_block_actor_data(
         &self,
-        _state_id: pumpkin_data::BlockStateId,
+        _state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
         let tags = self.decorations.lock().ok().map(|dec| {
             [&dec.back, &dec.left, &dec.right, &dec.front]
@@ -456,7 +456,7 @@ pub fn build_decorated_pot_actor(position: BlockPos, sherds: Option<&[NbtTag]>) 
 
 #[cfg(test)]
 mod tests {
-    use pumpkin_data::item::Item;
+    use sculith_data::item::Item;
 
     use super::*;
 
@@ -536,7 +536,7 @@ mod tests {
         );
         assert!(
             dropped
-                .get_data_component::<pumpkin_data::data_component_impl::ContainerImpl>()
+                .get_data_component::<sculith_data::data_component_impl::ContainerImpl>()
                 .is_none_or(|c| c.items.is_empty())
         );
 

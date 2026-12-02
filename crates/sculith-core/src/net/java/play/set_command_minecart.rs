@@ -1,7 +1,7 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 use crate::entity::vehicle::minecart::MinecartEntity;
-use pumpkin_data::translation;
+use sculith_data::translation;
 use sculith_protocol::java::server::play::SSetCommandMinecart;
 
 impl JavaClient {

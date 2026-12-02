@@ -2,8 +2,8 @@ use crate::{
     ServerPacket,
     ser::{NetworkReadExt, ReadingError},
 };
-use pumpkin_data::packet::serverbound::play::TELEPORT_TO_ENTITY;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::serverbound::play::TELEPORT_TO_ENTITY;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 #[java_packet(TELEPORT_TO_ENTITY)]

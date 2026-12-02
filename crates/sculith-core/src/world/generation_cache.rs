@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
-use pumpkin_data::{
+use rustc_hash::FxHashMap;
+use sculith_data::{
     Block, BlockState, BlockStateId,
     biome::Biome,
     fluid::{Fluid, FluidState},
 };
-use pumpkin_nbt::compound::NbtCompound;
-use rustc_hash::FxHashMap;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::{
     HeightMap,
     math::{position::BlockPos, vector2::Vector2, vector3::Vector3},

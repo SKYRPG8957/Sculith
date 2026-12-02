@@ -1,11 +1,11 @@
-use pumpkin_data::block_properties::{HorizontalFacing, ShelfMushroomLikeProperties};
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::{
+use sculith_data::block_properties::{HorizontalFacing, ShelfMushroomLikeProperties};
+use sculith_data::entity::EntityType;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::{
     Block, BlockDirection, BlockState, BlockStateId, FacingExt, HorizontalFacingExt, Mirror,
     Rotation,
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::{BlockAccessor, BlockFlags};
 
@@ -20,7 +20,7 @@ const MAX_AGE: u8 = 1;
 
 type ShelfMushroomProperties = ShelfMushroomLikeProperties;
 
-#[pumpkin_block("minecraft:shelf_mushroom")]
+#[sculith_block("minecraft:shelf_mushroom")]
 pub struct ShelfMushroomBlock;
 
 impl ShelfMushroomBlock {

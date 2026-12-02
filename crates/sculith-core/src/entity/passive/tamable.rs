@@ -1,9 +1,9 @@
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::data_component_impl::FoodImpl;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::data_component_impl::FoodImpl;
+use sculith_data::item_stack::ItemStack;
+use sculith_nbt::compound::NbtCompound;
 use uuid::Uuid;
 
 use crate::entity::EntityBase;
@@ -61,7 +61,7 @@ pub trait TamableAnimal: Animal {
             flags |= TAME_FLAG;
         }
         entity.set_synced_data(
-            pumpkin_data::tracked_data::tamable_animal::DATA_FLAGS_ID,
+            sculith_data::tracked_data::tamable_animal::DATA_FLAGS_ID,
             flags as i8,
         );
         if let Some(meta) = self.mob_metadata() {
@@ -84,7 +84,7 @@ pub trait TamableAnimal: Animal {
             flags |= TAME_FLAG;
         }
         entity.set_synced_data(
-            pumpkin_data::tracked_data::tamable_animal::DATA_FLAGS_ID,
+            sculith_data::tracked_data::tamable_animal::DATA_FLAGS_ID,
             flags as i8,
         );
         if let Some(meta) = self.mob_metadata() {
@@ -142,7 +142,7 @@ pub trait TamableAnimal: Animal {
         let entity = &mob_entity.living_entity.entity;
         self.get_tamable_data().owner.store(owner);
         entity.set_synced_data(
-            pumpkin_data::tracked_data::tamable_animal::DATA_OWNERUUID_ID,
+            sculith_data::tracked_data::tamable_animal::DATA_OWNERUUID_ID,
             owner,
         );
     }
@@ -182,7 +182,7 @@ pub trait TamableAnimal: Animal {
     }
 
     fn spawn_taming_particles(&self, success: bool) {
-        use pumpkin_data::particle::Particle;
+        use sculith_data::particle::Particle;
         use sculith_util::math::vector3::Vector3;
         let mob_entity = self.get_mob_entity();
         let entity = &mob_entity.living_entity.entity;

@@ -10,7 +10,7 @@
 /// `id` may be bare (`foo`) or namespaced (`minecraft:foo`, `pumpkin:foo`).
 #[must_use]
 pub fn json(id: &str) -> Option<&'static str> {
-    pumpkin_data::test_instance::get_test_instance_json(id)
+    sculith_data::test_instance::get_test_instance_json(id)
 }
 
 /// Returns all embedded test-instance resource ids.
@@ -18,5 +18,5 @@ pub fn json(id: &str) -> Option<&'static str> {
 /// Names are fully qualified, for example `pumpkin:creeper_should_run_from_cat`.
 #[must_use]
 pub const fn all_names() -> &'static [&'static str] {
-    pumpkin_data::test_instance::all_test_instance_names()
+    sculith_data::test_instance::all_test_instance_names()
 }

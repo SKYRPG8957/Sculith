@@ -1,5 +1,5 @@
-use pumpkin_data::packet::clientbound::login::COOKIE_REQUEST;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::login::COOKIE_REQUEST;
+use sculith_macros::java_packet;
 use sculith_util::resource_location::ResourceLocation;
 
 use crate::ClientPacket;

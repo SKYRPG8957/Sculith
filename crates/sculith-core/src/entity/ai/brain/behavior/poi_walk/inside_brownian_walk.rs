@@ -1,5 +1,5 @@
-use pumpkin_data::BlockDirection;
 use rand::seq::SliceRandom;
+use sculith_data::BlockDirection;
 use sculith_util::math::position::BlockPos;
 
 use super::super::OneShot;

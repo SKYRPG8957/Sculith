@@ -1,7 +1,7 @@
 use crate::ClientPacket;
 use crate::ser::NetworkWriteExt;
-use pumpkin_data::packet::clientbound::play::CLEAR_TITLES;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::CLEAR_TITLES;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 /// Removes any currently displayed Title or Subtitle from the player's screen.
 ///

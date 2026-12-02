@@ -1,5 +1,5 @@
-use pumpkin_data::dimension::BedRule;
-use pumpkin_data::environment_attribute::{
+use sculith_data::dimension::BedRule;
+use sculith_data::environment_attribute::{
     Activity, DayTimeline, EarlyGameTimeline, EnvironmentAttribute, MoonPhase, MoonTimeline,
     VillagerScheduleTimeline, sample_activity_track, sample_bool_track, sample_float_track,
     sample_moon_phase_track, sample_step_float_track, sample_unbounded_bool_track,

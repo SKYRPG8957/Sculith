@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use tracing::{debug, info};
 use uuid::Uuid;
 
-use pumpkin_data::{Block, entity::EntityType, world::WorldEvent};
+use sculith_data::{Block, entity::EntityType, world::WorldEvent};
 use sculith_util::{
     math::{position::BlockPos, vector2::Vector2, vector3::Vector3},
     text::TextComponent,
@@ -837,7 +837,7 @@ impl DragonFight {
                         let z_edge = z_wall || on_top;
 
                         let mut props =
-                            pumpkin_data::block_properties::OakFenceLikeProperties::default(
+                            sculith_data::block_properties::OakFenceLikeProperties::default(
                                 &Block::IRON_BARS,
                             );
                         props.north = x_edge && dz != 2;

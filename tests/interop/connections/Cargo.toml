@@ -12,8 +12,8 @@ doctest = false
 
 [dependencies]
 sculith-core.workspace = true
-pumpkin-data.workspace = true
-pumpkin-inventory.workspace = true
+sculith-data.workspace = true
+sculith-inventory.workspace = true
 sculith-protocol.workspace = true
 sculith-world.workspace = true
 serde_json.workspace = true

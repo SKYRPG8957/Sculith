@@ -3,10 +3,10 @@ use std::any::Any;
 use crate::entity::EntityBase;
 use crate::entity::player::Player;
 use crate::item::{ItemBehaviour, ItemMetadata};
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::{DamageResult, ItemStack};
-use pumpkin_data::statistic::StatisticCategory;
+use sculith_data::entity::EntityType;
+use sculith_data::item::Item;
+use sculith_data::item_stack::{DamageResult, ItemStack};
+use sculith_data::statistic::StatisticCategory;
 
 pub struct CarrotOnAStickItem;
 pub struct WarpedFungusOnAStickItem;

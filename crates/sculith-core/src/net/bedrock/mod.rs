@@ -17,8 +17,8 @@ use std::{
 use tracing::{debug, error, warn};
 
 use bytes::Bytes;
-use pumpkin_inventory::screen_handler::ScreenHandler;
 use sculith_config::networking::compression::CompressionInfo;
+use sculith_inventory::screen_handler::ScreenHandler;
 use sculith_protocol::{
     BClientPacket, PacketDecodeError, RawPacket,
     bedrock::{
@@ -143,7 +143,7 @@ const TERRAIN_CREDIT_POLL_INTERVAL: Duration = Duration::from_millis(20);
 
 // Network settings, own impulses, teleports and game actions bypass the motion timer.
 fn ordinary_pose(packet: &OutgoingPacket, own_runtime_id: Option<u64>) -> bool {
-    use pumpkin_data::bedrock_packet::{MOVE_ACTOR_DELTA, MOVE_PLAYER, SET_ACTOR_MOTION};
+    use sculith_data::bedrock_packet::{MOVE_ACTOR_DELTA, MOVE_PLAYER, SET_ACTOR_MOTION};
     use sculith_protocol::codec::var_ulong::VarULong;
     if packet.completion.is_some() {
         return false;
@@ -173,7 +173,7 @@ fn is_level_chunk(packet: &OutgoingPacket) -> bool {
     packet
         .data
         .first()
-        .is_some_and(|&id| i32::from(id) == pumpkin_data::bedrock_packet::LEVEL_CHUNK)
+        .is_some_and(|&id| i32::from(id) == sculith_data::bedrock_packet::LEVEL_CHUNK)
 }
 
 fn outgoing_frame_len(packets: &[OutgoingPacket]) -> usize {
@@ -633,7 +633,7 @@ impl BedrockClient {
                 return Ok(false);
             }
             if let [(id, body)] = frames.as_slice()
-                && i32::from(*id) == pumpkin_data::bedrock_packet::RESOURCE_PACK_CHUNK_DATA
+                && i32::from(*id) == sculith_data::bedrock_packet::RESOURCE_PACK_CHUNK_DATA
                 && body.len() <= crate::resource_pack::BEDROCK_PACK_CHUNK_SIZE as usize + 512
                 && let Some(pack) = self.shared_pack.load_full()
             {
@@ -688,7 +688,7 @@ impl BedrockClient {
         }
     }
 
-    pub fn nethernet_public_key(&self) -> Option<&pumpkin_auth::p384::PublicKey> {
+    pub fn nethernet_public_key(&self) -> Option<&sculith_auth::p384::PublicKey> {
         self.session.client_public_key()
     }
 
@@ -837,10 +837,10 @@ impl BedrockClient {
         if valid_chunks.is_empty() {
             return outcome;
         }
-        let bedrock_dimension = if world.dimension == pumpkin_data::dimension::Dimension::THE_NETHER
+        let bedrock_dimension = if world.dimension == sculith_data::dimension::Dimension::THE_NETHER
         {
             1
-        } else if world.dimension == pumpkin_data::dimension::Dimension::THE_END {
+        } else if world.dimension == sculith_data::dimension::Dimension::THE_END {
             2
         } else {
             0
@@ -2041,7 +2041,7 @@ impl BedrockClient {
                 );
             }
             id => {
-                if let Some(name) = pumpkin_data::bedrock_packet::packet_name(id) {
+                if let Some(name) = sculith_data::bedrock_packet::packet_name(id) {
                     debug!(
                         packet_id = id,
                         name, "Bedrock packet has no gameplay handler"
@@ -2158,7 +2158,7 @@ mod tests {
                     })
                     .collect(),
                 epoch_snapshot: epoch,
-                target_version: pumpkin_data::packet::CURRENT_MC_VERSION,
+                target_version: sculith_data::packet::CURRENT_MC_VERSION,
             };
             let mut sender = player.chunk_sender.lock().unwrap();
             for chunk in &batch.chunks {
@@ -2422,7 +2422,7 @@ mod tests {
 
     #[test]
     fn only_splits_long_terrain_runs_at_one_boundary() {
-        use pumpkin_data::bedrock_packet::{LEVEL_CHUNK, MOVE_PLAYER};
+        use sculith_data::bedrock_packet::{LEVEL_CHUNK, MOVE_PLAYER};
 
         let packet = |id| OutgoingPacket::normal(Bytes::copy_from_slice(&[id as u8, 0]));
         let mut queue = std::iter::repeat_with(|| packet(LEVEL_CHUNK))
@@ -2496,7 +2496,7 @@ mod tests {
                 chunk: chunk.clone(),
             }],
             epoch_snapshot: 0,
-            target_version: pumpkin_data::packet::CURRENT_MC_VERSION,
+            target_version: sculith_data::packet::CURRENT_MC_VERSION,
         };
         let mut sender = ChunkSender::new();
         sender.enqueue_chunk(position);

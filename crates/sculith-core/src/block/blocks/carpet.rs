@@ -2,17 +2,17 @@ use crate::block::{
     BlockBehaviour, BonemealArgs, CanPlaceAtArgs, GetStateForNeighborUpdateArgs, OnPlaceArgs,
     PlayerPlacedArgs, is_exception_for_connection,
 };
-use pumpkin_data::block_properties::{
+use rand::RngExt;
+use sculith_data::block_properties::{
     EastWall, HorizontalFacing, NorthWall, PaleMossCarpetLikeProperties, SouthWall, WestWall,
     is_air,
 };
-use pumpkin_data::{Block, BlockDirection, BlockStateId, HorizontalFacingExt, Mirror, Rotation};
-use pumpkin_macros::{pumpkin_block, pumpkin_block_from_tag};
-use rand::RngExt;
+use sculith_data::{Block, BlockDirection, BlockStateId, HorizontalFacingExt, Mirror, Rotation};
+use sculith_macros::{sculith_block, sculith_block_from_tag};
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::{BlockAccessor, BlockFlags};
 
-#[pumpkin_block_from_tag("minecraft:wool_carpets")]
+#[sculith_block_from_tag("minecraft:wool_carpets")]
 pub struct CarpetBlock;
 
 impl BlockBehaviour for CarpetBlock {
@@ -31,7 +31,7 @@ impl BlockBehaviour for CarpetBlock {
     }
 }
 
-#[pumpkin_block("minecraft:moss_carpet")]
+#[sculith_block("minecraft:moss_carpet")]
 pub struct MossCarpetBlock;
 
 impl BlockBehaviour for MossCarpetBlock {
@@ -50,7 +50,7 @@ impl BlockBehaviour for MossCarpetBlock {
     }
 }
 
-#[pumpkin_block("minecraft:pale_moss_carpet")]
+#[sculith_block("minecraft:pale_moss_carpet")]
 pub struct PaleMossCarpetBlock;
 
 impl PaleMossCarpetBlock {
@@ -310,7 +310,7 @@ impl BlockBehaviour for PaleMossCarpetBlock {
         block: &Block,
         state_id: BlockStateId,
         rotation: Rotation,
-    ) -> &'static pumpkin_data::BlockState {
+    ) -> &'static sculith_data::BlockState {
         let mut props = PaleMossCarpetLikeProperties::from_state_id(state_id);
         let n = Self::get_side(props, HorizontalFacing::North);
         let e = Self::get_side(props, HorizontalFacing::East);
@@ -337,7 +337,7 @@ impl BlockBehaviour for PaleMossCarpetBlock {
             }
             Rotation::None => {}
         }
-        pumpkin_data::BlockState::from_id(props.to_state_id(block))
+        sculith_data::BlockState::from_id(props.to_state_id(block))
     }
 
     fn mirror(
@@ -345,7 +345,7 @@ impl BlockBehaviour for PaleMossCarpetBlock {
         block: &Block,
         state_id: BlockStateId,
         mirror: Mirror,
-    ) -> &'static pumpkin_data::BlockState {
+    ) -> &'static sculith_data::BlockState {
         let mut props = PaleMossCarpetLikeProperties::from_state_id(state_id);
         match mirror {
             Mirror::LeftRight => {
@@ -362,7 +362,7 @@ impl BlockBehaviour for PaleMossCarpetBlock {
             }
             Mirror::None => {}
         }
-        pumpkin_data::BlockState::from_id(props.to_state_id(block))
+        sculith_data::BlockState::from_id(props.to_state_id(block))
     }
 }
 

@@ -1,5 +1,5 @@
 use super::BlockEntity;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 use std::sync::Mutex;
 
@@ -17,7 +17,7 @@ impl BlockEntity for EnchantingTableBlockEntity {
         self.position
     }
 
-    fn from_nbt(nbt: &pumpkin_nbt::compound::NbtCompound, position: BlockPos) -> Self
+    fn from_nbt(nbt: &sculith_nbt::compound::NbtCompound, position: BlockPos) -> Self
     where
         Self: Sized,
     {
@@ -48,7 +48,7 @@ impl BlockEntity for EnchantingTableBlockEntity {
 
     fn bedrock_block_actor_data(
         &self,
-        _state_id: pumpkin_data::BlockStateId,
+        _state_id: sculith_data::BlockStateId,
     ) -> Option<NbtCompound> {
         let custom_name = self.custom_name.try_lock().ok().and_then(|g| g.clone());
         Some(
@@ -64,19 +64,19 @@ impl BlockEntity for EnchantingTableBlockEntity {
         self
     }
 
-    fn collect_item_components(&self, stack: &mut pumpkin_data::item_stack::ItemStack) {
+    fn collect_item_components(&self, stack: &mut sculith_data::item_stack::ItemStack) {
         if let Ok(name) = self.custom_name.lock()
             && let Some(name) = name.as_ref()
         {
-            stack.set_data_component(pumpkin_data::data_component_impl::CustomNameImpl {
+            stack.set_data_component(sculith_data::data_component_impl::CustomNameImpl {
                 name: sculith_util::text::TextComponent::text(name.clone()),
             });
         }
     }
 
-    fn apply_item_components(&self, stack: &pumpkin_data::item_stack::ItemStack) {
+    fn apply_item_components(&self, stack: &sculith_data::item_stack::ItemStack) {
         if let Some(custom_name) =
-            stack.get_data_component::<pumpkin_data::data_component_impl::CustomNameImpl>()
+            stack.get_data_component::<sculith_data::data_component_impl::CustomNameImpl>()
         {
             *self
                 .custom_name

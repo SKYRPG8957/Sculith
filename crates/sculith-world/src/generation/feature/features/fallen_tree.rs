@@ -1,4 +1,4 @@
-use pumpkin_data::{Block, BlockDirection, BlockState};
+use sculith_data::{Block, BlockDirection, BlockState};
 use sculith_util::{
     math::{int_provider::IntProvider, position::BlockPos},
     random::{RandomGenerator, RandomImpl},
@@ -28,7 +28,7 @@ impl FallenTreeFeature {
         block_registry: &dyn WorldPortalExt,
         _min_y: i8,
         _height: u16,
-        _feature: pumpkin_data::placed_feature::PlacedFeature,
+        _feature: sculith_data::placed_feature::PlacedFeature,
         random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> bool {
@@ -174,17 +174,17 @@ impl FallenTreeFeature {
             let block = Block::from_state_id(state.id);
             let axis = match dir {
                 BlockDirection::East | BlockDirection::West => {
-                    pumpkin_data::block_properties::Axis::X
+                    sculith_data::block_properties::Axis::X
                 }
                 BlockDirection::North | BlockDirection::South => {
-                    pumpkin_data::block_properties::Axis::Z
+                    sculith_data::block_properties::Axis::Z
                 }
-                _ => pumpkin_data::block_properties::Axis::Y,
+                _ => sculith_data::block_properties::Axis::Y,
             };
             if let Some(props) = block.properties(state.id) {
                 let mut prop_list = props.to_props();
                 if let Some(target) = prop_list.iter_mut().find_map(|p| match p {
-                    pumpkin_data::Property::Axis(a) => Some(a),
+                    sculith_data::Property::Axis(a) => Some(a),
                     _ => None,
                 }) {
                     *target = axis;

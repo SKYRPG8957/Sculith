@@ -1,5 +1,5 @@
 use bytes::Bytes;
-use pumpkin_macros::{Event, cancellable};
+use sculith_macros::{Event, cancellable};
 use sculith_protocol::ConnectionState;
 use sculith_util::version::{BedrockMinecraftVersion, JavaMinecraftVersion};
 use std::sync::Arc;

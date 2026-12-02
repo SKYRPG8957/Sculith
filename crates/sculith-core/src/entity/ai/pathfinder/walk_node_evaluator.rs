@@ -1,5 +1,5 @@
-use pumpkin_data::BlockDirection;
 use rustc_hash::FxHashMap;
+use sculith_data::BlockDirection;
 use sculith_util::math::{boundingbox::BoundingBox, position::BlockPos, vector3::Vector3};
 
 use crate::entity::ai::pathfinder::{

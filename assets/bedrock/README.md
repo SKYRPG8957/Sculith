@@ -4,7 +4,7 @@ This directory contains a number of different data files used to help support co
 
 - `packets.json`
     - Packet names and numeric IDs from [gophertunnel](https://github.com/Sandertv/gophertunnel/blob/e2251a60f71d/minecraft/protocol/packet/id.go), protocol 2225, including retained legacy IDs.
-    - `pumpkin-codegen` generates the constants used by Bedrock packet definitions and the diagnostic name lookup. This catalogue does not indicate codec or gameplay coverage.
+    - `sculith-codegen` generates the constants used by Bedrock packet definitions and the diagnostic name lookup. This catalogue does not indicate codec or gameplay coverage.
     - See `LICENSE-GOPHERTUNNEL` for the MIT license and copyright notice.
 
 - `block_states.nbt`
@@ -12,13 +12,13 @@ This directory contains a number of different data files used to help support co
     - Provides a listing of all blocks and block states that exist in Bedrock. Used to build a mapping from Java block states to Bedrock ones by matching (string) identifiers and data components.
 - `recipes.json.gz`
     - minified and gzip-compressed from [CloudburstMC/Data's 26.60 dump](https://github.com/CloudburstMC/Data) `recipes.json` (mined from BDS).
-    - Validated and converted by `pumpkin-codegen` into the static `CCraftingData` wire sections and stonecutter lookup table.
+    - Validated and converted by `sculith-codegen` into the static `CCraftingData` wire sections and stonecutter lookup table.
 - `jigsaw_structure_data.nbt`
     - downloaded from [CloudburstMC/Data's 26.60 dump](https://github.com/CloudburstMC/Data) `jigsaw_structure_data.nbt` (gzip-compressed BDS jigsaw rules, processors, structure sets, and template pools).
-    - Validated and converted by `pumpkin-codegen` into the static `CJigsawStructureData` Bedrock network NBT payload.
+    - Validated and converted by `sculith-codegen` into the static `CJigsawStructureData` Bedrock network NBT payload.
 - `voxel_shapes.json.gz`
     - minified and gzip-compressed from [CloudburstMC/Data's 26.60 dump](https://github.com/CloudburstMC/Data) `voxel_shapes.json` (mined from BDS).
-    - Validated and converted by `pumpkin-codegen` into the static `CVoxelShapes` wire payload.
+    - Validated and converted by `sculith-codegen` into the static `CVoxelShapes` wire payload.
 - `blocks.nbt`
     - downloaded from [GeyserMC/mappings for Java 26.3 and Bedrock 26.60](https://github.com/GeyserMC/mappings/blob/b4cec82d49fe75f222e1ad6dc0fd2a23ee89626c/blocks.nbt)
     - Defines the exact Bedrock block identifier and property mappings for every Java Edition block state ID. Used in code generation to translate Java block states to Bedrock counterparts.
@@ -36,7 +36,7 @@ This directory contains a number of different data files used to help support co
 - `biome_definitions.nbt`
     - downloaded from [Kaooot/bedrock-network-data](https://github.com/Kaooot/bedrock-network-data/blob/427acba7044a75fb9ee884ec347704927968098f/release/1.26.60/biome_definitions.nbt)
     - Contains the gzip-compressed vanilla biome registry extracted from Bedrock Dedicated Server 1.26.60 (unchanged through 1.26.63).
-    - Validated and converted by `pumpkin-codegen` into the static `BiomeDefinitionList` wire payload used during Bedrock world initialization.
+    - Validated and converted by `sculith-codegen` into the static `BiomeDefinitionList` wire payload used during Bedrock world initialization.
 - `entity_identifiers.dat`
     - downloaded from [CloudburstMC/Data](https://github.com/CloudburstMC/Data/blob/8754b101680c9235fbf18e6c6072d5e35c5805ff/entity_identifiers.dat), alongside the 26.60 registry data above.
     - Contains the vanilla `AvailableActorIdentifiers` network NBT. Shared models append their native identifiers to an immutable startup copy; vanilla runtime IDs are preserved.

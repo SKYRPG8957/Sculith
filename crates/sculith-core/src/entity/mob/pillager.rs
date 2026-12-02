@@ -1,15 +1,15 @@
-use pumpkin_data::tag::Taggable;
+use sculith_data::tag::Taggable;
 use std::sync::{
     Arc, Mutex, Weak,
     atomic::{AtomicBool, Ordering},
 };
 
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::tracked_data;
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
+use sculith_data::entity::EntityType;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::Sound;
+use sculith_data::tracked_data;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 
 use crate::entity::ai::behavior::fleeing::{self, Flee};
 use crate::entity::ai::behavior::hunting::{self, Hunt};
@@ -146,7 +146,7 @@ impl Mob for PillagerEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .item
-            .has_tag(&pumpkin_data::tag::Item::MINECRAFT_BANNERS);
+            .has_tag(&sculith_data::tag::Item::MINECRAFT_BANNERS);
         if is_banner {
             crate::entity::mob::equipment::pick_up_item_as_equipment(self, item);
         }
@@ -216,7 +216,7 @@ impl Mob for PillagerEntity {
 
     fn on_damage(
         &self,
-        _damage_type: pumpkin_data::damage::DamageType,
+        _damage_type: sculith_data::damage::DamageType,
         _source: Option<&dyn EntityBase>,
     ) {
         if self.mob_entity.living_entity.dead.load(Ordering::Relaxed) {

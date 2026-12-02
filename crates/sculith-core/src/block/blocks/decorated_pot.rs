@@ -1,14 +1,14 @@
 use std::sync::Arc;
 
-use pumpkin_data::block_properties::DecoratedPotLikeProperties;
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::particle::Particle;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::statistic::StatisticCategory;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockState, BlockStateId};
-use pumpkin_macros::pumpkin_block;
+use sculith_data::block_properties::DecoratedPotLikeProperties;
+use sculith_data::fluid::Fluid;
+use sculith_data::game_event::GameEvent;
+use sculith_data::particle::Particle;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::statistic::StatisticCategory;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockState, BlockStateId};
+use sculith_macros::sculith_block;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::BlockFlags;
@@ -27,7 +27,7 @@ const EVENT_POT_WOBBLES: u8 = 1;
 const WOBBLE_POSITIVE: u8 = 0;
 const WOBBLE_NEGATIVE: u8 = 1;
 
-#[pumpkin_block("minecraft:decorated_pot")]
+#[sculith_block("minecraft:decorated_pot")]
 pub struct DecoratedPotBlock;
 
 impl DecoratedPotBlock {
@@ -42,9 +42,9 @@ impl DecoratedPotBlock {
         let destroyed_with = player.inventory().held_item();
         if destroyed_with
             .item
-            .has_tag(&pumpkin_data::tag::Item::MINECRAFT_BREAKS_DECORATED_POTS)
+            .has_tag(&sculith_data::tag::Item::MINECRAFT_BREAKS_DECORATED_POTS)
             && !destroyed_with.has_enchantment_tag(
-                &pumpkin_data::tag::Enchantment::MINECRAFT_PREVENTS_DECORATED_POT_SHATTERING,
+                &sculith_data::tag::Enchantment::MINECRAFT_PREVENTS_DECORATED_POT_SHATTERING,
             )
         {
             let mut props = DecoratedPotLikeProperties::from_state_id(state.id);

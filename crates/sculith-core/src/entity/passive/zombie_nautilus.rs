@@ -4,7 +4,7 @@ use std::sync::{
 };
 use uuid::Uuid;
 
-use pumpkin_data::{
+use sculith_data::{
     BlockState,
     data_component::DataComponent,
     data_component_impl::{DataComponentImpl, EquipmentSlot, ZombieNautilusVariantImpl},
@@ -15,7 +15,7 @@ use pumpkin_data::{
     tracked_data,
     zombie_nautilus_variant::ZombieNautilusVariant,
 };
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_util::math::position::BlockPos;
 
@@ -395,7 +395,7 @@ impl Mob for ZombieNautilusEntity {
 mod tests {
     use super::*;
     use crate::entity::ai::test_support::world;
-    use pumpkin_data::entity::EntityType;
+    use sculith_data::entity::EntityType;
     use sculith_util::math::vector3::Vector3;
 
     type TestResult = Result<(), Box<dyn std::error::Error>>;

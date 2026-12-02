@@ -23,7 +23,7 @@ impl<'de> Deserialize<'de> for ClickPayload {
 impl ClickPayload {
     /// The payload as NBT, as the network writes it.
     #[must_use]
-    pub fn to_nbt(&self) -> pumpkin_nbt::tag::NbtTag {
+    pub fn to_nbt(&self) -> sculith_nbt::tag::NbtTag {
         super::hover::json_to_nbt(&self.0)
     }
 }

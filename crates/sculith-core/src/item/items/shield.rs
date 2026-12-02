@@ -3,7 +3,7 @@ use std::any::Any;
 use crate::entity::player::Player;
 use crate::item::{ItemBehaviour, ItemMetadata};
 use crate::net::ClientPlatform;
-use pumpkin_data::item::Item;
+use sculith_data::item::Item;
 use sculith_util::Hand;
 
 pub struct ShieldItem;

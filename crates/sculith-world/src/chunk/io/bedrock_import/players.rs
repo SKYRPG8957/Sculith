@@ -6,8 +6,8 @@ use std::{
 };
 
 use leveldb::DB;
-use pumpkin_data::{data_component_impl::DamageImpl, entity::EntityType, item_stack::ItemStack};
-use pumpkin_nbt::{compound::NbtCompound, tag::NbtTag};
+use sculith_data::{data_component_impl::DamageImpl, entity::EntityType, item_stack::ItemStack};
+use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_util::{GameMode, math::experience};
 use serde::Deserialize;
 use uuid::Uuid;

@@ -1,12 +1,12 @@
-use pumpkin_data::{
+use rand::RngExt;
+use sculith_data::{
     Block, BlockStateId,
     entity::EntityType,
     fluid::Fluid,
     sound::{Sound, SoundCategory},
     tag::{self, Taggable},
 };
-use pumpkin_macros::pumpkin_block;
-use rand::RngExt;
+use sculith_macros::sculith_block;
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 use sculith_world::{
     tick::TickPriority,
@@ -28,7 +28,7 @@ const MAX_TADPOLES_SPAWN: u8 = 5;
 /// Clamped to `u8::MAX` due to Pumpkin's block tick delay representation.
 const HATCH_DELAY: u8 = u8::MAX;
 
-#[pumpkin_block("minecraft:frogspawn")]
+#[sculith_block("minecraft:frogspawn")]
 pub struct FrogspawnBlock;
 
 impl FrogspawnBlock {

@@ -1,16 +1,16 @@
 use crate::generation::structure::placement::GlobalStructureCache;
 use std::sync::{Arc, LazyLock, Mutex};
 
-use pumpkin_data::block_properties::is_air;
-use pumpkin_data::chunk::DoublePerlinNoiseParameters;
-use pumpkin_data::fluid::{Fluid, FluidState};
-use pumpkin_data::structures::{
+use rustc_hash::FxHashMap;
+use sculith_data::block_properties::is_air;
+use sculith_data::chunk::DoublePerlinNoiseParameters;
+use sculith_data::fluid::{Fluid, FluidState};
+use sculith_data::structures::{
     Structure, StructureKeys, StructurePlacementType, StructureSet, WeightedEntry,
 };
-use pumpkin_data::tag::RegistryKey;
-use pumpkin_data::{Block, BlockState, block_properties::blocks_movement, chunk::Biome};
-use pumpkin_data::{BlockId, BlockStateId, tag};
-use rustc_hash::FxHashMap;
+use sculith_data::tag::RegistryKey;
+use sculith_data::{Block, BlockState, block_properties::blocks_movement, chunk::Biome};
+use sculith_data::{BlockId, BlockStateId, tag};
 use sculith_util::random::xoroshiro128::XoroshiroSplitter;
 use sculith_util::random::{RandomImpl, get_large_feature_seed, legacy_rand::LegacyRand};
 use sculith_util::{
@@ -60,8 +60,8 @@ use crate::{
     generation::{biome, positions::chunk_pos},
     world::{BlockAccessor, WorldPortalExt},
 };
-use pumpkin_data::tag::get_tag_ids;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::tag::get_tag_ids;
+use sculith_nbt::compound::NbtCompound;
 
 use crate::generation::structure::template::BlockPlacer;
 use crate::tick::{ScheduledTick, TickPriority};
@@ -882,11 +882,11 @@ impl ProtoChunk {
                 continue;
             }
             seen_collectors.push(collector);
-            let structure = pumpkin_data::structures::Structure::get(key);
+            let structure = sculith_data::structures::Structure::get(key);
             let terrain_adaptation = structure.terrain_adaptation;
 
             // Vanilla strictly skips filtering Beardifier parts if adaptation is None early-on
-            if terrain_adaptation == pumpkin_data::structures::TerrainAdaptation::None {
+            if terrain_adaptation == sculith_data::structures::TerrainAdaptation::None {
                 continue;
             }
 
@@ -2008,11 +2008,11 @@ impl GenerationCache for ProtoChunk {
             let fluid = if id.is_waterlogged()
                 || matches!(
                     id.to_block_id(),
-                    pumpkin_data::BlockId::KELP
-                        | pumpkin_data::BlockId::KELP_PLANT
-                        | pumpkin_data::BlockId::SEAGRASS
-                        | pumpkin_data::BlockId::TALL_SEAGRASS
-                        | pumpkin_data::BlockId::BUBBLE_COLUMN
+                    sculith_data::BlockId::KELP
+                        | sculith_data::BlockId::KELP_PLANT
+                        | sculith_data::BlockId::SEAGRASS
+                        | sculith_data::BlockId::TALL_SEAGRASS
+                        | sculith_data::BlockId::BUBBLE_COLUMN
                 ) {
                 Fluid::WATER
             } else {

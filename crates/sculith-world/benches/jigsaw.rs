@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use pumpkin_data::Rotation;
+use sculith_data::Rotation;
 use sculith_util::math::position::BlockPos;
 use sculith_util::random::{RandomGenerator, xoroshiro128::Xoroshiro};
 use sculith_world::generation::structure::structures::jigsaw::TemplatePool;

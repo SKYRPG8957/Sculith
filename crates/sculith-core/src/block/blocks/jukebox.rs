@@ -10,21 +10,21 @@ use crate::block::{
 use crate::entity::Entity;
 use crate::entity::item::ItemEntity;
 use crate::world::World;
-use pumpkin_data::data_component_impl::JukeboxPlayableImpl;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::jukebox_song::JukeboxSong;
-use pumpkin_data::world::WorldEvent;
-use pumpkin_data::{Block, BlockStateId, block_properties::JukeboxLikeProperties};
-use pumpkin_macros::pumpkin_block;
 use rand::{RngExt, rng};
+use sculith_data::data_component_impl::JukeboxPlayableImpl;
+use sculith_data::entity::EntityType;
+use sculith_data::game_event::GameEvent;
+use sculith_data::jukebox_song::JukeboxSong;
+use sculith_data::world::WorldEvent;
+use sculith_data::{Block, BlockStateId, block_properties::JukeboxLikeProperties};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::world::BlockFlags;
 
 use tracing::error;
 
-#[pumpkin_block("minecraft:jukebox")]
+#[sculith_block("minecraft:jukebox")]
 pub struct JukeboxBlock;
 
 impl JukeboxBlock {
@@ -171,8 +171,8 @@ impl BlockBehaviour for JukeboxBlock {
         world.update_neighbors(args.position, None);
 
         args.player.increment_stat(
-            pumpkin_data::statistic::StatisticCategory::Custom,
-            pumpkin_data::statistic::CustomStatistic::PlayRecord as i32,
+            sculith_data::statistic::StatisticCategory::Custom,
+            sculith_data::statistic::CustomStatistic::PlayRecord as i32,
             1,
         );
 

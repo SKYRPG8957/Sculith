@@ -5,21 +5,21 @@ use crate::block::{
     OnPlaceArgs, OnScheduledTickArgs, PathComputationType, PlacedArgs,
 };
 
-use pumpkin_data::block_properties::WallTorchLikeProperties;
-use pumpkin_data::translation;
-use pumpkin_data::{Block, BlockState, BlockStateId};
-use pumpkin_inventory::SimpleInventory;
-use pumpkin_inventory::anvil::AnvilScreenHandler;
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
-use pumpkin_inventory::screen_handler::{
+use sculith_data::block_properties::WallTorchLikeProperties;
+use sculith_data::translation;
+use sculith_data::{Block, BlockState, BlockStateId};
+use sculith_inventory::SimpleInventory;
+use sculith_inventory::anvil::AnvilScreenHandler;
+use sculith_inventory::player::player_inventory::PlayerInventory;
+use sculith_inventory::screen_handler::{
     InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
 };
-use pumpkin_macros::pumpkin_block_from_tag;
+use sculith_macros::sculith_block_from_tag;
 use sculith_util::text::TextComponent;
 use std::sync::Arc;
 use std::sync::Mutex;
 
-#[pumpkin_block_from_tag("minecraft:anvil")]
+#[sculith_block_from_tag("minecraft:anvil")]
 pub struct AnvilBlock;
 
 impl AnvilBlock {
@@ -48,8 +48,8 @@ impl BlockBehaviour for AnvilBlock {
             player: args.player,
         }) {
             args.player.increment_stat(
-                pumpkin_data::statistic::StatisticCategory::Custom,
-                pumpkin_data::statistic::CustomStatistic::InteractWithAnvil as i32,
+                sculith_data::statistic::StatisticCategory::Custom,
+                sculith_data::statistic::CustomStatistic::InteractWithAnvil as i32,
                 1,
             );
             args.player
@@ -117,7 +117,7 @@ impl ScreenHandlerFactory for AnvilScreenFactory {
     }
 
     fn get_display_name(&self) -> TextComponent {
-        pumpkin_macros::translate_cross!(
+        sculith_macros::translate_cross!(
             translation::java::CONTAINER_REPAIR,
             translation::bedrock::CONTAINER_REPAIR
         )

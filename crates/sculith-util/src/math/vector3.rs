@@ -5,8 +5,8 @@ use super::position::BlockPos;
 use super::vector2::Vector2;
 use crate::math::vector_codec_impl;
 use num_traits::{Float, Num};
-use pumpkin_codecs::codec::list::validate_fixed_size;
-use pumpkin_codecs::{DataResult, Decode, DynamicOps, Encode, FlatTryFrom};
+use sculith_codecs::codec::list::validate_fixed_size;
+use sculith_codecs::{DataResult, Decode, DynamicOps, Encode, FlatTryFrom};
 
 /// A 3-dimensional vector with components of type `T`.
 #[derive(Clone, Copy, Debug, PartialEq, Hash, Eq, Default)]

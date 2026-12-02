@@ -1,4 +1,4 @@
-use pumpkin_data::{Block, BlockState};
+use sculith_data::{Block, BlockState};
 use sculith_util::{
     math::{int_provider::IntProvider, position::BlockPos},
     random::RandomGenerator,
@@ -21,7 +21,7 @@ impl ReplaceBlobsFeature {
         _block_registry: &dyn WorldPortalExt,
         _min_y: i8,
         _height: u16,
-        _feature: pumpkin_data::placed_feature::PlacedFeature, // This placed feature
+        _feature: sculith_data::placed_feature::PlacedFeature, // This placed feature
         random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> bool {

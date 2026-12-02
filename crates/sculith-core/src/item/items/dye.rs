@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use crate::block::entities::{BlockEntity, sign::Text};
-use pumpkin_data::data_component_impl::DyeImpl;
-use pumpkin_data::tag;
+use sculith_data::data_component_impl::DyeImpl;
+use sculith_data::tag;
 
 use crate::{
     block::{UseWithItemArgs, registry::BlockActionResult},
@@ -11,7 +11,7 @@ use crate::{
 };
 
 use crate::entity::EntityBase;
-use pumpkin_data::item_stack::ItemStack;
+use sculith_data::item_stack::ItemStack;
 
 pub struct DyeItem;
 
@@ -36,8 +36,8 @@ impl ItemBehaviour for DyeItem {
             let ent = entity.get_entity();
             ent.world.load().play_sound_expect(
                 player,
-                pumpkin_data::sound::Sound::ItemDyeUse,
-                pumpkin_data::sound::SoundCategory::Players,
+                sculith_data::sound::Sound::ItemDyeUse,
+                sculith_data::sound::SoundCategory::Players,
                 &ent.pos.load(),
             );
             sheep.set_color(color);
@@ -72,8 +72,8 @@ impl DyeItem {
 
         args.world.update_block_entity(block_entity);
         args.world.play_block_sound(
-            pumpkin_data::sound::Sound::ItemDyeUse,
-            pumpkin_data::sound::SoundCategory::Blocks,
+            sculith_data::sound::Sound::ItemDyeUse,
+            sculith_data::sound::SoundCategory::Blocks,
             *args.position,
         );
         BlockActionResult::Success

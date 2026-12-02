@@ -3,7 +3,7 @@ use std::{
     net::{SocketAddr, ToSocketAddrs},
 };
 
-use pumpkin_macros::Event;
+use sculith_macros::Event;
 use sculith_util::text::TextComponent;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

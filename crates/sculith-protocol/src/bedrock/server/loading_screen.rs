@@ -1,12 +1,12 @@
 // Last verified for v2169
 
-use pumpkin_macros::packet;
+use sculith_macros::packet;
 
 use crate::serial::PacketRead;
 
 /// Sent by the client to update the server on client-side loading screen transitions.
 #[derive(PacketRead)]
-#[packet(pumpkin_data::bedrock_packet::SERVER_BOUND_LOADING_SCREEN)]
+#[packet(sculith_data::bedrock_packet::SERVER_BOUND_LOADING_SCREEN)]
 pub struct SLoadingScreen {
     /// Which loading screen transition the client completed.
     pub loading_screen_packet_type: LoadingScreenPacketType,

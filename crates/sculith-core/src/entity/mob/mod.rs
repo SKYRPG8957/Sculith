@@ -30,19 +30,19 @@ use crate::world::entity_islands::{self, AuditedReach};
 use crate::world::game_event::notified_area;
 use crate::world::natural_spawner::is_valid_spawn_floor;
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::data_component_impl::{AttackRangeImpl, EquipmentSlot, EquippableImpl};
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::tracked_data;
-use pumpkin_data::{Block, BlockId, BlockState};
-use pumpkin_nbt::compound::NbtCompound;
 use rand::RngExt;
+use sculith_data::attributes::Attributes;
+use sculith_data::damage::DamageType;
+use sculith_data::data_component_impl::{AttackRangeImpl, EquipmentSlot, EquippableImpl};
+use sculith_data::entity::EntityType;
+use sculith_data::game_event::GameEvent;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::{self, Taggable};
+use sculith_data::tracked_data;
+use sculith_data::{Block, BlockId, BlockState};
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::bedrock::client::set_actor_data::entity_data_flag;
 use sculith_util::Difficulty;
 use sculith_util::math::boundingbox::BoundingBox;
@@ -740,7 +740,7 @@ impl MobEntity {
             }
         }
         if !compound.child_tags.is_empty() {
-            nbt.put("drop_chances", pumpkin_nbt::tag::NbtTag::Compound(compound));
+            nbt.put("drop_chances", sculith_nbt::tag::NbtTag::Compound(compound));
         }
     }
 
@@ -1201,7 +1201,7 @@ impl MobEntity {
     ) -> bool {
         let entity = &self.living_entity.entity;
 
-        if item_stack.item.id == pumpkin_data::item::Item::SHEARS.id
+        if item_stack.item.id == sculith_data::item::Item::SHEARS.id
             && entity.shear_off_all_leash_connections(true)
         {
             let _ = player.damage_item_stack(item_stack, 1);
@@ -1214,7 +1214,7 @@ impl MobEntity {
         if currently_leashed {
             entity.unleash();
             let lead_item =
-                pumpkin_data::item_stack::ItemStack::new(1, &pumpkin_data::item::Item::LEAD);
+                sculith_data::item_stack::ItemStack::new(1, &sculith_data::item::Item::LEAD);
             entity
                 .world
                 .load()
@@ -1265,7 +1265,7 @@ impl MobEntity {
             return;
         }
 
-        let no_despawn_distance = f64::from(pumpkin_data::entity::MobCategory::NO_DESPAWN_DISTANCE);
+        let no_despawn_distance = f64::from(sculith_data::entity::MobCategory::NO_DESPAWN_DISTANCE);
         if nearest_dist_sq < no_despawn_distance * no_despawn_distance {
             self.living_entity.no_action_time.store(0, Relaxed);
         }
@@ -1732,7 +1732,7 @@ pub trait Mob: EntityBase + Send + Sync {
 
     fn mob_on_rider_positioned(&self, _passenger: &dyn EntityBase) {}
 
-    fn mob_consume_sound(&self, _stack: &ItemStack) -> Option<pumpkin_data::sound::Sound> {
+    fn mob_consume_sound(&self, _stack: &ItemStack) -> Option<sculith_data::sound::Sound> {
         None
     }
 
@@ -1869,7 +1869,7 @@ pub trait Mob: EntityBase + Send + Sync {
             })
     }
 
-    fn get_equip_sound(&self, _slot: &EquipmentSlot) -> Option<pumpkin_data::sound::Sound> {
+    fn get_equip_sound(&self, _slot: &EquipmentSlot) -> Option<sculith_data::sound::Sound> {
         None
     }
 
@@ -2138,7 +2138,7 @@ pub trait Mob: EntityBase + Send + Sync {
     /// Runs when the mob dies, before the death effects, where vanilla subclasses override `die`.
     fn on_die(&self, _source: Option<&dyn EntityBase>) {}
 
-    fn get_preferred_weapon_type(&self) -> Option<&'static pumpkin_data::tag::Tag> {
+    fn get_preferred_weapon_type(&self) -> Option<&'static sculith_data::tag::Tag> {
         None
     }
 
@@ -2265,7 +2265,7 @@ pub trait Mob: EntityBase + Send + Sync {
         None
     }
 
-    fn get_ambient_sound(&self) -> Option<pumpkin_data::sound::Sound> {
+    fn get_ambient_sound(&self) -> Option<sculith_data::sound::Sound> {
         None
     }
 
@@ -2279,7 +2279,7 @@ pub trait Mob: EntityBase + Send + Sync {
         }
     }
 
-    fn make_sound(&self, sound: pumpkin_data::sound::Sound) {
+    fn make_sound(&self, sound: sculith_data::sound::Sound) {
         let custom_sound = self.as_custom_sound();
         let living_entity = &self.get_mob_entity().living_entity;
         living_entity.make_sound(
@@ -2427,7 +2427,7 @@ pub trait Mob: EntityBase + Send + Sync {
 
     /// The part of `finalize_spawn` that reads the biome, for spawns made while the chunk is
     /// still being generated and `World::get_biome` cannot see it.
-    fn finalize_spawn_in_biome(&self, _biome: &'static pumpkin_data::chunk::Biome) {}
+    fn finalize_spawn_in_biome(&self, _biome: &'static sculith_data::chunk::Biome) {}
 
     /// The `finalize_spawn` of mobs without their own, for overrides that extend it.
     fn default_finalize_spawn(
@@ -2826,7 +2826,7 @@ pub trait Mob: EntityBase + Send + Sync {
     /// and camel husks out despite their category.
     fn is_monster_class(&self) -> bool {
         self.as_ageable().is_none()
-            && self.get_entity().entity_type.category == &pumpkin_data::entity::MobCategory::MONSTER
+            && self.get_entity().entity_type.category == &sculith_data::entity::MobCategory::MONSTER
     }
 
     /// Vanilla `shouldDropLoot`: monsters ignore the baby check.
@@ -2853,8 +2853,8 @@ pub trait Mob: EntityBase + Send + Sync {
 
     fn mob_get_component(
         &self,
-        _component: pumpkin_data::data_component::DataComponent,
-    ) -> Option<Box<dyn pumpkin_data::data_component_impl::DataComponentImpl>> {
+        _component: sculith_data::data_component::DataComponent,
+    ) -> Option<Box<dyn sculith_data::data_component_impl::DataComponentImpl>> {
         None
     }
 
@@ -2869,7 +2869,7 @@ pub trait Mob: EntityBase + Send + Sync {
     fn mob_set_variant_name(&self, _name: &str) {}
     fn mob_apply_implicit_component(
         &self,
-        _component: pumpkin_data::data_component::DataComponent,
+        _component: sculith_data::data_component::DataComponent,
         _value: &str,
     ) {
     }
@@ -2970,8 +2970,8 @@ impl<T: Mob + Send + 'static> EntityBase for T {
 
     fn get_component(
         &self,
-        component: pumpkin_data::data_component::DataComponent,
-    ) -> Option<Box<dyn pumpkin_data::data_component_impl::DataComponentImpl>> {
+        component: sculith_data::data_component::DataComponent,
+    ) -> Option<Box<dyn sculith_data::data_component_impl::DataComponentImpl>> {
         self.mob_get_component(component)
     }
 
@@ -2987,7 +2987,7 @@ impl<T: Mob + Send + 'static> EntityBase for T {
 
     fn apply_implicit_component(
         &self,
-        component: pumpkin_data::data_component::DataComponent,
+        component: sculith_data::data_component::DataComponent,
         value: &str,
     ) {
         self.mob_apply_implicit_component(component, value);
@@ -3020,7 +3020,7 @@ impl<T: Mob + Send + 'static> EntityBase for T {
                     Vector3::new(0.5, 0.5, 0.5),
                     1.0,
                     1,
-                    pumpkin_data::particle::Particle::Heart,
+                    sculith_data::particle::Particle::Heart,
                 );
             }
         }
@@ -3306,10 +3306,10 @@ pub trait RangedAttackMob: Mob + Send + Sync {
 mod tests {
     use std::sync::Arc;
 
-    use pumpkin_data::data_component_impl::EquipmentSlot;
-    use pumpkin_data::entity::EntityType;
-    use pumpkin_data::item::Item;
-    use pumpkin_data::item_stack::ItemStack;
+    use sculith_data::data_component_impl::EquipmentSlot;
+    use sculith_data::entity::EntityType;
+    use sculith_data::item::Item;
+    use sculith_data::item_stack::ItemStack;
     use sculith_util::math::vector3::Vector3;
 
     use super::Mob;

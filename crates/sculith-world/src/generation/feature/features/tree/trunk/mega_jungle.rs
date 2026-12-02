@@ -1,4 +1,4 @@
-use pumpkin_data::BlockState;
+use sculith_data::BlockState;
 use sculith_util::{
     math::{cos, position::BlockPos, sin},
     random::{RandomGenerator, RandomImpl},

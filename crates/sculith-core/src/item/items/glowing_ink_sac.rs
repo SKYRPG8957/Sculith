@@ -1,7 +1,7 @@
 use std::sync::{Arc, atomic::Ordering};
 
 use crate::block::entities::{BlockEntity, sign::Text};
-use pumpkin_data::item::Item;
+use sculith_data::item::Item;
 
 use crate::{
     block::{UseWithItemArgs, registry::BlockActionResult},
@@ -40,8 +40,8 @@ impl GlowingInkSacItem {
 
         args.world.update_block_entity(block_entity);
         args.world.play_block_sound(
-            pumpkin_data::sound::Sound::ItemGlowInkSacUse,
-            pumpkin_data::sound::SoundCategory::Blocks,
+            sculith_data::sound::Sound::ItemGlowInkSacUse,
+            sculith_data::sound::SoundCategory::Blocks,
             *args.position,
         );
         BlockActionResult::Success

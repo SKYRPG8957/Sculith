@@ -1,4 +1,4 @@
-use pumpkin_data::tag::{RegistryKey, get_tag_values};
+use sculith_data::tag::{RegistryKey, get_tag_values};
 use serde_json::Value;
 
 pub type ItemEnchantment<'a> = (&'a str, u32);
@@ -1276,9 +1276,9 @@ pub enum CriterionConditions {
 }
 
 #[expect(clippy::too_many_lines, reason = "converting from data enum")]
-impl From<pumpkin_data::advancement_data::AdvancementCondition> for CriterionConditions {
-    fn from(cond: pumpkin_data::advancement_data::AdvancementCondition) -> Self {
-        use pumpkin_data::advancement_data::AdvancementCondition as AC;
+impl From<sculith_data::advancement_data::AdvancementCondition> for CriterionConditions {
+    fn from(cond: sculith_data::advancement_data::AdvancementCondition) -> Self {
+        use sculith_data::advancement_data::AdvancementCondition as AC;
         match cond {
             AC::InventoryChanged(ic) => {
                 let items =
@@ -1642,7 +1642,7 @@ impl From<pumpkin_data::advancement_data::AdvancementCondition> for CriterionCon
     }
 }
 
-fn from_entity_condition(e: &pumpkin_data::advancement_data::EntityCondition) -> EntityPredicate {
+fn from_entity_condition(e: &sculith_data::advancement_data::EntityCondition) -> EntityPredicate {
     let mut patterns = Vec::new();
     if let Some(t) = e.entity_type {
         patterns.push(t.to_string());
@@ -1700,7 +1700,7 @@ fn from_entity_condition(e: &pumpkin_data::advancement_data::EntityCondition) ->
 }
 
 fn from_item_used_on_block_condition(
-    c: &pumpkin_data::advancement_data::ItemUsedOnBlockCondition,
+    c: &sculith_data::advancement_data::ItemUsedOnBlockCondition,
 ) -> ItemUsedOnBlockPredicate {
     let mut block_patterns: Vec<String> = c.blocks.iter().map(ToString::to_string).collect();
     if let Some(tag) = c.block_tag {
@@ -1734,7 +1734,7 @@ fn from_item_used_on_block_condition(
     }
 }
 
-fn from_item_condition(i: &pumpkin_data::advancement_data::ItemCondition) -> ItemPredicate {
+fn from_item_condition(i: &sculith_data::advancement_data::ItemCondition) -> ItemPredicate {
     let mut patterns: Vec<String> = i.items.iter().map(ToString::to_string).collect();
     if let Some(t) = i.tag {
         let tag_str = if t.starts_with('#') {

@@ -2,8 +2,8 @@ use crate::{
     ClientPacket, ServerPacket, VarInt,
     ser::{NetworkReadExt, NetworkReadSliceExt, NetworkWriteExt, ReadingError, WritingError},
 };
-use pumpkin_data::packet::clientbound::play::TEST_INSTANCE_BLOCK_STATUS;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::TEST_INSTANCE_BLOCK_STATUS;
+use sculith_macros::java_packet;
 use sculith_util::{text::TextComponent, version::JavaMinecraftVersion};
 
 #[java_packet(TEST_INSTANCE_BLOCK_STATUS)]

@@ -1,6 +1,6 @@
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{BlockId, BlockStateId, tag};
+use sculith_data::fluid::Fluid;
+use sculith_data::tag::Taggable;
+use sculith_data::{BlockId, BlockStateId, tag};
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::BlockAccessor;
 
@@ -53,7 +53,7 @@ impl BlockBehaviour for AzaleaBlock {
 
     fn is_pathfindable(
         &self,
-        _state: &pumpkin_data::BlockState,
+        _state: &sculith_data::BlockState,
         _computation_type: PathComputationType,
     ) -> bool {
         false

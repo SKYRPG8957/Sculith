@@ -2,10 +2,10 @@
 
 use std::sync::Arc;
 
-use pumpkin_data::attributes::Attributes;
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_data::entity_variant::{HorseVariant, RabbitVariant};
 use rand::RngExt;
+use sculith_data::attributes::Attributes;
+use sculith_data::effect::StatusEffect;
+use sculith_data::entity_variant::{HorseVariant, RabbitVariant};
 
 use crate::entity::EntityBase;
 use crate::entity::attributes::{Modifier, ModifierOperation};
@@ -31,7 +31,7 @@ pub enum SpawnGroupData {
     SpiderEffects(Option<&'static StatusEffect>),
     /// A llama spawn group sharing the first llama's variant.
     Llama {
-        variant: pumpkin_data::entity_variant::LlamaVariant,
+        variant: sculith_data::entity_variant::LlamaVariant,
         group_size: u32,
     },
     /// A horse spawn group sharing the first horse's coat color.
@@ -171,7 +171,7 @@ impl MobEntity {
         entity
             .age
             .store(-24000, std::sync::atomic::Ordering::Relaxed);
-        entity.set_synced_data(pumpkin_data::tracked_data::ageable_mob::DATA_BABY_ID, true);
+        entity.set_synced_data(sculith_data::tracked_data::ageable_mob::DATA_BABY_ID, true);
         entity.refresh_dimensions();
     }
 
@@ -180,7 +180,7 @@ impl MobEntity {
     pub fn set_baby_flag(
         &self,
         flag: &std::sync::atomic::AtomicBool,
-        tracked: pumpkin_data::tracked_data::TrackedData,
+        tracked: sculith_data::tracked_data::TrackedData,
         baby: bool,
     ) {
         flag.store(baby, std::sync::atomic::Ordering::Relaxed);

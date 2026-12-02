@@ -1,8 +1,8 @@
-use pumpkin_data::block_properties::{Axis, DoubleBlockHalf, PitcherCropLikeProperties};
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::{Block, BlockDirection, BlockStateId, tag, tag::Taggable};
-use pumpkin_macros::pumpkin_block;
 use rand::RngExt;
+use sculith_data::block_properties::{Axis, DoubleBlockHalf, PitcherCropLikeProperties};
+use sculith_data::entity::EntityType;
+use sculith_data::{Block, BlockDirection, BlockStateId, tag, tag::Taggable};
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::{BlockAccessor, BlockFlags};
 
@@ -15,7 +15,7 @@ use crate::world::World;
 
 pub const MAX_AGE: u8 = 4;
 
-#[pumpkin_block("minecraft:pitcher_crop")]
+#[sculith_block("minecraft:pitcher_crop")]
 pub struct PitcherCropBlock;
 
 impl PitcherCropBlock {

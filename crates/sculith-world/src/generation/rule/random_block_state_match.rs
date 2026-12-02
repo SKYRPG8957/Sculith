@@ -1,4 +1,4 @@
-use pumpkin_data::BlockStateId;
+use sculith_data::BlockStateId;
 use sculith_util::random::{RandomGenerator, RandomImpl};
 
 pub struct RandomBlockStateMatchRuleTest {

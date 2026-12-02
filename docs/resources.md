@@ -129,7 +129,7 @@ and a Java item display. The API uses the mapping's Java identifier; the native
 identifier can differ. Bedrock receives the actor registry before any spawn.
 
 ```rust
-use pumpkin_plugin_api::display::EntityDisplayExt;
+use sculith_plugin_api::display::EntityDisplayExt;
 
 let entity = player.get_world().spawn_model("example:statue", (0.0, 64.0, 0.0), 1.0)?;
 let model = entity.as_model_display().ok_or("Shared model unavailable")?;
@@ -183,7 +183,7 @@ does not establish audible playback or arbitrary sound-definition compatibility.
 ## Shared forms
 
 `player.open-form` opens the same simple, modal or custom form on either edition.
-Rust plugins can use the builders in `pumpkin_plugin_api::forms` and subscribe
+Rust plugins can use the builders in `sculith_plugin_api::forms` and subscribe
 to `forms::FormResponseEvent`. This aliases the existing component event named
 `bedrock-form-response-event`; its record is also used for Java shared forms.
 `FormResponse::parse(event.response_data)` gives the selected index, modal boolean,

@@ -3,11 +3,11 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI32, Ordering},
 };
 
-use pumpkin_data::BlockState;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::BlockState;
+use sculith_data::entity::EntityType;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::tag::{self, Taggable};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 
 use crate::entity::{
@@ -91,7 +91,7 @@ impl HappyGhastEntity {
             .store(is_leash_holder, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::happy_ghast::IS_LEASH_HOLDER,
+            sculith_data::tracked_data::happy_ghast::IS_LEASH_HOLDER,
             is_leash_holder,
         );
     }
@@ -101,7 +101,7 @@ impl HappyGhastEntity {
         self.stays_still.store(stays_still, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::happy_ghast::STAYS_STILL,
+            sculith_data::tracked_data::happy_ghast::STAYS_STILL,
             stays_still,
         );
     }
@@ -128,9 +128,9 @@ impl Mob for HappyGhastEntity {
 
     fn can_dispenser_equip_into_slot(
         &self,
-        slot: &pumpkin_data::data_component_impl::EquipmentSlot,
+        slot: &sculith_data::data_component_impl::EquipmentSlot,
     ) -> bool {
-        *slot == pumpkin_data::data_component_impl::EquipmentSlot::BODY
+        *slot == sculith_data::data_component_impl::EquipmentSlot::BODY
     }
 
     fn should_stay_close_to_leash_holder(&self) -> bool {
@@ -202,14 +202,14 @@ impl Mob for HappyGhastEntity {
         let entity = self.get_entity();
         let is_baby = entity.age.load(Ordering::Relaxed) < 0;
         if is_baby {
-            entity.set_synced_data(pumpkin_data::tracked_data::happy_ghast::BABY_ID, true);
+            entity.set_synced_data(sculith_data::tracked_data::happy_ghast::BABY_ID, true);
         }
         entity.set_synced_data(
-            pumpkin_data::tracked_data::happy_ghast::IS_LEASH_HOLDER,
+            sculith_data::tracked_data::happy_ghast::IS_LEASH_HOLDER,
             self.is_leash_holder.load(Ordering::Relaxed),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::happy_ghast::STAYS_STILL,
+            sculith_data::tracked_data::happy_ghast::STAYS_STILL,
             self.stays_still.load(Ordering::Relaxed),
         );
     }

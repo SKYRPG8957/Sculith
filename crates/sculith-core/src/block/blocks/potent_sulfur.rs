@@ -1,13 +1,13 @@
 use std::sync::{Arc, atomic::Ordering};
 
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockStateId,
     block_properties::{PotentSulfurLikeProperties, PotentSulfurState},
     fluid::Fluid,
     sound::{Sound, SoundCategory},
     tag::{self, Taggable},
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 
 use crate::{
@@ -18,7 +18,7 @@ use crate::{
     world::World,
 };
 
-#[pumpkin_block("minecraft:potent_sulfur")]
+#[sculith_block("minecraft:potent_sulfur")]
 pub struct PotentSulfurBlock;
 
 impl PotentSulfurBlock {

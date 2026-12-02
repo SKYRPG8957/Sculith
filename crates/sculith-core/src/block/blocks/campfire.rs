@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockState, BlockStateId, Enchantment,
     block_properties::CampfireLikeProperties,
     damage::DamageType,
@@ -10,7 +10,7 @@ use pumpkin_data::{
     tag::{self, Taggable},
     world::WorldEvent,
 };
-use pumpkin_macros::pumpkin_block_from_tag;
+use sculith_macros::sculith_block_from_tag;
 use sculith_util::math::{boundingbox::BoundingBox, position::BlockPos, vector3::Vector3};
 use sculith_world::tick::TickPriority;
 
@@ -28,7 +28,7 @@ use crate::{
 use sculith_world::world::BlockFlags;
 use std::sync::Arc;
 
-#[pumpkin_block_from_tag("minecraft:campfires")]
+#[sculith_block_from_tag("minecraft:campfires")]
 pub struct CampfireBlock;
 
 impl CampfireBlock {
@@ -100,8 +100,8 @@ impl BlockBehaviour for CampfireBlock {
                 drop(stored);
 
                 args.player.increment_stat(
-                    pumpkin_data::statistic::StatisticCategory::Custom,
-                    pumpkin_data::statistic::CustomStatistic::InteractWithCampfire as i32,
+                    sculith_data::statistic::StatisticCategory::Custom,
+                    sculith_data::statistic::CustomStatistic::InteractWithCampfire as i32,
                     1,
                 );
                 args.world.emit_game_event(

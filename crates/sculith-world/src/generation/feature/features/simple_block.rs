@@ -1,4 +1,4 @@
-use pumpkin_data::{
+use sculith_data::{
     Block, BlockDirection, BlockId,
     block_properties::{
         BlockProperties, DoubleBlockHalf, EastWall, NorthWall, PaleMossCarpetLikeProperties,

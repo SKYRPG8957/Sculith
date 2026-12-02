@@ -1,4 +1,4 @@
-use pumpkin_data::poi_type::PoiType;
+use sculith_data::poi_type::PoiType;
 use sculith_util::math::position::BlockPos;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

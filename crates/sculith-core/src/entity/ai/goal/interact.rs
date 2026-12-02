@@ -1,7 +1,7 @@
 use super::look_at_entity::LookAtEntityGoal;
 use super::{Controls, Goal};
 use crate::entity::mob::Mob;
-use pumpkin_data::entity::EntityType;
+use sculith_data::entity::EntityType;
 use std::sync::Weak;
 
 pub struct InteractGoal {

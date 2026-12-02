@@ -6,14 +6,14 @@ use std::sync::{
 };
 
 use crossbeam::atomic::AtomicCell;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::Sound;
-use pumpkin_data::tag::{self, Taggable};
-use pumpkin_data::world::WorldEvent;
-use pumpkin_nbt::compound::NbtCompound;
-use pumpkin_nbt::tag::NbtTag;
 use rand::RngExt;
+use sculith_data::entity::EntityType;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::Sound;
+use sculith_data::tag::{self, Taggable};
+use sculith_data::world::WorldEvent;
+use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::tag::NbtTag;
 use sculith_protocol::codec::var_int::VarInt;
 use uuid::Uuid;
 
@@ -225,7 +225,7 @@ impl FoxEntity {
         self.variant.store(variant.id(), Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
-            pumpkin_data::tracked_data::fox::TYPE_ID,
+            sculith_data::tracked_data::fox::TYPE_ID,
             VarInt(variant.id()),
         );
     }
@@ -243,7 +243,7 @@ impl FoxEntity {
         };
         self.flags.store(new_flags, Ordering::Relaxed);
         let entity = self.get_entity();
-        entity.set_synced_data(pumpkin_data::tracked_data::fox::FLAGS_ID, new_flags);
+        entity.set_synced_data(sculith_data::tracked_data::fox::FLAGS_ID, new_flags);
     }
 
     #[must_use]
@@ -430,9 +430,9 @@ fn is_thundering(world: &World) -> bool {
 impl Mob for FoxEntity {
     fn can_dispenser_equip_into_slot(
         &self,
-        slot: &pumpkin_data::data_component_impl::EquipmentSlot,
+        slot: &sculith_data::data_component_impl::EquipmentSlot,
     ) -> bool {
-        *slot == pumpkin_data::data_component_impl::EquipmentSlot::MAIN_HAND
+        *slot == sculith_data::data_component_impl::EquipmentSlot::MAIN_HAND
             && self.mob_entity.can_pick_up_loot()
     }
 
@@ -572,14 +572,14 @@ impl Mob for FoxEntity {
         let entity = self.get_entity();
         let is_baby = entity.age.load(Ordering::Relaxed) < 0;
         if is_baby {
-            entity.set_synced_data(pumpkin_data::tracked_data::fox::BABY_ID, true);
+            entity.set_synced_data(sculith_data::tracked_data::fox::BABY_ID, true);
         }
         entity.set_synced_data(
-            pumpkin_data::tracked_data::fox::TYPE_ID,
+            sculith_data::tracked_data::fox::TYPE_ID,
             VarInt(self.get_variant().id()),
         );
         entity.set_synced_data(
-            pumpkin_data::tracked_data::fox::FLAGS_ID,
+            sculith_data::tracked_data::fox::FLAGS_ID,
             self.flags.load(Ordering::Relaxed),
         );
     }

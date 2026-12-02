@@ -1,13 +1,13 @@
 use std::sync::Arc;
 
-use pumpkin_data::{
+use rand::RngExt;
+use sculith_data::{
     Block, BlockDirection, BlockStateId,
     block_properties::ChorusFlowerLikeProperties,
     tag::{self, Taggable},
     world::WorldEvent,
 };
-use pumpkin_macros::pumpkin_block;
-use rand::RngExt;
+use sculith_macros::sculith_block;
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 use sculith_world::{
     tick::TickPriority,
@@ -33,7 +33,7 @@ const HORIZONTAL_DIRECTIONS: [BlockDirection; 4] = [
     BlockDirection::East,
 ];
 
-#[pumpkin_block("minecraft:chorus_flower")]
+#[sculith_block("minecraft:chorus_flower")]
 pub struct ChorusFlowerBlock;
 
 impl BlockBehaviour for ChorusFlowerBlock {

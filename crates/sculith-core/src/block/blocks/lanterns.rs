@@ -4,15 +4,15 @@ use crate::block::{
     PathComputationType, RandomTickArgs, can_support_center,
 };
 use crate::entity::EntityBase;
-use pumpkin_data::block_properties::{Facing, LanternLikeProperties};
-use pumpkin_data::fluid::Fluid;
-use pumpkin_data::{Block, BlockDirection, BlockState, BlockStateId};
-use pumpkin_macros::pumpkin_block_from_tag;
+use sculith_data::block_properties::{Facing, LanternLikeProperties};
+use sculith_data::fluid::Fluid;
+use sculith_data::{Block, BlockDirection, BlockState, BlockStateId};
+use sculith_macros::sculith_block_from_tag;
 use sculith_util::math::position::BlockPos;
 use sculith_world::tick::TickPriority;
 use sculith_world::world::BlockAccessor;
 
-#[pumpkin_block_from_tag("minecraft:lanterns")]
+#[sculith_block_from_tag("minecraft:lanterns")]
 pub struct LanternBlock;
 
 impl BlockBehaviour for LanternBlock {

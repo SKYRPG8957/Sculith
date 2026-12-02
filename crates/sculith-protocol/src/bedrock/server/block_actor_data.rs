@@ -1,7 +1,7 @@
 use std::io::Error;
 
-use pumpkin_macros::packet;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_macros::packet;
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
 
 /// Synchronizes block-actor updates from the client, such as edited sign text.
 #[derive(PacketRead)]
-#[packet(pumpkin_data::bedrock_packet::BLOCK_ACTOR_DATA)]
+#[packet(sculith_data::bedrock_packet::BLOCK_ACTOR_DATA)]
 pub struct SBlockActorData {
     /// World coordinates of the block entity being updated.
     pub block_position: BlockPos,

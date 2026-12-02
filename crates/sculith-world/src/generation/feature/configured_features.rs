@@ -82,19 +82,19 @@ use crate::generation::proto_chunk::GenerationCache;
 use crate::world::WorldPortalExt;
 
 pub static CONFIGURED_FEATURES: LazyLock<
-    HashMap<pumpkin_data::configured_feature::ConfiguredFeature, ConfiguredFeature>,
+    HashMap<sculith_data::configured_feature::ConfiguredFeature, ConfiguredFeature>,
 > = LazyLock::new(build_configured_features);
 
 pub static BONE_MEAL_FEATURES: LazyLock<
-    HashSet<pumpkin_data::configured_feature::ConfiguredFeature>,
+    HashSet<sculith_data::configured_feature::ConfiguredFeature>,
 > = LazyLock::new(|| {
-    pumpkin_data::tag::get_tag_values(
-        pumpkin_data::tag::RegistryKey::WorldgenConfiguredFeature,
+    sculith_data::tag::get_tag_values(
+        sculith_data::tag::RegistryKey::WorldgenConfiguredFeature,
         "minecraft:can_spawn_from_bone_meal",
     )
     .into_iter()
     .flatten()
-    .filter_map(|name| pumpkin_data::configured_feature::ConfiguredFeature::from_name(name))
+    .filter_map(|name| sculith_data::configured_feature::ConfiguredFeature::from_name(name))
     .collect()
 });
 
@@ -182,7 +182,7 @@ impl ConfiguredFeature {
         block_registry: &dyn WorldPortalExt,
         min_y: i8,
         height: u16,
-        feature_name: pumpkin_data::placed_feature::PlacedFeature, // This placed feature
+        feature_name: sculith_data::placed_feature::PlacedFeature, // This placed feature
         random: &mut RandomGenerator,
         pos: BlockPos,
     ) -> bool {
@@ -543,7 +543,7 @@ impl ConfiguredFeature {
 
 // generated code is now placed alongside other codegen outputs
 // in `src/generated` so we don’t hide it deep under `generation/feature`.
-include!("../../../../pumpkin-data/src/generated/configured_features_generated.rs");
+include!("../../../../sculith-data/src/generated/configured_features_generated.rs");
 
 #[cfg(test)]
 mod tests {
@@ -572,8 +572,8 @@ mod tests {
 
     #[test]
     fn bonemeal_features_use_tag_output() {
-        let tag_values = pumpkin_data::tag::get_tag_values(
-            pumpkin_data::tag::RegistryKey::WorldgenConfiguredFeature,
+        let tag_values = sculith_data::tag::get_tag_values(
+            sculith_data::tag::RegistryKey::WorldgenConfiguredFeature,
             "minecraft:can_spawn_from_bone_meal",
         );
         assert!(tag_values.is_some());

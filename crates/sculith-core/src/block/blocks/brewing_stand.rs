@@ -10,14 +10,14 @@ use crate::block::{
 };
 
 use crate::block::entities::brewing_stand::BrewingStandBlockEntity;
-use pumpkin_data::BlockState;
-use pumpkin_data::translation;
-use pumpkin_inventory::Inventory;
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
-use pumpkin_inventory::screen_handler::{
+use sculith_data::BlockState;
+use sculith_data::translation;
+use sculith_inventory::Inventory;
+use sculith_inventory::player::player_inventory::PlayerInventory;
+use sculith_inventory::screen_handler::{
     InventoryPlayer, ScreenHandlerFactory, SharedScreenHandler,
 };
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 use sculith_util::text::TextComponent;
 
 struct BrewingScreenFactory(
@@ -33,19 +33,19 @@ impl ScreenHandlerFactory for BrewingScreenFactory {
         _player: &dyn InventoryPlayer,
     ) -> Option<SharedScreenHandler> {
         let inventory = self.0.clone();
-        pumpkin_inventory::brewing::create_brewing(sync_id, player_inventory, inventory, &self.1)
+        sculith_inventory::brewing::create_brewing(sync_id, player_inventory, inventory, &self.1)
             .map(|handler| Arc::new(Mutex::new(handler)) as SharedScreenHandler)
     }
 
     fn get_display_name(&self) -> TextComponent {
-        pumpkin_macros::translate_cross!(
+        sculith_macros::translate_cross!(
             translation::java::CONTAINER_BREWING,
             translation::bedrock::CONTAINER_BREWING
         )
     }
 }
 
-#[pumpkin_block("minecraft:brewing_stand")]
+#[sculith_block("minecraft:brewing_stand")]
 pub struct BrewingStandBlock;
 
 impl BlockBehaviour for BrewingStandBlock {
@@ -58,8 +58,8 @@ impl BlockBehaviour for BrewingStandBlock {
             player: args.player,
         }) {
             args.player.increment_stat(
-                pumpkin_data::statistic::StatisticCategory::Custom,
-                pumpkin_data::statistic::CustomStatistic::InteractWithBrewingstand as i32,
+                sculith_data::statistic::StatisticCategory::Custom,
+                sculith_data::statistic::CustomStatistic::InteractWithBrewingstand as i32,
                 1,
             );
             args.player

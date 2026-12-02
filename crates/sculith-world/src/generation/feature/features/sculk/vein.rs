@@ -1,11 +1,11 @@
 //! Sculk-vein spreading across surfaces (multiface growth).
 
-use pumpkin_data::Block;
-use pumpkin_data::BlockDirection;
-use pumpkin_data::BlockId;
-use pumpkin_data::BlockState;
-use pumpkin_data::BlockStateId;
-use pumpkin_data::block_properties::GlowLichenLikeProperties;
+use sculith_data::Block;
+use sculith_data::BlockDirection;
+use sculith_data::BlockId;
+use sculith_data::BlockState;
+use sculith_data::BlockStateId;
+use sculith_data::block_properties::GlowLichenLikeProperties;
 use sculith_util::math::position::BlockPos;
 use sculith_util::random::RandomGenerator;
 use sculith_util::random::RandomImpl;
@@ -519,7 +519,7 @@ mod tests {
         use crate::generation::feature::features::sculk::ProtoChunkSculkView;
         use crate::generation::get_world_gen;
         use crate::generation::proto_chunk::ProtoChunk;
-        use pumpkin_data::dimension::Dimension;
+        use sculith_data::dimension::Dimension;
         use sculith_util::world_seed::Seed;
 
         let world_gen = get_world_gen(

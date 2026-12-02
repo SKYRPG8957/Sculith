@@ -1,10 +1,10 @@
 use crate::entity::player::Player;
 use crate::entity::{Entity, EntityBase, living::LivingEntity};
 use crate::world::World;
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag::Taggable;
+use sculith_data::entity::EntityType;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag::Taggable;
 use sculith_util::math::boundingbox::{BoundingBox, EntityDimensions};
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
@@ -94,7 +94,7 @@ impl EntityBase for LeashKnotEntity {
     fn tick(&self, _caller: &dyn EntityBase, _server: &Server) {
         let world = self.entity.world.load();
         let block = world.get_block(&self.entity.block_pos.load());
-        if !block.has_tag(&pumpkin_data::tag::Block::MINECRAFT_FENCES) {
+        if !block.has_tag(&sculith_data::tag::Block::MINECRAFT_FENCES) {
             let knot_id = self.entity.entity_id;
             let search_dim = EntityDimensions {
                 width: 32.0,
@@ -121,9 +121,9 @@ impl EntityBase for LeashKnotEntity {
 
                 if is_attached_to_knot {
                     ent.unleash();
-                    let lead_item = pumpkin_data::item_stack::ItemStack::new(
+                    let lead_item = sculith_data::item_stack::ItemStack::new(
                         1,
-                        &pumpkin_data::item::Item::LEAD,
+                        &sculith_data::item::Item::LEAD,
                     );
                     world.drop_stack(&ent.block_pos.load(), lead_item);
                 }

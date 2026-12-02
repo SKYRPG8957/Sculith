@@ -481,19 +481,19 @@ impl<'a> PacketReadSlice<'a> for Cow<'a, str> {
     }
 }
 
-impl PacketRead for pumpkin_nbt::compound::NbtCompound {
+impl PacketRead for sculith_nbt::compound::NbtCompound {
     fn read<R: Read>(reader: &mut R) -> Result<Self, Error> {
-        pumpkin_nbt::Nbt::read_bedrock(reader)
+        sculith_nbt::Nbt::read_bedrock(reader)
             .map(|nbt| nbt.root_tag)
             .map_err(|error| Error::new(ErrorKind::InvalidData, error))
     }
 }
 
-impl<'a> PacketReadSlice<'a> for pumpkin_nbt::compound::NbtCompound {
+impl<'a> PacketReadSlice<'a> for sculith_nbt::compound::NbtCompound {
     fn read_slice(buf: &mut &'a [u8]) -> Result<Self, Error> {
         let mut cursor = std::io::Cursor::new(*buf);
-        let mut helper = pumpkin_nbt::deserializer::NbtReadHelperBedrock::new(&mut cursor);
-        let nbt = pumpkin_nbt::Nbt::read(&mut helper)
+        let mut helper = sculith_nbt::deserializer::NbtReadHelperBedrock::new(&mut cursor);
+        let nbt = sculith_nbt::Nbt::read(&mut helper)
             .map_err(|e| Error::new(ErrorKind::InvalidData, e.to_string()))?;
         let pos = cursor.position() as usize;
         *buf = &buf[pos..];

@@ -2,12 +2,12 @@ use std::any::Any;
 use std::sync::Arc;
 use std::sync::RwLock;
 
-use pumpkin_data::{item_stack::ItemStack, screen::WindowType};
-use pumpkin_inventory::inventory::SimpleInventory;
-use pumpkin_inventory::player::player_inventory::PlayerInventory;
-use pumpkin_inventory::screen_handler::{InventoryPlayer, ScreenHandler, ScreenHandlerBehaviour};
-use pumpkin_inventory::slot::{NormalSlot, Slot};
-use pumpkin_inventory::{Clearable, Inventory};
+use sculith_data::{item_stack::ItemStack, screen::WindowType};
+use sculith_inventory::inventory::SimpleInventory;
+use sculith_inventory::player::player_inventory::PlayerInventory;
+use sculith_inventory::screen_handler::{InventoryPlayer, ScreenHandler, ScreenHandlerBehaviour};
+use sculith_inventory::slot::{NormalSlot, Slot};
+use sculith_inventory::{Clearable, Inventory};
 use sculith_util::text::TextComponent;
 
 pub struct PluginGui {
@@ -278,13 +278,13 @@ impl ScreenHandler for PluginScreenHandler {
 mod tests {
     use std::sync::Mutex;
 
-    use pumpkin_data::{
+    use sculith_data::{
         data_component_impl::{BundleContentsImpl, EquipmentSlot},
         item::Item,
         sound::Sound,
         statistic::StatisticCategory,
     };
-    use pumpkin_inventory::entity_equipment::EntityEquipment;
+    use sculith_inventory::entity_equipment::EntityEquipment;
     use sculith_protocol::java::{
         client::play::{
             CSetContainerContent, CSetContainerProperty, CSetContainerSlot, CSetCursorItem,

@@ -9,18 +9,18 @@ use crate::block::{
 use crate::entity::EntityBase;
 use crate::entity::player::Player;
 use crate::world::World;
-use pumpkin_data::block_properties::HorizontalFacing;
-use pumpkin_data::sound::{Sound, SoundCategory};
-use pumpkin_data::tag;
-use pumpkin_data::tag::Taggable;
-use pumpkin_data::{Block, BlockState, BlockStateId};
-use pumpkin_macros::pumpkin_block_from_tag;
+use sculith_data::block_properties::HorizontalFacing;
+use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::tag;
+use sculith_data::tag::Taggable;
+use sculith_data::{Block, BlockState, BlockStateId};
+use sculith_macros::sculith_block_from_tag;
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::BlockFlags;
 
 use super::BlockToggle;
 
-type FenceGateProperties = pumpkin_data::block_properties::OakFenceGateLikeProperties;
+type FenceGateProperties = sculith_data::block_properties::OakFenceGateLikeProperties;
 
 fn get_sound(block: &Block, open: bool) -> Sound {
     match (block, open) {
@@ -72,7 +72,7 @@ pub(crate) fn manual_fence_gate_toggle(
     ))
 }
 
-#[pumpkin_block_from_tag("minecraft:fence_gates")]
+#[sculith_block_from_tag("minecraft:fence_gates")]
 pub struct FenceGateBlock;
 
 impl BlockBehaviour for FenceGateBlock {
@@ -136,9 +136,9 @@ impl BlockBehaviour for FenceGateBlock {
                     *args.position,
                 );
                 let game_event = if powered {
-                    pumpkin_data::game_event::GameEvent::BlockOpen
+                    sculith_data::game_event::GameEvent::BlockOpen
                 } else {
-                    pumpkin_data::game_event::GameEvent::BlockClose
+                    sculith_data::game_event::GameEvent::BlockClose
                 };
                 args.world
                     .emit_game_event(game_event.name(), args.position.to_centered_f64());

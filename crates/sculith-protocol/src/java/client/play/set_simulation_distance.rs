@@ -2,8 +2,8 @@ use crate::{
     ClientPacket, ServerPacket, VarInt,
     ser::{NetworkReadExt, NetworkWriteExt, ReadingError, WritingError},
 };
-use pumpkin_data::packet::clientbound::play::SET_SIMULATION_DISTANCE;
-use pumpkin_macros::java_packet;
+use sculith_data::packet::clientbound::play::SET_SIMULATION_DISTANCE;
+use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
 
 #[java_packet(SET_SIMULATION_DISTANCE)]

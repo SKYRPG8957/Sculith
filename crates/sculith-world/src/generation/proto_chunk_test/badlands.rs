@@ -2,7 +2,7 @@ use crate::generation::{
     generator::WorldGenerator, get_world_gen, proto_chunk::ProtoChunk,
     surface::terrain::SurfaceTerrainBuilder,
 };
-use pumpkin_data::{Block, dimension::Dimension};
+use sculith_data::{Block, dimension::Dimension};
 use sculith_util::{math::vector3::Vector3, random::xoroshiro128::Xoroshiro, world_seed::Seed};
 
 use super::surface_biomes;

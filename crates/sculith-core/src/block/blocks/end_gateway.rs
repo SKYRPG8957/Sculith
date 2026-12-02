@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
-use pumpkin_macros::pumpkin_block;
+use sculith_macros::sculith_block;
 
 use crate::block::entities::end_gateway::EndGatewayBlockEntity;
 use crate::block::{BlockBehaviour, OnEntityCollisionArgs, OnSyncedBlockEventArgs, PlacedArgs};
 
-#[pumpkin_block("minecraft:end_gateway")]
+#[sculith_block("minecraft:end_gateway")]
 pub struct EndGatewayBlock;
 
 impl BlockBehaviour for EndGatewayBlock {

@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::entity::EntityStatus;
-use pumpkin_data::sound::Sound;
+use sculith_data::damage::DamageType;
+use sculith_data::entity::EntityStatus;
+use sculith_data::sound::Sound;
 use sculith_protocol::bedrock::server::ActorEventID;
 
 use crate::{
@@ -33,12 +33,12 @@ impl EvokerFangsEntity {
 }
 
 impl EntityBase for EvokerFangsEntity {
-    fn write_custom_nbt(&self, nbt: &mut pumpkin_nbt::compound::NbtCompound) {
+    fn write_custom_nbt(&self, nbt: &mut sculith_nbt::compound::NbtCompound) {
         nbt.put_int("Warmup", self.warmup_delay_ticks.load(Ordering::Relaxed));
         self.owner.write_nbt(nbt, "Owner");
     }
 
-    fn read_custom_nbt(&self, nbt: &pumpkin_nbt::compound::NbtCompound) {
+    fn read_custom_nbt(&self, nbt: &sculith_nbt::compound::NbtCompound) {
         if let Some(warmup) = nbt.get_int("Warmup") {
             self.warmup_delay_ticks.store(warmup, Ordering::Relaxed);
         }

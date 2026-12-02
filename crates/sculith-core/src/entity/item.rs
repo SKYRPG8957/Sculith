@@ -3,14 +3,14 @@ use crate::entity::player::statistics::StatisticCategory;
 use crate::server::Server;
 use crate::world::World;
 use core::f32;
-use pumpkin_data::damage::DamageType;
-use pumpkin_data::data_component_impl::{BundleContentsImpl, ContainerImpl};
-use pumpkin_data::entity::EntityType;
-use pumpkin_data::game_event::GameEvent;
-use pumpkin_data::item::Item;
-use pumpkin_data::item_stack::ItemStack;
-use pumpkin_data::tag::Taggable;
-use pumpkin_nbt::compound::NbtCompound;
+use sculith_data::damage::DamageType;
+use sculith_data::data_component_impl::{BundleContentsImpl, ContainerImpl};
+use sculith_data::entity::EntityType;
+use sculith_data::game_event::GameEvent;
+use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
+use sculith_data::tag::Taggable;
+use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::bedrock::client::CAddItemActor;
 use sculith_protocol::bedrock::network_item::ItemStackWrapper;
 use sculith_protocol::bedrock::server::actor_event::{ActorEventID, SActorEvent};
@@ -181,7 +181,7 @@ impl ItemEntity {
     pub fn new_empty(entity: Entity) -> Self {
         Self {
             entity,
-            item_stack: Mutex::new(ItemStack::new(1, &pumpkin_data::item::Item::AIR)),
+            item_stack: Mutex::new(ItemStack::new(1, &sculith_data::item::Item::AIR)),
             item_age: AtomicU32::new(0),
             clock: Mutex::default(),
             thrower: crossbeam::atomic::AtomicCell::new(None),
@@ -498,7 +498,7 @@ impl ItemEntity {
     ) -> Option<RegionalActorDelivery> {
         let mut sent = None;
         self.entity.synched_data.try_publish_value(
-            pumpkin_data::tracked_data::item::ITEM,
+            sculith_data::tracked_data::item::ITEM,
             ItemStackSerializer::from(stack),
             |metadata| {
                 let delivery = publish(metadata)?;
@@ -922,12 +922,12 @@ impl ItemEntity {
 
     pub(crate) fn java_item_spawn_metadata(&self, stack: ItemStack) -> Option<CSetEntityMetadata> {
         let metadata = Metadata::new(
-            pumpkin_data::tracked_data::item::ITEM,
+            sculith_data::tracked_data::item::ITEM,
             ItemStackSerializer::from(stack),
         );
         let mut data = Vec::new();
         metadata
-            .write(&mut data, &pumpkin_data::packet::CURRENT_MC_VERSION)
+            .write(&mut data, &sculith_data::packet::CURRENT_MC_VERSION)
             .ok()?;
         data.push(255);
         Some(CSetEntityMetadata::new(
@@ -943,7 +943,7 @@ impl EntityBase for ItemEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .item
-            .has_tag(&pumpkin_data::tag::Item::MINECRAFT_DAMPENS_VIBRATIONS)
+            .has_tag(&sculith_data::tag::Item::MINECRAFT_DAMPENS_VIBRATIONS)
     }
 
     /// Vanilla `ItemEntity.getOwner`: the thrower.
@@ -996,7 +996,7 @@ impl EntityBase for ItemEntity {
 
     fn init_data_tracker(&self) {
         self.entity.set_synced_data(
-            pumpkin_data::tracked_data::item::ITEM,
+            sculith_data::tracked_data::item::ITEM,
             ItemStackSerializer::from(
                 self.item_stack
                     .lock()
@@ -1220,11 +1220,11 @@ impl EntityBase for ItemEntity {
 #[cfg(test)]
 mod tests {
     use super::{ActorClock, ActorTickOwner, ItemEntity, TickDeadline};
-    use pumpkin_data::data_component_impl::{CustomDataImpl, CustomNameImpl};
-    use pumpkin_data::item::Item;
-    use pumpkin_data::item_stack::ItemStack;
-    use pumpkin_data::{Enchantment, damage::DamageType};
-    use pumpkin_nbt::compound::NbtCompound;
+    use sculith_data::data_component_impl::{CustomDataImpl, CustomNameImpl};
+    use sculith_data::item::Item;
+    use sculith_data::item_stack::ItemStack;
+    use sculith_data::{Enchantment, damage::DamageType};
+    use sculith_nbt::compound::NbtCompound;
     use sculith_util::text::TextComponent;
     use std::time::{Duration, Instant};
 

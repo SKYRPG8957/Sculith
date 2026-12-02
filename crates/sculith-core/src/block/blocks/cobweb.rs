@@ -1,10 +1,10 @@
 use crate::block::{BlockBehaviour, OnEntityCollisionArgs};
 use crate::entity::EntityBase;
-use pumpkin_data::effect::StatusEffect;
-use pumpkin_macros::pumpkin_block;
+use sculith_data::effect::StatusEffect;
+use sculith_macros::sculith_block;
 use sculith_util::math::vector3::Vector3;
 
-#[pumpkin_block(Block::COBWEB)]
+#[sculith_block(Block::COBWEB)]
 pub struct CobwebBlock;
 
 impl BlockBehaviour for CobwebBlock {

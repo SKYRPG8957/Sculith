@@ -2,8 +2,8 @@ use std::any::Any;
 
 use crate::entity::player::Player;
 use crate::item::{ItemBehaviour, ItemMetadata};
-use pumpkin_data::item::Item;
-use pumpkin_data::statistic::StatisticCategory;
+use sculith_data::item::Item;
+use sculith_data::statistic::StatisticCategory;
 use sculith_util::Hand;
 
 pub struct WritableBookItem;

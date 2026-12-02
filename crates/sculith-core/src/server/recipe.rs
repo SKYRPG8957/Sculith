@@ -1,6 +1,6 @@
 use std::sync::RwLock;
 
-use pumpkin_inventory::crafting::recipe_provider::RecipeProvider;
+use sculith_inventory::crafting::recipe_provider::RecipeProvider;
 pub use sculith_protocol::codec::recipe::DynamicRecipe;
 
 pub struct RecipeManager {

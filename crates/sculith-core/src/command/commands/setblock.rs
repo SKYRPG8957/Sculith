@@ -1,6 +1,6 @@
 use std::sync::LazyLock;
 
-use pumpkin_data::translation;
+use sculith_data::translation;
 use sculith_util::PermissionLvl;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use sculith_util::text::TextComponent;
@@ -78,8 +78,8 @@ impl CommandExecutor for SetBlockExecutor {
         world.flush_block_updates();
         context.source.send_feedback(
             TextComponent::translate_cross(
-                pumpkin_data::translation::java::COMMANDS_SETBLOCK_SUCCESS,
-                pumpkin_data::translation::bedrock::COMMANDS_SETBLOCK_SUCCESS,
+                sculith_data::translation::java::COMMANDS_SETBLOCK_SUCCESS,
+                sculith_data::translation::bedrock::COMMANDS_SETBLOCK_SUCCESS,
                 [
                     TextComponent::text(pos.0.x.to_string()),
                     TextComponent::text(pos.0.y.to_string()),

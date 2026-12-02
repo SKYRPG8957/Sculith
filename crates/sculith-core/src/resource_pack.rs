@@ -9,8 +9,8 @@ use std::{
 };
 
 use bytes::Bytes;
-use pumpkin_nbt::{Nbt, NbtCompound, deserializer::NbtReadHelperBedrock, tag::NbtTag};
 use sculith_config::{AdvancedConfiguration, resource_pack::BedrockPack};
+use sculith_nbt::{Nbt, NbtCompound, deserializer::NbtReadHelperBedrock, tag::NbtTag};
 pub use sculith_packs::bundle::PackEdit;
 use sculith_packs::{
     ModelMapping, SoundMapping,
@@ -377,7 +377,7 @@ impl SharedPack {
             tokio::task::spawn_blocking(move || {
                 let mut data = Vec::new();
                 encoder.write_game_packet(
-                    pumpkin_data::bedrock_packet::RESOURCE_PACK_CHUNK_DATA as u16,
+                    sculith_data::bedrock_packet::RESOURCE_PACK_CHUNK_DATA as u16,
                     SubClient::Main,
                     SubClient::Main,
                     &body,
