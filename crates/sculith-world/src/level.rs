@@ -112,29 +112,38 @@ fn apply_regional_chunk_tick<R>(
 
     // Retain the loaded-map references as well as the read locks. Acquiring a
     // shard or palette never waits while another palette is held.
-    let mut neighbors = Vec::with_capacity(8);
-    for dx in -1..=1 {
-        for dz in -1..=1 {
-            let pos = source.add_raw(dx, dz);
-            if pos != source
-                && owns(pos)
-                && let TryResult::Present(neighbor) = loaded.try_get(&pos)
-            {
-                neighbors.push(neighbor);
-            }
+    let neighbors = [
+        (-1, -1),
+        (-1, 0),
+        (-1, 1),
+        (0, -1),
+        (0, 1),
+        (1, -1),
+        (1, 0),
+        (1, 1),
+    ]
+    .map(|(dx, dz)| {
+        let pos = source.add_raw(dx, dz);
+        if owns(pos)
+            && let TryResult::Present(neighbor) = loaded.try_get(&pos)
+        {
+            Some(neighbor)
+        } else {
+            None
         }
-    }
-    let palettes: Vec<_> = neighbors
-        .iter()
-        .filter_map(|chunk| {
-            let sections = &chunk.section;
-            let palettes = sections.block_sections.try_read()?;
-            Some((*chunk.key(), sections, palettes))
-        })
-        .collect();
+    });
+    let palettes = neighbors.each_ref().map(|neighbor| {
+        let chunk = neighbor.as_ref()?;
+        let sections = &chunk.section;
+        let palettes = sections.block_sections.try_read()?;
+        Some((*chunk.key(), sections, palettes))
+    });
     let read_neighbor = |position: BlockPos| {
         let (pos, relative) = position.chunk_and_chunk_relative_position();
-        let (_, sections, palettes) = palettes.iter().find(|(chunk, ..)| *chunk == pos)?;
+        let (_, sections, palettes) = palettes
+            .iter()
+            .flatten()
+            .find(|(chunk, ..)| *chunk == pos)?;
         sections.read_block_from_palettes(palettes, relative)
     };
     apply(&chunk, &read_neighbor, &can_commit)
