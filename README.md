@@ -16,8 +16,6 @@
 
 Sculith is a customizable Rust Minecraft server built around a single **Bedrock-first simulation** shared by Bedrock Edition and unmodified Java Edition clients. It is designed for custom multiplayer servers with region-aware parallel execution, Rust native and WebAssembly plugins, and shared cross-edition resources without requiring client mods.
 
-Sculith builds on the foundation of Pumpkin; see [UPSTREAM.md](UPSTREAM.md) for upstream history and attribution.
-
 ## Key Features
 
 - **Bedrock-first shared simulation**: One authoritative world, entity, inventory, and game-rule state shared between Bedrock (`1.26.63`, protocol `2225`) and unmodified Java (`26.3`) clients.
