@@ -1,0 +1,170 @@
+name: Attach Windows Alpha
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful Package Windows run ID
+        required: true
+        type: string
+      tag:
+        description: Existing alpha prerelease draft tag
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: attach-windows-alpha-${{ inputs.tag }}
+
+jobs:
+  attach:
+    if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PACKAGE_RUN_ID: ${{ inputs.run_id }}
+      ALPHA_TAG: ${{ inputs.tag }}
+      PACKAGE_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - name: Verify package run and release draft
+        id: validate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:PACKAGE_RUN_ID -cnotmatch '\A[1-9][0-9]*\z' -or
+              $env:ALPHA_TAG -cnotmatch '\Av[0-9]+\.[0-9]+\.[0-9]+-alpha\.[1-9][0-9]*\z') {
+              throw 'Expected a numeric run ID and a versioned alpha tag.'
+          }
+
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:PACKAGE_RUN_ID" | ConvertFrom-Json
+          if ($run.repository.full_name -cne $env:GITHUB_REPOSITORY -or
+              $run.head_repository.full_name -cne $env:GITHUB_REPOSITORY -or
+              $run.head_branch -cne $env:PACKAGE_BRANCH -or
+              $run.path -cne '.github/workflows/package-windows.yml' -or
+              $run.event -cne 'workflow_dispatch' -or $run.status -cne 'completed' -or
+              $run.conclusion -cne 'success' -or $run.head_sha -cnotmatch '\A[0-9a-f]{40}\z') {
+              throw 'Expected a successful Package Windows run from this repository.'
+          }
+
+          $draft = gh release view $env:ALPHA_TAG --repo $env:GITHUB_REPOSITORY --json apiUrl | ConvertFrom-Json
+          $releaseId = [long] ([uri] $draft.apiUrl).Segments[-1]
+          $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/$releaseId" | ConvertFrom-Json
+          if ($release.tag_name -cne $env:ALPHA_TAG -or -not $release.draft -or
+              -not $release.prerelease -or $release.target_commitish -cne $run.head_sha -or
+              @($release.assets).Count -ne 0) {
+              throw 'Expected an empty alpha prerelease draft targeting the package SHA.'
+          }
+          $refs = gh api "repos/$env:GITHUB_REPOSITORY/git/matching-refs/tags/$env:ALPHA_TAG" | ConvertFrom-Json
+          if ($refs.ref -ccontains "refs/tags/$env:ALPHA_TAG") {
+              $commit = gh api "repos/$env:GITHUB_REPOSITORY/commits/$env:ALPHA_TAG" | ConvertFrom-Json
+              if ($commit.sha -cne $run.head_sha) {
+                  throw 'The existing tag does not resolve to the package SHA.'
+              }
+          }
+          "revision=$($run.head_sha)" >> $env:GITHUB_OUTPUT
+          "release_id=$releaseId" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.validate.outputs.revision }}
+          path: packaged-source
+          persist-credentials: false
+
+      - name: Download the successful run artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_REVISION: ${{ steps.validate.outputs.revision }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          gh run download $env:PACKAGE_RUN_ID --repo $env:GITHUB_REPOSITORY `
+            --name "sculith-windows-x64-$env:PACKAGE_REVISION" `
+            --dir (Join-Path $env:RUNNER_TEMP 'incoming')
+
+      - name: Verify executable and package with Windows PowerShell smoke
+        env:
+          PACKAGE_REVISION: ${{ steps.validate.outputs.revision }}
+        run: |
+          $revision = $env:PACKAGE_REVISION
+          $name = "sculith-windows-x64-$($revision.Substring(0, 12)).zip"
+          $archive = Join-Path $env:RUNNER_TEMP "incoming/$name"
+          $hash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ((Get-Content -LiteralPath "$archive.sha256" -Raw -Encoding ascii).TrimEnd("`r", "`n") -cne "$hash  $name") {
+              throw 'Original Windows archive or checksum filename did not match.'
+          }
+
+          $binary = Join-Path $env:RUNNER_TEMP 'sculith.exe'
+          $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+          try {
+              $source = @($zip.Entries | Where-Object { $_.FullName -ieq 'SOURCE.txt' })
+              $executable = @($zip.Entries | Where-Object { $_.FullName -ieq 'sculith.exe' })
+              if ($source.Count -ne 1 -or $source[0].FullName -cne 'SOURCE.txt' -or
+                  $source[0].Length -gt 4096 -or $executable.Count -ne 1 -or
+                  $executable[0].FullName -cne 'sculith.exe' -or $executable[0].Length -le 0) {
+                  throw 'Expected unique root SOURCE.txt and sculith.exe.'
+              }
+              $reader = [IO.StreamReader]::new($source[0].Open())
+              try {
+                  $sourceLines = $reader.ReadToEnd() -split '\r?\n'
+              }
+              finally {
+                  $reader.Dispose()
+              }
+              if ($sourceLines -cnotcontains "Source revision $revision" -or
+                  $sourceLines -cnotcontains "Source archive https://github.com/$env:GITHUB_REPOSITORY/archive/$revision.zip") {
+                  throw 'Archive source metadata did not match the successful run.'
+              }
+              [IO.Compression.ZipFileExtensions]::ExtractToFile($executable[0], $binary, $false)
+          }
+          finally {
+              $zip.Dispose()
+          }
+
+          $packager = 'packaged-source/tools/windows'
+          foreach ($script in @('package.ps1', 'test-package.ps1')) {
+              Copy-Item -LiteralPath "tools/windows/$script" -Destination (Join-Path $packager $script)
+          }
+          & (Join-Path $packager 'package.ps1') -BinaryPath $binary -Revision $revision `
+            -OutputDirectory (Join-Path $env:RUNNER_TEMP 'verified')
+
+      - name: Attach the verified ZIP and checksum to the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PACKAGE_REVISION: ${{ steps.validate.outputs.revision }}
+          RELEASE_ID: ${{ steps.validate.outputs.release_id }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $endpoint = "repos/$env:GITHUB_REPOSITORY/releases/$env:RELEASE_ID"
+          $release = gh api $endpoint | ConvertFrom-Json
+          if ($release.tag_name -cne $env:ALPHA_TAG -or -not $release.draft -or
+              -not $release.prerelease -or $release.target_commitish -cne $env:PACKAGE_REVISION -or
+              @($release.assets).Count -ne 0) {
+              throw 'Alpha release draft changed during verification.'
+          }
+
+          $archive = Join-Path $env:RUNNER_TEMP "verified/sculith-windows-x64-$($env:PACKAGE_REVISION.Substring(0, 12)).zip"
+          gh release upload $env:ALPHA_TAG $archive "$archive.sha256" --repo $env:GITHUB_REPOSITORY
+
+          $attached = gh api $endpoint | ConvertFrom-Json
+          if (-not $attached.draft -or -not $attached.prerelease -or @($attached.assets).Count -ne 2) {
+              throw 'Expected exactly two assets on the original prerelease draft.'
+          }
+          foreach ($path in @($archive, "$archive.sha256")) {
+              $file = Get-Item -LiteralPath $path
+              $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+              $matching = @($attached.assets | Where-Object {
+                  $_.name -ceq $file.Name -and $_.size -eq $file.Length -and $_.digest -ceq "sha256:$hash"
+              })
+              if ($matching.Count -ne 1) {
+                  throw "Uploaded asset metadata does not match $($file.Name)."
+              }
+          }
