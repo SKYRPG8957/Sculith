@@ -542,6 +542,13 @@ impl ChargedProjectilesImpl {
         }
         Some(Self { projectiles })
     }
+
+    pub fn projectile_stacks(&self) -> impl Iterator<Item = crate::item_stack::ItemStack> + '_ {
+        self.projectiles
+            .iter()
+            .filter_map(crate::item_stack::ItemStack::read_item_stack)
+            .filter(|stack| !stack.is_empty())
+    }
 }
 impl DataComponentImpl for ChargedProjectilesImpl {
     fn write_data(&self) -> NbtTag {

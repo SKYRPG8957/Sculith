@@ -11,6 +11,7 @@ use sculith_data::item::Item;
 use sculith_data::item_stack::ItemStack;
 use sculith_data::sound::{Sound, SoundCategory};
 use sculith_data::statistic::StatisticCategory;
+use sculith_inventory::player::player_inventory::PlayerInventory;
 use sculith_util::{GameMode, Hand};
 
 pub struct CrossbowItem;
@@ -162,7 +163,7 @@ impl CrossbowItem {
     pub fn is_charged(stack: &ItemStack) -> bool {
         stack
             .get_data_component::<ChargedProjectilesImpl>()
-            .is_some_and(|charged| !charged.projectiles.is_empty())
+            .is_some_and(|charged| charged.projectile_stacks().next().is_some())
     }
 
     fn quick_charge_level(stack: &ItemStack) -> i32 {
@@ -204,37 +205,30 @@ impl CrossbowItem {
             charged_nbts.push(arrow_nbt);
         }
 
-        stack
-            .patch
-            .retain(|(id, _)| *id != DataComponent::ChargedProjectiles);
-        stack.patch.push((
-            DataComponent::ChargedProjectiles,
-            Some(Box::new(ChargedProjectilesImpl {
-                projectiles: charged_nbts,
-            })),
-        ));
-        player.inventory().set_stack_in_hand(hand, stack.clone());
+        stack.set_data_component(ChargedProjectilesImpl {
+            projectiles: charged_nbts,
+        });
+        let inventory = player.inventory();
+        let slot_index = Self::slot_index(inventory, hand);
+        inventory.set_slot(slot_index, stack.clone());
 
         if let Some(slot) = arrow_slot
             && !is_creative
         {
             player.consume_arrow(slot);
         }
+        player.sync_hand_slot(slot_index, stack.clone());
 
         true
     }
 
     fn fire_projectiles(player: &Player, hand: Hand) {
-        let mut held = player.inventory().get_stack_in_hand(hand);
-        let charged_opt = held.get_data_component::<ChargedProjectilesImpl>().cloned();
+        let inventory = player.inventory();
+        let slot_index = Self::slot_index(inventory, hand);
+        let mut held = inventory.get_slot(slot_index);
 
-        if let Some(charged) = charged_opt {
-            let mut projectiles = Vec::new();
-            for projectile_nbt in charged.projectiles {
-                if let Some(projectile) = ItemStack::read_item_stack(&projectile_nbt) {
-                    projectiles.push(projectile);
-                }
-            }
+        if let Some(charged) = held.get_data_component::<ChargedProjectilesImpl>() {
+            let projectiles: Vec<_> = charged.projectile_stacks().collect();
 
             if !projectiles.is_empty() {
                 let world = player.world();
@@ -284,15 +278,24 @@ impl CrossbowItem {
 
                 held.patch
                     .retain(|(id, _)| *id != DataComponent::ChargedProjectiles);
-                player.inventory().set_stack_in_hand(hand, held.clone());
+                inventory.set_slot(slot_index, held.clone());
                 let slot = if hand == Hand::Left {
                     EquipmentSlot::OFF_HAND
                 } else {
                     EquipmentSlot::MAIN_HAND
                 };
-                player.damage_item_in_slot(&slot, durability_use);
+                if !player.damage_item_in_slot(&slot, durability_use) {
+                    player.sync_hand_slot(slot_index, inventory.get_slot(slot_index));
+                }
                 player.increment_stat(StatisticCategory::Used, i32::from(held.item.id), 1);
             }
+        }
+    }
+
+    fn slot_index(inventory: &PlayerInventory, hand: Hand) -> usize {
+        match hand {
+            Hand::Right => usize::from(inventory.get_selected_slot()),
+            Hand::Left => PlayerInventory::OFF_HAND_SLOT,
         }
     }
 }

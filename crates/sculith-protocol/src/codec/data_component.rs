@@ -13,7 +13,7 @@ use sculith_data::entity::EntityType;
 use sculith_data::sound::Sound;
 use sculith_data::trim_material::TrimMaterial;
 use sculith_data::trim_pattern::TrimPattern;
-use sculith_nbt::{serializer::NbtWriteHelperJava, tag::NbtTag};
+use sculith_nbt::{compound::NbtCompound, serializer::NbtWriteHelperJava, tag::NbtTag};
 use sculith_util::version::JavaMinecraftVersion;
 
 const MAX_STATUS_EFFECTS: usize = 128;
@@ -2504,25 +2504,35 @@ impl DataComponentCodec<Self> for MapPostProcessingImpl {
     }
 }
 
+const MAX_CHARGED_PROJECTILES: usize = 1024;
+
 impl DataComponentCodec<Self> for ChargedProjectilesImpl {
     fn serialize(&self, seq: &mut impl NetworkWriteExt) -> Result<(), WritingError> {
-        seq.write_var_int(&VarInt::from(self.projectiles.len() as i32))?;
-        for _ in &self.projectiles {
-            seq.write_var_int(&VarInt(0))?;
-            seq.write_var_int(&VarInt(0))?;
-            seq.write_var_int(&VarInt(0))?;
-            seq.write_var_int(&VarInt(0))?;
+        if self.projectiles.len() > MAX_CHARGED_PROJECTILES {
+            return Err(WritingError::Message("Too many charged projectiles".into()));
+        }
+        // Older Java decoders stored empty compounds. A template must contain a real item.
+        let projectiles: Vec<_> = self.projectile_stacks().collect();
+        seq.write_var_int(&VarInt::from(projectiles.len() as i32))?;
+        for projectile in &projectiles {
+            serialize_item_stack_template(projectile, seq)?;
         }
         Ok(())
     }
 
     fn deserialize(seq: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
-        const MAX_PROJECTILES: usize = 1024;
-        let len = read_count(seq, MAX_PROJECTILES)?;
+        let len = read_count(seq, MAX_CHARGED_PROJECTILES)?;
         let mut projectiles = Vec::with_capacity(len);
         for _ in 0..len {
-            let _ = deserialize_item_stack_template(seq)?;
-            projectiles.push(sculith_nbt::compound::NbtCompound::new());
+            let projectile = deserialize_item_stack_template(seq)?;
+            if projectile.item_count > 99 {
+                return Err(ReadingError::Message(
+                    "Invalid charged projectile count".into(),
+                ));
+            }
+            let mut data = NbtCompound::new();
+            projectile.write_item_stack(&mut data);
+            projectiles.push(data);
         }
         Ok(Self { projectiles })
     }
@@ -3649,6 +3659,7 @@ impl DataComponentCodec<Self> for WaxedImpl {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sculith_data::item_stack::ItemStack;
 
     fn textured_profile() -> ProfileImpl {
         ProfileImpl {
@@ -3880,6 +3891,68 @@ mod tests {
             PotDecorationsImpl::deserialize(&mut empty_bytes.as_slice()).unwrap(),
             PotDecorationsImpl::EMPTY
         );
+    }
+
+    #[test]
+    fn charged_projectiles_use_real_item_templates_and_skip_legacy_placeholders() {
+        // Java 26.3: one projectile, arrow registry ID 1009, count one, empty component patch.
+        let expected = [1, 0xf1, 0x07, 1, 0, 0];
+        let mut body = expected.as_slice();
+        let mut charge = ChargedProjectilesImpl::deserialize(&mut body).unwrap();
+        assert!(body.is_empty());
+        let mut arrow = NbtCompound::new();
+        ItemStack::new(1, &sculith_data::item::Item::ARROW).write_item_stack(&mut arrow);
+        assert_eq!(charge.projectiles, [arrow]);
+
+        charge.projectiles.insert(0, NbtCompound::new());
+        let mut body = Vec::new();
+        charge.serialize(&mut body).unwrap();
+        assert_eq!(body, expected);
+        charge.projectiles.remove(1);
+        body.clear();
+        charge.serialize(&mut body).unwrap();
+        assert_eq!(body, [0]);
+    }
+
+    #[test]
+    fn charged_projectiles_roundtrip_keeps_metadata_count_and_order() {
+        let plain = ItemStack::new(1, &sculith_data::item::Item::ARROW);
+        let mut tipped = ItemStack::new(2, &sculith_data::item::Item::TIPPED_ARROW);
+        tipped.set_data_component(PotionContentsImpl {
+            potion_id: Some(i32::from(sculith_data::potion::Potion::HEALING.id)),
+            custom_color: None,
+            custom_effects: Vec::new(),
+            custom_name: None,
+        });
+        let charge = ChargedProjectilesImpl {
+            projectiles: [plain, tipped]
+                .iter()
+                .map(|stack| {
+                    let mut data = NbtCompound::new();
+                    stack.write_item_stack(&mut data);
+                    data
+                })
+                .collect(),
+        };
+
+        let mut encoded = Vec::new();
+        charge.serialize(&mut encoded).unwrap();
+        let mut body = encoded.as_slice();
+        let decoded = ChargedProjectilesImpl::deserialize(&mut body).unwrap();
+        assert!(body.is_empty());
+        assert_eq!(decoded, charge);
+    }
+
+    #[test]
+    fn charged_projectiles_reject_out_of_range_counts() {
+        let mut oversized_list = [0x81, 0x08].as_slice(); // 1025 projectiles.
+        assert!(ChargedProjectilesImpl::deserialize(&mut oversized_list).is_err());
+        let mut oversized_stack = [1, 0xf1, 0x07, 100, 0, 0].as_slice();
+        assert!(ChargedProjectilesImpl::deserialize(&mut oversized_stack).is_err());
+        let too_many = ChargedProjectilesImpl {
+            projectiles: vec![NbtCompound::new(); MAX_CHARGED_PROJECTILES + 1],
+        };
+        assert!(too_many.serialize(&mut Vec::new()).is_err());
     }
 
     #[test]
