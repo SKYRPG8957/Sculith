@@ -5,9 +5,11 @@ mod visibility_evaluator;
 use crate::data::advancement_data::AdvancementManager;
 use crate::entity::EntityBase;
 use crate::entity::player::Player;
+use crate::net::ClientPlatform;
 use indexmap::IndexMap;
 use pumpkin_data::advancement_data::{
-    AdvancementNode, AdvancementProgressData, AdvancementRequirement, AdvancementReward, Criteria,
+    AdvancementCriterion, AdvancementNode, AdvancementProgressData, AdvancementRequirement,
+    AdvancementReward, Criteria,
 };
 use pumpkin_data::{ADVANCEMENT_TREE, Advancement, translation};
 use sculith_protocol::bedrock::server::text::SText;
@@ -19,10 +21,11 @@ use sculith_util::text::TextComponent;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::to_string_pretty;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs::read;
 use std::path::PathBuf;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, LazyLock, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 use tracing::{error, warn};
 use uuid::Uuid;
@@ -207,6 +210,22 @@ pub struct ActiveCriterionListener {
     pub conditions: Arc<predicate::CriterionConditions>,
 }
 
+impl ActiveCriterionListener {
+    fn new(advancement: &'static Advancement, criterion: &AdvancementCriterion) -> Self {
+        let conditions = VANILLA_CONDITIONS_CACHE
+            .get(&(advancement, criterion.name))
+            .cloned()
+            .unwrap_or_else(|| {
+                Arc::new(predicate::CriterionConditions::from(criterion.conditions))
+            });
+        Self {
+            advancement,
+            criterion: criterion.name,
+            conditions,
+        }
+    }
+}
+
 impl std::fmt::Debug for ActiveCriterionListener {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ActiveCriterionListener")
@@ -217,9 +236,9 @@ impl std::fmt::Debug for ActiveCriterionListener {
     }
 }
 
-static VANILLA_CONDITIONS_CACHE: std::sync::LazyLock<
+static VANILLA_CONDITIONS_CACHE: LazyLock<
     HashMap<(&'static Advancement, &'static str), Arc<predicate::CriterionConditions>>,
-> = std::sync::LazyLock::new(|| {
+> = LazyLock::new(|| {
     let mut map = HashMap::new();
     for node in &ADVANCEMENT_TREE.nodes_vector {
         for crit in node.value.criteria_definitions {
@@ -229,6 +248,44 @@ static VANILLA_CONDITIONS_CACHE: std::sync::LazyLock<
     }
     map
 });
+
+static VANILLA_LISTENERS: LazyLock<HashMap<&'static str, Vec<ActiveCriterionListener>>> =
+    LazyLock::new(|| {
+        let mut groups = HashMap::<_, Vec<_>>::new();
+        for node in &ADVANCEMENT_TREE.nodes_vector {
+            for criterion in node.value.criteria_definitions {
+                groups
+                    .entry(criterion.trigger)
+                    .or_default()
+                    .push(ActiveCriterionListener::new(node.value, criterion));
+            }
+        }
+        groups
+    });
+
+type ListenerGroup = Cow<'static, [ActiveCriterionListener]>;
+
+fn retain_listeners(
+    listeners: &mut ListenerGroup,
+    mut keep: impl FnMut(&ActiveCriterionListener) -> bool,
+) {
+    match listeners {
+        Cow::Borrowed(shared) => {
+            // Keep borrowing until this player actually loses a listener in this group.
+            if let Some(first_removed) = shared.iter().position(|listener| !keep(listener)) {
+                let mut remaining = shared[..first_removed].to_vec();
+                remaining.extend(
+                    shared[first_removed + 1..]
+                        .iter()
+                        .filter(|listener| keep(listener))
+                        .cloned(),
+                );
+                *listeners = Cow::Owned(remaining);
+            }
+        }
+        Cow::Owned(listeners) => listeners.retain(keep),
+    }
+}
 
 /// Manages a player's collection of advancements.
 ///
@@ -245,7 +302,7 @@ pub struct PlayerAdvancement {
     /// A weak reference to the player who owns these advancements.
     pub player: Weak<Player>,
     /// Active criteria listeners keyed by trigger identifier (e.g. `minecraft:inventory_changed`).
-    pub active_listeners: HashMap<&'static str, Vec<ActiveCriterionListener>>,
+    pub active_listeners: HashMap<&'static str, ListenerGroup>,
 }
 
 /// The state changes produced by awarding an advancement criterion.
@@ -310,58 +367,42 @@ impl PlayerAdvancement {
     /// Registers active listeners for all incomplete criteria across all advancements.
     pub fn register_all_listeners(&mut self) {
         self.active_listeners.clear();
-        for node in &ADVANCEMENT_TREE.nodes_vector {
-            self.register_listeners(node.value);
+        if !self.manager.enabled {
+            return;
         }
+        let progress = &self.progress.map;
+        self.active_listeners
+            .extend(
+                VANILLA_LISTENERS
+                    .iter()
+                    .filter_map(|(&trigger, listeners)| {
+                        let mut group = Cow::Borrowed(listeners.as_slice());
+                        if !progress.is_empty() {
+                            retain_listeners(&mut group, |listener| {
+                                progress.get(listener.advancement).is_none_or(|progress| {
+                                    !progress.is_done()
+                                        && !progress.is_criterion_done(listener.criterion)
+                                })
+                            });
+                        }
+                        (!group.is_empty()).then_some((trigger, group))
+                    }),
+            );
     }
 
     /// Registers listeners for any incomplete criteria of the given advancement.
     pub fn register_listeners(&mut self, advancement: &'static Advancement) {
-        if !self.manager.enabled {
+        let progress = self.progress.map.get(advancement);
+        if !self.manager.enabled || progress.is_some_and(AdvancementProgress::is_done) {
             return;
         }
-        if let Some(progress) = self.progress.map.get(advancement) {
-            if !progress.is_done() {
-                for criterion_def in advancement.criteria_definitions {
-                    if !progress.is_criterion_done(criterion_def.name) {
-                        let conditions = VANILLA_CONDITIONS_CACHE
-                            .get(&(advancement, criterion_def.name))
-                            .cloned()
-                            .unwrap_or_else(|| {
-                                Arc::new(predicate::CriterionConditions::from(
-                                    criterion_def.conditions,
-                                ))
-                            });
-                        self.active_listeners
-                            .entry(criterion_def.trigger)
-                            .or_default()
-                            .push(ActiveCriterionListener {
-                                advancement,
-                                criterion: criterion_def.name,
-                                conditions,
-                            });
-                    }
-                }
-            }
-        } else {
-            // Not in progress map means 0 criteria completed: register all criteria
-            for criterion_def in advancement.criteria_definitions {
-                let conditions = VANILLA_CONDITIONS_CACHE
-                    .get(&(advancement, criterion_def.name))
-                    .cloned()
-                    .unwrap_or_else(|| {
-                        Arc::new(predicate::CriterionConditions::from(
-                            criterion_def.conditions,
-                        ))
-                    });
+        for criterion in advancement.criteria_definitions {
+            if progress.is_none_or(|progress| !progress.is_criterion_done(criterion.name)) {
                 self.active_listeners
-                    .entry(criterion_def.trigger)
+                    .entry(criterion.trigger)
                     .or_default()
-                    .push(ActiveCriterionListener {
-                        advancement,
-                        criterion: criterion_def.name,
-                        conditions,
-                    });
+                    .to_mut()
+                    .push(ActiveCriterionListener::new(advancement, criterion));
             }
         }
     }
@@ -376,7 +417,7 @@ impl PlayerAdvancement {
             if (adv_done || progress.is_criterion_done(criterion_def.name))
                 && let Some(listeners) = self.active_listeners.get_mut(criterion_def.trigger)
             {
-                listeners.retain(|l| {
+                retain_listeners(listeners, |l| {
                     !(l.advancement == advancement && l.criterion == criterion_def.name)
                 });
             }
@@ -391,11 +432,15 @@ impl PlayerAdvancement {
     ) {
         if let Some(criterion_def) = advancement.get_criterion(criterion) {
             if let Some(listeners) = self.active_listeners.get_mut(criterion_def.trigger) {
-                listeners.retain(|l| !(l.advancement == advancement && l.criterion == criterion));
+                retain_listeners(listeners, |l| {
+                    !(l.advancement == advancement && l.criterion == criterion)
+                });
             }
         } else {
             for listeners in self.active_listeners.values_mut() {
-                listeners.retain(|l| !(l.advancement == advancement && l.criterion == criterion));
+                retain_listeners(listeners, |l| {
+                    !(l.advancement == advancement && l.criterion == criterion)
+                });
             }
         }
     }
@@ -508,6 +553,13 @@ impl PlayerAdvancement {
     /// Flushes any pending advancement state down to the client.
     pub fn flush_dirty(&mut self, player: &Player, show_advancement: bool) {
         if !self.manager.enabled {
+            return;
+        }
+        // Advancement visibility only drives the Java tab and update packet.
+        if matches!(player.client.as_ref(), ClientPlatform::Bedrock(_)) {
+            self.roots_to_update.clear();
+            self.progress_changed.clear();
+            self.is_first_packet = false;
             return;
         }
         if self.is_first_packet
@@ -933,6 +985,15 @@ mod tests {
             pa.progress.len(),
             "Loaded advancements count should match"
         );
+        assert!(
+            pa_loaded.active_listeners["minecraft:inventory_changed"]
+                .iter()
+                .all(|listener| listener.advancement != adv)
+        );
+        assert!(matches!(
+            pa_loaded.active_listeners["minecraft:recipe_unlocked"],
+            Cow::Borrowed(_)
+        ));
     }
 
     #[tokio::test]
@@ -1024,35 +1085,27 @@ mod tests {
     fn active_listeners_lifecycle() {
         let temp_dir = tempdir().unwrap();
         let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true, true));
+        let peer = PlayerAdvancement::new(manager.clone(), Uuid::new_v4());
         let id = Uuid::new_v4();
         let mut pa = PlayerAdvancement::new(manager, id);
+        let trigger = "minecraft:inventory_changed";
 
-        assert!(!pa.active_listeners.is_empty());
-        assert!(
-            pa.active_listeners
-                .contains_key("minecraft:inventory_changed")
-        );
+        assert!(std::ptr::eq(
+            pa.active_listeners[trigger].as_ref(),
+            peer.active_listeners[trigger].as_ref(),
+        ));
 
         // Awarding unregisters listener
         let _ = pa.award(Advancement::STORY_ROOT, "crafting_table");
-        let listeners = pa
-            .active_listeners
-            .get("minecraft:inventory_changed")
-            .unwrap();
-        let still_has_crafting_table = listeners
-            .iter()
-            .any(|l| l.advancement == Advancement::STORY_ROOT && l.criterion == "crafting_table");
-        assert!(!still_has_crafting_table);
+        let is_crafting_table = |listener: &ActiveCriterionListener| {
+            listener.advancement == Advancement::STORY_ROOT
+                && listener.criterion == "crafting_table"
+        };
+        assert!(!pa.active_listeners[trigger].iter().any(is_crafting_table));
+        assert!(peer.active_listeners[trigger].iter().any(is_crafting_table));
 
         // Revoking re-registers listener
         pa.revoke(Advancement::STORY_ROOT, "crafting_table");
-        let listeners = pa
-            .active_listeners
-            .get("minecraft:inventory_changed")
-            .unwrap();
-        let has_crafting_table_again = listeners
-            .iter()
-            .any(|l| l.advancement == Advancement::STORY_ROOT && l.criterion == "crafting_table");
-        assert!(has_crafting_table_again);
+        assert!(pa.active_listeners[trigger].iter().any(is_crafting_table));
     }
 }

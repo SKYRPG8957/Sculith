@@ -362,7 +362,7 @@ impl Player {
             }
 
             let mut matched = Vec::new();
-            for listener in listeners {
+            for listener in listeners.iter() {
                 if predicate_matcher(&listener.conditions) {
                     matched.push((listener.advancement, listener.criterion));
                 }
