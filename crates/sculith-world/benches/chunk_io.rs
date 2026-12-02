@@ -1,12 +1,12 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use pumpkin_data::{BlockStateId, dimension::Dimension};
+use pumpkin_data::{Block, BlockStateId, dimension::Dimension};
 use sculith_util::{math::vector2::Vector2, world_seed::Seed};
 use sculith_world::{
     chunk::{ChunkData, format::anvil::SingleChunkDataSerializer},
     chunk_system::{Chunk, StagedChunkEnum, generate_single_chunk},
-    generation::get_world_gen,
+    generation::{get_world_gen, proto_chunk::ProtoChunk},
     world::WorldPortalExt,
 };
 use std::hint::black_box;
@@ -104,6 +104,28 @@ fn bench_chunk_deserialization(c: &mut Criterion) {
             );
         });
     });
+
+    let flat = ChunkData::empty(0, 0);
+    let floor = Dimension::OVERWORLD.min_y;
+    for (offset, block) in [Block::BEDROCK, Block::DIRT, Block::DIRT, Block::GRASS_BLOCK]
+        .into_iter()
+        .enumerate()
+    {
+        for x in 0..16 {
+            for z in 0..16 {
+                flat.set_block_absolute_y(x, floor + offset as i32, z, block.default_state.id);
+            }
+        }
+    }
+
+    for (name, saved) in [
+        ("flat_chunk_resume", &flat),
+        ("noise_chunk_resume", &*chunk),
+    ] {
+        c.bench_function(name, |b| {
+            b.iter(|| black_box(ProtoChunk::from_chunk_data(black_box(saved), &world_gen)));
+        });
+    }
 }
 
 criterion_group!(benches, bench_chunk_deserialization);

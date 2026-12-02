@@ -329,6 +329,8 @@ impl ProtoChunk {
             .biome_sections
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let sections_aligned = section_data.min_y == i32::from(proto_chunk.bottom_y());
+        let complete_sections = usize::from(proto_chunk.height()) / BlockPalette::SIZE;
 
         for (section_idx, block_palette) in block_sections_guard.iter().enumerate() {
             let section_base_y = section_idx as i32 * 16;
@@ -337,14 +339,27 @@ impl ProtoChunk {
                 continue;
             }
 
-            for x in 0..16 {
-                for y in 0..16 {
-                    for z in 0..16 {
-                        let block_state_id = block_palette.get(x, y, z);
-                        let block_state = BlockState::from_id(block_state_id);
-                        let absolute_y = section_base_y + y as i32 + section_data.min_y;
-
-                        proto_chunk.set_block_state(x as i32, absolute_y, z as i32, block_state);
+            match block_palette {
+                BlockPalette::Homogeneous(BlockStateId::AIR) => {}
+                BlockPalette::Homogeneous(id)
+                    if sections_aligned && section_idx < complete_sections =>
+                {
+                    proto_chunk.restore_uniform_section(section_idx, BlockState::from_id(*id));
+                }
+                _ => {
+                    for x in 0..16 {
+                        for y in 0..16 {
+                            for z in 0..16 {
+                                let block_state = BlockState::from_id(block_palette.get(x, y, z));
+                                let absolute_y = section_base_y + y as i32 + section_data.min_y;
+                                proto_chunk.set_block_state(
+                                    x as i32,
+                                    absolute_y,
+                                    z as i32,
+                                    block_state,
+                                );
+                            }
+                        }
                     }
                 }
             }
@@ -414,6 +429,30 @@ impl ProtoChunk {
             proto_chunk.stage = saved_stage;
         }
         proto_chunk
+    }
+
+    fn restore_uniform_section(&mut self, section: usize, state: &BlockState) {
+        if state.id == BlockStateId::AIR {
+            return;
+        }
+        // Sections are visited bottom-up in a fresh proto-chunk. Fill the gap
+        // between stored sections with air and append the uniform section.
+        let start = section * BlockPalette::VOLUME;
+        let end = start + BlockPalette::VOLUME;
+        self.flat_block_map
+            .reserve_exact(end - self.flat_block_map.len());
+        self.flat_block_map.resize(start, BlockStateId::AIR);
+        self.flat_block_map.resize(end, state.id);
+
+        // All blocks in a column have the same heightmap properties.
+        let top = ((section + 1) * BlockPalette::SIZE - 1) as i32;
+        let absolute_y = (i32::from(self.bottom_y()) + top) as i16;
+        for x in 0..16 {
+            for z in 0..16 {
+                let index = Self::local_position_to_height_map_index(x, z);
+                self.update_height_map_column(index, x, top, z, absolute_y, state);
+            }
+        }
     }
 
     #[inline]

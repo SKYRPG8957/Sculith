@@ -165,6 +165,61 @@ fn structure_references_are_rebuilt_when_resuming_generation() {
 }
 
 #[test]
+fn resumes_uniform_sections_and_biomes_at_saved_heights() {
+    use crate::chunk::{
+        ChunkData, ChunkSections,
+        palette::{BiomePalette, BlockPalette},
+    };
+    use pumpkin_data::{Block, BlockStateId, chunk::Biome};
+    use sculith_util::math::vector3::Vector3;
+
+    let floor = Dimension::OVERWORLD.min_y;
+    let world_gen = get_world_gen(
+        Seed(42),
+        Dimension::OVERWORLD,
+        true,
+        Vec::new(),
+        String::new(),
+    );
+    let stone = Block::STONE.default_state.id;
+    let water = Block::WATER.default_state.id;
+    let cave_air = Block::CAVE_AIR.default_state.id;
+    let gold = Block::GOLD_BLOCK.default_state.id;
+
+    // Both an aligned save and a save whose first section straddles the dimension floor.
+    for min_y in [floor, floor - 8] {
+        let mut saved = ChunkData::empty(3, -2);
+        let mut blocks = vec![BlockPalette::Homogeneous(BlockStateId::AIR); saved.section.count];
+        blocks[0] = BlockPalette::Homogeneous(stone);
+        blocks[1] = BlockPalette::Homogeneous(water);
+        blocks[3] = BlockPalette::Homogeneous(cave_air);
+        blocks[4].set(2, 7, 11, gold);
+        let mut biomes = vec![BiomePalette::Homogeneous(Biome::PLAINS.id); saved.section.count];
+        biomes[8] = BiomePalette::Homogeneous(Biome::DESERT.id);
+        saved.section = ChunkSections::from_palettes(
+            blocks.into_boxed_slice(),
+            biomes.into_boxed_slice(),
+            min_y,
+        );
+
+        let resumed = ProtoChunk::from_chunk_data(&saved, &world_gen);
+        let block = |x, y, z| resumed.get_block_state(&Vector3::new(x, y, z));
+        assert_eq!(block(1, floor, 3), stone);
+        assert_eq!(block(1, min_y + 31, 3), water);
+        assert_eq!(block(1, min_y + 32, 3), BlockStateId::AIR);
+        assert_eq!(block(1, min_y + 48, 3), cave_air);
+        assert_eq!(block(2, min_y + 71, 11), gold);
+        assert_eq!(block(11, min_y + 71, 2), BlockStateId::AIR);
+        assert_eq!(resumed.ocean_floor_height_exclusive(1, 3), min_y + 16);
+        assert_eq!(resumed.ocean_floor_height_exclusive(2, 11), min_y + 72);
+        assert_eq!(
+            resumed.get_biome_id(1, biome_coords::from_block(floor + 8 * 16), 3),
+            Biome::DESERT.id,
+        );
+    }
+}
+
+#[test]
 fn block_entities_survive_chunk_data_resume() {
     use crate::chunk_system::chunk_state::Chunk;
     use pumpkin_nbt::compound::NbtCompound;
