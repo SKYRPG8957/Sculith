@@ -1,7 +1,7 @@
 use pumpkin_data::{
     data_component_impl::{
-        DyedColorImpl, EnchantmentGlintOverrideImpl, EnchantmentsImpl, LoreImpl, PotionContentsImpl,
-        StoredEnchantmentsImpl, TrimImpl,
+        DyedColorImpl, EnchantmentGlintOverrideImpl, EnchantmentsImpl, LoreImpl,
+        PotionContentsImpl, StoredEnchantmentsImpl, TrimImpl,
     },
     item::Item,
     item_stack::{ItemStack, bedrock},

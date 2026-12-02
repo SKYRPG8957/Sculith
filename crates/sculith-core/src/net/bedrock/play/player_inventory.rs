@@ -1778,7 +1778,9 @@ mod tests {
             .unwrap();
         let stack = creative_stack(u32::try_from(prot4_index + 1).unwrap()).unwrap();
         assert_eq!(stack.item, &Item::ENCHANTED_BOOK);
-        let stored = stack.get_data_component::<StoredEnchantmentsImpl>().unwrap();
+        let stored = stack
+            .get_data_component::<StoredEnchantmentsImpl>()
+            .unwrap();
         assert_eq!(stored.enchantment.as_ref(), [(&Enchantment::PROTECTION, 4)]);
 
         let descriptor = NetworkItemDescriptor::from(&stack);

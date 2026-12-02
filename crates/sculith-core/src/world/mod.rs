@@ -1043,16 +1043,19 @@ impl World {
         );
 
         let tick = self.get_world_age().max(0) as u64;
-        let be_packet = effect.effect_type.to_bedrock_id().map(|effect_id| CMobEffect {
-            target_runtime_id: VarULong(entity.entity_id as u64),
-            event_id: CMobEffect::EVENT_ADD,
-            effect_id: VarInt(effect_id),
-            effect_amplifier: VarInt(i32::from(effect.amplifier)),
-            show_particles: effect.show_particles,
-            effect_duration_ticks: VarInt(effect.duration),
-            tick: VarULong(tick),
-            ambient: effect.ambient,
-        });
+        let be_packet = effect
+            .effect_type
+            .to_bedrock_id()
+            .map(|effect_id| CMobEffect {
+                target_runtime_id: VarULong(entity.entity_id as u64),
+                event_id: CMobEffect::EVENT_ADD,
+                effect_id: VarInt(effect_id),
+                effect_amplifier: VarInt(i32::from(effect.amplifier)),
+                show_particles: effect.show_particles,
+                effect_duration_ticks: VarInt(effect.duration),
+                tick: VarULong(tick),
+                ambient: effect.ambient,
+            });
 
         self.send_mob_effect_packets(entity, effect.effect_type, &je_packet, be_packet);
     }

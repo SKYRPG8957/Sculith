@@ -1915,7 +1915,10 @@ impl LivingEntity {
         });
 
         world.broadcast_mob_effect_application(&self.entity, effect_type, &je_packet, be_packet);
-        if !effect_type.instantaneous && was_absent && let Some(sound) = apply_sound {
+        if !effect_type.instantaneous
+            && was_absent
+            && let Some(sound) = apply_sound
+        {
             let category = self.entity.entity_type.sound_source;
             world.play_sound_fine(sound, category, &self.entity.pos.load(), 1.0, 1.0);
         }
