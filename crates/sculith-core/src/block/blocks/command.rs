@@ -103,9 +103,16 @@ impl CommandBlock {
         }
         world.add_block_entity(block_entity);
         if scheduled {
-            world.schedule_block_tick(edit.block, pos, 1, TickPriority::Normal);
+            Self::schedule_tick(world, edit.block, pos);
         }
         true
+    }
+
+    fn schedule_tick(world: &World, block: &Block, position: BlockPos) {
+        // The scheduler advances its cursor before running ready ticks.
+        // Slot zero is the next simulation tick.
+        let delay = u8::from(block.id != BlockId::REPEATING_COMMAND_BLOCK);
+        world.schedule_block_tick(block, position, delay, TickPriority::Normal);
     }
 
     fn get_relative_facing(
@@ -189,7 +196,7 @@ impl CommandBlock {
             return;
         }
         Self::mark_condition_met(world, command_block, pos);
-        world.schedule_block_tick(block, *pos, 1, TickPriority::Normal);
+        Self::schedule_tick(world, block, *pos);
     }
 
     /// Mirrors vanilla CommandBlock.setPoweredAndUpdate: only a power edge mutates
@@ -217,7 +224,7 @@ impl CommandBlock {
         }
 
         Self::mark_condition_met(world, command_block, pos);
-        world.schedule_block_tick(block, *pos, 1, TickPriority::Normal);
+        Self::schedule_tick(world, block, *pos);
     }
 
     fn execute(
@@ -442,8 +449,7 @@ impl BlockBehaviour for CommandBlock {
         let is_auto = command_entity.auto.load(Ordering::Relaxed);
         let can_run = command_entity.powered.load(Ordering::Relaxed) || is_auto;
         if block == &Block::REPEATING_COMMAND_BLOCK && can_run {
-            args.world
-                .schedule_block_tick(block, *args.position, 1, TickPriority::Normal);
+            Self::schedule_tick(args.world, block, *args.position);
         }
 
         args.world
