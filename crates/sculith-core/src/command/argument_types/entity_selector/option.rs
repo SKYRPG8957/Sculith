@@ -4,6 +4,7 @@ use crate::command::argument_types::entity_selector::parser::{
     EntitySelectorParser, EntitySelectorParserSuggestions, Flags,
 };
 use crate::command::argument_types::entity_selector::{EntitySelectorPredicate, Order};
+use crate::command::argument_types::tag_name::read_bedrock_tag_name;
 use crate::command::errors::command_syntax_error::CommandSyntaxError;
 use crate::command::errors::error_types::CommandErrorType;
 use crate::command::string_reader::StringReader;
@@ -355,7 +356,11 @@ impl EntitySelectorOption {
             Self::Tag => {
                 suggest_live_value(parser, ValueKind::Tag);
                 let invert = parser.consume_inverted_start();
-                let string = parser.reader.read_unquoted_string();
+                let string = if parser.has_flag(Flags::BEDROCK_TAG_SYNTAX) {
+                    read_bedrock_tag_name(parser.reader)?
+                } else {
+                    parser.reader.read_unquoted_string()
+                };
                 parser.add_predicate(EntitySelectorPredicate::Tag(string, invert));
                 Ok(())
             }

@@ -233,7 +233,15 @@ impl ArgumentType<CommandSource> for GameProfileArgumentType {
     type Item = GameProfileResult;
 
     fn parse(&self, reader: &mut StringReader) -> Result<Self::Item, CommandSyntaxError> {
-        Self::parse_with_allow_selectors(reader, true)
+        Self::parse_profiles(reader, None)
+    }
+
+    fn parse_with_source(
+        &self,
+        reader: &mut StringReader,
+        source: &CommandSource,
+    ) -> Result<Self::Item, CommandSyntaxError> {
+        Self::parse_profiles(reader, Some(source))
     }
 
     fn client_side_parser(&'_ self) -> JavaClientArgumentType {
@@ -254,13 +262,13 @@ impl ArgumentType<CommandSource> for GameProfileArgumentType {
 }
 
 impl GameProfileArgumentType {
-    fn parse_with_allow_selectors(
+    fn parse_profiles(
         reader: &mut StringReader,
-        allow_selectors: bool,
+        source: Option<&CommandSource>,
     ) -> Result<<Self as ArgumentType<CommandSource>>::Item, CommandSyntaxError> {
         if reader.peek() == Some('@') {
             // We read a selector variable.
-            let parser = EntitySelectorParser::new(reader, allow_selectors);
+            let parser = EntitySelectorParser::for_source(reader, true, source);
             let selector = parser.parse_and_consume()?;
             if selector.includes_entities {
                 Err(ONLY_PLAYERS_ALLOWED_ERROR_TYPE.create(reader))

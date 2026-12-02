@@ -8,6 +8,9 @@ use crate::command::argument_types::entity_selector::option::{
 use crate::command::argument_types::entity_selector::{
     EntitySelector, EntitySelectorPredicate, Order, PositionFunction, RotationType,
 };
+use crate::command::argument_types::tag_name::{
+    is_bedrock_tag_word_character, quote_command_string, uses_bedrock_tag_syntax,
+};
 use crate::command::context::command_context::CommandContext;
 use crate::command::context::string_range::StringRange;
 use crate::command::errors::command_syntax_error::CommandSyntaxError;
@@ -86,6 +89,7 @@ bitflags! {
         const SCORES_SET = 1 << 10;
         /// Whether the `advancements` option has been set.
         const ADVANCEMENTS_SET = 1 << 11;
+        const BEDROCK_TAG_SYNTAX = 1 << 12;
     }
 }
 
@@ -147,6 +151,19 @@ impl<'b, 'a> EntitySelectorParser<'b, 'a> {
             flags: Flags::empty(),
             suggestions: EntitySelectorParserSuggestions::Nothing,
         }
+    }
+
+    pub(crate) fn for_source(
+        reader: &'b mut StringReader<'a>,
+        allow_selectors: bool,
+        source: Option<&CommandSource>,
+    ) -> Self {
+        let mut parser = Self::new(reader, allow_selectors);
+        parser.set_flag(
+            Flags::BEDROCK_TAG_SYNTAX,
+            source.is_some_and(uses_bedrock_tag_syntax),
+        );
+        parser
     }
 
     fn selector(mut self) -> EntitySelector {
@@ -658,14 +675,15 @@ impl EntitySelectorParserSuggestions {
     ) -> Suggestions {
         let mut reader = StringReader::new(suggestions_builder.input.as_str());
         reader.set_cursor(suggestions_builder.start);
-        let mut parser = EntitySelectorParser::new(
+        let source = context.source.as_ref();
+        let mut parser = EntitySelectorParser::for_source(
             &mut reader,
-            context.source.has_permission(ENTITY_SELECTOR_PERMISSION),
+            source.has_permission(ENTITY_SELECTOR_PERMISSION),
+            Some(source),
         );
 
         let _ = parser.parse();
 
-        let source = context.source.as_ref();
         parser.fill_suggestions_from_source(
             suggestions_builder,
             |mut suggestions| {
@@ -708,26 +726,32 @@ fn live_value_suggestions(
     if objective && negated {
         return Suggestions::empty();
     }
-    let can_quote = matches!(kind, ValueKind::Name);
+    let is_name = matches!(kind, ValueKind::Name);
+    let bedrock_tag_syntax =
+        matches!(kind, ValueKind::Tag) && parser.has_flag(Flags::BEDROCK_TAG_SYNTAX);
+    let can_quote = is_name || bedrock_tag_syntax;
     let quote = prefix.chars().next().filter(|&character| {
-        can_quote && StringReader::is_allowed_as_quoted_string_start_end(character)
+        (is_name && StringReader::is_allowed_as_quoted_string_start_end(character))
+            || (bedrock_tag_syntax && character == '"')
     });
     let lowercase_prefix = prefix.to_lowercase();
     let mut values = BTreeSet::new();
     if let Some(source) = source {
         for_each_value(source, parser, kind, |name| {
-            if name.is_empty() && !can_quote {
+            if name.is_empty() && !is_name {
                 return;
             }
             let unquoted = !name.is_empty()
-                && name
-                    .chars()
-                    .all(StringReader::is_allowed_in_unquoted_string);
+                && name.chars().all(if bedrock_tag_syntax {
+                    is_bedrock_tag_word_character
+                } else {
+                    StringReader::is_allowed_in_unquoted_string
+                });
             if !can_quote && !unquoted {
                 return;
             }
             let value = if let Some(quote) = quote {
-                let escaped = quote_name(name, quote);
+                let escaped = quote_command_string(name, quote);
                 if !starts_with_lowercase(&escaped, &lowercase_prefix) {
                     return;
                 }
@@ -739,7 +763,7 @@ fn live_value_suggestions(
                 if unquoted {
                     name.to_owned()
                 } else {
-                    quote_name(name, '"')
+                    quote_command_string(name, '"')
                 }
             };
             if objective {
@@ -792,22 +816,9 @@ fn starts_with_lowercase(value: &str, prefix: &str) -> bool {
     }
 }
 
-fn quote_name(name: &str, quote: char) -> String {
-    let mut escaped = String::with_capacity(name.len() + 2);
-    escaped.push(quote);
-    for character in name.chars() {
-        if character == quote || character == '\\' {
-            escaped.push('\\');
-        }
-        escaped.push(character);
-    }
-    escaped.push(quote);
-    escaped
-}
-
 #[cfg(test)]
 mod tests {
-    use super::EntitySelectorParser;
+    use super::{CommandSource, EntitySelectorParser, EntitySelectorPredicate};
     use crate::command::string_reader::StringReader;
     use crate::command::suggestion::suggestions::{Suggestions, SuggestionsBuilder};
     use sculith_data::entity::EntityType;
@@ -832,6 +843,49 @@ mod tests {
     fn parse_predicate_option() {
         assert!(parse("@e[predicate=minecraft:tool/can_shear]"));
         assert!(parse("@e[predicate=!minecraft:tool/can_shear]"));
+    }
+
+    #[test]
+    fn shared_tag_selectors_parse_the_stored_name_and_negation() {
+        let source = CommandSource::dummy();
+        for (input, name, inverted) in [
+            ("@e[tag=sky:광맥✨]", "sky:광맥✨", false),
+            (r#"@e[tag="two words"]"#, "two words", false),
+            (r#"@e[tag=! "two words",x=0]"#, "two words", true),
+            (r#"@e[tag="!literal"]"#, "!literal", false),
+            (r#"@e[tag="a\"b\\c"]"#, "a\"b\\c", false),
+            ("@e[tag=]", "", false),
+            (r#"@e[tag=!""]"#, "", true),
+        ] {
+            let mut reader = StringReader::new(input);
+            let mut parser = EntitySelectorParser::for_source(&mut reader, true, Some(&source));
+            assert!(parser.parse().is_ok(), "{input}");
+            assert!(!parser.reader.can_read_char(), "{input}");
+            assert!(
+                parser.predicates.iter().any(|predicate| matches!(
+                    predicate,
+                    EntitySelectorPredicate::Tag(tag, negate) if tag == name && *negate == inverted
+                )),
+                "{input}"
+            );
+        }
+
+        for input in [
+            "@e[tag=two words]",
+            "@e[tag='single']",
+            "@e[tag=raw%percent]",
+        ] {
+            let mut reader = StringReader::new(input);
+            assert!(
+                EntitySelectorParser::for_source(&mut reader, true, Some(&source))
+                    .parse_and_consume()
+                    .is_err(),
+                "{input}"
+            );
+        }
+        assert!(parse("@e[tag=ordinary]"));
+        assert!(!parse("@e[tag=sky:광맥]"));
+        assert!(!parse(r#"@e[tag="two words"]"#));
     }
 
     fn suggestions(input: &str) -> Suggestions {

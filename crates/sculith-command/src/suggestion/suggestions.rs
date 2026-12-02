@@ -66,6 +66,18 @@ impl SuggestionsBuilder {
         Suggestions::create(&self.input, self.result)
     }
 
+    /// Builds suggestions already known to be distinct and to use the builder's range.
+    #[must_use]
+    pub fn build_distinct(self) -> Suggestions {
+        if self.result.is_empty() {
+            return Suggestions::empty();
+        }
+        Suggestions::new(
+            StringRange::between(self.start, self.input.len()),
+            Suggestions::sort(self.result),
+        )
+    }
+
     /// Adds a suggestion without a tooltip to this builder.
     #[must_use]
     pub fn suggest<T>(mut self, text: T) -> Self

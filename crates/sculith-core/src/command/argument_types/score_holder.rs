@@ -98,7 +98,7 @@ impl ArgumentType<CommandSource> for ScoreHolderArgumentType {
     type Item = ScoreHolder;
 
     fn parse(&self, reader: &mut StringReader) -> Result<Self::Item, CommandSyntaxError> {
-        self.parse_with_allow_selectors(reader, true)
+        self.parse_holder(reader, None)
     }
 
     fn parse_with_source(
@@ -106,7 +106,7 @@ impl ArgumentType<CommandSource> for ScoreHolderArgumentType {
         reader: &mut StringReader,
         source: &CommandSource,
     ) -> Result<Self::Item, CommandSyntaxError> {
-        self.parse_with_allow_selectors(reader, source.has_permission(ENTITY_SELECTOR_PERMISSION))
+        self.parse_holder(reader, Some(source))
     }
 
     fn client_side_parser(&'_ self) -> JavaClientArgumentType {
@@ -137,15 +137,17 @@ impl ArgumentType<CommandSource> for ScoreHolderArgumentType {
 }
 
 impl ScoreHolderArgumentType {
-    fn parse_with_allow_selectors(
+    fn parse_holder(
         self,
         reader: &mut StringReader,
-        allow_selectors: bool,
+        source: Option<&CommandSource>,
     ) -> Result<ScoreHolder, CommandSyntaxError> {
+        let allow_selectors =
+            source.is_none_or(|source| source.has_permission(ENTITY_SELECTOR_PERMISSION));
         let start = reader.cursor();
         if reader.peek() == Some('@') {
-            let selector =
-                EntitySelectorParser::new(reader, allow_selectors).parse_and_consume()?;
+            let selector = EntitySelectorParser::for_source(reader, allow_selectors, source)
+                .parse_and_consume()?;
             if self == Self::Single && selector.max_selected > 1 {
                 return Err(NOT_SINGLE_ENTITY_ERROR_TYPE.create(reader));
             }

@@ -83,7 +83,7 @@ impl ArgumentType<CommandSource> for EntityArgumentType {
     type Item = EntitySelector;
 
     fn parse(&self, reader: &mut StringReader) -> Result<Self::Item, CommandSyntaxError> {
-        self.parse_with_allow_selectors(reader, true)
+        self.parse_selector(reader, None)
     }
 
     fn parse_with_source(
@@ -91,7 +91,7 @@ impl ArgumentType<CommandSource> for EntityArgumentType {
         reader: &mut StringReader,
         source: &CommandSource,
     ) -> Result<Self::Item, CommandSyntaxError> {
-        self.parse_with_allow_selectors(reader, source.has_permission(ENTITY_SELECTOR_PERMISSION))
+        self.parse_selector(reader, Some(source))
     }
 
     fn client_side_parser(&'_ self) -> JavaClientArgumentType {
@@ -122,15 +122,15 @@ impl ArgumentType<CommandSource> for EntityArgumentType {
 }
 
 impl EntityArgumentType {
-    fn parse_with_allow_selectors(
+    fn parse_selector(
         self,
         reader: &mut StringReader,
-        allow_selectors: bool,
+        source: Option<&CommandSource>,
     ) -> Result<<Self as ArgumentType<CommandSource>>::Item, CommandSyntaxError> {
-        let selector = {
-            let parser = EntitySelectorParser::new(reader, allow_selectors);
-            parser.parse_and_consume()?
-        };
+        let allow_selectors =
+            source.is_none_or(|source| source.has_permission(ENTITY_SELECTOR_PERMISSION));
+        let selector = EntitySelectorParser::for_source(reader, allow_selectors, source)
+            .parse_and_consume()?;
         if selector.max_selected > 1 && self.is_single() {
             reader.set_cursor(0);
             Err(if self.is_players_only() {
