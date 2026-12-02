@@ -89,7 +89,7 @@ mod tick;
 mod tickingarea;
 mod time;
 mod title;
-mod tps;
+pub(crate) mod tps;
 mod transfer;
 mod trigger;
 mod waypoint;

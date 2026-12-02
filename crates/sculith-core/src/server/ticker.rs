@@ -2,7 +2,7 @@ use super::server_test_manager::{drain_game_test_queue, has_pending_game_tests};
 use super::world_scheduler::WorldScheduler;
 
 use crate::{
-    command::CommandSender,
+    command::{CommandSender, commands::tps},
     plugin::server::{
         server_command::ServerCommandEvent, server_tick_end::ServerTickEndEvent,
         server_tick_start::ServerTickStartEvent,
@@ -91,9 +91,10 @@ impl Ticker {
         mut commands: Option<mpsc::Receiver<ConsoleCommand>>,
     ) {
         let previous_context = TICKER_THREAD.replace(true);
-        // Single monotonic base, the schedule is plain nanosecond arithmetic.
+        // Single monotonic base for the tick and action bar schedules.
         let base = Instant::now();
         let mut schedule = TickSchedule::new();
+        let mut next_tps_action_bar_nanos = NANOSECONDS_PER_SECOND;
         let mut game_test_runner = GameTestRunner::new();
         let mut worlds = WorldScheduler::new();
 
@@ -178,7 +179,8 @@ impl Ticker {
                 });
             }
 
-            let tick_duration_nanos = elapsed_nanos(base) - tick_start_nanos;
+            let tick_end_nanos = elapsed_nanos(base);
+            let tick_duration_nanos = tick_end_nanos - tick_start_nanos;
 
             let tick_number = server.tick_count.load(Ordering::Relaxed);
             if coordinated && server.plugin_manager.has_handlers::<ServerTickEndEvent>() {
@@ -192,6 +194,11 @@ impl Ticker {
 
             if server.stop_token.is_cancelled() {
                 break;
+            }
+
+            if tick_end_nanos >= next_tps_action_bar_nanos {
+                next_tps_action_bar_nanos = tick_end_nanos + NANOSECONDS_PER_SECOND;
+                tps::update_action_bars(server);
             }
 
             wait_until_next_tick(

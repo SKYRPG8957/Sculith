@@ -893,6 +893,7 @@ pub struct Player {
     pub inbound_packets: SegQueue<RawPacket>,
     shoulders: Mutex<shoulders::Shoulders>,
     world_change: AtomicCell<world_transfer::WorldChange>,
+    tps_action_bar: AtomicBool,
 }
 
 use base64::prelude::*;
@@ -1237,6 +1238,7 @@ impl Player {
             post_effects: std::sync::Mutex::new(Vec::new()),
             inbound_packets: SegQueue::new(),
             world_change: AtomicCell::new(world_transfer::WorldChange::Idle),
+            tps_action_bar: AtomicBool::new(false),
         }
     }
 
@@ -2997,6 +2999,14 @@ impl Player {
     #[must_use]
     pub fn get_sleep_timer(&self) -> u8 {
         self.sleeping_since.load().unwrap_or(0)
+    }
+
+    pub(crate) fn set_tps_action_bar(&self, enabled: bool) {
+        self.tps_action_bar.store(enabled, Ordering::Relaxed);
+    }
+
+    pub(crate) fn shows_tps_action_bar(&self) -> bool {
+        self.tps_action_bar.load(Ordering::Relaxed)
     }
 
     pub fn show_title(&self, text: &TextComponent, mode: &TitleMode) {

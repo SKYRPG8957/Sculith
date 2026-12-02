@@ -53,6 +53,7 @@ Sculith creates `server.properties` on first launch. The file contains the Bedro
 - **Bedrock listener**: Configured via `server-name` and `server-port` (NetherNet over TCP/UDP).
 - **Java listener**: Enable with `java-enabled=true` on `java-port` (defaults to TCP `25565`).
 - **Verify effective config**: Run `sculith --check` to print active listeners and world settings.
+- **Server TPS**: Enter `tps` in the console, or use `/tps true` and `/tps false` to toggle your action-bar display as an operator.
 - **Server icon**: Place a 64×64 `server-icon.png` in the server directory for the Java server list.
 - **Shutdown**: Type `stop` in the interactive console (with command autocomplete).
 
