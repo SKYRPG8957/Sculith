@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PlayerRegisterChannelEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PlayerRegisterChannelEventData};
 
 use super::super::FromIntoEvent;
 

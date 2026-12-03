@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{EntityBreakDoorEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{EntityBreakDoorEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

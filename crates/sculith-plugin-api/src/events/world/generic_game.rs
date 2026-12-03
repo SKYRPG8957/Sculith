@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, GenericGameEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, GenericGameEventData};
 
 /// Generic game event.
 pub struct GenericGameEvent;

@@ -4,7 +4,7 @@ use sculith_plugin_api::events::{EventData, EventHandler, EventPriority, PlayerL
 use sculith_plugin_api::forms::{FormResponseEvent, SimpleFormBuilder};
 use sculith_plugin_api::persistent_data::PersistentDataHolder;
 use sculith_plugin_api::text::TextComponent;
-use sculith_plugin_api::wit::pumpkin::plugin::player::Player;
+use sculith_plugin_api::wit::sculith::plugin::player::Player;
 use sculith_plugin_api::{Context, Plugin, PluginMetadata, Result, Server, register_plugin};
 
 struct Expedition;
@@ -73,7 +73,7 @@ fn selection(server: &Server, player: &Player, choice: &str) {
 fn menu(_server: &Server, player: &Player) {
     #[cfg(not(feature = "companion"))]
     if player.as_java().is_some() {
-        use sculith_plugin_api::wit::pumpkin::plugin::server::CommandSender;
+        use sculith_plugin_api::wit::sculith::plugin::server::CommandSender;
         use std::sync::atomic::{AtomicU32, Ordering};
         static NEXT: AtomicU32 = AtomicU32::new(1);
         // Native shared form IDs occupy the upper half. Never reuse a Java action ID.
@@ -187,7 +187,7 @@ impl Plugin for Expedition {
     fn on_load(&self, ctx: Context) -> Result<()> {
         use sculith_plugin_api::{
             commands::Command,
-            wit::pumpkin::plugin::permission::{Permission, PermissionDefault},
+            wit::sculith::plugin::permission::{Permission, PermissionDefault},
         };
         let permission = "sculith-guild:guild";
         ctx.register_permission(&Permission {

@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{ChunkPopulateEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{ChunkPopulateEventData, Event, EventType};
 
 /// Event triggered when a chunk is populated.
 pub struct ChunkPopulateEvent;

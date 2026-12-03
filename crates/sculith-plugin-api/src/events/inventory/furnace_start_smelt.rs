@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, FurnaceStartSmeltEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, FurnaceStartSmeltEventData};
 
 /// Event triggered when a furnace starts smelting an item.
 pub struct FurnaceStartSmeltEvent;

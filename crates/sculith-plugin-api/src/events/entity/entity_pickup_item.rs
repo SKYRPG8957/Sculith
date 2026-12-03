@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{EntityPickupItemEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{EntityPickupItemEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

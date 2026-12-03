@@ -2,7 +2,7 @@ use crate::{
     bedrock_packet_readers,
     events::{ToFromWasmEvent, cleanup_event, consume_text_component},
     generated_packets,
-    pumpkin::plugin::event::{
+    sculith::plugin::event::{
         ClientboundPacket, Event, MapInitializeEventData, PacketReceivedEventData,
         PacketSentEventData, ServerBroadcastEventData, ServerCommandEventData,
         ServerListPingAddress, ServerListPingEventData, ServerLoadEventData, ServerLoadType,

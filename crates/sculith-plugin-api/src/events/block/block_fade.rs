@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{BlockFadeEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{BlockFadeEventData, Event, EventType};
 
 /// Event triggered when a block fades or melts away.
 pub struct BlockFadeEvent;

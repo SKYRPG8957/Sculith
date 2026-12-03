@@ -1,5 +1,5 @@
 use super::run_blocking;
-use crate::pumpkin::plugin::datapack::{
+use crate::sculith::plugin::datapack::{
     DatapackInfo as WitDatapackInfo, DatapackManager as WitDatapackManager,
     EnablePosition as WitEnablePosition, Host as DatapackHost, HostDatapackManager,
     HostDatapackManagerWithStore,

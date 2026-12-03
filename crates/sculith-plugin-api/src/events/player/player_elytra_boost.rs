@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PlayerElytraBoostEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PlayerElytraBoostEventData};
 
 use super::super::FromIntoEvent;
 

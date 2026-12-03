@@ -1,13 +1,13 @@
 use std::sync::Arc;
 use wasmtime::component::{Access, HasSelf, Resource};
 
-use crate::pumpkin::plugin::display::{HostModelDisplayEntity, ModelDisplayEntity};
+use crate::sculith::plugin::display::{HostModelDisplayEntity, ModelDisplayEntity};
 use sculith_core::entity::decoration::model::ModelDisplayEntity as InternalModelDisplayEntity;
 
 use sculith_util::math::vector3::Vector3;
 
 use crate::{
-    pumpkin::plugin::{
+    sculith::plugin::{
         display::{
             BillboardMode, BlockDisplayEntity, DisplayEntity, DisplayTransformation, Host,
             HostBlockDisplayEntity, HostDisplayEntity, HostInteractionEntity,
@@ -81,7 +81,7 @@ fn model_and_plugin(
     Ok((model, plugin))
 }
 
-impl crate::pumpkin::plugin::display::HostModelDisplayEntityWithStore<PluginHostState>
+impl crate::sculith::plugin::display::HostModelDisplayEntityWithStore<PluginHostState>
     for HasSelf<PluginHostState>
 {
     async fn set_scale(
@@ -99,7 +99,7 @@ impl crate::pumpkin::plugin::display::HostModelDisplayEntityWithStore<PluginHost
     async fn set_position(
         mut host: Access<'_, PluginHostState, Self>,
         model: Resource<ModelDisplayEntity>,
-        pos: crate::pumpkin::plugin::common::Position,
+        pos: crate::sculith::plugin::common::Position,
     ) -> wasmtime::Result<Result<(), String>> {
         let (model, plugin) = model_and_plugin(host.get(), &model)?;
         let pos = Vector3::new(pos.0, pos.1, pos.2);

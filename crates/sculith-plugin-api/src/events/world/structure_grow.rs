@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, StructureGrowEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, StructureGrowEventData};
 
 /// Event triggered when a structure grows.
 pub struct StructureGrowEvent;

@@ -1,11 +1,11 @@
 use crate::player::to_wit_permission_level;
-use crate::pumpkin::{
+use crate::sculith::{
     self,
     plugin::permission::{Permission, PermissionChild, PermissionDefault},
 };
 use sculith_wasm_host_common::state::PluginHostState;
 
-impl pumpkin::plugin::permission::Host for PluginHostState {}
+impl sculith::plugin::permission::Host for PluginHostState {}
 
 pub(crate) fn to_wit_permission(permission: sculith_util::permission::Permission) -> Permission {
     Permission {
@@ -29,7 +29,7 @@ pub(crate) fn to_wit_permission(permission: sculith_util::permission::Permission
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pumpkin::plugin::permission::PermissionLevel;
+    use crate::sculith::plugin::permission::PermissionLevel;
     use sculith_util::PermissionLvl;
     use sculith_util::permission::{
         Permission as UtilPermission, PermissionDefault as UtilPermissionDefault,

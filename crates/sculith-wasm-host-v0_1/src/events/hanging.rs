@@ -1,6 +1,6 @@
 use crate::{
     events::{ToFromWasmEvent, cleanup_event, to_wasm_block_position},
-    pumpkin::plugin::event::{
+    sculith::plugin::event::{
         Event, HangingBreakByEntityEventData, HangingBreakEventData, HangingPlaceEventData,
     },
 };

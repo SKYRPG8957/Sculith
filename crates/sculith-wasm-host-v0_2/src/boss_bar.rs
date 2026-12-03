@@ -1,7 +1,7 @@
 use super::AccessorExt;
 use crate::RequireServer;
 
-use crate::pumpkin::plugin::boss_bar::{
+use crate::sculith::plugin::boss_bar::{
     self, BossBar, BossBarColor as WitColor, BossBarDivision as WitDivision,
     BossBarMetadata as WitMetadata,
 };
@@ -113,7 +113,7 @@ impl boss_bar::Host for PluginHostState {}
 impl boss_bar::HostBossBar for PluginHostState {
     fn new(
         &mut self,
-        title: Resource<crate::pumpkin::plugin::text::TextComponent>,
+        title: Resource<crate::sculith::plugin::text::TextComponent>,
         color: WitColor,
         division: WitDivision,
     ) -> wasmtime::Result<Resource<BossBar>> {
@@ -142,7 +142,7 @@ impl boss_bar::HostBossBarWithStore<PluginHostState> for HasSelf<PluginHostState
     async fn get_title(
         accessor: &Accessor<PluginHostState, Self>,
         res: Resource<BossBar>,
-    ) -> wasmtime::Result<Resource<crate::pumpkin::plugin::text::TextComponent>> {
+    ) -> wasmtime::Result<Resource<crate::sculith::plugin::text::TextComponent>> {
         let title = accessor.get_res(&res)?.lock().await.bossbar.title.clone();
         accessor.add_res(title)
     }
@@ -150,7 +150,7 @@ impl boss_bar::HostBossBarWithStore<PluginHostState> for HasSelf<PluginHostState
     async fn set_title(
         accessor: &Accessor<PluginHostState, Self>,
         res: Resource<BossBar>,
-        title: Resource<crate::pumpkin::plugin::text::TextComponent>,
+        title: Resource<crate::sculith::plugin::text::TextComponent>,
     ) -> wasmtime::Result<()> {
         let title = accessor.take_res(title)?;
         let pbb_handle = accessor.get_res(&res)?;
@@ -285,7 +285,7 @@ impl boss_bar::HostBossBarWithStore<PluginHostState> for HasSelf<PluginHostState
     async fn get_players(
         accessor: &Accessor<PluginHostState, Self>,
         res: Resource<BossBar>,
-    ) -> wasmtime::Result<Vec<Resource<crate::pumpkin::plugin::player::Player>>> {
+    ) -> wasmtime::Result<Vec<Resource<crate::sculith::plugin::player::Player>>> {
         let players = {
             let pbb_handle = accessor.get_res(&res)?;
             let pbb = pbb_handle.lock().await;
@@ -306,7 +306,7 @@ impl boss_bar::HostBossBarWithStore<PluginHostState> for HasSelf<PluginHostState
     async fn add_player(
         accessor: &Accessor<PluginHostState, Self>,
         res: Resource<BossBar>,
-        player: Resource<crate::pumpkin::plugin::player::Player>,
+        player: Resource<crate::sculith::plugin::player::Player>,
     ) -> wasmtime::Result<()> {
         let player = accessor.take_res(player)?;
         let pbb_handle = accessor.get_res(&res)?;
@@ -323,7 +323,7 @@ impl boss_bar::HostBossBarWithStore<PluginHostState> for HasSelf<PluginHostState
     async fn remove_player(
         accessor: &Accessor<PluginHostState, Self>,
         res: Resource<BossBar>,
-        player: Resource<crate::pumpkin::plugin::player::Player>,
+        player: Resource<crate::sculith::plugin::player::Player>,
     ) -> wasmtime::Result<()> {
         let player = accessor.take_res(player)?;
         let pbb_handle = accessor.get_res(&res)?;

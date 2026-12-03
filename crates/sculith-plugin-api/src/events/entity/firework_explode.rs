@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, FireworkExplodeEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, FireworkExplodeEventData};
 
 use super::super::FromIntoEvent;
 

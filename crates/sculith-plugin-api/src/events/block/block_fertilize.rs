@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{BlockFertilizeEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{BlockFertilizeEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

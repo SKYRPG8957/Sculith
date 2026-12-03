@@ -1,5 +1,5 @@
-use crate::wit::pumpkin::plugin::game_rules::{GameRule, GameRuleValue};
-use crate::wit::pumpkin::plugin::world::World;
+use crate::wit::sculith::plugin::game_rules::{GameRule, GameRuleValue};
+use crate::wit::sculith::plugin::world::World;
 
 impl World {
     /// Gets a boolean game rule value from this world. Returns `None` if the rule is an integer rule.

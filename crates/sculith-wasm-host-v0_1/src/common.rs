@@ -1,12 +1,12 @@
-use crate::pumpkin;
-pub use pumpkin::plugin::common::{
+use crate::sculith;
+pub use sculith::plugin::common::{
     NbtEntry as WitNbtEntry, NbtTag as WitNbtTag, NbtTree as WitNbtTree,
 };
 use sculith_nbt::compound::NbtCompound;
 use sculith_nbt::tag::NbtTag;
 use sculith_wasm_host_common::state::PluginHostState;
 
-impl pumpkin::plugin::common::Host for PluginHostState {}
+impl sculith::plugin::common::Host for PluginHostState {}
 
 pub fn push_wit_nbt_tag(tag: NbtTag, tags: &mut Vec<WitNbtTag>) -> u32 {
     let index = tags.len() as u32;

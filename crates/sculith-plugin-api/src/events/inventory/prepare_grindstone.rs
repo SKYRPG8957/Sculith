@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PrepareGrindstoneEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PrepareGrindstoneEventData};
 
 /// Event triggered when items are prepared in a grindstone.
 pub struct PrepareGrindstoneEvent;

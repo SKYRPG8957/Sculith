@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PlayerItemBreakEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PlayerItemBreakEventData};
 
 use super::super::FromIntoEvent;
 

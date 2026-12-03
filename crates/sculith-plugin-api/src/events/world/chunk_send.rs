@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{ChunkSendEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{ChunkSendEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

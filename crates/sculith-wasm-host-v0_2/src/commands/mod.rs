@@ -3,7 +3,7 @@ use wasmtime::component::{Accessor, HasSelf, Resource};
 use super::{AccessorExt, run_blocking};
 use crate::{
     commands::executor::{WasmCommandExecutor, WasmCommandSuggestionProvider},
-    pumpkin::{
+    sculith::{
         self,
         plugin::{
             command::{
@@ -45,9 +45,9 @@ use sculith_wasm_host_common::state::{PluginHostState, WasmCommand, WasmCommandN
 
 pub mod executor;
 
-impl pumpkin::plugin::command::Host for PluginHostState {}
+impl sculith::plugin::command::Host for PluginHostState {}
 
-impl pumpkin::plugin::command::HostConsumedArgs for PluginHostState {
+impl sculith::plugin::command::HostConsumedArgs for PluginHostState {
     #[expect(clippy::too_many_lines)]
     fn get_value(
         &mut self,
@@ -75,20 +75,20 @@ impl pumpkin::plugin::command::HostConsumedArgs for PluginHostState {
             OwnedArg::Num(n) => {
                 use sculith_wasm_host_common::args::{NotInBounds, Number};
                 let convert_num = |n: Number| match n {
-                    Number::F64(v) => pumpkin::plugin::command::Number::Float64(v),
-                    Number::F32(v) => pumpkin::plugin::command::Number::Float32(v),
-                    Number::I32(v) => pumpkin::plugin::command::Number::Int32(v),
-                    Number::I64(v) => pumpkin::plugin::command::Number::Int64(v),
+                    Number::F64(v) => sculith::plugin::command::Number::Float64(v),
+                    Number::F32(v) => sculith::plugin::command::Number::Float32(v),
+                    Number::I32(v) => sculith::plugin::command::Number::Int32(v),
+                    Number::I64(v) => sculith::plugin::command::Number::Int64(v),
                 };
                 Arg::Num(n.map(convert_num).map_err(|e| match e {
                     NotInBounds::LowerBound(a, b) => {
-                        pumpkin::plugin::command::NotInBounds::LowerBound((
+                        sculith::plugin::command::NotInBounds::LowerBound((
                             convert_num(a),
                             convert_num(b),
                         ))
                     }
                     NotInBounds::UpperBound(a, b) => {
-                        pumpkin::plugin::command::NotInBounds::UpperBound((
+                        sculith::plugin::command::NotInBounds::UpperBound((
                             convert_num(a),
                             convert_num(b),
                         ))
@@ -104,16 +104,16 @@ impl pumpkin::plugin::command::HostConsumedArgs for PluginHostState {
             OwnedArg::Pos2D(v) => Arg::Pos2d((v.x, v.y)),
             OwnedArg::Rotation(a, b, c, d) => Arg::Rotation((a, b, c, d)),
             OwnedArg::GameMode(g) => Arg::Gamemode(match g {
-                sculith_util::GameMode::Survival => pumpkin::plugin::common::GameMode::Survival,
-                sculith_util::GameMode::Creative => pumpkin::plugin::common::GameMode::Creative,
-                sculith_util::GameMode::Adventure => pumpkin::plugin::common::GameMode::Adventure,
-                sculith_util::GameMode::Spectator => pumpkin::plugin::common::GameMode::Spectator,
+                sculith_util::GameMode::Survival => sculith::plugin::common::GameMode::Survival,
+                sculith_util::GameMode::Creative => sculith::plugin::common::GameMode::Creative,
+                sculith_util::GameMode::Adventure => sculith::plugin::common::GameMode::Adventure,
+                sculith_util::GameMode::Spectator => sculith::plugin::common::GameMode::Spectator,
             }),
             OwnedArg::Difficulty(d) => Arg::Difficulty(match d {
-                sculith_util::Difficulty::Peaceful => pumpkin::plugin::server::Difficulty::Peaceful,
-                sculith_util::Difficulty::Easy => pumpkin::plugin::server::Difficulty::Easy,
-                sculith_util::Difficulty::Normal => pumpkin::plugin::server::Difficulty::Normal,
-                sculith_util::Difficulty::Hard => pumpkin::plugin::server::Difficulty::Hard,
+                sculith_util::Difficulty::Peaceful => sculith::plugin::server::Difficulty::Peaceful,
+                sculith_util::Difficulty::Easy => sculith::plugin::server::Difficulty::Easy,
+                sculith_util::Difficulty::Normal => sculith::plugin::server::Difficulty::Normal,
+                sculith_util::Difficulty::Hard => sculith::plugin::server::Difficulty::Hard,
             }),
             OwnedArg::Players(players) => {
                 let mut resources = Vec::new();
@@ -128,75 +128,75 @@ impl pumpkin::plugin::command::HostConsumedArgs for PluginHostState {
             OwnedArg::TextComponent(t) => Arg::TextComponent(self.add(t)?),
             OwnedArg::BossbarColor(c) => Arg::BossbarColor(match c {
                 sculith_core::world::bossbar::BossbarColor::Pink => {
-                    pumpkin::plugin::command::BossbarColor::Pink
+                    sculith::plugin::command::BossbarColor::Pink
                 }
                 sculith_core::world::bossbar::BossbarColor::Blue => {
-                    pumpkin::plugin::command::BossbarColor::Blue
+                    sculith::plugin::command::BossbarColor::Blue
                 }
                 sculith_core::world::bossbar::BossbarColor::Red => {
-                    pumpkin::plugin::command::BossbarColor::Red
+                    sculith::plugin::command::BossbarColor::Red
                 }
                 sculith_core::world::bossbar::BossbarColor::Green => {
-                    pumpkin::plugin::command::BossbarColor::Green
+                    sculith::plugin::command::BossbarColor::Green
                 }
                 sculith_core::world::bossbar::BossbarColor::Yellow => {
-                    pumpkin::plugin::command::BossbarColor::Yellow
+                    sculith::plugin::command::BossbarColor::Yellow
                 }
                 sculith_core::world::bossbar::BossbarColor::Purple => {
-                    pumpkin::plugin::command::BossbarColor::Purple
+                    sculith::plugin::command::BossbarColor::Purple
                 }
                 sculith_core::world::bossbar::BossbarColor::White => {
-                    pumpkin::plugin::command::BossbarColor::White
+                    sculith::plugin::command::BossbarColor::White
                 }
             }),
             OwnedArg::BossbarStyle(s) => Arg::BossbarStyle(match s {
                 sculith_core::world::bossbar::BossbarDivisions::NoDivision => {
-                    pumpkin::plugin::command::BossbarStyle::NoDivision
+                    sculith::plugin::command::BossbarStyle::NoDivision
                 }
                 sculith_core::world::bossbar::BossbarDivisions::Notches6 => {
-                    pumpkin::plugin::command::BossbarStyle::Notches6
+                    sculith::plugin::command::BossbarStyle::Notches6
                 }
                 sculith_core::world::bossbar::BossbarDivisions::Notches10 => {
-                    pumpkin::plugin::command::BossbarStyle::Notches10
+                    sculith::plugin::command::BossbarStyle::Notches10
                 }
                 sculith_core::world::bossbar::BossbarDivisions::Notches12 => {
-                    pumpkin::plugin::command::BossbarStyle::Notches12
+                    sculith::plugin::command::BossbarStyle::Notches12
                 }
                 sculith_core::world::bossbar::BossbarDivisions::Notches20 => {
-                    pumpkin::plugin::command::BossbarStyle::Notches20
+                    sculith::plugin::command::BossbarStyle::Notches20
                 }
             }),
             OwnedArg::SoundCategory(s) => Arg::SoundCategory(match s {
                 sculith_data::sound::SoundCategory::Master
                 | sculith_data::sound::SoundCategory::Ui => {
-                    pumpkin::plugin::command::SoundCategory::Master
+                    sculith::plugin::command::SoundCategory::Master
                 }
                 sculith_data::sound::SoundCategory::Music => {
-                    pumpkin::plugin::command::SoundCategory::Music
+                    sculith::plugin::command::SoundCategory::Music
                 }
                 sculith_data::sound::SoundCategory::Records => {
-                    pumpkin::plugin::command::SoundCategory::Records
+                    sculith::plugin::command::SoundCategory::Records
                 }
                 sculith_data::sound::SoundCategory::Weather => {
-                    pumpkin::plugin::command::SoundCategory::Weather
+                    sculith::plugin::command::SoundCategory::Weather
                 }
                 sculith_data::sound::SoundCategory::Blocks => {
-                    pumpkin::plugin::command::SoundCategory::Blocks
+                    sculith::plugin::command::SoundCategory::Blocks
                 }
                 sculith_data::sound::SoundCategory::Hostile => {
-                    pumpkin::plugin::command::SoundCategory::Hostile
+                    sculith::plugin::command::SoundCategory::Hostile
                 }
                 sculith_data::sound::SoundCategory::Neutral => {
-                    pumpkin::plugin::command::SoundCategory::Neutral
+                    sculith::plugin::command::SoundCategory::Neutral
                 }
                 sculith_data::sound::SoundCategory::Players => {
-                    pumpkin::plugin::command::SoundCategory::Players
+                    sculith::plugin::command::SoundCategory::Players
                 }
                 sculith_data::sound::SoundCategory::Ambient => {
-                    pumpkin::plugin::command::SoundCategory::Ambient
+                    sculith::plugin::command::SoundCategory::Ambient
                 }
                 sculith_data::sound::SoundCategory::Voice => {
-                    pumpkin::plugin::command::SoundCategory::Voice
+                    sculith::plugin::command::SoundCategory::Voice
                 }
             }),
             OwnedArg::DamageType(d) => Arg::DamageType(d.message_id.to_string()),
@@ -205,10 +205,10 @@ impl pumpkin::plugin::command::HostConsumedArgs for PluginHostState {
             OwnedArg::Advancement(a) => Arg::Advancement(a.to_string()),
             OwnedArg::EntityAnchor(a) => Arg::EntityAnchor(match a {
                 sculith_core::command::argument_types::entity_anchor::EntityAnchor::Eyes => {
-                    pumpkin::plugin::command::EntityAnchor::Eyes
+                    sculith::plugin::command::EntityAnchor::Eyes
                 }
                 sculith_core::command::argument_types::entity_anchor::EntityAnchor::Feet => {
-                    pumpkin::plugin::command::EntityAnchor::Feet
+                    sculith::plugin::command::EntityAnchor::Feet
                 }
             }),
             // These types don't have direct WIT resource mappings yet
@@ -223,7 +223,7 @@ impl pumpkin::plugin::command::HostConsumedArgs for PluginHostState {
     }
 }
 
-impl pumpkin::plugin::command::HostCommand for PluginHostState {
+impl sculith::plugin::command::HostCommand for PluginHostState {
     fn new(
         &mut self,
         names: Vec<String>,
@@ -276,7 +276,7 @@ impl pumpkin::plugin::command::HostCommand for PluginHostState {
     }
 }
 
-impl pumpkin::plugin::command::HostCommandSender for PluginHostState {
+impl sculith::plugin::command::HostCommandSender for PluginHostState {
     fn get_command_sender_type(
         &mut self,
         res: Resource<CommandSender>,
@@ -439,7 +439,7 @@ impl pumpkin::plugin::command::HostCommandSender for PluginHostState {
     }
 }
 
-impl pumpkin::plugin::command::HostCommandSenderWithStore<PluginHostState>
+impl sculith::plugin::command::HostCommandSenderWithStore<PluginHostState>
     for HasSelf<PluginHostState>
 {
     async fn has_permission(
@@ -454,7 +454,7 @@ impl pumpkin::plugin::command::HostCommandSenderWithStore<PluginHostState>
     }
 }
 
-impl pumpkin::plugin::command::HostCommandNode for PluginHostState {
+impl sculith::plugin::command::HostCommandNode for PluginHostState {
     fn literal(&mut self, name: String) -> wasmtime::Result<Resource<CommandNode>> {
         self.add(WasmCommandNode::Literal(literal(name)))
             .map_err(|_| wasmtime::Error::msg("Failed to add literal node"))

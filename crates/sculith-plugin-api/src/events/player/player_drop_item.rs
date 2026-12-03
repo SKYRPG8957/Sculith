@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PlayerDropItemEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PlayerDropItemEventData};
 
 /// Event triggered when a player drops an item.
 pub struct PlayerDropItemEvent;

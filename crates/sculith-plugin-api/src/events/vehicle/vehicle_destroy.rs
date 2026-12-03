@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, VehicleDestroyEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, VehicleDestroyEventData};
 
 /// Event triggered when a vehicle is destroyed.
 pub struct VehicleDestroyEvent;

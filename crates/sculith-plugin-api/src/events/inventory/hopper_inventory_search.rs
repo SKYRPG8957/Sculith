@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, HopperInventorySearchEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, HopperInventorySearchEventData};
 
 /// Event triggered when a hopper searches for a container.
 pub struct HopperInventorySearchEvent;

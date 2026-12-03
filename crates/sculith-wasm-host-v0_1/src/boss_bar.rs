@@ -1,4 +1,4 @@
-use crate::pumpkin::plugin::boss_bar::{
+use crate::sculith::plugin::boss_bar::{
     self, BossBar, BossBarColor as WitColor, BossBarDivision as WitDivision,
     BossBarMetadata as WitMetadata,
 };
@@ -98,7 +98,7 @@ impl boss_bar::Host for PluginHostState {}
 impl boss_bar::HostBossBar for PluginHostState {
     fn new(
         &mut self,
-        title: Resource<crate::pumpkin::plugin::text::TextComponent>,
+        title: Resource<crate::sculith::plugin::text::TextComponent>,
         color: WitColor,
         division: WitDivision,
     ) -> wasmtime::Result<Resource<BossBar>> {
@@ -123,7 +123,7 @@ impl boss_bar::HostBossBar for PluginHostState {
     async fn get_title(
         &mut self,
         res: Resource<BossBar>,
-    ) -> wasmtime::Result<Resource<crate::pumpkin::plugin::text::TextComponent>> {
+    ) -> wasmtime::Result<Resource<crate::sculith::plugin::text::TextComponent>> {
         let title = self.get(&res)?.lock().await.bossbar.title.clone();
         self.add(title)
     }
@@ -131,7 +131,7 @@ impl boss_bar::HostBossBar for PluginHostState {
     async fn set_title(
         &mut self,
         res: Resource<BossBar>,
-        title: Resource<crate::pumpkin::plugin::text::TextComponent>,
+        title: Resource<crate::sculith::plugin::text::TextComponent>,
     ) -> wasmtime::Result<()> {
         let title = self.take(title)?;
         let mut pbb = self.get(&res)?.lock().await;
@@ -237,7 +237,7 @@ impl boss_bar::HostBossBar for PluginHostState {
     async fn get_players(
         &mut self,
         res: Resource<BossBar>,
-    ) -> wasmtime::Result<Vec<Resource<crate::pumpkin::plugin::player::Player>>> {
+    ) -> wasmtime::Result<Vec<Resource<crate::sculith::plugin::player::Player>>> {
         let players = {
             let pbb = self.get(&res)?.lock().await;
             pbb.players.clone()
@@ -260,7 +260,7 @@ impl boss_bar::HostBossBar for PluginHostState {
     async fn add_player(
         &mut self,
         res: Resource<BossBar>,
-        player: Resource<crate::pumpkin::plugin::player::Player>,
+        player: Resource<crate::sculith::plugin::player::Player>,
     ) -> wasmtime::Result<()> {
         let player = self.take(player)?;
         let mut pbb = self.get(&res)?.lock().await;
@@ -276,7 +276,7 @@ impl boss_bar::HostBossBar for PluginHostState {
     async fn remove_player(
         &mut self,
         res: Resource<BossBar>,
-        player: Resource<crate::pumpkin::plugin::player::Player>,
+        player: Resource<crate::sculith::plugin::player::Player>,
     ) -> wasmtime::Result<()> {
         let player = self.take(player)?;
         let mut pbb = self.get(&res)?.lock().await;

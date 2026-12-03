@@ -1,4 +1,4 @@
-use crate::pumpkin::plugin::status_effect;
+use crate::sculith::plugin::status_effect;
 use sculith_wasm_host_common::state::PluginHostState;
 
 impl status_effect::Host for PluginHostState {}

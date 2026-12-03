@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PlayerToggleFlightEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PlayerToggleFlightEventData};
 
 use super::super::FromIntoEvent;
 

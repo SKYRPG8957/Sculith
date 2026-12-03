@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{BlockReceiveGameEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{BlockReceiveGameEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

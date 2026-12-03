@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{BlockRedstoneEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{BlockRedstoneEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

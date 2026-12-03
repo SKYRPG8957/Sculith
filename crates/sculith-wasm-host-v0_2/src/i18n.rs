@@ -1,4 +1,4 @@
-use crate::pumpkin::plugin::{common::Locale as WitLocale, i18n::Host};
+use crate::sculith::plugin::{common::Locale as WitLocale, i18n::Host};
 use sculith_util::translation::{Locale as UtilLocale, add_translation_file, get_translation};
 use sculith_wasm_host_common::state::PluginHostState;
 use std::str::FromStr;

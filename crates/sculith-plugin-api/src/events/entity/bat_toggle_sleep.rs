@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{BatToggleSleepEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{BatToggleSleepEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

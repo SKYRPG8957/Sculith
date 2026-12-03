@@ -1,4 +1,4 @@
-use crate::pumpkin::plugin::enchantments::{
+use crate::sculith::plugin::enchantments::{
     AttributeModifierSlot as WitAttributeModifierSlot, CustomEnchantment as WitCustomEnchantment,
     EnchantmentManager as WitEnchantmentManager, HostEnchantmentManager,
 };

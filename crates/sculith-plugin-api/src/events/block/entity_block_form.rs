@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{EntityBlockFormEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{EntityBlockFormEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

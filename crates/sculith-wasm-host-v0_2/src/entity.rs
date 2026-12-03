@@ -1,6 +1,6 @@
 use super::{AccessorExt, run_blocking};
 use crate::LockIgnorePoison;
-use crate::pumpkin::plugin::world::HostEntityWithStore;
+use crate::sculith::plugin::world::HostEntityWithStore;
 
 use std::sync::Arc;
 use wasmtime::component::{Accessor, HasSelf, Resource};
@@ -9,7 +9,7 @@ use sculith_util::math::vector3::Vector3;
 
 use crate::{
     events::to_wasm_position,
-    pumpkin::plugin::{
+    sculith::plugin::{
         common::{EntityPose, NbtTree as WitNbtTree, Position},
         entity::Host,
         entity_types,
@@ -801,7 +801,7 @@ impl HostEntity for PluginHostState {
     fn get_item_stack(
         &mut self,
         this: Resource<Entity>,
-    ) -> wasmtime::Result<Option<Resource<crate::pumpkin::plugin::item_stack::ItemStack>>> {
+    ) -> wasmtime::Result<Option<Resource<crate::sculith::plugin::item_stack::ItemStack>>> {
         let entity = self.get(&this)?;
         let Some(item_entity) = entity.get_item_entity() else {
             return Ok(None);
@@ -954,7 +954,7 @@ impl HostEntityWithStore<PluginHostState> for HasSelf<PluginHostState> {
     async fn set_item_stack(
         accessor: &Accessor<PluginHostState, Self>,
         this: Resource<Entity>,
-        item: Resource<crate::pumpkin::plugin::item_stack::ItemStack>,
+        item: Resource<crate::sculith::plugin::item_stack::ItemStack>,
     ) -> wasmtime::Result<bool> {
         let stack = accessor.take_res(item)?.lock().await.clone();
         let entity = accessor.get_res(&this)?;

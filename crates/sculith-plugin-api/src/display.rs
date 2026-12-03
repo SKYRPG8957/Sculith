@@ -1,11 +1,11 @@
-pub use crate::wit::pumpkin::plugin::display::{
+pub use crate::wit::sculith::plugin::display::{
     BillboardMode, BlockDisplayEntity, DisplayEntity, DisplayTransformation, InteractionEntity,
     ItemDisplayEntity, ItemDisplayMode, ModelDisplayEntity, Quaternionf, TextAlignment,
     TextDisplayEntity, Vector3f,
 };
-use crate::wit::pumpkin::plugin::item_stack::ItemStack;
-use crate::wit::pumpkin::plugin::text::TextComponent;
-use crate::wit::pumpkin::plugin::world::Entity;
+use crate::wit::sculith::plugin::item_stack::ItemStack;
+use crate::wit::sculith::plugin::text::TextComponent;
+use crate::wit::sculith::plugin::world::Entity;
 
 /// Builder for constructing [`DisplayTransformation`].
 #[derive(Clone, Copy, Debug)]

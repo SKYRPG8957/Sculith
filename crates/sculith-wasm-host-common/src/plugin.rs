@@ -1,7 +1,12 @@
-use std::{any::Any, sync::Arc};
+use std::{any::Any, collections::HashSet, sync::Arc};
 use thiserror::Error;
+use wasmparser::{ComponentExternalKind, ComponentTypeRef, Parser, Payload};
 
 use crate::{concurrent_store::LegacyStore, scheduler::TaskScheduler};
+
+const PLUGIN_INTERFACE: &str = "sculith:plugin/";
+const LEGACY_PLUGIN_INTERFACE: &str = "pumpkin:plugin/";
+const _: [(); PLUGIN_INTERFACE.len()] = [(); LEGACY_PLUGIN_INTERFACE.len()];
 
 #[derive(Error, Debug)]
 pub enum PluginInitError {
@@ -9,7 +14,7 @@ pub enum PluginInitError {
     EngineCreationFailed(wasmtime::Error),
     #[error("Failed to setup linker: {0}")]
     LinkerSetupFailed(wasmtime::Error),
-    #[error("Could not identify the plugin API version (does not export pumpkin:plugin/metadata?)")]
+    #[error("Could not identify the plugin API version from its metadata interface")]
     UnknownApiVersion(),
     #[error("Plugin is built against an unsupported version of the API: {0}")]
     UnsupportedApiVersion(String),
@@ -43,7 +48,7 @@ pub enum PluginInitError {
 /// version, so this has to be known first.
 #[derive(Debug, Default, Eq, PartialEq)]
 pub struct ComponentNames {
-    /// The version of the exported `pumpkin:plugin/metadata` interface, such as `0.1.0`.
+    /// The version of the exported plugin metadata interface, such as `0.1.0`.
     pub metadata_version: Option<String>,
     /// The first imported WASI 0.3 interface, if any.
     pub wasi_p3_import: Option<String>,
@@ -57,35 +62,135 @@ pub struct ComponentNames {
 /// # Errors
 /// Returns [`PluginInitError::ComponentNewFailed`] when the bytes are not a valid component.
 pub fn scan_component_names(wasm_bytes: &[u8]) -> Result<ComponentNames, PluginInitError> {
-    let malformed = |error: wasmparser::BinaryReaderError| {
-        PluginInitError::ComponentNewFailed(wasmtime::Error::msg(error.to_string()))
-    };
+    scan_component(wasm_bytes).map(|(names, _)| names)
+}
+
+/// Reads plugin metadata and converts legacy root names in a private copy before compilation.
+/// The caller must verify signatures on the original file contents first.
+///
+/// # Errors
+/// Returns [`PluginInitError::ComponentNewFailed`] for malformed or conflicting interface names.
+pub fn normalize_component_names(wasm_bytes: &mut [u8]) -> Result<ComponentNames, PluginInitError> {
+    let (names, legacy_offsets) = scan_component(wasm_bytes)?;
+    for offset in legacy_offsets {
+        let name = wasm_bytes
+            .get_mut(offset..)
+            .and_then(|tail| tail.get_mut(..LEGACY_PLUGIN_INTERFACE.len()))
+            .filter(|prefix| prefix.starts_with(LEGACY_PLUGIN_INTERFACE.as_bytes()))
+            .ok_or_else(|| malformed_component("Invalid legacy interface name offset"))?;
+        // Both prefixes have the same length, so all section boundaries and type indices stay valid.
+        name.copy_from_slice(PLUGIN_INTERFACE.as_bytes());
+    }
+    Ok(names)
+}
+
+fn malformed_component(message: impl Into<String>) -> PluginInitError {
+    PluginInitError::ComponentNewFailed(wasmtime::Error::msg(message.into()))
+}
+
+fn plugin_interface_suffix(name: &str) -> Option<&str> {
+    name.strip_prefix(PLUGIN_INTERFACE)
+        .or_else(|| name.strip_prefix(LEGACY_PLUGIN_INTERFACE))
+}
+
+fn record_legacy_offset(
+    name: &str,
+    wasm_bytes: &[u8],
+    offsets: &mut Vec<usize>,
+) -> Result<(), PluginInitError> {
+    if name.starts_with(LEGACY_PLUGIN_INTERFACE) {
+        // The parser borrows the raw extern name from the original bytes. Its full name can
+        // be an allocation when the component stores a separate version suffix.
+        let offset = name
+            .as_ptr()
+            .addr()
+            .checked_sub(wasm_bytes.as_ptr().addr())
+            .filter(|&start| {
+                wasm_bytes
+                    .get(start..)
+                    .is_some_and(|tail| tail.starts_with(name.as_bytes()))
+            })
+            .ok_or_else(|| malformed_component("Invalid legacy interface name offset"))?;
+        offsets.push(offset);
+    }
+    Ok(())
+}
+
+fn scan_component(wasm_bytes: &[u8]) -> Result<(ComponentNames, Vec<usize>), PluginInitError> {
+    let malformed = |error: wasmparser::BinaryReaderError| malformed_component(error.to_string());
+    if !Parser::is_component(wasm_bytes) {
+        return Err(malformed_component("Expected a WebAssembly component"));
+    }
     let mut names = ComponentNames::default();
+    let mut plugin_imports = HashSet::new();
+    let mut plugin_exports = HashSet::new();
+    let mut legacy_offsets = Vec::new();
     let mut language_detector = LanguageDetector::default();
     // Nested components and modules repeat the same section kinds; only depth 0 is the plugin.
     let mut depth = 0usize;
-    for payload in wasmparser::Parser::new(0).parse_all(wasm_bytes) {
+    for payload in Parser::new(0).parse_all(wasm_bytes) {
         match payload.map_err(malformed)? {
-            wasmparser::Payload::ModuleSection { .. }
-            | wasmparser::Payload::ComponentSection { .. } => depth += 1,
-            wasmparser::Payload::End(_) => depth = depth.saturating_sub(1),
-            wasmparser::Payload::ComponentImportSection(imports) if depth == 0 => {
+            Payload::ModuleSection { .. } | Payload::ComponentSection { .. } => depth += 1,
+            Payload::End(_) => depth = depth.saturating_sub(1),
+            Payload::ComponentImportSection(imports) if depth == 0 => {
                 for import in imports {
-                    let name = import.map_err(malformed)?.name.full_name();
+                    let import = import.map_err(malformed)?;
+                    let name = import.name.full_name();
+                    if let Some(interface) = plugin_interface_suffix(&name) {
+                        if import.name.implements.is_some()
+                            || !matches!(import.ty, ComponentTypeRef::Instance(_))
+                        {
+                            return Err(malformed_component(format!(
+                                "Invalid plugin import {name}"
+                            )));
+                        }
+                        if !plugin_imports.insert(interface.to_owned()) {
+                            return Err(malformed_component(format!(
+                                "Conflicting plugin imports for {interface}"
+                            )));
+                        }
+                        record_legacy_offset(import.name.name, wasm_bytes, &mut legacy_offsets)?;
+                    }
                     if names.wasi_p3_import.is_none() && is_wasi_p3_import(&name) {
                         names.wasi_p3_import = Some(name.into_owned());
                     }
                 }
             }
-            wasmparser::Payload::ComponentExportSection(exports) if depth == 0 => {
+            Payload::ComponentExportSection(exports) if depth == 0 => {
                 for export in exports {
-                    let name = export.map_err(malformed)?.name.full_name();
-                    if let Some(version) = name.strip_prefix("pumpkin:plugin/metadata@") {
+                    let export = export.map_err(malformed)?;
+                    let name = export.name.full_name();
+                    let Some(interface) = plugin_interface_suffix(&name) else {
+                        continue;
+                    };
+                    let Some((kind, version)) = interface.split_once('@') else {
+                        continue;
+                    };
+                    if !matches!(kind, "metadata" | "gametest-callbacks") {
+                        continue;
+                    }
+                    if export.name.implements.is_some()
+                        || export.kind != ComponentExternalKind::Instance
+                    {
+                        return Err(malformed_component(format!(
+                            "Plugin export {name} must be an interface"
+                        )));
+                    }
+                    if kind == "metadata" {
+                        if names.metadata_version.is_some() {
+                            return Err(malformed_component("Conflicting plugin metadata exports"));
+                        }
                         names.metadata_version = Some(version.to_owned());
                     }
+                    if !plugin_exports.insert(interface.to_owned()) {
+                        return Err(malformed_component(format!(
+                            "Conflicting plugin exports for {interface}"
+                        )));
+                    }
+                    record_legacy_offset(export.name.name, wasm_bytes, &mut legacy_offsets)?;
                 }
             }
-            wasmparser::Payload::CustomSection(section) => {
+            Payload::CustomSection(section) => {
                 if let wasmparser::KnownCustom::Producers(producers) = section.as_known() {
                     language_detector.observe_section(producers);
                 }
@@ -94,7 +199,7 @@ pub fn scan_component_names(wasm_bytes: &[u8]) -> Result<ComponentNames, PluginI
         }
     }
     names.binding_language = language_detector.finish();
-    Ok(names)
+    Ok((names, legacy_offsets))
 }
 
 #[derive(Default)]
@@ -252,10 +357,13 @@ impl Drop for WasmPlugin {
 #[cfg(test)]
 mod tests {
     use wasm_encoder::{
-        ComponentBuilder, ComponentTypeRef, InstanceType, Module, ProducersField, ProducersSection,
+        ComponentBuilder, ComponentExportKind, ComponentExternName, ComponentTypeRef,
+        CustomSection, InstanceType, Module, ProducersField, ProducersSection,
     };
 
-    use super::{is_wasi_p3_import, scan_component_names};
+    use super::{
+        PluginInitError, is_wasi_p3_import, normalize_component_names, scan_component_names,
+    };
 
     fn component_importing(names: &[&str]) -> Vec<u8> {
         let mut component = ComponentBuilder::default();
@@ -293,6 +401,133 @@ mod tests {
             component.core_module(None, module);
         }
         component.finish()
+    }
+
+    fn namespaced_component(namespace: &str, version: &str) -> Vec<u8> {
+        let mut component = ComponentBuilder::default();
+        let nested = component_importing(&["pumpkin:plugin/context@0.1.0"]);
+        component.component_raw(None, &nested);
+        let instance_type = component.type_instance(None, &InstanceType::new());
+        let instance = component.import(
+            format!("{namespace}:plugin/context@{version}"),
+            ComponentTypeRef::Instance(instance_type),
+        );
+        component.import(
+            format!("sculith:plugin/logging@{version}"),
+            ComponentTypeRef::Instance(instance_type),
+        );
+        component.custom_section(&CustomSection {
+            name: "pumpkin.metadata".into(),
+            data: b"pumpkin:plugin/context@0.1.0".as_slice().into(),
+        });
+        component.export(
+            format!("{namespace}:plugin/metadata@{version}"),
+            ComponentExportKind::Instance,
+            instance,
+            None,
+        );
+        if version == "0.2.0" {
+            component.export(
+                format!("{namespace}:plugin/gametest-callbacks@{version}"),
+                ComponentExportKind::Instance,
+                instance,
+                None,
+            );
+        }
+        component.finish()
+    }
+
+    #[test]
+    fn legacy_root_aliases_match_canonical_components_without_touching_data()
+    -> Result<(), PluginInitError> {
+        for version in ["0.1.0", "0.2.0"] {
+            let original = namespaced_component("pumpkin", version);
+            let expected = namespaced_component("sculith", version);
+            let names = scan_component_names(&original)?;
+            assert_eq!(names.metadata_version.as_deref(), Some(version));
+            assert_eq!(names, scan_component_names(&expected)?);
+            let mut translated = original.clone();
+            assert_eq!(normalize_component_names(&mut translated)?, names);
+            assert_eq!(translated, expected);
+            assert_eq!(normalize_component_names(&mut translated)?, names);
+            assert_eq!(translated, expected);
+            assert_ne!(original, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_metadata_alias_preserves_the_separate_version_suffix() -> Result<(), PluginInitError>
+    {
+        let build = |namespace| {
+            let mut component = ComponentBuilder::default();
+            let ty = component.type_instance(None, &InstanceType::new());
+            let metadata = component.import(
+                "fixture:plugin/metadata@0.1.0",
+                ComponentTypeRef::Instance(ty),
+            );
+            component.export(
+                ComponentExternName {
+                    name: format!("{namespace}:plugin/metadata@0.1").into(),
+                    implements: None,
+                    version_suffix: Some(".1".into()),
+                    external_id: None,
+                },
+                ComponentExportKind::Instance,
+                metadata,
+                None,
+            );
+            component.finish()
+        };
+        let mut legacy = build("pumpkin");
+        assert_eq!(
+            normalize_component_names(&mut legacy)?
+                .metadata_version
+                .as_deref(),
+            Some("0.1.1")
+        );
+        assert_eq!(legacy, build("sculith"));
+        Ok(())
+    }
+
+    #[test]
+    fn conflicting_or_malformed_aliases_are_rejected_before_rewriting() {
+        let bad_imports = component_importing(&[
+            "pumpkin:plugin/context@0.1.0",
+            "sculith:plugin/context@0.1.0",
+        ]);
+        let mut duplicate_metadata = ComponentBuilder::default();
+        let ty = duplicate_metadata.type_instance(None, &InstanceType::new());
+        let instance = duplicate_metadata.import(
+            "fixture:plugin/metadata@0.1.0",
+            ComponentTypeRef::Instance(ty),
+        );
+        for namespace in ["pumpkin", "sculith"] {
+            duplicate_metadata.export(
+                format!("{namespace}:plugin/metadata@0.1.0"),
+                ComponentExportKind::Instance,
+                instance,
+                None,
+            );
+        }
+        let incompatible = namespaced_component("pumpkin", "0.1.0");
+        for (original, expected) in [
+            (bad_imports, "Conflicting plugin imports"),
+            (
+                duplicate_metadata.finish(),
+                "Conflicting plugin metadata exports",
+            ),
+            (
+                incompatible[..incompatible.len() - 1].to_vec(),
+                "unexpected end",
+            ),
+        ] {
+            let mut bytes = original.clone();
+            assert!(
+                matches!(normalize_component_names(&mut bytes), Err(PluginInitError::ComponentNewFailed(error)) if error.to_string().contains(expected))
+            );
+            assert_eq!(bytes, original);
+        }
     }
 
     #[test]

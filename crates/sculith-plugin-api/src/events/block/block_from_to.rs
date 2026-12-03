@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{BlockFromToEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{BlockFromToEventData, Event, EventType};
 
 /// Event triggered when a fluid flows from one block position to another.
 pub struct BlockFromToEvent;

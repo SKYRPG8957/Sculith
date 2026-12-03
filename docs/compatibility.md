@@ -23,7 +23,7 @@ Sculith targets **Bedrock Edition 1.26.63 (protocol 2225)** and unmodified **Jav
 ## Plugin & Protocol Support
 
 - **Native Rust plugins**: Build against the deployed server revision.
-- **Wasm plugins**: Stable v0.1 host exposes shared forms, sounds, models, and packet events. Experimental v0.2 (`--features plugin-v0_2`) adds typed decoders for implemented Bedrock protocol 2225 packets. See [Packet Events](packets.md) and [Shared Resources](resources.md).
+- **Wasm plugins**: SDK bindings use `sculith:plugin@0.1.0` and `sculith:plugin@0.2.0`. Existing binaries built with the previous package namespace continue to load. Stable v0.1 exposes shared forms, sounds, models, and packet events. Experimental v0.2 (`--features plugin-v0_2`) adds typed decoders for implemented Bedrock protocol 2225 packets. See [Packet Events](packets.md) and [Shared Resources](resources.md).
 
 ## Terrain Diagnostics
 

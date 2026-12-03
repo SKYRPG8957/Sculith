@@ -9,7 +9,7 @@ pub fn build() -> String {
             .expect("Failed to parse entity_statuses.json");
 
     let mut package = Package::new(PackageName::new(
-        "pumpkin",
+        "sculith",
         "plugin",
         Some(Version::new(0, 2, 0)),
     ));

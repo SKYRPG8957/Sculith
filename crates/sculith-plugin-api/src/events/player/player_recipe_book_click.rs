@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PlayerRecipeBookClickEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PlayerRecipeBookClickEventData};
 
 use super::super::FromIntoEvent;
 

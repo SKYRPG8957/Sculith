@@ -3,7 +3,7 @@ use wasmtime::component::Resource;
 
 use crate::{
     events::{ToFromWasmEvent, WasmPluginEventHandler},
-    pumpkin::{
+    sculith::{
         self,
         plugin::{
             command::Command,
@@ -1438,9 +1438,9 @@ fn register_hanging_event(
     }
 }
 
-impl pumpkin::plugin::context::Host for PluginHostState {}
+impl sculith::plugin::context::Host for PluginHostState {}
 
-impl pumpkin::plugin::context::HostContext for PluginHostState {
+impl sculith::plugin::context::HostContext for PluginHostState {
     #[allow(clippy::too_many_lines)]
     fn register_event(
         &mut self,
@@ -1756,7 +1756,7 @@ impl pumpkin::plugin::context::HostContext for PluginHostState {
     fn register_java_versions(
         &mut self,
         context: Resource<WitContext>,
-        versions: Vec<pumpkin::plugin::player::JavaMinecraftVersion>,
+        versions: Vec<sculith::plugin::player::JavaMinecraftVersion>,
     ) -> wasmtime::Result<()> {
         let context_res = self.get(&context)?;
         let native_versions: Vec<sculith_util::version::JavaMinecraftVersion> = versions

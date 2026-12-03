@@ -28,4 +28,4 @@
 //! }
 //! ```
 
-pub use crate::wit::pumpkin::plugin::datapack::{DatapackInfo, DatapackManager, EnablePosition};
+pub use crate::wit::sculith::plugin::datapack::{DatapackInfo, DatapackManager, EnablePosition};

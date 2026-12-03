@@ -3,11 +3,11 @@
 //! Provides namespaced persistent data storage on entities, block entities, chunks,
 //! worlds, and item stacks that is automatically persisted to disk in NBT format.
 
-use crate::wit::pumpkin::plugin::block_entity::BlockEntity;
-use crate::wit::pumpkin::plugin::common::{NbtTag, NbtTree};
-use crate::wit::pumpkin::plugin::item_stack::ItemStack;
-use crate::wit::pumpkin::plugin::player::Player;
-use crate::wit::pumpkin::plugin::world::{Chunk, Entity, World};
+use crate::wit::sculith::plugin::block_entity::BlockEntity;
+use crate::wit::sculith::plugin::common::{NbtTag, NbtTree};
+use crate::wit::sculith::plugin::item_stack::ItemStack;
+use crate::wit::sculith::plugin::player::Player;
+use crate::wit::sculith::plugin::world::{Chunk, Entity, World};
 
 /// Constructs an `NbtTree` containing a single string value.
 pub fn string_tree(val: &str) -> NbtTree {

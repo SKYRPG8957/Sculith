@@ -1,12 +1,12 @@
 use super::AccessorExt;
 use crate::LockIgnorePoison;
-use crate::pumpkin::plugin::block_entity::HostContainerBlockEntityWithStore;
+use crate::sculith::plugin::block_entity::HostContainerBlockEntityWithStore;
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use wasmtime::component::{Accessor, HasSelf, Resource};
 
-use crate::pumpkin::{
+use crate::sculith::{
     self,
     plugin::{
         block_entity::{
@@ -55,7 +55,7 @@ use sculith_core::block::entities::sign::{DyeColor as InternalDyeColor, Text as 
 use sculith_wasm_host_common::state::PluginHostState;
 use sculith_wasm_host_common::state::{self, FromResource};
 
-impl pumpkin::plugin::block_entity::Host for PluginHostState {}
+impl sculith::plugin::block_entity::Host for PluginHostState {}
 
 const fn from_wasm_dye_color(color: DyeColor) -> InternalDyeColor {
     match color {
@@ -277,7 +277,7 @@ impl HostContainerBlockEntity for PluginHostState {
     fn get_inventory(
         &mut self,
         res: Resource<ContainerBlockEntity>,
-    ) -> wasmtime::Result<Resource<crate::pumpkin::plugin::inventory::Inventory>> {
+    ) -> wasmtime::Result<Resource<crate::sculith::plugin::inventory::Inventory>> {
         let inventory = self.get(&res)?.inventory.clone();
         self.add(sculith_wasm_host_common::state::InventoryProvider::Generic(
             inventory,

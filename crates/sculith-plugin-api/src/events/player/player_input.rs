@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PlayerInputEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PlayerInputEventData};
 
 use super::super::FromIntoEvent;
 

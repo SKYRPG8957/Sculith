@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, ServerBroadcastEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, ServerBroadcastEventData};
 
 use super::super::FromIntoEvent;
 

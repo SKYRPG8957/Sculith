@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, StriderTemperatureChangeEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, StriderTemperatureChangeEventData};
 
 use super::super::FromIntoEvent;
 

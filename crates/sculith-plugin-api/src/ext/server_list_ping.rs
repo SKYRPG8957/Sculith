@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::wit::pumpkin::plugin::event::ServerListPingAddress;
+use crate::wit::sculith::plugin::event::ServerListPingAddress;
 
 impl fmt::Display for ServerListPingAddress {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

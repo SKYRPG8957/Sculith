@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{EntityDismountEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{EntityDismountEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

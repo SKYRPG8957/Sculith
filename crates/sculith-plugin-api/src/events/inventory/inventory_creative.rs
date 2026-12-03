@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, InventoryCreativeEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, InventoryCreativeEventData};
 
 /// Event triggered when a player in creative mode sets an inventory slot.
 pub struct InventoryCreativeEvent;

@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, VehicleUpdateEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, VehicleUpdateEventData};
 
 /// Event triggered when a vehicle is updated per tick.
 pub struct VehicleUpdateEvent;

@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, InventoryClickEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, InventoryClickEventData};
 
 use super::super::FromIntoEvent;
 

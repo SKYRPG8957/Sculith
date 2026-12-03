@@ -9,7 +9,7 @@ use sculith_util::{
 };
 use wasmtime::component::Resource;
 
-use crate::pumpkin;
+use crate::sculith;
 use sculith_core::{
     entity::player::Player,
     plugin::{BoxFuture, EventHandler, Payload},
@@ -33,7 +33,7 @@ pub mod world;
 
 pub use cleanup::*;
 
-impl pumpkin::plugin::event::Host for PluginHostState {}
+impl sculith::plugin::event::Host for PluginHostState {}
 
 pub struct WasmPluginEventHandler {
     pub handler_id: u32,
@@ -41,16 +41,16 @@ pub struct WasmPluginEventHandler {
 }
 
 pub trait ToFromWasmEvent {
-    fn to_wasm_event(&self, state: &mut PluginHostState) -> crate::pumpkin::plugin::event::Event;
+    fn to_wasm_event(&self, state: &mut PluginHostState) -> crate::sculith::plugin::event::Event;
 
     fn from_wasm_event(
-        event: crate::pumpkin::plugin::event::Event,
+        event: crate::sculith::plugin::event::Event,
         state: &mut PluginHostState,
     ) -> Self;
 
     fn apply_wasm_event(
         &mut self,
-        event: crate::pumpkin::plugin::event::Event,
+        event: crate::sculith::plugin::event::Event,
         state: &mut PluginHostState,
     ) where
         Self: Sized,
@@ -59,20 +59,20 @@ pub trait ToFromWasmEvent {
     }
 }
 
-pub(super) const fn to_wasm_position(position: Vector3<f64>) -> pumpkin::plugin::common::Position {
+pub(super) const fn to_wasm_position(position: Vector3<f64>) -> sculith::plugin::common::Position {
     (position.x, position.y, position.z)
 }
 
 pub(super) const fn from_wasm_position(
-    position: pumpkin::plugin::common::Position,
+    position: sculith::plugin::common::Position,
 ) -> Vector3<f64> {
     Vector3::new(position.0, position.1, position.2)
 }
 
 pub(super) const fn to_wasm_block_position(
     position: BlockPos,
-) -> pumpkin::plugin::common::BlockPos {
-    pumpkin::plugin::common::BlockPos {
+) -> sculith::plugin::common::BlockPos {
+    sculith::plugin::common::BlockPos {
         x: position.0.x,
         y: position.0.y,
         z: position.0.z,
@@ -80,7 +80,7 @@ pub(super) const fn to_wasm_block_position(
 }
 
 pub(super) const fn from_wasm_block_position(
-    position: pumpkin::plugin::common::BlockPos,
+    position: sculith::plugin::common::BlockPos,
 ) -> BlockPos {
     BlockPos::new(position.x, position.y, position.z)
 }
@@ -107,91 +107,91 @@ pub(super) fn from_wasm_entity_type(entity_type: &str) -> &'static EntityType {
     .unwrap_or(&EntityType::PLAYER)
 }
 
-pub(super) const fn to_wasm_hand(hand: Hand) -> pumpkin::plugin::common::Hand {
+pub(super) const fn to_wasm_hand(hand: Hand) -> sculith::plugin::common::Hand {
     match hand {
-        Hand::Left => pumpkin::plugin::common::Hand::Left,
-        Hand::Right => pumpkin::plugin::common::Hand::Right,
+        Hand::Left => sculith::plugin::common::Hand::Left,
+        Hand::Right => sculith::plugin::common::Hand::Right,
     }
 }
 
-pub(super) const fn from_wasm_hand(hand: pumpkin::plugin::common::Hand) -> Hand {
+pub(super) const fn from_wasm_hand(hand: sculith::plugin::common::Hand) -> Hand {
     match hand {
-        pumpkin::plugin::common::Hand::Left => Hand::Left,
-        pumpkin::plugin::common::Hand::Right => Hand::Right,
+        sculith::plugin::common::Hand::Left => Hand::Left,
+        sculith::plugin::common::Hand::Right => Hand::Right,
     }
 }
 
 pub(super) const fn to_wasm_entity_interaction_action(
     action: ActionType,
-) -> pumpkin::plugin::event::EntityInteractionAction {
+) -> sculith::plugin::event::EntityInteractionAction {
     match action {
-        ActionType::Interact => pumpkin::plugin::event::EntityInteractionAction::Interact,
-        ActionType::Attack => pumpkin::plugin::event::EntityInteractionAction::Attack,
-        ActionType::InteractAt => pumpkin::plugin::event::EntityInteractionAction::InteractAt,
+        ActionType::Interact => sculith::plugin::event::EntityInteractionAction::Interact,
+        ActionType::Attack => sculith::plugin::event::EntityInteractionAction::Attack,
+        ActionType::InteractAt => sculith::plugin::event::EntityInteractionAction::InteractAt,
     }
 }
 
 pub(super) const fn from_wasm_entity_interaction_action(
-    action: pumpkin::plugin::event::EntityInteractionAction,
+    action: sculith::plugin::event::EntityInteractionAction,
 ) -> ActionType {
     match action {
-        pumpkin::plugin::event::EntityInteractionAction::Interact => ActionType::Interact,
-        pumpkin::plugin::event::EntityInteractionAction::Attack => ActionType::Attack,
-        pumpkin::plugin::event::EntityInteractionAction::InteractAt => ActionType::InteractAt,
+        sculith::plugin::event::EntityInteractionAction::Interact => ActionType::Interact,
+        sculith::plugin::event::EntityInteractionAction::Attack => ActionType::Attack,
+        sculith::plugin::event::EntityInteractionAction::InteractAt => ActionType::InteractAt,
     }
 }
 
-pub(super) const fn to_wasm_game_mode(game_mode: GameMode) -> pumpkin::plugin::common::GameMode {
+pub(super) const fn to_wasm_game_mode(game_mode: GameMode) -> sculith::plugin::common::GameMode {
     match game_mode {
-        GameMode::Survival => pumpkin::plugin::common::GameMode::Survival,
-        GameMode::Creative => pumpkin::plugin::common::GameMode::Creative,
-        GameMode::Adventure => pumpkin::plugin::common::GameMode::Adventure,
-        GameMode::Spectator => pumpkin::plugin::common::GameMode::Spectator,
+        GameMode::Survival => sculith::plugin::common::GameMode::Survival,
+        GameMode::Creative => sculith::plugin::common::GameMode::Creative,
+        GameMode::Adventure => sculith::plugin::common::GameMode::Adventure,
+        GameMode::Spectator => sculith::plugin::common::GameMode::Spectator,
     }
 }
 
-pub(super) const fn from_wasm_game_mode(game_mode: pumpkin::plugin::common::GameMode) -> GameMode {
+pub(super) const fn from_wasm_game_mode(game_mode: sculith::plugin::common::GameMode) -> GameMode {
     match game_mode {
-        pumpkin::plugin::common::GameMode::Survival => GameMode::Survival,
-        pumpkin::plugin::common::GameMode::Creative => GameMode::Creative,
-        pumpkin::plugin::common::GameMode::Adventure => GameMode::Adventure,
-        pumpkin::plugin::common::GameMode::Spectator => GameMode::Spectator,
+        sculith::plugin::common::GameMode::Survival => GameMode::Survival,
+        sculith::plugin::common::GameMode::Creative => GameMode::Creative,
+        sculith::plugin::common::GameMode::Adventure => GameMode::Adventure,
+        sculith::plugin::common::GameMode::Spectator => GameMode::Spectator,
     }
 }
 
-pub(super) const fn to_wasm_click_type(click_type: ClickType) -> pumpkin::plugin::gui::ClickType {
+pub(super) const fn to_wasm_click_type(click_type: ClickType) -> sculith::plugin::gui::ClickType {
     match click_type {
-        ClickType::Left => pumpkin::plugin::gui::ClickType::Left,
-        ClickType::Right => pumpkin::plugin::gui::ClickType::Right,
-        ClickType::ShiftLeft => pumpkin::plugin::gui::ClickType::ShiftLeft,
-        ClickType::ShiftRight => pumpkin::plugin::gui::ClickType::ShiftRight,
-        ClickType::Middle => pumpkin::plugin::gui::ClickType::Middle,
-        ClickType::Drop => pumpkin::plugin::gui::ClickType::Drop,
-        ClickType::ControlDrop => pumpkin::plugin::gui::ClickType::ControlDrop,
-        ClickType::DoubleClick => pumpkin::plugin::gui::ClickType::DoubleClick,
-        ClickType::NumberKey(_) => pumpkin::plugin::gui::ClickType::NumberKey,
-        ClickType::Unknown => pumpkin::plugin::gui::ClickType::Unknown,
+        ClickType::Left => sculith::plugin::gui::ClickType::Left,
+        ClickType::Right => sculith::plugin::gui::ClickType::Right,
+        ClickType::ShiftLeft => sculith::plugin::gui::ClickType::ShiftLeft,
+        ClickType::ShiftRight => sculith::plugin::gui::ClickType::ShiftRight,
+        ClickType::Middle => sculith::plugin::gui::ClickType::Middle,
+        ClickType::Drop => sculith::plugin::gui::ClickType::Drop,
+        ClickType::ControlDrop => sculith::plugin::gui::ClickType::ControlDrop,
+        ClickType::DoubleClick => sculith::plugin::gui::ClickType::DoubleClick,
+        ClickType::NumberKey(_) => sculith::plugin::gui::ClickType::NumberKey,
+        ClickType::Unknown => sculith::plugin::gui::ClickType::Unknown,
     }
 }
 
-pub(super) const fn from_wasm_click_type(click_type: pumpkin::plugin::gui::ClickType) -> ClickType {
+pub(super) const fn from_wasm_click_type(click_type: sculith::plugin::gui::ClickType) -> ClickType {
     match click_type {
-        pumpkin::plugin::gui::ClickType::Left => ClickType::Left,
-        pumpkin::plugin::gui::ClickType::Right => ClickType::Right,
-        pumpkin::plugin::gui::ClickType::ShiftLeft => ClickType::ShiftLeft,
-        pumpkin::plugin::gui::ClickType::ShiftRight => ClickType::ShiftRight,
-        pumpkin::plugin::gui::ClickType::Middle => ClickType::Middle,
-        pumpkin::plugin::gui::ClickType::Drop => ClickType::Drop,
-        pumpkin::plugin::gui::ClickType::ControlDrop => ClickType::ControlDrop,
-        pumpkin::plugin::gui::ClickType::DoubleClick => ClickType::DoubleClick,
-        pumpkin::plugin::gui::ClickType::NumberKey => ClickType::NumberKey(0), // Default to 0
-        pumpkin::plugin::gui::ClickType::Unknown => ClickType::Unknown,
+        sculith::plugin::gui::ClickType::Left => ClickType::Left,
+        sculith::plugin::gui::ClickType::Right => ClickType::Right,
+        sculith::plugin::gui::ClickType::ShiftLeft => ClickType::ShiftLeft,
+        sculith::plugin::gui::ClickType::ShiftRight => ClickType::ShiftRight,
+        sculith::plugin::gui::ClickType::Middle => ClickType::Middle,
+        sculith::plugin::gui::ClickType::Drop => ClickType::Drop,
+        sculith::plugin::gui::ClickType::ControlDrop => ClickType::ControlDrop,
+        sculith::plugin::gui::ClickType::DoubleClick => ClickType::DoubleClick,
+        sculith::plugin::gui::ClickType::NumberKey => ClickType::NumberKey(0), // Default to 0
+        sculith::plugin::gui::ClickType::Unknown => ClickType::Unknown,
     }
 }
 
 pub(super) fn consume_player(
     state: &mut PluginHostState,
-    player: &Resource<pumpkin::plugin::player::Player>,
+    player: &Resource<sculith::plugin::player::Player>,
 ) -> Arc<Player> {
     state
         .resource_table
@@ -201,7 +201,7 @@ pub(super) fn consume_player(
 
 pub(super) fn consume_text_component(
     state: &mut PluginHostState,
-    text_component: &Resource<pumpkin::plugin::text::TextComponent>,
+    text_component: &Resource<sculith::plugin::text::TextComponent>,
 ) -> sculith_util::text::TextComponent {
     state
         .resource_table
@@ -211,7 +211,7 @@ pub(super) fn consume_text_component(
 
 pub(super) fn consume_world(
     state: &mut PluginHostState,
-    world: &Resource<pumpkin::plugin::world::World>,
+    world: &Resource<sculith::plugin::world::World>,
 ) -> Arc<World> {
     state
         .resource_table
@@ -219,7 +219,7 @@ pub(super) fn consume_world(
         .expect("invalid world resource handle")
 }
 
-type WasmEvent = crate::pumpkin::plugin::event::Event;
+type WasmEvent = crate::sculith::plugin::event::Event;
 
 /// An event crossing into a guest handler and back
 trait PendingWasmEvent: Send {
@@ -372,7 +372,7 @@ mod tests {
             panic!("expected broadcast event");
         };
         let rejected_handles = [data.message.rep(), data.sender.rep()];
-        let retained_text: Resource<pumpkin::plugin::text::TextComponent> = state
+        let retained_text: Resource<sculith::plugin::text::TextComponent> = state
             .add(TextComponent::text("retained"))
             .expect("insert unrelated resource");
 

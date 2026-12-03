@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, VehicleDamageEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, VehicleDamageEventData};
 
 /// Event triggered when a vehicle takes damage.
 pub struct VehicleDamageEvent;

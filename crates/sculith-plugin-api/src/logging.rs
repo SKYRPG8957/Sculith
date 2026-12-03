@@ -41,7 +41,7 @@ impl tracing::Subscriber for WitSubscriber {
     /// Serialises the tracing event with `postcard` and sends it to the host via WIT.
     fn event(&self, event: &tracing::Event<'_>) {
         if let Ok(serialized) = postcard::to_allocvec(&event.as_serde()) {
-            wit::pumpkin::plugin::logging::log_tracing(&serialized);
+            wit::sculith::plugin::logging::log_tracing(&serialized);
         }
     }
 
@@ -69,13 +69,13 @@ pub enum LogLevel {
 
 impl LogLevel {
     /// Converts this level to the WIT-generated `Level` type expected by the host.
-    const fn to_wit(self) -> wit::pumpkin::plugin::logging::Level {
+    const fn to_wit(self) -> wit::sculith::plugin::logging::Level {
         match self {
-            Self::Trace => wit::pumpkin::plugin::logging::Level::Trace,
-            Self::Debug => wit::pumpkin::plugin::logging::Level::Debug,
-            Self::Info => wit::pumpkin::plugin::logging::Level::Info,
-            Self::Warn => wit::pumpkin::plugin::logging::Level::Warn,
-            Self::Error => wit::pumpkin::plugin::logging::Level::Error,
+            Self::Trace => wit::sculith::plugin::logging::Level::Trace,
+            Self::Debug => wit::sculith::plugin::logging::Level::Debug,
+            Self::Info => wit::sculith::plugin::logging::Level::Info,
+            Self::Warn => wit::sculith::plugin::logging::Level::Warn,
+            Self::Error => wit::sculith::plugin::logging::Level::Error,
         }
     }
 }
@@ -85,5 +85,5 @@ impl LogLevel {
 /// Prefer the standard `tracing` macros (`tracing::info!`, `tracing::warn!`, etc.)
 /// for structured logging; use this function when you need a direct, low-level log call.
 pub fn log(level: LogLevel, message: &str) {
-    wit::pumpkin::plugin::logging::log(level.to_wit(), message);
+    wit::sculith::plugin::logging::log(level.to_wit(), message);
 }

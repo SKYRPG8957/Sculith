@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{EntityChangeBlockEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{EntityChangeBlockEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

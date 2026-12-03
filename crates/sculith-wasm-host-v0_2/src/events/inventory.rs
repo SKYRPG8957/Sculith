@@ -1,6 +1,6 @@
 use crate::{
     events::{ToFromWasmEvent, consume_player, from_wasm_block_position, to_wasm_block_position},
-    pumpkin::plugin::event::{
+    sculith::plugin::event::{
         BrewEventData, BrewingStandFuelEventData, CraftItemEventData, Event, FurnaceBurnEventData,
         FurnaceExtractEventData, FurnaceSmeltEventData, FurnaceStartSmeltEventData,
         HopperInventorySearchEventData, InventoryCreativeEventData, InventoryDragEventData,

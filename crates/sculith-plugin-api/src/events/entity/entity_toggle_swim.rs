@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{EntityToggleSwimEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{EntityToggleSwimEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

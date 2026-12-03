@@ -49,7 +49,7 @@ pub mod text;
 pub mod uuid;
 pub mod world;
 
-pub use crate::bindings::{Plugin, pumpkin};
+pub use crate::bindings::{Plugin, sculith};
 
 fn active_plugin(
     accessor: &Accessor<PluginHostState, HasSelf<PluginHostState>>,
@@ -177,7 +177,7 @@ impl<T: ?Sized> RwLockIgnorePoison<T> for std::sync::RwLock<T> {
 }
 
 mod resource_with {
-    use super::pumpkin::plugin;
+    use super::sculith::plugin;
     use sculith_core::{
         command::CommandSender,
         entity::{EntityBase, player::Player},
@@ -282,7 +282,7 @@ mod resource_with {
 
     #[allow(clippy::wildcard_imports)]
     mod block_entities {
-        use super::super::pumpkin::plugin;
+        use super::super::sculith::plugin;
         use sculith_core::block::entities::*;
         use sculith_wasm_host_common::state::{ContainerBlockEntity, FromResource};
         use std::sync::Arc;
@@ -485,20 +485,20 @@ mod resource_with {
     }
 }
 
-impl pumpkin::plugin::java_packets::Host for PluginHostState {}
-impl pumpkin::plugin::bedrock_packets::Host for PluginHostState {}
-impl pumpkin::plugin::data_components::Host for PluginHostState {}
-impl pumpkin::plugin::enchantments::Host for PluginHostState {}
-impl pumpkin::plugin::biomes::Host for PluginHostState {}
-impl pumpkin::plugin::attributes::Host for PluginHostState {}
-impl pumpkin::plugin::advancement::Host for PluginHostState {}
-impl pumpkin::plugin::damage_types::Host for PluginHostState {}
-impl pumpkin::plugin::screens::Host for PluginHostState {}
-impl pumpkin::plugin::statistics::Host for PluginHostState {}
-impl pumpkin::plugin::game_rules::Host for PluginHostState {}
-impl pumpkin::plugin::game_events::Host for PluginHostState {}
-impl pumpkin::plugin::potions::Host for PluginHostState {}
-impl pumpkin::plugin::entity_statuses::Host for PluginHostState {}
+impl sculith::plugin::java_packets::Host for PluginHostState {}
+impl sculith::plugin::bedrock_packets::Host for PluginHostState {}
+impl sculith::plugin::data_components::Host for PluginHostState {}
+impl sculith::plugin::enchantments::Host for PluginHostState {}
+impl sculith::plugin::biomes::Host for PluginHostState {}
+impl sculith::plugin::attributes::Host for PluginHostState {}
+impl sculith::plugin::advancement::Host for PluginHostState {}
+impl sculith::plugin::damage_types::Host for PluginHostState {}
+impl sculith::plugin::screens::Host for PluginHostState {}
+impl sculith::plugin::statistics::Host for PluginHostState {}
+impl sculith::plugin::game_rules::Host for PluginHostState {}
+impl sculith::plugin::game_events::Host for PluginHostState {}
+impl sculith::plugin::potions::Host for PluginHostState {}
+impl sculith::plugin::entity_statuses::Host for PluginHostState {}
 
 pub fn add_to_linker(linker: &mut Linker<PluginHostState>) -> wasmtime::Result<()> {
     Plugin::add_to_linker::<_, HasSelf<_>>(linker, |state: &mut PluginHostState| state)?;
@@ -536,7 +536,7 @@ pub async fn init_plugin(
     let metadata = store
         .run_concurrent(async |accessor| {
             legacy_sync_reentry
-                .scope_bootstrap(plugin.pumpkin_plugin_metadata().call_get_metadata(accessor))
+                .scope_bootstrap(plugin.sculith_plugin_metadata().call_get_metadata(accessor))
                 .await
         })
         .await
@@ -563,7 +563,7 @@ pub async fn init_plugin(
 #[cfg(test)]
 mod tests {
     use crate::generated_packets::{clientbound_java_any_to_wit, serialize_java_packet};
-    use crate::pumpkin::plugin::java_packets::{CSetBlockDestroyStage, ClientboundPacket};
+    use crate::sculith::plugin::java_packets::{CSetBlockDestroyStage, ClientboundPacket};
     use sculith_protocol::VarInt;
     use sculith_protocol::java::client::play::CSetBlockDestroyStage as ProtocolCSetBlockDestroyStage;
     use sculith_util::math::position::BlockPos;
@@ -633,7 +633,7 @@ mod tests {
     #[test]
     fn actor_registry_packet_reaches_the_typed_plugin_view() {
         use crate::generated_packets::{clientbound_bedrock_any_to_wit, serialize_bedrock_packet};
-        use crate::pumpkin::plugin::bedrock_packets::ClientboundPacket as BedrockPacket;
+        use crate::sculith::plugin::bedrock_packets::ClientboundPacket as BedrockPacket;
         use bytes::Bytes;
         use sculith_protocol::bedrock::client::CAvailableActorIdentifiers;
 
@@ -654,7 +654,7 @@ mod tests {
     #[test]
     fn actor_pick_preserves_the_signed_id_in_the_plugin_view() {
         use crate::generated_packets::deserialize_bedrock_serverbound_packet;
-        use crate::pumpkin::plugin::bedrock_packets::ServerboundPacket as BedrockPacket;
+        use crate::sculith::plugin::bedrock_packets::ServerboundPacket as BedrockPacket;
         use sculith_protocol::codec::var_uint::VarUInt;
         use sculith_protocol::serial::PacketRead;
 

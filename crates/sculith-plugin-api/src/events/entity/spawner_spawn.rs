@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, SpawnerSpawnEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, SpawnerSpawnEventData};
 
 use super::super::FromIntoEvent;
 

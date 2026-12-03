@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, RaidTriggerEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, RaidTriggerEventData};
 
 use super::super::FromIntoEvent;
 

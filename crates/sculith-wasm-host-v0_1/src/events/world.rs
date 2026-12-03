@@ -5,7 +5,7 @@ use crate::{
         ToFromWasmEvent, cleanup_event, consume_world, from_wasm_block_position,
         to_wasm_block_position,
     },
-    pumpkin::plugin::event::{
+    sculith::plugin::event::{
         ChunkLoadEventData, ChunkSaveEventData, ChunkSendEventData, Event, SpawnChangeEventData,
         ThunderChangeEventData, WeatherChangeEventData, WorldLoadEventData, WorldUnloadEventData,
     },
@@ -307,7 +307,7 @@ impl ToFromWasmEvent
     for sculith_core::plugin::api::events::world::async_structure_generate::AsyncStructureGenerateEvent
 {
     fn to_wasm_event(&self, _state: &mut PluginHostState) -> Event {
-        Event::AsyncStructureGenerateEvent(crate::pumpkin::plugin::event::AsyncStructureGenerateEventData {
+        Event::AsyncStructureGenerateEvent(crate::sculith::plugin::event::AsyncStructureGenerateEventData {
             world_name: self.world_name.clone(),
             structure_name: self.structure_name.clone(),
             pos: to_wasm_block_position(self.pos),
@@ -340,7 +340,7 @@ impl ToFromWasmEvent
 {
     fn to_wasm_event(&self, _state: &mut PluginHostState) -> Event {
         Event::AsyncStructureSpawnEvent(
-            crate::pumpkin::plugin::event::AsyncStructureSpawnEventData {
+            crate::sculith::plugin::event::AsyncStructureSpawnEventData {
                 world_name: self.world_name.clone(),
                 structure_name: self.structure_name.clone(),
                 pos: to_wasm_block_position(self.pos),
@@ -373,7 +373,7 @@ impl ToFromWasmEvent
     for sculith_core::plugin::api::events::world::chunk_populate::ChunkPopulateEvent
 {
     fn to_wasm_event(&self, _state: &mut PluginHostState) -> Event {
-        Event::ChunkPopulateEvent(crate::pumpkin::plugin::event::ChunkPopulateEventData {
+        Event::ChunkPopulateEvent(crate::sculith::plugin::event::ChunkPopulateEventData {
             chunk_x: self.chunk_pos.x,
             chunk_z: self.chunk_pos.y,
             cancelled: self.cancelled,
@@ -400,7 +400,7 @@ impl ToFromWasmEvent
 
 impl ToFromWasmEvent for sculith_core::plugin::api::events::world::chunk_unload::ChunkUnloadEvent {
     fn to_wasm_event(&self, _state: &mut PluginHostState) -> Event {
-        Event::ChunkUnloadEvent(crate::pumpkin::plugin::event::ChunkUnloadEventData {
+        Event::ChunkUnloadEvent(crate::sculith::plugin::event::ChunkUnloadEventData {
             chunk_x: self.chunk_pos.x,
             chunk_z: self.chunk_pos.y,
             cancelled: self.cancelled,
@@ -429,7 +429,7 @@ impl ToFromWasmEvent
     for sculith_core::plugin::api::events::world::entities_load::EntitiesLoadEvent
 {
     fn to_wasm_event(&self, _state: &mut PluginHostState) -> Event {
-        Event::EntitiesLoadEvent(crate::pumpkin::plugin::event::EntitiesLoadEventData {
+        Event::EntitiesLoadEvent(crate::sculith::plugin::event::EntitiesLoadEventData {
             chunk_x: self.chunk_pos.x,
             chunk_z: self.chunk_pos.y,
             entity_count: self.entity_count as u32,
@@ -460,7 +460,7 @@ impl ToFromWasmEvent
     for sculith_core::plugin::api::events::world::entities_unload::EntitiesUnloadEvent
 {
     fn to_wasm_event(&self, _state: &mut PluginHostState) -> Event {
-        Event::EntitiesUnloadEvent(crate::pumpkin::plugin::event::EntitiesUnloadEventData {
+        Event::EntitiesUnloadEvent(crate::sculith::plugin::event::EntitiesUnloadEventData {
             chunk_x: self.chunk_pos.x,
             chunk_z: self.chunk_pos.y,
             entity_count: self.entity_count as u32,
@@ -489,7 +489,7 @@ impl ToFromWasmEvent
 
 impl ToFromWasmEvent for sculith_core::plugin::api::events::world::generic_game::GenericGameEvent {
     fn to_wasm_event(&self, _state: &mut PluginHostState) -> Event {
-        Event::GenericGameEvent(crate::pumpkin::plugin::event::GenericGameEventData {
+        Event::GenericGameEvent(crate::sculith::plugin::event::GenericGameEventData {
             event_id: self.event_key.clone(),
             pos: (self.position.x, self.position.y, self.position.z),
             cancelled: self.cancelled,
@@ -521,7 +521,7 @@ impl ToFromWasmEvent
     for sculith_core::plugin::api::events::world::loot_generate::LootGenerateEvent
 {
     fn to_wasm_event(&self, _state: &mut PluginHostState) -> Event {
-        Event::LootGenerateEvent(crate::pumpkin::plugin::event::LootGenerateEventData {
+        Event::LootGenerateEvent(crate::sculith::plugin::event::LootGenerateEventData {
             loot_table: self.loot_table.clone(),
             cancelled: self.cancelled,
         })
@@ -549,7 +549,7 @@ impl ToFromWasmEvent
     for sculith_core::plugin::api::events::world::portal_create::PortalCreateEvent
 {
     fn to_wasm_event(&self, _state: &mut PluginHostState) -> Event {
-        Event::PortalCreateEvent(crate::pumpkin::plugin::event::PortalCreateEventData {
+        Event::PortalCreateEvent(crate::sculith::plugin::event::PortalCreateEventData {
             pos: to_wasm_block_position(self.block_pos),
             portal_type: format!("{:?}", self.portal_type),
             cancelled: self.cancelled,
@@ -589,7 +589,7 @@ impl ToFromWasmEvent
     for sculith_core::plugin::api::events::world::structure_grow::StructureGrowEvent
 {
     fn to_wasm_event(&self, _state: &mut PluginHostState) -> Event {
-        Event::StructureGrowEvent(crate::pumpkin::plugin::event::StructureGrowEventData {
+        Event::StructureGrowEvent(crate::sculith::plugin::event::StructureGrowEventData {
             pos: to_wasm_block_position(self.block_pos),
             species: format!("{:?}", self.species),
             bone_meal: self.bone_meal,
@@ -641,7 +641,7 @@ impl ToFromWasmEvent
 
 impl ToFromWasmEvent for sculith_core::plugin::api::events::world::time_skip::TimeSkipEvent {
     fn to_wasm_event(&self, _state: &mut PluginHostState) -> Event {
-        Event::TimeSkipEvent(crate::pumpkin::plugin::event::TimeSkipEventData {
+        Event::TimeSkipEvent(crate::sculith::plugin::event::TimeSkipEventData {
             skip_amount: self.skip_amount,
             cancelled: self.cancelled,
         })
@@ -671,7 +671,7 @@ impl ToFromWasmEvent for sculith_core::plugin::api::events::world::world_init::W
             .add(self.world.clone())
             .expect("failed to add world resource");
 
-        Event::WorldInitEvent(crate::pumpkin::plugin::event::WorldInitEventData { target_world })
+        Event::WorldInitEvent(crate::sculith::plugin::event::WorldInitEventData { target_world })
     }
 
     fn from_wasm_event(event: Event, state: &mut PluginHostState) -> Self {
@@ -686,7 +686,7 @@ impl ToFromWasmEvent for sculith_core::plugin::api::events::world::world_init::W
 
 impl ToFromWasmEvent for sculith_core::plugin::api::events::world::world_save::WorldSaveEvent {
     fn to_wasm_event(&self, _state: &mut PluginHostState) -> Event {
-        Event::WorldSaveEvent(crate::pumpkin::plugin::event::WorldSaveEventData {
+        Event::WorldSaveEvent(crate::sculith::plugin::event::WorldSaveEventData {
             world_name: self.world_name.clone(),
             cancelled: self.cancelled,
         })
@@ -714,7 +714,7 @@ impl ToFromWasmEvent
     for sculith_core::plugin::api::events::world::lightning_strike::LightningStrikeEvent
 {
     fn to_wasm_event(&self, _state: &mut PluginHostState) -> Event {
-        Event::LightningStrikeEvent(crate::pumpkin::plugin::event::LightningStrikeEventData {
+        Event::LightningStrikeEvent(crate::sculith::plugin::event::LightningStrikeEventData {
             position: crate::events::to_wasm_position(self.position),
             is_effect: self.is_effect,
             cancelled: self.cancelled,

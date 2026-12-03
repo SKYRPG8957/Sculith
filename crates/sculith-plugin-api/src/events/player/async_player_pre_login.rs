@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{AsyncPlayerPreLoginEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{AsyncPlayerPreLoginEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

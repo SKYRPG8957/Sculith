@@ -18,7 +18,7 @@ pub fn build() -> String {
     potions.sort_by_key(|(_, raw)| raw.id);
 
     let mut package = Package::new(PackageName::new(
-        "pumpkin",
+        "sculith",
         "plugin",
         Some(Version::new(0, 2, 0)),
     ));

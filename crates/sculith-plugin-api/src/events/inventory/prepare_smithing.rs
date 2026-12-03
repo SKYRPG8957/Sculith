@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PrepareSmithingEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PrepareSmithingEventData};
 
 /// Event triggered when items are prepared in a smithing table.
 pub struct PrepareSmithingEvent;

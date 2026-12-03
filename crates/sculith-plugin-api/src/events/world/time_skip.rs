@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, TimeSkipEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, TimeSkipEventData};
 
 /// Event triggered when world time is skipped.
 pub struct TimeSkipEvent;

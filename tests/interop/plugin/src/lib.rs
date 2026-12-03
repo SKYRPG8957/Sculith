@@ -6,9 +6,9 @@ use sculith_plugin_api::forms::{
     CustomFormBuilder, FormResponseEvent, ModalFormBuilder, SimpleFormBuilder,
 };
 use sculith_plugin_api::text::TextComponent;
-use sculith_plugin_api::wit::pumpkin::plugin::particles::Particle;
-use sculith_plugin_api::wit::pumpkin::plugin::player::Player;
-use sculith_plugin_api::wit::pumpkin::plugin::sounds::SoundCategory;
+use sculith_plugin_api::wit::sculith::plugin::particles::Particle;
+use sculith_plugin_api::wit::sculith::plugin::player::Player;
+use sculith_plugin_api::wit::sculith::plugin::sounds::SoundCategory;
 use sculith_plugin_api::{Context, Plugin, PluginMetadata, Result, Server, register_plugin};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::{collections::BTreeMap, sync::Mutex};

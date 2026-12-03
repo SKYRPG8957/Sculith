@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PlayerLinksSendEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PlayerLinksSendEventData};
 
 use super::super::FromIntoEvent;
 

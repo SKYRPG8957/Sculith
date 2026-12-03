@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::world::{
+use crate::wit::sculith::plugin::world::{
     Block, BlockState, get_all_block_names, get_all_blocks, get_block_by_id, get_block_by_name,
     get_block_count, get_block_from_state, get_block_from_state_id, get_block_properties,
     get_block_state_by_id, get_block_state_count, get_default_state_from_block,

@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, WorldSaveEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, WorldSaveEventData};
 
 /// Event triggered when a world is saved.
 pub struct WorldSaveEvent;

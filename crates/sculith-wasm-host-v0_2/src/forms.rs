@@ -1,4 +1,4 @@
-use crate::pumpkin::plugin::forms::{
+use crate::sculith::plugin::forms::{
     CustomForm, CustomFormElement, Host, ImageType, ModalForm, SimpleForm,
 };
 use sculith_core::entity::player::forms::JavaFormFonts;
@@ -12,7 +12,7 @@ impl Host for PluginHostState {}
 pub trait FormsHostStateExt {
     fn translate_res_v0_2(
         &mut self,
-        res: Resource<crate::pumpkin::plugin::text::TextComponent>,
+        res: Resource<crate::sculith::plugin::text::TextComponent>,
         locale: Locale,
     ) -> (String, Option<String>);
     fn serialize_simple_form_v0_2(
@@ -35,7 +35,7 @@ pub trait FormsHostStateExt {
 impl FormsHostStateExt for PluginHostState {
     fn translate_res_v0_2(
         &mut self,
-        res: Resource<crate::pumpkin::plugin::text::TextComponent>,
+        res: Resource<crate::sculith::plugin::text::TextComponent>,
         locale: Locale,
     ) -> (String, Option<String>) {
         let component = self.take(res).expect("Couldn't get text component");

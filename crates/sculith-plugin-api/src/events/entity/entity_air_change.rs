@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{EntityAirChangeEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{EntityAirChangeEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

@@ -1,16 +1,16 @@
-use crate::pumpkin::plugin::attributes::{
+use crate::sculith::plugin::attributes::{
     Attribute as WitAttribute, AttributeModifier as WitAttributeModifier,
     ModifierOperation as WitModifierOperation,
 };
-use crate::pumpkin::plugin::data_components::DataComponent as WitDataComponent;
-use crate::pumpkin::plugin::enchantments::Enchantment as WitEnchantment;
-use crate::pumpkin::plugin::item_stack::{
+use crate::sculith::plugin::data_components::DataComponent as WitDataComponent;
+use crate::sculith::plugin::enchantments::Enchantment as WitEnchantment;
+use crate::sculith::plugin::item_stack::{
     CustomEnchantmentValue as WitCustomEnchantmentValue,
     DataComponentValue as WitDataComponentValue, EnchantmentValue as WitEnchantmentValue,
     Host as ItemStackInterfaceHost, HostItemStack,
     ItemAttributeModifier as WitItemAttributeModifier, ItemStack as ItemStackHandle,
 };
-use crate::pumpkin::plugin::text::TextComponent as WitTextComponent;
+use crate::sculith::plugin::text::TextComponent as WitTextComponent;
 use sculith_wasm_host_common::state::PluginHostState;
 use std::sync::Arc;
 use tokio::sync::Mutex;

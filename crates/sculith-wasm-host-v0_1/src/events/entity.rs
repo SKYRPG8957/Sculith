@@ -7,7 +7,7 @@ use crate::{
         from_wasm_block_position, from_wasm_position, to_wasm_block_position, to_wasm_position,
     },
     living_entity::{from_wit_damage_type, to_wit_damage_type},
-    pumpkin::plugin::event::{
+    sculith::plugin::event::{
         AreaEffectCloudApplyEventData, ArrowBodyCountChangeEventData, BatToggleSleepEventData,
         CreatureSpawnEventData, CreeperPowerEventData, EnderDragonChangePhaseEventData,
         EntityAirChangeEventData, EntityBreakDoorEventData, EntityBreedEventData,

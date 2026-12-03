@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{ChunkSaveEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{ChunkSaveEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

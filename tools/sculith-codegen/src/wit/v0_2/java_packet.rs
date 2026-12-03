@@ -21,7 +21,7 @@ enum Direction {
 
 pub fn build() -> String {
     let mut package = Package::new(PackageName::new(
-        "pumpkin",
+        "sculith",
         "plugin",
         Some(Version::new(0, 2, 0)),
     ));

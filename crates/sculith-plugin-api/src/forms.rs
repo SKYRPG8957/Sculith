@@ -1,7 +1,7 @@
 /// Shared form response event, retaining the existing component ABI.
 pub use crate::events::BedrockFormResponseEvent as FormResponseEvent;
 use crate::text::TextComponent;
-use crate::wit::pumpkin::plugin::forms::{
+use crate::wit::sculith::plugin::forms::{
     CustomForm, CustomFormElement, Form, FormImage, ImageType, ModalForm, SimpleForm,
     SimpleFormButton,
 };

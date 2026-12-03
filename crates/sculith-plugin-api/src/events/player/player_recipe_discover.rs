@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PlayerRecipeDiscoverEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PlayerRecipeDiscoverEventData};
 
 use super::super::FromIntoEvent;
 

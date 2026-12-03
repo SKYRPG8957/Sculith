@@ -1,4 +1,4 @@
-use crate::pumpkin::plugin::{
+use crate::sculith::plugin::{
     entity::Entity, event::Event, item_stack::ItemStack, player::Player, server::Server,
     text::TextComponent, world::World,
 };
@@ -157,16 +157,16 @@ pub fn cleanup_event(event: &Event, state: &mut PluginHostState) {
             cleanup_text_component(state, &data.dialog.title);
             for body in &data.dialog.body {
                 match body {
-                    crate::pumpkin::plugin::java_dialogs::DialogBody::PlainMessage(c) => {
+                    crate::sculith::plugin::java_dialogs::DialogBody::PlainMessage(c) => {
                         cleanup_text_component(state, c);
                     }
-                    crate::pumpkin::plugin::java_dialogs::DialogBody::Item(item) => {
+                    crate::sculith::plugin::java_dialogs::DialogBody::Item(item) => {
                         cleanup_item_stack(state, item);
                     }
                 }
             }
             for input in &data.dialog.inputs {
-                use crate::pumpkin::plugin::java_dialogs::DialogInput;
+                use crate::sculith::plugin::java_dialogs::DialogInput;
                 match input {
                     DialogInput::Bool(b) => cleanup_text_component(state, &b.label),
                     DialogInput::Text(t) => {
@@ -189,7 +189,7 @@ pub fn cleanup_event(event: &Event, state: &mut PluginHostState) {
                 }
             }
             for link in &data.dialog.links {
-                if let crate::pumpkin::plugin::java_dialogs::LinkLabel::Custom(c) = &link.label {
+                if let crate::sculith::plugin::java_dialogs::LinkLabel::Custom(c) = &link.label {
                     cleanup_text_component(state, c);
                 }
             }

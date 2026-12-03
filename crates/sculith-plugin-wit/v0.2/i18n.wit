@@ -4,7 +4,7 @@ interface i18n {
     /// Retrieves a translated string from the host.
     ///
     /// # Arguments
-    /// * `key`: The namespaced translation key (e.g. `pumpkin:my_key`).
+    /// * `key`: The namespaced translation key (e.g. `sculith:my_key`).
     /// * `locale`: The target locale.
     ///
     /// # Returns

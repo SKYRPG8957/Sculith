@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::advancement::{AdvancementProgress, FrameType};
+use crate::wit::sculith::plugin::advancement::{AdvancementProgress, FrameType};
 
 impl AdvancementProgress {
     /// Returns `true` if the advancement is fully completed.

@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{BlockBrushEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{BlockBrushEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

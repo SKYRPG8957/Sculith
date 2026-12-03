@@ -75,7 +75,7 @@
 
 use std::collections::HashMap;
 
-pub use crate::wit::pumpkin::plugin::recipe::{
+pub use crate::wit::sculith::plugin::recipe::{
     CookingRecipe, CookingType, Ingredient as WitIngredient, RecipeCategory, RecipeManager,
     ShapedRecipe, ShapelessRecipe,
 };

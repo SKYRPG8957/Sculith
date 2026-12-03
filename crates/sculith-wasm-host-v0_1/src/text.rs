@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::str::FromStr;
 use wasmtime::component::Resource;
 
-use crate::pumpkin::{
+use crate::sculith::{
     self,
     plugin::text::{ArgbColor, NamedColor, RgbColor, TextComponent},
 };
@@ -16,9 +16,9 @@ use sculith_util::text::{
 };
 use sculith_util::translation::Locale;
 
-impl pumpkin::plugin::text::Host for PluginHostState {}
+impl sculith::plugin::text::Host for PluginHostState {}
 
-impl pumpkin::plugin::text::HostTextComponent for PluginHostState {
+impl sculith::plugin::text::HostTextComponent for PluginHostState {
     fn text(&mut self, plain: String) -> wasmtime::Result<Resource<TextComponent>> {
         let tc = InternalTextComponent::text(plain);
         self.add(tc)

@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PlayerHarvestBlockEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PlayerHarvestBlockEventData};
 
 use super::super::FromIntoEvent;
 

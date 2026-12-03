@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{BlockDispenseEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{BlockDispenseEventData, Event, EventType};
 
 /// An event that occurs when a block dispenses an item.
 pub struct BlockDispenseEvent;

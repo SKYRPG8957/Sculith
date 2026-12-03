@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{BlockBreakEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{BlockBreakEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

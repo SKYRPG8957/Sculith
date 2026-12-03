@@ -1,9 +1,9 @@
-use crate::wit::pumpkin::plugin::common::NamedColor;
-use crate::wit::pumpkin::plugin::player::Player;
-use crate::wit::pumpkin::plugin::scoreboard::{
+use crate::wit::sculith::plugin::common::NamedColor;
+use crate::wit::sculith::plugin::player::Player;
+use crate::wit::sculith::plugin::scoreboard::{
     CollisionRule, NametagVisibility, Scoreboard, TeamSettings,
 };
-use crate::wit::pumpkin::plugin::text::TextComponent;
+use crate::wit::sculith::plugin::text::TextComponent;
 
 /// Builder for constructing [`TeamSettings`].
 pub struct TeamSettingsBuilder {

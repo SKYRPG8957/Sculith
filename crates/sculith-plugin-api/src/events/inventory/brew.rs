@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{BrewEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{BrewEventData, Event, EventType};
 
 /// Event triggered when potion(s) finish brewing in a brewing stand.
 pub struct BrewEvent;

@@ -1,4 +1,4 @@
-use crate::pumpkin::plugin::scheduler;
+use crate::sculith::plugin::scheduler;
 use sculith_wasm_host_common::state::PluginHostState;
 use std::sync::{Arc, atomic::Ordering};
 

@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PrepareItemEnchantEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PrepareItemEnchantEventData};
 
 use super::super::FromIntoEvent;
 

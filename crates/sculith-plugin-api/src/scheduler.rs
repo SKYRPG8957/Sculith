@@ -13,8 +13,8 @@
 //! });
 //! ```
 
-use crate::wit::pumpkin::plugin::context::Server;
-use crate::wit::pumpkin::plugin::scheduler;
+use crate::wit::sculith::plugin::context::Server;
+use crate::wit::sculith::plugin::scheduler;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 

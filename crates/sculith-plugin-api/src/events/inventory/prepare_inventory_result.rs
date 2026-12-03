@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PrepareInventoryResultEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PrepareInventoryResultEventData};
 
 /// Generalized event triggered when an inventory result slot is prepared.
 pub struct PrepareInventoryResultEvent;

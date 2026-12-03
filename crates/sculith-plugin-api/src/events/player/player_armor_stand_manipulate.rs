@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PlayerArmorStandManipulateEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PlayerArmorStandManipulateEventData};
 
 use super::super::FromIntoEvent;
 

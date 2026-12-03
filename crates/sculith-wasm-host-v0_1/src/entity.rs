@@ -5,7 +5,7 @@ use sculith_util::math::vector3::Vector3;
 
 use crate::{
     events::to_wasm_position,
-    pumpkin::plugin::{
+    sculith::plugin::{
         common::{EntityPose, NbtTree as WitNbtTree, Position},
         entity::Host,
         entity_types,
@@ -733,7 +733,7 @@ impl HostEntity for PluginHostState {
     }
 }
 
-impl crate::pumpkin::plugin::world::HostEntityWithStore<PluginHostState>
+impl crate::sculith::plugin::world::HostEntityWithStore<PluginHostState>
     for HasSelf<PluginHostState>
 {
     async fn remove(

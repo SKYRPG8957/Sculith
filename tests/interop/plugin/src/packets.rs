@@ -2,7 +2,7 @@ use std::sync::LazyLock;
 
 use sculith_plugin_api::{
     events::{EventData, PacketSentEvent},
-    wit::pumpkin::plugin::{player::Player, sounds::SoundCategory},
+    wit::sculith::plugin::{player::Player, sounds::SoundCategory},
 };
 
 static JAVA_PACKETS: LazyLock<serde_json::Value> = LazyLock::new(|| {

@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{BrewingStandFuelEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{BrewingStandFuelEventData, Event, EventType};
 
 /// Event triggered when brewing stand fuel is consumed or refilled.
 pub struct BrewingStandFuelEvent;

@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, InventoryDragEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, InventoryDragEventData};
 
 /// Event triggered when items are dragged in an inventory.
 pub struct InventoryDragEvent;

@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PiglinBarterEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PiglinBarterEventData};
 
 use super::super::FromIntoEvent;
 

@@ -18,7 +18,7 @@ pub fn build() -> String {
     }
 
     format!(
-        r##"package pumpkin:plugin@0.2.0;
+        r##"package sculith:plugin@0.2.0;
 
 interface enchantments {{
   use text.{{text-component}};

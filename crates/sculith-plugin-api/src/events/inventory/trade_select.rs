@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, TradeSelectEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, TradeSelectEventData};
 
 /// Event triggered when a player selects a merchant trade option.
 pub struct TradeSelectEvent;

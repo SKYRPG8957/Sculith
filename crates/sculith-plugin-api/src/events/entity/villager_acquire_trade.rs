@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, VillagerAcquireTradeEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, VillagerAcquireTradeEventData};
 
 use super::super::FromIntoEvent;
 

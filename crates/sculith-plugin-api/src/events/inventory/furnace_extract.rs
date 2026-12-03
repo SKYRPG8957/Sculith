@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, FurnaceExtractEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, FurnaceExtractEventData};
 
 /// Event triggered when a player extracts items from a furnace output slot.
 pub struct FurnaceExtractEvent;

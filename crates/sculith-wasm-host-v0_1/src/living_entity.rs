@@ -1,7 +1,7 @@
 use std::sync::Arc;
 use wasmtime::component::{Access, HasSelf, Resource};
 
-use crate::pumpkin::plugin::{
+use crate::sculith::plugin::{
     attributes::{
         Attribute, AttributeModifier as WitAttributeModifier,
         ModifierOperation as WitModifierOperation,
@@ -466,7 +466,7 @@ impl HostLivingEntity for PluginHostState {
     }
 }
 
-impl crate::pumpkin::plugin::world::HostLivingEntityWithStore<PluginHostState>
+impl crate::sculith::plugin::world::HostLivingEntityWithStore<PluginHostState>
     for HasSelf<PluginHostState>
 {
     async fn damage(

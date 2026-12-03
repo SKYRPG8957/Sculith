@@ -5,8 +5,8 @@
 
 use std::ops::Deref;
 
-pub use crate::wit::pumpkin::plugin::uuid::Uuid;
-pub use crate::wit::pumpkin::plugin::world::{
+pub use crate::wit::sculith::plugin::uuid::Uuid;
+pub use crate::wit::sculith::plugin::world::{
     AgeableData, BlockDirection, CatData, CreeperData, DyeColor, EndermanData, Entity, FoxData,
     IronGolemData, LivingEntity, Mob, MobData, SheepData, ShulkerData, SlimeData, VillagerData,
     VillagerProfession, WolfData, ZombieData,

@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{AsyncStructureSpawnEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{AsyncStructureSpawnEventData, Event, EventType};
 
 /// Event triggered when a structure is asynchronously spawned.
 pub struct AsyncStructureSpawnEvent;

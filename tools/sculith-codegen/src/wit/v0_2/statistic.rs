@@ -23,7 +23,7 @@ pub fn build() -> String {
         serde_json::from_str(&stats_json).expect("Failed to parse stats.json");
 
     let mut package = Package::new(PackageName::new(
-        "pumpkin",
+        "sculith",
         "plugin",
         Some(Version::new(0, 2, 0)),
     ));

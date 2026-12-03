@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{BlockDispenseArmorEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{BlockDispenseArmorEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

@@ -229,9 +229,9 @@ impl<'a> BedrockValues<'a> {
         let (generics, wit_type, result) = match ty {
             Item::Struct(record) => {
                 let wit_type = if matches!(record.fields, Fields::Unit) {
-                    "crate::pumpkin::plugin::common::InexpressibleHostType".to_string()
+                    "crate::sculith::plugin::common::InexpressibleHostType".to_string()
                 } else {
-                    format!("crate::pumpkin::plugin::bedrock_packets::{wit_name}")
+                    format!("crate::sculith::plugin::bedrock_packets::{wit_name}")
                 };
                 (
                     &record.generics,
@@ -241,7 +241,7 @@ impl<'a> BedrockValues<'a> {
             }
             Item::Enum(enumeration) => (
                 &enumeration.generics,
-                format!("crate::pumpkin::plugin::bedrock_packets::{wit_name}"),
+                format!("crate::sculith::plugin::bedrock_packets::{wit_name}"),
                 self.project_enum(enumeration, rust_module, "value", &wit_name, visiting),
             ),
             _ => unreachable!(),
@@ -271,7 +271,7 @@ impl<'a> BedrockValues<'a> {
         if matches!(record.fields, Fields::Unit) {
             // Existing WIT schemas use this sentinel for a unit struct wrapped by a variant.
             return Some(format!(
-                "{{ let _ = {source}; crate::pumpkin::plugin::common::InexpressibleHostType::Setinel }}"
+                "{{ let _ = {source}; crate::sculith::plugin::common::InexpressibleHostType::Setinel }}"
             ));
         }
         let Fields::Named(fields) = &record.fields else {
@@ -303,7 +303,7 @@ impl<'a> BedrockValues<'a> {
             fields_out.push_str(&format!("{}: {value},\n", wit_field(ident)));
         }
         Some(format!(
-            "{{\nlet record_value = {source};\ncrate::pumpkin::plugin::bedrock_packets::{wit_name} {{\n{fields_out}}}\n}}"
+            "{{\nlet record_value = {source};\ncrate::sculith::plugin::bedrock_packets::{wit_name} {{\n{fields_out}}}\n}}"
         ))
     }
 
@@ -316,7 +316,7 @@ impl<'a> BedrockValues<'a> {
         visiting: &mut HashSet<String>,
     ) -> Option<String> {
         let rust_name = &enumeration.ident;
-        let wit_path = "crate::pumpkin::plugin::bedrock_packets";
+        let wit_path = "crate::sculith::plugin::bedrock_packets";
         let mut arms = String::new();
         for variant in &enumeration.variants {
             let rust_case = &variant.ident;

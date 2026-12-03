@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PortalCreateEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PortalCreateEventData};
 
 /// Event triggered when a portal is created.
 pub struct PortalCreateEvent;

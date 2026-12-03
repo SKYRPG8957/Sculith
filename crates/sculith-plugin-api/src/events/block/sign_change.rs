@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, SignChangeEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, SignChangeEventData};
 
 /// An event that occurs when a sign's text is changed.
 pub struct SignChangeEvent;

@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, LootGenerateEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, LootGenerateEventData};
 
 /// Event triggered when loot is generated.
 pub struct LootGenerateEvent;

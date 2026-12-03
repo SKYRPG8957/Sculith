@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{
+use crate::wit::sculith::plugin::event::{
     Event, EventType, WorldLoadEventData, WorldUnloadEventData,
 };
 

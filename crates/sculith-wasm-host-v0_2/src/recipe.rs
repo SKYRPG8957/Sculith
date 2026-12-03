@@ -1,7 +1,7 @@
 use super::AccessorExt;
-use crate::pumpkin::plugin::recipe::HostRecipeManagerWithStore;
+use crate::sculith::plugin::recipe::HostRecipeManagerWithStore;
 
-use crate::pumpkin::plugin::recipe::{
+use crate::sculith::plugin::recipe::{
     CookingRecipe as WitCookingRecipe, CookingType as WitCookingType, Host as RecipeHost,
     HostRecipeManager, Ingredient as WitIngredient, RecipeCategory as WitRecipeCategory,
     RecipeManager as WitRecipeManager, ShapedRecipe as WitShapedRecipe,

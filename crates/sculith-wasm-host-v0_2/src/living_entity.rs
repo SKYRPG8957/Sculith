@@ -1,11 +1,11 @@
 use super::{AccessorExt, run_blocking};
-use crate::pumpkin::plugin::world::HostLivingEntityWithStore;
+use crate::sculith::plugin::world::HostLivingEntityWithStore;
 use crate::{LockIgnorePoison, RwLockIgnorePoison};
 
 use std::sync::Arc;
 use wasmtime::component::{Accessor, HasSelf, Resource};
 
-use crate::pumpkin::plugin::{
+use crate::sculith::plugin::{
     attributes::{
         Attribute, AttributeModifier as WitAttributeModifier,
         ModifierOperation as WitModifierOperation,
@@ -668,20 +668,20 @@ impl HostLivingEntityWithStore<PluginHostState> for HasSelf<PluginHostState> {
     async fn swing_hand(
         accessor: &Accessor<PluginHostState, Self>,
         this: Resource<WitLivingEntity>,
-        hand: crate::pumpkin::plugin::common::Hand,
+        hand: crate::sculith::plugin::common::Hand,
     ) -> wasmtime::Result<()> {
         let entity = accessor.get_res(&this)?;
         run_blocking(accessor, move || {
             if let Some(player) = entity.get_player() {
                 let internal_hand = match hand {
-                    crate::pumpkin::plugin::common::Hand::Left => sculith_util::Hand::Left,
-                    crate::pumpkin::plugin::common::Hand::Right => sculith_util::Hand::Right,
+                    crate::sculith::plugin::common::Hand::Left => sculith_util::Hand::Left,
+                    crate::sculith::plugin::common::Hand::Right => sculith_util::Hand::Right,
                 };
                 player.swing_hand(internal_hand, true);
             } else if let Some(living) = entity.get_living_entity() {
                 match hand {
-                    crate::pumpkin::plugin::common::Hand::Left => living.swing_off_hand(),
-                    crate::pumpkin::plugin::common::Hand::Right => living.swing_hand(),
+                    crate::sculith::plugin::common::Hand::Left => living.swing_off_hand(),
+                    crate::sculith::plugin::common::Hand::Right => living.swing_hand(),
                 }
             }
         })

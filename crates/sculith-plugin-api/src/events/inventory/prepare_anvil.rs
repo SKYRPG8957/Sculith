@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PrepareAnvilEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PrepareAnvilEventData};
 
 /// Event triggered when an item is prepared in an anvil.
 pub struct PrepareAnvilEvent;

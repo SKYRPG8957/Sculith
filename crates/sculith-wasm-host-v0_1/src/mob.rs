@@ -4,7 +4,7 @@ use wasmtime::component::{Access, HasSelf, Resource};
 use sculith_util::math::vector3::Vector3;
 
 use crate::{
-    pumpkin::plugin::{
+    sculith::plugin::{
         common::Position,
         uuid::Uuid,
         world::{
@@ -301,19 +301,19 @@ impl HostMob for PluginHostState {
         &mut self,
         this: Resource<WitMob>,
         priority: u8,
-        goal: crate::pumpkin::plugin::world::BuiltinAiGoal,
+        goal: crate::sculith::plugin::world::BuiltinAiGoal,
     ) -> wasmtime::Result<()> {
         let entity = self.get(&this)?;
         if let Some(mob) = entity.get_mob() {
             let mob_entity = mob.get_mob_entity();
             match goal {
-                crate::pumpkin::plugin::world::BuiltinAiGoal::Swim => {
+                crate::sculith::plugin::world::BuiltinAiGoal::Swim => {
                     mob_entity.add_goal(
                         priority,
                         sculith_core::entity::ai::goal::swim::SwimGoal::default(),
                     );
                 }
-                crate::pumpkin::plugin::world::BuiltinAiGoal::WanderAround(speed) => {
+                crate::sculith::plugin::world::BuiltinAiGoal::WanderAround(speed) => {
                     mob_entity.add_goal(
                         priority,
                         sculith_core::entity::ai::goal::wander_around::WanderAroundGoal::new(
@@ -321,7 +321,7 @@ impl HostMob for PluginHostState {
                         ),
                     );
                 }
-                crate::pumpkin::plugin::world::BuiltinAiGoal::MeleeAttack(speed) => {
+                crate::sculith::plugin::world::BuiltinAiGoal::MeleeAttack(speed) => {
                     mob_entity.add_goal(
                         priority,
                         sculith_core::entity::ai::goal::melee_attack::MeleeAttackGoal::new(
@@ -330,7 +330,7 @@ impl HostMob for PluginHostState {
                         ),
                     );
                 }
-                crate::pumpkin::plugin::world::BuiltinAiGoal::LookAtPlayer(range) => {
+                crate::sculith::plugin::world::BuiltinAiGoal::LookAtPlayer(range) => {
                     mob_entity.add_goal(priority, sculith_core::entity::ai::goal::look_at_entity::LookAtEntityGoal::new(
                         std::sync::Weak::<sculith_core::entity::mob::zombie::zombie::ZombieEntity>::new() as std::sync::Weak<dyn sculith_core::entity::mob::Mob>,
                         &sculith_data::entity::EntityType::PLAYER,
@@ -339,14 +339,14 @@ impl HostMob for PluginHostState {
                         false,
                     ));
                 }
-                crate::pumpkin::plugin::world::BuiltinAiGoal::LookAround => {
+                crate::sculith::plugin::world::BuiltinAiGoal::LookAround => {
                     mob_entity.add_goal(
                         priority,
                         sculith_core::entity::ai::goal::look_around::RandomLookAroundGoal::default(
                         ),
                     );
                 }
-                crate::pumpkin::plugin::world::BuiltinAiGoal::EscapeDanger(speed) => {
+                crate::sculith::plugin::world::BuiltinAiGoal::EscapeDanger(speed) => {
                     mob_entity.add_goal(
                         priority,
                         *sculith_core::entity::ai::goal::escape_danger::EscapeDangerGoal::new(
@@ -886,7 +886,7 @@ impl HostMob for PluginHostState {
     }
 }
 
-impl crate::pumpkin::plugin::world::HostMobWithStore<PluginHostState> for HasSelf<PluginHostState> {
+impl crate::sculith::plugin::world::HostMobWithStore<PluginHostState> for HasSelf<PluginHostState> {
     async fn clear_ai_goals(
         mut host: Access<'_, PluginHostState, Self>,
         this: Resource<WitMob>,

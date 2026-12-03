@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, FluidLevelChangeEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, FluidLevelChangeEventData};
 
 use super::super::FromIntoEvent;
 

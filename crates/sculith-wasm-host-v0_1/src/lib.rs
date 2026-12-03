@@ -47,10 +47,10 @@ pub mod text;
 pub mod uuid;
 pub mod world;
 
-pub use crate::bindings::{Plugin, pumpkin};
+pub use crate::bindings::{Plugin, sculith};
 
 mod resource_with {
-    use super::pumpkin::plugin;
+    use super::sculith::plugin;
     use sculith_core::{
         command::CommandSender,
         entity::{EntityBase, player::Player},
@@ -155,7 +155,7 @@ mod resource_with {
 
     #[allow(clippy::wildcard_imports)]
     mod block_entities {
-        use super::super::pumpkin::plugin;
+        use super::super::sculith::plugin;
         use sculith_core::block::entities::*;
         use sculith_wasm_host_common::state::{ContainerBlockEntity, FromResource};
         use std::sync::Arc;
@@ -358,20 +358,20 @@ mod resource_with {
     }
 }
 
-impl pumpkin::plugin::java_packets::Host for PluginHostState {}
-impl pumpkin::plugin::bedrock_packets::Host for PluginHostState {}
-impl pumpkin::plugin::data_components::Host for PluginHostState {}
-impl pumpkin::plugin::enchantments::Host for PluginHostState {}
-impl pumpkin::plugin::biomes::Host for PluginHostState {}
-impl pumpkin::plugin::attributes::Host for PluginHostState {}
-impl pumpkin::plugin::advancement::Host for PluginHostState {}
-impl pumpkin::plugin::damage_types::Host for PluginHostState {}
-impl pumpkin::plugin::screens::Host for PluginHostState {}
-impl pumpkin::plugin::statistics::Host for PluginHostState {}
-impl pumpkin::plugin::game_rules::Host for PluginHostState {}
-impl pumpkin::plugin::game_events::Host for PluginHostState {}
-impl pumpkin::plugin::potions::Host for PluginHostState {}
-impl pumpkin::plugin::entity_statuses::Host for PluginHostState {}
+impl sculith::plugin::java_packets::Host for PluginHostState {}
+impl sculith::plugin::bedrock_packets::Host for PluginHostState {}
+impl sculith::plugin::data_components::Host for PluginHostState {}
+impl sculith::plugin::enchantments::Host for PluginHostState {}
+impl sculith::plugin::biomes::Host for PluginHostState {}
+impl sculith::plugin::attributes::Host for PluginHostState {}
+impl sculith::plugin::advancement::Host for PluginHostState {}
+impl sculith::plugin::damage_types::Host for PluginHostState {}
+impl sculith::plugin::screens::Host for PluginHostState {}
+impl sculith::plugin::statistics::Host for PluginHostState {}
+impl sculith::plugin::game_rules::Host for PluginHostState {}
+impl sculith::plugin::game_events::Host for PluginHostState {}
+impl sculith::plugin::potions::Host for PluginHostState {}
+impl sculith::plugin::entity_statuses::Host for PluginHostState {}
 
 pub fn add_to_linker(linker: &mut Linker<PluginHostState>) -> wasmtime::Result<()> {
     Plugin::add_to_linker::<_, HasSelf<_>>(linker, |state: &mut PluginHostState| state)?;
@@ -404,7 +404,7 @@ pub async fn init_plugin(
     let metadata = legacy_sync_reentry
         .scope_bootstrap(
             plugin
-                .pumpkin_plugin_metadata()
+                .sculith_plugin_metadata()
                 .call_get_metadata(&mut store),
         )
         .await

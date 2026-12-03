@@ -11,11 +11,11 @@ use sculith_world::world::BlockFlags;
 use std::sync::{Arc, Mutex as StdMutex};
 use wasmtime::component::{Access, Accessor, HasSelf, Resource};
 
-use crate::pumpkin::plugin::common::Position as WitPosition;
-use crate::pumpkin::plugin::game_rules::{
+use crate::sculith::plugin::common::Position as WitPosition;
+use crate::sculith::plugin::game_rules::{
     GameRule as WitGameRule, GameRuleValue as WitGameRuleValue,
 };
-use crate::pumpkin::plugin::world::{
+use crate::sculith::plugin::world::{
     Block as WitBlock, BlockDirection as WitBlockDirection, BlockEdit as WitBlockEdit,
     BlockEditStatus as WitBlockEditStatus, BlockEntityType, BlockFlags as WitBlockFlags,
     BlockPos as WitBlockPos, BlockState as WitBlockState, BlockStateInfo as WitBlockStateInfo,
@@ -24,7 +24,7 @@ use crate::pumpkin::plugin::world::{
     RayTraceBlockResult as WitRayTraceBlockResult, RayTraceEntityResult as WitRayTraceEntityResult,
     WorldBorder as WitWorldBorder, WorldSpawnLocation as WitWorldSpawnLocation,
 };
-use crate::pumpkin::{self, plugin::world::World};
+use crate::sculith::{self, plugin::world::World};
 use sculith_core::block::entities::banner::BannerBlockEntity as InternalBannerBlockEntity;
 use sculith_core::block::entities::barrel::BarrelBlockEntity as InternalBarrelBlockEntity;
 use sculith_core::block::entities::beacon::BeaconBlockEntity as InternalBeaconBlockEntity;
@@ -317,7 +317,7 @@ pub(crate) fn to_wit_block_state(
 pub trait WorldHostStateExt {
     fn get_wit_biome_v0_2(
         biome: &sculith_data::biome::Biome,
-    ) -> wasmtime::Result<pumpkin::plugin::biomes::Biome>;
+    ) -> wasmtime::Result<sculith::plugin::biomes::Biome>;
     fn get_wit_block_entity_v0_2(
         &mut self,
         block_entity: Arc<dyn sculith_core::block::entities::BlockEntity>,
@@ -327,7 +327,7 @@ pub trait WorldHostStateExt {
 impl WorldHostStateExt for PluginHostState {
     fn get_wit_biome_v0_2(
         biome: &sculith_data::biome::Biome,
-    ) -> wasmtime::Result<pumpkin::plugin::biomes::Biome> {
+    ) -> wasmtime::Result<sculith::plugin::biomes::Biome> {
         to_wit_biome(biome)
     }
 
@@ -412,7 +412,7 @@ impl WorldHostStateExt for PluginHostState {
     }
 }
 
-impl pumpkin::plugin::world::Host for PluginHostState {
+impl sculith::plugin::world::Host for PluginHostState {
     fn resolve_block_state(
         &mut self,
         name: String,
@@ -671,10 +671,10 @@ impl pumpkin::plugin::world::Host for PluginHostState {
         )
     }
 }
-impl pumpkin::plugin::particles::Host for PluginHostState {}
-impl pumpkin::plugin::sounds::Host for PluginHostState {}
+impl sculith::plugin::particles::Host for PluginHostState {}
+impl sculith::plugin::sounds::Host for PluginHostState {}
 
-impl pumpkin::plugin::world::HostBlockEdit for PluginHostState {
+impl sculith::plugin::world::HostBlockEdit for PluginHostState {
     fn status(&mut self, edit: Resource<WitBlockEdit>) -> wasmtime::Result<WitBlockEditStatus> {
         use sculith_core::server::BlockEditStatus;
 
@@ -691,7 +691,7 @@ impl pumpkin::plugin::world::HostBlockEdit for PluginHostState {
     }
 }
 
-impl pumpkin::plugin::world::HostWorld for PluginHostState {
+impl sculith::plugin::world::HostWorld for PluginHostState {
     fn get_id(&mut self, world: Resource<World>) -> wasmtime::Result<String> {
         Ok(self.get(&world)?.get_world_name().to_string())
     }
@@ -699,9 +699,9 @@ impl pumpkin::plugin::world::HostWorld for PluginHostState {
     fn get_uuid(
         &mut self,
         world: Resource<World>,
-    ) -> wasmtime::Result<crate::pumpkin::plugin::uuid::Uuid> {
+    ) -> wasmtime::Result<crate::sculith::plugin::uuid::Uuid> {
         let uuid = self.get(&world)?.uuid;
-        Ok(<crate::pumpkin::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(&uuid))
+        Ok(<crate::sculith::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(&uuid))
     }
 
     fn get_seed(&mut self, world: Resource<World>) -> wasmtime::Result<i64> {
@@ -1005,7 +1005,7 @@ impl pumpkin::plugin::world::HostWorld for PluginHostState {
     fn broadcast_system_message(
         &mut self,
         world: Resource<World>,
-        message: Resource<pumpkin::plugin::text::TextComponent>,
+        message: Resource<sculith::plugin::text::TextComponent>,
         overlay: bool,
     ) -> wasmtime::Result<()> {
         let msg = self.take(message)?;
@@ -1016,7 +1016,7 @@ impl pumpkin::plugin::world::HostWorld for PluginHostState {
     fn get_scoreboard(
         &mut self,
         world: Resource<World>,
-    ) -> wasmtime::Result<Resource<pumpkin::plugin::scoreboard::Scoreboard>> {
+    ) -> wasmtime::Result<Resource<sculith::plugin::scoreboard::Scoreboard>> {
         let world_provider = self.get(&world)?.clone();
         self.add(sculith_wasm_host_common::state::ScoreboardProvider::World(
             world_provider,
@@ -1088,7 +1088,7 @@ impl pumpkin::plugin::world::HostWorld for PluginHostState {
         &mut self,
         world: Resource<World>,
         pos: WitBlockPos,
-    ) -> wasmtime::Result<pumpkin::plugin::biomes::Biome> {
+    ) -> wasmtime::Result<sculith::plugin::biomes::Biome> {
         let world_ref = self.get(&world)?;
         let internal_pos = BlockPos::new(pos.x, pos.y, pos.z);
         let biome = world_ref.get_biome(&internal_pos);
@@ -1100,7 +1100,7 @@ impl pumpkin::plugin::world::HostWorld for PluginHostState {
         &mut self,
         world: Resource<World>,
         pos: WitBlockPos,
-        biome: pumpkin::plugin::biomes::Biome,
+        biome: sculith::plugin::biomes::Biome,
     ) -> wasmtime::Result<()> {
         let world_ref = self.get(&world)?;
         let internal_biome = from_wit_biome(biome)?;
@@ -1124,7 +1124,7 @@ impl pumpkin::plugin::world::HostWorld for PluginHostState {
     fn get_entities(
         &mut self,
         world: Resource<World>,
-    ) -> wasmtime::Result<Vec<Resource<pumpkin::plugin::entity::Entity>>> {
+    ) -> wasmtime::Result<Vec<Resource<sculith::plugin::entity::Entity>>> {
         let world_provider = self.get(&world)?.clone();
         let mut entities = Vec::new();
 
@@ -1145,7 +1145,7 @@ impl pumpkin::plugin::world::HostWorld for PluginHostState {
         &mut self,
         world: Resource<World>,
         id: i32,
-    ) -> wasmtime::Result<Option<Resource<pumpkin::plugin::entity::Entity>>> {
+    ) -> wasmtime::Result<Option<Resource<sculith::plugin::entity::Entity>>> {
         let world_provider = self.get(&world)?.clone();
         if let Some(entity) = world_provider.get_entity_by_id(id) {
             Ok(Some(self.add(entity)?))
@@ -1157,10 +1157,10 @@ impl pumpkin::plugin::world::HostWorld for PluginHostState {
     fn get_entity_by_uuid(
         &mut self,
         world: Resource<World>,
-        id: crate::pumpkin::plugin::uuid::Uuid,
-    ) -> wasmtime::Result<Option<Resource<pumpkin::plugin::entity::Entity>>> {
+        id: crate::sculith::plugin::uuid::Uuid,
+    ) -> wasmtime::Result<Option<Resource<sculith::plugin::entity::Entity>>> {
         let world_provider = self.get(&world)?.clone();
-        let uuid = <crate::pumpkin::plugin::uuid::Uuid as crate::uuid::UuidExt>::from_wit(&id);
+        let uuid = <crate::sculith::plugin::uuid::Uuid as crate::uuid::UuidExt>::from_wit(&id);
         if let Some(player) = world_provider.get_player_by_uuid(uuid) {
             return Ok(Some(
                 self.add(player as Arc<dyn sculith_core::entity::EntityBase>)?,
@@ -1177,7 +1177,7 @@ impl pumpkin::plugin::world::HostWorld for PluginHostState {
         world: Resource<World>,
         min: WitPosition,
         max: WitPosition,
-    ) -> wasmtime::Result<Vec<Resource<pumpkin::plugin::entity::Entity>>> {
+    ) -> wasmtime::Result<Vec<Resource<sculith::plugin::entity::Entity>>> {
         let world_provider = self.get(&world)?.clone();
         let min_vec = super::events::from_wasm_position(min);
         let max_vec = super::events::from_wasm_position(max);
@@ -1461,14 +1461,14 @@ impl pumpkin::plugin::world::HostWorld for PluginHostState {
     }
 }
 
-impl pumpkin::plugin::world::HostWorldWithStore<PluginHostState> for HasSelf<PluginHostState> {
+impl sculith::plugin::world::HostWorldWithStore<PluginHostState> for HasSelf<PluginHostState> {
     async fn spawn_model(
         accessor: &Accessor<PluginHostState, Self>,
         world: Resource<World>,
         model: String,
         pos: WitPosition,
         scale: f32,
-    ) -> wasmtime::Result<Result<Resource<pumpkin::plugin::world::Entity>, String>> {
+    ) -> wasmtime::Result<Result<Resource<sculith::plugin::world::Entity>, String>> {
         let world = accessor.with(|mut host| world_from_state(host.get(), &world))?;
         let pos = super::events::from_wasm_position(pos);
         let result = run_blocking(accessor, move || {
@@ -1488,9 +1488,9 @@ impl pumpkin::plugin::world::HostWorldWithStore<PluginHostState> for HasSelf<Plu
     fn spawn_particle(
         mut host: Access<'_, PluginHostState, Self>,
         world: Resource<World>,
-        particle: pumpkin::plugin::particles::Particle,
-        pos: pumpkin::plugin::common::Position,
-        offset: pumpkin::plugin::common::Position,
+        particle: sculith::plugin::particles::Particle,
+        pos: sculith::plugin::common::Position,
+        offset: sculith::plugin::common::Position,
         max_speed: f32,
         count: i32,
     ) -> wasmtime::Result<()> {
@@ -1514,9 +1514,9 @@ impl pumpkin::plugin::world::HostWorldWithStore<PluginHostState> for HasSelf<Plu
     async fn play_sound(
         accessor: &Accessor<PluginHostState, Self>,
         world: Resource<World>,
-        sound: pumpkin::plugin::sounds::Sound,
-        category: pumpkin::plugin::sounds::SoundCategory,
-        pos: pumpkin::plugin::common::Position,
+        sound: sculith::plugin::sounds::Sound,
+        category: sculith::plugin::sounds::SoundCategory,
+        pos: sculith::plugin::common::Position,
         volume: f32,
         pitch: f32,
     ) -> wasmtime::Result<()> {
@@ -1544,8 +1544,8 @@ impl pumpkin::plugin::world::HostWorldWithStore<PluginHostState> for HasSelf<Plu
         accessor: &Accessor<PluginHostState, Self>,
         world: Resource<World>,
         sound_name: String,
-        category: pumpkin::plugin::sounds::SoundCategory,
-        pos: pumpkin::plugin::common::Position,
+        category: sculith::plugin::sounds::SoundCategory,
+        pos: sculith::plugin::common::Position,
         volume: f32,
         pitch: f32,
     ) -> wasmtime::Result<()> {
@@ -1585,18 +1585,18 @@ impl pumpkin::plugin::world::HostWorldWithStore<PluginHostState> for HasSelf<Plu
     async fn create_explosion(
         accessor: &Accessor<PluginHostState, Self>,
         world: Resource<World>,
-        pos: pumpkin::plugin::common::Position,
+        pos: sculith::plugin::common::Position,
         power: f32,
         _create_fire: bool,
-        interaction: pumpkin::plugin::world::ExplosionInteraction,
+        interaction: sculith::plugin::world::ExplosionInteraction,
     ) -> wasmtime::Result<()> {
         let world = accessor.with(|mut host| world_from_state(host.get(), &world))?;
         let interaction = match interaction {
-            pumpkin::plugin::world::ExplosionInteraction::None => ExplosionInteraction::None,
-            pumpkin::plugin::world::ExplosionInteraction::Block => ExplosionInteraction::Block,
-            pumpkin::plugin::world::ExplosionInteraction::Mob => ExplosionInteraction::Mob,
-            pumpkin::plugin::world::ExplosionInteraction::Tnt => ExplosionInteraction::Tnt,
-            pumpkin::plugin::world::ExplosionInteraction::Trigger => ExplosionInteraction::Trigger,
+            sculith::plugin::world::ExplosionInteraction::None => ExplosionInteraction::None,
+            sculith::plugin::world::ExplosionInteraction::Block => ExplosionInteraction::Block,
+            sculith::plugin::world::ExplosionInteraction::Mob => ExplosionInteraction::Mob,
+            sculith::plugin::world::ExplosionInteraction::Tnt => ExplosionInteraction::Tnt,
+            sculith::plugin::world::ExplosionInteraction::Trigger => ExplosionInteraction::Trigger,
         };
         let pos = sculith_util::math::vector3::Vector3::new(pos.0, pos.1, pos.2);
         run_blocking(accessor, move || world.explode(pos, power, interaction)).await
@@ -1605,9 +1605,9 @@ impl pumpkin::plugin::world::HostWorldWithStore<PluginHostState> for HasSelf<Plu
     async fn spawn_entity(
         accessor: &Accessor<PluginHostState, Self>,
         world: Resource<World>,
-        entity_type: pumpkin::plugin::entity_types::EntityType,
-        pos: pumpkin::plugin::common::Position,
-    ) -> wasmtime::Result<Resource<pumpkin::plugin::world::Entity>> {
+        entity_type: sculith::plugin::entity_types::EntityType,
+        pos: sculith::plugin::common::Position,
+    ) -> wasmtime::Result<Resource<sculith::plugin::world::Entity>> {
         let world = accessor.with(|mut host| world_from_state(host.get(), &world))?;
 
         let internal_type = super::entity::from_wit_entity_type(entity_type)?;
@@ -1770,7 +1770,7 @@ impl pumpkin::plugin::world::HostWorldWithStore<PluginHostState> for HasSelf<Plu
         accessor: &Accessor<PluginHostState, Self>,
         world: Resource<World>,
         pos: WitBlockPos,
-        cause: Option<Resource<pumpkin::plugin::world::Entity>>,
+        cause: Option<Resource<sculith::plugin::world::Entity>>,
         update_flags: WitBlockFlags,
     ) -> wasmtime::Result<bool> {
         let (world, cause_entity) = accessor.with(|mut host| -> wasmtime::Result<_> {
@@ -1795,7 +1795,7 @@ impl pumpkin::plugin::world::HostWorldWithStore<PluginHostState> for HasSelf<Plu
         accessor: &Accessor<PluginHostState, Self>,
         world: Resource<World>,
         pos: WitBlockPos,
-        tool: Option<Resource<crate::pumpkin::plugin::item_stack::ItemStack>>,
+        tool: Option<Resource<crate::sculith::plugin::item_stack::ItemStack>>,
         trigger_effect: bool,
         update_flags: WitBlockFlags,
     ) -> wasmtime::Result<bool> {
@@ -1817,9 +1817,9 @@ impl pumpkin::plugin::world::HostWorldWithStore<PluginHostState> for HasSelf<Plu
         accessor: &Accessor<PluginHostState, Self>,
         world: Resource<World>,
         pos: WitBlockPos,
-        tool: Option<Resource<crate::pumpkin::plugin::item_stack::ItemStack>>,
-        entity: Option<Resource<pumpkin::plugin::world::Entity>>,
-    ) -> wasmtime::Result<Vec<Resource<crate::pumpkin::plugin::item_stack::ItemStack>>> {
+        tool: Option<Resource<crate::sculith::plugin::item_stack::ItemStack>>,
+        entity: Option<Resource<sculith::plugin::world::Entity>>,
+    ) -> wasmtime::Result<Vec<Resource<crate::sculith::plugin::item_stack::ItemStack>>> {
         let tool_stack = if let Some(tool_res) = tool {
             Some(accessor.take_res(tool_res)?.lock().await.clone())
         } else {
@@ -1847,7 +1847,7 @@ impl pumpkin::plugin::world::HostWorldWithStore<PluginHostState> for HasSelf<Plu
         accessor: &Accessor<PluginHostState, Self>,
         world: Resource<World>,
         pos: WitBlockPos,
-        tool: Option<Resource<crate::pumpkin::plugin::item_stack::ItemStack>>,
+        tool: Option<Resource<crate::sculith::plugin::item_stack::ItemStack>>,
     ) -> wasmtime::Result<bool> {
         let tool_stack = if let Some(tool_res) = tool {
             Some(accessor.take_res(tool_res)?.lock().await.clone())
@@ -1865,8 +1865,8 @@ impl pumpkin::plugin::world::HostWorldWithStore<PluginHostState> for HasSelf<Plu
         accessor: &Accessor<PluginHostState, Self>,
         world: Resource<World>,
         pos: WitPosition,
-        item: Resource<crate::pumpkin::plugin::item_stack::ItemStack>,
-    ) -> wasmtime::Result<Resource<pumpkin::plugin::world::Entity>> {
+        item: Resource<crate::sculith::plugin::item_stack::ItemStack>,
+    ) -> wasmtime::Result<Resource<sculith::plugin::world::Entity>> {
         let stack = accessor.take_res(item)?.lock().await.clone();
         let world = accessor.with(|mut host| world_from_state(host.get(), &world))?;
         let pos_vec = super::events::from_wasm_position(pos);
@@ -1894,8 +1894,8 @@ impl pumpkin::plugin::world::HostWorldWithStore<PluginHostState> for HasSelf<Plu
         accessor: &Accessor<PluginHostState, Self>,
         world: Resource<World>,
         pos: WitPosition,
-        item: Resource<crate::pumpkin::plugin::item_stack::ItemStack>,
-    ) -> wasmtime::Result<Resource<pumpkin::plugin::world::Entity>> {
+        item: Resource<crate::sculith::plugin::item_stack::ItemStack>,
+    ) -> wasmtime::Result<Resource<sculith::plugin::world::Entity>> {
         let stack = accessor.take_res(item)?.lock().await.clone();
         let world = accessor.with(|mut host| world_from_state(host.get(), &world))?;
         let pos_vec = super::events::from_wasm_position(pos);
@@ -1924,7 +1924,7 @@ impl pumpkin::plugin::world::HostWorldWithStore<PluginHostState> for HasSelf<Plu
         accessor: &Accessor<PluginHostState, Self>,
         world: Resource<World>,
         pos: WitBlockPos,
-        item: Resource<crate::pumpkin::plugin::item_stack::ItemStack>,
+        item: Resource<crate::sculith::plugin::item_stack::ItemStack>,
     ) -> wasmtime::Result<()> {
         let stack = accessor.take_res(item)?.lock().await.clone();
         let world = accessor.with(|mut host| world_from_state(host.get(), &world))?;
@@ -1955,7 +1955,7 @@ impl pumpkin::plugin::world::HostWorldWithStore<PluginHostState> for HasSelf<Plu
     }
 }
 
-impl pumpkin::plugin::world::HostChunk for PluginHostState {
+impl sculith::plugin::world::HostChunk for PluginHostState {
     fn get_x(&mut self, chunk: Resource<WitChunk>) -> wasmtime::Result<i32> {
         let chunk_data = loaded_chunk_data(self, &chunk)?;
         Ok(chunk_data.x)
@@ -2002,7 +2002,7 @@ impl pumpkin::plugin::world::HostChunk for PluginHostState {
     fn get_entities(
         &mut self,
         chunk: Resource<WitChunk>,
-    ) -> wasmtime::Result<Vec<Resource<pumpkin::plugin::entity::Entity>>> {
+    ) -> wasmtime::Result<Vec<Resource<sculith::plugin::entity::Entity>>> {
         let (world, chunk_data) = self.get(&chunk)?.clone();
         let Some(chunk_data) = chunk_data.upgrade() else {
             return Ok(Vec::new());
@@ -2133,7 +2133,7 @@ impl pumpkin::plugin::world::HostChunk for PluginHostState {
         &mut self,
         chunk: Resource<WitChunk>,
         pos: WitBlockPos,
-    ) -> wasmtime::Result<pumpkin::plugin::biomes::Biome> {
+    ) -> wasmtime::Result<sculith::plugin::biomes::Biome> {
         let chunk_data = loaded_chunk_data(self, &chunk)?;
         let id = chunk_data
             .section
@@ -2149,7 +2149,7 @@ impl pumpkin::plugin::world::HostChunk for PluginHostState {
         &mut self,
         chunk: Resource<WitChunk>,
         pos: WitBlockPos,
-        biome: pumpkin::plugin::biomes::Biome,
+        biome: sculith::plugin::biomes::Biome,
     ) -> wasmtime::Result<()> {
         let chunk_data = loaded_chunk_data(self, &chunk)?;
         let internal_biome = from_wit_biome(biome)?;
@@ -2282,7 +2282,7 @@ impl pumpkin::plugin::world::HostChunk for PluginHostState {
     }
 }
 
-impl pumpkin::plugin::world::HostWorldBorder for PluginHostState {
+impl sculith::plugin::world::HostWorldBorder for PluginHostState {
     fn get_center_x(&mut self, border: Resource<WitWorldBorder>) -> wasmtime::Result<f64> {
         let border_res = self.get(&border)?;
         Ok(border_res.worldborder.lock_ignore_poison().center_x)
@@ -2489,10 +2489,10 @@ impl pumpkin::plugin::world::HostWorldBorder for PluginHostState {
     }
 }
 
-impl pumpkin::plugin::world::HostChunkBuffer for PluginHostState {
+impl sculith::plugin::world::HostChunkBuffer for PluginHostState {
     fn get_x(
         &mut self,
-        this: Resource<pumpkin::plugin::world::ChunkBuffer>,
+        this: Resource<sculith::plugin::world::ChunkBuffer>,
     ) -> wasmtime::Result<i32> {
         let res = self.get(&this)?;
         Ok(res.x)
@@ -2500,7 +2500,7 @@ impl pumpkin::plugin::world::HostChunkBuffer for PluginHostState {
 
     fn get_z(
         &mut self,
-        this: Resource<pumpkin::plugin::world::ChunkBuffer>,
+        this: Resource<sculith::plugin::world::ChunkBuffer>,
     ) -> wasmtime::Result<i32> {
         let res = self.get(&this)?;
         Ok(res.z)
@@ -2508,7 +2508,7 @@ impl pumpkin::plugin::world::HostChunkBuffer for PluginHostState {
 
     fn get_min_y(
         &mut self,
-        this: Resource<pumpkin::plugin::world::ChunkBuffer>,
+        this: Resource<sculith::plugin::world::ChunkBuffer>,
     ) -> wasmtime::Result<i32> {
         let res = self.get(&this)?;
         Ok(res.min_y)
@@ -2516,7 +2516,7 @@ impl pumpkin::plugin::world::HostChunkBuffer for PluginHostState {
 
     fn get_height(
         &mut self,
-        this: Resource<pumpkin::plugin::world::ChunkBuffer>,
+        this: Resource<sculith::plugin::world::ChunkBuffer>,
     ) -> wasmtime::Result<u32> {
         let res = self.get(&this)?;
         Ok(res.height)
@@ -2524,7 +2524,7 @@ impl pumpkin::plugin::world::HostChunkBuffer for PluginHostState {
 
     fn set_block_state_id(
         &mut self,
-        this: Resource<pumpkin::plugin::world::ChunkBuffer>,
+        this: Resource<sculith::plugin::world::ChunkBuffer>,
         x: u8,
         y: i32,
         z: u8,
@@ -2548,7 +2548,7 @@ impl pumpkin::plugin::world::HostChunkBuffer for PluginHostState {
 
     fn get_block_state_id(
         &mut self,
-        this: Resource<pumpkin::plugin::world::ChunkBuffer>,
+        this: Resource<sculith::plugin::world::ChunkBuffer>,
         x: u8,
         y: i32,
         z: u8,
@@ -2571,7 +2571,7 @@ impl pumpkin::plugin::world::HostChunkBuffer for PluginHostState {
 
     fn fill_layer(
         &mut self,
-        this: Resource<pumpkin::plugin::world::ChunkBuffer>,
+        this: Resource<sculith::plugin::world::ChunkBuffer>,
         y: i32,
         state_id: u16,
     ) -> wasmtime::Result<()> {
@@ -2592,7 +2592,7 @@ impl pumpkin::plugin::world::HostChunkBuffer for PluginHostState {
 
     fn fill_range(
         &mut self,
-        this: Resource<pumpkin::plugin::world::ChunkBuffer>,
+        this: Resource<sculith::plugin::world::ChunkBuffer>,
         x: u8,
         min_y: i32,
         max_y: i32,
@@ -2619,7 +2619,7 @@ impl pumpkin::plugin::world::HostChunkBuffer for PluginHostState {
 
     fn fill_cuboid(
         &mut self,
-        this: Resource<pumpkin::plugin::world::ChunkBuffer>,
+        this: Resource<sculith::plugin::world::ChunkBuffer>,
         min_x: u8,
         min_y: i32,
         min_z: u8,
@@ -2649,11 +2649,11 @@ impl pumpkin::plugin::world::HostChunkBuffer for PluginHostState {
 
     fn set_biome(
         &mut self,
-        this: Resource<pumpkin::plugin::world::ChunkBuffer>,
+        this: Resource<sculith::plugin::world::ChunkBuffer>,
         x: u8,
         y: i32,
         z: u8,
-        biome: pumpkin::plugin::biomes::Biome,
+        biome: sculith::plugin::biomes::Biome,
     ) -> wasmtime::Result<()> {
         let res = self.get(&this)?;
         if x < 16 && z < 16 {
@@ -2674,8 +2674,8 @@ impl pumpkin::plugin::world::HostChunkBuffer for PluginHostState {
 
     fn fill_biome(
         &mut self,
-        this: Resource<pumpkin::plugin::world::ChunkBuffer>,
-        biome: pumpkin::plugin::biomes::Biome,
+        this: Resource<sculith::plugin::world::ChunkBuffer>,
+        biome: sculith::plugin::biomes::Biome,
     ) -> wasmtime::Result<()> {
         let res = self.get(&this)?;
         let biome_id = biome as u8;
@@ -2684,7 +2684,7 @@ impl pumpkin::plugin::world::HostChunkBuffer for PluginHostState {
         Ok(())
     }
 
-    fn drop(&mut self, rep: Resource<pumpkin::plugin::world::ChunkBuffer>) -> wasmtime::Result<()> {
+    fn drop(&mut self, rep: Resource<sculith::plugin::world::ChunkBuffer>) -> wasmtime::Result<()> {
         self.drop(rep)
     }
 }
@@ -2713,7 +2713,7 @@ pub struct WasmChunkGenerator {
 impl WasmChunkGenerator {
     fn invoke_phase(
         &self,
-        phase: pumpkin::plugin::world::GenerationPhase,
+        phase: sculith::plugin::world::GenerationPhase,
         proto_chunk: &mut sculith_world::ProtoChunk,
     ) {
         let x = proto_chunk.x;
@@ -2791,17 +2791,17 @@ impl sculith_world::generation::generator::CustomChunkGenerator for WasmChunkGen
     }
 
     fn step_to_biomes(&self, chunk: &mut sculith_world::ProtoChunk) {
-        self.invoke_phase(pumpkin::plugin::world::GenerationPhase::Biomes, chunk);
+        self.invoke_phase(sculith::plugin::world::GenerationPhase::Biomes, chunk);
         chunk.stage = sculith_world::chunk_system::StagedChunkEnum::Biomes;
     }
 
     fn step_to_noise(&self, chunk: &mut sculith_world::ProtoChunk) {
-        self.invoke_phase(pumpkin::plugin::world::GenerationPhase::Noise, chunk);
+        self.invoke_phase(sculith::plugin::world::GenerationPhase::Noise, chunk);
         chunk.stage = sculith_world::chunk_system::StagedChunkEnum::Noise;
     }
 
     fn step_to_surface(&self, chunk: &mut sculith_world::ProtoChunk) {
-        self.invoke_phase(pumpkin::plugin::world::GenerationPhase::Surface, chunk);
+        self.invoke_phase(sculith::plugin::world::GenerationPhase::Surface, chunk);
         chunk.stage = sculith_world::chunk_system::StagedChunkEnum::Surface;
     }
 
@@ -2816,49 +2816,49 @@ impl sculith_world::generation::generator::CustomChunkGenerator for WasmChunkGen
     ) {
         let mid = ((cache.size * cache.size) >> 1) as usize;
         let chunk = cache.chunks[mid].get_proto_chunk_mut();
-        self.invoke_phase(pumpkin::plugin::world::GenerationPhase::Features, chunk);
+        self.invoke_phase(sculith::plugin::world::GenerationPhase::Features, chunk);
         chunk.stage = sculith_world::chunk_system::StagedChunkEnum::Features;
     }
 }
 
 #[must_use]
 pub const fn from_wit_sound_category(
-    category: pumpkin::plugin::sounds::SoundCategory,
+    category: sculith::plugin::sounds::SoundCategory,
 ) -> sculith_data::sound::SoundCategory {
     match category {
-        pumpkin::plugin::sounds::SoundCategory::Master => {
+        sculith::plugin::sounds::SoundCategory::Master => {
             sculith_data::sound::SoundCategory::Master
         }
-        pumpkin::plugin::sounds::SoundCategory::Music => sculith_data::sound::SoundCategory::Music,
-        pumpkin::plugin::sounds::SoundCategory::Records => {
+        sculith::plugin::sounds::SoundCategory::Music => sculith_data::sound::SoundCategory::Music,
+        sculith::plugin::sounds::SoundCategory::Records => {
             sculith_data::sound::SoundCategory::Records
         }
-        pumpkin::plugin::sounds::SoundCategory::Weather => {
+        sculith::plugin::sounds::SoundCategory::Weather => {
             sculith_data::sound::SoundCategory::Weather
         }
-        pumpkin::plugin::sounds::SoundCategory::Blocks => {
+        sculith::plugin::sounds::SoundCategory::Blocks => {
             sculith_data::sound::SoundCategory::Blocks
         }
-        pumpkin::plugin::sounds::SoundCategory::Hostile => {
+        sculith::plugin::sounds::SoundCategory::Hostile => {
             sculith_data::sound::SoundCategory::Hostile
         }
-        pumpkin::plugin::sounds::SoundCategory::Neutral => {
+        sculith::plugin::sounds::SoundCategory::Neutral => {
             sculith_data::sound::SoundCategory::Neutral
         }
-        pumpkin::plugin::sounds::SoundCategory::Players => {
+        sculith::plugin::sounds::SoundCategory::Players => {
             sculith_data::sound::SoundCategory::Players
         }
-        pumpkin::plugin::sounds::SoundCategory::Ambient => {
+        sculith::plugin::sounds::SoundCategory::Ambient => {
             sculith_data::sound::SoundCategory::Ambient
         }
-        pumpkin::plugin::sounds::SoundCategory::Voice => sculith_data::sound::SoundCategory::Voice,
-        pumpkin::plugin::sounds::SoundCategory::Ui => sculith_data::sound::SoundCategory::Ui,
+        sculith::plugin::sounds::SoundCategory::Voice => sculith_data::sound::SoundCategory::Voice,
+        sculith::plugin::sounds::SoundCategory::Ui => sculith_data::sound::SoundCategory::Ui,
     }
 }
 
 pub(crate) fn to_wit_biome(
     biome: &sculith_data::biome::Biome,
-) -> wasmtime::Result<pumpkin::plugin::biomes::Biome> {
+) -> wasmtime::Result<sculith::plugin::biomes::Biome> {
     let name = biome
         .registry_id
         .strip_prefix("minecraft:")
@@ -2868,11 +2868,11 @@ pub(crate) fn to_wit_biome(
         .map_err(|_| wasmtime::Error::msg(format!("Unknown biome: {}", biome.registry_id)))?;
 
     // SAFETY: The WIT enum is generated with variants matching Biome::ALL in alphabetical order.
-    Ok(unsafe { std::mem::transmute::<u8, pumpkin::plugin::biomes::Biome>(index as u8) })
+    Ok(unsafe { std::mem::transmute::<u8, sculith::plugin::biomes::Biome>(index as u8) })
 }
 
 pub(crate) fn from_wit_biome(
-    biome: pumpkin::plugin::biomes::Biome,
+    biome: sculith::plugin::biomes::Biome,
 ) -> wasmtime::Result<&'static sculith_data::biome::Biome> {
     let index = biome as usize;
     sculith_data::biome::Biome::ALL
@@ -2889,15 +2889,15 @@ mod tests {
     fn wit_particle_ids_match_internal_particle_ids() {
         let cases = [
             (
-                pumpkin::plugin::particles::Particle::AngryVillager,
+                sculith::plugin::particles::Particle::AngryVillager,
                 sculith_data::particle::Particle::AngryVillager,
             ),
             (
-                pumpkin::plugin::particles::Particle::HappyVillager,
+                sculith::plugin::particles::Particle::HappyVillager,
                 sculith_data::particle::Particle::HappyVillager,
             ),
             (
-                pumpkin::plugin::particles::Particle::SulfurCubeGoo,
+                sculith::plugin::particles::Particle::SulfurCubeGoo,
                 sculith_data::particle::Particle::SulfurCubeGoo,
             ),
         ];

@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, SpongeAbsorbEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, SpongeAbsorbEventData};
 
 /// An event that occurs when a sponge absorbs water.
 pub struct SpongeAbsorbEvent;

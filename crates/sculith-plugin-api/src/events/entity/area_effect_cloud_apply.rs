@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{AreaEffectCloudApplyEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{AreaEffectCloudApplyEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

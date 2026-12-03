@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PlayerOpenSignEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PlayerOpenSignEventData};
 
 use super::super::FromIntoEvent;
 

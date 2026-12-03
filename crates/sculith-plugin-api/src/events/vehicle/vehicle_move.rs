@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, VehicleMoveEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, VehicleMoveEventData};
 
 /// Event triggered when a vehicle moves.
 pub struct VehicleMoveEvent;

@@ -1,7 +1,7 @@
 use crate::{
     events::{ToFromWasmEvent, cleanup_event, consume_text_component},
     generated_packets,
-    pumpkin::plugin::event::{
+    sculith::plugin::event::{
         BedrockClientboundPacket, BedrockConnectionPacketReceivedEventData,
         BedrockConnectionPacketSentEventData, BedrockServerboundPacket, ClientboundPacket, Event,
         JavaConnectionPacketReceivedEventData, JavaConnectionPacketSentEventData,
@@ -605,7 +605,7 @@ mod tests {
 
     #[test]
     fn projects_player_input_flags_and_embedded_item_stack_actions() {
-        use crate::pumpkin::plugin::bedrock_packets::ItemStackRequestAction;
+        use crate::sculith::plugin::bedrock_packets::ItemStackRequestAction;
         use sculith_data::bedrock_packet::PLAYER_AUTH_INPUT;
 
         // Body generated with gophertunnel's protocol 2225 writer.
@@ -749,7 +749,7 @@ mod tests {
             assert_eq!(data.connection_id, 42);
             assert_eq!(
                 data.version,
-                crate::pumpkin::plugin::player::JavaMinecraftVersion::V1202
+                crate::sculith::plugin::player::JavaMinecraftVersion::V1202
             );
             assert_eq!(data.state, JavaConnectionState::Login);
             assert_eq!(data.packet_id, 0x00);
@@ -762,7 +762,7 @@ mod tests {
         let modified_event =
             Event::JavaConnectionPacketReceivedEvent(JavaConnectionPacketReceivedEventData {
                 connection_id: 42,
-                version: crate::pumpkin::plugin::player::JavaMinecraftVersion::V1202,
+                version: crate::sculith::plugin::player::JavaMinecraftVersion::V1202,
                 state: JavaConnectionState::Login,
                 packet_id: 0x05,
                 raw_payload: vec![9, 8, 7],
@@ -792,7 +792,7 @@ mod tests {
             assert_eq!(data.connection_id, 99);
             assert_eq!(
                 data.version,
-                crate::pumpkin::plugin::player::JavaMinecraftVersion::V1164
+                crate::sculith::plugin::player::JavaMinecraftVersion::V1164
             );
             assert_eq!(data.state, JavaConnectionState::Handshake);
             assert_eq!(data.packet_id, 0x01);
@@ -806,7 +806,7 @@ mod tests {
         let modified_event =
             Event::JavaConnectionPacketSentEvent(JavaConnectionPacketSentEventData {
                 connection_id: 99,
-                version: crate::pumpkin::plugin::player::JavaMinecraftVersion::V1164,
+                version: crate::sculith::plugin::player::JavaMinecraftVersion::V1164,
                 state: JavaConnectionState::Handshake,
                 packet_id: 0x02,
                 raw_payload: vec![30, 40, 50],
@@ -909,7 +909,7 @@ mod tests {
             assert_eq!(data.protocol_version, 671);
             assert_eq!(
                 data.version,
-                crate::pumpkin::plugin::player::BedrockMinecraftVersion::V121
+                crate::sculith::plugin::player::BedrockMinecraftVersion::V121
             );
             assert_eq!(data.packet_id, 1);
             assert!(matches!(data.packet, BedrockServerboundPacket::Unknown));
@@ -923,7 +923,7 @@ mod tests {
             Event::BedrockConnectionPacketReceivedEvent(BedrockConnectionPacketReceivedEventData {
                 connection_id: 77,
                 protocol_version: 671,
-                version: crate::pumpkin::plugin::player::BedrockMinecraftVersion::V121,
+                version: crate::sculith::plugin::player::BedrockMinecraftVersion::V121,
                 packet: BedrockServerboundPacket::Unknown,
                 packet_id: 1,
                 raw_payload: vec![0xCC, 0xDD, 0xEE],
@@ -952,7 +952,7 @@ mod tests {
             assert_eq!(data.protocol_version, 2193);
             assert_eq!(
                 data.version,
-                crate::pumpkin::plugin::player::BedrockMinecraftVersion::V12651
+                crate::sculith::plugin::player::BedrockMinecraftVersion::V12651
             );
             assert_eq!(data.packet_id, 143);
             assert!(matches!(data.packet, BedrockClientboundPacket::Unknown));
@@ -965,7 +965,7 @@ mod tests {
             Event::BedrockConnectionPacketSentEvent(BedrockConnectionPacketSentEventData {
                 connection_id: 88,
                 protocol_version: 2193,
-                version: crate::pumpkin::plugin::player::BedrockMinecraftVersion::V12651,
+                version: crate::sculith::plugin::player::BedrockMinecraftVersion::V12651,
                 packet: BedrockClientboundPacket::Unknown,
                 packet_id: 143,
                 raw_payload: vec![2, 0],

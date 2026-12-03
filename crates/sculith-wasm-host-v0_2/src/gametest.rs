@@ -1,5 +1,5 @@
-use crate::pumpkin::plugin::common::{BlockPos, Position};
-use crate::pumpkin::plugin::gametest::{
+use crate::sculith::plugin::common::{BlockPos, Position};
+use crate::sculith::plugin::gametest::{
     self, AsyncTestCallbackId, BlockPermutation, BlockPredicateCallbackId, Dimension,
     DimensionLocation, DimensionTypeOrId, Direction, Entity, EntityPredicateCallbackId,
     FenceConnectivity, FluidType, GameMode, GameTestSequence, ItemStack, ItemTypeOrId,

@@ -5,7 +5,7 @@ use sculith_util::text::{
     color::{Color, NamedColor},
 };
 
-use crate::pumpkin::plugin::command::{CommandError as CommandErrorWit, SuggestionRequest};
+use crate::sculith::plugin::command::{CommandError as CommandErrorWit, SuggestionRequest};
 use sculith_core::{
     command::{
         context::command_context::CommandContext,

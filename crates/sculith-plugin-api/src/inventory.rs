@@ -29,4 +29,4 @@
 //! }
 //! ```
 
-pub use crate::wit::pumpkin::plugin::inventory::{Inventory, PlayerInventory};
+pub use crate::wit::sculith::plugin::inventory::{Inventory, PlayerInventory};

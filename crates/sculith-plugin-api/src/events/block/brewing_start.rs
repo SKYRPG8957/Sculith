@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{BrewingStartEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{BrewingStartEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

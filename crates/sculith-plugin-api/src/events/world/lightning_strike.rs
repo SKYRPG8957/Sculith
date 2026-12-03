@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, LightningStrikeEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, LightningStrikeEventData};
 
 /// Event triggered when a lightning strikes in a world.
 pub struct LightningStrikeEvent;

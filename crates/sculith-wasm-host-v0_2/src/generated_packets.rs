@@ -3,7 +3,7 @@
 #![allow(clippy::pedantic)]
 #![allow(unused_imports)]
 #![allow(unused_variables)]
-use crate::pumpkin::plugin::java_packets::{ClientboundPacket, ServerboundPacket};
+use crate::sculith::plugin::java_packets::{ClientboundPacket, ServerboundPacket};
 use bytes::Bytes;
 use sculith_protocol::ConnectionState;
 use sculith_protocol::codec::var_int::VarInt;
@@ -1137,7 +1137,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::config::SClientInformationConfig as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::ConfigSClientInformationConfig(
-                    crate::pumpkin::plugin::java_packets::ConfigSClientInformationConfig {
+                    crate::sculith::plugin::java_packets::ConfigSClientInformationConfig {
                         locale: p.locale.into(),
                         view_distance: p.view_distance,
                         chat_mode: p.chat_mode.0.try_into().ok()?,
@@ -1153,7 +1153,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::config::SKeepAlive as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::ConfigSKeepAlive(
-                    crate::pumpkin::plugin::java_packets::ConfigSKeepAlive {
+                    crate::sculith::plugin::java_packets::ConfigSKeepAlive {
                         keep_alive_id: p.keep_alive_id.try_into().ok()?,
                     },
                 ))
@@ -1162,7 +1162,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::config::SPluginMessage as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::ConfigSPluginMessage(
-                    crate::pumpkin::plugin::java_packets::ConfigSPluginMessage {
+                    crate::sculith::plugin::java_packets::ConfigSPluginMessage {
                         channel: p.channel.into(),
                         data: p.data.iter().map(|v| *v as _).collect(),
                     },
@@ -1172,7 +1172,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::config::SConfigPong as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::ConfigSConfigPong(
-                    crate::pumpkin::plugin::java_packets::ConfigSConfigPong {
+                    crate::sculith::plugin::java_packets::ConfigSConfigPong {
                         id: p.id.try_into().ok()?,
                     },
                 ))
@@ -1183,8 +1183,8 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::config::SConfigResourcePack as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::ConfigSConfigResourcePack(
-                    crate::pumpkin::plugin::java_packets::ConfigSConfigResourcePack {
-                        uuid: crate::pumpkin::plugin::uuid::Uuid {
+                    crate::sculith::plugin::java_packets::ConfigSConfigResourcePack {
+                        uuid: crate::sculith::plugin::uuid::Uuid {
                             high: p.uuid.as_u64_pair().1,
                             low: p.uuid.as_u64_pair().0,
                         },
@@ -1201,7 +1201,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SAttack as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SAttack(
-                    crate::pumpkin::plugin::java_packets::SAttack {
+                    crate::sculith::plugin::java_packets::SAttack {
                         entity_id: p.entity_id.0.try_into().ok()?,
                     },
                 ))
@@ -1212,7 +1212,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SBlockEntityTagQuery as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SBlockEntityTagQuery(
-                    crate::pumpkin::plugin::java_packets::SBlockEntityTagQuery {
+                    crate::sculith::plugin::java_packets::SBlockEntityTagQuery {
                         transaction_id: p.transaction_id.0.try_into().ok()?,
                         location: (p.location.0.x, p.location.0.y, p.location.0.z),
                     },
@@ -1224,7 +1224,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SBundleItemSelected as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SBundleItemSelected(
-                    crate::pumpkin::plugin::java_packets::SBundleItemSelected {
+                    crate::sculith::plugin::java_packets::SBundleItemSelected {
                         slot_id: p.slot_id.0.try_into().ok()?,
                         selected_item_index: p.selected_item_index.0.try_into().ok()?,
                     },
@@ -1234,7 +1234,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SChatAck as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SChatAck(
-                    crate::pumpkin::plugin::java_packets::SChatAck {
+                    crate::sculith::plugin::java_packets::SChatAck {
                         offset: p.offset.0.try_into().ok()?,
                     },
                 ))
@@ -1243,7 +1243,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SChatCommand as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SChatCommand(
-                    crate::pumpkin::plugin::java_packets::SChatCommand {
+                    crate::sculith::plugin::java_packets::SChatCommand {
                         command: p.command.into(),
                     },
                 ))
@@ -1252,7 +1252,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SChunkBatch as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SChunkBatch(
-                    crate::pumpkin::plugin::java_packets::SChunkBatch {
+                    crate::sculith::plugin::java_packets::SChunkBatch {
                         chunks_per_tick: p.chunks_per_tick.try_into().ok()?,
                     },
                 ))
@@ -1261,7 +1261,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SClientCommand as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SClientCommand(
-                    crate::pumpkin::plugin::java_packets::SClientCommand {
+                    crate::sculith::plugin::java_packets::SClientCommand {
                         action_id: p.action_id.0.try_into().ok()?,
                     },
                 ))
@@ -1272,7 +1272,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SClientInformationPlay as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SClientInformationPlay(
-                    crate::pumpkin::plugin::java_packets::SClientInformationPlay {
+                    crate::sculith::plugin::java_packets::SClientInformationPlay {
                         locale: p.locale.into(),
                         view_distance: p.view_distance,
                         chat_mode: p.chat_mode.0.try_into().ok()?,
@@ -1288,7 +1288,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SCloseContainer as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SCloseContainer(
-                    crate::pumpkin::plugin::java_packets::SCloseContainer {
+                    crate::sculith::plugin::java_packets::SCloseContainer {
                         window_id: p.window_id.0.try_into().ok()?,
                     },
                 ))
@@ -1299,7 +1299,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SCommandSuggestion as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SCommandSuggestion(
-                    crate::pumpkin::plugin::java_packets::SCommandSuggestion {
+                    crate::sculith::plugin::java_packets::SCommandSuggestion {
                         id: p.id.0.try_into().ok()?,
                         command: p.command.into(),
                     },
@@ -1311,7 +1311,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SContainerButtonClick as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SContainerButtonClick(
-                    crate::pumpkin::plugin::java_packets::SContainerButtonClick {
+                    crate::sculith::plugin::java_packets::SContainerButtonClick {
                         window_id: p.window_id.0.try_into().ok()?,
                         button_id: p.button_id.0.try_into().ok()?,
                     },
@@ -1325,7 +1325,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SContainerSlotStateChanged as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SContainerSlotStateChanged(
-                    crate::pumpkin::plugin::java_packets::SContainerSlotStateChanged {
+                    crate::sculith::plugin::java_packets::SContainerSlotStateChanged {
                         slot_id: p.slot_id.0.try_into().ok()?,
                         container_id: p.container_id.0.try_into().ok()?,
                         new_state: p.new_state.try_into().ok()?,
@@ -1336,7 +1336,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SCustomPayload as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SCustomPayload(
-                    crate::pumpkin::plugin::java_packets::SCustomPayload {
+                    crate::sculith::plugin::java_packets::SCustomPayload {
                         channel: p.channel.into(),
                         data: p.data.iter().map(|v| *v as _).collect(),
                     },
@@ -1350,7 +1350,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SDebugSampleSubscription as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SDebugSampleSubscription(
-                    crate::pumpkin::plugin::java_packets::SDebugSampleSubscription {
+                    crate::sculith::plugin::java_packets::SDebugSampleSubscription {
                         sample_type: p.sample_type.0.try_into().ok()?,
                     },
                 ))
@@ -1363,7 +1363,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SDebugSubscriptionRequest as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SDebugSubscriptionRequest(
-                    crate::pumpkin::plugin::java_packets::SDebugSubscriptionRequest {
+                    crate::sculith::plugin::java_packets::SDebugSubscriptionRequest {
                         sample_type: p.sample_type.0.try_into().ok()?,
                     },
                 ))
@@ -1372,7 +1372,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SEntityTagQuery as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SEntityTagQuery(
-                    crate::pumpkin::plugin::java_packets::SEntityTagQuery {
+                    crate::sculith::plugin::java_packets::SEntityTagQuery {
                         transaction_id: p.transaction_id.0.try_into().ok()?,
                         entity_id: p.entity_id.0.try_into().ok()?,
                     },
@@ -1382,7 +1382,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SJigsawGenerate as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SJigsawGenerate(
-                    crate::pumpkin::plugin::java_packets::SJigsawGenerate {
+                    crate::sculith::plugin::java_packets::SJigsawGenerate {
                         pos: (p.pos.0.x, p.pos.0.y, p.pos.0.z),
                         levels: p.levels.0.try_into().ok()?,
                         keep_jigsaws: p.keep_jigsaws.try_into().ok()?,
@@ -1393,7 +1393,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SKeepAlive as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SKeepAlive(
-                    crate::pumpkin::plugin::java_packets::SKeepAlive {
+                    crate::sculith::plugin::java_packets::SKeepAlive {
                         keep_alive_id: p.keep_alive_id.try_into().ok()?,
                     },
                 ))
@@ -1402,7 +1402,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SLockDifficulty as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SLockDifficulty(
-                    crate::pumpkin::plugin::java_packets::SLockDifficulty {
+                    crate::sculith::plugin::java_packets::SLockDifficulty {
                         locked: p.locked.try_into().ok()?,
                     },
                 ))
@@ -1411,7 +1411,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SMoveVehicle as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SMoveVehicle(
-                    crate::pumpkin::plugin::java_packets::SMoveVehicle {
+                    crate::sculith::plugin::java_packets::SMoveVehicle {
                         x: p.x.try_into().ok()?,
                         y: p.y.try_into().ok()?,
                         z: p.z.try_into().ok()?,
@@ -1425,7 +1425,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPaddleBoat as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPaddleBoat(
-                    crate::pumpkin::plugin::java_packets::SPaddleBoat {
+                    crate::sculith::plugin::java_packets::SPaddleBoat {
                         left_paddle: p.left_paddle.try_into().ok()?,
                         right_paddle: p.right_paddle.try_into().ok()?,
                     },
@@ -1437,7 +1437,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPickItemFromBlock as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPickItemFromBlock(
-                    crate::pumpkin::plugin::java_packets::SPickItemFromBlock {
+                    crate::sculith::plugin::java_packets::SPickItemFromBlock {
                         pos: (p.pos.0.x, p.pos.0.y, p.pos.0.z),
                         include_data: p.include_data.try_into().ok()?,
                     },
@@ -1449,7 +1449,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPickItemFromEntity as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPickItemFromEntity(
-                    crate::pumpkin::plugin::java_packets::SPickItemFromEntity {
+                    crate::sculith::plugin::java_packets::SPickItemFromEntity {
                         id: p.id.0.try_into().ok()?,
                         include_data: p.include_data.try_into().ok()?,
                     },
@@ -1459,7 +1459,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPlayPingRequest as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPlayPingRequest(
-                    crate::pumpkin::plugin::java_packets::SPlayPingRequest {
+                    crate::sculith::plugin::java_packets::SPlayPingRequest {
                         payload: p.payload.try_into().ok()?,
                     },
                 ))
@@ -1468,7 +1468,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPlaceRecipe as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPlaceRecipe(
-                    crate::pumpkin::plugin::java_packets::SPlaceRecipe {
+                    crate::sculith::plugin::java_packets::SPlaceRecipe {
                         container_id: p.container_id,
                         recipe_display_id: p.recipe_display_id.0.try_into().ok()?,
                         use_max_items: p.use_max_items.try_into().ok()?,
@@ -1479,7 +1479,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPlayerAbilities as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPlayerAbilities(
-                    crate::pumpkin::plugin::java_packets::SPlayerAbilities {
+                    crate::sculith::plugin::java_packets::SPlayerAbilities {
                         flags: p.flags,
                         fly_speed: p.fly_speed.map(|value| value.try_into().unwrap()),
                         walk_speed: p.walk_speed.map(|value| value.try_into().unwrap()),
@@ -1490,7 +1490,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPlayerAction as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPlayerAction(
-                    crate::pumpkin::plugin::java_packets::SPlayerAction {
+                    crate::sculith::plugin::java_packets::SPlayerAction {
                         status: p.status.0.try_into().ok()?,
                         position: (p.position.0.x, p.position.0.y, p.position.0.z),
                         face: p.face.try_into().ok()?,
@@ -1502,7 +1502,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SSetPlayerGround as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SSetPlayerGround(
-                    crate::pumpkin::plugin::java_packets::SSetPlayerGround {
+                    crate::sculith::plugin::java_packets::SSetPlayerGround {
                         on_ground: p.on_ground.try_into().ok()?,
                         horizontal_collision: p.horizontal_collision.try_into().ok()?,
                     },
@@ -1512,14 +1512,14 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPlayerInput as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPlayerInput(
-                    crate::pumpkin::plugin::java_packets::SPlayerInput { input: p.input },
+                    crate::sculith::plugin::java_packets::SPlayerInput { input: p.input },
                 ))
             }
             id if id == sculith_protocol::java::server::play::SPlayerPosition::to_id(version) => {
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPlayerPosition as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPlayerPosition(
-                    crate::pumpkin::plugin::java_packets::SPlayerPosition {
+                    crate::sculith::plugin::java_packets::SPlayerPosition {
                         position: (p.position.x as _, p.position.y as _, p.position.z as _),
                         collision: p.collision.try_into().ok()?,
                     },
@@ -1533,7 +1533,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPlayerPositionRotation as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPlayerPositionRotation(
-                    crate::pumpkin::plugin::java_packets::SPlayerPositionRotation {
+                    crate::sculith::plugin::java_packets::SPlayerPositionRotation {
                         position: (p.position.x as _, p.position.y as _, p.position.z as _),
                         yaw: p.yaw.try_into().ok()?,
                         pitch: p.pitch.try_into().ok()?,
@@ -1545,7 +1545,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPlayerRotation as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPlayerRotation(
-                    crate::pumpkin::plugin::java_packets::SPlayerRotation {
+                    crate::sculith::plugin::java_packets::SPlayerRotation {
                         yaw: p.yaw.try_into().ok()?,
                         pitch: p.pitch.try_into().ok()?,
                         ground: p.ground.try_into().ok()?,
@@ -1557,8 +1557,8 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPlayerSession as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPlayerSession(
-                    crate::pumpkin::plugin::java_packets::SPlayerSession {
-                        session_id: crate::pumpkin::plugin::uuid::Uuid {
+                    crate::sculith::plugin::java_packets::SPlayerSession {
+                        session_id: crate::sculith::plugin::uuid::Uuid {
                             high: p.session_id.as_u64_pair().1,
                             low: p.session_id.as_u64_pair().0,
                         },
@@ -1572,7 +1572,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPlayPong as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPlayPong(
-                    crate::pumpkin::plugin::java_packets::SPlayPong {
+                    crate::sculith::plugin::java_packets::SPlayPong {
                         id: p.id.try_into().ok()?,
                     },
                 ))
@@ -1585,7 +1585,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SRecipeBookChangeSettings as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SRecipeBookChangeSettings(
-                    crate::pumpkin::plugin::java_packets::SRecipeBookChangeSettings {
+                    crate::sculith::plugin::java_packets::SRecipeBookChangeSettings {
                         book_type: p.book_type.0.try_into().ok()?,
                         is_open: p.is_open.try_into().ok()?,
                         is_filtering: p.is_filtering.try_into().ok()?,
@@ -1598,7 +1598,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SRecipeBookSeenRecipe as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SRecipeBookSeenRecipe(
-                    crate::pumpkin::plugin::java_packets::SRecipeBookSeenRecipe {
+                    crate::sculith::plugin::java_packets::SRecipeBookSeenRecipe {
                         recipe_display_id: p.recipe_display_id.0.try_into().ok()?,
                     },
                 ))
@@ -1607,7 +1607,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SRenameItem as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SRenameItem(
-                    crate::pumpkin::plugin::java_packets::SRenameItem {
+                    crate::sculith::plugin::java_packets::SRenameItem {
                         item_name: p.item_name.into(),
                     },
                 ))
@@ -1616,8 +1616,8 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPlayResourcePack as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPlayResourcePack(
-                    crate::pumpkin::plugin::java_packets::SPlayResourcePack {
-                        uuid: crate::pumpkin::plugin::uuid::Uuid {
+                    crate::sculith::plugin::java_packets::SPlayResourcePack {
+                        uuid: crate::sculith::plugin::uuid::Uuid {
                             high: p.uuid.as_u64_pair().1,
                             low: p.uuid.as_u64_pair().0,
                         },
@@ -1631,14 +1631,14 @@ pub fn deserialize_java_serverbound_packet(
                 Some(match p {
                     sculith_protocol::java::server::play::SSeenAdvancement::OpenTab(identifier) => {
                         ServerboundPacket::SSeenAdvancement(
-                            crate::pumpkin::plugin::java_packets::SSeenAdvancement::OpenTab(
+                            crate::sculith::plugin::java_packets::SSeenAdvancement::OpenTab(
                                 identifier.to_string(),
                             ),
                         )
                     }
                     sculith_protocol::java::server::play::SSeenAdvancement::CloseTab => {
                         ServerboundPacket::SSeenAdvancement(
-                            crate::pumpkin::plugin::java_packets::SSeenAdvancement::CloseTab,
+                            crate::sculith::plugin::java_packets::SSeenAdvancement::CloseTab,
                         )
                     }
                 })
@@ -1647,7 +1647,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SSelectTrade as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SSelectTrade(
-                    crate::pumpkin::plugin::java_packets::SSelectTrade {
+                    crate::sculith::plugin::java_packets::SSelectTrade {
                         selected_slot: p.selected_slot.0.try_into().ok()?,
                     },
                 ))
@@ -1656,7 +1656,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SSetCommandBlock as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SSetCommandBlock(
-                    crate::pumpkin::plugin::java_packets::SSetCommandBlock {
+                    crate::sculith::plugin::java_packets::SSetCommandBlock {
                         pos: (p.pos.0.x, p.pos.0.y, p.pos.0.z),
                         command: p.command.into(),
                         mode: p.mode.0.try_into().ok()?,
@@ -1670,7 +1670,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SSetCommandMinecart as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SSetCommandMinecart(
-                    crate::pumpkin::plugin::java_packets::SSetCommandMinecart {
+                    crate::sculith::plugin::java_packets::SSetCommandMinecart {
                         entity_id: p.entity_id.0.try_into().ok()?,
                         command: p.command.into(),
                         track_output: p.track_output.try_into().ok()?,
@@ -1681,7 +1681,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SSetHeldItem as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SSetHeldItem(
-                    crate::pumpkin::plugin::java_packets::SSetHeldItem {
+                    crate::sculith::plugin::java_packets::SSetHeldItem {
                         slot: p.slot.try_into().ok()?,
                     },
                 ))
@@ -1690,7 +1690,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SSetJigsawBlock as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SSetJigsawBlock(
-                    crate::pumpkin::plugin::java_packets::SSetJigsawBlock {
+                    crate::sculith::plugin::java_packets::SSetJigsawBlock {
                         pos: (p.pos.0.x, p.pos.0.y, p.pos.0.z),
                         name: p.name.into(),
                         target: p.target.into(),
@@ -1708,7 +1708,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SSetStructureBlock as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SSetStructureBlock(
-                    crate::pumpkin::plugin::java_packets::SSetStructureBlock {
+                    crate::sculith::plugin::java_packets::SSetStructureBlock {
                         location: (p.location.0.x, p.location.0.y, p.location.0.z),
                         action: p.action.0.try_into().ok()?,
                         mode: p.mode.0.try_into().ok()?,
@@ -1732,7 +1732,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SSpectateEntity as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SSpectateEntity(
-                    crate::pumpkin::plugin::java_packets::SSpectateEntity {
+                    crate::sculith::plugin::java_packets::SSpectateEntity {
                         target: p.target.0.try_into().ok()?,
                     },
                 ))
@@ -1741,8 +1741,8 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::STeleportToEntity as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::STeleportToEntity(
-                    crate::pumpkin::plugin::java_packets::STeleportToEntity {
-                        target: crate::pumpkin::plugin::uuid::Uuid {
+                    crate::sculith::plugin::java_packets::STeleportToEntity {
+                        target: crate::sculith::plugin::uuid::Uuid {
                             high: p.target.as_u64_pair().1,
                             low: p.target.as_u64_pair().0,
                         },
@@ -1753,7 +1753,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SUpdateSign as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SUpdateSign(
-                    crate::pumpkin::plugin::java_packets::SUpdateSign {
+                    crate::sculith::plugin::java_packets::SUpdateSign {
                         location: (p.location.0.x, p.location.0.y, p.location.0.z),
                         is_front_text: p.is_front_text.try_into().ok()?,
                         line_1: p.line_1.into(),
@@ -1767,7 +1767,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SUseItem as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SUseItem(
-                    crate::pumpkin::plugin::java_packets::SUseItem {
+                    crate::sculith::plugin::java_packets::SUseItem {
                         hand: p.hand.0.try_into().ok()?,
                         sequence: p.sequence.0.try_into().ok()?,
                         yaw: p.yaw.try_into().ok()?,
@@ -1779,7 +1779,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SUseItemOn as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SUseItemOn(
-                    crate::pumpkin::plugin::java_packets::SUseItemOn {
+                    crate::sculith::plugin::java_packets::SUseItemOn {
                         hand: p.hand.0.try_into().ok()?,
                         position: (p.position.0.x, p.position.0.y, p.position.0.z),
                         face: p.face.0.try_into().ok()?,
@@ -1803,7 +1803,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::status::SStatusPingRequest as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::StatusSStatusPingRequest(
-                    crate::pumpkin::plugin::java_packets::StatusSStatusPingRequest {
+                    crate::sculith::plugin::java_packets::StatusSStatusPingRequest {
                         payload: p.payload.try_into().ok()?,
                     },
                 ))
@@ -1821,7 +1821,7 @@ pub trait ToWitClientboundJava {
 impl ToWitClientboundJava for sculith_protocol::java::client::config::CCodeOfConduct<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::ConfigCCodeOfConduct(
-            crate::pumpkin::plugin::java_packets::ConfigCCodeOfConduct {
+            crate::sculith::plugin::java_packets::ConfigCCodeOfConduct {
                 code_of_conduct: self.code_of_conduct.to_string(),
             },
         )
@@ -1831,7 +1831,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::config::CCodeOfCon
 impl ToWitClientboundJava for sculith_protocol::java::client::config::CConfigDisconnect<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::ConfigCConfigDisconnect(
-            crate::pumpkin::plugin::java_packets::ConfigCConfigDisconnect {
+            crate::sculith::plugin::java_packets::ConfigCConfigDisconnect {
                 reason: self.reason.to_string(),
             },
         )
@@ -1841,7 +1841,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::config::CConfigDis
 impl ToWitClientboundJava for sculith_protocol::java::client::config::CFeatureFlags<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::ConfigCFeatureFlags(
-            crate::pumpkin::plugin::java_packets::ConfigCFeatureFlags {
+            crate::sculith::plugin::java_packets::ConfigCFeatureFlags {
                 features: self.features.iter().map(|s| s.to_string()).collect(),
             },
         )
@@ -1851,7 +1851,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::config::CFeatureFl
 impl ToWitClientboundJava for sculith_protocol::java::client::config::CConfigKeepAlive {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::ConfigCConfigKeepAlive(
-            crate::pumpkin::plugin::java_packets::ConfigCConfigKeepAlive {
+            crate::sculith::plugin::java_packets::ConfigCConfigKeepAlive {
                 id: self.id.try_into().unwrap(),
             },
         )
@@ -1861,7 +1861,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::config::CConfigKee
 impl ToWitClientboundJava for sculith_protocol::java::client::config::CConfigPing {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::ConfigCConfigPing(
-            crate::pumpkin::plugin::java_packets::ConfigCConfigPing {
+            crate::sculith::plugin::java_packets::ConfigCConfigPing {
                 id: self.id.try_into().unwrap(),
             },
         )
@@ -1871,7 +1871,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::config::CConfigPin
 impl ToWitClientboundJava for sculith_protocol::java::client::config::CPluginMessage<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::ConfigCPluginMessage(
-            crate::pumpkin::plugin::java_packets::ConfigCPluginMessage {
+            crate::sculith::plugin::java_packets::ConfigCPluginMessage {
                 channel: self.channel.to_string(),
                 data: self.data.iter().map(|v| *v as _).collect(),
             },
@@ -1882,7 +1882,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::config::CPluginMes
 impl ToWitClientboundJava for sculith_protocol::java::client::config::CConfigPostEffects<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::ConfigCConfigPostEffects(
-            crate::pumpkin::plugin::java_packets::ConfigCConfigPostEffects {
+            crate::sculith::plugin::java_packets::ConfigCConfigPostEffects {
                 effects: self.effects.iter().map(|s| s.to_string()).collect(),
             },
         )
@@ -1891,7 +1891,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::config::CConfigPos
 
 impl ToWitClientboundJava for sculith_protocol::java::client::config::CTransfer<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::ConfigCTransfer(crate::pumpkin::plugin::java_packets::ConfigCTransfer {
+        ClientboundPacket::ConfigCTransfer(crate::sculith::plugin::java_packets::ConfigCTransfer {
             host: self.host.to_string(),
             port: self.port.0.try_into().unwrap(),
         })
@@ -1901,7 +1901,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::config::CTransfer<
 impl ToWitClientboundJava for sculith_protocol::java::client::login::CLoginDisconnect {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::LoginCLoginDisconnect(
-            crate::pumpkin::plugin::java_packets::LoginCLoginDisconnect {
+            crate::sculith::plugin::java_packets::LoginCLoginDisconnect {
                 json_reason: self.json_reason.to_string(),
             },
         )
@@ -1911,7 +1911,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::login::CLoginDisco
 impl ToWitClientboundJava for sculith_protocol::java::client::login::CLoginPluginRequest<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::LoginCLoginPluginRequest(
-            crate::pumpkin::plugin::java_packets::LoginCLoginPluginRequest {
+            crate::sculith::plugin::java_packets::LoginCLoginPluginRequest {
                 message_id: self.message_id.0.try_into().unwrap(),
                 channel: self.channel.to_string(),
                 data: self.data.iter().map(|v| *v as _).collect(),
@@ -1923,7 +1923,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::login::CLoginPlugi
 impl ToWitClientboundJava for sculith_protocol::java::client::login::CSetCompression {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::LoginCSetCompression(
-            crate::pumpkin::plugin::java_packets::LoginCSetCompression {
+            crate::sculith::plugin::java_packets::LoginCSetCompression {
                 threshold: self.threshold.0.try_into().unwrap(),
             },
         )
@@ -1933,7 +1933,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::login::CSetCompres
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CAcknowledgeBlockChange {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CAcknowledgeBlockChange(
-            crate::pumpkin::plugin::java_packets::CAcknowledgeBlockChange {
+            crate::sculith::plugin::java_packets::CAcknowledgeBlockChange {
                 sequence_id: self.sequence_id.0.try_into().unwrap(),
             },
         )
@@ -1942,7 +1942,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CAcknowledge
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CActionBar<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CActionBar(crate::pumpkin::plugin::java_packets::CActionBar {
+        ClientboundPacket::CActionBar(crate::sculith::plugin::java_packets::CActionBar {
             action_bar: serde_json::to_string(&self.action_bar).unwrap_or_default(),
         })
     }
@@ -1951,7 +1951,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CActionBar<'
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBlockDestroyStage {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetBlockDestroyStage(
-            crate::pumpkin::plugin::java_packets::CSetBlockDestroyStage {
+            crate::sculith::plugin::java_packets::CSetBlockDestroyStage {
                 entity_id: self.entity_id.0.try_into().unwrap(),
                 location: (self.location.0.x, self.location.0.y, self.location.0.z),
                 destroy_stage: self.destroy_stage,
@@ -1963,7 +1963,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBlockDes
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CBlockEntityData {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CBlockEntityData(
-            crate::pumpkin::plugin::java_packets::CBlockEntityData {
+            crate::sculith::plugin::java_packets::CBlockEntityData {
                 location: (self.location.0.x, self.location.0.y, self.location.0.z),
                 r_type: self.r#type.0.try_into().unwrap(),
                 nbt_data: self.nbt_data.to_vec(),
@@ -1974,7 +1974,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CBlockEntity
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CBlockEvent {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CBlockEvent(crate::pumpkin::plugin::java_packets::CBlockEvent {
+        ClientboundPacket::CBlockEvent(crate::sculith::plugin::java_packets::CBlockEvent {
             location: (self.location.0.x, self.location.0.y, self.location.0.z),
             action_id: self.action_id.try_into().unwrap(),
             action_parameter: self.action_parameter.try_into().unwrap(),
@@ -1985,7 +1985,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CBlockEvent 
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CBlockUpdate {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CBlockUpdate(crate::pumpkin::plugin::java_packets::CBlockUpdate {
+        ClientboundPacket::CBlockUpdate(crate::sculith::plugin::java_packets::CBlockUpdate {
             location: (self.location.0.x, self.location.0.y, self.location.0.z),
             state_id: self.state_id.0.try_into().unwrap(),
         })
@@ -1994,7 +1994,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CBlockUpdate
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CCenterChunk {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CCenterChunk(crate::pumpkin::plugin::java_packets::CCenterChunk {
+        ClientboundPacket::CCenterChunk(crate::sculith::plugin::java_packets::CCenterChunk {
             chunk_x: self.chunk_x.0.try_into().unwrap(),
             chunk_z: self.chunk_z.0.try_into().unwrap(),
         })
@@ -2004,7 +2004,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CCenterChunk
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CChangeDifficulty {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CChangeDifficulty(
-            crate::pumpkin::plugin::java_packets::CChangeDifficulty {
+            crate::sculith::plugin::java_packets::CChangeDifficulty {
                 difficulty: self.difficulty.try_into().unwrap(),
                 locked: self.locked.try_into().unwrap(),
             },
@@ -2014,7 +2014,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CChangeDiffi
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CChunkBatchEnd {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CChunkBatchEnd(crate::pumpkin::plugin::java_packets::CChunkBatchEnd {
+        ClientboundPacket::CChunkBatchEnd(crate::sculith::plugin::java_packets::CChunkBatchEnd {
             batch_size: self.batch_size.0.try_into().unwrap(),
         })
     }
@@ -2022,7 +2022,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CChunkBatchE
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CClearTitle {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CClearTitle(crate::pumpkin::plugin::java_packets::CClearTitle {
+        ClientboundPacket::CClearTitle(crate::sculith::plugin::java_packets::CClearTitle {
             reset: self.reset.try_into().unwrap(),
         })
     }
@@ -2030,7 +2030,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CClearTitle 
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CCloseContainer {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CCloseContainer(crate::pumpkin::plugin::java_packets::CCloseContainer {
+        ClientboundPacket::CCloseContainer(crate::sculith::plugin::java_packets::CCloseContainer {
             sync_id: self.sync_id.0.try_into().unwrap(),
         })
     }
@@ -2038,7 +2038,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CCloseContai
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CCombatDeath<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CCombatDeath(crate::pumpkin::plugin::java_packets::CCombatDeath {
+        ClientboundPacket::CCombatDeath(crate::sculith::plugin::java_packets::CCombatDeath {
             player_id: self.player_id.0.try_into().unwrap(),
             message: serde_json::to_string(&self.message).unwrap_or_default(),
         })
@@ -2047,7 +2047,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CCombatDeath
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CCombatEnd {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CCombatEnd(crate::pumpkin::plugin::java_packets::CCombatEnd {
+        ClientboundPacket::CCombatEnd(crate::sculith::plugin::java_packets::CCombatEnd {
             duration_ticks: self.duration_ticks.0.try_into().unwrap(),
         })
     }
@@ -2056,7 +2056,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CCombatEnd {
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CCustomChatCompletions<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CCustomChatCompletions(
-            crate::pumpkin::plugin::java_packets::CCustomChatCompletions {
+            crate::sculith::plugin::java_packets::CCustomChatCompletions {
                 action: self.action.0.try_into().unwrap(),
                 entries: self.entries.iter().map(|s| s.to_string()).collect(),
             },
@@ -2066,7 +2066,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CCustomChatC
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CCustomPayload<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CCustomPayload(crate::pumpkin::plugin::java_packets::CCustomPayload {
+        ClientboundPacket::CCustomPayload(crate::sculith::plugin::java_packets::CCustomPayload {
             channel: self.channel.to_string(),
             data: self.data.iter().map(|v| *v as _).collect(),
         })
@@ -2076,7 +2076,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CCustomPaylo
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CDebugBlockValue<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CDebugBlockValue(
-            crate::pumpkin::plugin::java_packets::CDebugBlockValue {
+            crate::sculith::plugin::java_packets::CDebugBlockValue {
                 pos: (self.pos.0.x, self.pos.0.y, self.pos.0.z),
                 name: self.name.to_string(),
                 value: self.value.to_string(),
@@ -2088,7 +2088,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CDebugBlockV
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CDebugChunkValue<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CDebugChunkValue(
-            crate::pumpkin::plugin::java_packets::CDebugChunkValue {
+            crate::sculith::plugin::java_packets::CDebugChunkValue {
                 chunk_pos: (self.chunk_pos.x as _, self.chunk_pos.y as _),
                 name: self.name.to_string(),
                 value: self.value.to_string(),
@@ -2100,7 +2100,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CDebugChunkV
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CDebugEntityValue<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CDebugEntityValue(
-            crate::pumpkin::plugin::java_packets::CDebugEntityValue {
+            crate::sculith::plugin::java_packets::CDebugEntityValue {
                 entity_id: self.entity_id.0.try_into().unwrap(),
                 name: self.name.to_string(),
                 value: self.value.to_string(),
@@ -2111,7 +2111,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CDebugEntity
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CDebugEvent<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CDebugEvent(crate::pumpkin::plugin::java_packets::CDebugEvent {
+        ClientboundPacket::CDebugEvent(crate::sculith::plugin::java_packets::CDebugEvent {
             name: self.name.to_string(),
             data: self.data.iter().map(|v| *v as _).collect(),
         })
@@ -2120,7 +2120,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CDebugEvent<
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CDebugSample<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CDebugSample(crate::pumpkin::plugin::java_packets::CDebugSample {
+        ClientboundPacket::CDebugSample(crate::sculith::plugin::java_packets::CDebugSample {
             sample: self.sample.iter().map(|v| *v as _).collect(),
             sample_type: self.sample_type.0.try_into().unwrap(),
         })
@@ -2129,7 +2129,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CDebugSample
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayDisconnect<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CPlayDisconnect(crate::pumpkin::plugin::java_packets::CPlayDisconnect {
+        ClientboundPacket::CPlayDisconnect(crate::sculith::plugin::java_packets::CPlayDisconnect {
             reason: serde_json::to_string(&self.reason).unwrap_or_default(),
         })
     }
@@ -2138,7 +2138,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayDisconn
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CDisplayObjective {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CDisplayObjective(
-            crate::pumpkin::plugin::java_packets::CDisplayObjective {
+            crate::sculith::plugin::java_packets::CDisplayObjective {
                 position: self.position.0.try_into().unwrap(),
                 score_name: self.score_name.to_string(),
             },
@@ -2149,7 +2149,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CDisplayObje
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CEntityAnimation {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CEntityAnimation(
-            crate::pumpkin::plugin::java_packets::CEntityAnimation {
+            crate::sculith::plugin::java_packets::CEntityAnimation {
                 entity_id: self.entity_id.0.try_into().unwrap(),
                 animation: self.animation.try_into().unwrap(),
             },
@@ -2160,7 +2160,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CEntityAnima
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetEntityMetadata {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetEntityMetadata(
-            crate::pumpkin::plugin::java_packets::CSetEntityMetadata {
+            crate::sculith::plugin::java_packets::CSetEntityMetadata {
                 entity_id: self.entity_id.0.try_into().unwrap(),
                 metadata: self.metadata.to_vec(),
             },
@@ -2170,7 +2170,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetEntityMe
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CEntityStatus {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CEntityStatus(crate::pumpkin::plugin::java_packets::CEntityStatus {
+        ClientboundPacket::CEntityStatus(crate::sculith::plugin::java_packets::CEntityStatus {
             entity_id: self.entity_id.try_into().unwrap(),
             entity_status: self.entity_status,
         })
@@ -2179,7 +2179,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CEntityStatu
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CEntityVelocity {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CEntityVelocity(crate::pumpkin::plugin::java_packets::CEntityVelocity {
+        ClientboundPacket::CEntityVelocity(crate::sculith::plugin::java_packets::CEntityVelocity {
             entity_id: self.entity_id.0.try_into().unwrap(),
             velocity: serde_json::to_string(&[
                 self.velocity.0.x,
@@ -2193,7 +2193,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CEntityVeloc
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CGameEvent {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CGameEvent(crate::pumpkin::plugin::java_packets::CGameEvent {
+        ClientboundPacket::CGameEvent(crate::sculith::plugin::java_packets::CGameEvent {
             event: self.event.try_into().unwrap(),
             value: self.value.try_into().unwrap(),
         })
@@ -2203,7 +2203,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CGameEvent {
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CGameTestHighlightPos<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CGameTestHighlightPos(
-            crate::pumpkin::plugin::java_packets::CGameTestHighlightPos {
+            crate::sculith::plugin::java_packets::CGameTestHighlightPos {
                 pos: (self.pos.0.x, self.pos.0.y, self.pos.0.z),
                 color: self.color.try_into().unwrap(),
                 label: self.label.to_string(),
@@ -2215,7 +2215,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CGameTestHig
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CHeadRot {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CHeadRot(crate::pumpkin::plugin::java_packets::CHeadRot {
+        ClientboundPacket::CHeadRot(crate::sculith::plugin::java_packets::CHeadRot {
             entity_id: self.entity_id.0.try_into().unwrap(),
             head_yaw: self.head_yaw.try_into().unwrap(),
         })
@@ -2224,7 +2224,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CHeadRot {
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CHurtAnimation {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CHurtAnimation(crate::pumpkin::plugin::java_packets::CHurtAnimation {
+        ClientboundPacket::CHurtAnimation(crate::sculith::plugin::java_packets::CHurtAnimation {
             entity_id: self.entity_id.0.try_into().unwrap(),
             yaw: self.yaw.try_into().unwrap(),
         })
@@ -2234,7 +2234,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CHurtAnimati
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CInitializeWorldBorder {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CInitializeWorldBorder(
-            crate::pumpkin::plugin::java_packets::CInitializeWorldBorder {
+            crate::sculith::plugin::java_packets::CInitializeWorldBorder {
                 x: self.x.try_into().unwrap(),
                 z: self.z.try_into().unwrap(),
                 old_diameter: self.old_diameter.try_into().unwrap(),
@@ -2250,7 +2250,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CInitializeW
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CItemCooldown {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CItemCooldown(crate::pumpkin::plugin::java_packets::CItemCooldown {
+        ClientboundPacket::CItemCooldown(crate::sculith::plugin::java_packets::CItemCooldown {
             group: self.group.to_string(),
             cooldown: self.cooldown.0.try_into().unwrap(),
         })
@@ -2259,7 +2259,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CItemCooldow
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CKeepAlive {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CKeepAlive(crate::pumpkin::plugin::java_packets::CKeepAlive {
+        ClientboundPacket::CKeepAlive(crate::sculith::plugin::java_packets::CKeepAlive {
             keep_alive_id: self.keep_alive_id.try_into().unwrap(),
         })
     }
@@ -2267,7 +2267,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CKeepAlive {
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CLevelEvent {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CLevelEvent(crate::pumpkin::plugin::java_packets::CLevelEvent {
+        ClientboundPacket::CLevelEvent(crate::sculith::plugin::java_packets::CLevelEvent {
             event: self.event.try_into().unwrap(),
             location: (self.location.0.x, self.location.0.y, self.location.0.z),
             data: self.data.try_into().unwrap(),
@@ -2278,7 +2278,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CLevelEvent 
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CMoveVehicle {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CMoveVehicle(crate::pumpkin::plugin::java_packets::CMoveVehicle {
+        ClientboundPacket::CMoveVehicle(crate::sculith::plugin::java_packets::CMoveVehicle {
             x: self.x.try_into().unwrap(),
             y: self.y.try_into().unwrap(),
             z: self.z.try_into().unwrap(),
@@ -2290,7 +2290,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CMoveVehicle
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::COpenBook {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::COpenBook(crate::pumpkin::plugin::java_packets::COpenBook {
+        ClientboundPacket::COpenBook(crate::sculith::plugin::java_packets::COpenBook {
             hand: self.hand.0.try_into().unwrap(),
         })
     }
@@ -2299,7 +2299,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::COpenBook {
 impl ToWitClientboundJava for sculith_protocol::java::client::play::COpenMountScreen {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::COpenMountScreen(
-            crate::pumpkin::plugin::java_packets::COpenMountScreen {
+            crate::sculith::plugin::java_packets::COpenMountScreen {
                 window_id: self.window_id.try_into().unwrap(),
                 slot_count: self.slot_count.0.try_into().unwrap(),
                 entity_id: self.entity_id.try_into().unwrap(),
@@ -2310,7 +2310,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::COpenMountSc
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::COpenScreen<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::COpenScreen(crate::pumpkin::plugin::java_packets::COpenScreen {
+        ClientboundPacket::COpenScreen(crate::sculith::plugin::java_packets::COpenScreen {
             sync_id: self.sync_id.0.try_into().unwrap(),
             window_type: self.window_type.0.try_into().unwrap(),
             window_title: serde_json::to_string(&self.window_title).unwrap_or_default(),
@@ -2320,7 +2320,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::COpenScreen<
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::COpenSignEditor {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::COpenSignEditor(crate::pumpkin::plugin::java_packets::COpenSignEditor {
+        ClientboundPacket::COpenSignEditor(crate::sculith::plugin::java_packets::COpenSignEditor {
             location: (self.location.0.x, self.location.0.y, self.location.0.z),
             is_front_text: self.is_front_text.try_into().unwrap(),
         })
@@ -2329,7 +2329,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::COpenSignEdi
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CParticle<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CParticle(crate::pumpkin::plugin::java_packets::CParticle {
+        ClientboundPacket::CParticle(crate::sculith::plugin::java_packets::CParticle {
             force_spawn: self.force_spawn.try_into().unwrap(),
             important: self.important.try_into().unwrap(),
             position: (
@@ -2348,7 +2348,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CParticle<'_
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayPing {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CPlayPing(crate::pumpkin::plugin::java_packets::CPlayPing {
+        ClientboundPacket::CPlayPing(crate::sculith::plugin::java_packets::CPlayPing {
             id: self.id.try_into().unwrap(),
         })
     }
@@ -2356,7 +2356,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayPing {
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CPingResponse {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CPingResponse(crate::pumpkin::plugin::java_packets::CPingResponse {
+        ClientboundPacket::CPingResponse(crate::sculith::plugin::java_packets::CPingResponse {
             payload: self.payload.try_into().unwrap(),
         })
     }
@@ -2365,7 +2365,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CPingRespons
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlaceGhostRecipe<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CPlaceGhostRecipe(
-            crate::pumpkin::plugin::java_packets::CPlaceGhostRecipe {
+            crate::sculith::plugin::java_packets::CPlaceGhostRecipe {
                 window_id: self.window_id.try_into().unwrap(),
                 recipe_id: self.recipe_id.to_string(),
             },
@@ -2376,7 +2376,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlaceGhostR
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayerAbilities {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CPlayerAbilities(
-            crate::pumpkin::plugin::java_packets::CPlayerAbilities {
+            crate::sculith::plugin::java_packets::CPlayerAbilities {
                 flags: self.flags,
                 flying_speed: self.flying_speed.try_into().unwrap(),
                 field_of_view: self.field_of_view.try_into().unwrap(),
@@ -2388,11 +2388,11 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayerAbili
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CRemovePlayerInfo<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CRemovePlayerInfo(
-            crate::pumpkin::plugin::java_packets::CRemovePlayerInfo {
+            crate::sculith::plugin::java_packets::CRemovePlayerInfo {
                 players: self
                     .players
                     .iter()
-                    .map(|u| crate::pumpkin::plugin::uuid::Uuid {
+                    .map(|u| crate::sculith::plugin::uuid::Uuid {
                         high: u.as_u64_pair().1,
                         low: u.as_u64_pair().0,
                     })
@@ -2404,7 +2404,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CRemovePlaye
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayerRotation {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CPlayerRotation(crate::pumpkin::plugin::java_packets::CPlayerRotation {
+        ClientboundPacket::CPlayerRotation(crate::sculith::plugin::java_packets::CPlayerRotation {
             yaw: self.yaw.try_into().unwrap(),
             pitch: self.pitch.try_into().unwrap(),
         })
@@ -2414,7 +2414,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayerRotat
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayerSpawnPosition {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CPlayerSpawnPosition(
-            crate::pumpkin::plugin::java_packets::CPlayerSpawnPosition {
+            crate::sculith::plugin::java_packets::CPlayerSpawnPosition {
                 dimension_name: self.dimension_name.to_string(),
                 location: (self.location.0.x, self.location.0.y, self.location.0.z),
                 yaw: self.yaw.try_into().unwrap(),
@@ -2426,7 +2426,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayerSpawn
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CPostEffects<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CPostEffects(crate::pumpkin::plugin::java_packets::CPostEffects {
+        ClientboundPacket::CPostEffects(crate::sculith::plugin::java_packets::CPostEffects {
             effects: self.effects.iter().map(|s| s.to_string()).collect(),
         })
     }
@@ -2435,7 +2435,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CPostEffects
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CProjectilePower {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CProjectilePower(
-            crate::pumpkin::plugin::java_packets::CProjectilePower {
+            crate::sculith::plugin::java_packets::CProjectilePower {
                 entity_id: self.entity_id.0.try_into().unwrap(),
                 x_power: self.x_power.try_into().unwrap(),
                 y_power: self.y_power.try_into().unwrap(),
@@ -2448,7 +2448,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CProjectileP
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CRecipeBookRemove<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CRecipeBookRemove(
-            crate::pumpkin::plugin::java_packets::CRecipeBookRemove {
+            crate::sculith::plugin::java_packets::CRecipeBookRemove {
                 recipes: self.recipes.iter().map(|v| v.0 as _).collect(),
             },
         )
@@ -2458,7 +2458,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CRecipeBookR
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CRecipeBookSettings {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CRecipeBookSettings(
-            crate::pumpkin::plugin::java_packets::CRecipeBookSettings {
+            crate::sculith::plugin::java_packets::CRecipeBookSettings {
                 crafting_open: self.crafting_open.try_into().unwrap(),
                 crafting_filtering: self.crafting_filtering.try_into().unwrap(),
                 furnace_open: self.furnace_open.try_into().unwrap(),
@@ -2474,7 +2474,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CRecipeBookS
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CRemoveEntities<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CRemoveEntities(crate::pumpkin::plugin::java_packets::CRemoveEntities {
+        ClientboundPacket::CRemoveEntities(crate::sculith::plugin::java_packets::CRemoveEntities {
             entity_ids: self.entity_ids.iter().map(|v| v.0 as _).collect(),
         })
     }
@@ -2483,7 +2483,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CRemoveEntit
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CRemoveMobEffect {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CRemoveMobEffect(
-            crate::pumpkin::plugin::java_packets::CRemoveMobEffect {
+            crate::sculith::plugin::java_packets::CRemoveMobEffect {
                 entity_id: self.entity_id.0.try_into().unwrap(),
                 effect_id: self.effect_id.0.try_into().unwrap(),
             },
@@ -2494,7 +2494,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CRemoveMobEf
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderCenter {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetBorderCenter(
-            crate::pumpkin::plugin::java_packets::CSetBorderCenter {
+            crate::sculith::plugin::java_packets::CSetBorderCenter {
                 x: self.x.try_into().unwrap(),
                 z: self.z.try_into().unwrap(),
             },
@@ -2505,7 +2505,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderCe
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderLerpSize {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetBorderLerpSize(
-            crate::pumpkin::plugin::java_packets::CSetBorderLerpSize {
+            crate::sculith::plugin::java_packets::CSetBorderLerpSize {
                 old_diameter: self.old_diameter.try_into().unwrap(),
                 new_diameter: self.new_diameter.try_into().unwrap(),
                 speed: self.speed.0.try_into().unwrap(),
@@ -2516,7 +2516,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderLe
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderSize {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CSetBorderSize(crate::pumpkin::plugin::java_packets::CSetBorderSize {
+        ClientboundPacket::CSetBorderSize(crate::sculith::plugin::java_packets::CSetBorderSize {
             diameter: self.diameter.try_into().unwrap(),
         })
     }
@@ -2525,7 +2525,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderSi
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderWarningDelay {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetBorderWarningDelay(
-            crate::pumpkin::plugin::java_packets::CSetBorderWarningDelay {
+            crate::sculith::plugin::java_packets::CSetBorderWarningDelay {
                 warning_time: self.warning_time.0.try_into().unwrap(),
             },
         )
@@ -2535,7 +2535,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderWa
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderWarningDistance {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetBorderWarningDistance(
-            crate::pumpkin::plugin::java_packets::CSetBorderWarningDistance {
+            crate::sculith::plugin::java_packets::CSetBorderWarningDistance {
                 warning_blocks: self.warning_blocks.0.try_into().unwrap(),
             },
         )
@@ -2544,7 +2544,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderWa
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetCamera {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CSetCamera(crate::pumpkin::plugin::java_packets::CSetCamera {
+        ClientboundPacket::CSetCamera(crate::sculith::plugin::java_packets::CSetCamera {
             camera_id: self.camera_id.0.try_into().unwrap(),
         })
     }
@@ -2553,7 +2553,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetCamera {
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetChunkCacheRadius {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetChunkCacheRadius(
-            crate::pumpkin::plugin::java_packets::CSetChunkCacheRadius {
+            crate::sculith::plugin::java_packets::CSetChunkCacheRadius {
                 radius: self.radius.0.try_into().unwrap(),
             },
         )
@@ -2563,7 +2563,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetChunkCac
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetContainerProperty {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetContainerProperty(
-            crate::pumpkin::plugin::java_packets::CSetContainerProperty {
+            crate::sculith::plugin::java_packets::CSetContainerProperty {
                 window_id: self.window_id.0.try_into().unwrap(),
                 property: self.property.try_into().unwrap(),
                 value: self.value.try_into().unwrap(),
@@ -2574,7 +2574,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetContaine
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetEntityLink {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CSetEntityLink(crate::pumpkin::plugin::java_packets::CSetEntityLink {
+        ClientboundPacket::CSetEntityLink(crate::sculith::plugin::java_packets::CSetEntityLink {
             attached_entity_id: self.attached_entity_id.try_into().unwrap(),
             holding_entity_id: self.holding_entity_id.try_into().unwrap(),
             leash: self.leash.try_into().unwrap(),
@@ -2584,7 +2584,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetEntityLi
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetExperience {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CSetExperience(crate::pumpkin::plugin::java_packets::CSetExperience {
+        ClientboundPacket::CSetExperience(crate::sculith::plugin::java_packets::CSetExperience {
             progress: self.progress.try_into().unwrap(),
             level: self.level.0.try_into().unwrap(),
             total_experience: self.total_experience.0.try_into().unwrap(),
@@ -2594,7 +2594,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetExperien
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetHealth {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CSetHealth(crate::pumpkin::plugin::java_packets::CSetHealth {
+        ClientboundPacket::CSetHealth(crate::sculith::plugin::java_packets::CSetHealth {
             health: self.health.try_into().unwrap(),
             food: self.food.0.try_into().unwrap(),
             food_saturation: self.food_saturation.try_into().unwrap(),
@@ -2604,7 +2604,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetHealth {
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetPassengers<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CSetPassengers(crate::pumpkin::plugin::java_packets::CSetPassengers {
+        ClientboundPacket::CSetPassengers(crate::sculith::plugin::java_packets::CSetPassengers {
             entity_id: self.entity_id.0.try_into().unwrap(),
             passengers: self.passengers.iter().map(|v| v.0 as _).collect(),
         })
@@ -2614,7 +2614,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetPassenge
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetSimulationDistance {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetSimulationDistance(
-            crate::pumpkin::plugin::java_packets::CSetSimulationDistance {
+            crate::sculith::plugin::java_packets::CSetSimulationDistance {
                 simulation_distance: self.simulation_distance.0.try_into().unwrap(),
             },
         )
@@ -2623,7 +2623,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetSimulati
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CTitleText<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CTitleText(crate::pumpkin::plugin::java_packets::CTitleText {
+        ClientboundPacket::CTitleText(crate::sculith::plugin::java_packets::CTitleText {
             title: serde_json::to_string(&self.title).unwrap_or_default(),
         })
     }
@@ -2631,7 +2631,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTitleText<'
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CTitleAnimation {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CTitleAnimation(crate::pumpkin::plugin::java_packets::CTitleAnimation {
+        ClientboundPacket::CTitleAnimation(crate::sculith::plugin::java_packets::CTitleAnimation {
             fade_in_ticks: self.fade_in_ticks.try_into().unwrap(),
             stay_ticks: self.stay_ticks.try_into().unwrap(),
             fade_out_ticks: self.fade_out_ticks.try_into().unwrap(),
@@ -2641,9 +2641,9 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTitleAnimat
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSpawnEntity {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CSpawnEntity(crate::pumpkin::plugin::java_packets::CSpawnEntity {
+        ClientboundPacket::CSpawnEntity(crate::sculith::plugin::java_packets::CSpawnEntity {
             entity_id: self.entity_id.0.try_into().unwrap(),
-            entity_uuid: crate::pumpkin::plugin::uuid::Uuid {
+            entity_uuid: crate::sculith::plugin::uuid::Uuid {
                 high: self.entity_uuid.as_u64_pair().1,
                 low: self.entity_uuid.as_u64_pair().0,
             },
@@ -2669,7 +2669,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSpawnEntity
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSubtitle<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CSubtitle(crate::pumpkin::plugin::java_packets::CSubtitle {
+        ClientboundPacket::CSubtitle(crate::sculith::plugin::java_packets::CSubtitle {
             subtitle: serde_json::to_string(&self.subtitle).unwrap_or_default(),
         })
     }
@@ -2677,7 +2677,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSubtitle<'_
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CTabList<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CTabList(crate::pumpkin::plugin::java_packets::CTabList {
+        ClientboundPacket::CTabList(crate::sculith::plugin::java_packets::CTabList {
             header: serde_json::to_string(&self.header).unwrap_or_default(),
             footer: serde_json::to_string(&self.footer).unwrap_or_default(),
         })
@@ -2687,7 +2687,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTabList<'_>
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CTagQueryResponse<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CTagQueryResponse(
-            crate::pumpkin::plugin::java_packets::CTagQueryResponse {
+            crate::sculith::plugin::java_packets::CTagQueryResponse {
                 transaction_id: self.transaction_id.0.try_into().unwrap(),
                 nbt_bytes: self.nbt_bytes.iter().map(|v| *v as _).collect(),
             },
@@ -2697,7 +2697,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTagQueryRes
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CTakeItemEntity {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CTakeItemEntity(crate::pumpkin::plugin::java_packets::CTakeItemEntity {
+        ClientboundPacket::CTakeItemEntity(crate::sculith::plugin::java_packets::CTakeItemEntity {
             entity_id: self.entity_id.0.try_into().unwrap(),
             collector_entity_id: self.collector_entity_id.0.try_into().unwrap(),
             stack_amount: self.stack_amount.0.try_into().unwrap(),
@@ -2707,7 +2707,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTakeItemEnt
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CTickingState {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CTickingState(crate::pumpkin::plugin::java_packets::CTickingState {
+        ClientboundPacket::CTickingState(crate::sculith::plugin::java_packets::CTickingState {
             tick_rate: self.tick_rate.try_into().unwrap(),
             is_frozen: self.is_frozen.try_into().unwrap(),
         })
@@ -2716,7 +2716,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTickingStat
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CTickingStep {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CTickingStep(crate::pumpkin::plugin::java_packets::CTickingStep {
+        ClientboundPacket::CTickingStep(crate::sculith::plugin::java_packets::CTickingStep {
             tick_steps: self.tick_steps.0.try_into().unwrap(),
         })
     }
@@ -2724,7 +2724,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTickingStep
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CTransfer<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CTransfer(crate::pumpkin::plugin::java_packets::CTransfer {
+        ClientboundPacket::CTransfer(crate::sculith::plugin::java_packets::CTransfer {
             host: self.host.to_string(),
             port: self.port.0.try_into().unwrap(),
         })
@@ -2733,7 +2733,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTransfer<'_
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CUnloadChunk {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CUnloadChunk(crate::pumpkin::plugin::java_packets::CUnloadChunk {
+        ClientboundPacket::CUnloadChunk(crate::sculith::plugin::java_packets::CUnloadChunk {
             x: self.x.try_into().unwrap(),
             z: self.z.try_into().unwrap(),
         })
@@ -2743,7 +2743,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CUnloadChunk
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateEntityPos {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CUpdateEntityPos(
-            crate::pumpkin::plugin::java_packets::CUpdateEntityPos {
+            crate::sculith::plugin::java_packets::CUpdateEntityPos {
                 entity_id: self.entity_id.0.try_into().unwrap(),
                 delta: (self.delta.x as _, self.delta.y as _, self.delta.z as _),
                 on_ground: self.on_ground.try_into().unwrap(),
@@ -2755,7 +2755,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateEntit
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateEntityPosRot {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CUpdateEntityPosRot(
-            crate::pumpkin::plugin::java_packets::CUpdateEntityPosRot {
+            crate::sculith::plugin::java_packets::CUpdateEntityPosRot {
                 entity_id: self.entity_id.0.try_into().unwrap(),
                 delta: (self.delta.x as _, self.delta.y as _, self.delta.z as _),
                 yaw: self.yaw.try_into().unwrap(),
@@ -2769,7 +2769,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateEntit
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateEntityRot {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CUpdateEntityRot(
-            crate::pumpkin::plugin::java_packets::CUpdateEntityRot {
+            crate::sculith::plugin::java_packets::CUpdateEntityRot {
                 entity_id: self.entity_id.0.try_into().unwrap(),
                 yaw: self.yaw.try_into().unwrap(),
                 pitch: self.pitch.try_into().unwrap(),
@@ -2782,7 +2782,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateEntit
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateMobEffect {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CUpdateMobEffect(
-            crate::pumpkin::plugin::java_packets::CUpdateMobEffect {
+            crate::sculith::plugin::java_packets::CUpdateMobEffect {
                 entity_id: self.entity_id.0.try_into().unwrap(),
                 effect_id: self.effect_id.0.try_into().unwrap(),
                 amplifier: self.amplifier.0.try_into().unwrap(),
@@ -2795,7 +2795,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateMobEf
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateRecipes<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CUpdateRecipes(crate::pumpkin::plugin::java_packets::CUpdateRecipes {
+        ClientboundPacket::CUpdateRecipes(crate::sculith::plugin::java_packets::CUpdateRecipes {
             raw_data: self.raw_data.iter().map(|v| *v as _).collect(),
         })
     }
@@ -2803,7 +2803,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateRecip
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CWorldEvent {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CWorldEvent(crate::pumpkin::plugin::java_packets::CWorldEvent {
+        ClientboundPacket::CWorldEvent(crate::sculith::plugin::java_packets::CWorldEvent {
             event: self.event.try_into().unwrap(),
             location: (self.location.0.x, self.location.0.y, self.location.0.z),
             data: self.data.try_into().unwrap(),
@@ -2815,7 +2815,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CWorldEvent 
 impl ToWitClientboundJava for sculith_protocol::java::client::status::CPingResponse {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::StatusCPingResponse(
-            crate::pumpkin::plugin::java_packets::StatusCPingResponse {
+            crate::sculith::plugin::java_packets::StatusCPingResponse {
                 payload: self.payload.try_into().unwrap(),
             },
         )
@@ -2825,7 +2825,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::status::CPingRespo
 impl ToWitClientboundJava for sculith_protocol::java::client::status::CStatusResponse {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::StatusCStatusResponse(
-            crate::pumpkin::plugin::java_packets::StatusCStatusResponse {
+            crate::sculith::plugin::java_packets::StatusCStatusResponse {
                 json_response: self.json_response.to_string(),
             },
         )
@@ -3157,7 +3157,7 @@ pub fn clientbound_java_any_to_wit(any: &dyn Any) -> Option<ClientboundPacket> {
     None
 }
 
-use crate::pumpkin::plugin::bedrock_packets::{
+use crate::sculith::plugin::bedrock_packets::{
     ClientboundPacket as BClientboundPacket, ServerboundPacket as BServerboundPacket,
 };
 
@@ -3484,16 +3484,16 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
         }
         BClientboundPacket::CPlayStatus(data) => {
             let p = match data {
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::LoginSuccess => sculith_protocol::bedrock::client::CPlayStatus::LoginSuccess,
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::OutdatedClient => sculith_protocol::bedrock::client::CPlayStatus::OutdatedClient,
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::OutdatedServer => sculith_protocol::bedrock::client::CPlayStatus::OutdatedServer,
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::PlayerSpawn => sculith_protocol::bedrock::client::CPlayStatus::PlayerSpawn,
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::InvalidTenant => sculith_protocol::bedrock::client::CPlayStatus::InvalidTenant,
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::EditionMismatchEduToVanilla => sculith_protocol::bedrock::client::CPlayStatus::EditionMismatchEduToVanilla,
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::EditionMismatchVanillaToEdu => sculith_protocol::bedrock::client::CPlayStatus::EditionMismatchVanillaToEdu,
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::ServerFullSubClient => sculith_protocol::bedrock::client::CPlayStatus::ServerFullSubClient,
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::EditorMismatchEditorToVanilla => sculith_protocol::bedrock::client::CPlayStatus::EditorMismatchEditorToVanilla,
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::EditorMismatchVanillaToEditor => sculith_protocol::bedrock::client::CPlayStatus::EditorMismatchVanillaToEditor,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::LoginSuccess => sculith_protocol::bedrock::client::CPlayStatus::LoginSuccess,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::OutdatedClient => sculith_protocol::bedrock::client::CPlayStatus::OutdatedClient,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::OutdatedServer => sculith_protocol::bedrock::client::CPlayStatus::OutdatedServer,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::PlayerSpawn => sculith_protocol::bedrock::client::CPlayStatus::PlayerSpawn,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::InvalidTenant => sculith_protocol::bedrock::client::CPlayStatus::InvalidTenant,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::EditionMismatchEduToVanilla => sculith_protocol::bedrock::client::CPlayStatus::EditionMismatchEduToVanilla,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::EditionMismatchVanillaToEdu => sculith_protocol::bedrock::client::CPlayStatus::EditionMismatchVanillaToEdu,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::ServerFullSubClient => sculith_protocol::bedrock::client::CPlayStatus::ServerFullSubClient,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::EditorMismatchEditorToVanilla => sculith_protocol::bedrock::client::CPlayStatus::EditorMismatchEditorToVanilla,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::EditorMismatchVanillaToEditor => sculith_protocol::bedrock::client::CPlayStatus::EditorMismatchVanillaToEditor,
             };
             let mut buf = Vec::new();
             sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
@@ -3598,7 +3598,7 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
         }
         BClientboundPacket::CSetSpawnPosition(data) => {
             let p = sculith_protocol::bedrock::client::CSetSpawnPosition {
-                spawn_position_type: match &data.spawn_position_type { crate::pumpkin::plugin::bedrock_packets::SpawnPositionType::PlayerRespawn => sculith_protocol::bedrock::client::set_spawn_position::SpawnPositionType::PlayerRespawn,crate::pumpkin::plugin::bedrock_packets::SpawnPositionType::WorldRespawn => sculith_protocol::bedrock::client::set_spawn_position::SpawnPositionType::WorldRespawn, },
+                spawn_position_type: match &data.spawn_position_type { crate::sculith::plugin::bedrock_packets::SpawnPositionType::PlayerRespawn => sculith_protocol::bedrock::client::set_spawn_position::SpawnPositionType::PlayerRespawn,crate::sculith::plugin::bedrock_packets::SpawnPositionType::WorldRespawn => sculith_protocol::bedrock::client::set_spawn_position::SpawnPositionType::WorldRespawn, },
                 block_position: sculith_util::math::position::BlockPos::new(data.block_position.0, data.block_position.1, data.block_position.2),
                 dimension_type: VarInt(data.dimension_type),
                 spawn_block_pos: sculith_util::math::position::BlockPos::new(data.spawn_block_pos.0, data.spawn_block_pos.1, data.spawn_block_pos.2),
@@ -3618,31 +3618,31 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
         BClientboundPacket::CSetTitle(data) => {
             let p = sculith_protocol::bedrock::client::CSetTitle {
                 title_type: match &data.title_type {
-                    crate::pumpkin::plugin::bedrock_packets::TitleType::Clear => {
+                    crate::sculith::plugin::bedrock_packets::TitleType::Clear => {
                         sculith_protocol::bedrock::client::set_title::TitleType::Clear
                     }
-                    crate::pumpkin::plugin::bedrock_packets::TitleType::Reset => {
+                    crate::sculith::plugin::bedrock_packets::TitleType::Reset => {
                         sculith_protocol::bedrock::client::set_title::TitleType::Reset
                     }
-                    crate::pumpkin::plugin::bedrock_packets::TitleType::Title => {
+                    crate::sculith::plugin::bedrock_packets::TitleType::Title => {
                         sculith_protocol::bedrock::client::set_title::TitleType::Title
                     }
-                    crate::pumpkin::plugin::bedrock_packets::TitleType::Subtitle => {
+                    crate::sculith::plugin::bedrock_packets::TitleType::Subtitle => {
                         sculith_protocol::bedrock::client::set_title::TitleType::Subtitle
                     }
-                    crate::pumpkin::plugin::bedrock_packets::TitleType::Actionbar => {
+                    crate::sculith::plugin::bedrock_packets::TitleType::Actionbar => {
                         sculith_protocol::bedrock::client::set_title::TitleType::Actionbar
                     }
-                    crate::pumpkin::plugin::bedrock_packets::TitleType::Times => {
+                    crate::sculith::plugin::bedrock_packets::TitleType::Times => {
                         sculith_protocol::bedrock::client::set_title::TitleType::Times
                     }
-                    crate::pumpkin::plugin::bedrock_packets::TitleType::TitleTextObject => {
+                    crate::sculith::plugin::bedrock_packets::TitleType::TitleTextObject => {
                         sculith_protocol::bedrock::client::set_title::TitleType::TitleTextObject
                     }
-                    crate::pumpkin::plugin::bedrock_packets::TitleType::SubtitleTextObject => {
+                    crate::sculith::plugin::bedrock_packets::TitleType::SubtitleTextObject => {
                         sculith_protocol::bedrock::client::set_title::TitleType::SubtitleTextObject
                     }
-                    crate::pumpkin::plugin::bedrock_packets::TitleType::ActionbarTextObject => {
+                    crate::sculith::plugin::bedrock_packets::TitleType::ActionbarTextObject => {
                         sculith_protocol::bedrock::client::set_title::TitleType::ActionbarTextObject
                     }
                 },
@@ -3754,7 +3754,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SActorEvent as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SActorEvent(crate::pumpkin::plugin::bedrock_packets::SActorEvent {
+            Some(BServerboundPacket::SActorEvent(crate::sculith::plugin::bedrock_packets::SActorEvent {
                 target_runtime_id: p.target_runtime_id.0 as _,
                 event_id: project_bedrock_actor_event_id(p.event_id)?,
                 data: p.data.0.try_into().ok()?,
@@ -3765,7 +3765,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SActorPickRequest as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SActorPickRequest(crate::pumpkin::plugin::bedrock_packets::SActorPickRequest {
+            Some(BServerboundPacket::SActorPickRequest(crate::sculith::plugin::bedrock_packets::SActorPickRequest {
                 entity_unique_id: p.entity_unique_id.try_into().ok()?,
                 max_slots: p.max_slots.try_into().ok()?,
                 with_data: p.with_data.try_into().ok()?,
@@ -3775,7 +3775,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SAnimate as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SAnimate(crate::pumpkin::plugin::bedrock_packets::SAnimate {
+            Some(BServerboundPacket::SAnimate(crate::sculith::plugin::bedrock_packets::SAnimate {
                 action: project_bedrock_animate_action(p.action)?,
                 target_actor_runtime_id: p.target_actor_runtime_id.0 as _,
                 data: p.data.try_into().ok()?,
@@ -3787,7 +3787,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SBlockActorData as sculith_protocol::serial::PacketReadSlice>::read_slice(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SBlockActorData(crate::pumpkin::plugin::bedrock_packets::SBlockActorData {
+            Some(BServerboundPacket::SBlockActorData(crate::sculith::plugin::bedrock_packets::SBlockActorData {
                 block_position: (p.block_position.0.x, p.block_position.0.y, p.block_position.0.z),
                 actor_data_tags: crate::common::to_wit_nbt_tree(sculith_nbt::tag::NbtTag::Compound(p.actor_data_tags)),
             }))
@@ -3796,7 +3796,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SBlockPickRequest as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SBlockPickRequest(crate::pumpkin::plugin::bedrock_packets::SBlockPickRequest {
+            Some(BServerboundPacket::SBlockPickRequest(crate::sculith::plugin::bedrock_packets::SBlockPickRequest {
                 position: (p.position.0.x, p.position.0.y, p.position.0.z),
                 with_data: p.with_data.try_into().ok()?,
                 max_slots: p.max_slots.try_into().ok()?,
@@ -3806,7 +3806,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SClientCacheBlobStatus as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SClientCacheBlobStatus(crate::pumpkin::plugin::bedrock_packets::SClientCacheBlobStatus {
+            Some(BServerboundPacket::SClientCacheBlobStatus(crate::sculith::plugin::bedrock_packets::SClientCacheBlobStatus {
                 miss_hashes: p.miss_hashes.iter().map(|&value| value as _).collect(),
                 hit_hashes: p.hit_hashes.iter().map(|&value| value as _).collect(),
             }))
@@ -3815,7 +3815,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SClientCacheStatus as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SClientCacheStatus(crate::pumpkin::plugin::bedrock_packets::SClientCacheStatus {
+            Some(BServerboundPacket::SClientCacheStatus(crate::sculith::plugin::bedrock_packets::SClientCacheStatus {
                 is_cache_supported: p.is_cache_supported.try_into().ok()?,
             }))
         }
@@ -3823,7 +3823,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SClientMovementPredictionSync as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SClientMovementPredictionSync(crate::pumpkin::plugin::bedrock_packets::SClientMovementPredictionSync {
+            Some(BServerboundPacket::SClientMovementPredictionSync(crate::sculith::plugin::bedrock_packets::SClientMovementPredictionSync {
                 actor_flags: p.actor_flags.into_iter().map(|element| Some(element as _)).collect::<Option<Vec<_>>>()?,
                 bounding_box_scale: p.bounding_box_scale.try_into().ok()?,
                 bounding_box_width: p.bounding_box_width.try_into().ok()?,
@@ -3845,7 +3845,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SCommandRequest as sculith_protocol::serial::PacketReadSlice>::read_slice(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SCommandRequest(crate::pumpkin::plugin::bedrock_packets::SCommandRequest {
+            Some(BServerboundPacket::SCommandRequest(crate::sculith::plugin::bedrock_packets::SCommandRequest {
                 command: p.command.to_string(),
                 origin: project_bedrock_command_origin_data(p.origin)?,
                 is_internal: p.is_internal.try_into().ok()?,
@@ -3856,7 +3856,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SContainerClose as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SContainerClose(crate::pumpkin::plugin::bedrock_packets::SContainerClose {
+            Some(BServerboundPacket::SContainerClose(crate::sculith::plugin::bedrock_packets::SContainerClose {
                 container_id: p.container_id.try_into().ok()?,
                 container_type: p.container_type.try_into().ok()?,
                 server_initiated_close: p.server_initiated_close.try_into().ok()?,
@@ -3866,7 +3866,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SCursorItemDrag as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SCursorItemDrag(crate::pumpkin::plugin::bedrock_packets::SCursorItemDrag {
+            Some(BServerboundPacket::SCursorItemDrag(crate::sculith::plugin::bedrock_packets::SCursorItemDrag {
                 state: p.state.try_into().ok()?,
             }))
         }
@@ -3874,7 +3874,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SEmote as sculith_protocol::serial::PacketReadSlice>::read_slice(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SEmote(crate::pumpkin::plugin::bedrock_packets::SEmote {
+            Some(BServerboundPacket::SEmote(crate::sculith::plugin::bedrock_packets::SEmote {
                 actor_runtime_id: p.actor_runtime_id.0 as _,
                 emote_id: p.emote_id.to_string(),
                 emote_length_ticks: p.emote_length_ticks.0 as _,
@@ -3887,16 +3887,16 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SEmoteList as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SEmoteList(crate::pumpkin::plugin::bedrock_packets::SEmoteList {
+            Some(BServerboundPacket::SEmoteList(crate::sculith::plugin::bedrock_packets::SEmoteList {
                 runtime_id: p.runtime_id.0 as _,
-                emote_piece_ids: p.emote_piece_ids.iter().map(<crate::pumpkin::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit).collect(),
+                emote_piece_ids: p.emote_piece_ids.iter().map(<crate::sculith::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit).collect(),
             }))
         }
         id if id == <sculith_protocol::bedrock::server::SInteract as sculith_protocol::Packet>::PACKET_ID => {
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SInteract as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SInteract(crate::pumpkin::plugin::bedrock_packets::SInteract {
+            Some(BServerboundPacket::SInteract(crate::sculith::plugin::bedrock_packets::SInteract {
                 action: project_bedrock_action(p.action)?,
                 target_runtime_id: p.target_runtime_id.0 as _,
                 position: p.position.as_ref().map(|value| (value.x as _, value.y as _, value.z as _)),
@@ -3906,7 +3906,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SInventoryTransaction as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SInventoryTransaction(crate::pumpkin::plugin::bedrock_packets::SInventoryTransaction {
+            Some(BServerboundPacket::SInventoryTransaction(crate::sculith::plugin::bedrock_packets::SInventoryTransaction {
                 legacy_request_id: p.legacy_request_id.0.try_into().ok()?,
                 legacy_set_item_slots: p.legacy_set_item_slots.into_iter().map(|element| Some(project_bedrock_legacy_set_item_slot(element)?)).collect::<Option<Vec<_>>>()?,
                 has_value: p.has_value.try_into().ok()?,
@@ -3919,7 +3919,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SItemStackRequest as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SItemStackRequest(crate::pumpkin::plugin::bedrock_packets::SItemStackRequest {
+            Some(BServerboundPacket::SItemStackRequest(crate::sculith::plugin::bedrock_packets::SItemStackRequest {
                 requests: p.requests.into_iter().map(|element| Some(project_bedrock_item_stack_request(element)?)).collect::<Option<Vec<_>>>()?,
             }))
         }
@@ -3927,7 +3927,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SLoadingScreen as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SLoadingScreen(crate::pumpkin::plugin::bedrock_packets::SLoadingScreen {
+            Some(BServerboundPacket::SLoadingScreen(crate::sculith::plugin::bedrock_packets::SLoadingScreen {
                 loading_screen_packet_type: project_bedrock_loading_screen_packet_type(p.loading_screen_packet_type)?,
                 loading_screen_id: p.loading_screen_id.map(|value| value as _),
             }))
@@ -3936,7 +3936,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SLogin as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SLogin(crate::pumpkin::plugin::bedrock_packets::SLogin {
+            Some(BServerboundPacket::SLogin(crate::sculith::plugin::bedrock_packets::SLogin {
                 protocol_version: p.protocol_version.try_into().ok()?,
                 jwt: p.jwt,
                 raw_token: p.raw_token,
@@ -3953,7 +3953,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SMobEquipment as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SMobEquipment(crate::pumpkin::plugin::bedrock_packets::SMobEquipment {
+            Some(BServerboundPacket::SMobEquipment(crate::sculith::plugin::bedrock_packets::SMobEquipment {
                 entity_runtime_id: p.entity_runtime_id.0 as _,
                 item: project_bedrock_network_item_stack_descriptor(p.item)?,
                 slot: p.slot.try_into().ok()?,
@@ -3965,7 +3965,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SModalFormResponse as sculith_protocol::serial::PacketReadSlice>::read_slice(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SModalFormResponse(crate::pumpkin::plugin::bedrock_packets::SModalFormResponse {
+            Some(BServerboundPacket::SModalFormResponse(crate::sculith::plugin::bedrock_packets::SModalFormResponse {
                 form_id: p.form_id.0 as _,
                 json_response: p.json_response.as_ref().map(ToString::to_string),
                 form_cancel_reason: p.form_cancel_reason.map(|value| value.try_into().unwrap()),
@@ -3975,7 +3975,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SPacketViolationWarning as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SPacketViolationWarning(crate::pumpkin::plugin::bedrock_packets::SPacketViolationWarning {
+            Some(BServerboundPacket::SPacketViolationWarning(crate::sculith::plugin::bedrock_packets::SPacketViolationWarning {
                 violation_type: p.violation_type.0.try_into().ok()?,
                 violation_severity: p.violation_severity.0.try_into().ok()?,
                 violation_packet_id: p.violation_packet_id.0.try_into().ok()?,
@@ -3986,7 +3986,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SPlayerAction as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SPlayerAction(crate::pumpkin::plugin::bedrock_packets::SPlayerAction {
+            Some(BServerboundPacket::SPlayerAction(crate::sculith::plugin::bedrock_packets::SPlayerAction {
                 player_runtime_id: p.player_runtime_id.0 as _,
                 action: project_bedrock_player_action_type(p.action)?,
                 block_position: (p.block_position.0.x, p.block_position.0.y, p.block_position.0.z),
@@ -3998,7 +3998,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SPlayerAuthInput as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SPlayerAuthInput(crate::pumpkin::plugin::bedrock_packets::SPlayerAuthInput {
+            Some(BServerboundPacket::SPlayerAuthInput(crate::sculith::plugin::bedrock_packets::SPlayerAuthInput {
                 pitch: p.pitch.try_into().ok()?,
                 yaw: p.yaw.try_into().ok()?,
                 position: (p.position.x as _, p.position.y as _, p.position.z as _),
@@ -4026,7 +4026,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SPlayerHotbar as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SPlayerHotbar(crate::pumpkin::plugin::bedrock_packets::SPlayerHotbar {
+            Some(BServerboundPacket::SPlayerHotbar(crate::sculith::plugin::bedrock_packets::SPlayerHotbar {
                 selected_slot: p.selected_slot.0 as _,
                 container_id: p.container_id.try_into().ok()?,
                 should_select_slot: p.should_select_slot.try_into().ok()?,
@@ -4036,7 +4036,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SRegisterAudioContent as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SRegisterAudioContent(crate::pumpkin::plugin::bedrock_packets::SRegisterAudioContent {
+            Some(BServerboundPacket::SRegisterAudioContent(crate::sculith::plugin::bedrock_packets::SRegisterAudioContent {
                 registrations: p.registrations.into_iter().map(|element| Some(project_bedrock_audio_content_registration_entry(element)?)).collect::<Option<Vec<_>>>()?,
             }))
         }
@@ -4044,7 +4044,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SRequestAbility as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SRequestAbility(crate::pumpkin::plugin::bedrock_packets::SRequestAbility {
+            Some(BServerboundPacket::SRequestAbility(crate::sculith::plugin::bedrock_packets::SRequestAbility {
                 ability: p.ability.0.try_into().ok()?,
                 value: project_bedrock_ability_value(p.value)?,
             }))
@@ -4053,7 +4053,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SRequestChunkRadius as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SRequestChunkRadius(crate::pumpkin::plugin::bedrock_packets::SRequestChunkRadius {
+            Some(BServerboundPacket::SRequestChunkRadius(crate::sculith::plugin::bedrock_packets::SRequestChunkRadius {
                 chunk_radius: p.chunk_radius.0.try_into().ok()?,
                 max_chunk_radius: p.max_chunk_radius.try_into().ok()?,
             }))
@@ -4062,7 +4062,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SRequestNetworkSettings as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SRequestNetworkSettings(crate::pumpkin::plugin::bedrock_packets::SRequestNetworkSettings {
+            Some(BServerboundPacket::SRequestNetworkSettings(crate::sculith::plugin::bedrock_packets::SRequestNetworkSettings {
                 client_network_version: p.client_network_version.try_into().ok()?,
             }))
         }
@@ -4070,7 +4070,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SResourcePackChunkRequest as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SResourcePackChunkRequest(crate::pumpkin::plugin::bedrock_packets::SResourcePackChunkRequest {
+            Some(BServerboundPacket::SResourcePackChunkRequest(crate::sculith::plugin::bedrock_packets::SResourcePackChunkRequest {
                 pack_id: p.pack_id.into(),
                 chunk_index: p.chunk_index as _,
             }))
@@ -4079,7 +4079,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SResourcePackClientResponse as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SResourcePackClientResponse(crate::pumpkin::plugin::bedrock_packets::SResourcePackClientResponse {
+            Some(BServerboundPacket::SResourcePackClientResponse(crate::sculith::plugin::bedrock_packets::SResourcePackClientResponse {
                 response: p.response.try_into().ok()?,
                 download_size: p.download_size.try_into().ok()?,
                 pack_ids: p.pack_ids.iter().map(|s| s.to_string()).collect(),
@@ -4089,7 +4089,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SRespawn as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SRespawn(crate::pumpkin::plugin::bedrock_packets::SRespawn {
+            Some(BServerboundPacket::SRespawn(crate::sculith::plugin::bedrock_packets::SRespawn {
                 position: (p.position.x as _, p.position.y as _, p.position.z as _),
                 state: project_bedrock_respawn_state(p.state)?,
                 player_runtime_id: p.player_runtime_id.0 as _,
@@ -4099,7 +4099,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SSetLocalPlayerAsInitialized as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SSetLocalPlayerAsInitialized(crate::pumpkin::plugin::bedrock_packets::SSetLocalPlayerAsInitialized {
+            Some(BServerboundPacket::SSetLocalPlayerAsInitialized(crate::sculith::plugin::bedrock_packets::SSetLocalPlayerAsInitialized {
                 player_id: p.player_id.0 as _,
             }))
         }
@@ -4107,7 +4107,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SSetPlayerInventoryOptions as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SSetPlayerInventoryOptions(crate::pumpkin::plugin::bedrock_packets::SSetPlayerInventoryOptions {
+            Some(BServerboundPacket::SSetPlayerInventoryOptions(crate::sculith::plugin::bedrock_packets::SSetPlayerInventoryOptions {
                 left_inventory_tab: p.left_inventory_tab.0.try_into().ok()?,
                 right_inventory_tab: p.right_inventory_tab.0.try_into().ok()?,
                 filtering: p.filtering.try_into().ok()?,
@@ -4119,7 +4119,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SStonecutterSetRecipe as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SStonecutterSetRecipe(crate::pumpkin::plugin::bedrock_packets::SStonecutterSetRecipe {
+            Some(BServerboundPacket::SStonecutterSetRecipe(crate::sculith::plugin::bedrock_packets::SStonecutterSetRecipe {
                 container_id: p.container_id.try_into().ok()?,
                 recipe_index: p.recipe_index.0.try_into().ok()?,
             }))
@@ -4128,7 +4128,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SText as sculith_protocol::serial::PacketReadSlice>::read_slice(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::SText(crate::pumpkin::plugin::bedrock_packets::SText {
+            Some(BServerboundPacket::SText(crate::sculith::plugin::bedrock_packets::SText {
                 needs_translation: p.needs_translation.try_into().ok()?,
                 r_type: project_bedrock_text_packet_type(p.r#type)?,
                 source_name: p.source_name.to_string(),
@@ -4143,7 +4143,7 @@ pub fn deserialize_bedrock_serverbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::network_stack_latency::NetworkStackLatency as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BServerboundPacket::NetworkStackLatency(crate::pumpkin::plugin::bedrock_packets::NetworkStackLatency {
+            Some(BServerboundPacket::NetworkStackLatency(crate::sculith::plugin::bedrock_packets::NetworkStackLatency {
                 timestamp: p.timestamp as _,
                 from_server: p.from_server.try_into().ok()?,
             }))
@@ -4162,7 +4162,7 @@ pub fn deserialize_bedrock_clientbound_packet(
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CAddActor as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CAddActor(crate::pumpkin::plugin::bedrock_packets::CAddActor {
+            Some(BClientboundPacket::CAddActor(crate::sculith::plugin::bedrock_packets::CAddActor {
                 target_actor_id: p.target_actor_id.0.try_into().ok()?,
                 target_runtime_id: p.target_runtime_id.0 as _,
                 actor_type: p.actor_type.into(),
@@ -4184,7 +4184,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CAddItemActor as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CAddItemActor(crate::pumpkin::plugin::bedrock_packets::CAddItemActor {
+            Some(BClientboundPacket::CAddItemActor(crate::sculith::plugin::bedrock_packets::CAddItemActor {
                 target_actor_id: p.target_actor_id.0.try_into().ok()?,
                 target_runtime_id: p.target_runtime_id.0 as _,
                 item: project_bedrock_item_stack_wrapper(p.item)?,
@@ -4200,8 +4200,8 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CAddPlayer as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CAddPlayer(crate::pumpkin::plugin::bedrock_packets::CAddPlayer {
-                uuid: <crate::pumpkin::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(&p.uuid),
+            Some(BClientboundPacket::CAddPlayer(crate::sculith::plugin::bedrock_packets::CAddPlayer {
+                uuid: <crate::sculith::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(&p.uuid),
                 player_name: p.player_name.into(),
                 target_runtime_id: p.target_runtime_id.0 as _,
                 platform_chat_id: p.platform_chat_id.into(),
@@ -4226,7 +4226,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CAvailableActorIdentifiersPayload as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CAvailableActorIdentifiersPayload(crate::pumpkin::plugin::bedrock_packets::CAvailableActorIdentifiersPayload {
+            Some(BClientboundPacket::CAvailableActorIdentifiersPayload(crate::sculith::plugin::bedrock_packets::CAvailableActorIdentifiersPayload {
                 identifiers: crate::common::to_wit_nbt_tree(sculith_nbt::tag::NbtTag::Compound(p.identifiers)),
             }))
         }
@@ -4234,7 +4234,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CAvailableCommands as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CAvailableCommands(crate::pumpkin::plugin::bedrock_packets::CAvailableCommands {
+            Some(BClientboundPacket::CAvailableCommands(crate::sculith::plugin::bedrock_packets::CAvailableCommands {
                 enum_values: p.enum_values.iter().map(|s| s.to_string()).collect(),
                 chained_subcommand_values: p.chained_subcommand_values.iter().map(|s| s.to_string()).collect(),
                 post_fixes: p.post_fixes.iter().map(|s| s.to_string()).collect(),
@@ -4249,7 +4249,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CBiomeDefinitionListPayload as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CBiomeDefinitionListPayload(crate::pumpkin::plugin::bedrock_packets::CBiomeDefinitionListPayload {
+            Some(BClientboundPacket::CBiomeDefinitionListPayload(crate::sculith::plugin::bedrock_packets::CBiomeDefinitionListPayload {
                 biomes: p.biomes.into_iter().map(|element| Some(project_bedrock_bedrock_biome_definition(element)?)).collect::<Option<Vec<_>>>()?,
                 strings: p.strings.iter().map(|s| s.to_string()).collect(),
             }))
@@ -4258,7 +4258,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CBlockActorData as sculith_protocol::serial::PacketReadSlice>::read_slice(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CBlockActorData(crate::pumpkin::plugin::bedrock_packets::CBlockActorData {
+            Some(BClientboundPacket::CBlockActorData(crate::sculith::plugin::bedrock_packets::CBlockActorData {
                 block_position: (p.block_position.0.x, p.block_position.0.y, p.block_position.0.z),
                 actor_data_tags: crate::common::to_wit_nbt_tree(sculith_nbt::tag::NbtTag::Compound(p.actor_data_tags)),
             }))
@@ -4271,7 +4271,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 event_value: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CBlockEvent(crate::pumpkin::plugin::bedrock_packets::CBlockEvent {
+            Some(BClientboundPacket::CBlockEvent(crate::sculith::plugin::bedrock_packets::CBlockEvent {
                 block_position: (p.block_position.0.x, p.block_position.0.y, p.block_position.0.z),
                 event_type: p.event_type.0.try_into().ok()?,
                 event_value: p.event_value.0.try_into().ok()?,
@@ -4281,7 +4281,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CBossEvent as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CBossEvent(crate::pumpkin::plugin::bedrock_packets::CBossEvent {
+            Some(BClientboundPacket::CBossEvent(crate::sculith::plugin::bedrock_packets::CBossEvent {
                 boss_entity_id: p.boss_entity_id.0.try_into().ok()?,
                 event_type: p.event_type.try_into().ok()?,
                 title: p.title.into(),
@@ -4300,7 +4300,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 loading_screen_id: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CChangeDimension(crate::pumpkin::plugin::bedrock_packets::CChangeDimension {
+            Some(BClientboundPacket::CChangeDimension(crate::sculith::plugin::bedrock_packets::CChangeDimension {
                 dimension_id: p.dimension_id.0.try_into().ok()?,
                 position: (p.position.x as _, p.position.y as _, p.position.z as _),
                 respawn: p.respawn.try_into().ok()?,
@@ -4313,7 +4313,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 chunk_radius: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CChunkRadiusUpdated(crate::pumpkin::plugin::bedrock_packets::CChunkRadiusUpdated {
+            Some(BClientboundPacket::CChunkRadiusUpdated(crate::sculith::plugin::bedrock_packets::CChunkRadiusUpdated {
                 chunk_radius: p.chunk_radius.0.try_into().ok()?,
             }))
         }
@@ -4321,7 +4321,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CClientCacheMissResponse as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CClientCacheMissResponse(crate::pumpkin::plugin::bedrock_packets::CClientCacheMissResponse {
+            Some(BClientboundPacket::CClientCacheMissResponse(crate::sculith::plugin::bedrock_packets::CClientCacheMissResponse {
                 missing_blobs: p.missing_blobs.into_iter().map(|element| Some(project_bedrock_missing_blob_data(element)?)).collect::<Option<Vec<_>>>()?,
             }))
         }
@@ -4334,7 +4334,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 target_entity_id: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CContainerOpen(crate::pumpkin::plugin::bedrock_packets::CContainerOpen {
+            Some(BClientboundPacket::CContainerOpen(crate::sculith::plugin::bedrock_packets::CContainerOpen {
                 container_id: p.container_id.try_into().ok()?,
                 container_type: p.container_type.try_into().ok()?,
                 position: (p.position.0.x, p.position.0.y, p.position.0.z),
@@ -4349,7 +4349,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 value: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CContainerSetData(crate::pumpkin::plugin::bedrock_packets::CContainerSetData {
+            Some(BClientboundPacket::CContainerSetData(crate::sculith::plugin::bedrock_packets::CContainerSetData {
                 container_id: p.container_id.try_into().ok()?,
                 id: p.id.0.try_into().ok()?,
                 value: p.value.0.try_into().ok()?,
@@ -4367,7 +4367,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 tick: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CCorrectPlayerMovePrediction(crate::pumpkin::plugin::bedrock_packets::CCorrectPlayerMovePrediction {
+            Some(BClientboundPacket::CCorrectPlayerMovePrediction(crate::sculith::plugin::bedrock_packets::CCorrectPlayerMovePrediction {
                 prediction_type: p.prediction_type.try_into().ok()?,
                 pos: (p.pos.x as _, p.pos.y as _, p.pos.z as _),
                 pos_delta: (p.pos_delta.x as _, p.pos_delta.y as _, p.pos_delta.z as _),
@@ -4381,7 +4381,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CCraftingDataPayload as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CCraftingDataPayload(crate::pumpkin::plugin::bedrock_packets::CCraftingDataPayload {
+            Some(BClientboundPacket::CCraftingDataPayload(crate::sculith::plugin::bedrock_packets::CCraftingDataPayload {
                 shaped: p.shaped.into_iter().map(|element| Some(project_bedrock_bedrock_shaped_recipe(element)?)).collect::<Option<Vec<_>>>()?,
                 shapeless: p.shapeless.into_iter().map(|element| Some(project_bedrock_bedrock_shapeless_recipe(element)?)).collect::<Option<Vec<_>>>()?,
                 multi: p.multi.into_iter().map(|element| Some(project_bedrock_bedrock_multi_recipe(element)?)).collect::<Option<Vec<_>>>()?,
@@ -4400,7 +4400,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CCreativeContentPayload as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CCreativeContentPayload(crate::pumpkin::plugin::bedrock_packets::CCreativeContentPayload {
+            Some(BClientboundPacket::CCreativeContentPayload(crate::sculith::plugin::bedrock_packets::CCreativeContentPayload {
                 groups: p.groups.into_iter().map(|element| Some(project_bedrock_creative_group_info_payload(element)?)).collect::<Option<Vec<_>>>()?,
                 entries: p.entries.into_iter().map(|element| Some(project_bedrock_creative_item_entry_payload(element)?)).collect::<Option<Vec<_>>>()?,
             }))
@@ -4409,7 +4409,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CDisconnect as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CDisconnect(crate::pumpkin::plugin::bedrock_packets::CDisconnect {
+            Some(BClientboundPacket::CDisconnect(crate::sculith::plugin::bedrock_packets::CDisconnect {
                 reason: p.reason.0.try_into().ok()?,
                 skip_message: p.skip_message.try_into().ok()?,
                 message: p.message.into(),
@@ -4420,7 +4420,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CGamerulesChanged as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CGamerulesChanged(crate::pumpkin::plugin::bedrock_packets::CGamerulesChanged {
+            Some(BClientboundPacket::CGamerulesChanged(crate::sculith::plugin::bedrock_packets::CGamerulesChanged {
                 rule_data: p.rule_data.into_iter().map(|element| Some(project_bedrock_game_rule(element)?)).collect::<Option<Vec<_>>>()?,
             }))
         }
@@ -4428,7 +4428,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CInventoryContent as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CInventoryContent(crate::pumpkin::plugin::bedrock_packets::CInventoryContent {
+            Some(BClientboundPacket::CInventoryContent(crate::sculith::plugin::bedrock_packets::CInventoryContent {
                 container_id: p.container_id.0 as _,
                 slots: p.slots.into_iter().map(|element| Some(project_bedrock_network_item_stack_descriptor(element)?)).collect::<Option<Vec<_>>>()?,
                 full_container_name: project_bedrock_full_container_name(p.full_container_name)?,
@@ -4439,7 +4439,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CInventorySlot as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CInventorySlot(crate::pumpkin::plugin::bedrock_packets::CInventorySlot {
+            Some(BClientboundPacket::CInventorySlot(crate::sculith::plugin::bedrock_packets::CInventorySlot {
                 container_id: p.container_id.0 as _,
                 slot: p.slot.0 as _,
                 full_container_name: p.full_container_name.map_or(Some(None), |element| Some(Some(project_bedrock_full_container_name(element)?)))?,
@@ -4451,7 +4451,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CItemRegistryPayload as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CItemRegistryPayload(crate::pumpkin::plugin::bedrock_packets::CItemRegistryPayload {
+            Some(BClientboundPacket::CItemRegistryPayload(crate::sculith::plugin::bedrock_packets::CItemRegistryPayload {
                 items: p.items.into_iter().map(|element| Some(project_bedrock_registered_item(element)?)).collect::<Option<Vec<_>>>()?,
             }))
         }
@@ -4459,7 +4459,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CItemStackResponse as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CItemStackResponse(crate::pumpkin::plugin::bedrock_packets::CItemStackResponse {
+            Some(BClientboundPacket::CItemStackResponse(crate::sculith::plugin::bedrock_packets::CItemStackResponse {
                 responses: p.responses.into_iter().map(|element| Some(project_bedrock_item_stack_response_info(element)?)).collect::<Option<Vec<_>>>()?,
             }))
         }
@@ -4467,7 +4467,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CJigsawStructureDataPayload as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CJigsawStructureDataPayload(crate::pumpkin::plugin::bedrock_packets::CJigsawStructureDataPayload {
+            Some(BClientboundPacket::CJigsawStructureDataPayload(crate::sculith::plugin::bedrock_packets::CJigsawStructureDataPayload {
                 data: crate::common::to_wit_nbt_tree(sculith_nbt::tag::NbtTag::Compound(p.data)),
             }))
         }
@@ -4475,7 +4475,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CLevelChunkPayload as sculith_protocol::serial::PacketReadSlice>::read_slice(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CLevelChunkPayload(crate::pumpkin::plugin::bedrock_packets::CLevelChunkPayload {
+            Some(BClientboundPacket::CLevelChunkPayload(crate::sculith::plugin::bedrock_packets::CLevelChunkPayload {
                 chunk_x: p.chunk_x.0.try_into().ok()?,
                 chunk_z: p.chunk_z.0.try_into().ok()?,
                 dimension: p.dimension.0.try_into().ok()?,
@@ -4495,7 +4495,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 data: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CLevelEvent(crate::pumpkin::plugin::bedrock_packets::CLevelEvent {
+            Some(BClientboundPacket::CLevelEvent(crate::sculith::plugin::bedrock_packets::CLevelEvent {
                 event_id: p.event_id.0.try_into().ok()?,
                 position: (p.position.x as _, p.position.y as _, p.position.z as _),
                 data: p.data.0.try_into().ok()?,
@@ -4514,7 +4514,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 fire_at_position: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CLevelSoundEvent(crate::pumpkin::plugin::bedrock_packets::CLevelSoundEvent {
+            Some(BClientboundPacket::CLevelSoundEvent(crate::sculith::plugin::bedrock_packets::CLevelSoundEvent {
                 sound_event: p.sound_event.into(),
                 position: (p.position.x as _, p.position.y as _, p.position.z as _),
                 data: p.data.0.try_into().ok()?,
@@ -4529,7 +4529,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CMatchmakingState as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CMatchmakingState(crate::pumpkin::plugin::bedrock_packets::CMatchmakingState {
+            Some(BClientboundPacket::CMatchmakingState(crate::sculith::plugin::bedrock_packets::CMatchmakingState {
                 state: p.state.try_into().ok()?,
                 destination_name: p.destination_name.into(),
                 options: p.options.map_or(Some(None), |element| Some(Some(project_bedrock_matchmaking_state_options(element)?)))?,
@@ -4539,7 +4539,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CMobArmorEquipment as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CMobArmorEquipment(crate::pumpkin::plugin::bedrock_packets::CMobArmorEquipment {
+            Some(BClientboundPacket::CMobArmorEquipment(crate::sculith::plugin::bedrock_packets::CMobArmorEquipment {
                 target_runtime_id: p.target_runtime_id.0 as _,
                 head: project_bedrock_network_item_stack_descriptor(p.head)?,
                 chest: project_bedrock_network_item_stack_descriptor(p.chest)?,
@@ -4561,7 +4561,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 ambient: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CMobEffect(crate::pumpkin::plugin::bedrock_packets::CMobEffect {
+            Some(BClientboundPacket::CMobEffect(crate::sculith::plugin::bedrock_packets::CMobEffect {
                 target_runtime_id: p.target_runtime_id.0 as _,
                 event_id: p.event_id.try_into().ok()?,
                 effect_id: p.effect_id.0.try_into().ok()?,
@@ -4576,7 +4576,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CMobEquipment as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CMobEquipment(crate::pumpkin::plugin::bedrock_packets::CMobEquipment {
+            Some(BClientboundPacket::CMobEquipment(crate::sculith::plugin::bedrock_packets::CMobEquipment {
                 target_runtime_id: p.target_runtime_id.0 as _,
                 item: project_bedrock_network_item_stack_descriptor(p.item)?,
                 slot: p.slot.try_into().ok()?,
@@ -4588,7 +4588,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CModalFormRequest as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CModalFormRequest(crate::pumpkin::plugin::bedrock_packets::CModalFormRequest {
+            Some(BClientboundPacket::CModalFormRequest(crate::sculith::plugin::bedrock_packets::CModalFormRequest {
                 form_id: p.form_id.0 as _,
                 form_ui_json: p.form_ui_json.into(),
             }))
@@ -4604,7 +4604,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 rotation_y_head: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CMoveActorAbsolute(crate::pumpkin::plugin::bedrock_packets::CMoveActorAbsolute {
+            Some(BClientboundPacket::CMoveActorAbsolute(crate::sculith::plugin::bedrock_packets::CMoveActorAbsolute {
                 actor_runtime_id: p.actor_runtime_id.0 as _,
                 header: p.header.try_into().ok()?,
                 position: (p.position.x as _, p.position.y as _, p.position.z as _),
@@ -4617,7 +4617,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CMoveActorDelta as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CMoveActorDelta(crate::pumpkin::plugin::bedrock_packets::CMoveActorDelta {
+            Some(BClientboundPacket::CMoveActorDelta(crate::sculith::plugin::bedrock_packets::CMoveActorDelta {
                 entity_runtime_id: p.entity_runtime_id.0 as _,
                 flags: p.flags.try_into().ok()?,
                 x: p.x.try_into().ok()?,
@@ -4633,7 +4633,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CMovePlayer as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CMovePlayer(crate::pumpkin::plugin::bedrock_packets::CMovePlayer {
+            Some(BClientboundPacket::CMovePlayer(crate::sculith::plugin::bedrock_packets::CMovePlayer {
                 player_runtime_id: p.player_runtime_id.0 as _,
                 position: (p.position.x as _, p.position.y as _, p.position.z as _),
                 pitch: p.pitch.try_into().ok()?,
@@ -4651,7 +4651,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CNetworkChunkPublisherUpdate as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CNetworkChunkPublisherUpdate(crate::pumpkin::plugin::bedrock_packets::CNetworkChunkPublisherUpdate {
+            Some(BClientboundPacket::CNetworkChunkPublisherUpdate(crate::sculith::plugin::bedrock_packets::CNetworkChunkPublisherUpdate {
                 pos_for_view: (p.pos_for_view.0.x, p.pos_for_view.0.y, p.pos_for_view.0.z),
                 new_radius: p.new_radius.0 as _,
                 server_build_chunk_list: p.server_build_chunk_list.into_iter().map(|element| Some((element.x as _, element.y as _))).collect::<Option<Vec<_>>>()?,
@@ -4667,7 +4667,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 client_throttle_scalar: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CNetworkSettings(crate::pumpkin::plugin::bedrock_packets::CNetworkSettings {
+            Some(BClientboundPacket::CNetworkSettings(crate::sculith::plugin::bedrock_packets::CNetworkSettings {
                 compression_threshold: p.compression_threshold.try_into().ok()?,
                 compression_algorithm: p.compression_algorithm.try_into().ok()?,
                 client_throttle_enabled: p.client_throttle_enabled.try_into().ok()?,
@@ -4682,7 +4682,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 front_side: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::COpenSign(crate::pumpkin::plugin::bedrock_packets::COpenSign {
+            Some(BClientboundPacket::COpenSign(crate::sculith::plugin::bedrock_packets::COpenSign {
                 position: (p.position.0.x, p.position.0.y, p.position.0.z),
                 front_side: p.front_side.try_into().ok()?,
             }))
@@ -4691,7 +4691,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CPlayAudioContent as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CPlayAudioContent(crate::pumpkin::plugin::bedrock_packets::CPlayAudioContent {
+            Some(BClientboundPacket::CPlayAudioContent(crate::sculith::plugin::bedrock_packets::CPlayAudioContent {
                 shared_metadata: p.shared_metadata.into(),
                 playback_content: p.playback_content.into(),
                 playback_type: p.playback_type.into(),
@@ -4711,7 +4711,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 playback_position_seconds: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CPlaySound(crate::pumpkin::plugin::bedrock_packets::CPlaySound {
+            Some(BClientboundPacket::CPlaySound(crate::sculith::plugin::bedrock_packets::CPlaySound {
                 sound_name: p.sound_name.into(),
                 position: (p.position.0.x, p.position.0.y, p.position.0.z),
                 volume: p.volume.try_into().ok()?,
@@ -4727,16 +4727,16 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let p = <sculith_protocol::bedrock::client::CPlayStatus as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
             Some(match p {
-                sculith_protocol::bedrock::client::CPlayStatus::LoginSuccess => BClientboundPacket::CPlayStatus(crate::pumpkin::plugin::bedrock_packets::CPlayStatus::LoginSuccess),
-                sculith_protocol::bedrock::client::CPlayStatus::OutdatedClient => BClientboundPacket::CPlayStatus(crate::pumpkin::plugin::bedrock_packets::CPlayStatus::OutdatedClient),
-                sculith_protocol::bedrock::client::CPlayStatus::OutdatedServer => BClientboundPacket::CPlayStatus(crate::pumpkin::plugin::bedrock_packets::CPlayStatus::OutdatedServer),
-                sculith_protocol::bedrock::client::CPlayStatus::PlayerSpawn => BClientboundPacket::CPlayStatus(crate::pumpkin::plugin::bedrock_packets::CPlayStatus::PlayerSpawn),
-                sculith_protocol::bedrock::client::CPlayStatus::InvalidTenant => BClientboundPacket::CPlayStatus(crate::pumpkin::plugin::bedrock_packets::CPlayStatus::InvalidTenant),
-                sculith_protocol::bedrock::client::CPlayStatus::EditionMismatchEduToVanilla => BClientboundPacket::CPlayStatus(crate::pumpkin::plugin::bedrock_packets::CPlayStatus::EditionMismatchEduToVanilla),
-                sculith_protocol::bedrock::client::CPlayStatus::EditionMismatchVanillaToEdu => BClientboundPacket::CPlayStatus(crate::pumpkin::plugin::bedrock_packets::CPlayStatus::EditionMismatchVanillaToEdu),
-                sculith_protocol::bedrock::client::CPlayStatus::ServerFullSubClient => BClientboundPacket::CPlayStatus(crate::pumpkin::plugin::bedrock_packets::CPlayStatus::ServerFullSubClient),
-                sculith_protocol::bedrock::client::CPlayStatus::EditorMismatchEditorToVanilla => BClientboundPacket::CPlayStatus(crate::pumpkin::plugin::bedrock_packets::CPlayStatus::EditorMismatchEditorToVanilla),
-                sculith_protocol::bedrock::client::CPlayStatus::EditorMismatchVanillaToEditor => BClientboundPacket::CPlayStatus(crate::pumpkin::plugin::bedrock_packets::CPlayStatus::EditorMismatchVanillaToEditor),
+                sculith_protocol::bedrock::client::CPlayStatus::LoginSuccess => BClientboundPacket::CPlayStatus(crate::sculith::plugin::bedrock_packets::CPlayStatus::LoginSuccess),
+                sculith_protocol::bedrock::client::CPlayStatus::OutdatedClient => BClientboundPacket::CPlayStatus(crate::sculith::plugin::bedrock_packets::CPlayStatus::OutdatedClient),
+                sculith_protocol::bedrock::client::CPlayStatus::OutdatedServer => BClientboundPacket::CPlayStatus(crate::sculith::plugin::bedrock_packets::CPlayStatus::OutdatedServer),
+                sculith_protocol::bedrock::client::CPlayStatus::PlayerSpawn => BClientboundPacket::CPlayStatus(crate::sculith::plugin::bedrock_packets::CPlayStatus::PlayerSpawn),
+                sculith_protocol::bedrock::client::CPlayStatus::InvalidTenant => BClientboundPacket::CPlayStatus(crate::sculith::plugin::bedrock_packets::CPlayStatus::InvalidTenant),
+                sculith_protocol::bedrock::client::CPlayStatus::EditionMismatchEduToVanilla => BClientboundPacket::CPlayStatus(crate::sculith::plugin::bedrock_packets::CPlayStatus::EditionMismatchEduToVanilla),
+                sculith_protocol::bedrock::client::CPlayStatus::EditionMismatchVanillaToEdu => BClientboundPacket::CPlayStatus(crate::sculith::plugin::bedrock_packets::CPlayStatus::EditionMismatchVanillaToEdu),
+                sculith_protocol::bedrock::client::CPlayStatus::ServerFullSubClient => BClientboundPacket::CPlayStatus(crate::sculith::plugin::bedrock_packets::CPlayStatus::ServerFullSubClient),
+                sculith_protocol::bedrock::client::CPlayStatus::EditorMismatchEditorToVanilla => BClientboundPacket::CPlayStatus(crate::sculith::plugin::bedrock_packets::CPlayStatus::EditorMismatchEditorToVanilla),
+                sculith_protocol::bedrock::client::CPlayStatus::EditorMismatchVanillaToEditor => BClientboundPacket::CPlayStatus(crate::sculith::plugin::bedrock_packets::CPlayStatus::EditorMismatchVanillaToEditor),
             })
         }
         id if id == <sculith_protocol::bedrock::client::CPlayerHotbar as sculith_protocol::Packet>::PACKET_ID => {
@@ -4747,7 +4747,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 should_select_slot: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CPlayerHotbar(crate::pumpkin::plugin::bedrock_packets::CPlayerHotbar {
+            Some(BClientboundPacket::CPlayerHotbar(crate::sculith::plugin::bedrock_packets::CPlayerHotbar {
                 selected_slot: p.selected_slot.0 as _,
                 container_id: p.container_id.try_into().ok()?,
                 should_select_slot: p.should_select_slot.try_into().ok()?,
@@ -4757,7 +4757,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CPlayerListPayload as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CPlayerListPayload(crate::pumpkin::plugin::bedrock_packets::CPlayerListPayload {
+            Some(BClientboundPacket::CPlayerListPayload(crate::sculith::plugin::bedrock_packets::CPlayerListPayload {
                 entries: p.entries.into_iter().map(|element| Some(project_bedrock_player_list_change(element)?)).collect::<Option<Vec<_>>>()?,
             }))
         }
@@ -4767,7 +4767,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 target_actor_id: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CRemoveActor(crate::pumpkin::plugin::bedrock_packets::CRemoveActor {
+            Some(BClientboundPacket::CRemoveActor(crate::sculith::plugin::bedrock_packets::CRemoveActor {
                 target_actor_id: p.target_actor_id.0.try_into().ok()?,
             }))
         }
@@ -4777,7 +4777,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 objective_name: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CRemoveObjective(crate::pumpkin::plugin::bedrock_packets::CRemoveObjective {
+            Some(BClientboundPacket::CRemoveObjective(crate::sculith::plugin::bedrock_packets::CRemoveObjective {
                 objective_name: p.objective_name.into(),
             }))
         }
@@ -4785,7 +4785,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CResourcePackChunkData as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CResourcePackChunkData(crate::pumpkin::plugin::bedrock_packets::CResourcePackChunkData {
+            Some(BClientboundPacket::CResourcePackChunkData(crate::sculith::plugin::bedrock_packets::CResourcePackChunkData {
                 pack_id: p.pack_id.into(),
                 chunk_index: p.chunk_index as _,
                 data_offset: p.data_offset as _,
@@ -4796,7 +4796,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CResourcePackDataInfo as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CResourcePackDataInfo(crate::pumpkin::plugin::bedrock_packets::CResourcePackDataInfo {
+            Some(BClientboundPacket::CResourcePackDataInfo(crate::sculith::plugin::bedrock_packets::CResourcePackDataInfo {
                 pack_id: p.pack_id.into(),
                 max_chunk_size: p.max_chunk_size as _,
                 chunk_count: p.chunk_count as _,
@@ -4810,7 +4810,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CResourcePackStackPacket as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CResourcePackStackPacket(crate::pumpkin::plugin::bedrock_packets::CResourcePackStackPacket {
+            Some(BClientboundPacket::CResourcePackStackPacket(crate::sculith::plugin::bedrock_packets::CResourcePackStackPacket {
                 texture_pack_required: p.texture_pack_required.try_into().ok()?,
                 texture_pack_list: p.texture_pack_list.into_iter().map(|element| Some(project_bedrock_pack_instance_id(element)?)).collect::<Option<Vec<_>>>()?,
                 base_game_version: p.base_game_version.into(),
@@ -4822,7 +4822,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CResourcePacksInfo as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CResourcePacksInfo(crate::pumpkin::plugin::bedrock_packets::CResourcePacksInfo {
+            Some(BClientboundPacket::CResourcePacksInfo(crate::sculith::plugin::bedrock_packets::CResourcePacksInfo {
                 resource_pack_required: p.resource_pack_required.try_into().ok()?,
                 has_addon_packs: p.has_addon_packs.try_into().ok()?,
                 has_scripts: p.has_scripts.try_into().ok()?,
@@ -4835,7 +4835,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CSetActorData as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CSetActorData(crate::pumpkin::plugin::bedrock_packets::CSetActorData {
+            Some(BClientboundPacket::CSetActorData(crate::sculith::plugin::bedrock_packets::CSetActorData {
                 target_runtime_id: p.target_runtime_id.0 as _,
                 actor_data: { let mut entries = p.actor_data.0.into_iter().collect::<Vec<_>>();
 entries.sort_unstable_by(|a, b| a.0.cmp(&b.0));
@@ -4848,7 +4848,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CSetActorLink as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CSetActorLink(crate::pumpkin::plugin::bedrock_packets::CSetActorLink {
+            Some(BClientboundPacket::CSetActorLink(crate::sculith::plugin::bedrock_packets::CSetActorLink {
                 link: project_bedrock_actor_link(p.link)?,
             }))
         }
@@ -4860,7 +4860,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 tick: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CSetActorMotion(crate::pumpkin::plugin::bedrock_packets::CSetActorMotion {
+            Some(BClientboundPacket::CSetActorMotion(crate::sculith::plugin::bedrock_packets::CSetActorMotion {
                 target_runtime_id: p.target_runtime_id.0 as _,
                 motion: (p.motion.x as _, p.motion.y as _, p.motion.z as _),
                 tick: p.tick.0 as _,
@@ -4872,7 +4872,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 difficulty: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CSetDifficulty(crate::pumpkin::plugin::bedrock_packets::CSetDifficulty {
+            Some(BClientboundPacket::CSetDifficulty(crate::sculith::plugin::bedrock_packets::CSetDifficulty {
                 difficulty: p.difficulty.0 as _,
             }))
         }
@@ -4886,7 +4886,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 sort_order: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CSetDisplayObjective(crate::pumpkin::plugin::bedrock_packets::CSetDisplayObjective {
+            Some(BClientboundPacket::CSetDisplayObjective(crate::sculith::plugin::bedrock_packets::CSetDisplayObjective {
                 display_slot_name: p.display_slot_name.into(),
                 objective_name: p.objective_name.into(),
                 objective_display_name: p.objective_display_name.into(),
@@ -4900,7 +4900,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 health: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CSetHealth(crate::pumpkin::plugin::bedrock_packets::CSetHealth {
+            Some(BClientboundPacket::CSetHealth(crate::sculith::plugin::bedrock_packets::CSetHealth {
                 health: p.health.0.try_into().ok()?,
             }))
         }
@@ -4908,7 +4908,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CSetPassengerOfBlock as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CSetPassengerOfBlock(crate::pumpkin::plugin::bedrock_packets::CSetPassengerOfBlock {
+            Some(BClientboundPacket::CSetPassengerOfBlock(crate::sculith::plugin::bedrock_packets::CSetPassengerOfBlock {
                 passenger_unique_id: p.passenger_unique_id.0.try_into().ok()?,
                 passenger_of_block: p.passenger_of_block.map_or(Some(None), |element| Some(Some(project_bedrock_passenger_of_block_data(element)?)))?,
             }))
@@ -4917,7 +4917,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CSetPlayerGameType as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CSetPlayerGameType(crate::pumpkin::plugin::bedrock_packets::CSetPlayerGameType {
+            Some(BClientboundPacket::CSetPlayerGameType(crate::sculith::plugin::bedrock_packets::CSetPlayerGameType {
                 player_game_type: project_bedrock_game_type(p.player_game_type)?,
             }))
         }
@@ -4925,7 +4925,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CSetScore as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CSetScore(crate::pumpkin::plugin::bedrock_packets::CSetScore {
+            Some(BClientboundPacket::CSetScore(crate::sculith::plugin::bedrock_packets::CSetScore {
                 action: p.action.0.try_into().ok()?,
                 entries: p.entries.into_iter().map(|element| Some(project_bedrock_score_entry(element)?)).collect::<Option<Vec<_>>>()?,
             }))
@@ -4934,7 +4934,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CSetSpawnPosition as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CSetSpawnPosition(crate::pumpkin::plugin::bedrock_packets::CSetSpawnPosition {
+            Some(BClientboundPacket::CSetSpawnPosition(crate::sculith::plugin::bedrock_packets::CSetSpawnPosition {
                 spawn_position_type: project_bedrock_spawn_position_type(p.spawn_position_type)?,
                 block_position: (p.block_position.0.x, p.block_position.0.y, p.block_position.0.z),
                 dimension_type: p.dimension_type.0.try_into().ok()?,
@@ -4947,7 +4947,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 time: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CSetTime(crate::pumpkin::plugin::bedrock_packets::CSetTime {
+            Some(BClientboundPacket::CSetTime(crate::sculith::plugin::bedrock_packets::CSetTime {
                 time: p.time.0.try_into().ok()?,
             }))
         }
@@ -4955,7 +4955,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CSetTitle as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CSetTitle(crate::pumpkin::plugin::bedrock_packets::CSetTitle {
+            Some(BClientboundPacket::CSetTitle(crate::sculith::plugin::bedrock_packets::CSetTitle {
                 title_type: project_bedrock_title_type(p.title_type)?,
                 title_text: p.title_text.into(),
                 fade_in_time: p.fade_in_time.0.try_into().ok()?,
@@ -4973,7 +4973,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 credits_state: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CShowCredits(crate::pumpkin::plugin::bedrock_packets::CShowCredits {
+            Some(BClientboundPacket::CShowCredits(crate::sculith::plugin::bedrock_packets::CShowCredits {
                 player_runtime_id: p.player_runtime_id.0 as _,
                 credits_state: p.credits_state.0.try_into().ok()?,
             }))
@@ -4982,7 +4982,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CStartGame as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CStartGame(crate::pumpkin::plugin::bedrock_packets::CStartGame {
+            Some(BClientboundPacket::CStartGame(crate::sculith::plugin::bedrock_packets::CStartGame {
                 entity_id: p.entity_id.0.try_into().ok()?,
                 runtime_entity_id: p.runtime_entity_id.0 as _,
                 player_gamemode: project_bedrock_game_type(p.player_gamemode)?,
@@ -5004,7 +5004,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 server_version: p.server_version.into(),
                 player_property_data: crate::common::to_wit_nbt_tree(sculith_nbt::tag::NbtTag::Compound(p.player_property_data)),
                 block_registry_checksum: p.block_registry_checksum as _,
-                world_template_id: <crate::pumpkin::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(&p.world_template_id),
+                world_template_id: <crate::sculith::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(&p.world_template_id),
                 enable_clientside_generation: p.enable_clientside_generation.try_into().ok()?,
                 blocknetwork_ids_are_hashed: p.blocknetwork_ids_are_hashed.try_into().ok()?,
                 server_auth_sounds: p.server_auth_sounds.try_into().ok()?,
@@ -5016,7 +5016,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CStartItemCooldown as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CStartItemCooldown(crate::pumpkin::plugin::bedrock_packets::CStartItemCooldown {
+            Some(BClientboundPacket::CStartItemCooldown(crate::sculith::plugin::bedrock_packets::CStartItemCooldown {
                 category: p.category.into(),
                 duration: p.duration.0.try_into().ok()?,
             }))
@@ -5029,7 +5029,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 recipe_index: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CStonecutterSetRecipe(crate::pumpkin::plugin::bedrock_packets::CStonecutterSetRecipe {
+            Some(BClientboundPacket::CStonecutterSetRecipe(crate::sculith::plugin::bedrock_packets::CStonecutterSetRecipe {
                 player_unique_id: p.player_unique_id.0.try_into().ok()?,
                 container_id: p.container_id.try_into().ok()?,
                 recipe_index: p.recipe_index.0.try_into().ok()?,
@@ -5043,7 +5043,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 stop_music_legacy: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CStopSound(crate::pumpkin::plugin::bedrock_packets::CStopSound {
+            Some(BClientboundPacket::CStopSound(crate::sculith::plugin::bedrock_packets::CStopSound {
                 sound_name: p.sound_name.into(),
                 stop_all: p.stop_all.try_into().ok()?,
                 stop_music_legacy: p.stop_music_legacy.try_into().ok()?,
@@ -5056,7 +5056,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 actor_runtime_id: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CTakeItemActor(crate::pumpkin::plugin::bedrock_packets::CTakeItemActor {
+            Some(BClientboundPacket::CTakeItemActor(crate::sculith::plugin::bedrock_packets::CTakeItemActor {
                 item_runtime_id: p.item_runtime_id.0 as _,
                 actor_runtime_id: p.actor_runtime_id.0 as _,
             }))
@@ -5065,7 +5065,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CTransfer as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CTransfer(crate::pumpkin::plugin::bedrock_packets::CTransfer {
+            Some(BClientboundPacket::CTransfer(crate::sculith::plugin::bedrock_packets::CTransfer {
                 server_address: p.server_address.into(),
                 server_port: p.server_port.try_into().ok()?,
                 reload_world: p.reload_world.try_into().ok()?,
@@ -5075,7 +5075,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CUpdateAbilities as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CUpdateAbilities(crate::pumpkin::plugin::bedrock_packets::CUpdateAbilities {
+            Some(BClientboundPacket::CUpdateAbilities(crate::sculith::plugin::bedrock_packets::CUpdateAbilities {
                 data: project_bedrock_serialized_abilities_data(p.data)?,
             }))
         }
@@ -5083,7 +5083,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CUpdateAttributes as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CUpdateAttributes(crate::pumpkin::plugin::bedrock_packets::CUpdateAttributes {
+            Some(BClientboundPacket::CUpdateAttributes(crate::sculith::plugin::bedrock_packets::CUpdateAttributes {
                 target_runtime_id: p.target_runtime_id.0 as _,
                 attribute_list: p.attribute_list.into_iter().map(|element| Some(project_bedrock_attribute_data(element)?)).collect::<Option<Vec<_>>>()?,
                 tick: p.tick.0 as _,
@@ -5098,7 +5098,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
                 layer: sculith_protocol::serial::PacketRead::read(&mut body).ok()?,
             };
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CUpdateBlock(crate::pumpkin::plugin::bedrock_packets::CUpdateBlock {
+            Some(BClientboundPacket::CUpdateBlock(crate::sculith::plugin::bedrock_packets::CUpdateBlock {
                 block_position: (p.block_position.0.x, p.block_position.0.y, p.block_position.0.z),
                 block_runtime_id: p.block_runtime_id.0 as _,
                 flags: p.flags.0 as _,
@@ -5109,7 +5109,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CUpdateEquip as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CUpdateEquip(crate::pumpkin::plugin::bedrock_packets::CUpdateEquip {
+            Some(BClientboundPacket::CUpdateEquip(crate::sculith::plugin::bedrock_packets::CUpdateEquip {
                 container_id: p.container_id.try_into().ok()?,
                 container_type: p.container_type.try_into().ok()?,
                 size: p.size.0.try_into().ok()?,
@@ -5121,7 +5121,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CUpdateTrade as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CUpdateTrade(crate::pumpkin::plugin::bedrock_packets::CUpdateTrade {
+            Some(BClientboundPacket::CUpdateTrade(crate::sculith::plugin::bedrock_packets::CUpdateTrade {
                 container_id: p.container_id.try_into().ok()?,
                 r_type: p.r#type.try_into().ok()?,
                 size: p.size.0.try_into().ok()?,
@@ -5138,7 +5138,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::client::CVoxelShapesPayload as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::CVoxelShapesPayload(crate::pumpkin::plugin::bedrock_packets::CVoxelShapesPayload {
+            Some(BClientboundPacket::CVoxelShapesPayload(crate::sculith::plugin::bedrock_packets::CVoxelShapesPayload {
                 shapes: p.shapes.into_iter().map(|element| Some(project_bedrock_bedrock_voxel_shape(element)?)).collect::<Option<Vec<_>>>()?,
                 name_map: p.name_map.into_iter().map(|element| Some(project_bedrock_voxel_shape_name_entry(element)?)).collect::<Option<Vec<_>>>()?,
                 custom_shape_count: p.custom_shape_count.try_into().ok()?,
@@ -5148,7 +5148,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::network_stack_latency::NetworkStackLatency as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::NetworkStackLatency(crate::pumpkin::plugin::bedrock_packets::NetworkStackLatency {
+            Some(BClientboundPacket::NetworkStackLatency(crate::sculith::plugin::bedrock_packets::NetworkStackLatency {
                 timestamp: p.timestamp as _,
                 from_server: p.from_server.try_into().ok()?,
             }))
@@ -5157,7 +5157,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SActorEvent as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::SActorEvent(crate::pumpkin::plugin::bedrock_packets::SActorEvent {
+            Some(BClientboundPacket::SActorEvent(crate::sculith::plugin::bedrock_packets::SActorEvent {
                 target_runtime_id: p.target_runtime_id.0 as _,
                 event_id: project_bedrock_actor_event_id(p.event_id)?,
                 data: p.data.0.try_into().ok()?,
@@ -5168,7 +5168,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SAnimate as sculith_protocol::BServerPacket>::read(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::SAnimate(crate::pumpkin::plugin::bedrock_packets::SAnimate {
+            Some(BClientboundPacket::SAnimate(crate::sculith::plugin::bedrock_packets::SAnimate {
                 action: project_bedrock_animate_action(p.action)?,
                 target_actor_runtime_id: p.target_actor_runtime_id.0 as _,
                 data: p.data.try_into().ok()?,
@@ -5180,7 +5180,7 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
             let mut body = payload;
             let p = <sculith_protocol::bedrock::server::SText as sculith_protocol::serial::PacketReadSlice>::read_slice(&mut body).ok()?;
             if !body.is_empty() { return None; }
-            Some(BClientboundPacket::SText(crate::pumpkin::plugin::bedrock_packets::SText {
+            Some(BClientboundPacket::SText(crate::sculith::plugin::bedrock_packets::SText {
                 needs_translation: p.needs_translation.try_into().ok()?,
                 r_type: project_bedrock_text_packet_type(p.r#type)?,
                 source_name: p.source_name.to_string(),
@@ -5198,13 +5198,13 @@ entries.into_iter().map(|(key, item)| Some((key as _, project_bedrock_metadata_v
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_ability_value(
     value: sculith_protocol::bedrock::server::request_ability::AbilityValue,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::AbilityValue> {
+) -> Option<crate::sculith::plugin::bedrock_packets::AbilityValue> {
     Some(match value {
         sculith_protocol::bedrock::server::request_ability::AbilityValue::Bool(element_0) => {
-            crate::pumpkin::plugin::bedrock_packets::AbilityValue::Bool(element_0.try_into().ok()?)
+            crate::sculith::plugin::bedrock_packets::AbilityValue::Bool(element_0.try_into().ok()?)
         }
         sculith_protocol::bedrock::server::request_ability::AbilityValue::Float(element_0) => {
-            crate::pumpkin::plugin::bedrock_packets::AbilityValue::Float(element_0.try_into().ok()?)
+            crate::sculith::plugin::bedrock_packets::AbilityValue::Float(element_0.try_into().ok()?)
         }
     })
 }
@@ -5212,22 +5212,22 @@ fn project_bedrock_ability_value(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_action(
     value: sculith_protocol::bedrock::server::interact::Action,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::Action> {
+) -> Option<crate::sculith::plugin::bedrock_packets::Action> {
     Some(match value {
         sculith_protocol::bedrock::server::interact::Action::Invalid => {
-            crate::pumpkin::plugin::bedrock_packets::Action::Invalid
+            crate::sculith::plugin::bedrock_packets::Action::Invalid
         }
         sculith_protocol::bedrock::server::interact::Action::StopRiding => {
-            crate::pumpkin::plugin::bedrock_packets::Action::StopRiding
+            crate::sculith::plugin::bedrock_packets::Action::StopRiding
         }
         sculith_protocol::bedrock::server::interact::Action::InteractUpdate => {
-            crate::pumpkin::plugin::bedrock_packets::Action::InteractUpdate
+            crate::sculith::plugin::bedrock_packets::Action::InteractUpdate
         }
         sculith_protocol::bedrock::server::interact::Action::NpcOpen => {
-            crate::pumpkin::plugin::bedrock_packets::Action::NpcOpen
+            crate::sculith::plugin::bedrock_packets::Action::NpcOpen
         }
         sculith_protocol::bedrock::server::interact::Action::OpenInventory => {
-            crate::pumpkin::plugin::bedrock_packets::Action::OpenInventory
+            crate::sculith::plugin::bedrock_packets::Action::OpenInventory
         }
     })
 }
@@ -5235,79 +5235,79 @@ fn project_bedrock_action(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_actor_event_id(
     value: sculith_protocol::bedrock::server::actor_event::ActorEventID,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::ActorEventId> {
+) -> Option<crate::sculith::plugin::bedrock_packets::ActorEventId> {
     Some(match value {
-sculith_protocol::bedrock::server::actor_event::ActorEventID::None => crate::pumpkin::plugin::bedrock_packets::ActorEventId::None,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::Jump => crate::pumpkin::plugin::bedrock_packets::ActorEventId::Jump,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::Hurt => crate::pumpkin::plugin::bedrock_packets::ActorEventId::Hurt,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::Death => crate::pumpkin::plugin::bedrock_packets::ActorEventId::Death,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::StartAttacking => crate::pumpkin::plugin::bedrock_packets::ActorEventId::StartAttacking,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::StopAttacking => crate::pumpkin::plugin::bedrock_packets::ActorEventId::StopAttacking,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::TamingFailed => crate::pumpkin::plugin::bedrock_packets::ActorEventId::TamingFailed,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::TamingSucceeded => crate::pumpkin::plugin::bedrock_packets::ActorEventId::TamingSucceeded,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::ShakeWetness => crate::pumpkin::plugin::bedrock_packets::ActorEventId::ShakeWetness,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::EatGrass => crate::pumpkin::plugin::bedrock_packets::ActorEventId::EatGrass,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::FishhookBubble => crate::pumpkin::plugin::bedrock_packets::ActorEventId::FishhookBubble,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::FishhookFishPos => crate::pumpkin::plugin::bedrock_packets::ActorEventId::FishhookFishPos,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::FishhookHookTime => crate::pumpkin::plugin::bedrock_packets::ActorEventId::FishhookHookTime,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::FishhookTease => crate::pumpkin::plugin::bedrock_packets::ActorEventId::FishhookTease,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::SquidFleeing => crate::pumpkin::plugin::bedrock_packets::ActorEventId::SquidFleeing,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::ZombieConverting => crate::pumpkin::plugin::bedrock_packets::ActorEventId::ZombieConverting,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::PlayAmbient => crate::pumpkin::plugin::bedrock_packets::ActorEventId::PlayAmbient,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::SpawnAlive => crate::pumpkin::plugin::bedrock_packets::ActorEventId::SpawnAlive,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::StartOfferFlower => crate::pumpkin::plugin::bedrock_packets::ActorEventId::StartOfferFlower,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::StopOfferFlower => crate::pumpkin::plugin::bedrock_packets::ActorEventId::StopOfferFlower,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::LoveHearts => crate::pumpkin::plugin::bedrock_packets::ActorEventId::LoveHearts,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::VillagerAngry => crate::pumpkin::plugin::bedrock_packets::ActorEventId::VillagerAngry,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::VillagerHappy => crate::pumpkin::plugin::bedrock_packets::ActorEventId::VillagerHappy,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::WitchHatMagic => crate::pumpkin::plugin::bedrock_packets::ActorEventId::WitchHatMagic,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::FireworksExplode => crate::pumpkin::plugin::bedrock_packets::ActorEventId::FireworksExplode,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::InLoveHearts => crate::pumpkin::plugin::bedrock_packets::ActorEventId::InLoveHearts,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::SilverfishMergeAnimation => crate::pumpkin::plugin::bedrock_packets::ActorEventId::SilverfishMergeAnimation,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::GuardianAttackSound => crate::pumpkin::plugin::bedrock_packets::ActorEventId::GuardianAttackSound,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::DrinkPotion => crate::pumpkin::plugin::bedrock_packets::ActorEventId::DrinkPotion,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::ThrowPotion => crate::pumpkin::plugin::bedrock_packets::ActorEventId::ThrowPotion,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::PrimeTNTCart => crate::pumpkin::plugin::bedrock_packets::ActorEventId::PrimeTntCart,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::PrimeCreeper => crate::pumpkin::plugin::bedrock_packets::ActorEventId::PrimeCreeper,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::AirSupply => crate::pumpkin::plugin::bedrock_packets::ActorEventId::AirSupply,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::DeprecatedAddPlayerLevels => crate::pumpkin::plugin::bedrock_packets::ActorEventId::DeprecatedAddPlayerLevels,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::GuardianMiningFatigue => crate::pumpkin::plugin::bedrock_packets::ActorEventId::GuardianMiningFatigue,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::AgentSwingArm => crate::pumpkin::plugin::bedrock_packets::ActorEventId::AgentSwingArm,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::DragonStartDeathAnim => crate::pumpkin::plugin::bedrock_packets::ActorEventId::DragonStartDeathAnim,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::GroundDust => crate::pumpkin::plugin::bedrock_packets::ActorEventId::GroundDust,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::Shake => crate::pumpkin::plugin::bedrock_packets::ActorEventId::Shake,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::Feed => crate::pumpkin::plugin::bedrock_packets::ActorEventId::Feed,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::BabyAge => crate::pumpkin::plugin::bedrock_packets::ActorEventId::BabyAge,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::InstantDeath => crate::pumpkin::plugin::bedrock_packets::ActorEventId::InstantDeath,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::NotifyTrade => crate::pumpkin::plugin::bedrock_packets::ActorEventId::NotifyTrade,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::LeashDestroyed => crate::pumpkin::plugin::bedrock_packets::ActorEventId::LeashDestroyed,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::CaravanUpdated => crate::pumpkin::plugin::bedrock_packets::ActorEventId::CaravanUpdated,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::TalismanActivate => crate::pumpkin::plugin::bedrock_packets::ActorEventId::TalismanActivate,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::DeprecatedUpdateStructureFeature => crate::pumpkin::plugin::bedrock_packets::ActorEventId::DeprecatedUpdateStructureFeature,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::PlayerSpawnedMob => crate::pumpkin::plugin::bedrock_packets::ActorEventId::PlayerSpawnedMob,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::Puke => crate::pumpkin::plugin::bedrock_packets::ActorEventId::Puke,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::UpdateStackSize => crate::pumpkin::plugin::bedrock_packets::ActorEventId::UpdateStackSize,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::StartSwimming => crate::pumpkin::plugin::bedrock_packets::ActorEventId::StartSwimming,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::BalloonPop => crate::pumpkin::plugin::bedrock_packets::ActorEventId::BalloonPop,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::TreasureHunt => crate::pumpkin::plugin::bedrock_packets::ActorEventId::TreasureHunt,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::SummonAgent => crate::pumpkin::plugin::bedrock_packets::ActorEventId::SummonAgent,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::FinishedChargingItem => crate::pumpkin::plugin::bedrock_packets::ActorEventId::FinishedChargingItem,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::ActorGrowUp => crate::pumpkin::plugin::bedrock_packets::ActorEventId::ActorGrowUp,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::VibrationDetected => crate::pumpkin::plugin::bedrock_packets::ActorEventId::VibrationDetected,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::DrinkMilk => crate::pumpkin::plugin::bedrock_packets::ActorEventId::DrinkMilk,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::ShakeWetnessStop => crate::pumpkin::plugin::bedrock_packets::ActorEventId::ShakeWetnessStop,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::KineticDamageDealt => crate::pumpkin::plugin::bedrock_packets::ActorEventId::KineticDamageDealt,
-sculith_protocol::bedrock::server::actor_event::ActorEventID::HurtWithoutReceivingDamage => crate::pumpkin::plugin::bedrock_packets::ActorEventId::HurtWithoutReceivingDamage,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::None => crate::sculith::plugin::bedrock_packets::ActorEventId::None,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::Jump => crate::sculith::plugin::bedrock_packets::ActorEventId::Jump,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::Hurt => crate::sculith::plugin::bedrock_packets::ActorEventId::Hurt,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::Death => crate::sculith::plugin::bedrock_packets::ActorEventId::Death,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::StartAttacking => crate::sculith::plugin::bedrock_packets::ActorEventId::StartAttacking,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::StopAttacking => crate::sculith::plugin::bedrock_packets::ActorEventId::StopAttacking,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::TamingFailed => crate::sculith::plugin::bedrock_packets::ActorEventId::TamingFailed,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::TamingSucceeded => crate::sculith::plugin::bedrock_packets::ActorEventId::TamingSucceeded,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::ShakeWetness => crate::sculith::plugin::bedrock_packets::ActorEventId::ShakeWetness,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::EatGrass => crate::sculith::plugin::bedrock_packets::ActorEventId::EatGrass,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::FishhookBubble => crate::sculith::plugin::bedrock_packets::ActorEventId::FishhookBubble,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::FishhookFishPos => crate::sculith::plugin::bedrock_packets::ActorEventId::FishhookFishPos,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::FishhookHookTime => crate::sculith::plugin::bedrock_packets::ActorEventId::FishhookHookTime,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::FishhookTease => crate::sculith::plugin::bedrock_packets::ActorEventId::FishhookTease,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::SquidFleeing => crate::sculith::plugin::bedrock_packets::ActorEventId::SquidFleeing,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::ZombieConverting => crate::sculith::plugin::bedrock_packets::ActorEventId::ZombieConverting,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::PlayAmbient => crate::sculith::plugin::bedrock_packets::ActorEventId::PlayAmbient,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::SpawnAlive => crate::sculith::plugin::bedrock_packets::ActorEventId::SpawnAlive,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::StartOfferFlower => crate::sculith::plugin::bedrock_packets::ActorEventId::StartOfferFlower,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::StopOfferFlower => crate::sculith::plugin::bedrock_packets::ActorEventId::StopOfferFlower,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::LoveHearts => crate::sculith::plugin::bedrock_packets::ActorEventId::LoveHearts,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::VillagerAngry => crate::sculith::plugin::bedrock_packets::ActorEventId::VillagerAngry,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::VillagerHappy => crate::sculith::plugin::bedrock_packets::ActorEventId::VillagerHappy,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::WitchHatMagic => crate::sculith::plugin::bedrock_packets::ActorEventId::WitchHatMagic,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::FireworksExplode => crate::sculith::plugin::bedrock_packets::ActorEventId::FireworksExplode,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::InLoveHearts => crate::sculith::plugin::bedrock_packets::ActorEventId::InLoveHearts,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::SilverfishMergeAnimation => crate::sculith::plugin::bedrock_packets::ActorEventId::SilverfishMergeAnimation,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::GuardianAttackSound => crate::sculith::plugin::bedrock_packets::ActorEventId::GuardianAttackSound,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::DrinkPotion => crate::sculith::plugin::bedrock_packets::ActorEventId::DrinkPotion,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::ThrowPotion => crate::sculith::plugin::bedrock_packets::ActorEventId::ThrowPotion,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::PrimeTNTCart => crate::sculith::plugin::bedrock_packets::ActorEventId::PrimeTntCart,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::PrimeCreeper => crate::sculith::plugin::bedrock_packets::ActorEventId::PrimeCreeper,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::AirSupply => crate::sculith::plugin::bedrock_packets::ActorEventId::AirSupply,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::DeprecatedAddPlayerLevels => crate::sculith::plugin::bedrock_packets::ActorEventId::DeprecatedAddPlayerLevels,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::GuardianMiningFatigue => crate::sculith::plugin::bedrock_packets::ActorEventId::GuardianMiningFatigue,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::AgentSwingArm => crate::sculith::plugin::bedrock_packets::ActorEventId::AgentSwingArm,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::DragonStartDeathAnim => crate::sculith::plugin::bedrock_packets::ActorEventId::DragonStartDeathAnim,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::GroundDust => crate::sculith::plugin::bedrock_packets::ActorEventId::GroundDust,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::Shake => crate::sculith::plugin::bedrock_packets::ActorEventId::Shake,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::Feed => crate::sculith::plugin::bedrock_packets::ActorEventId::Feed,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::BabyAge => crate::sculith::plugin::bedrock_packets::ActorEventId::BabyAge,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::InstantDeath => crate::sculith::plugin::bedrock_packets::ActorEventId::InstantDeath,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::NotifyTrade => crate::sculith::plugin::bedrock_packets::ActorEventId::NotifyTrade,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::LeashDestroyed => crate::sculith::plugin::bedrock_packets::ActorEventId::LeashDestroyed,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::CaravanUpdated => crate::sculith::plugin::bedrock_packets::ActorEventId::CaravanUpdated,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::TalismanActivate => crate::sculith::plugin::bedrock_packets::ActorEventId::TalismanActivate,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::DeprecatedUpdateStructureFeature => crate::sculith::plugin::bedrock_packets::ActorEventId::DeprecatedUpdateStructureFeature,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::PlayerSpawnedMob => crate::sculith::plugin::bedrock_packets::ActorEventId::PlayerSpawnedMob,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::Puke => crate::sculith::plugin::bedrock_packets::ActorEventId::Puke,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::UpdateStackSize => crate::sculith::plugin::bedrock_packets::ActorEventId::UpdateStackSize,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::StartSwimming => crate::sculith::plugin::bedrock_packets::ActorEventId::StartSwimming,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::BalloonPop => crate::sculith::plugin::bedrock_packets::ActorEventId::BalloonPop,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::TreasureHunt => crate::sculith::plugin::bedrock_packets::ActorEventId::TreasureHunt,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::SummonAgent => crate::sculith::plugin::bedrock_packets::ActorEventId::SummonAgent,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::FinishedChargingItem => crate::sculith::plugin::bedrock_packets::ActorEventId::FinishedChargingItem,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::ActorGrowUp => crate::sculith::plugin::bedrock_packets::ActorEventId::ActorGrowUp,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::VibrationDetected => crate::sculith::plugin::bedrock_packets::ActorEventId::VibrationDetected,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::DrinkMilk => crate::sculith::plugin::bedrock_packets::ActorEventId::DrinkMilk,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::ShakeWetnessStop => crate::sculith::plugin::bedrock_packets::ActorEventId::ShakeWetnessStop,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::KineticDamageDealt => crate::sculith::plugin::bedrock_packets::ActorEventId::KineticDamageDealt,
+sculith_protocol::bedrock::server::actor_event::ActorEventID::HurtWithoutReceivingDamage => crate::sculith::plugin::bedrock_packets::ActorEventId::HurtWithoutReceivingDamage,
 })
 }
 
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_actor_link(
     value: sculith_protocol::bedrock::client::common::ActorLink,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::ActorLink> {
+) -> Option<crate::sculith::plugin::bedrock_packets::ActorLink> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::ActorLink {
+        crate::sculith::plugin::bedrock_packets::ActorLink {
             ridden_unique_id: record_value.ridden_unique_id.0.try_into().ok()?,
             rider_unique_id: record_value.rider_unique_id.0.try_into().ok()?,
             link_type: record_value.link_type.try_into().ok()?,
@@ -5321,34 +5321,34 @@ fn project_bedrock_actor_link(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_actor_swing_source(
     value: sculith_protocol::bedrock::server::animate::ActorSwingSource,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::ActorSwingSource> {
+) -> Option<crate::sculith::plugin::bedrock_packets::ActorSwingSource> {
     Some(match value {
         sculith_protocol::bedrock::server::animate::ActorSwingSource::None => {
-            crate::pumpkin::plugin::bedrock_packets::ActorSwingSource::None
+            crate::sculith::plugin::bedrock_packets::ActorSwingSource::None
         }
         sculith_protocol::bedrock::server::animate::ActorSwingSource::Build => {
-            crate::pumpkin::plugin::bedrock_packets::ActorSwingSource::Build
+            crate::sculith::plugin::bedrock_packets::ActorSwingSource::Build
         }
         sculith_protocol::bedrock::server::animate::ActorSwingSource::Mine => {
-            crate::pumpkin::plugin::bedrock_packets::ActorSwingSource::Mine
+            crate::sculith::plugin::bedrock_packets::ActorSwingSource::Mine
         }
         sculith_protocol::bedrock::server::animate::ActorSwingSource::Interact => {
-            crate::pumpkin::plugin::bedrock_packets::ActorSwingSource::Interact
+            crate::sculith::plugin::bedrock_packets::ActorSwingSource::Interact
         }
         sculith_protocol::bedrock::server::animate::ActorSwingSource::Attack => {
-            crate::pumpkin::plugin::bedrock_packets::ActorSwingSource::Attack
+            crate::sculith::plugin::bedrock_packets::ActorSwingSource::Attack
         }
         sculith_protocol::bedrock::server::animate::ActorSwingSource::UseItem => {
-            crate::pumpkin::plugin::bedrock_packets::ActorSwingSource::UseItem
+            crate::sculith::plugin::bedrock_packets::ActorSwingSource::UseItem
         }
         sculith_protocol::bedrock::server::animate::ActorSwingSource::ThrowItem => {
-            crate::pumpkin::plugin::bedrock_packets::ActorSwingSource::ThrowItem
+            crate::sculith::plugin::bedrock_packets::ActorSwingSource::ThrowItem
         }
         sculith_protocol::bedrock::server::animate::ActorSwingSource::DropItem => {
-            crate::pumpkin::plugin::bedrock_packets::ActorSwingSource::DropItem
+            crate::sculith::plugin::bedrock_packets::ActorSwingSource::DropItem
         }
         sculith_protocol::bedrock::server::animate::ActorSwingSource::Event => {
-            crate::pumpkin::plugin::bedrock_packets::ActorSwingSource::Event
+            crate::sculith::plugin::bedrock_packets::ActorSwingSource::Event
         }
     })
 }
@@ -5356,22 +5356,22 @@ fn project_bedrock_actor_swing_source(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_animate_action(
     value: sculith_protocol::bedrock::server::animate::AnimateAction,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::AnimateAction> {
+) -> Option<crate::sculith::plugin::bedrock_packets::AnimateAction> {
     Some(match value {
         sculith_protocol::bedrock::server::animate::AnimateAction::NoAction => {
-            crate::pumpkin::plugin::bedrock_packets::AnimateAction::NoAction
+            crate::sculith::plugin::bedrock_packets::AnimateAction::NoAction
         }
         sculith_protocol::bedrock::server::animate::AnimateAction::SwingArm => {
-            crate::pumpkin::plugin::bedrock_packets::AnimateAction::SwingArm
+            crate::sculith::plugin::bedrock_packets::AnimateAction::SwingArm
         }
         sculith_protocol::bedrock::server::animate::AnimateAction::WakeUp => {
-            crate::pumpkin::plugin::bedrock_packets::AnimateAction::WakeUp
+            crate::sculith::plugin::bedrock_packets::AnimateAction::WakeUp
         }
         sculith_protocol::bedrock::server::animate::AnimateAction::CriticalHit => {
-            crate::pumpkin::plugin::bedrock_packets::AnimateAction::CriticalHit
+            crate::sculith::plugin::bedrock_packets::AnimateAction::CriticalHit
         }
         sculith_protocol::bedrock::server::animate::AnimateAction::MagicCriticalHit => {
-            crate::pumpkin::plugin::bedrock_packets::AnimateAction::MagicCriticalHit
+            crate::sculith::plugin::bedrock_packets::AnimateAction::MagicCriticalHit
         }
     })
 }
@@ -5379,10 +5379,10 @@ fn project_bedrock_animate_action(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_attribute_data(
     value: sculith_protocol::bedrock::client::update_attributes::AttributeData,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::AttributeData> {
+) -> Option<crate::sculith::plugin::bedrock_packets::AttributeData> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::AttributeData {
+        crate::sculith::plugin::bedrock_packets::AttributeData {
             min_value: record_value.min_value.try_into().ok()?,
             max_value: record_value.max_value.try_into().ok()?,
             current_value: record_value.current_value.try_into().ok()?,
@@ -5402,10 +5402,10 @@ fn project_bedrock_attribute_data(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_attribute_modifier(
     value: sculith_protocol::bedrock::client::update_attributes::AttributeModifier,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::AttributeModifier> {
+) -> Option<crate::sculith::plugin::bedrock_packets::AttributeModifier> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::AttributeModifier {
+        crate::sculith::plugin::bedrock_packets::AttributeModifier {
             id: record_value.id.into(),
             name: record_value.name.into(),
             amount: record_value.amount.try_into().ok()?,
@@ -5419,10 +5419,10 @@ fn project_bedrock_attribute_modifier(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_audio_content_registration_entry(
     value: sculith_protocol::bedrock::server::register_audio_content::AudioContentRegistrationEntry,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::AudioContentRegistrationEntry> {
+) -> Option<crate::sculith::plugin::bedrock_packets::AudioContentRegistrationEntry> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::AudioContentRegistrationEntry {
+        crate::sculith::plugin::bedrock_packets::AudioContentRegistrationEntry {
             audio_content_id: record_value.audio_content_id.into(),
             shared_metadata: record_value.shared_metadata.into(),
             server_content: record_value.server_content.into(),
@@ -5434,10 +5434,10 @@ fn project_bedrock_audio_content_registration_entry(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_audio_content_sound(
     value: sculith_protocol::bedrock::client::play_audio_content::AudioContentSound,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::AudioContentSound> {
+) -> Option<crate::sculith::plugin::bedrock_packets::AudioContentSound> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::AudioContentSound {
+        crate::sculith::plugin::bedrock_packets::AudioContentSound {
             sound_name: record_value.sound_name.into(),
             position: (
                 record_value.position.0.x,
@@ -5462,10 +5462,10 @@ fn project_bedrock_audio_content_sound(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_bedrock_biome_definition(
     value: sculith_protocol::bedrock::client::biome_definition_list::BedrockBiomeDefinition,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BedrockBiomeDefinition> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BedrockBiomeDefinition> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BedrockBiomeDefinition {
+        crate::sculith::plugin::bedrock_packets::BedrockBiomeDefinition {
             name_index: record_value.name_index.try_into().ok()?,
             biome_id: record_value.biome_id.try_into().ok()?,
             temperature: record_value.temperature.try_into().ok()?,
@@ -5490,10 +5490,10 @@ fn project_bedrock_bedrock_biome_definition(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_bedrock_material_reducer(
     value: sculith_protocol::bedrock::client::crafting_data::BedrockMaterialReducer,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BedrockMaterialReducer> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BedrockMaterialReducer> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BedrockMaterialReducer {
+        crate::sculith::plugin::bedrock_packets::BedrockMaterialReducer {
             input_item_id: record_value.input_item_id.try_into().ok()?,
             input_item_metadata: record_value.input_item_metadata.try_into().ok()?,
             outputs: record_value
@@ -5508,10 +5508,10 @@ fn project_bedrock_bedrock_material_reducer(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_bedrock_material_reducer_output(
     value: sculith_protocol::bedrock::client::crafting_data::BedrockMaterialReducerOutput,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BedrockMaterialReducerOutput> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BedrockMaterialReducerOutput> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BedrockMaterialReducerOutput {
+        crate::sculith::plugin::bedrock_packets::BedrockMaterialReducerOutput {
             item_id: record_value.item_id.0.try_into().ok()?,
             count: record_value.count.0.try_into().ok()?,
         }
@@ -5521,11 +5521,11 @@ fn project_bedrock_bedrock_material_reducer_output(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_bedrock_multi_recipe(
     value: sculith_protocol::bedrock::client::crafting_data::BedrockMultiRecipe,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BedrockMultiRecipe> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BedrockMultiRecipe> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BedrockMultiRecipe {
-            uuid: <crate::pumpkin::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(
+        crate::sculith::plugin::bedrock_packets::BedrockMultiRecipe {
+            uuid: <crate::sculith::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(
                 &record_value.uuid,
             ),
             recipe_network_id: record_value.recipe_network_id.0 as _,
@@ -5536,10 +5536,10 @@ fn project_bedrock_bedrock_multi_recipe(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_bedrock_potion_container_change(
     value: sculith_protocol::bedrock::client::crafting_data::BedrockPotionContainerChange,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BedrockPotionContainerChange> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BedrockPotionContainerChange> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BedrockPotionContainerChange {
+        crate::sculith::plugin::bedrock_packets::BedrockPotionContainerChange {
             input_item_id: record_value.input_item_id.0.try_into().ok()?,
             reagent_item_id: record_value.reagent_item_id.0.try_into().ok()?,
             output_item_id: record_value.output_item_id.0.try_into().ok()?,
@@ -5550,10 +5550,10 @@ fn project_bedrock_bedrock_potion_container_change(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_bedrock_potion_recipe(
     value: sculith_protocol::bedrock::client::crafting_data::BedrockPotionRecipe,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BedrockPotionRecipe> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BedrockPotionRecipe> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BedrockPotionRecipe {
+        crate::sculith::plugin::bedrock_packets::BedrockPotionRecipe {
             input_potion_id: record_value.input_potion_id.0.try_into().ok()?,
             input_potion_metadata: record_value.input_potion_metadata.0.try_into().ok()?,
             reagent_item_id: record_value.reagent_item_id.0.try_into().ok()?,
@@ -5567,10 +5567,10 @@ fn project_bedrock_bedrock_potion_recipe(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_bedrock_shaped_recipe(
     value: sculith_protocol::bedrock::client::crafting_data::BedrockShapedRecipe,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BedrockShapedRecipe> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BedrockShapedRecipe> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BedrockShapedRecipe {
+        crate::sculith::plugin::bedrock_packets::BedrockShapedRecipe {
             recipe_id: record_value.recipe_id.into(),
             width: record_value.width.0.try_into().ok()?,
             height: record_value.height.0.try_into().ok()?,
@@ -5584,7 +5584,7 @@ fn project_bedrock_bedrock_shaped_recipe(
                 .into_iter()
                 .map(|element| Some(project_bedrock_network_item_descriptor(element)?))
                 .collect::<Option<Vec<_>>>()?,
-            uuid: <crate::pumpkin::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(
+            uuid: <crate::sculith::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(
                 &record_value.uuid,
             ),
             block: record_value.block.into(),
@@ -5603,10 +5603,10 @@ fn project_bedrock_bedrock_shaped_recipe(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_bedrock_shapeless_recipe(
     value: sculith_protocol::bedrock::client::crafting_data::BedrockShapelessRecipe,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BedrockShapelessRecipe> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BedrockShapelessRecipe> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BedrockShapelessRecipe {
+        crate::sculith::plugin::bedrock_packets::BedrockShapelessRecipe {
             recipe_id: record_value.recipe_id.into(),
             input: record_value
                 .input
@@ -5618,7 +5618,7 @@ fn project_bedrock_bedrock_shapeless_recipe(
                 .into_iter()
                 .map(|element| Some(project_bedrock_network_item_descriptor(element)?))
                 .collect::<Option<Vec<_>>>()?,
-            uuid: <crate::pumpkin::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(
+            uuid: <crate::sculith::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(
                 &record_value.uuid,
             ),
             block: record_value.block.into(),
@@ -5636,10 +5636,10 @@ fn project_bedrock_bedrock_shapeless_recipe(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_bedrock_smithing_transform_recipe(
     value: sculith_protocol::bedrock::client::crafting_data::BedrockSmithingTransformRecipe,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BedrockSmithingTransformRecipe> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BedrockSmithingTransformRecipe> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BedrockSmithingTransformRecipe {
+        crate::sculith::plugin::bedrock_packets::BedrockSmithingTransformRecipe {
             recipe_id: record_value.recipe_id.into(),
             template: project_bedrock_item_descriptor_count(record_value.template)?,
             base: project_bedrock_item_descriptor_count(record_value.base)?,
@@ -5654,10 +5654,10 @@ fn project_bedrock_bedrock_smithing_transform_recipe(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_bedrock_smithing_trim_recipe(
     value: sculith_protocol::bedrock::client::crafting_data::BedrockSmithingTrimRecipe,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BedrockSmithingTrimRecipe> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BedrockSmithingTrimRecipe> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BedrockSmithingTrimRecipe {
+        crate::sculith::plugin::bedrock_packets::BedrockSmithingTrimRecipe {
             recipe_id: record_value.recipe_id.into(),
             template: project_bedrock_item_descriptor_count(record_value.template)?,
             base: project_bedrock_item_descriptor_count(record_value.base)?,
@@ -5671,10 +5671,10 @@ fn project_bedrock_bedrock_smithing_trim_recipe(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_bedrock_voxel_shape(
     value: sculith_protocol::bedrock::client::voxel_shapes::BedrockVoxelShape,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BedrockVoxelShape> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BedrockVoxelShape> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BedrockVoxelShape {
+        crate::sculith::plugin::bedrock_packets::BedrockVoxelShape {
             dimensions: record_value
                 .dimensions
                 .into_iter()
@@ -5691,10 +5691,10 @@ fn project_bedrock_bedrock_voxel_shape(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_biome_capped_surface(
     value: sculith_protocol::bedrock::client::biome_definition_list::BiomeCappedSurface,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BiomeCappedSurface> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BiomeCappedSurface> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BiomeCappedSurface {
+        crate::sculith::plugin::bedrock_packets::BiomeCappedSurface {
             floor_blocks: record_value.floor_blocks.iter().map(|v| *v as _).collect(),
             ceiling_blocks: record_value
                 .ceiling_blocks
@@ -5717,10 +5717,10 @@ fn project_bedrock_biome_capped_surface(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_biome_chunk_generation(
     value: sculith_protocol::bedrock::client::biome_definition_list::BiomeChunkGeneration,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BiomeChunkGeneration> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BiomeChunkGeneration> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BiomeChunkGeneration {
+        crate::sculith::plugin::bedrock_packets::BiomeChunkGeneration {
             climate: record_value.climate.map_or(Some(None), |element| {
                 Some(Some(project_bedrock_biome_climate(element)?))
             })?,
@@ -5790,10 +5790,10 @@ fn project_bedrock_biome_chunk_generation(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_biome_climate(
     value: sculith_protocol::bedrock::client::biome_definition_list::BiomeClimate,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BiomeClimate> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BiomeClimate> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BiomeClimate {
+        crate::sculith::plugin::bedrock_packets::BiomeClimate {
             temperature: record_value.temperature.try_into().ok()?,
             downfall: record_value.downfall.try_into().ok()?,
             snow_accumulation_min: record_value.snow_accumulation_min.try_into().ok()?,
@@ -5805,10 +5805,10 @@ fn project_bedrock_biome_climate(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_biome_conditional_transformation(
     value: sculith_protocol::bedrock::client::biome_definition_list::BiomeConditionalTransformation,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BiomeConditionalTransformation> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BiomeConditionalTransformation> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BiomeConditionalTransformation {
+        crate::sculith::plugin::bedrock_packets::BiomeConditionalTransformation {
             transforms_into: record_value
                 .transforms_into
                 .into_iter()
@@ -5823,10 +5823,10 @@ fn project_bedrock_biome_conditional_transformation(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_biome_feature_coordinate(
     value: sculith_protocol::bedrock::client::biome_definition_list::BiomeFeatureCoordinate,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BiomeFeatureCoordinate> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BiomeFeatureCoordinate> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BiomeFeatureCoordinate {
+        crate::sculith::plugin::bedrock_packets::BiomeFeatureCoordinate {
             minimum_operation: record_value.minimum_operation.0 as _,
             minimum: record_value.minimum.try_into().ok()?,
             maximum_operation: record_value.maximum_operation.0 as _,
@@ -5841,10 +5841,10 @@ fn project_bedrock_biome_feature_coordinate(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_biome_feature_scatter(
     value: sculith_protocol::bedrock::client::biome_definition_list::BiomeFeatureScatter,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BiomeFeatureScatter> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BiomeFeatureScatter> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BiomeFeatureScatter {
+        crate::sculith::plugin::bedrock_packets::BiomeFeatureScatter {
             coordinates: record_value
                 .coordinates
                 .into_iter()
@@ -5864,10 +5864,10 @@ fn project_bedrock_biome_feature_scatter(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_biome_generation_feature(
     value: sculith_protocol::bedrock::client::biome_definition_list::BiomeGenerationFeature,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BiomeGenerationFeature> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BiomeGenerationFeature> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BiomeGenerationFeature {
+        crate::sculith::plugin::bedrock_packets::BiomeGenerationFeature {
             scatter: project_bedrock_biome_feature_scatter(record_value.scatter)?,
             feature_index: record_value.feature_index.try_into().ok()?,
             identifier_index: record_value.identifier_index.try_into().ok()?,
@@ -5880,10 +5880,10 @@ fn project_bedrock_biome_generation_feature(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_biome_material_adjustment(
     value: sculith_protocol::bedrock::client::biome_definition_list::BiomeMaterialAdjustment,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BiomeMaterialAdjustment> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BiomeMaterialAdjustment> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BiomeMaterialAdjustment {
+        crate::sculith::plugin::bedrock_packets::BiomeMaterialAdjustment {
             noise_frequency_scale: record_value.noise_frequency_scale.try_into().ok()?,
             noise_lower_bound: record_value.noise_lower_bound.try_into().ok()?,
             noise_upper_bound: record_value.noise_upper_bound.try_into().ok()?,
@@ -5901,10 +5901,10 @@ fn project_bedrock_biome_material_adjustment(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_biome_mesa_surface(
     value: sculith_protocol::bedrock::client::biome_definition_list::BiomeMesaSurface,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BiomeMesaSurface> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BiomeMesaSurface> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BiomeMesaSurface {
+        crate::sculith::plugin::bedrock_packets::BiomeMesaSurface {
             clay_material: record_value.clay_material.try_into().ok()?,
             hard_clay_material: record_value.hard_clay_material.try_into().ok()?,
             bryce_pillars: record_value.bryce_pillars.try_into().ok()?,
@@ -5916,10 +5916,10 @@ fn project_bedrock_biome_mesa_surface(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_biome_mountain(
     value: sculith_protocol::bedrock::client::biome_definition_list::BiomeMountain,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BiomeMountain> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BiomeMountain> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BiomeMountain {
+        crate::sculith::plugin::bedrock_packets::BiomeMountain {
             steep_block: record_value.steep_block.try_into().ok()?,
             north_slopes: record_value.north_slopes.try_into().ok()?,
             south_slopes: record_value.south_slopes.try_into().ok()?,
@@ -5933,10 +5933,10 @@ fn project_bedrock_biome_mountain(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_biome_multi_noise_rules(
     value: sculith_protocol::bedrock::client::biome_definition_list::BiomeMultiNoiseRules,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BiomeMultiNoiseRules> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BiomeMultiNoiseRules> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BiomeMultiNoiseRules {
+        crate::sculith::plugin::bedrock_packets::BiomeMultiNoiseRules {
             temperature: record_value.temperature.try_into().ok()?,
             humidity: record_value.humidity.try_into().ok()?,
             altitude: record_value.altitude.try_into().ok()?,
@@ -5949,10 +5949,10 @@ fn project_bedrock_biome_multi_noise_rules(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_biome_noise_block(
     value: sculith_protocol::bedrock::client::biome_definition_list::BiomeNoiseBlock,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BiomeNoiseBlock> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BiomeNoiseBlock> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BiomeNoiseBlock {
+        crate::sculith::plugin::bedrock_packets::BiomeNoiseBlock {
             noise: record_value.noise.into(),
             threshold: record_value.threshold.try_into().ok()?,
             minimum: record_value.minimum.try_into().ok()?,
@@ -5965,10 +5965,10 @@ fn project_bedrock_biome_noise_block(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_biome_noise_gradient_surface(
     value: sculith_protocol::bedrock::client::biome_definition_list::BiomeNoiseGradientSurface,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BiomeNoiseGradientSurface> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BiomeNoiseGradientSurface> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BiomeNoiseGradientSurface {
+        crate::sculith::plugin::bedrock_packets::BiomeNoiseGradientSurface {
             nonreplaceable_blocks: record_value
                 .nonreplaceable_blocks
                 .iter()
@@ -5989,10 +5989,10 @@ fn project_bedrock_biome_noise_gradient_surface(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_biome_overworld_rules(
     value: sculith_protocol::bedrock::client::biome_definition_list::BiomeOverworldRules,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BiomeOverworldRules> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BiomeOverworldRules> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BiomeOverworldRules {
+        crate::sculith::plugin::bedrock_packets::BiomeOverworldRules {
             hills: record_value
                 .hills
                 .into_iter()
@@ -6035,10 +6035,10 @@ fn project_bedrock_biome_overworld_rules(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_biome_replacement(
     value: sculith_protocol::bedrock::client::biome_definition_list::BiomeReplacement,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BiomeReplacement> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BiomeReplacement> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BiomeReplacement {
+        crate::sculith::plugin::bedrock_packets::BiomeReplacement {
             biome_index: record_value.biome_index.try_into().ok()?,
             dimension: record_value.dimension.try_into().ok()?,
             target_biomes: record_value.target_biomes.iter().map(|v| *v as _).collect(),
@@ -6052,10 +6052,10 @@ fn project_bedrock_biome_replacement(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_biome_surface_builder(
     value: sculith_protocol::bedrock::client::biome_definition_list::BiomeSurfaceBuilder,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BiomeSurfaceBuilder> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BiomeSurfaceBuilder> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BiomeSurfaceBuilder {
+        crate::sculith::plugin::bedrock_packets::BiomeSurfaceBuilder {
             surface_materials: record_value
                 .surface_materials
                 .map_or(Some(None), |element| {
@@ -6084,10 +6084,10 @@ fn project_bedrock_biome_surface_builder(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_biome_surface_materials(
     value: sculith_protocol::bedrock::client::biome_definition_list::BiomeSurfaceMaterials,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BiomeSurfaceMaterials> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BiomeSurfaceMaterials> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BiomeSurfaceMaterials {
+        crate::sculith::plugin::bedrock_packets::BiomeSurfaceMaterials {
             top_block: record_value.top_block.try_into().ok()?,
             mid_block: record_value.mid_block.try_into().ok()?,
             sea_floor_block: record_value.sea_floor_block.try_into().ok()?,
@@ -6101,10 +6101,10 @@ fn project_bedrock_biome_surface_materials(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_biome_weighted_temperature(
     value: sculith_protocol::bedrock::client::biome_definition_list::BiomeWeightedTemperature,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BiomeWeightedTemperature> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BiomeWeightedTemperature> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BiomeWeightedTemperature {
+        crate::sculith::plugin::bedrock_packets::BiomeWeightedTemperature {
             temperature: record_value.temperature.0 as _,
             weight: record_value.weight.try_into().ok()?,
         }
@@ -6114,10 +6114,10 @@ fn project_bedrock_biome_weighted_temperature(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_biome_weighted_transformation(
     value: sculith_protocol::bedrock::client::biome_definition_list::BiomeWeightedTransformation,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BiomeWeightedTransformation> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BiomeWeightedTransformation> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BiomeWeightedTransformation {
+        crate::sculith::plugin::bedrock_packets::BiomeWeightedTransformation {
             biome_index: record_value.biome_index.try_into().ok()?,
             weight: record_value.weight.try_into().ok()?,
         }
@@ -6127,10 +6127,10 @@ fn project_bedrock_biome_weighted_transformation(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_block_property(
     value: sculith_protocol::bedrock::client::start_game::BlockProperty,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BlockProperty> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BlockProperty> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::BlockProperty {
+        crate::sculith::plugin::bedrock_packets::BlockProperty {
             name: record_value.name.into(),
             properties: crate::common::to_wit_nbt_tree(sculith_nbt::tag::NbtTag::Compound(
                 record_value.properties,
@@ -6142,52 +6142,52 @@ fn project_bedrock_block_property(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_build_platform(
     value: sculith_protocol::bedrock::client::common::BuildPlatform,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::BuildPlatform> {
+) -> Option<crate::sculith::plugin::bedrock_packets::BuildPlatform> {
     Some(match value {
         sculith_protocol::bedrock::client::common::BuildPlatform::Unknown => {
-            crate::pumpkin::plugin::bedrock_packets::BuildPlatform::Unknown
+            crate::sculith::plugin::bedrock_packets::BuildPlatform::Unknown
         }
         sculith_protocol::bedrock::client::common::BuildPlatform::Google => {
-            crate::pumpkin::plugin::bedrock_packets::BuildPlatform::Google
+            crate::sculith::plugin::bedrock_packets::BuildPlatform::Google
         }
         sculith_protocol::bedrock::client::common::BuildPlatform::Ios => {
-            crate::pumpkin::plugin::bedrock_packets::BuildPlatform::Ios
+            crate::sculith::plugin::bedrock_packets::BuildPlatform::Ios
         }
         sculith_protocol::bedrock::client::common::BuildPlatform::Osx => {
-            crate::pumpkin::plugin::bedrock_packets::BuildPlatform::Osx
+            crate::sculith::plugin::bedrock_packets::BuildPlatform::Osx
         }
         sculith_protocol::bedrock::client::common::BuildPlatform::Amazon => {
-            crate::pumpkin::plugin::bedrock_packets::BuildPlatform::Amazon
+            crate::sculith::plugin::bedrock_packets::BuildPlatform::Amazon
         }
         sculith_protocol::bedrock::client::common::BuildPlatform::GearVr => {
-            crate::pumpkin::plugin::bedrock_packets::BuildPlatform::GearVr
+            crate::sculith::plugin::bedrock_packets::BuildPlatform::GearVr
         }
         sculith_protocol::bedrock::client::common::BuildPlatform::Uwp => {
-            crate::pumpkin::plugin::bedrock_packets::BuildPlatform::Uwp
+            crate::sculith::plugin::bedrock_packets::BuildPlatform::Uwp
         }
         sculith_protocol::bedrock::client::common::BuildPlatform::Win32 => {
-            crate::pumpkin::plugin::bedrock_packets::BuildPlatform::Win32
+            crate::sculith::plugin::bedrock_packets::BuildPlatform::Win32
         }
         sculith_protocol::bedrock::client::common::BuildPlatform::Dedicated => {
-            crate::pumpkin::plugin::bedrock_packets::BuildPlatform::Dedicated
+            crate::sculith::plugin::bedrock_packets::BuildPlatform::Dedicated
         }
         sculith_protocol::bedrock::client::common::BuildPlatform::TvOs => {
-            crate::pumpkin::plugin::bedrock_packets::BuildPlatform::TvOs
+            crate::sculith::plugin::bedrock_packets::BuildPlatform::TvOs
         }
         sculith_protocol::bedrock::client::common::BuildPlatform::Sony => {
-            crate::pumpkin::plugin::bedrock_packets::BuildPlatform::Sony
+            crate::sculith::plugin::bedrock_packets::BuildPlatform::Sony
         }
         sculith_protocol::bedrock::client::common::BuildPlatform::Nintendo => {
-            crate::pumpkin::plugin::bedrock_packets::BuildPlatform::Nintendo
+            crate::sculith::plugin::bedrock_packets::BuildPlatform::Nintendo
         }
         sculith_protocol::bedrock::client::common::BuildPlatform::Xbox => {
-            crate::pumpkin::plugin::bedrock_packets::BuildPlatform::Xbox
+            crate::sculith::plugin::bedrock_packets::BuildPlatform::Xbox
         }
         sculith_protocol::bedrock::client::common::BuildPlatform::WindowsPhone => {
-            crate::pumpkin::plugin::bedrock_packets::BuildPlatform::WindowsPhone
+            crate::sculith::plugin::bedrock_packets::BuildPlatform::WindowsPhone
         }
         sculith_protocol::bedrock::client::common::BuildPlatform::Linux => {
-            crate::pumpkin::plugin::bedrock_packets::BuildPlatform::Linux
+            crate::sculith::plugin::bedrock_packets::BuildPlatform::Linux
         }
     })
 }
@@ -6195,10 +6195,10 @@ fn project_bedrock_build_platform(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_chained_subcommand_data(
     value: sculith_protocol::bedrock::client::available_commands::ChainedSubcommandData,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::ChainedSubcommandData> {
+) -> Option<crate::sculith::plugin::bedrock_packets::ChainedSubcommandData> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::ChainedSubcommandData {
+        crate::sculith::plugin::bedrock_packets::ChainedSubcommandData {
             name: record_value.name.into(),
             subcommand_values: record_value
                 .subcommand_values
@@ -6212,10 +6212,10 @@ fn project_bedrock_chained_subcommand_data(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_chained_subcommand_relationship(
     value: sculith_protocol::bedrock::client::available_commands::ChainedSubcommandRelationship,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::ChainedSubcommandRelationship> {
+) -> Option<crate::sculith::plugin::bedrock_packets::ChainedSubcommandRelationship> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::ChainedSubcommandRelationship {
+        crate::sculith::plugin::bedrock_packets::ChainedSubcommandRelationship {
             index: record_value.index.0 as _,
             value: record_value.value.0 as _,
         }
@@ -6225,10 +6225,10 @@ fn project_bedrock_chained_subcommand_relationship(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_command_data(
     value: sculith_protocol::bedrock::client::available_commands::CommandData,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::CommandData> {
+) -> Option<crate::sculith::plugin::bedrock_packets::CommandData> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::CommandData {
+        crate::sculith::plugin::bedrock_packets::CommandData {
             name: record_value.name.into(),
             description: record_value.description.into(),
             flags: record_value.flags.try_into().ok()?,
@@ -6253,12 +6253,12 @@ fn project_bedrock_command_data(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_command_origin_data(
     value: sculith_protocol::bedrock::server::command_request::CommandOriginData<'_>,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::CommandOriginData> {
+) -> Option<crate::sculith::plugin::bedrock_packets::CommandOriginData> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::CommandOriginData {
+        crate::sculith::plugin::bedrock_packets::CommandOriginData {
             r_type: record_value.r#type.to_string(),
-            uuid: <crate::pumpkin::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(
+            uuid: <crate::sculith::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(
                 &record_value.uuid,
             ),
             request_id: record_value.request_id.to_string(),
@@ -6270,25 +6270,25 @@ fn project_bedrock_command_origin_data(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_command_permission_level(
     value: sculith_protocol::bedrock::client::common::CommandPermissionLevel,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::CommandPermissionLevel> {
+) -> Option<crate::sculith::plugin::bedrock_packets::CommandPermissionLevel> {
     Some(match value {
         sculith_protocol::bedrock::client::common::CommandPermissionLevel::Any => {
-            crate::pumpkin::plugin::bedrock_packets::CommandPermissionLevel::Any
+            crate::sculith::plugin::bedrock_packets::CommandPermissionLevel::Any
         }
         sculith_protocol::bedrock::client::common::CommandPermissionLevel::GameDirectors => {
-            crate::pumpkin::plugin::bedrock_packets::CommandPermissionLevel::GameDirectors
+            crate::sculith::plugin::bedrock_packets::CommandPermissionLevel::GameDirectors
         }
         sculith_protocol::bedrock::client::common::CommandPermissionLevel::Admin => {
-            crate::pumpkin::plugin::bedrock_packets::CommandPermissionLevel::Admin
+            crate::sculith::plugin::bedrock_packets::CommandPermissionLevel::Admin
         }
         sculith_protocol::bedrock::client::common::CommandPermissionLevel::Host => {
-            crate::pumpkin::plugin::bedrock_packets::CommandPermissionLevel::Host
+            crate::sculith::plugin::bedrock_packets::CommandPermissionLevel::Host
         }
         sculith_protocol::bedrock::client::common::CommandPermissionLevel::Owner => {
-            crate::pumpkin::plugin::bedrock_packets::CommandPermissionLevel::Owner
+            crate::sculith::plugin::bedrock_packets::CommandPermissionLevel::Owner
         }
         sculith_protocol::bedrock::client::common::CommandPermissionLevel::Internal => {
-            crate::pumpkin::plugin::bedrock_packets::CommandPermissionLevel::Internal
+            crate::sculith::plugin::bedrock_packets::CommandPermissionLevel::Internal
         }
     })
 }
@@ -6296,10 +6296,10 @@ fn project_bedrock_command_permission_level(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_constrained_value_data(
     value: sculith_protocol::bedrock::client::available_commands::ConstrainedValueData,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::ConstrainedValueData> {
+) -> Option<crate::sculith::plugin::bedrock_packets::ConstrainedValueData> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::ConstrainedValueData {
+        crate::sculith::plugin::bedrock_packets::ConstrainedValueData {
             enum_value_symbol: record_value.enum_value_symbol as _,
             enum_symbol: record_value.enum_symbol as _,
             constraint_indices: record_value.constraint_indices,
@@ -6310,220 +6310,220 @@ fn project_bedrock_constrained_value_data(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_container_name(
     value: sculith_protocol::bedrock::network_item::ContainerName,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::ContainerName> {
+) -> Option<crate::sculith::plugin::bedrock_packets::ContainerName> {
     Some(match value {
         sculith_protocol::bedrock::network_item::ContainerName::AnvilInput => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::AnvilInput
+            crate::sculith::plugin::bedrock_packets::ContainerName::AnvilInput
         }
         sculith_protocol::bedrock::network_item::ContainerName::AnvilMaterial => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::AnvilMaterial
+            crate::sculith::plugin::bedrock_packets::ContainerName::AnvilMaterial
         }
         sculith_protocol::bedrock::network_item::ContainerName::AnvilResultPreview => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::AnvilResultPreview
+            crate::sculith::plugin::bedrock_packets::ContainerName::AnvilResultPreview
         }
         sculith_protocol::bedrock::network_item::ContainerName::SmithingTableInput => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::SmithingTableInput
+            crate::sculith::plugin::bedrock_packets::ContainerName::SmithingTableInput
         }
         sculith_protocol::bedrock::network_item::ContainerName::SmithingTableMaterial => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::SmithingTableMaterial
+            crate::sculith::plugin::bedrock_packets::ContainerName::SmithingTableMaterial
         }
         sculith_protocol::bedrock::network_item::ContainerName::SmithingTableResultPreview => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::SmithingTableResultPreview
+            crate::sculith::plugin::bedrock_packets::ContainerName::SmithingTableResultPreview
         }
         sculith_protocol::bedrock::network_item::ContainerName::Armor => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::Armor
+            crate::sculith::plugin::bedrock_packets::ContainerName::Armor
         }
         sculith_protocol::bedrock::network_item::ContainerName::LevelEntity => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::LevelEntity
+            crate::sculith::plugin::bedrock_packets::ContainerName::LevelEntity
         }
         sculith_protocol::bedrock::network_item::ContainerName::BeaconPayment => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::BeaconPayment
+            crate::sculith::plugin::bedrock_packets::ContainerName::BeaconPayment
         }
         sculith_protocol::bedrock::network_item::ContainerName::BrewingStandInput => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::BrewingStandInput
+            crate::sculith::plugin::bedrock_packets::ContainerName::BrewingStandInput
         }
         sculith_protocol::bedrock::network_item::ContainerName::BrewingStandResult => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::BrewingStandResult
+            crate::sculith::plugin::bedrock_packets::ContainerName::BrewingStandResult
         }
         sculith_protocol::bedrock::network_item::ContainerName::BrewingStandFuel => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::BrewingStandFuel
+            crate::sculith::plugin::bedrock_packets::ContainerName::BrewingStandFuel
         }
         sculith_protocol::bedrock::network_item::ContainerName::CombinedHotBarAndInventory => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::CombinedHotBarAndInventory
+            crate::sculith::plugin::bedrock_packets::ContainerName::CombinedHotBarAndInventory
         }
         sculith_protocol::bedrock::network_item::ContainerName::CraftingInput => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::CraftingInput
+            crate::sculith::plugin::bedrock_packets::ContainerName::CraftingInput
         }
         sculith_protocol::bedrock::network_item::ContainerName::CraftingOutputPreview => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::CraftingOutputPreview
+            crate::sculith::plugin::bedrock_packets::ContainerName::CraftingOutputPreview
         }
         sculith_protocol::bedrock::network_item::ContainerName::RecipeConstruction => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::RecipeConstruction
+            crate::sculith::plugin::bedrock_packets::ContainerName::RecipeConstruction
         }
         sculith_protocol::bedrock::network_item::ContainerName::RecipeNature => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::RecipeNature
+            crate::sculith::plugin::bedrock_packets::ContainerName::RecipeNature
         }
         sculith_protocol::bedrock::network_item::ContainerName::RecipeItems => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::RecipeItems
+            crate::sculith::plugin::bedrock_packets::ContainerName::RecipeItems
         }
         sculith_protocol::bedrock::network_item::ContainerName::RecipeSearch => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::RecipeSearch
+            crate::sculith::plugin::bedrock_packets::ContainerName::RecipeSearch
         }
         sculith_protocol::bedrock::network_item::ContainerName::RecipeSearchBar => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::RecipeSearchBar
+            crate::sculith::plugin::bedrock_packets::ContainerName::RecipeSearchBar
         }
         sculith_protocol::bedrock::network_item::ContainerName::RecipeEquipment => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::RecipeEquipment
+            crate::sculith::plugin::bedrock_packets::ContainerName::RecipeEquipment
         }
         sculith_protocol::bedrock::network_item::ContainerName::RecipeBook => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::RecipeBook
+            crate::sculith::plugin::bedrock_packets::ContainerName::RecipeBook
         }
         sculith_protocol::bedrock::network_item::ContainerName::EnchantingInput => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::EnchantingInput
+            crate::sculith::plugin::bedrock_packets::ContainerName::EnchantingInput
         }
         sculith_protocol::bedrock::network_item::ContainerName::EnchantingMaterial => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::EnchantingMaterial
+            crate::sculith::plugin::bedrock_packets::ContainerName::EnchantingMaterial
         }
         sculith_protocol::bedrock::network_item::ContainerName::FurnaceFuel => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::FurnaceFuel
+            crate::sculith::plugin::bedrock_packets::ContainerName::FurnaceFuel
         }
         sculith_protocol::bedrock::network_item::ContainerName::FurnaceIngredient => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::FurnaceIngredient
+            crate::sculith::plugin::bedrock_packets::ContainerName::FurnaceIngredient
         }
         sculith_protocol::bedrock::network_item::ContainerName::FurnaceResult => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::FurnaceResult
+            crate::sculith::plugin::bedrock_packets::ContainerName::FurnaceResult
         }
         sculith_protocol::bedrock::network_item::ContainerName::HorseEquip => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::HorseEquip
+            crate::sculith::plugin::bedrock_packets::ContainerName::HorseEquip
         }
         sculith_protocol::bedrock::network_item::ContainerName::HotBar => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::HotBar
+            crate::sculith::plugin::bedrock_packets::ContainerName::HotBar
         }
         sculith_protocol::bedrock::network_item::ContainerName::Inventory => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::Inventory
+            crate::sculith::plugin::bedrock_packets::ContainerName::Inventory
         }
         sculith_protocol::bedrock::network_item::ContainerName::ShulkerBox => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::ShulkerBox
+            crate::sculith::plugin::bedrock_packets::ContainerName::ShulkerBox
         }
         sculith_protocol::bedrock::network_item::ContainerName::TradeIngredient1 => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::TradeIngredient1
+            crate::sculith::plugin::bedrock_packets::ContainerName::TradeIngredient1
         }
         sculith_protocol::bedrock::network_item::ContainerName::TradeIngredient2 => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::TradeIngredient2
+            crate::sculith::plugin::bedrock_packets::ContainerName::TradeIngredient2
         }
         sculith_protocol::bedrock::network_item::ContainerName::TradeResultPreview => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::TradeResultPreview
+            crate::sculith::plugin::bedrock_packets::ContainerName::TradeResultPreview
         }
         sculith_protocol::bedrock::network_item::ContainerName::Offhand => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::Offhand
+            crate::sculith::plugin::bedrock_packets::ContainerName::Offhand
         }
         sculith_protocol::bedrock::network_item::ContainerName::CompoundCreatorInput => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::CompoundCreatorInput
+            crate::sculith::plugin::bedrock_packets::ContainerName::CompoundCreatorInput
         }
         sculith_protocol::bedrock::network_item::ContainerName::CompoundCreatorOutputPreview => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::CompoundCreatorOutputPreview
+            crate::sculith::plugin::bedrock_packets::ContainerName::CompoundCreatorOutputPreview
         }
         sculith_protocol::bedrock::network_item::ContainerName::ElementConstructorOutputPreview => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::ElementConstructorOutputPreview
+            crate::sculith::plugin::bedrock_packets::ContainerName::ElementConstructorOutputPreview
         }
         sculith_protocol::bedrock::network_item::ContainerName::MaterialReducerInput => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::MaterialReducerInput
+            crate::sculith::plugin::bedrock_packets::ContainerName::MaterialReducerInput
         }
         sculith_protocol::bedrock::network_item::ContainerName::MaterialReducerOutput => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::MaterialReducerOutput
+            crate::sculith::plugin::bedrock_packets::ContainerName::MaterialReducerOutput
         }
         sculith_protocol::bedrock::network_item::ContainerName::LabTableInput => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::LabTableInput
+            crate::sculith::plugin::bedrock_packets::ContainerName::LabTableInput
         }
         sculith_protocol::bedrock::network_item::ContainerName::LoomInput => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::LoomInput
+            crate::sculith::plugin::bedrock_packets::ContainerName::LoomInput
         }
         sculith_protocol::bedrock::network_item::ContainerName::LoomDye => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::LoomDye
+            crate::sculith::plugin::bedrock_packets::ContainerName::LoomDye
         }
         sculith_protocol::bedrock::network_item::ContainerName::LoomMaterial => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::LoomMaterial
+            crate::sculith::plugin::bedrock_packets::ContainerName::LoomMaterial
         }
         sculith_protocol::bedrock::network_item::ContainerName::LoomResultPreview => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::LoomResultPreview
+            crate::sculith::plugin::bedrock_packets::ContainerName::LoomResultPreview
         }
         sculith_protocol::bedrock::network_item::ContainerName::BlastFurnaceIngredient => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::BlastFurnaceIngredient
+            crate::sculith::plugin::bedrock_packets::ContainerName::BlastFurnaceIngredient
         }
         sculith_protocol::bedrock::network_item::ContainerName::SmokerIngredient => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::SmokerIngredient
+            crate::sculith::plugin::bedrock_packets::ContainerName::SmokerIngredient
         }
         sculith_protocol::bedrock::network_item::ContainerName::Trade2Ingredient1 => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::Trade2Ingredient1
+            crate::sculith::plugin::bedrock_packets::ContainerName::Trade2Ingredient1
         }
         sculith_protocol::bedrock::network_item::ContainerName::Trade2Ingredient2 => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::Trade2Ingredient2
+            crate::sculith::plugin::bedrock_packets::ContainerName::Trade2Ingredient2
         }
         sculith_protocol::bedrock::network_item::ContainerName::Trade2ResultPreview => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::Trade2ResultPreview
+            crate::sculith::plugin::bedrock_packets::ContainerName::Trade2ResultPreview
         }
         sculith_protocol::bedrock::network_item::ContainerName::GrindstoneInput => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::GrindstoneInput
+            crate::sculith::plugin::bedrock_packets::ContainerName::GrindstoneInput
         }
         sculith_protocol::bedrock::network_item::ContainerName::GrindstoneAdditional => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::GrindstoneAdditional
+            crate::sculith::plugin::bedrock_packets::ContainerName::GrindstoneAdditional
         }
         sculith_protocol::bedrock::network_item::ContainerName::GrindstoneResultPreview => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::GrindstoneResultPreview
+            crate::sculith::plugin::bedrock_packets::ContainerName::GrindstoneResultPreview
         }
         sculith_protocol::bedrock::network_item::ContainerName::StonecutterInput => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::StonecutterInput
+            crate::sculith::plugin::bedrock_packets::ContainerName::StonecutterInput
         }
         sculith_protocol::bedrock::network_item::ContainerName::StonecutterResultPreview => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::StonecutterResultPreview
+            crate::sculith::plugin::bedrock_packets::ContainerName::StonecutterResultPreview
         }
         sculith_protocol::bedrock::network_item::ContainerName::CartographyInput => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::CartographyInput
+            crate::sculith::plugin::bedrock_packets::ContainerName::CartographyInput
         }
         sculith_protocol::bedrock::network_item::ContainerName::CartographyAdditional => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::CartographyAdditional
+            crate::sculith::plugin::bedrock_packets::ContainerName::CartographyAdditional
         }
         sculith_protocol::bedrock::network_item::ContainerName::CartographyResultPreview => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::CartographyResultPreview
+            crate::sculith::plugin::bedrock_packets::ContainerName::CartographyResultPreview
         }
         sculith_protocol::bedrock::network_item::ContainerName::Barrel => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::Barrel
+            crate::sculith::plugin::bedrock_packets::ContainerName::Barrel
         }
         sculith_protocol::bedrock::network_item::ContainerName::Cursor => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::Cursor
+            crate::sculith::plugin::bedrock_packets::ContainerName::Cursor
         }
         sculith_protocol::bedrock::network_item::ContainerName::CreatedOutput => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::CreatedOutput
+            crate::sculith::plugin::bedrock_packets::ContainerName::CreatedOutput
         }
         sculith_protocol::bedrock::network_item::ContainerName::SmithingTableTemplate => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::SmithingTableTemplate
+            crate::sculith::plugin::bedrock_packets::ContainerName::SmithingTableTemplate
         }
         sculith_protocol::bedrock::network_item::ContainerName::CrafterLevelEntity => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::CrafterLevelEntity
+            crate::sculith::plugin::bedrock_packets::ContainerName::CrafterLevelEntity
         }
         sculith_protocol::bedrock::network_item::ContainerName::Dynamic => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::Dynamic
+            crate::sculith::plugin::bedrock_packets::ContainerName::Dynamic
         }
         sculith_protocol::bedrock::network_item::ContainerName::RecipeFood => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::RecipeFood
+            crate::sculith::plugin::bedrock_packets::ContainerName::RecipeFood
         }
         sculith_protocol::bedrock::network_item::ContainerName::RecipeBlocks => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::RecipeBlocks
+            crate::sculith::plugin::bedrock_packets::ContainerName::RecipeBlocks
         }
         sculith_protocol::bedrock::network_item::ContainerName::RecipeFurnaceItems => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::RecipeFurnaceItems
+            crate::sculith::plugin::bedrock_packets::ContainerName::RecipeFurnaceItems
         }
         sculith_protocol::bedrock::network_item::ContainerName::ContainerReservedA => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::ContainerReservedA
+            crate::sculith::plugin::bedrock_packets::ContainerName::ContainerReservedA
         }
         sculith_protocol::bedrock::network_item::ContainerName::ContainerReservedB => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::ContainerReservedB
+            crate::sculith::plugin::bedrock_packets::ContainerName::ContainerReservedB
         }
         sculith_protocol::bedrock::network_item::ContainerName::ContainerReservedC => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::ContainerReservedC
+            crate::sculith::plugin::bedrock_packets::ContainerName::ContainerReservedC
         }
         sculith_protocol::bedrock::network_item::ContainerName::ContainerReservedD => {
-            crate::pumpkin::plugin::bedrock_packets::ContainerName::ContainerReservedD
+            crate::sculith::plugin::bedrock_packets::ContainerName::ContainerReservedD
         }
     })
 }
@@ -6531,28 +6531,28 @@ fn project_bedrock_container_name(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_creative_category(
     value: sculith_protocol::bedrock::client::creative_content::CreativeCategory,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::CreativeCategory> {
+) -> Option<crate::sculith::plugin::bedrock_packets::CreativeCategory> {
     Some(match value {
         sculith_protocol::bedrock::client::creative_content::CreativeCategory::All => {
-            crate::pumpkin::plugin::bedrock_packets::CreativeCategory::All
+            crate::sculith::plugin::bedrock_packets::CreativeCategory::All
         }
         sculith_protocol::bedrock::client::creative_content::CreativeCategory::Construction => {
-            crate::pumpkin::plugin::bedrock_packets::CreativeCategory::Construction
+            crate::sculith::plugin::bedrock_packets::CreativeCategory::Construction
         }
         sculith_protocol::bedrock::client::creative_content::CreativeCategory::Nature => {
-            crate::pumpkin::plugin::bedrock_packets::CreativeCategory::Nature
+            crate::sculith::plugin::bedrock_packets::CreativeCategory::Nature
         }
         sculith_protocol::bedrock::client::creative_content::CreativeCategory::Equipment => {
-            crate::pumpkin::plugin::bedrock_packets::CreativeCategory::Equipment
+            crate::sculith::plugin::bedrock_packets::CreativeCategory::Equipment
         }
         sculith_protocol::bedrock::client::creative_content::CreativeCategory::Items => {
-            crate::pumpkin::plugin::bedrock_packets::CreativeCategory::Items
+            crate::sculith::plugin::bedrock_packets::CreativeCategory::Items
         }
         sculith_protocol::bedrock::client::creative_content::CreativeCategory::ItemCommandOnly => {
-            crate::pumpkin::plugin::bedrock_packets::CreativeCategory::ItemCommandOnly
+            crate::sculith::plugin::bedrock_packets::CreativeCategory::ItemCommandOnly
         }
         sculith_protocol::bedrock::client::creative_content::CreativeCategory::Undefined => {
-            crate::pumpkin::plugin::bedrock_packets::CreativeCategory::Undefined
+            crate::sculith::plugin::bedrock_packets::CreativeCategory::Undefined
         }
     })
 }
@@ -6560,10 +6560,10 @@ fn project_bedrock_creative_category(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_creative_group_info_payload(
     value: sculith_protocol::bedrock::client::creative_content::CreativeGroupInfoPayload,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::CreativeGroupInfoPayload> {
+) -> Option<crate::sculith::plugin::bedrock_packets::CreativeGroupInfoPayload> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::CreativeGroupInfoPayload {
+        crate::sculith::plugin::bedrock_packets::CreativeGroupInfoPayload {
             creative_category: project_bedrock_creative_category(record_value.creative_category)?,
             name: record_value.name.into(),
             group_icon_item: project_bedrock_network_item_descriptor(record_value.group_icon_item)?,
@@ -6574,10 +6574,10 @@ fn project_bedrock_creative_group_info_payload(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_creative_item_entry_payload(
     value: sculith_protocol::bedrock::client::creative_content::CreativeItemEntryPayload,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::CreativeItemEntryPayload> {
+) -> Option<crate::sculith::plugin::bedrock_packets::CreativeItemEntryPayload> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::CreativeItemEntryPayload {
+        crate::sculith::plugin::bedrock_packets::CreativeItemEntryPayload {
             id: record_value.id.0 as _,
             item: project_bedrock_network_item_descriptor(record_value.item)?,
             group_index: record_value.group_index.0 as _,
@@ -6588,10 +6588,10 @@ fn project_bedrock_creative_item_entry_payload(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_enum_data(
     value: sculith_protocol::bedrock::client::available_commands::EnumData,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::EnumData> {
+) -> Option<crate::sculith::plugin::bedrock_packets::EnumData> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::EnumData {
+        crate::sculith::plugin::bedrock_packets::EnumData {
             name: record_value.name.into(),
             values: record_value
                 .values
@@ -6605,10 +6605,10 @@ fn project_bedrock_enum_data(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_experiment_toggle(
     value: sculith_protocol::bedrock::client::start_game::ExperimentToggle,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::ExperimentToggle> {
+) -> Option<crate::sculith::plugin::bedrock_packets::ExperimentToggle> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::ExperimentToggle {
+        crate::sculith::plugin::bedrock_packets::ExperimentToggle {
             name: record_value.name.into(),
             enabled: record_value.enabled.try_into().ok()?,
         }
@@ -6618,10 +6618,10 @@ fn project_bedrock_experiment_toggle(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_experiments(
     value: sculith_protocol::bedrock::client::start_game::Experiments,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::Experiments> {
+) -> Option<crate::sculith::plugin::bedrock_packets::Experiments> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::Experiments {
+        crate::sculith::plugin::bedrock_packets::Experiments {
             toggles: record_value
                 .toggles
                 .into_iter()
@@ -6635,10 +6635,10 @@ fn project_bedrock_experiments(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_full_container_name(
     value: sculith_protocol::bedrock::network_item::FullContainerName,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::FullContainerName> {
+) -> Option<crate::sculith::plugin::bedrock_packets::FullContainerName> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::FullContainerName {
+        crate::sculith::plugin::bedrock_packets::FullContainerName {
             container_name: project_bedrock_container_name(record_value.container_name)?,
             dynamic_id: record_value.dynamic_id.map(|value| value as _),
         }
@@ -6648,22 +6648,22 @@ fn project_bedrock_full_container_name(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_game_publish_setting(
     value: sculith_protocol::bedrock::client::start_game::GamePublishSetting,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::GamePublishSetting> {
+) -> Option<crate::sculith::plugin::bedrock_packets::GamePublishSetting> {
     Some(match value {
         sculith_protocol::bedrock::client::start_game::GamePublishSetting::NoMultiPlay => {
-            crate::pumpkin::plugin::bedrock_packets::GamePublishSetting::NoMultiPlay
+            crate::sculith::plugin::bedrock_packets::GamePublishSetting::NoMultiPlay
         }
         sculith_protocol::bedrock::client::start_game::GamePublishSetting::InviteOnly => {
-            crate::pumpkin::plugin::bedrock_packets::GamePublishSetting::InviteOnly
+            crate::sculith::plugin::bedrock_packets::GamePublishSetting::InviteOnly
         }
         sculith_protocol::bedrock::client::start_game::GamePublishSetting::FriendsOnly => {
-            crate::pumpkin::plugin::bedrock_packets::GamePublishSetting::FriendsOnly
+            crate::sculith::plugin::bedrock_packets::GamePublishSetting::FriendsOnly
         }
         sculith_protocol::bedrock::client::start_game::GamePublishSetting::FriendsOfFriends => {
-            crate::pumpkin::plugin::bedrock_packets::GamePublishSetting::FriendsOfFriends
+            crate::sculith::plugin::bedrock_packets::GamePublishSetting::FriendsOfFriends
         }
         sculith_protocol::bedrock::client::start_game::GamePublishSetting::Public => {
-            crate::pumpkin::plugin::bedrock_packets::GamePublishSetting::Public
+            crate::sculith::plugin::bedrock_packets::GamePublishSetting::Public
         }
     })
 }
@@ -6671,10 +6671,10 @@ fn project_bedrock_game_publish_setting(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_game_rule(
     value: sculith_protocol::bedrock::client::gamerules_changed::GameRule,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::GameRule> {
+) -> Option<crate::sculith::plugin::bedrock_packets::GameRule> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::GameRule {
+        crate::sculith::plugin::bedrock_packets::GameRule {
             rule_name: record_value.rule_name.into(),
             rule_can_be_modified: record_value.rule_can_be_modified.try_into().ok()?,
             rule_value: project_bedrock_rule_value(record_value.rule_value)?,
@@ -6685,25 +6685,25 @@ fn project_bedrock_game_rule(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_game_type(
     value: sculith_protocol::bedrock::client::common::GameType,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::GameType> {
+) -> Option<crate::sculith::plugin::bedrock_packets::GameType> {
     Some(match value {
         sculith_protocol::bedrock::client::common::GameType::Unknown => {
-            crate::pumpkin::plugin::bedrock_packets::GameType::Unknown
+            crate::sculith::plugin::bedrock_packets::GameType::Unknown
         }
         sculith_protocol::bedrock::client::common::GameType::Survival => {
-            crate::pumpkin::plugin::bedrock_packets::GameType::Survival
+            crate::sculith::plugin::bedrock_packets::GameType::Survival
         }
         sculith_protocol::bedrock::client::common::GameType::Creative => {
-            crate::pumpkin::plugin::bedrock_packets::GameType::Creative
+            crate::sculith::plugin::bedrock_packets::GameType::Creative
         }
         sculith_protocol::bedrock::client::common::GameType::Adventure => {
-            crate::pumpkin::plugin::bedrock_packets::GameType::Adventure
+            crate::sculith::plugin::bedrock_packets::GameType::Adventure
         }
         sculith_protocol::bedrock::client::common::GameType::Default => {
-            crate::pumpkin::plugin::bedrock_packets::GameType::Default
+            crate::sculith::plugin::bedrock_packets::GameType::Default
         }
         sculith_protocol::bedrock::client::common::GameType::Spectator => {
-            crate::pumpkin::plugin::bedrock_packets::GameType::Spectator
+            crate::sculith::plugin::bedrock_packets::GameType::Spectator
         }
     })
 }
@@ -6711,16 +6711,16 @@ fn project_bedrock_game_type(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_gathering_join_info(
     value: sculith_protocol::bedrock::client::start_game::GatheringJoinInfo,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::GatheringJoinInfo> {
+) -> Option<crate::sculith::plugin::bedrock_packets::GatheringJoinInfo> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::GatheringJoinInfo {
-            experience_id: <crate::pumpkin::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(
+        crate::sculith::plugin::bedrock_packets::GatheringJoinInfo {
+            experience_id: <crate::sculith::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(
                 &record_value.experience_id,
             ),
             experience_name: record_value.experience_name.into(),
             experience_world_id: record_value.experience_world_id.map(|element| {
-                <crate::pumpkin::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(&element)
+                <crate::sculith::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(&element)
             }),
             experience_world_name: record_value
                 .experience_world_name
@@ -6728,7 +6728,7 @@ fn project_bedrock_gathering_join_info(
                 .map(ToString::to_string),
             creator_id: record_value.creator_id.into(),
             target_id: record_value.target_id.map(|element| {
-                <crate::pumpkin::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(&element)
+                <crate::sculith::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(&element)
             }),
             scenario_id: record_value.scenario_id.as_ref().map(ToString::to_string),
             server_id: record_value.server_id.as_ref().map(ToString::to_string),
@@ -6739,13 +6739,13 @@ fn project_bedrock_gathering_join_info(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_hand_slot(
     value: sculith_protocol::bedrock::server::inventory_transaction::HandSlot,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::HandSlot> {
+) -> Option<crate::sculith::plugin::bedrock_packets::HandSlot> {
     Some(match value {
         sculith_protocol::bedrock::server::inventory_transaction::HandSlot::Mainhand => {
-            crate::pumpkin::plugin::bedrock_packets::HandSlot::Mainhand
+            crate::sculith::plugin::bedrock_packets::HandSlot::Mainhand
         }
         sculith_protocol::bedrock::server::inventory_transaction::HandSlot::Offhand => {
-            crate::pumpkin::plugin::bedrock_packets::HandSlot::Offhand
+            crate::sculith::plugin::bedrock_packets::HandSlot::Offhand
         }
     })
 }
@@ -6753,10 +6753,10 @@ fn project_bedrock_hand_slot(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_inventory_action(
     value: sculith_protocol::bedrock::server::inventory_transaction::InventoryAction,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::InventoryAction> {
+) -> Option<crate::sculith::plugin::bedrock_packets::InventoryAction> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::InventoryAction {
+        crate::sculith::plugin::bedrock_packets::InventoryAction {
             source_type: record_value.source_type as _,
             window_id: record_value
                 .window_id
@@ -6772,10 +6772,10 @@ fn project_bedrock_inventory_action(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_item_descriptor_count(
     value: sculith_protocol::bedrock::client::crafting_data::ItemDescriptorCount,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::ItemDescriptorCount> {
+) -> Option<crate::sculith::plugin::bedrock_packets::ItemDescriptorCount> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::ItemDescriptorCount {
+        crate::sculith::plugin::bedrock_packets::ItemDescriptorCount {
             descriptor: project_bedrock_recipe_item_descriptor(record_value.descriptor)?,
             count: record_value.count.try_into().ok()?,
         }
@@ -6785,10 +6785,10 @@ fn project_bedrock_item_descriptor_count(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_item_stack_request(
     value: sculith_protocol::bedrock::server::item_stack_request::ItemStackRequest,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::ItemStackRequest> {
+) -> Option<crate::sculith::plugin::bedrock_packets::ItemStackRequest> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::ItemStackRequest {
+        crate::sculith::plugin::bedrock_packets::ItemStackRequest {
             request_id: record_value.request_id.0.try_into().ok()?,
             actions: record_value
                 .actions
@@ -6808,79 +6808,79 @@ fn project_bedrock_item_stack_request(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_item_stack_request_action(
     value: sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::ItemStackRequestAction> {
+) -> Option<crate::sculith::plugin::bedrock_packets::ItemStackRequestAction> {
     Some(match value {
-sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::Take { count,source,destination, } => crate::pumpkin::plugin::bedrock_packets::ItemStackRequestAction::Take(crate::pumpkin::plugin::bedrock_packets::ItemStackRequestActionTake {
+sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::Take { count,source,destination, } => crate::sculith::plugin::bedrock_packets::ItemStackRequestAction::Take(crate::sculith::plugin::bedrock_packets::ItemStackRequestActionTake {
 count: count.try_into().ok()?,
 source: project_bedrock_item_stack_request_slot_info(source)?,
 destination: project_bedrock_item_stack_request_slot_info(destination)?,
 }),
-sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::Place { count,source,destination, } => crate::pumpkin::plugin::bedrock_packets::ItemStackRequestAction::Place(crate::pumpkin::plugin::bedrock_packets::ItemStackRequestActionPlace {
+sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::Place { count,source,destination, } => crate::sculith::plugin::bedrock_packets::ItemStackRequestAction::Place(crate::sculith::plugin::bedrock_packets::ItemStackRequestActionPlace {
 count: count.try_into().ok()?,
 source: project_bedrock_item_stack_request_slot_info(source)?,
 destination: project_bedrock_item_stack_request_slot_info(destination)?,
 }),
-sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::Swap { slot1,slot2, } => crate::pumpkin::plugin::bedrock_packets::ItemStackRequestAction::Swap(crate::pumpkin::plugin::bedrock_packets::ItemStackRequestActionSwap {
+sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::Swap { slot1,slot2, } => crate::sculith::plugin::bedrock_packets::ItemStackRequestAction::Swap(crate::sculith::plugin::bedrock_packets::ItemStackRequestActionSwap {
 slot1: project_bedrock_item_stack_request_slot_info(slot1)?,
 slot2: project_bedrock_item_stack_request_slot_info(slot2)?,
 }),
-sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::Drop { count,source,randomly, } => crate::pumpkin::plugin::bedrock_packets::ItemStackRequestAction::Drop(crate::pumpkin::plugin::bedrock_packets::ItemStackRequestActionDrop {
+sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::Drop { count,source,randomly, } => crate::sculith::plugin::bedrock_packets::ItemStackRequestAction::Drop(crate::sculith::plugin::bedrock_packets::ItemStackRequestActionDrop {
 count: count.try_into().ok()?,
 source: project_bedrock_item_stack_request_slot_info(source)?,
 randomly: randomly.try_into().ok()?,
 }),
-sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::Destroy { count,source, } => crate::pumpkin::plugin::bedrock_packets::ItemStackRequestAction::Destroy(crate::pumpkin::plugin::bedrock_packets::ItemStackRequestActionDestroy {
+sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::Destroy { count,source, } => crate::sculith::plugin::bedrock_packets::ItemStackRequestAction::Destroy(crate::sculith::plugin::bedrock_packets::ItemStackRequestActionDestroy {
 count: count.try_into().ok()?,
 source: project_bedrock_item_stack_request_slot_info(source)?,
 }),
-sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::Consume { count,source, } => crate::pumpkin::plugin::bedrock_packets::ItemStackRequestAction::Consume(crate::pumpkin::plugin::bedrock_packets::ItemStackRequestActionConsume {
+sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::Consume { count,source, } => crate::sculith::plugin::bedrock_packets::ItemStackRequestAction::Consume(crate::sculith::plugin::bedrock_packets::ItemStackRequestActionConsume {
 count: count.try_into().ok()?,
 source: project_bedrock_item_stack_request_slot_info(source)?,
 }),
-sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::Create { result_index, } => crate::pumpkin::plugin::bedrock_packets::ItemStackRequestAction::Create(crate::pumpkin::plugin::bedrock_packets::ItemStackRequestActionCreate {
+sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::Create { result_index, } => crate::sculith::plugin::bedrock_packets::ItemStackRequestAction::Create(crate::sculith::plugin::bedrock_packets::ItemStackRequestActionCreate {
 result_index: result_index.try_into().ok()?,
 }),
-sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::LabTableCombine => crate::pumpkin::plugin::bedrock_packets::ItemStackRequestAction::LabTableCombine,
-sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::BeaconPayment { primary_effect_id,secondary_effect_id, } => crate::pumpkin::plugin::bedrock_packets::ItemStackRequestAction::BeaconPayment(crate::pumpkin::plugin::bedrock_packets::ItemStackRequestActionBeaconPayment {
+sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::LabTableCombine => crate::sculith::plugin::bedrock_packets::ItemStackRequestAction::LabTableCombine,
+sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::BeaconPayment { primary_effect_id,secondary_effect_id, } => crate::sculith::plugin::bedrock_packets::ItemStackRequestAction::BeaconPayment(crate::sculith::plugin::bedrock_packets::ItemStackRequestActionBeaconPayment {
 primary_effect_id: primary_effect_id.0.try_into().ok()?,
 secondary_effect_id: secondary_effect_id.0.try_into().ok()?,
 }),
-sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::MineBlock { hotbar_slot,predicted_durability,stack_id, } => crate::pumpkin::plugin::bedrock_packets::ItemStackRequestAction::MineBlock(crate::pumpkin::plugin::bedrock_packets::ItemStackRequestActionMineBlock {
+sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::MineBlock { hotbar_slot,predicted_durability,stack_id, } => crate::sculith::plugin::bedrock_packets::ItemStackRequestAction::MineBlock(crate::sculith::plugin::bedrock_packets::ItemStackRequestActionMineBlock {
 hotbar_slot: hotbar_slot.0.try_into().ok()?,
 predicted_durability: predicted_durability.0.try_into().ok()?,
 stack_id: stack_id.0.try_into().ok()?,
 }),
-sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::CraftRecipe { recipe_id,repetitions, } => crate::pumpkin::plugin::bedrock_packets::ItemStackRequestAction::CraftRecipe(crate::pumpkin::plugin::bedrock_packets::ItemStackRequestActionCraftRecipe {
+sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::CraftRecipe { recipe_id,repetitions, } => crate::sculith::plugin::bedrock_packets::ItemStackRequestAction::CraftRecipe(crate::sculith::plugin::bedrock_packets::ItemStackRequestActionCraftRecipe {
 recipe_id: recipe_id.0 as _,
 repetitions: repetitions.try_into().ok()?,
 }),
-sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::CraftRecipeAuto { recipe_id,repetitions, } => crate::pumpkin::plugin::bedrock_packets::ItemStackRequestAction::CraftRecipeAuto(crate::pumpkin::plugin::bedrock_packets::ItemStackRequestActionCraftRecipeAuto {
+sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::CraftRecipeAuto { recipe_id,repetitions, } => crate::sculith::plugin::bedrock_packets::ItemStackRequestAction::CraftRecipeAuto(crate::sculith::plugin::bedrock_packets::ItemStackRequestActionCraftRecipeAuto {
 recipe_id: recipe_id.0 as _,
 repetitions: repetitions.try_into().ok()?,
 }),
-sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::CraftCreative { creative_item_id,repetitions, } => crate::pumpkin::plugin::bedrock_packets::ItemStackRequestAction::CraftCreative(crate::pumpkin::plugin::bedrock_packets::ItemStackRequestActionCraftCreative {
+sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::CraftCreative { creative_item_id,repetitions, } => crate::sculith::plugin::bedrock_packets::ItemStackRequestAction::CraftCreative(crate::sculith::plugin::bedrock_packets::ItemStackRequestActionCraftCreative {
 creative_item_id: creative_item_id.0 as _,
 repetitions: repetitions.try_into().ok()?,
 }),
-sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::Optional { recipe_id,filter_string_index, } => crate::pumpkin::plugin::bedrock_packets::ItemStackRequestAction::Optional(crate::pumpkin::plugin::bedrock_packets::ItemStackRequestActionOptional {
+sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::Optional { recipe_id,filter_string_index, } => crate::sculith::plugin::bedrock_packets::ItemStackRequestAction::Optional(crate::sculith::plugin::bedrock_packets::ItemStackRequestActionOptional {
 recipe_id: recipe_id.0 as _,
 filter_string_index: filter_string_index.try_into().ok()?,
 }),
-sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::Grindstone { recipe_id,repair_cost,repetitions, } => crate::pumpkin::plugin::bedrock_packets::ItemStackRequestAction::Grindstone(crate::pumpkin::plugin::bedrock_packets::ItemStackRequestActionGrindstone {
+sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::Grindstone { recipe_id,repair_cost,repetitions, } => crate::sculith::plugin::bedrock_packets::ItemStackRequestAction::Grindstone(crate::sculith::plugin::bedrock_packets::ItemStackRequestActionGrindstone {
 recipe_id: recipe_id.0 as _,
 repair_cost: repair_cost.0.try_into().ok()?,
 repetitions: repetitions.try_into().ok()?,
 }),
-sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::Loom { pattern_id,repetitions, } => crate::pumpkin::plugin::bedrock_packets::ItemStackRequestAction::Loom(crate::pumpkin::plugin::bedrock_packets::ItemStackRequestActionLoom {
+sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::Loom { pattern_id,repetitions, } => crate::sculith::plugin::bedrock_packets::ItemStackRequestAction::Loom(crate::sculith::plugin::bedrock_packets::ItemStackRequestActionLoom {
 pattern_id: pattern_id.into(),
 repetitions: repetitions.try_into().ok()?,
 }),
-sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::CraftReserved { reserved_id,repetitions, } => crate::pumpkin::plugin::bedrock_packets::ItemStackRequestAction::CraftReserved(crate::pumpkin::plugin::bedrock_packets::ItemStackRequestActionCraftReserved {
+sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::CraftReserved { reserved_id,repetitions, } => crate::sculith::plugin::bedrock_packets::ItemStackRequestAction::CraftReserved(crate::sculith::plugin::bedrock_packets::ItemStackRequestActionCraftReserved {
 reserved_id: reserved_id.into(),
 repetitions: repetitions.try_into().ok()?,
 }),
-sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::CraftNonImplemented => crate::pumpkin::plugin::bedrock_packets::ItemStackRequestAction::CraftNonImplemented,
-sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::CraftResultsDeprecated { result_items,times_crafted, } => crate::pumpkin::plugin::bedrock_packets::ItemStackRequestAction::CraftResultsDeprecated(crate::pumpkin::plugin::bedrock_packets::ItemStackRequestActionCraftResultsDeprecated {
+sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::CraftNonImplemented => crate::sculith::plugin::bedrock_packets::ItemStackRequestAction::CraftNonImplemented,
+sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction::CraftResultsDeprecated { result_items,times_crafted, } => crate::sculith::plugin::bedrock_packets::ItemStackRequestAction::CraftResultsDeprecated(crate::sculith::plugin::bedrock_packets::ItemStackRequestActionCraftResultsDeprecated {
 result_items: result_items.into_iter().map(|element| Some(project_bedrock_stack_request_item(element)?)).collect::<Option<Vec<_>>>()?,
 times_crafted: times_crafted.try_into().ok()?,
 }),
@@ -6890,10 +6890,10 @@ times_crafted: times_crafted.try_into().ok()?,
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_item_stack_request_slot_info(
     value: sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestSlotInfo,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::ItemStackRequestSlotInfo> {
+) -> Option<crate::sculith::plugin::bedrock_packets::ItemStackRequestSlotInfo> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::ItemStackRequestSlotInfo {
+        crate::sculith::plugin::bedrock_packets::ItemStackRequestSlotInfo {
             container_name: project_bedrock_full_container_name(record_value.container_name)?,
             slot_id: record_value.slot_id.try_into().ok()?,
             stack_id: record_value.stack_id.try_into().ok()?,
@@ -6904,10 +6904,10 @@ fn project_bedrock_item_stack_request_slot_info(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_item_stack_response_container_info(
     value: sculith_protocol::bedrock::client::item_stack_response::ItemStackResponseContainerInfo,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::ItemStackResponseContainerInfo> {
+) -> Option<crate::sculith::plugin::bedrock_packets::ItemStackResponseContainerInfo> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::ItemStackResponseContainerInfo {
+        crate::sculith::plugin::bedrock_packets::ItemStackResponseContainerInfo {
             full_container_name: project_bedrock_full_container_name(
                 record_value.full_container_name,
             )?,
@@ -6923,10 +6923,10 @@ fn project_bedrock_item_stack_response_container_info(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_item_stack_response_info(
     value: sculith_protocol::bedrock::client::item_stack_response::ItemStackResponseInfo,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::ItemStackResponseInfo> {
+) -> Option<crate::sculith::plugin::bedrock_packets::ItemStackResponseInfo> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::ItemStackResponseInfo {
+        crate::sculith::plugin::bedrock_packets::ItemStackResponseInfo {
             result: record_value.result.try_into().ok()?,
             client_request_id: record_value.client_request_id.0.try_into().ok()?,
             containers: record_value
@@ -6941,10 +6941,10 @@ fn project_bedrock_item_stack_response_info(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_item_stack_response_slot_info(
     value: sculith_protocol::bedrock::client::item_stack_response::ItemStackResponseSlotInfo,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::ItemStackResponseSlotInfo> {
+) -> Option<crate::sculith::plugin::bedrock_packets::ItemStackResponseSlotInfo> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::ItemStackResponseSlotInfo {
+        crate::sculith::plugin::bedrock_packets::ItemStackResponseSlotInfo {
             requested_slot: record_value.requested_slot.try_into().ok()?,
             slot: record_value.slot.try_into().ok()?,
             amount: record_value.amount.try_into().ok()?,
@@ -6959,10 +6959,10 @@ fn project_bedrock_item_stack_response_slot_info(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_item_stack_wrapper(
     value: sculith_protocol::bedrock::network_item::ItemStackWrapper,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::ItemStackWrapper> {
+) -> Option<crate::sculith::plugin::bedrock_packets::ItemStackWrapper> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::ItemStackWrapper {
+        crate::sculith::plugin::bedrock_packets::ItemStackWrapper {
             id: record_value.id.try_into().ok()?,
             stack_size: record_value.stack_size.try_into().ok()?,
             aux_value: record_value.aux_value.0 as _,
@@ -6991,10 +6991,10 @@ fn project_bedrock_item_stack_wrapper(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_legacy_set_item_slot(
     value: sculith_protocol::bedrock::server::inventory_transaction::LegacySetItemSlot,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::LegacySetItemSlot> {
+) -> Option<crate::sculith::plugin::bedrock_packets::LegacySetItemSlot> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::LegacySetItemSlot {
+        crate::sculith::plugin::bedrock_packets::LegacySetItemSlot {
             container_id: record_value.container_id.try_into().ok()?,
             slots: record_value.slots,
         }
@@ -7004,10 +7004,10 @@ fn project_bedrock_legacy_set_item_slot(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_level_settings(
     value: sculith_protocol::bedrock::client::start_game::LevelSettings,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::LevelSettings> {
+) -> Option<crate::sculith::plugin::bedrock_packets::LevelSettings> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::LevelSettings {
+        crate::sculith::plugin::bedrock_packets::LevelSettings {
             seed: record_value.seed as _,
             spawn_biome_type: record_value.spawn_biome_type.try_into().ok()?,
             custom_biome_name: record_value.custom_biome_name.into(),
@@ -7117,20 +7117,20 @@ fn project_bedrock_level_settings(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_loading_screen_packet_type(
     value: sculith_protocol::bedrock::server::loading_screen::LoadingScreenPacketType,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::LoadingScreenPacketType> {
+) -> Option<crate::sculith::plugin::bedrock_packets::LoadingScreenPacketType> {
     Some(match value {
-sculith_protocol::bedrock::server::loading_screen::LoadingScreenPacketType::StartLoadingScreen => crate::pumpkin::plugin::bedrock_packets::LoadingScreenPacketType::StartLoadingScreen,
-sculith_protocol::bedrock::server::loading_screen::LoadingScreenPacketType::EndLoadingScreen => crate::pumpkin::plugin::bedrock_packets::LoadingScreenPacketType::EndLoadingScreen,
+sculith_protocol::bedrock::server::loading_screen::LoadingScreenPacketType::StartLoadingScreen => crate::sculith::plugin::bedrock_packets::LoadingScreenPacketType::StartLoadingScreen,
+sculith_protocol::bedrock::server::loading_screen::LoadingScreenPacketType::EndLoadingScreen => crate::sculith::plugin::bedrock_packets::LoadingScreenPacketType::EndLoadingScreen,
 })
 }
 
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_matchmaking_state_options(
     value: sculith_protocol::bedrock::client::matchmaking_state::MatchmakingStateOptions,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::MatchmakingStateOptions> {
+) -> Option<crate::sculith::plugin::bedrock_packets::MatchmakingStateOptions> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::MatchmakingStateOptions {
+        crate::sculith::plugin::bedrock_packets::MatchmakingStateOptions {
             triggering_player_name: record_value
                 .triggering_player_name
                 .as_ref()
@@ -7145,46 +7145,46 @@ fn project_bedrock_matchmaking_state_options(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_metadata_value(
     value: sculith_protocol::bedrock::client::set_actor_data::MetadataValue,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::MetadataValue> {
+) -> Option<crate::sculith::plugin::bedrock_packets::MetadataValue> {
     Some(match value {
         sculith_protocol::bedrock::client::set_actor_data::MetadataValue::Byte(element_0) => {
-            crate::pumpkin::plugin::bedrock_packets::MetadataValue::Byte(element_0)
+            crate::sculith::plugin::bedrock_packets::MetadataValue::Byte(element_0)
         }
         sculith_protocol::bedrock::client::set_actor_data::MetadataValue::Short(element_0) => {
-            crate::pumpkin::plugin::bedrock_packets::MetadataValue::Short(
+            crate::sculith::plugin::bedrock_packets::MetadataValue::Short(
                 element_0.try_into().ok()?,
             )
         }
         sculith_protocol::bedrock::client::set_actor_data::MetadataValue::Int(element_0) => {
-            crate::pumpkin::plugin::bedrock_packets::MetadataValue::Int(element_0.try_into().ok()?)
+            crate::sculith::plugin::bedrock_packets::MetadataValue::Int(element_0.try_into().ok()?)
         }
         sculith_protocol::bedrock::client::set_actor_data::MetadataValue::Float(element_0) => {
-            crate::pumpkin::plugin::bedrock_packets::MetadataValue::Float(
+            crate::sculith::plugin::bedrock_packets::MetadataValue::Float(
                 element_0.try_into().ok()?,
             )
         }
         sculith_protocol::bedrock::client::set_actor_data::MetadataValue::String(element_0) => {
-            crate::pumpkin::plugin::bedrock_packets::MetadataValue::String(element_0.into())
+            crate::sculith::plugin::bedrock_packets::MetadataValue::String(element_0.into())
         }
         sculith_protocol::bedrock::client::set_actor_data::MetadataValue::CompoundTag(
             element_0,
-        ) => crate::pumpkin::plugin::bedrock_packets::MetadataValue::CompoundTag(
+        ) => crate::sculith::plugin::bedrock_packets::MetadataValue::CompoundTag(
             crate::common::to_wit_nbt_tree(sculith_nbt::tag::NbtTag::Compound(element_0)),
         ),
         sculith_protocol::bedrock::client::set_actor_data::MetadataValue::ItemPos(element_0) => {
-            crate::pumpkin::plugin::bedrock_packets::MetadataValue::ItemPos((
+            crate::sculith::plugin::bedrock_packets::MetadataValue::ItemPos((
                 element_0.0.x,
                 element_0.0.y,
                 element_0.0.z,
             ))
         }
         sculith_protocol::bedrock::client::set_actor_data::MetadataValue::Int64(element_0) => {
-            crate::pumpkin::plugin::bedrock_packets::MetadataValue::Int64(
+            crate::sculith::plugin::bedrock_packets::MetadataValue::Int64(
                 element_0.try_into().ok()?,
             )
         }
         sculith_protocol::bedrock::client::set_actor_data::MetadataValue::Vec3(element_0) => {
-            crate::pumpkin::plugin::bedrock_packets::MetadataValue::Vec3((
+            crate::sculith::plugin::bedrock_packets::MetadataValue::Vec3((
                 element_0.x as _,
                 element_0.y as _,
                 element_0.z as _,
@@ -7196,20 +7196,20 @@ fn project_bedrock_metadata_value(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_mismatch_transaction_data(
     value: sculith_protocol::bedrock::server::inventory_transaction::MismatchTransactionData,
-) -> Option<crate::pumpkin::plugin::common::InexpressibleHostType> {
+) -> Option<crate::sculith::plugin::common::InexpressibleHostType> {
     Some({
         let _ = value;
-        crate::pumpkin::plugin::common::InexpressibleHostType::Setinel
+        crate::sculith::plugin::common::InexpressibleHostType::Setinel
     })
 }
 
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_missing_blob_data(
     value: sculith_protocol::bedrock::client::client_cache_miss_response::MissingBlobData,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::MissingBlobData> {
+) -> Option<crate::sculith::plugin::bedrock_packets::MissingBlobData> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::MissingBlobData {
+        crate::sculith::plugin::bedrock_packets::MissingBlobData {
             blob_id: record_value.blob_id as _,
             blob_data: record_value.blob_data.to_vec(),
         }
@@ -7219,10 +7219,10 @@ fn project_bedrock_missing_blob_data(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_network_item_descriptor(
     value: sculith_protocol::bedrock::network_item::NetworkItemDescriptor,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::NetworkItemDescriptor> {
+) -> Option<crate::sculith::plugin::bedrock_packets::NetworkItemDescriptor> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::NetworkItemDescriptor {
+        crate::sculith::plugin::bedrock_packets::NetworkItemDescriptor {
             id: record_value.id.0.try_into().ok()?,
             stack_size: record_value.stack_size.try_into().ok()?,
             aux_value: record_value.aux_value.0 as _,
@@ -7248,10 +7248,10 @@ fn project_bedrock_network_item_descriptor(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_network_item_stack_descriptor(
     value: sculith_protocol::bedrock::network_item::NetworkItemStackDescriptor,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::NetworkItemStackDescriptor> {
+) -> Option<crate::sculith::plugin::bedrock_packets::NetworkItemStackDescriptor> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::NetworkItemStackDescriptor {
+        crate::sculith::plugin::bedrock_packets::NetworkItemStackDescriptor {
             id: record_value.id.try_into().ok()?,
             stack_size: record_value.stack_size.try_into().ok()?,
             aux_value: record_value.aux_value.0 as _,
@@ -7267,20 +7267,20 @@ fn project_bedrock_network_item_stack_descriptor(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_normal_transaction_data(
     value: sculith_protocol::bedrock::server::inventory_transaction::NormalTransactionData,
-) -> Option<crate::pumpkin::plugin::common::InexpressibleHostType> {
+) -> Option<crate::sculith::plugin::common::InexpressibleHostType> {
     Some({
         let _ = value;
-        crate::pumpkin::plugin::common::InexpressibleHostType::Setinel
+        crate::sculith::plugin::common::InexpressibleHostType::Setinel
     })
 }
 
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_overload_data(
     value: sculith_protocol::bedrock::client::available_commands::OverloadData,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::OverloadData> {
+) -> Option<crate::sculith::plugin::bedrock_packets::OverloadData> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::OverloadData {
+        crate::sculith::plugin::bedrock_packets::OverloadData {
             is_chaining: record_value.is_chaining.try_into().ok()?,
             parameter_data: record_value
                 .parameter_data
@@ -7294,11 +7294,11 @@ fn project_bedrock_overload_data(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_pack_id_version(
     value: sculith_protocol::bedrock::client::resource_packs_info::PackIdVersion,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::PackIdVersion> {
+) -> Option<crate::sculith::plugin::bedrock_packets::PackIdVersion> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::PackIdVersion {
-            pack_uuid: <crate::pumpkin::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(
+        crate::sculith::plugin::bedrock_packets::PackIdVersion {
+            pack_uuid: <crate::sculith::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(
                 &record_value.pack_uuid,
             ),
             pack_version: record_value.pack_version.into(),
@@ -7309,10 +7309,10 @@ fn project_bedrock_pack_id_version(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_pack_info_data(
     value: sculith_protocol::bedrock::client::resource_packs_info::PackInfoData,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::PackInfoData> {
+) -> Option<crate::sculith::plugin::bedrock_packets::PackInfoData> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::PackInfoData {
+        crate::sculith::plugin::bedrock_packets::PackInfoData {
             pack_id_version: project_bedrock_pack_id_version(record_value.pack_id_version)?,
             pack_size: record_value.pack_size as _,
             content_key: record_value.content_key.into(),
@@ -7329,10 +7329,10 @@ fn project_bedrock_pack_info_data(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_pack_instance_id(
     value: sculith_protocol::bedrock::client::resource_pack_stack::PackInstanceId,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::PackInstanceId> {
+) -> Option<crate::sculith::plugin::bedrock_packets::PackInstanceId> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::PackInstanceId {
+        crate::sculith::plugin::bedrock_packets::PackInstanceId {
             pack_id: record_value.pack_id.into(),
             version: record_value.version.into(),
             sub_pack_name: record_value.sub_pack_name.into(),
@@ -7343,10 +7343,10 @@ fn project_bedrock_pack_instance_id(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_param_data(
     value: sculith_protocol::bedrock::client::available_commands::ParamData,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::ParamData> {
+) -> Option<crate::sculith::plugin::bedrock_packets::ParamData> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::ParamData {
+        crate::sculith::plugin::bedrock_packets::ParamData {
             name: record_value.name.into(),
             parse_symbol: record_value.parse_symbol as _,
             is_optional: record_value.is_optional.try_into().ok()?,
@@ -7358,10 +7358,10 @@ fn project_bedrock_param_data(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_passenger_of_block_data(
     value: sculith_protocol::bedrock::client::set_passenger_of_block::PassengerOfBlockData,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::PassengerOfBlockData> {
+) -> Option<crate::sculith::plugin::bedrock_packets::PassengerOfBlockData> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::PassengerOfBlockData {
+        crate::sculith::plugin::bedrock_packets::PassengerOfBlockData {
             block_position: (
                 record_value.block_position.0.x,
                 record_value.block_position.0.y,
@@ -7382,13 +7382,13 @@ fn project_bedrock_passenger_of_block_data(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_persona_piece(
     value: sculith_protocol::bedrock::client::player_list::PersonaPiece,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::PersonaPiece> {
+) -> Option<crate::sculith::plugin::bedrock_packets::PersonaPiece> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::PersonaPiece {
+        crate::sculith::plugin::bedrock_packets::PersonaPiece {
             piece_id: record_value.piece_id.into(),
             piece_type: record_value.piece_type.try_into().ok()?,
-            pack_id: <crate::pumpkin::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(
+            pack_id: <crate::sculith::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(
                 &record_value.pack_id,
             ),
             is_default: record_value.is_default.try_into().ok()?,
@@ -7400,10 +7400,10 @@ fn project_bedrock_persona_piece(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_piece_tint_color(
     value: sculith_protocol::bedrock::client::player_list::PieceTintColor,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::PieceTintColor> {
+) -> Option<crate::sculith::plugin::bedrock_packets::PieceTintColor> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::PieceTintColor {
+        crate::sculith::plugin::bedrock_packets::PieceTintColor {
             piece_type: record_value.piece_type.into(),
             colors: record_value
                 .colors
@@ -7417,59 +7417,59 @@ fn project_bedrock_piece_tint_color(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_player_action_type(
     value: sculith_protocol::bedrock::server::player_action::PlayerActionType,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::PlayerActionType> {
+) -> Option<crate::sculith::plugin::bedrock_packets::PlayerActionType> {
     Some(match value {
-sculith_protocol::bedrock::server::player_action::PlayerActionType::Unknown => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::Unknown,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::StartDestroyBlock => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::StartDestroyBlock,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::AbortDestroyBlock => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::AbortDestroyBlock,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::StopDestroyBlock => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::StopDestroyBlock,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::GetUpdatedBlock => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::GetUpdatedBlock,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::DropItem => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::DropItem,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::StartSleeping => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::StartSleeping,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::StopSleeping => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::StopSleeping,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::Respawn => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::Respawn,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::StartJump => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::StartJump,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::StartSprinting => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::StartSprinting,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::StopSprinting => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::StopSprinting,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::StartSneaking => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::StartSneaking,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::StopSneaking => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::StopSneaking,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::CreativeDestroyBlock => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::CreativeDestroyBlock,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::ChangeDimensionAck => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::ChangeDimensionAck,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::StartGliding => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::StartGliding,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::StopGliding => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::StopGliding,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::DenyDestroyBlock => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::DenyDestroyBlock,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::CrackBlock => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::CrackBlock,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::ChangeSkin => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::ChangeSkin,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::UpdatedEnchantingSeed => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::UpdatedEnchantingSeed,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::StartSwimming => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::StartSwimming,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::StopSwimming => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::StopSwimming,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::StartSpinAttack => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::StartSpinAttack,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::StopSpinAttack => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::StopSpinAttack,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::InteractWithBlock => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::InteractWithBlock,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::PredictDestroyBlock => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::PredictDestroyBlock,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::ContinueDestroyBlock => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::ContinueDestroyBlock,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::StartItemUseOn => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::StartItemUseOn,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::StopItemUseOn => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::StopItemUseOn,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::HandledTeleport => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::HandledTeleport,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::MissedSwing => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::MissedSwing,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::StartCrawling => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::StartCrawling,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::StopCrawling => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::StopCrawling,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::StartFlying => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::StartFlying,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::StopFlying => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::StopFlying,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::ClientAckServerData => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::ClientAckServerData,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::StartUsingItem => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::StartUsingItem,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::InternalUpdate => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::InternalUpdate,
-sculith_protocol::bedrock::server::player_action::PlayerActionType::Count => crate::pumpkin::plugin::bedrock_packets::PlayerActionType::Count,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::Unknown => crate::sculith::plugin::bedrock_packets::PlayerActionType::Unknown,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::StartDestroyBlock => crate::sculith::plugin::bedrock_packets::PlayerActionType::StartDestroyBlock,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::AbortDestroyBlock => crate::sculith::plugin::bedrock_packets::PlayerActionType::AbortDestroyBlock,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::StopDestroyBlock => crate::sculith::plugin::bedrock_packets::PlayerActionType::StopDestroyBlock,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::GetUpdatedBlock => crate::sculith::plugin::bedrock_packets::PlayerActionType::GetUpdatedBlock,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::DropItem => crate::sculith::plugin::bedrock_packets::PlayerActionType::DropItem,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::StartSleeping => crate::sculith::plugin::bedrock_packets::PlayerActionType::StartSleeping,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::StopSleeping => crate::sculith::plugin::bedrock_packets::PlayerActionType::StopSleeping,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::Respawn => crate::sculith::plugin::bedrock_packets::PlayerActionType::Respawn,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::StartJump => crate::sculith::plugin::bedrock_packets::PlayerActionType::StartJump,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::StartSprinting => crate::sculith::plugin::bedrock_packets::PlayerActionType::StartSprinting,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::StopSprinting => crate::sculith::plugin::bedrock_packets::PlayerActionType::StopSprinting,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::StartSneaking => crate::sculith::plugin::bedrock_packets::PlayerActionType::StartSneaking,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::StopSneaking => crate::sculith::plugin::bedrock_packets::PlayerActionType::StopSneaking,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::CreativeDestroyBlock => crate::sculith::plugin::bedrock_packets::PlayerActionType::CreativeDestroyBlock,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::ChangeDimensionAck => crate::sculith::plugin::bedrock_packets::PlayerActionType::ChangeDimensionAck,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::StartGliding => crate::sculith::plugin::bedrock_packets::PlayerActionType::StartGliding,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::StopGliding => crate::sculith::plugin::bedrock_packets::PlayerActionType::StopGliding,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::DenyDestroyBlock => crate::sculith::plugin::bedrock_packets::PlayerActionType::DenyDestroyBlock,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::CrackBlock => crate::sculith::plugin::bedrock_packets::PlayerActionType::CrackBlock,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::ChangeSkin => crate::sculith::plugin::bedrock_packets::PlayerActionType::ChangeSkin,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::UpdatedEnchantingSeed => crate::sculith::plugin::bedrock_packets::PlayerActionType::UpdatedEnchantingSeed,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::StartSwimming => crate::sculith::plugin::bedrock_packets::PlayerActionType::StartSwimming,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::StopSwimming => crate::sculith::plugin::bedrock_packets::PlayerActionType::StopSwimming,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::StartSpinAttack => crate::sculith::plugin::bedrock_packets::PlayerActionType::StartSpinAttack,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::StopSpinAttack => crate::sculith::plugin::bedrock_packets::PlayerActionType::StopSpinAttack,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::InteractWithBlock => crate::sculith::plugin::bedrock_packets::PlayerActionType::InteractWithBlock,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::PredictDestroyBlock => crate::sculith::plugin::bedrock_packets::PlayerActionType::PredictDestroyBlock,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::ContinueDestroyBlock => crate::sculith::plugin::bedrock_packets::PlayerActionType::ContinueDestroyBlock,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::StartItemUseOn => crate::sculith::plugin::bedrock_packets::PlayerActionType::StartItemUseOn,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::StopItemUseOn => crate::sculith::plugin::bedrock_packets::PlayerActionType::StopItemUseOn,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::HandledTeleport => crate::sculith::plugin::bedrock_packets::PlayerActionType::HandledTeleport,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::MissedSwing => crate::sculith::plugin::bedrock_packets::PlayerActionType::MissedSwing,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::StartCrawling => crate::sculith::plugin::bedrock_packets::PlayerActionType::StartCrawling,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::StopCrawling => crate::sculith::plugin::bedrock_packets::PlayerActionType::StopCrawling,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::StartFlying => crate::sculith::plugin::bedrock_packets::PlayerActionType::StartFlying,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::StopFlying => crate::sculith::plugin::bedrock_packets::PlayerActionType::StopFlying,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::ClientAckServerData => crate::sculith::plugin::bedrock_packets::PlayerActionType::ClientAckServerData,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::StartUsingItem => crate::sculith::plugin::bedrock_packets::PlayerActionType::StartUsingItem,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::InternalUpdate => crate::sculith::plugin::bedrock_packets::PlayerActionType::InternalUpdate,
+sculith_protocol::bedrock::server::player_action::PlayerActionType::Count => crate::sculith::plugin::bedrock_packets::PlayerActionType::Count,
 })
 }
 
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_player_block_action(
     value: sculith_protocol::bedrock::server::player_auth_input::PlayerBlockAction,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::PlayerBlockAction> {
+) -> Option<crate::sculith::plugin::bedrock_packets::PlayerBlockAction> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::PlayerBlockAction {
+        crate::sculith::plugin::bedrock_packets::PlayerBlockAction {
             action: project_bedrock_player_action_type(record_value.action)?,
             block_pos: (
                 record_value.block_pos.0.x,
@@ -7484,10 +7484,10 @@ fn project_bedrock_player_block_action(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_player_inventory_action(
     value: sculith_protocol::bedrock::server::player_auth_input::PlayerInventoryAction,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::PlayerInventoryAction> {
+) -> Option<crate::sculith::plugin::bedrock_packets::PlayerInventoryAction> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::PlayerInventoryAction {
+        crate::sculith::plugin::bedrock_packets::PlayerInventoryAction {
             legacy_request_id: record_value.legacy_request_id.0.try_into().ok()?,
             legacy_slots: record_value
                 .legacy_slots
@@ -7507,17 +7507,17 @@ fn project_bedrock_player_inventory_action(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_player_list_change(
     value: sculith_protocol::bedrock::client::player_list::PlayerListChange,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::PlayerListChange> {
+) -> Option<crate::sculith::plugin::bedrock_packets::PlayerListChange> {
     Some(match value {
         sculith_protocol::bedrock::client::player_list::PlayerListChange::Add(element_0) => {
-            crate::pumpkin::plugin::bedrock_packets::PlayerListChange::Add({
+            crate::sculith::plugin::bedrock_packets::PlayerListChange::Add({
                 let unboxed = *element_0;
                 project_bedrock_player_list_entry(unboxed)?
             })
         }
         sculith_protocol::bedrock::client::player_list::PlayerListChange::Remove(element_0) => {
-            crate::pumpkin::plugin::bedrock_packets::PlayerListChange::Remove(
-                <crate::pumpkin::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(&element_0),
+            crate::sculith::plugin::bedrock_packets::PlayerListChange::Remove(
+                <crate::sculith::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(&element_0),
             )
         }
     })
@@ -7526,11 +7526,11 @@ fn project_bedrock_player_list_change(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_player_list_entry(
     value: sculith_protocol::bedrock::client::player_list::PlayerListEntry,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::PlayerListEntry> {
+) -> Option<crate::sculith::plugin::bedrock_packets::PlayerListEntry> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::PlayerListEntry {
-            uuid: <crate::pumpkin::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(
+        crate::sculith::plugin::bedrock_packets::PlayerListEntry {
+            uuid: <crate::sculith::plugin::uuid::Uuid as crate::uuid::UuidExt>::to_wit(
                 &record_value.uuid,
             ),
             entity_unique_id: record_value.entity_unique_id.0.try_into().ok()?,
@@ -7554,19 +7554,19 @@ fn project_bedrock_player_list_entry(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_player_permission_level(
     value: sculith_protocol::bedrock::client::common::PlayerPermissionLevel,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::PlayerPermissionLevel> {
+) -> Option<crate::sculith::plugin::bedrock_packets::PlayerPermissionLevel> {
     Some(match value {
         sculith_protocol::bedrock::client::common::PlayerPermissionLevel::Visitor => {
-            crate::pumpkin::plugin::bedrock_packets::PlayerPermissionLevel::Visitor
+            crate::sculith::plugin::bedrock_packets::PlayerPermissionLevel::Visitor
         }
         sculith_protocol::bedrock::client::common::PlayerPermissionLevel::Member => {
-            crate::pumpkin::plugin::bedrock_packets::PlayerPermissionLevel::Member
+            crate::sculith::plugin::bedrock_packets::PlayerPermissionLevel::Member
         }
         sculith_protocol::bedrock::client::common::PlayerPermissionLevel::Operator => {
-            crate::pumpkin::plugin::bedrock_packets::PlayerPermissionLevel::Operator
+            crate::sculith::plugin::bedrock_packets::PlayerPermissionLevel::Operator
         }
         sculith_protocol::bedrock::client::common::PlayerPermissionLevel::Custom => {
-            crate::pumpkin::plugin::bedrock_packets::PlayerPermissionLevel::Custom
+            crate::sculith::plugin::bedrock_packets::PlayerPermissionLevel::Custom
         }
     })
 }
@@ -7574,10 +7574,10 @@ fn project_bedrock_player_permission_level(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_presence_info(
     value: sculith_protocol::bedrock::client::start_game::PresenceInfo,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::PresenceInfo> {
+) -> Option<crate::sculith::plugin::bedrock_packets::PresenceInfo> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::PresenceInfo {
+        crate::sculith::plugin::bedrock_packets::PresenceInfo {
             rich_presence_id: record_value
                 .rich_presence_id
                 .as_ref()
@@ -7589,10 +7589,10 @@ fn project_bedrock_presence_info(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_property_sync_data(
     value: sculith_protocol::bedrock::client::set_actor_data::PropertySyncData,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::PropertySyncData> {
+) -> Option<crate::sculith::plugin::bedrock_packets::PropertySyncData> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::PropertySyncData {
+        crate::sculith::plugin::bedrock_packets::PropertySyncData {
             int_entries_list: {
                 let mut entries = record_value
                     .int_entries_list
@@ -7622,27 +7622,27 @@ fn project_bedrock_property_sync_data(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_recipe_item_descriptor(
     value: sculith_protocol::bedrock::client::crafting_data::RecipeItemDescriptor,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::RecipeItemDescriptor> {
+) -> Option<crate::sculith::plugin::bedrock_packets::RecipeItemDescriptor> {
     Some(match value {
         sculith_protocol::bedrock::client::crafting_data::RecipeItemDescriptor::Empty => {
-            crate::pumpkin::plugin::bedrock_packets::RecipeItemDescriptor::Empty
+            crate::sculith::plugin::bedrock_packets::RecipeItemDescriptor::Empty
         }
         sculith_protocol::bedrock::client::crafting_data::RecipeItemDescriptor::Item {
             identifier,
             metadata_value,
-        } => crate::pumpkin::plugin::bedrock_packets::RecipeItemDescriptor::Item(
-            crate::pumpkin::plugin::bedrock_packets::RecipeItemDescriptorItem {
+        } => crate::sculith::plugin::bedrock_packets::RecipeItemDescriptor::Item(
+            crate::sculith::plugin::bedrock_packets::RecipeItemDescriptorItem {
                 identifier: identifier.into(),
                 metadata_value: metadata_value.try_into().ok()?,
             },
         ),
         sculith_protocol::bedrock::client::crafting_data::RecipeItemDescriptor::Tag(element_0) => {
-            crate::pumpkin::plugin::bedrock_packets::RecipeItemDescriptor::Tag(element_0.into())
+            crate::sculith::plugin::bedrock_packets::RecipeItemDescriptor::Tag(element_0.into())
         }
         sculith_protocol::bedrock::client::crafting_data::RecipeItemDescriptor::Molang(
             element_0,
         ) => {
-            crate::pumpkin::plugin::bedrock_packets::RecipeItemDescriptor::Molang(element_0.into())
+            crate::sculith::plugin::bedrock_packets::RecipeItemDescriptor::Molang(element_0.into())
         }
     })
 }
@@ -7650,10 +7650,10 @@ fn project_bedrock_recipe_item_descriptor(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_recipe_unlock_requirement(
     value: sculith_protocol::bedrock::client::crafting_data::RecipeUnlockRequirement,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::RecipeUnlockRequirement> {
+) -> Option<crate::sculith::plugin::bedrock_packets::RecipeUnlockRequirement> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::RecipeUnlockRequirement {
+        crate::sculith::plugin::bedrock_packets::RecipeUnlockRequirement {
             context: record_value.context.try_into().ok()?,
             ingredients: record_value.ingredients.map_or(Some(None), |element| {
                 Some(Some(
@@ -7670,10 +7670,10 @@ fn project_bedrock_recipe_unlock_requirement(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_registered_item(
     value: sculith_protocol::bedrock::client::item_registry::RegisteredItem,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::RegisteredItem> {
+) -> Option<crate::sculith::plugin::bedrock_packets::RegisteredItem> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::RegisteredItem {
+        crate::sculith::plugin::bedrock_packets::RegisteredItem {
             item_name: record_value.item_name.into(),
             item_id: record_value.item_id.try_into().ok()?,
             is_component_based: record_value.is_component_based.try_into().ok()?,
@@ -7688,10 +7688,10 @@ fn project_bedrock_registered_item(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_release_item_transaction_data(
     value: sculith_protocol::bedrock::server::inventory_transaction::ReleaseItemTransactionData,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::ReleaseItemTransactionData> {
+) -> Option<crate::sculith::plugin::bedrock_packets::ReleaseItemTransactionData> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::ReleaseItemTransactionData {
+        crate::sculith::plugin::bedrock_packets::ReleaseItemTransactionData {
             action_type: record_value.action_type.0.try_into().ok()?,
             hot_bar_slot: record_value.hot_bar_slot.0.try_into().ok()?,
             item_in_hand: project_bedrock_network_item_descriptor(record_value.item_in_hand)?,
@@ -7708,16 +7708,16 @@ fn project_bedrock_release_item_transaction_data(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_respawn_state(
     value: sculith_protocol::bedrock::server::respawn::RespawnState,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::RespawnState> {
+) -> Option<crate::sculith::plugin::bedrock_packets::RespawnState> {
     Some(match value {
         sculith_protocol::bedrock::server::respawn::RespawnState::SearchingForSpawn => {
-            crate::pumpkin::plugin::bedrock_packets::RespawnState::SearchingForSpawn
+            crate::sculith::plugin::bedrock_packets::RespawnState::SearchingForSpawn
         }
         sculith_protocol::bedrock::server::respawn::RespawnState::ReadyToSpawn => {
-            crate::pumpkin::plugin::bedrock_packets::RespawnState::ReadyToSpawn
+            crate::sculith::plugin::bedrock_packets::RespawnState::ReadyToSpawn
         }
         sculith_protocol::bedrock::server::respawn::RespawnState::ClientReadyToSpawn => {
-            crate::pumpkin::plugin::bedrock_packets::RespawnState::ClientReadyToSpawn
+            crate::sculith::plugin::bedrock_packets::RespawnState::ClientReadyToSpawn
         }
     })
 }
@@ -7725,19 +7725,19 @@ fn project_bedrock_respawn_state(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_rule_value(
     value: sculith_protocol::bedrock::client::gamerules_changed::RuleValue,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::RuleValue> {
+) -> Option<crate::sculith::plugin::bedrock_packets::RuleValue> {
     Some(match value {
         sculith_protocol::bedrock::client::gamerules_changed::RuleValue::Null => {
-            crate::pumpkin::plugin::bedrock_packets::RuleValue::Null
+            crate::sculith::plugin::bedrock_packets::RuleValue::Null
         }
         sculith_protocol::bedrock::client::gamerules_changed::RuleValue::Boolean(element_0) => {
-            crate::pumpkin::plugin::bedrock_packets::RuleValue::Boolean(element_0.try_into().ok()?)
+            crate::sculith::plugin::bedrock_packets::RuleValue::Boolean(element_0.try_into().ok()?)
         }
         sculith_protocol::bedrock::client::gamerules_changed::RuleValue::Integer(element_0) => {
-            crate::pumpkin::plugin::bedrock_packets::RuleValue::Integer(element_0 as _)
+            crate::sculith::plugin::bedrock_packets::RuleValue::Integer(element_0 as _)
         }
         sculith_protocol::bedrock::client::gamerules_changed::RuleValue::Float(element_0) => {
-            crate::pumpkin::plugin::bedrock_packets::RuleValue::Float(element_0.try_into().ok()?)
+            crate::sculith::plugin::bedrock_packets::RuleValue::Float(element_0.try_into().ok()?)
         }
     })
 }
@@ -7745,10 +7745,10 @@ fn project_bedrock_rule_value(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_score_entry(
     value: sculith_protocol::bedrock::client::set_score::ScoreEntry,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::ScoreEntry> {
+) -> Option<crate::sculith::plugin::bedrock_packets::ScoreEntry> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::ScoreEntry {
+        crate::sculith::plugin::bedrock_packets::ScoreEntry {
             scoreboard_id: record_value.scoreboard_id.try_into().ok()?,
             objective_name: record_value.objective_name.into(),
             score: record_value.score.0.try_into().ok()?,
@@ -7762,10 +7762,10 @@ fn project_bedrock_score_entry(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_serialized_abilities_data(
     value: sculith_protocol::bedrock::client::common::SerializedAbilitiesData,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::SerializedAbilitiesData> {
+) -> Option<crate::sculith::plugin::bedrock_packets::SerializedAbilitiesData> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::SerializedAbilitiesData {
+        crate::sculith::plugin::bedrock_packets::SerializedAbilitiesData {
             target_player_raw_id: record_value.target_player_raw_id.try_into().ok()?,
             player_permissions: project_bedrock_player_permission_level(
                 record_value.player_permissions,
@@ -7789,10 +7789,10 @@ fn project_bedrock_serialized_abilities_data(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_serialized_abilities_data_serialized_layer(
     value: sculith_protocol::bedrock::client::common::SerializedAbilitiesDataSerializedLayer,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::SerializedAbilitiesDataSerializedLayer> {
+) -> Option<crate::sculith::plugin::bedrock_packets::SerializedAbilitiesDataSerializedLayer> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::SerializedAbilitiesDataSerializedLayer {
+        crate::sculith::plugin::bedrock_packets::SerializedAbilitiesDataSerializedLayer {
             serialized_layer: record_value.serialized_layer.try_into().ok()?,
             abilities_set: record_value.abilities_set as _,
             ability_value: record_value.ability_value as _,
@@ -7806,10 +7806,10 @@ fn project_bedrock_serialized_abilities_data_serialized_layer(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_server_join_information(
     value: sculith_protocol::bedrock::client::start_game::ServerJoinInformation,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::ServerJoinInformation> {
+) -> Option<crate::sculith::plugin::bedrock_packets::ServerJoinInformation> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::ServerJoinInformation {
+        crate::sculith::plugin::bedrock_packets::ServerJoinInformation {
             gathering: record_value.gathering.map_or(Some(None), |element| {
                 Some(Some(project_bedrock_gathering_join_info(element)?))
             })?,
@@ -7828,10 +7828,10 @@ fn project_bedrock_server_join_information(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_server_telemetry_data(
     value: sculith_protocol::bedrock::client::start_game::ServerTelemetryData,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::ServerTelemetryData> {
+) -> Option<crate::sculith::plugin::bedrock_packets::ServerTelemetryData> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::ServerTelemetryData {
+        crate::sculith::plugin::bedrock_packets::ServerTelemetryData {
             server_id: record_value.server_id.into(),
             scenario_id: record_value.scenario_id.into(),
             world_id: record_value.world_id.into(),
@@ -7843,10 +7843,10 @@ fn project_bedrock_server_telemetry_data(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_skin(
     value: sculith_protocol::bedrock::client::player_list::Skin,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::Skin> {
+) -> Option<crate::sculith::plugin::bedrock_packets::Skin> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::Skin {
+        crate::sculith::plugin::bedrock_packets::Skin {
             skin_id: record_value.skin_id.into(),
             play_fab_id: record_value.play_fab_id.into(),
             resource_patch: record_value.resource_patch,
@@ -7892,10 +7892,10 @@ fn project_bedrock_skin(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_skin_animation(
     value: sculith_protocol::bedrock::client::player_list::SkinAnimation,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::SkinAnimation> {
+) -> Option<crate::sculith::plugin::bedrock_packets::SkinAnimation> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::SkinAnimation {
+        crate::sculith::plugin::bedrock_packets::SkinAnimation {
             image_width: record_value.image_width as _,
             image_height: record_value.image_height as _,
             image_data: record_value.image_data,
@@ -7909,10 +7909,10 @@ fn project_bedrock_skin_animation(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_soft_enum_data(
     value: sculith_protocol::bedrock::client::available_commands::SoftEnumData,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::SoftEnumData> {
+) -> Option<crate::sculith::plugin::bedrock_packets::SoftEnumData> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::SoftEnumData {
+        crate::sculith::plugin::bedrock_packets::SoftEnumData {
             enum_name: record_value.enum_name.into(),
             enum_options: record_value
                 .enum_options
@@ -7926,13 +7926,13 @@ fn project_bedrock_soft_enum_data(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_spawn_position_type(
     value: sculith_protocol::bedrock::client::set_spawn_position::SpawnPositionType,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::SpawnPositionType> {
+) -> Option<crate::sculith::plugin::bedrock_packets::SpawnPositionType> {
     Some(match value {
         sculith_protocol::bedrock::client::set_spawn_position::SpawnPositionType::PlayerRespawn => {
-            crate::pumpkin::plugin::bedrock_packets::SpawnPositionType::PlayerRespawn
+            crate::sculith::plugin::bedrock_packets::SpawnPositionType::PlayerRespawn
         }
         sculith_protocol::bedrock::client::set_spawn_position::SpawnPositionType::WorldRespawn => {
-            crate::pumpkin::plugin::bedrock_packets::SpawnPositionType::WorldRespawn
+            crate::sculith::plugin::bedrock_packets::SpawnPositionType::WorldRespawn
         }
     })
 }
@@ -7940,10 +7940,10 @@ fn project_bedrock_spawn_position_type(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_stack_request_item(
     value: sculith_protocol::bedrock::server::item_stack_request::StackRequestItem,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::StackRequestItem> {
+) -> Option<crate::sculith::plugin::bedrock_packets::StackRequestItem> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::StackRequestItem {
+        crate::sculith::plugin::bedrock_packets::StackRequestItem {
             identifier: record_value.identifier.as_ref().map(ToString::to_string),
             metadata_value: record_value.metadata_value.0.try_into().ok()?,
             count: record_value.count.try_into().ok()?,
@@ -7956,10 +7956,10 @@ fn project_bedrock_stack_request_item(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_store_entry_point_info(
     value: sculith_protocol::bedrock::client::start_game::StoreEntryPointInfo,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::StoreEntryPointInfo> {
+) -> Option<crate::sculith::plugin::bedrock_packets::StoreEntryPointInfo> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::StoreEntryPointInfo {
+        crate::sculith::plugin::bedrock_packets::StoreEntryPointInfo {
             store_id: record_value.store_id.into(),
             store_name: record_value.store_name.into(),
         }
@@ -7969,10 +7969,10 @@ fn project_bedrock_store_entry_point_info(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_synced_attribute(
     value: sculith_protocol::bedrock::client::add_actor::SyncedAttribute,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::SyncedAttribute> {
+) -> Option<crate::sculith::plugin::bedrock_packets::SyncedAttribute> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::SyncedAttribute {
+        crate::sculith::plugin::bedrock_packets::SyncedAttribute {
             attribute_name: record_value.attribute_name.into(),
             min_value: record_value.min_value.try_into().ok()?,
             current_value: record_value.current_value.try_into().ok()?,
@@ -7984,43 +7984,43 @@ fn project_bedrock_synced_attribute(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_text_packet_type(
     value: sculith_protocol::bedrock::server::text::TextPacketType,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::TextPacketType> {
+) -> Option<crate::sculith::plugin::bedrock_packets::TextPacketType> {
     Some(match value {
         sculith_protocol::bedrock::server::text::TextPacketType::Raw => {
-            crate::pumpkin::plugin::bedrock_packets::TextPacketType::Raw
+            crate::sculith::plugin::bedrock_packets::TextPacketType::Raw
         }
         sculith_protocol::bedrock::server::text::TextPacketType::Chat => {
-            crate::pumpkin::plugin::bedrock_packets::TextPacketType::Chat
+            crate::sculith::plugin::bedrock_packets::TextPacketType::Chat
         }
         sculith_protocol::bedrock::server::text::TextPacketType::Translation => {
-            crate::pumpkin::plugin::bedrock_packets::TextPacketType::Translation
+            crate::sculith::plugin::bedrock_packets::TextPacketType::Translation
         }
         sculith_protocol::bedrock::server::text::TextPacketType::Popup => {
-            crate::pumpkin::plugin::bedrock_packets::TextPacketType::Popup
+            crate::sculith::plugin::bedrock_packets::TextPacketType::Popup
         }
         sculith_protocol::bedrock::server::text::TextPacketType::JukeboxPopup => {
-            crate::pumpkin::plugin::bedrock_packets::TextPacketType::JukeboxPopup
+            crate::sculith::plugin::bedrock_packets::TextPacketType::JukeboxPopup
         }
         sculith_protocol::bedrock::server::text::TextPacketType::Tip => {
-            crate::pumpkin::plugin::bedrock_packets::TextPacketType::Tip
+            crate::sculith::plugin::bedrock_packets::TextPacketType::Tip
         }
         sculith_protocol::bedrock::server::text::TextPacketType::System => {
-            crate::pumpkin::plugin::bedrock_packets::TextPacketType::System
+            crate::sculith::plugin::bedrock_packets::TextPacketType::System
         }
         sculith_protocol::bedrock::server::text::TextPacketType::Whisper => {
-            crate::pumpkin::plugin::bedrock_packets::TextPacketType::Whisper
+            crate::sculith::plugin::bedrock_packets::TextPacketType::Whisper
         }
         sculith_protocol::bedrock::server::text::TextPacketType::Announcement => {
-            crate::pumpkin::plugin::bedrock_packets::TextPacketType::Announcement
+            crate::sculith::plugin::bedrock_packets::TextPacketType::Announcement
         }
         sculith_protocol::bedrock::server::text::TextPacketType::JsonWhisper => {
-            crate::pumpkin::plugin::bedrock_packets::TextPacketType::JsonWhisper
+            crate::sculith::plugin::bedrock_packets::TextPacketType::JsonWhisper
         }
         sculith_protocol::bedrock::server::text::TextPacketType::Json => {
-            crate::pumpkin::plugin::bedrock_packets::TextPacketType::Json
+            crate::sculith::plugin::bedrock_packets::TextPacketType::Json
         }
         sculith_protocol::bedrock::server::text::TextPacketType::JsonAnnouncement => {
-            crate::pumpkin::plugin::bedrock_packets::TextPacketType::JsonAnnouncement
+            crate::sculith::plugin::bedrock_packets::TextPacketType::JsonAnnouncement
         }
     })
 }
@@ -8028,34 +8028,34 @@ fn project_bedrock_text_packet_type(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_title_type(
     value: sculith_protocol::bedrock::client::set_title::TitleType,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::TitleType> {
+) -> Option<crate::sculith::plugin::bedrock_packets::TitleType> {
     Some(match value {
         sculith_protocol::bedrock::client::set_title::TitleType::Clear => {
-            crate::pumpkin::plugin::bedrock_packets::TitleType::Clear
+            crate::sculith::plugin::bedrock_packets::TitleType::Clear
         }
         sculith_protocol::bedrock::client::set_title::TitleType::Reset => {
-            crate::pumpkin::plugin::bedrock_packets::TitleType::Reset
+            crate::sculith::plugin::bedrock_packets::TitleType::Reset
         }
         sculith_protocol::bedrock::client::set_title::TitleType::Title => {
-            crate::pumpkin::plugin::bedrock_packets::TitleType::Title
+            crate::sculith::plugin::bedrock_packets::TitleType::Title
         }
         sculith_protocol::bedrock::client::set_title::TitleType::Subtitle => {
-            crate::pumpkin::plugin::bedrock_packets::TitleType::Subtitle
+            crate::sculith::plugin::bedrock_packets::TitleType::Subtitle
         }
         sculith_protocol::bedrock::client::set_title::TitleType::Actionbar => {
-            crate::pumpkin::plugin::bedrock_packets::TitleType::Actionbar
+            crate::sculith::plugin::bedrock_packets::TitleType::Actionbar
         }
         sculith_protocol::bedrock::client::set_title::TitleType::Times => {
-            crate::pumpkin::plugin::bedrock_packets::TitleType::Times
+            crate::sculith::plugin::bedrock_packets::TitleType::Times
         }
         sculith_protocol::bedrock::client::set_title::TitleType::TitleTextObject => {
-            crate::pumpkin::plugin::bedrock_packets::TitleType::TitleTextObject
+            crate::sculith::plugin::bedrock_packets::TitleType::TitleTextObject
         }
         sculith_protocol::bedrock::client::set_title::TitleType::SubtitleTextObject => {
-            crate::pumpkin::plugin::bedrock_packets::TitleType::SubtitleTextObject
+            crate::sculith::plugin::bedrock_packets::TitleType::SubtitleTextObject
         }
         sculith_protocol::bedrock::client::set_title::TitleType::ActionbarTextObject => {
-            crate::pumpkin::plugin::bedrock_packets::TitleType::ActionbarTextObject
+            crate::sculith::plugin::bedrock_packets::TitleType::ActionbarTextObject
         }
     })
 }
@@ -8063,23 +8063,23 @@ fn project_bedrock_title_type(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_transaction_data(
     value: sculith_protocol::bedrock::server::inventory_transaction::TransactionData,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::TransactionData> {
+) -> Option<crate::sculith::plugin::bedrock_packets::TransactionData> {
     Some(match value {
-sculith_protocol::bedrock::server::inventory_transaction::TransactionData::Normal(element_0) => crate::pumpkin::plugin::bedrock_packets::TransactionData::Normal(project_bedrock_normal_transaction_data(element_0)?),
-sculith_protocol::bedrock::server::inventory_transaction::TransactionData::Mismatch(element_0) => crate::pumpkin::plugin::bedrock_packets::TransactionData::Mismatch(project_bedrock_mismatch_transaction_data(element_0)?),
-sculith_protocol::bedrock::server::inventory_transaction::TransactionData::UseItem(element_0) => crate::pumpkin::plugin::bedrock_packets::TransactionData::UseItem(project_bedrock_use_item_transaction_data(element_0)?),
-sculith_protocol::bedrock::server::inventory_transaction::TransactionData::UseItemOnEntity(element_0) => crate::pumpkin::plugin::bedrock_packets::TransactionData::UseItemOnEntity(project_bedrock_use_item_on_entity_transaction_data(element_0)?),
-sculith_protocol::bedrock::server::inventory_transaction::TransactionData::ReleaseItem(element_0) => crate::pumpkin::plugin::bedrock_packets::TransactionData::ReleaseItem(project_bedrock_release_item_transaction_data(element_0)?),
+sculith_protocol::bedrock::server::inventory_transaction::TransactionData::Normal(element_0) => crate::sculith::plugin::bedrock_packets::TransactionData::Normal(project_bedrock_normal_transaction_data(element_0)?),
+sculith_protocol::bedrock::server::inventory_transaction::TransactionData::Mismatch(element_0) => crate::sculith::plugin::bedrock_packets::TransactionData::Mismatch(project_bedrock_mismatch_transaction_data(element_0)?),
+sculith_protocol::bedrock::server::inventory_transaction::TransactionData::UseItem(element_0) => crate::sculith::plugin::bedrock_packets::TransactionData::UseItem(project_bedrock_use_item_transaction_data(element_0)?),
+sculith_protocol::bedrock::server::inventory_transaction::TransactionData::UseItemOnEntity(element_0) => crate::sculith::plugin::bedrock_packets::TransactionData::UseItemOnEntity(project_bedrock_use_item_on_entity_transaction_data(element_0)?),
+sculith_protocol::bedrock::server::inventory_transaction::TransactionData::ReleaseItem(element_0) => crate::sculith::plugin::bedrock_packets::TransactionData::ReleaseItem(project_bedrock_release_item_transaction_data(element_0)?),
 })
 }
 
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_use_item_on_entity_transaction_data(
     value: sculith_protocol::bedrock::server::inventory_transaction::UseItemOnEntityTransactionData,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::UseItemOnEntityTransactionData> {
+) -> Option<crate::sculith::plugin::bedrock_packets::UseItemOnEntityTransactionData> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::UseItemOnEntityTransactionData {
+        crate::sculith::plugin::bedrock_packets::UseItemOnEntityTransactionData {
             target_entity_runtime_id: record_value.target_entity_runtime_id.0 as _,
             action_type: record_value.action_type.0.try_into().ok()?,
             hot_bar_slot: record_value.hot_bar_slot.0.try_into().ok()?,
@@ -8102,10 +8102,10 @@ fn project_bedrock_use_item_on_entity_transaction_data(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_use_item_transaction_data(
     value: sculith_protocol::bedrock::server::inventory_transaction::UseItemTransactionData,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::UseItemTransactionData> {
+) -> Option<crate::sculith::plugin::bedrock_packets::UseItemTransactionData> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::UseItemTransactionData {
+        crate::sculith::plugin::bedrock_packets::UseItemTransactionData {
             action_type: record_value.action_type.0.try_into().ok()?,
             trigger_type: record_value.trigger_type.try_into().ok()?,
             block_position: (
@@ -8137,10 +8137,10 @@ fn project_bedrock_use_item_transaction_data(
 #[allow(clippy::missing_const_for_fn)]
 fn project_bedrock_voxel_shape_name_entry(
     value: sculith_protocol::bedrock::client::voxel_shapes::VoxelShapeNameEntry,
-) -> Option<crate::pumpkin::plugin::bedrock_packets::VoxelShapeNameEntry> {
+) -> Option<crate::sculith::plugin::bedrock_packets::VoxelShapeNameEntry> {
     Some({
         let record_value = value;
-        crate::pumpkin::plugin::bedrock_packets::VoxelShapeNameEntry {
+        crate::sculith::plugin::bedrock_packets::VoxelShapeNameEntry {
             name: record_value.name.into(),
             shape_id: record_value.shape_id.try_into().ok()?,
         }
@@ -8154,7 +8154,7 @@ pub trait ToWitClientboundBedrock {
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CAvailableActorIdentifiers {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CAvailableActorIdentifiers(
-            crate::pumpkin::plugin::bedrock_packets::CAvailableActorIdentifiers {
+            crate::sculith::plugin::bedrock_packets::CAvailableActorIdentifiers {
                 identifiers: self.identifiers.to_vec(),
             },
         )
@@ -8163,7 +8163,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CAvailableAc
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CBlockEvent {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CBlockEvent(crate::pumpkin::plugin::bedrock_packets::CBlockEvent {
+        BClientboundPacket::CBlockEvent(crate::sculith::plugin::bedrock_packets::CBlockEvent {
             block_position: (
                 self.block_position.0.x,
                 self.block_position.0.y,
@@ -8177,7 +8177,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CBlockEvent 
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CBossEvent {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CBossEvent(crate::pumpkin::plugin::bedrock_packets::CBossEvent {
+        BClientboundPacket::CBossEvent(crate::sculith::plugin::bedrock_packets::CBossEvent {
             boss_entity_id: self.boss_entity_id.0.try_into().unwrap(),
             event_type: self.event_type.try_into().unwrap(),
             title: self.title.to_string(),
@@ -8192,7 +8192,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CBossEvent {
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CChangeDimension {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CChangeDimension(
-            crate::pumpkin::plugin::bedrock_packets::CChangeDimension {
+            crate::sculith::plugin::bedrock_packets::CChangeDimension {
                 dimension_id: self.dimension_id.0.try_into().unwrap(),
                 position: (
                     self.position.x as _,
@@ -8209,7 +8209,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CChangeDimen
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CChunkRadiusUpdated {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CChunkRadiusUpdated(
-            crate::pumpkin::plugin::bedrock_packets::CChunkRadiusUpdated {
+            crate::sculith::plugin::bedrock_packets::CChunkRadiusUpdated {
                 chunk_radius: self.chunk_radius.0.try_into().unwrap(),
             },
         )
@@ -8219,7 +8219,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CChunkRadius
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CContainerOpen {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CContainerOpen(
-            crate::pumpkin::plugin::bedrock_packets::CContainerOpen {
+            crate::sculith::plugin::bedrock_packets::CContainerOpen {
                 container_id: self.container_id.try_into().unwrap(),
                 container_type: self.container_type.try_into().unwrap(),
                 position: (self.position.0.x, self.position.0.y, self.position.0.z),
@@ -8232,7 +8232,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CContainerOp
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CContainerSetData {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CContainerSetData(
-            crate::pumpkin::plugin::bedrock_packets::CContainerSetData {
+            crate::sculith::plugin::bedrock_packets::CContainerSetData {
                 container_id: self.container_id.try_into().unwrap(),
                 id: self.id.0.try_into().unwrap(),
                 value: self.value.0.try_into().unwrap(),
@@ -8244,7 +8244,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CContainerSe
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CCorrectPlayerMovePrediction {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CCorrectPlayerMovePrediction(
-            crate::pumpkin::plugin::bedrock_packets::CCorrectPlayerMovePrediction {
+            crate::sculith::plugin::bedrock_packets::CCorrectPlayerMovePrediction {
                 prediction_type: self.prediction_type.try_into().unwrap(),
                 pos: (self.pos.x as _, self.pos.y as _, self.pos.z as _),
                 pos_delta: (
@@ -8265,7 +8265,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CCorrectPlay
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CDisconnect {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CDisconnect(crate::pumpkin::plugin::bedrock_packets::CDisconnect {
+        BClientboundPacket::CDisconnect(crate::sculith::plugin::bedrock_packets::CDisconnect {
             reason: self.reason.0.try_into().unwrap(),
             skip_message: self.skip_message.try_into().unwrap(),
             message: self.message.to_string(),
@@ -8277,7 +8277,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CDisconnect 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CLevelChunkPayload<'_> {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CLevelChunkPayload(
-            crate::pumpkin::plugin::bedrock_packets::CLevelChunkPayload {
+            crate::sculith::plugin::bedrock_packets::CLevelChunkPayload {
                 chunk_x: self.chunk_x.0.try_into().unwrap(),
                 chunk_z: self.chunk_z.0.try_into().unwrap(),
                 dimension: self.dimension.0.try_into().unwrap(),
@@ -8296,7 +8296,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CLevelChunkP
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CLevelEvent {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CLevelEvent(crate::pumpkin::plugin::bedrock_packets::CLevelEvent {
+        BClientboundPacket::CLevelEvent(crate::sculith::plugin::bedrock_packets::CLevelEvent {
             event_id: self.event_id.0.try_into().unwrap(),
             position: (
                 self.position.x as _,
@@ -8311,7 +8311,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CLevelEvent 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CLevelSoundEvent {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CLevelSoundEvent(
-            crate::pumpkin::plugin::bedrock_packets::CLevelSoundEvent {
+            crate::sculith::plugin::bedrock_packets::CLevelSoundEvent {
                 sound_event: self.sound_event.to_string(),
                 position: (
                     self.position.x as _,
@@ -8334,7 +8334,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CLevelSoundE
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CMobEffect {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CMobEffect(crate::pumpkin::plugin::bedrock_packets::CMobEffect {
+        BClientboundPacket::CMobEffect(crate::sculith::plugin::bedrock_packets::CMobEffect {
             target_runtime_id: self.target_runtime_id.0 as _,
             event_id: self.event_id.try_into().unwrap(),
             effect_id: self.effect_id.0.try_into().unwrap(),
@@ -8350,7 +8350,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CMobEffect {
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CModalFormRequest {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CModalFormRequest(
-            crate::pumpkin::plugin::bedrock_packets::CModalFormRequest {
+            crate::sculith::plugin::bedrock_packets::CModalFormRequest {
                 form_id: self.form_id.0 as _,
                 form_ui_json: self.form_ui_json.to_string(),
             },
@@ -8361,7 +8361,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CModalFormRe
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CMoveActorAbsolute {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CMoveActorAbsolute(
-            crate::pumpkin::plugin::bedrock_packets::CMoveActorAbsolute {
+            crate::sculith::plugin::bedrock_packets::CMoveActorAbsolute {
                 actor_runtime_id: self.actor_runtime_id.0 as _,
                 header: self.header.try_into().unwrap(),
                 position: (
@@ -8380,7 +8380,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CMoveActorAb
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CMoveActorDelta {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CMoveActorDelta(
-            crate::pumpkin::plugin::bedrock_packets::CMoveActorDelta {
+            crate::sculith::plugin::bedrock_packets::CMoveActorDelta {
                 entity_runtime_id: self.entity_runtime_id.0 as _,
                 flags: self.flags.try_into().unwrap(),
                 x: self.x.try_into().unwrap(),
@@ -8397,7 +8397,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CMoveActorDe
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CMovePlayer {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CMovePlayer(crate::pumpkin::plugin::bedrock_packets::CMovePlayer {
+        BClientboundPacket::CMovePlayer(crate::sculith::plugin::bedrock_packets::CMovePlayer {
             player_runtime_id: self.player_runtime_id.0 as _,
             position: (
                 self.position.x as _,
@@ -8420,7 +8420,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CMovePlayer 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CNetworkSettings {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CNetworkSettings(
-            crate::pumpkin::plugin::bedrock_packets::CNetworkSettings {
+            crate::sculith::plugin::bedrock_packets::CNetworkSettings {
                 compression_threshold: self.compression_threshold.try_into().unwrap(),
                 compression_algorithm: self.compression_algorithm.try_into().unwrap(),
                 client_throttle_enabled: self.client_throttle_enabled.try_into().unwrap(),
@@ -8433,7 +8433,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CNetworkSett
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::COpenSign {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::COpenSign(crate::pumpkin::plugin::bedrock_packets::COpenSign {
+        BClientboundPacket::COpenSign(crate::sculith::plugin::bedrock_packets::COpenSign {
             position: (self.position.0.x, self.position.0.y, self.position.0.z),
             front_side: self.front_side.try_into().unwrap(),
         })
@@ -8442,7 +8442,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::COpenSign {
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CPlaySound {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CPlaySound(crate::pumpkin::plugin::bedrock_packets::CPlaySound {
+        BClientboundPacket::CPlaySound(crate::sculith::plugin::bedrock_packets::CPlaySound {
             sound_name: self.sound_name.to_string(),
             position: (self.position.0.x, self.position.0.y, self.position.0.z),
             volume: self.volume.try_into().unwrap(),
@@ -8461,34 +8461,34 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CPlayStatus 
     fn to_wit(&self) -> BClientboundPacket {
         match self {
             Self::LoginSuccess => BClientboundPacket::CPlayStatus(
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::LoginSuccess,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::LoginSuccess,
             ),
             Self::OutdatedClient => BClientboundPacket::CPlayStatus(
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::OutdatedClient,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::OutdatedClient,
             ),
             Self::OutdatedServer => BClientboundPacket::CPlayStatus(
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::OutdatedServer,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::OutdatedServer,
             ),
             Self::PlayerSpawn => BClientboundPacket::CPlayStatus(
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::PlayerSpawn,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::PlayerSpawn,
             ),
             Self::InvalidTenant => BClientboundPacket::CPlayStatus(
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::InvalidTenant,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::InvalidTenant,
             ),
             Self::EditionMismatchEduToVanilla => BClientboundPacket::CPlayStatus(
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::EditionMismatchEduToVanilla,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::EditionMismatchEduToVanilla,
             ),
             Self::EditionMismatchVanillaToEdu => BClientboundPacket::CPlayStatus(
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::EditionMismatchVanillaToEdu,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::EditionMismatchVanillaToEdu,
             ),
             Self::ServerFullSubClient => BClientboundPacket::CPlayStatus(
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::ServerFullSubClient,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::ServerFullSubClient,
             ),
             Self::EditorMismatchEditorToVanilla => BClientboundPacket::CPlayStatus(
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::EditorMismatchEditorToVanilla,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::EditorMismatchEditorToVanilla,
             ),
             Self::EditorMismatchVanillaToEditor => BClientboundPacket::CPlayStatus(
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::EditorMismatchVanillaToEditor,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::EditorMismatchVanillaToEditor,
             ),
         }
     }
@@ -8496,7 +8496,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CPlayStatus 
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CPlayerHotbar {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CPlayerHotbar(crate::pumpkin::plugin::bedrock_packets::CPlayerHotbar {
+        BClientboundPacket::CPlayerHotbar(crate::sculith::plugin::bedrock_packets::CPlayerHotbar {
             selected_slot: self.selected_slot.0 as _,
             container_id: self.container_id.try_into().unwrap(),
             should_select_slot: self.should_select_slot.try_into().unwrap(),
@@ -8506,7 +8506,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CPlayerHotba
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CRemoveActor {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CRemoveActor(crate::pumpkin::plugin::bedrock_packets::CRemoveActor {
+        BClientboundPacket::CRemoveActor(crate::sculith::plugin::bedrock_packets::CRemoveActor {
             target_actor_id: self.target_actor_id.0.try_into().unwrap(),
         })
     }
@@ -8515,7 +8515,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CRemoveActor
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CRemoveObjective {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CRemoveObjective(
-            crate::pumpkin::plugin::bedrock_packets::CRemoveObjective {
+            crate::sculith::plugin::bedrock_packets::CRemoveObjective {
                 objective_name: self.objective_name.to_string(),
             },
         )
@@ -8525,7 +8525,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CRemoveObjec
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CResourcePackChunkData {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CResourcePackChunkData(
-            crate::pumpkin::plugin::bedrock_packets::CResourcePackChunkData {
+            crate::sculith::plugin::bedrock_packets::CResourcePackChunkData {
                 pack_id: self.pack_id.to_string(),
                 chunk_index: self.chunk_index as _,
                 data_offset: self.data_offset as _,
@@ -8538,7 +8538,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CResourcePac
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CResourcePackDataInfo {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CResourcePackDataInfo(
-            crate::pumpkin::plugin::bedrock_packets::CResourcePackDataInfo {
+            crate::sculith::plugin::bedrock_packets::CResourcePackDataInfo {
                 pack_id: self.pack_id.to_string(),
                 max_chunk_size: self.max_chunk_size as _,
                 chunk_count: self.chunk_count as _,
@@ -8554,7 +8554,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CResourcePac
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetActorMotion {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CSetActorMotion(
-            crate::pumpkin::plugin::bedrock_packets::CSetActorMotion {
+            crate::sculith::plugin::bedrock_packets::CSetActorMotion {
                 target_runtime_id: self.target_runtime_id.0 as _,
                 motion: (self.motion.x as _, self.motion.y as _, self.motion.z as _),
                 tick: self.tick.0 as _,
@@ -8566,7 +8566,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetActorMot
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetDifficulty {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CSetDifficulty(
-            crate::pumpkin::plugin::bedrock_packets::CSetDifficulty {
+            crate::sculith::plugin::bedrock_packets::CSetDifficulty {
                 difficulty: self.difficulty.0 as _,
             },
         )
@@ -8576,7 +8576,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetDifficul
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetDisplayObjective {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CSetDisplayObjective(
-            crate::pumpkin::plugin::bedrock_packets::CSetDisplayObjective {
+            crate::sculith::plugin::bedrock_packets::CSetDisplayObjective {
                 display_slot_name: self.display_slot_name.to_string(),
                 objective_name: self.objective_name.to_string(),
                 objective_display_name: self.objective_display_name.to_string(),
@@ -8589,7 +8589,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetDisplayO
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetHealth {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CSetHealth(crate::pumpkin::plugin::bedrock_packets::CSetHealth {
+        BClientboundPacket::CSetHealth(crate::sculith::plugin::bedrock_packets::CSetHealth {
             health: self.health.0.try_into().unwrap(),
         })
     }
@@ -8597,8 +8597,8 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetHealth {
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetSpawnPosition {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CSetSpawnPosition(crate::pumpkin::plugin::bedrock_packets::CSetSpawnPosition {
-                spawn_position_type: match &self.spawn_position_type { sculith_protocol::bedrock::client::set_spawn_position::SpawnPositionType::PlayerRespawn => crate::pumpkin::plugin::bedrock_packets::SpawnPositionType::PlayerRespawn,sculith_protocol::bedrock::client::set_spawn_position::SpawnPositionType::WorldRespawn => crate::pumpkin::plugin::bedrock_packets::SpawnPositionType::WorldRespawn, },
+        BClientboundPacket::CSetSpawnPosition(crate::sculith::plugin::bedrock_packets::CSetSpawnPosition {
+                spawn_position_type: match &self.spawn_position_type { sculith_protocol::bedrock::client::set_spawn_position::SpawnPositionType::PlayerRespawn => crate::sculith::plugin::bedrock_packets::SpawnPositionType::PlayerRespawn,sculith_protocol::bedrock::client::set_spawn_position::SpawnPositionType::WorldRespawn => crate::sculith::plugin::bedrock_packets::SpawnPositionType::WorldRespawn, },
                 block_position: (self.block_position.0.x, self.block_position.0.y, self.block_position.0.z),
                 dimension_type: self.dimension_type.0.try_into().unwrap(),
                 spawn_block_pos: (self.spawn_block_pos.0.x, self.spawn_block_pos.0.y, self.spawn_block_pos.0.z),
@@ -8608,7 +8608,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetSpawnPos
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetTime {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CSetTime(crate::pumpkin::plugin::bedrock_packets::CSetTime {
+        BClientboundPacket::CSetTime(crate::sculith::plugin::bedrock_packets::CSetTime {
             time: self.time.0.try_into().unwrap(),
         })
     }
@@ -8616,34 +8616,34 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetTime {
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetTitle {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CSetTitle(crate::pumpkin::plugin::bedrock_packets::CSetTitle {
+        BClientboundPacket::CSetTitle(crate::sculith::plugin::bedrock_packets::CSetTitle {
             title_type: match &self.title_type {
                 sculith_protocol::bedrock::client::set_title::TitleType::Clear => {
-                    crate::pumpkin::plugin::bedrock_packets::TitleType::Clear
+                    crate::sculith::plugin::bedrock_packets::TitleType::Clear
                 }
                 sculith_protocol::bedrock::client::set_title::TitleType::Reset => {
-                    crate::pumpkin::plugin::bedrock_packets::TitleType::Reset
+                    crate::sculith::plugin::bedrock_packets::TitleType::Reset
                 }
                 sculith_protocol::bedrock::client::set_title::TitleType::Title => {
-                    crate::pumpkin::plugin::bedrock_packets::TitleType::Title
+                    crate::sculith::plugin::bedrock_packets::TitleType::Title
                 }
                 sculith_protocol::bedrock::client::set_title::TitleType::Subtitle => {
-                    crate::pumpkin::plugin::bedrock_packets::TitleType::Subtitle
+                    crate::sculith::plugin::bedrock_packets::TitleType::Subtitle
                 }
                 sculith_protocol::bedrock::client::set_title::TitleType::Actionbar => {
-                    crate::pumpkin::plugin::bedrock_packets::TitleType::Actionbar
+                    crate::sculith::plugin::bedrock_packets::TitleType::Actionbar
                 }
                 sculith_protocol::bedrock::client::set_title::TitleType::Times => {
-                    crate::pumpkin::plugin::bedrock_packets::TitleType::Times
+                    crate::sculith::plugin::bedrock_packets::TitleType::Times
                 }
                 sculith_protocol::bedrock::client::set_title::TitleType::TitleTextObject => {
-                    crate::pumpkin::plugin::bedrock_packets::TitleType::TitleTextObject
+                    crate::sculith::plugin::bedrock_packets::TitleType::TitleTextObject
                 }
                 sculith_protocol::bedrock::client::set_title::TitleType::SubtitleTextObject => {
-                    crate::pumpkin::plugin::bedrock_packets::TitleType::SubtitleTextObject
+                    crate::sculith::plugin::bedrock_packets::TitleType::SubtitleTextObject
                 }
                 sculith_protocol::bedrock::client::set_title::TitleType::ActionbarTextObject => {
-                    crate::pumpkin::plugin::bedrock_packets::TitleType::ActionbarTextObject
+                    crate::sculith::plugin::bedrock_packets::TitleType::ActionbarTextObject
                 }
             },
             title_text: self.title_text.to_string(),
@@ -8659,7 +8659,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetTitle {
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CShowCredits {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CShowCredits(crate::pumpkin::plugin::bedrock_packets::CShowCredits {
+        BClientboundPacket::CShowCredits(crate::sculith::plugin::bedrock_packets::CShowCredits {
             player_runtime_id: self.player_runtime_id.0 as _,
             credits_state: self.credits_state.0.try_into().unwrap(),
         })
@@ -8669,7 +8669,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CShowCredits
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CStartItemCooldown {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CStartItemCooldown(
-            crate::pumpkin::plugin::bedrock_packets::CStartItemCooldown {
+            crate::sculith::plugin::bedrock_packets::CStartItemCooldown {
                 category: self.category.to_string(),
                 duration: self.duration.0.try_into().unwrap(),
             },
@@ -8680,7 +8680,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CStartItemCo
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CStonecutterSetRecipe {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CStonecutterSetRecipe(
-            crate::pumpkin::plugin::bedrock_packets::CStonecutterSetRecipe {
+            crate::sculith::plugin::bedrock_packets::CStonecutterSetRecipe {
                 player_unique_id: self.player_unique_id.0.try_into().unwrap(),
                 container_id: self.container_id.try_into().unwrap(),
                 recipe_index: self.recipe_index.0.try_into().unwrap(),
@@ -8691,7 +8691,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CStonecutter
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CStopSound {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CStopSound(crate::pumpkin::plugin::bedrock_packets::CStopSound {
+        BClientboundPacket::CStopSound(crate::sculith::plugin::bedrock_packets::CStopSound {
             sound_name: self.sound_name.to_string(),
             stop_all: self.stop_all.try_into().unwrap(),
             stop_music_legacy: self.stop_music_legacy.try_into().unwrap(),
@@ -8702,7 +8702,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CStopSound {
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CTakeItemActor {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CTakeItemActor(
-            crate::pumpkin::plugin::bedrock_packets::CTakeItemActor {
+            crate::sculith::plugin::bedrock_packets::CTakeItemActor {
                 item_runtime_id: self.item_runtime_id.0 as _,
                 actor_runtime_id: self.actor_runtime_id.0 as _,
             },
@@ -8712,7 +8712,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CTakeItemAct
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CTransfer {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CTransfer(crate::pumpkin::plugin::bedrock_packets::CTransfer {
+        BClientboundPacket::CTransfer(crate::sculith::plugin::bedrock_packets::CTransfer {
             server_address: self.server_address.to_string(),
             server_port: self.server_port.try_into().unwrap(),
             reload_world: self.reload_world.try_into().unwrap(),
@@ -8722,7 +8722,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CTransfer {
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CUpdateBlock {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CUpdateBlock(crate::pumpkin::plugin::bedrock_packets::CUpdateBlock {
+        BClientboundPacket::CUpdateBlock(crate::sculith::plugin::bedrock_packets::CUpdateBlock {
             block_position: (
                 self.block_position.0.x,
                 self.block_position.0.y,

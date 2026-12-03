@@ -41,10 +41,10 @@
 //! }
 //! ```
 
-pub use crate::wit::pumpkin::plugin::enchantments::{
+pub use crate::wit::sculith::plugin::enchantments::{
     AttributeModifierSlot, CustomEnchantment, Enchantment, EnchantmentManager,
 };
-pub use crate::wit::pumpkin::plugin::item_stack::CustomEnchantmentValue;
+pub use crate::wit::sculith::plugin::item_stack::CustomEnchantmentValue;
 use crate::{Context, Server, TextComponent};
 use std::fmt;
 

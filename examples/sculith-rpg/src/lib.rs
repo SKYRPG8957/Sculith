@@ -4,7 +4,7 @@ use sculith_plugin_api::{
     commands::{Command, CommandHandler},
     persistent_data::PersistentDataHolder,
     register_plugin,
-    wit::pumpkin::plugin::{
+    wit::sculith::plugin::{
         permission::{Permission, PermissionDefault},
         text::TextComponent,
     },

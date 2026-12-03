@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PlayerEditBookEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PlayerEditBookEventData};
 
 use super::super::FromIntoEvent;
 

@@ -2,7 +2,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 use wasmtime::component::Resource;
 
-use crate::pumpkin::plugin::{
+use crate::sculith::plugin::{
     gui::{self, Gui},
     item_stack::ItemStack as WitHostItemStack,
     screens::Screen as WitScreen,
@@ -79,7 +79,7 @@ impl gui::HostGui for PluginHostState {
     fn new(
         &mut self,
         screen: WitScreen,
-        title: Resource<crate::pumpkin::plugin::text::TextComponent>,
+        title: Resource<crate::sculith::plugin::text::TextComponent>,
     ) -> wasmtime::Result<Resource<Gui>> {
         let title = self.take(title)?;
         let window_type = from_wit_screen(screen);
@@ -100,7 +100,7 @@ impl gui::HostGui for PluginHostState {
     async fn get_inventory(
         &mut self,
         res: Resource<Gui>,
-    ) -> wasmtime::Result<Resource<crate::pumpkin::plugin::inventory::Inventory>> {
+    ) -> wasmtime::Result<Resource<crate::sculith::plugin::inventory::Inventory>> {
         let inv = {
             let gui = self.get(&res)?.lock().await;
             gui.inventory.clone()
@@ -168,7 +168,7 @@ impl gui::HostGui for PluginHostState {
     async fn get_title(
         &mut self,
         res: Resource<Gui>,
-    ) -> wasmtime::Result<Resource<crate::pumpkin::plugin::text::TextComponent>> {
+    ) -> wasmtime::Result<Resource<crate::sculith::plugin::text::TextComponent>> {
         let title = {
             let gui = self.get(&res)?.lock().await;
             gui.title.clone()

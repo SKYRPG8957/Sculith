@@ -1,10 +1,10 @@
-use crate::wit::pumpkin::plugin::biomes::Biome;
-use crate::wit::pumpkin::plugin::world::ChunkBuffer as WitChunkBuffer;
+use crate::wit::sculith::plugin::biomes::Biome;
+use crate::wit::sculith::plugin::world::ChunkBuffer as WitChunkBuffer;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-pub use crate::wit::pumpkin::plugin::biomes::Biome as PluginBiome;
-pub use crate::wit::pumpkin::plugin::world::GenerationPhase;
+pub use crate::wit::sculith::plugin::biomes::Biome as PluginBiome;
+pub use crate::wit::sculith::plugin::world::GenerationPhase;
 
 /// Wrapper around the WIT `chunk-buffer` resource representing a 16x16 chunk column
 /// being generated.

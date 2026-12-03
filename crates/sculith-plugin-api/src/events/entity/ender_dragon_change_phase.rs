@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{EnderDragonChangePhaseEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{EnderDragonChangePhaseEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

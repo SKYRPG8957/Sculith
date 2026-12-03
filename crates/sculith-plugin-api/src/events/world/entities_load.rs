@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{EntitiesLoadEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{EntitiesLoadEventData, Event, EventType};
 
 /// Event triggered when entities are loaded in a chunk.
 pub struct EntitiesLoadEvent;

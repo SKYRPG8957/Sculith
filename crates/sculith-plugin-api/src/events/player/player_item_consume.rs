@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PlayerItemConsumeEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PlayerItemConsumeEventData};
 
 /// Event triggered when a player consumes an item.
 pub struct PlayerItemConsumeEvent;

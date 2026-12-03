@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{ChunkUnloadEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{ChunkUnloadEventData, Event, EventType};
 
 /// Event triggered when a chunk is unloaded.
 pub struct ChunkUnloadEvent;

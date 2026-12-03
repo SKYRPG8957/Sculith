@@ -1,6 +1,6 @@
 use crate::{
     events::{ToFromWasmEvent, cleanup_event, from_wasm_block_position, to_wasm_block_position},
-    pumpkin::plugin::event::{
+    sculith::plugin::event::{
         Event, RaidFinishEventData, RaidSpawnWaveEventData, RaidStopEventData, RaidTriggerEventData,
     },
 };

@@ -6,11 +6,11 @@ use std::{
     },
 };
 
-pub use crate::wit::pumpkin::plugin::command::Command;
+pub use crate::wit::sculith::plugin::command::Command;
 use crate::{
     Result, Server,
     command::CommandNode,
-    wit::pumpkin::plugin::command::{CommandError, CommandSender, ConsumedArgs},
+    wit::sculith::plugin::command::{CommandError, CommandSender, ConsumedArgs},
 };
 
 pub(crate) static NEXT_COMMAND_ID: AtomicU32 = AtomicU32::new(0);
@@ -149,6 +149,6 @@ impl CommandNode {
     }
 }
 
-pub use crate::wit::pumpkin::plugin::command::{
+pub use crate::wit::sculith::plugin::command::{
     CommandSuggestion, CommandSuggestions, SuggestionRequest,
 };

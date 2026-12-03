@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{DialogShowEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{DialogShowEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

@@ -1,5 +1,5 @@
-use crate::wit::pumpkin::plugin::context::Server;
-use crate::wit::pumpkin::plugin::world::Entity;
+use crate::wit::sculith::plugin::context::Server;
+use crate::wit::sculith::plugin::world::Entity;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 

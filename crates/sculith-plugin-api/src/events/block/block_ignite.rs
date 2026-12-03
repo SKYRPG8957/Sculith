@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{BlockIgniteEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{BlockIgniteEventData, Event, EventType};
 
 /// Event triggered when a block is ignited.
 pub struct BlockIgniteEvent;

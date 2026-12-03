@@ -1,6 +1,6 @@
 use std::fmt;
 
-use crate::wit::pumpkin::plugin::uuid::Uuid;
+use crate::wit::sculith::plugin::uuid::Uuid;
 
 impl fmt::Display for Uuid {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

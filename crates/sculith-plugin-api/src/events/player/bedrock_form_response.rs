@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{BedrockFormResponseEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{BedrockFormResponseEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

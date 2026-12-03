@@ -8,7 +8,9 @@ use sculith_core::plugin::{Context, PluginMetadata, cache::calculate_hash_for_by
 use sculith_plugin_runtime::RuntimeSpawner;
 use sculith_wasm_host_common::{
     concurrent_store::{self, LegacySyncReentry, StoreMode},
-    plugin::{PluginApiVersion, PluginInitError, WasmPlugin, scan_component_names},
+    plugin::{
+        ComponentNames, PluginApiVersion, PluginInitError, WasmPlugin, normalize_component_names,
+    },
     scheduler::TaskScheduler,
     signature,
     state::PluginHostState,
@@ -159,9 +161,10 @@ impl PluginRuntime {
         )
         .flatten();
 
-        let wasm_bytes = signature::strip_pumpkin_sections(&wasm_bytes).unwrap_or(wasm_bytes);
+        let mut wasm_bytes = signature::strip_pumpkin_sections(&wasm_bytes).unwrap_or(wasm_bytes);
 
-        let (api_version, binding_language) = inspect_plugin(&wasm_bytes)?;
+        let (api_version, binding_language) =
+            inspect_plugin(normalize_component_names(&mut wasm_bytes)?)?;
         let engine = self.engine(api_version);
         let component = load_component(engine, &wasm_bytes, &self.cache_dir)?;
 
@@ -267,12 +270,10 @@ where
     verify_signatures.then(|| verify(wasm_bytes, path_str))
 }
 
-/// Reads the plugin's API version and detected binding language from its bytes, before choosing
-/// the engine to compile it on.
+/// Checks the plugin's declared API version before selecting the compilation engine.
 fn inspect_plugin(
-    wasm_bytes: &[u8],
+    names: ComponentNames,
 ) -> Result<(PluginApiVersion, Option<String>), PluginInitError> {
-    let names = scan_component_names(wasm_bytes)?;
     let Some(version) = names.metadata_version else {
         return Err(PluginInitError::UnknownApiVersion());
     };
@@ -296,7 +297,10 @@ fn inspect_plugin(
 
 #[cfg(test)]
 fn plugin_api_version(wasm_bytes: &[u8]) -> Result<PluginApiVersion, PluginInitError> {
-    inspect_plugin(wasm_bytes).map(|(api_version, _)| api_version)
+    inspect_plugin(sculith_wasm_host_common::plugin::scan_component_names(
+        wasm_bytes,
+    )?)
+    .map(|(api_version, _)| api_version)
 }
 
 /// Builds the engine for one store mode, with the settings every plugin engine shares.
@@ -668,7 +672,7 @@ mod tests {
     const PORT: u16 = 25_565;
 
     /// A component that imports each named instance and, when `metadata` is set, exports
-    /// `pumpkin:plugin/metadata@<metadata>`.
+    /// `sculith:plugin/metadata@<metadata>`.
     fn component(metadata: Option<&str>, imports: &[&str]) -> Vec<u8> {
         let mut component = ComponentBuilder::default();
         let mut first = None;
@@ -683,7 +687,7 @@ mod tests {
                 component.import("unused:dep/dep@0.0.1", ComponentTypeRef::Instance(ty))
             });
             component.export(
-                format!("pumpkin:plugin/metadata@{version}"),
+                format!("sculith:plugin/metadata@{version}"),
                 ComponentExportKind::Instance,
                 instance,
                 None,

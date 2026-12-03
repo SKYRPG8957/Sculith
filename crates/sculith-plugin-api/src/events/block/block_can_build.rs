@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{BlockCanBuildEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{BlockCanBuildEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

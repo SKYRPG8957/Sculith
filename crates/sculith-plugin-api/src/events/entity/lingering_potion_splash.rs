@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, LingeringPotionSplashEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, LingeringPotionSplashEventData};
 
 use super::super::FromIntoEvent;
 

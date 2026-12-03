@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PlayerPickupArrowEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PlayerPickupArrowEventData};
 
 use super::super::FromIntoEvent;
 

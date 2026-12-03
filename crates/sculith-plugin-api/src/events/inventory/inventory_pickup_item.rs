@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, InventoryPickupItemEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, InventoryPickupItemEventData};
 
 /// Event triggered when a container inventory picks up an item entity.
 pub struct InventoryPickupItemEvent;

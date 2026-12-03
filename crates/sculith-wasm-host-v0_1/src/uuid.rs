@@ -1,4 +1,4 @@
-use crate::pumpkin::plugin::uuid::{Host, Uuid};
+use crate::sculith::plugin::uuid::{Host, Uuid};
 use sculith_wasm_host_common::state::PluginHostState;
 
 impl Host for PluginHostState {

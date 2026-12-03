@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{BlockDispenseLootEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{BlockDispenseLootEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

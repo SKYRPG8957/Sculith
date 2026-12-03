@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{BlockBurnEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{BlockBurnEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

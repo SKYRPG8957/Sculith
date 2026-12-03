@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::attributes::{AttributeModifier, ModifierOperation};
+use crate::wit::sculith::plugin::attributes::{AttributeModifier, ModifierOperation};
 
 impl AttributeModifier {
     /// Creates a new attribute modifier.
@@ -30,9 +30,9 @@ impl AttributeModifier {
     }
 }
 
-use crate::wit::pumpkin::plugin::attributes::Attribute;
-use crate::wit::pumpkin::plugin::enchantments::AttributeModifierSlot;
-use crate::wit::pumpkin::plugin::item_stack::ItemAttributeModifier;
+use crate::wit::sculith::plugin::attributes::Attribute;
+use crate::wit::sculith::plugin::enchantments::AttributeModifierSlot;
+use crate::wit::sculith::plugin::item_stack::ItemAttributeModifier;
 
 impl ItemAttributeModifier {
     /// Creates a new item attribute modifier for a specific equipment slot.

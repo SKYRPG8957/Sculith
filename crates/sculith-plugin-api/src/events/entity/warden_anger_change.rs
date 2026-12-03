@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, WardenAngerChangeEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, WardenAngerChangeEventData};
 
 use super::super::FromIntoEvent;
 

@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, InventoryMoveItemEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, InventoryMoveItemEventData};
 
 /// Event triggered when an item is moved between inventories.
 pub struct InventoryMoveItemEvent;

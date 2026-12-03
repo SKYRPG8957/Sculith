@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{
+use crate::wit::sculith::plugin::event::{
     EntityDeathEventData, Event, EventType, PlayerDeathEventData,
 };
 

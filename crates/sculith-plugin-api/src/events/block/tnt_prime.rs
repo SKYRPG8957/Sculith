@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, TntPrimeEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, TntPrimeEventData};
 
 /// An event that occurs when TNT is primed.
 pub struct TNTPrimeEvent;

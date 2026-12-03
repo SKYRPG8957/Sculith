@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{BlockFormEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{BlockFormEventData, Event, EventType};
 
 /// Event triggered when a block is formed.
 pub struct BlockFormEvent;

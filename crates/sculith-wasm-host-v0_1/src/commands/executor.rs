@@ -5,7 +5,7 @@ use sculith_util::text::{
     color::{Color, NamedColor},
 };
 
-use crate::pumpkin::plugin::command::{
+use crate::sculith::plugin::command::{
     CommandError as CommandErrorWit, CommandSender, CommandSuggestions, SuggestionRequest,
 };
 use sculith_core::{
@@ -168,7 +168,7 @@ impl SuggestionProvider for WasmCommandSuggestionProvider {
                                 .call_func::<(
                                     u32,
                                     Resource<CommandSender>,
-                                    Resource<crate::pumpkin::plugin::server::Server>,
+                                    Resource<crate::sculith::plugin::server::Server>,
                                     SuggestionRequest,
                                 ), (CommandSuggestions,)>(
                                     function,

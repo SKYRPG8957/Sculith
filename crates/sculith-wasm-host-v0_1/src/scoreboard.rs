@@ -1,6 +1,6 @@
 use wasmtime::component::Resource;
 
-use crate::pumpkin::{
+use crate::sculith::{
     self,
     plugin::scoreboard::{
         self, CollisionRule, DisplaySlot, HostBedrockScoreboard, NametagVisibility, RenderType,
@@ -33,7 +33,7 @@ impl scoreboard::HostScoreboard for PluginHostState {
         &mut self,
         res: Resource<scoreboard::Scoreboard>,
         name: String,
-        display_name: Resource<pumpkin::plugin::text::TextComponent>,
+        display_name: Resource<sculith::plugin::text::TextComponent>,
         render_type: RenderType,
         number_format: Option<scoreboard::NumberFormat>,
     ) -> wasmtime::Result<()> {
@@ -83,7 +83,7 @@ impl scoreboard::HostScoreboard for PluginHostState {
         &mut self,
         res: Resource<scoreboard::Scoreboard>,
         name: String,
-        display_name: Resource<pumpkin::plugin::text::TextComponent>,
+        display_name: Resource<sculith::plugin::text::TextComponent>,
         render_type: RenderType,
         number_format: Option<scoreboard::NumberFormat>,
     ) -> wasmtime::Result<()> {
@@ -779,41 +779,41 @@ fn map_team_settings(
 }
 
 const fn map_named_color(
-    color: pumpkin::plugin::common::NamedColor,
+    color: sculith::plugin::common::NamedColor,
 ) -> sculith_util::text::color::NamedColor {
     match color {
-        pumpkin::plugin::common::NamedColor::Black => sculith_util::text::color::NamedColor::Black,
-        pumpkin::plugin::common::NamedColor::DarkBlue => {
+        sculith::plugin::common::NamedColor::Black => sculith_util::text::color::NamedColor::Black,
+        sculith::plugin::common::NamedColor::DarkBlue => {
             sculith_util::text::color::NamedColor::DarkBlue
         }
-        pumpkin::plugin::common::NamedColor::DarkGreen => {
+        sculith::plugin::common::NamedColor::DarkGreen => {
             sculith_util::text::color::NamedColor::DarkGreen
         }
-        pumpkin::plugin::common::NamedColor::DarkAqua => {
+        sculith::plugin::common::NamedColor::DarkAqua => {
             sculith_util::text::color::NamedColor::DarkAqua
         }
-        pumpkin::plugin::common::NamedColor::DarkRed => {
+        sculith::plugin::common::NamedColor::DarkRed => {
             sculith_util::text::color::NamedColor::DarkRed
         }
-        pumpkin::plugin::common::NamedColor::DarkPurple => {
+        sculith::plugin::common::NamedColor::DarkPurple => {
             sculith_util::text::color::NamedColor::DarkPurple
         }
-        pumpkin::plugin::common::NamedColor::Gold => sculith_util::text::color::NamedColor::Gold,
-        pumpkin::plugin::common::NamedColor::Gray => sculith_util::text::color::NamedColor::Gray,
-        pumpkin::plugin::common::NamedColor::DarkGray => {
+        sculith::plugin::common::NamedColor::Gold => sculith_util::text::color::NamedColor::Gold,
+        sculith::plugin::common::NamedColor::Gray => sculith_util::text::color::NamedColor::Gray,
+        sculith::plugin::common::NamedColor::DarkGray => {
             sculith_util::text::color::NamedColor::DarkGray
         }
-        pumpkin::plugin::common::NamedColor::Blue => sculith_util::text::color::NamedColor::Blue,
-        pumpkin::plugin::common::NamedColor::Green => sculith_util::text::color::NamedColor::Green,
-        pumpkin::plugin::common::NamedColor::Aqua => sculith_util::text::color::NamedColor::Aqua,
-        pumpkin::plugin::common::NamedColor::Red => sculith_util::text::color::NamedColor::Red,
-        pumpkin::plugin::common::NamedColor::LightPurple => {
+        sculith::plugin::common::NamedColor::Blue => sculith_util::text::color::NamedColor::Blue,
+        sculith::plugin::common::NamedColor::Green => sculith_util::text::color::NamedColor::Green,
+        sculith::plugin::common::NamedColor::Aqua => sculith_util::text::color::NamedColor::Aqua,
+        sculith::plugin::common::NamedColor::Red => sculith_util::text::color::NamedColor::Red,
+        sculith::plugin::common::NamedColor::LightPurple => {
             sculith_util::text::color::NamedColor::LightPurple
         }
-        pumpkin::plugin::common::NamedColor::Yellow => {
+        sculith::plugin::common::NamedColor::Yellow => {
             sculith_util::text::color::NamedColor::Yellow
         }
-        pumpkin::plugin::common::NamedColor::White => sculith_util::text::color::NamedColor::White,
+        sculith::plugin::common::NamedColor::White => sculith_util::text::color::NamedColor::White,
     }
 }
 
@@ -864,40 +864,40 @@ fn map_team_to_settings(
 
 const fn map_named_color_rev(
     color: sculith_util::text::color::NamedColor,
-) -> pumpkin::plugin::common::NamedColor {
+) -> sculith::plugin::common::NamedColor {
     match color {
-        sculith_util::text::color::NamedColor::Black => pumpkin::plugin::common::NamedColor::Black,
+        sculith_util::text::color::NamedColor::Black => sculith::plugin::common::NamedColor::Black,
         sculith_util::text::color::NamedColor::DarkBlue => {
-            pumpkin::plugin::common::NamedColor::DarkBlue
+            sculith::plugin::common::NamedColor::DarkBlue
         }
         sculith_util::text::color::NamedColor::DarkGreen => {
-            pumpkin::plugin::common::NamedColor::DarkGreen
+            sculith::plugin::common::NamedColor::DarkGreen
         }
         sculith_util::text::color::NamedColor::DarkAqua => {
-            pumpkin::plugin::common::NamedColor::DarkAqua
+            sculith::plugin::common::NamedColor::DarkAqua
         }
         sculith_util::text::color::NamedColor::DarkRed => {
-            pumpkin::plugin::common::NamedColor::DarkRed
+            sculith::plugin::common::NamedColor::DarkRed
         }
         sculith_util::text::color::NamedColor::DarkPurple => {
-            pumpkin::plugin::common::NamedColor::DarkPurple
+            sculith::plugin::common::NamedColor::DarkPurple
         }
-        sculith_util::text::color::NamedColor::Gold => pumpkin::plugin::common::NamedColor::Gold,
-        sculith_util::text::color::NamedColor::Gray => pumpkin::plugin::common::NamedColor::Gray,
+        sculith_util::text::color::NamedColor::Gold => sculith::plugin::common::NamedColor::Gold,
+        sculith_util::text::color::NamedColor::Gray => sculith::plugin::common::NamedColor::Gray,
         sculith_util::text::color::NamedColor::DarkGray => {
-            pumpkin::plugin::common::NamedColor::DarkGray
+            sculith::plugin::common::NamedColor::DarkGray
         }
-        sculith_util::text::color::NamedColor::Blue => pumpkin::plugin::common::NamedColor::Blue,
-        sculith_util::text::color::NamedColor::Green => pumpkin::plugin::common::NamedColor::Green,
-        sculith_util::text::color::NamedColor::Aqua => pumpkin::plugin::common::NamedColor::Aqua,
-        sculith_util::text::color::NamedColor::Red => pumpkin::plugin::common::NamedColor::Red,
+        sculith_util::text::color::NamedColor::Blue => sculith::plugin::common::NamedColor::Blue,
+        sculith_util::text::color::NamedColor::Green => sculith::plugin::common::NamedColor::Green,
+        sculith_util::text::color::NamedColor::Aqua => sculith::plugin::common::NamedColor::Aqua,
+        sculith_util::text::color::NamedColor::Red => sculith::plugin::common::NamedColor::Red,
         sculith_util::text::color::NamedColor::LightPurple => {
-            pumpkin::plugin::common::NamedColor::LightPurple
+            sculith::plugin::common::NamedColor::LightPurple
         }
         sculith_util::text::color::NamedColor::Yellow => {
-            pumpkin::plugin::common::NamedColor::Yellow
+            sculith::plugin::common::NamedColor::Yellow
         }
-        sculith_util::text::color::NamedColor::White => pumpkin::plugin::common::NamedColor::White,
+        sculith_util::text::color::NamedColor::White => sculith::plugin::common::NamedColor::White,
     }
 }
 

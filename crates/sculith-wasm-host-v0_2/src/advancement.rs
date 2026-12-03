@@ -1,4 +1,4 @@
-use crate::pumpkin::plugin::advancement::{
+use crate::sculith::plugin::advancement::{
     AdvancementDisplay as WitAdvancementDisplay, AdvancementInfo as WitAdvancementInfo,
     FrameType as WitFrameType,
 };

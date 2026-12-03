@@ -1,11 +1,11 @@
 use super::AccessorExt;
-use crate::pumpkin::plugin::inventory::{HostInventoryWithStore, HostPlayerInventoryWithStore};
+use crate::sculith::plugin::inventory::{HostInventoryWithStore, HostPlayerInventoryWithStore};
 
 use std::sync::Arc;
 use tokio::sync::Mutex;
 use wasmtime::component::{Accessor, HasSelf, Resource};
 
-use crate::pumpkin::plugin::{
+use crate::sculith::plugin::{
     common::Hand as WitHand,
     inventory::{
         Host as InventoryHost, HostInventory, HostPlayerInventory, Inventory as WitInventory,

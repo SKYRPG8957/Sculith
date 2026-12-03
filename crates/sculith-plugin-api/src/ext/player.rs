@@ -1,9 +1,9 @@
-use crate::wit::pumpkin::plugin::item_stack::ItemStack;
-use crate::wit::pumpkin::plugin::player::{
+use crate::wit::sculith::plugin::item_stack::ItemStack;
+use crate::wit::sculith::plugin::player::{
     BanIpOptions, BanPlayerOptions, BedrockDisconnectReason, BedrockKickOptions, JavaKickOptions,
     Player, SocketTeardownPolicy,
 };
-use crate::wit::pumpkin::plugin::text::TextComponent;
+use crate::wit::sculith::plugin::text::TextComponent;
 
 /// Extension trait providing batch access and helper utilities for player ender chest inventories.
 pub trait PlayerEnderChestExt {

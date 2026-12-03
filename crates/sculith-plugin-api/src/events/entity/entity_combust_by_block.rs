@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{EntityCombustByBlockEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{EntityCombustByBlockEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

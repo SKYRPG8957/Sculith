@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{EntityPotionEffectEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{EntityPotionEffectEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

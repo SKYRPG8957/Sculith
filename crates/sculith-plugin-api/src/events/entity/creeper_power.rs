@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{CreeperPowerEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{CreeperPowerEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

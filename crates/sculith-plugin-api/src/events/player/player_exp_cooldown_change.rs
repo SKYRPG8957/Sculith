@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PlayerExpCooldownChangeEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PlayerExpCooldownChangeEventData};
 
 use super::super::FromIntoEvent;
 

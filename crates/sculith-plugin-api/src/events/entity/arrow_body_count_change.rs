@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{ArrowBodyCountChangeEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{ArrowBodyCountChangeEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

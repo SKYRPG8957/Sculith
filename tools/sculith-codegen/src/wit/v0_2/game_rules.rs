@@ -12,7 +12,7 @@ pub fn build() -> String {
             .expect("Failed to parse game_rules.json");
 
     let mut package = Package::new(PackageName::new(
-        "pumpkin",
+        "sculith",
         "plugin",
         Some(Version::new(0, 2, 0)),
     ));

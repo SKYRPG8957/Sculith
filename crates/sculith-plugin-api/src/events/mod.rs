@@ -10,11 +10,11 @@ use std::{
     },
 };
 
-pub use crate::wit::pumpkin::plugin::event::{
+pub use crate::wit::sculith::plugin::event::{
     BedrockClientboundPacket, BedrockServerboundPacket, ClientboundPacket, Event, EventPriority,
     InteractAction, JavaClientboundPacket, JavaServerboundPacket, ServerboundPacket,
 };
-use crate::{Context, Result, Server, wit::pumpkin::plugin::event::EventType};
+use crate::{Context, Result, Server, wit::sculith::plugin::event::EventType};
 
 /// Block events.
 pub mod block;

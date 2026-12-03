@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{BlockPhysicsEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{BlockPhysicsEventData, Event, EventType};
 
 /// An event that occurs when a block physics check is run.
 pub struct BlockPhysicsEvent;

@@ -3,7 +3,7 @@
 #![allow(clippy::pedantic)]
 #![allow(unused_imports)]
 #![allow(unused_variables)]
-use crate::pumpkin::plugin::java_packets::{ClientboundPacket, ServerboundPacket};
+use crate::sculith::plugin::java_packets::{ClientboundPacket, ServerboundPacket};
 use bytes::Bytes;
 use sculith_protocol::ConnectionState;
 use sculith_protocol::codec::var_int::VarInt;
@@ -1114,7 +1114,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::config::SClientInformationConfig as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::ConfigSClientInformationConfig(
-                    crate::pumpkin::plugin::java_packets::ConfigSClientInformationConfig {
+                    crate::sculith::plugin::java_packets::ConfigSClientInformationConfig {
                         locale: p.locale.into(),
                         view_distance: p.view_distance.try_into().ok()?,
                         chat_mode: p.chat_mode.0.try_into().ok()?,
@@ -1130,7 +1130,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::config::SKeepAlive as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::ConfigSKeepAlive(
-                    crate::pumpkin::plugin::java_packets::ConfigSKeepAlive {
+                    crate::sculith::plugin::java_packets::ConfigSKeepAlive {
                         keep_alive_id: p.keep_alive_id.try_into().ok()?,
                     },
                 ))
@@ -1139,7 +1139,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::config::SPluginMessage as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::ConfigSPluginMessage(
-                    crate::pumpkin::plugin::java_packets::ConfigSPluginMessage {
+                    crate::sculith::plugin::java_packets::ConfigSPluginMessage {
                         channel: p.channel.into(),
                         data: p.data.iter().map(|v| *v as _).collect(),
                     },
@@ -1149,7 +1149,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::config::SConfigPong as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::ConfigSConfigPong(
-                    crate::pumpkin::plugin::java_packets::ConfigSConfigPong {
+                    crate::sculith::plugin::java_packets::ConfigSConfigPong {
                         id: p.id.try_into().ok()?,
                     },
                 ))
@@ -1160,8 +1160,8 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::config::SConfigResourcePack as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::ConfigSConfigResourcePack(
-                    crate::pumpkin::plugin::java_packets::ConfigSConfigResourcePack {
-                        uuid: crate::pumpkin::plugin::uuid::Uuid {
+                    crate::sculith::plugin::java_packets::ConfigSConfigResourcePack {
+                        uuid: crate::sculith::plugin::uuid::Uuid {
                             high: p.uuid.as_u64_pair().1,
                             low: p.uuid.as_u64_pair().0,
                         },
@@ -1178,7 +1178,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SAttack as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SAttack(
-                    crate::pumpkin::plugin::java_packets::SAttack {
+                    crate::sculith::plugin::java_packets::SAttack {
                         entity_id: p.entity_id.0.try_into().ok()?,
                     },
                 ))
@@ -1189,7 +1189,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SBlockEntityTagQuery as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SBlockEntityTagQuery(
-                    crate::pumpkin::plugin::java_packets::SBlockEntityTagQuery {
+                    crate::sculith::plugin::java_packets::SBlockEntityTagQuery {
                         transaction_id: p.transaction_id.0.try_into().ok()?,
                         location: (p.location.0.x, p.location.0.y, p.location.0.z),
                     },
@@ -1201,7 +1201,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SBundleItemSelected as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SBundleItemSelected(
-                    crate::pumpkin::plugin::java_packets::SBundleItemSelected {
+                    crate::sculith::plugin::java_packets::SBundleItemSelected {
                         slot_id: p.slot_id.0.try_into().ok()?,
                         selected_item_index: p.selected_item_index.0.try_into().ok()?,
                     },
@@ -1211,7 +1211,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SChatAck as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SChatAck(
-                    crate::pumpkin::plugin::java_packets::SChatAck {
+                    crate::sculith::plugin::java_packets::SChatAck {
                         offset: p.offset.0.try_into().ok()?,
                     },
                 ))
@@ -1220,7 +1220,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SChatCommand as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SChatCommand(
-                    crate::pumpkin::plugin::java_packets::SChatCommand {
+                    crate::sculith::plugin::java_packets::SChatCommand {
                         command: p.command.into(),
                     },
                 ))
@@ -1229,7 +1229,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SChunkBatch as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SChunkBatch(
-                    crate::pumpkin::plugin::java_packets::SChunkBatch {
+                    crate::sculith::plugin::java_packets::SChunkBatch {
                         chunks_per_tick: p.chunks_per_tick.try_into().ok()?,
                     },
                 ))
@@ -1238,7 +1238,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SClientCommand as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SClientCommand(
-                    crate::pumpkin::plugin::java_packets::SClientCommand {
+                    crate::sculith::plugin::java_packets::SClientCommand {
                         action_id: p.action_id.0.try_into().ok()?,
                     },
                 ))
@@ -1249,7 +1249,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SClientInformationPlay as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SClientInformationPlay(
-                    crate::pumpkin::plugin::java_packets::SClientInformationPlay {
+                    crate::sculith::plugin::java_packets::SClientInformationPlay {
                         locale: p.locale.into(),
                         view_distance: p.view_distance.try_into().ok()?,
                         chat_mode: p.chat_mode.0.try_into().ok()?,
@@ -1265,7 +1265,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SCloseContainer as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SCloseContainer(
-                    crate::pumpkin::plugin::java_packets::SCloseContainer {
+                    crate::sculith::plugin::java_packets::SCloseContainer {
                         window_id: p.window_id.0.try_into().ok()?,
                     },
                 ))
@@ -1276,7 +1276,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SCommandSuggestion as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SCommandSuggestion(
-                    crate::pumpkin::plugin::java_packets::SCommandSuggestion {
+                    crate::sculith::plugin::java_packets::SCommandSuggestion {
                         id: p.id.0.try_into().ok()?,
                         command: p.command.into(),
                     },
@@ -1288,7 +1288,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SContainerButtonClick as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SContainerButtonClick(
-                    crate::pumpkin::plugin::java_packets::SContainerButtonClick {
+                    crate::sculith::plugin::java_packets::SContainerButtonClick {
                         window_id: p.window_id.0.try_into().ok()?,
                         button_id: p.button_id.0.try_into().ok()?,
                     },
@@ -1302,7 +1302,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SContainerSlotStateChanged as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SContainerSlotStateChanged(
-                    crate::pumpkin::plugin::java_packets::SContainerSlotStateChanged {
+                    crate::sculith::plugin::java_packets::SContainerSlotStateChanged {
                         slot_id: p.slot_id.0.try_into().ok()?,
                         container_id: p.container_id.0.try_into().ok()?,
                         new_state: p.new_state.try_into().ok()?,
@@ -1313,7 +1313,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SCustomPayload as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SCustomPayload(
-                    crate::pumpkin::plugin::java_packets::SCustomPayload {
+                    crate::sculith::plugin::java_packets::SCustomPayload {
                         channel: p.channel.into(),
                         data: p.data.iter().map(|v| *v as _).collect(),
                     },
@@ -1327,7 +1327,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SDebugSampleSubscription as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SDebugSampleSubscription(
-                    crate::pumpkin::plugin::java_packets::SDebugSampleSubscription {
+                    crate::sculith::plugin::java_packets::SDebugSampleSubscription {
                         sample_type: p.sample_type.0.try_into().ok()?,
                     },
                 ))
@@ -1340,7 +1340,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SDebugSubscriptionRequest as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SDebugSubscriptionRequest(
-                    crate::pumpkin::plugin::java_packets::SDebugSubscriptionRequest {
+                    crate::sculith::plugin::java_packets::SDebugSubscriptionRequest {
                         sample_type: p.sample_type.0.try_into().ok()?,
                     },
                 ))
@@ -1349,7 +1349,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SEntityTagQuery as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SEntityTagQuery(
-                    crate::pumpkin::plugin::java_packets::SEntityTagQuery {
+                    crate::sculith::plugin::java_packets::SEntityTagQuery {
                         transaction_id: p.transaction_id.0.try_into().ok()?,
                         entity_id: p.entity_id.0.try_into().ok()?,
                     },
@@ -1359,7 +1359,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SJigsawGenerate as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SJigsawGenerate(
-                    crate::pumpkin::plugin::java_packets::SJigsawGenerate {
+                    crate::sculith::plugin::java_packets::SJigsawGenerate {
                         pos: (p.pos.0.x, p.pos.0.y, p.pos.0.z),
                         levels: p.levels.0.try_into().ok()?,
                         keep_jigsaws: p.keep_jigsaws.try_into().ok()?,
@@ -1370,7 +1370,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SKeepAlive as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SKeepAlive(
-                    crate::pumpkin::plugin::java_packets::SKeepAlive {
+                    crate::sculith::plugin::java_packets::SKeepAlive {
                         keep_alive_id: p.keep_alive_id.try_into().ok()?,
                     },
                 ))
@@ -1379,7 +1379,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SLockDifficulty as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SLockDifficulty(
-                    crate::pumpkin::plugin::java_packets::SLockDifficulty {
+                    crate::sculith::plugin::java_packets::SLockDifficulty {
                         locked: p.locked.try_into().ok()?,
                     },
                 ))
@@ -1388,7 +1388,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SMoveVehicle as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SMoveVehicle(
-                    crate::pumpkin::plugin::java_packets::SMoveVehicle {
+                    crate::sculith::plugin::java_packets::SMoveVehicle {
                         x: p.x.try_into().ok()?,
                         y: p.y.try_into().ok()?,
                         z: p.z.try_into().ok()?,
@@ -1402,7 +1402,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPaddleBoat as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPaddleBoat(
-                    crate::pumpkin::plugin::java_packets::SPaddleBoat {
+                    crate::sculith::plugin::java_packets::SPaddleBoat {
                         left_paddle: p.left_paddle.try_into().ok()?,
                         right_paddle: p.right_paddle.try_into().ok()?,
                     },
@@ -1414,7 +1414,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPickItemFromBlock as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPickItemFromBlock(
-                    crate::pumpkin::plugin::java_packets::SPickItemFromBlock {
+                    crate::sculith::plugin::java_packets::SPickItemFromBlock {
                         pos: (p.pos.0.x, p.pos.0.y, p.pos.0.z),
                         include_data: p.include_data.try_into().ok()?,
                     },
@@ -1426,7 +1426,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPickItemFromEntity as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPickItemFromEntity(
-                    crate::pumpkin::plugin::java_packets::SPickItemFromEntity {
+                    crate::sculith::plugin::java_packets::SPickItemFromEntity {
                         id: p.id.0.try_into().ok()?,
                         include_data: p.include_data.try_into().ok()?,
                     },
@@ -1436,7 +1436,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPlayPingRequest as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPlayPingRequest(
-                    crate::pumpkin::plugin::java_packets::SPlayPingRequest {
+                    crate::sculith::plugin::java_packets::SPlayPingRequest {
                         payload: p.payload.try_into().ok()?,
                     },
                 ))
@@ -1445,7 +1445,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPlaceRecipe as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPlaceRecipe(
-                    crate::pumpkin::plugin::java_packets::SPlaceRecipe {
+                    crate::sculith::plugin::java_packets::SPlaceRecipe {
                         container_id: p.container_id.try_into().ok()?,
                         recipe_display_id: p.recipe_display_id.0.try_into().ok()?,
                         use_max_items: p.use_max_items.try_into().ok()?,
@@ -1456,7 +1456,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPlayerAction as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPlayerAction(
-                    crate::pumpkin::plugin::java_packets::SPlayerAction {
+                    crate::sculith::plugin::java_packets::SPlayerAction {
                         status: p.status.0.try_into().ok()?,
                         position: (p.position.0.x, p.position.0.y, p.position.0.z),
                         face: p.face.try_into().ok()?,
@@ -1468,7 +1468,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SSetPlayerGround as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SSetPlayerGround(
-                    crate::pumpkin::plugin::java_packets::SSetPlayerGround {
+                    crate::sculith::plugin::java_packets::SSetPlayerGround {
                         on_ground: p.on_ground.try_into().ok()?,
                     },
                 ))
@@ -1477,7 +1477,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPlayerInput as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPlayerInput(
-                    crate::pumpkin::plugin::java_packets::SPlayerInput {
+                    crate::sculith::plugin::java_packets::SPlayerInput {
                         input: p.input.try_into().ok()?,
                     },
                 ))
@@ -1486,7 +1486,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPlayerPosition as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPlayerPosition(
-                    crate::pumpkin::plugin::java_packets::SPlayerPosition {
+                    crate::sculith::plugin::java_packets::SPlayerPosition {
                         position: (p.position.x as _, p.position.y as _, p.position.z as _),
                         collision: p.collision.try_into().ok()?,
                     },
@@ -1500,7 +1500,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPlayerPositionRotation as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPlayerPositionRotation(
-                    crate::pumpkin::plugin::java_packets::SPlayerPositionRotation {
+                    crate::sculith::plugin::java_packets::SPlayerPositionRotation {
                         position: (p.position.x as _, p.position.y as _, p.position.z as _),
                         yaw: p.yaw.try_into().ok()?,
                         pitch: p.pitch.try_into().ok()?,
@@ -1512,7 +1512,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPlayerRotation as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPlayerRotation(
-                    crate::pumpkin::plugin::java_packets::SPlayerRotation {
+                    crate::sculith::plugin::java_packets::SPlayerRotation {
                         yaw: p.yaw.try_into().ok()?,
                         pitch: p.pitch.try_into().ok()?,
                         ground: p.ground.try_into().ok()?,
@@ -1523,8 +1523,8 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPlayerSession as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPlayerSession(
-                    crate::pumpkin::plugin::java_packets::SPlayerSession {
-                        session_id: crate::pumpkin::plugin::uuid::Uuid {
+                    crate::sculith::plugin::java_packets::SPlayerSession {
+                        session_id: crate::sculith::plugin::uuid::Uuid {
                             high: p.session_id.as_u64_pair().1,
                             low: p.session_id.as_u64_pair().0,
                         },
@@ -1538,7 +1538,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPlayPong as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPlayPong(
-                    crate::pumpkin::plugin::java_packets::SPlayPong {
+                    crate::sculith::plugin::java_packets::SPlayPong {
                         id: p.id.try_into().ok()?,
                     },
                 ))
@@ -1551,7 +1551,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SRecipeBookChangeSettings as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SRecipeBookChangeSettings(
-                    crate::pumpkin::plugin::java_packets::SRecipeBookChangeSettings {
+                    crate::sculith::plugin::java_packets::SRecipeBookChangeSettings {
                         book_type: p.book_type.0.try_into().ok()?,
                         is_open: p.is_open.try_into().ok()?,
                         is_filtering: p.is_filtering.try_into().ok()?,
@@ -1564,7 +1564,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SRecipeBookSeenRecipe as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SRecipeBookSeenRecipe(
-                    crate::pumpkin::plugin::java_packets::SRecipeBookSeenRecipe {
+                    crate::sculith::plugin::java_packets::SRecipeBookSeenRecipe {
                         recipe_display_id: p.recipe_display_id.0.try_into().ok()?,
                     },
                 ))
@@ -1573,7 +1573,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SRenameItem as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SRenameItem(
-                    crate::pumpkin::plugin::java_packets::SRenameItem {
+                    crate::sculith::plugin::java_packets::SRenameItem {
                         item_name: p.item_name.into(),
                     },
                 ))
@@ -1582,8 +1582,8 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SPlayResourcePack as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SPlayResourcePack(
-                    crate::pumpkin::plugin::java_packets::SPlayResourcePack {
-                        uuid: crate::pumpkin::plugin::uuid::Uuid {
+                    crate::sculith::plugin::java_packets::SPlayResourcePack {
+                        uuid: crate::sculith::plugin::uuid::Uuid {
                             high: p.uuid.as_u64_pair().1,
                             low: p.uuid.as_u64_pair().0,
                         },
@@ -1597,14 +1597,14 @@ pub fn deserialize_java_serverbound_packet(
                 Some(match p {
                     sculith_protocol::java::server::play::SSeenAdvancement::OpenTab(identifier) => {
                         ServerboundPacket::SSeenAdvancement(
-                            crate::pumpkin::plugin::java_packets::SSeenAdvancement::OpenTab(
+                            crate::sculith::plugin::java_packets::SSeenAdvancement::OpenTab(
                                 identifier.to_string(),
                             ),
                         )
                     }
                     sculith_protocol::java::server::play::SSeenAdvancement::CloseTab => {
                         ServerboundPacket::SSeenAdvancement(
-                            crate::pumpkin::plugin::java_packets::SSeenAdvancement::CloseTab,
+                            crate::sculith::plugin::java_packets::SSeenAdvancement::CloseTab,
                         )
                     }
                 })
@@ -1613,7 +1613,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SSelectTrade as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SSelectTrade(
-                    crate::pumpkin::plugin::java_packets::SSelectTrade {
+                    crate::sculith::plugin::java_packets::SSelectTrade {
                         selected_slot: p.selected_slot.0.try_into().ok()?,
                     },
                 ))
@@ -1622,7 +1622,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SSetCommandBlock as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SSetCommandBlock(
-                    crate::pumpkin::plugin::java_packets::SSetCommandBlock {
+                    crate::sculith::plugin::java_packets::SSetCommandBlock {
                         pos: (p.pos.0.x, p.pos.0.y, p.pos.0.z),
                         command: p.command.into(),
                         mode: p.mode.0.try_into().ok()?,
@@ -1636,7 +1636,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SSetCommandMinecart as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SSetCommandMinecart(
-                    crate::pumpkin::plugin::java_packets::SSetCommandMinecart {
+                    crate::sculith::plugin::java_packets::SSetCommandMinecart {
                         entity_id: p.entity_id.0.try_into().ok()?,
                         command: p.command.into(),
                         track_output: p.track_output.try_into().ok()?,
@@ -1647,7 +1647,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SSetHeldItem as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SSetHeldItem(
-                    crate::pumpkin::plugin::java_packets::SSetHeldItem {
+                    crate::sculith::plugin::java_packets::SSetHeldItem {
                         slot: p.slot.try_into().ok()?,
                     },
                 ))
@@ -1656,7 +1656,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SSetJigsawBlock as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SSetJigsawBlock(
-                    crate::pumpkin::plugin::java_packets::SSetJigsawBlock {
+                    crate::sculith::plugin::java_packets::SSetJigsawBlock {
                         pos: (p.pos.0.x, p.pos.0.y, p.pos.0.z),
                         name: p.name.into(),
                         target: p.target.into(),
@@ -1674,7 +1674,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SSetStructureBlock as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SSetStructureBlock(
-                    crate::pumpkin::plugin::java_packets::SSetStructureBlock {
+                    crate::sculith::plugin::java_packets::SSetStructureBlock {
                         location: (p.location.0.x, p.location.0.y, p.location.0.z),
                         action: p.action.0.try_into().ok()?,
                         mode: p.mode.0.try_into().ok()?,
@@ -1698,7 +1698,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SSpectateEntity as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SSpectateEntity(
-                    crate::pumpkin::plugin::java_packets::SSpectateEntity {
+                    crate::sculith::plugin::java_packets::SSpectateEntity {
                         target: p.target.0.try_into().ok()?,
                     },
                 ))
@@ -1707,8 +1707,8 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::STeleportToEntity as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::STeleportToEntity(
-                    crate::pumpkin::plugin::java_packets::STeleportToEntity {
-                        target: crate::pumpkin::plugin::uuid::Uuid {
+                    crate::sculith::plugin::java_packets::STeleportToEntity {
+                        target: crate::sculith::plugin::uuid::Uuid {
                             high: p.target.as_u64_pair().1,
                             low: p.target.as_u64_pair().0,
                         },
@@ -1719,7 +1719,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SUpdateSign as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SUpdateSign(
-                    crate::pumpkin::plugin::java_packets::SUpdateSign {
+                    crate::sculith::plugin::java_packets::SUpdateSign {
                         location: (p.location.0.x, p.location.0.y, p.location.0.z),
                         is_front_text: p.is_front_text.try_into().ok()?,
                         line_1: p.line_1.into(),
@@ -1733,7 +1733,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SUseItem as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SUseItem(
-                    crate::pumpkin::plugin::java_packets::SUseItem {
+                    crate::sculith::plugin::java_packets::SUseItem {
                         hand: p.hand.0.try_into().ok()?,
                         sequence: p.sequence.0.try_into().ok()?,
                         yaw: p.yaw.try_into().ok()?,
@@ -1745,7 +1745,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::play::SUseItemOn as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::SUseItemOn(
-                    crate::pumpkin::plugin::java_packets::SUseItemOn {
+                    crate::sculith::plugin::java_packets::SUseItemOn {
                         hand: p.hand.0.try_into().ok()?,
                         position: (p.position.0.x, p.position.0.y, p.position.0.z),
                         face: p.face.0.try_into().ok()?,
@@ -1769,7 +1769,7 @@ pub fn deserialize_java_serverbound_packet(
                 use sculith_protocol::ServerPacket;
                 let p = <sculith_protocol::java::server::status::SStatusPingRequest as sculith_protocol::ServerPacket>::read(&mut payload, &version).ok()?;
                 Some(ServerboundPacket::StatusSStatusPingRequest(
-                    crate::pumpkin::plugin::java_packets::StatusSStatusPingRequest {
+                    crate::sculith::plugin::java_packets::StatusSStatusPingRequest {
                         payload: p.payload.try_into().ok()?,
                     },
                 ))
@@ -1787,7 +1787,7 @@ pub trait ToWitClientboundJava {
 impl ToWitClientboundJava for sculith_protocol::java::client::config::CCodeOfConduct<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::ConfigCCodeOfConduct(
-            crate::pumpkin::plugin::java_packets::ConfigCCodeOfConduct {
+            crate::sculith::plugin::java_packets::ConfigCCodeOfConduct {
                 code_of_conduct: self.code_of_conduct.to_string(),
             },
         )
@@ -1797,7 +1797,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::config::CCodeOfCon
 impl ToWitClientboundJava for sculith_protocol::java::client::config::CConfigDisconnect<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::ConfigCConfigDisconnect(
-            crate::pumpkin::plugin::java_packets::ConfigCConfigDisconnect {
+            crate::sculith::plugin::java_packets::ConfigCConfigDisconnect {
                 reason: self.reason.to_string(),
             },
         )
@@ -1807,7 +1807,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::config::CConfigDis
 impl ToWitClientboundJava for sculith_protocol::java::client::config::CFeatureFlags<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::ConfigCFeatureFlags(
-            crate::pumpkin::plugin::java_packets::ConfigCFeatureFlags {
+            crate::sculith::plugin::java_packets::ConfigCFeatureFlags {
                 features: self.features.iter().map(|s| s.to_string()).collect(),
             },
         )
@@ -1817,7 +1817,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::config::CFeatureFl
 impl ToWitClientboundJava for sculith_protocol::java::client::config::CConfigPing {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::ConfigCConfigPing(
-            crate::pumpkin::plugin::java_packets::ConfigCConfigPing {
+            crate::sculith::plugin::java_packets::ConfigCConfigPing {
                 id: self.id.try_into().unwrap(),
             },
         )
@@ -1827,7 +1827,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::config::CConfigPin
 impl ToWitClientboundJava for sculith_protocol::java::client::config::CPluginMessage<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::ConfigCPluginMessage(
-            crate::pumpkin::plugin::java_packets::ConfigCPluginMessage {
+            crate::sculith::plugin::java_packets::ConfigCPluginMessage {
                 channel: self.channel.to_string(),
                 data: self.data.iter().map(|v| *v as _).collect(),
             },
@@ -1838,7 +1838,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::config::CPluginMes
 impl ToWitClientboundJava for sculith_protocol::java::client::config::CConfigPostEffects<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::ConfigCConfigPostEffects(
-            crate::pumpkin::plugin::java_packets::ConfigCConfigPostEffects {
+            crate::sculith::plugin::java_packets::ConfigCConfigPostEffects {
                 effects: self.effects.iter().map(|s| s.to_string()).collect(),
             },
         )
@@ -1847,7 +1847,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::config::CConfigPos
 
 impl ToWitClientboundJava for sculith_protocol::java::client::config::CTransfer<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::ConfigCTransfer(crate::pumpkin::plugin::java_packets::ConfigCTransfer {
+        ClientboundPacket::ConfigCTransfer(crate::sculith::plugin::java_packets::ConfigCTransfer {
             host: self.host.to_string(),
             port: self.port.0.try_into().unwrap(),
         })
@@ -1857,7 +1857,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::config::CTransfer<
 impl ToWitClientboundJava for sculith_protocol::java::client::login::CLoginDisconnect {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::LoginCLoginDisconnect(
-            crate::pumpkin::plugin::java_packets::LoginCLoginDisconnect {
+            crate::sculith::plugin::java_packets::LoginCLoginDisconnect {
                 json_reason: self.json_reason.to_string(),
             },
         )
@@ -1867,7 +1867,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::login::CLoginDisco
 impl ToWitClientboundJava for sculith_protocol::java::client::login::CLoginPluginRequest<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::LoginCLoginPluginRequest(
-            crate::pumpkin::plugin::java_packets::LoginCLoginPluginRequest {
+            crate::sculith::plugin::java_packets::LoginCLoginPluginRequest {
                 message_id: self.message_id.0.try_into().unwrap(),
                 channel: self.channel.to_string(),
                 data: self.data.iter().map(|v| *v as _).collect(),
@@ -1879,7 +1879,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::login::CLoginPlugi
 impl ToWitClientboundJava for sculith_protocol::java::client::login::CSetCompression {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::LoginCSetCompression(
-            crate::pumpkin::plugin::java_packets::LoginCSetCompression {
+            crate::sculith::plugin::java_packets::LoginCSetCompression {
                 threshold: self.threshold.0.try_into().unwrap(),
             },
         )
@@ -1889,7 +1889,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::login::CSetCompres
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CAcknowledgeBlockChange {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CAcknowledgeBlockChange(
-            crate::pumpkin::plugin::java_packets::CAcknowledgeBlockChange {
+            crate::sculith::plugin::java_packets::CAcknowledgeBlockChange {
                 sequence_id: self.sequence_id.0.try_into().unwrap(),
             },
         )
@@ -1898,7 +1898,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CAcknowledge
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CActionBar<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CActionBar(crate::pumpkin::plugin::java_packets::CActionBar {
+        ClientboundPacket::CActionBar(crate::sculith::plugin::java_packets::CActionBar {
             action_bar: serde_json::to_string(&self.action_bar).unwrap_or_default(),
         })
     }
@@ -1907,7 +1907,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CActionBar<'
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBlockDestroyStage {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetBlockDestroyStage(
-            crate::pumpkin::plugin::java_packets::CSetBlockDestroyStage {
+            crate::sculith::plugin::java_packets::CSetBlockDestroyStage {
                 entity_id: self.entity_id.0.try_into().unwrap(),
                 location: (self.location.0.x, self.location.0.y, self.location.0.z),
                 destroy_stage: self.destroy_stage.try_into().unwrap(),
@@ -1919,7 +1919,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBlockDes
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CBlockEntityData {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CBlockEntityData(
-            crate::pumpkin::plugin::java_packets::CBlockEntityData {
+            crate::sculith::plugin::java_packets::CBlockEntityData {
                 location: (self.location.0.x, self.location.0.y, self.location.0.z),
                 r_type: self.r#type.0.try_into().unwrap(),
                 nbt_data: self.nbt_data.to_vec(),
@@ -1930,7 +1930,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CBlockEntity
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CBlockEvent {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CBlockEvent(crate::pumpkin::plugin::java_packets::CBlockEvent {
+        ClientboundPacket::CBlockEvent(crate::sculith::plugin::java_packets::CBlockEvent {
             location: (self.location.0.x, self.location.0.y, self.location.0.z),
             action_id: self.action_id.try_into().unwrap(),
             action_parameter: self.action_parameter.try_into().unwrap(),
@@ -1941,7 +1941,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CBlockEvent 
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CBlockUpdate {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CBlockUpdate(crate::pumpkin::plugin::java_packets::CBlockUpdate {
+        ClientboundPacket::CBlockUpdate(crate::sculith::plugin::java_packets::CBlockUpdate {
             location: (self.location.0.x, self.location.0.y, self.location.0.z),
             state_id: self.state_id.0.try_into().unwrap(),
         })
@@ -1950,7 +1950,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CBlockUpdate
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CCenterChunk {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CCenterChunk(crate::pumpkin::plugin::java_packets::CCenterChunk {
+        ClientboundPacket::CCenterChunk(crate::sculith::plugin::java_packets::CCenterChunk {
             chunk_x: self.chunk_x.0.try_into().unwrap(),
             chunk_z: self.chunk_z.0.try_into().unwrap(),
         })
@@ -1960,7 +1960,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CCenterChunk
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CChangeDifficulty {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CChangeDifficulty(
-            crate::pumpkin::plugin::java_packets::CChangeDifficulty {
+            crate::sculith::plugin::java_packets::CChangeDifficulty {
                 difficulty: self.difficulty.try_into().unwrap(),
                 locked: self.locked.try_into().unwrap(),
             },
@@ -1970,7 +1970,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CChangeDiffi
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CChunkBatchEnd {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CChunkBatchEnd(crate::pumpkin::plugin::java_packets::CChunkBatchEnd {
+        ClientboundPacket::CChunkBatchEnd(crate::sculith::plugin::java_packets::CChunkBatchEnd {
             batch_size: self.batch_size.0.try_into().unwrap(),
         })
     }
@@ -1978,7 +1978,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CChunkBatchE
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CClearTitle {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CClearTitle(crate::pumpkin::plugin::java_packets::CClearTitle {
+        ClientboundPacket::CClearTitle(crate::sculith::plugin::java_packets::CClearTitle {
             reset: self.reset.try_into().unwrap(),
         })
     }
@@ -1986,7 +1986,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CClearTitle 
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CCloseContainer {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CCloseContainer(crate::pumpkin::plugin::java_packets::CCloseContainer {
+        ClientboundPacket::CCloseContainer(crate::sculith::plugin::java_packets::CCloseContainer {
             sync_id: self.sync_id.0.try_into().unwrap(),
         })
     }
@@ -1994,7 +1994,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CCloseContai
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CCombatDeath<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CCombatDeath(crate::pumpkin::plugin::java_packets::CCombatDeath {
+        ClientboundPacket::CCombatDeath(crate::sculith::plugin::java_packets::CCombatDeath {
             player_id: self.player_id.0.try_into().unwrap(),
             message: serde_json::to_string(&self.message).unwrap_or_default(),
         })
@@ -2003,7 +2003,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CCombatDeath
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CCombatEnd {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CCombatEnd(crate::pumpkin::plugin::java_packets::CCombatEnd {
+        ClientboundPacket::CCombatEnd(crate::sculith::plugin::java_packets::CCombatEnd {
             duration_ticks: self.duration_ticks.0.try_into().unwrap(),
         })
     }
@@ -2012,7 +2012,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CCombatEnd {
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CCustomChatCompletions<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CCustomChatCompletions(
-            crate::pumpkin::plugin::java_packets::CCustomChatCompletions {
+            crate::sculith::plugin::java_packets::CCustomChatCompletions {
                 action: self.action.0.try_into().unwrap(),
                 entries: self.entries.iter().map(|s| s.to_string()).collect(),
             },
@@ -2022,7 +2022,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CCustomChatC
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CCustomPayload<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CCustomPayload(crate::pumpkin::plugin::java_packets::CCustomPayload {
+        ClientboundPacket::CCustomPayload(crate::sculith::plugin::java_packets::CCustomPayload {
             channel: self.channel.to_string(),
             data: self.data.iter().map(|v| *v as _).collect(),
         })
@@ -2032,7 +2032,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CCustomPaylo
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CDebugBlockValue<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CDebugBlockValue(
-            crate::pumpkin::plugin::java_packets::CDebugBlockValue {
+            crate::sculith::plugin::java_packets::CDebugBlockValue {
                 pos: (self.pos.0.x, self.pos.0.y, self.pos.0.z),
                 name: self.name.to_string(),
                 value: self.value.to_string(),
@@ -2044,7 +2044,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CDebugBlockV
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CDebugEntityValue<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CDebugEntityValue(
-            crate::pumpkin::plugin::java_packets::CDebugEntityValue {
+            crate::sculith::plugin::java_packets::CDebugEntityValue {
                 entity_id: self.entity_id.0.try_into().unwrap(),
                 name: self.name.to_string(),
                 value: self.value.to_string(),
@@ -2055,7 +2055,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CDebugEntity
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CDebugEvent<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CDebugEvent(crate::pumpkin::plugin::java_packets::CDebugEvent {
+        ClientboundPacket::CDebugEvent(crate::sculith::plugin::java_packets::CDebugEvent {
             name: self.name.to_string(),
             data: self.data.iter().map(|v| *v as _).collect(),
         })
@@ -2064,7 +2064,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CDebugEvent<
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CDebugSample<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CDebugSample(crate::pumpkin::plugin::java_packets::CDebugSample {
+        ClientboundPacket::CDebugSample(crate::sculith::plugin::java_packets::CDebugSample {
             sample: self.sample.iter().map(|v| *v as _).collect(),
             sample_type: self.sample_type.0.try_into().unwrap(),
         })
@@ -2073,7 +2073,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CDebugSample
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayDisconnect<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CPlayDisconnect(crate::pumpkin::plugin::java_packets::CPlayDisconnect {
+        ClientboundPacket::CPlayDisconnect(crate::sculith::plugin::java_packets::CPlayDisconnect {
             reason: serde_json::to_string(&self.reason).unwrap_or_default(),
         })
     }
@@ -2082,7 +2082,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayDisconn
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CDisplayObjective {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CDisplayObjective(
-            crate::pumpkin::plugin::java_packets::CDisplayObjective {
+            crate::sculith::plugin::java_packets::CDisplayObjective {
                 position: self.position.0.try_into().unwrap(),
                 score_name: self.score_name.to_string(),
             },
@@ -2093,7 +2093,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CDisplayObje
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CEntityAnimation {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CEntityAnimation(
-            crate::pumpkin::plugin::java_packets::CEntityAnimation {
+            crate::sculith::plugin::java_packets::CEntityAnimation {
                 entity_id: self.entity_id.0.try_into().unwrap(),
                 animation: self.animation.try_into().unwrap(),
             },
@@ -2104,7 +2104,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CEntityAnima
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetEntityMetadata {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetEntityMetadata(
-            crate::pumpkin::plugin::java_packets::CSetEntityMetadata {
+            crate::sculith::plugin::java_packets::CSetEntityMetadata {
                 entity_id: self.entity_id.0.try_into().unwrap(),
                 metadata: self.metadata.to_vec(),
             },
@@ -2114,7 +2114,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetEntityMe
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CEntityStatus {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CEntityStatus(crate::pumpkin::plugin::java_packets::CEntityStatus {
+        ClientboundPacket::CEntityStatus(crate::sculith::plugin::java_packets::CEntityStatus {
             entity_id: self.entity_id.try_into().unwrap(),
             entity_status: self.entity_status.try_into().unwrap(),
         })
@@ -2123,7 +2123,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CEntityStatu
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CEntityVelocity {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CEntityVelocity(crate::pumpkin::plugin::java_packets::CEntityVelocity {
+        ClientboundPacket::CEntityVelocity(crate::sculith::plugin::java_packets::CEntityVelocity {
             entity_id: self.entity_id.0.try_into().unwrap(),
             velocity: serde_json::to_string(&[
                 self.velocity.0.x,
@@ -2137,7 +2137,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CEntityVeloc
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CGameEvent {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CGameEvent(crate::pumpkin::plugin::java_packets::CGameEvent {
+        ClientboundPacket::CGameEvent(crate::sculith::plugin::java_packets::CGameEvent {
             event: self.event.try_into().unwrap(),
             value: self.value.try_into().unwrap(),
         })
@@ -2147,7 +2147,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CGameEvent {
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CGameTestHighlightPos<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CGameTestHighlightPos(
-            crate::pumpkin::plugin::java_packets::CGameTestHighlightPos {
+            crate::sculith::plugin::java_packets::CGameTestHighlightPos {
                 pos: (self.pos.0.x, self.pos.0.y, self.pos.0.z),
                 color: self.color.try_into().unwrap(),
                 label: self.label.to_string(),
@@ -2159,7 +2159,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CGameTestHig
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CHeadRot {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CHeadRot(crate::pumpkin::plugin::java_packets::CHeadRot {
+        ClientboundPacket::CHeadRot(crate::sculith::plugin::java_packets::CHeadRot {
             entity_id: self.entity_id.0.try_into().unwrap(),
             head_yaw: self.head_yaw.try_into().unwrap(),
         })
@@ -2168,7 +2168,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CHeadRot {
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CHurtAnimation {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CHurtAnimation(crate::pumpkin::plugin::java_packets::CHurtAnimation {
+        ClientboundPacket::CHurtAnimation(crate::sculith::plugin::java_packets::CHurtAnimation {
             entity_id: self.entity_id.0.try_into().unwrap(),
             yaw: self.yaw.try_into().unwrap(),
         })
@@ -2178,7 +2178,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CHurtAnimati
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CInitializeWorldBorder {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CInitializeWorldBorder(
-            crate::pumpkin::plugin::java_packets::CInitializeWorldBorder {
+            crate::sculith::plugin::java_packets::CInitializeWorldBorder {
                 x: self.x.try_into().unwrap(),
                 z: self.z.try_into().unwrap(),
                 old_diameter: self.old_diameter.try_into().unwrap(),
@@ -2194,7 +2194,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CInitializeW
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CItemCooldown {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CItemCooldown(crate::pumpkin::plugin::java_packets::CItemCooldown {
+        ClientboundPacket::CItemCooldown(crate::sculith::plugin::java_packets::CItemCooldown {
             group: self.group.to_string(),
             cooldown: self.cooldown.0.try_into().unwrap(),
         })
@@ -2203,7 +2203,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CItemCooldow
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CKeepAlive {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CKeepAlive(crate::pumpkin::plugin::java_packets::CKeepAlive {
+        ClientboundPacket::CKeepAlive(crate::sculith::plugin::java_packets::CKeepAlive {
             keep_alive_id: self.keep_alive_id.try_into().unwrap(),
         })
     }
@@ -2211,7 +2211,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CKeepAlive {
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CLevelEvent {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CLevelEvent(crate::pumpkin::plugin::java_packets::CLevelEvent {
+        ClientboundPacket::CLevelEvent(crate::sculith::plugin::java_packets::CLevelEvent {
             event: self.event.try_into().unwrap(),
             location: (self.location.0.x, self.location.0.y, self.location.0.z),
             data: self.data.try_into().unwrap(),
@@ -2222,7 +2222,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CLevelEvent 
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CMoveVehicle {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CMoveVehicle(crate::pumpkin::plugin::java_packets::CMoveVehicle {
+        ClientboundPacket::CMoveVehicle(crate::sculith::plugin::java_packets::CMoveVehicle {
             x: self.x.try_into().unwrap(),
             y: self.y.try_into().unwrap(),
             z: self.z.try_into().unwrap(),
@@ -2234,7 +2234,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CMoveVehicle
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::COpenBook {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::COpenBook(crate::pumpkin::plugin::java_packets::COpenBook {
+        ClientboundPacket::COpenBook(crate::sculith::plugin::java_packets::COpenBook {
             hand: self.hand.0.try_into().unwrap(),
         })
     }
@@ -2243,7 +2243,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::COpenBook {
 impl ToWitClientboundJava for sculith_protocol::java::client::play::COpenMountScreen {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::COpenMountScreen(
-            crate::pumpkin::plugin::java_packets::COpenMountScreen {
+            crate::sculith::plugin::java_packets::COpenMountScreen {
                 window_id: self.window_id.try_into().unwrap(),
                 slot_count: self.slot_count.0.try_into().unwrap(),
                 entity_id: self.entity_id.try_into().unwrap(),
@@ -2254,7 +2254,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::COpenMountSc
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::COpenScreen<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::COpenScreen(crate::pumpkin::plugin::java_packets::COpenScreen {
+        ClientboundPacket::COpenScreen(crate::sculith::plugin::java_packets::COpenScreen {
             sync_id: self.sync_id.0.try_into().unwrap(),
             window_type: self.window_type.0.try_into().unwrap(),
             window_title: serde_json::to_string(&self.window_title).unwrap_or_default(),
@@ -2264,7 +2264,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::COpenScreen<
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::COpenSignEditor {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::COpenSignEditor(crate::pumpkin::plugin::java_packets::COpenSignEditor {
+        ClientboundPacket::COpenSignEditor(crate::sculith::plugin::java_packets::COpenSignEditor {
             location: (self.location.0.x, self.location.0.y, self.location.0.z),
             is_front_text: self.is_front_text.try_into().unwrap(),
         })
@@ -2273,7 +2273,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::COpenSignEdi
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CParticle<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CParticle(crate::pumpkin::plugin::java_packets::CParticle {
+        ClientboundPacket::CParticle(crate::sculith::plugin::java_packets::CParticle {
             force_spawn: self.force_spawn.try_into().unwrap(),
             important: self.important.try_into().unwrap(),
             position: (
@@ -2292,7 +2292,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CParticle<'_
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayPing {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CPlayPing(crate::pumpkin::plugin::java_packets::CPlayPing {
+        ClientboundPacket::CPlayPing(crate::sculith::plugin::java_packets::CPlayPing {
             id: self.id.try_into().unwrap(),
         })
     }
@@ -2300,7 +2300,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayPing {
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CPingResponse {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CPingResponse(crate::pumpkin::plugin::java_packets::CPingResponse {
+        ClientboundPacket::CPingResponse(crate::sculith::plugin::java_packets::CPingResponse {
             payload: self.payload.try_into().unwrap(),
         })
     }
@@ -2309,7 +2309,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CPingRespons
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlaceGhostRecipe<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CPlaceGhostRecipe(
-            crate::pumpkin::plugin::java_packets::CPlaceGhostRecipe {
+            crate::sculith::plugin::java_packets::CPlaceGhostRecipe {
                 window_id: self.window_id.try_into().unwrap(),
                 recipe_id: self.recipe_id.to_string(),
             },
@@ -2320,7 +2320,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlaceGhostR
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayerAbilities {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CPlayerAbilities(
-            crate::pumpkin::plugin::java_packets::CPlayerAbilities {
+            crate::sculith::plugin::java_packets::CPlayerAbilities {
                 flags: self.flags.try_into().unwrap(),
                 flying_speed: self.flying_speed.try_into().unwrap(),
                 field_of_view: self.field_of_view.try_into().unwrap(),
@@ -2332,11 +2332,11 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayerAbili
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CRemovePlayerInfo<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CRemovePlayerInfo(
-            crate::pumpkin::plugin::java_packets::CRemovePlayerInfo {
+            crate::sculith::plugin::java_packets::CRemovePlayerInfo {
                 players: self
                     .players
                     .iter()
-                    .map(|u| crate::pumpkin::plugin::uuid::Uuid {
+                    .map(|u| crate::sculith::plugin::uuid::Uuid {
                         high: u.as_u64_pair().1,
                         low: u.as_u64_pair().0,
                     })
@@ -2348,7 +2348,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CRemovePlaye
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayerRotation {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CPlayerRotation(crate::pumpkin::plugin::java_packets::CPlayerRotation {
+        ClientboundPacket::CPlayerRotation(crate::sculith::plugin::java_packets::CPlayerRotation {
             yaw: self.yaw.try_into().unwrap(),
             pitch: self.pitch.try_into().unwrap(),
         })
@@ -2358,7 +2358,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayerRotat
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayerSpawnPosition {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CPlayerSpawnPosition(
-            crate::pumpkin::plugin::java_packets::CPlayerSpawnPosition {
+            crate::sculith::plugin::java_packets::CPlayerSpawnPosition {
                 dimension_name: self.dimension_name.to_string(),
                 location: (self.location.0.x, self.location.0.y, self.location.0.z),
                 yaw: self.yaw.try_into().unwrap(),
@@ -2370,7 +2370,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CPlayerSpawn
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CPostEffects<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CPostEffects(crate::pumpkin::plugin::java_packets::CPostEffects {
+        ClientboundPacket::CPostEffects(crate::sculith::plugin::java_packets::CPostEffects {
             effects: self.effects.iter().map(|s| s.to_string()).collect(),
         })
     }
@@ -2379,7 +2379,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CPostEffects
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CProjectilePower {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CProjectilePower(
-            crate::pumpkin::plugin::java_packets::CProjectilePower {
+            crate::sculith::plugin::java_packets::CProjectilePower {
                 entity_id: self.entity_id.0.try_into().unwrap(),
                 x_power: self.x_power.try_into().unwrap(),
                 y_power: self.y_power.try_into().unwrap(),
@@ -2392,7 +2392,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CProjectileP
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CRecipeBookRemove<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CRecipeBookRemove(
-            crate::pumpkin::plugin::java_packets::CRecipeBookRemove {
+            crate::sculith::plugin::java_packets::CRecipeBookRemove {
                 recipes: self.recipes.iter().map(|v| v.0 as _).collect(),
             },
         )
@@ -2402,7 +2402,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CRecipeBookR
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CRecipeBookSettings {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CRecipeBookSettings(
-            crate::pumpkin::plugin::java_packets::CRecipeBookSettings {
+            crate::sculith::plugin::java_packets::CRecipeBookSettings {
                 crafting_open: self.crafting_open.try_into().unwrap(),
                 crafting_filtering: self.crafting_filtering.try_into().unwrap(),
                 furnace_open: self.furnace_open.try_into().unwrap(),
@@ -2418,7 +2418,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CRecipeBookS
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CRemoveEntities<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CRemoveEntities(crate::pumpkin::plugin::java_packets::CRemoveEntities {
+        ClientboundPacket::CRemoveEntities(crate::sculith::plugin::java_packets::CRemoveEntities {
             entity_ids: self.entity_ids.iter().map(|v| v.0 as _).collect(),
         })
     }
@@ -2427,7 +2427,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CRemoveEntit
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CRemoveMobEffect {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CRemoveMobEffect(
-            crate::pumpkin::plugin::java_packets::CRemoveMobEffect {
+            crate::sculith::plugin::java_packets::CRemoveMobEffect {
                 entity_id: self.entity_id.0.try_into().unwrap(),
                 effect_id: self.effect_id.0.try_into().unwrap(),
             },
@@ -2438,7 +2438,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CRemoveMobEf
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderCenter {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetBorderCenter(
-            crate::pumpkin::plugin::java_packets::CSetBorderCenter {
+            crate::sculith::plugin::java_packets::CSetBorderCenter {
                 x: self.x.try_into().unwrap(),
                 z: self.z.try_into().unwrap(),
             },
@@ -2449,7 +2449,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderCe
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderLerpSize {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetBorderLerpSize(
-            crate::pumpkin::plugin::java_packets::CSetBorderLerpSize {
+            crate::sculith::plugin::java_packets::CSetBorderLerpSize {
                 old_diameter: self.old_diameter.try_into().unwrap(),
                 new_diameter: self.new_diameter.try_into().unwrap(),
                 speed: self.speed.0.try_into().unwrap(),
@@ -2460,7 +2460,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderLe
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderSize {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CSetBorderSize(crate::pumpkin::plugin::java_packets::CSetBorderSize {
+        ClientboundPacket::CSetBorderSize(crate::sculith::plugin::java_packets::CSetBorderSize {
             diameter: self.diameter.try_into().unwrap(),
         })
     }
@@ -2469,7 +2469,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderSi
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderWarningDelay {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetBorderWarningDelay(
-            crate::pumpkin::plugin::java_packets::CSetBorderWarningDelay {
+            crate::sculith::plugin::java_packets::CSetBorderWarningDelay {
                 warning_time: self.warning_time.0.try_into().unwrap(),
             },
         )
@@ -2479,7 +2479,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderWa
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderWarningDistance {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetBorderWarningDistance(
-            crate::pumpkin::plugin::java_packets::CSetBorderWarningDistance {
+            crate::sculith::plugin::java_packets::CSetBorderWarningDistance {
                 warning_blocks: self.warning_blocks.0.try_into().unwrap(),
             },
         )
@@ -2488,7 +2488,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetBorderWa
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetCamera {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CSetCamera(crate::pumpkin::plugin::java_packets::CSetCamera {
+        ClientboundPacket::CSetCamera(crate::sculith::plugin::java_packets::CSetCamera {
             camera_id: self.camera_id.0.try_into().unwrap(),
         })
     }
@@ -2497,7 +2497,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetCamera {
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetChunkCacheRadius {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetChunkCacheRadius(
-            crate::pumpkin::plugin::java_packets::CSetChunkCacheRadius {
+            crate::sculith::plugin::java_packets::CSetChunkCacheRadius {
                 radius: self.radius.0.try_into().unwrap(),
             },
         )
@@ -2507,7 +2507,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetChunkCac
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetContainerProperty {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetContainerProperty(
-            crate::pumpkin::plugin::java_packets::CSetContainerProperty {
+            crate::sculith::plugin::java_packets::CSetContainerProperty {
                 window_id: self.window_id.0.try_into().unwrap(),
                 property: self.property.try_into().unwrap(),
                 value: self.value.try_into().unwrap(),
@@ -2518,7 +2518,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetContaine
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetEntityLink {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CSetEntityLink(crate::pumpkin::plugin::java_packets::CSetEntityLink {
+        ClientboundPacket::CSetEntityLink(crate::sculith::plugin::java_packets::CSetEntityLink {
             attached_entity_id: self.attached_entity_id.try_into().unwrap(),
             holding_entity_id: self.holding_entity_id.try_into().unwrap(),
             leash: self.leash.try_into().unwrap(),
@@ -2528,7 +2528,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetEntityLi
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetExperience {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CSetExperience(crate::pumpkin::plugin::java_packets::CSetExperience {
+        ClientboundPacket::CSetExperience(crate::sculith::plugin::java_packets::CSetExperience {
             progress: self.progress.try_into().unwrap(),
             level: self.level.0.try_into().unwrap(),
             total_experience: self.total_experience.0.try_into().unwrap(),
@@ -2538,7 +2538,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetExperien
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetHealth {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CSetHealth(crate::pumpkin::plugin::java_packets::CSetHealth {
+        ClientboundPacket::CSetHealth(crate::sculith::plugin::java_packets::CSetHealth {
             health: self.health.try_into().unwrap(),
             food: self.food.0.try_into().unwrap(),
             food_saturation: self.food_saturation.try_into().unwrap(),
@@ -2548,7 +2548,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetHealth {
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetPassengers<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CSetPassengers(crate::pumpkin::plugin::java_packets::CSetPassengers {
+        ClientboundPacket::CSetPassengers(crate::sculith::plugin::java_packets::CSetPassengers {
             entity_id: self.entity_id.0.try_into().unwrap(),
             passengers: self.passengers.iter().map(|v| v.0 as _).collect(),
         })
@@ -2558,7 +2558,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetPassenge
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetSimulationDistance {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CSetSimulationDistance(
-            crate::pumpkin::plugin::java_packets::CSetSimulationDistance {
+            crate::sculith::plugin::java_packets::CSetSimulationDistance {
                 simulation_distance: self.simulation_distance.0.try_into().unwrap(),
             },
         )
@@ -2567,7 +2567,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSetSimulati
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CTitleText<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CTitleText(crate::pumpkin::plugin::java_packets::CTitleText {
+        ClientboundPacket::CTitleText(crate::sculith::plugin::java_packets::CTitleText {
             title: serde_json::to_string(&self.title).unwrap_or_default(),
         })
     }
@@ -2575,7 +2575,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTitleText<'
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CTitleAnimation {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CTitleAnimation(crate::pumpkin::plugin::java_packets::CTitleAnimation {
+        ClientboundPacket::CTitleAnimation(crate::sculith::plugin::java_packets::CTitleAnimation {
             fade_in_ticks: self.fade_in_ticks.try_into().unwrap(),
             stay_ticks: self.stay_ticks.try_into().unwrap(),
             fade_out_ticks: self.fade_out_ticks.try_into().unwrap(),
@@ -2585,9 +2585,9 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTitleAnimat
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSpawnEntity {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CSpawnEntity(crate::pumpkin::plugin::java_packets::CSpawnEntity {
+        ClientboundPacket::CSpawnEntity(crate::sculith::plugin::java_packets::CSpawnEntity {
             entity_id: self.entity_id.0.try_into().unwrap(),
-            entity_uuid: crate::pumpkin::plugin::uuid::Uuid {
+            entity_uuid: crate::sculith::plugin::uuid::Uuid {
                 high: self.entity_uuid.as_u64_pair().1,
                 low: self.entity_uuid.as_u64_pair().0,
             },
@@ -2613,7 +2613,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSpawnEntity
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CSubtitle<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CSubtitle(crate::pumpkin::plugin::java_packets::CSubtitle {
+        ClientboundPacket::CSubtitle(crate::sculith::plugin::java_packets::CSubtitle {
             subtitle: serde_json::to_string(&self.subtitle).unwrap_or_default(),
         })
     }
@@ -2621,7 +2621,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CSubtitle<'_
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CTabList<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CTabList(crate::pumpkin::plugin::java_packets::CTabList {
+        ClientboundPacket::CTabList(crate::sculith::plugin::java_packets::CTabList {
             header: serde_json::to_string(&self.header).unwrap_or_default(),
             footer: serde_json::to_string(&self.footer).unwrap_or_default(),
         })
@@ -2631,7 +2631,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTabList<'_>
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CTagQueryResponse<'_> {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CTagQueryResponse(
-            crate::pumpkin::plugin::java_packets::CTagQueryResponse {
+            crate::sculith::plugin::java_packets::CTagQueryResponse {
                 transaction_id: self.transaction_id.0.try_into().unwrap(),
                 nbt_bytes: self.nbt_bytes.iter().map(|v| *v as _).collect(),
             },
@@ -2641,7 +2641,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTagQueryRes
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CTakeItemEntity {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CTakeItemEntity(crate::pumpkin::plugin::java_packets::CTakeItemEntity {
+        ClientboundPacket::CTakeItemEntity(crate::sculith::plugin::java_packets::CTakeItemEntity {
             entity_id: self.entity_id.0.try_into().unwrap(),
             collector_entity_id: self.collector_entity_id.0.try_into().unwrap(),
             stack_amount: self.stack_amount.0.try_into().unwrap(),
@@ -2651,7 +2651,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTakeItemEnt
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CTickingState {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CTickingState(crate::pumpkin::plugin::java_packets::CTickingState {
+        ClientboundPacket::CTickingState(crate::sculith::plugin::java_packets::CTickingState {
             tick_rate: self.tick_rate.try_into().unwrap(),
             is_frozen: self.is_frozen.try_into().unwrap(),
         })
@@ -2660,7 +2660,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTickingStat
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CTickingStep {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CTickingStep(crate::pumpkin::plugin::java_packets::CTickingStep {
+        ClientboundPacket::CTickingStep(crate::sculith::plugin::java_packets::CTickingStep {
             tick_steps: self.tick_steps.0.try_into().unwrap(),
         })
     }
@@ -2668,7 +2668,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTickingStep
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CTransfer<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CTransfer(crate::pumpkin::plugin::java_packets::CTransfer {
+        ClientboundPacket::CTransfer(crate::sculith::plugin::java_packets::CTransfer {
             host: self.host.to_string(),
             port: self.port.0.try_into().unwrap(),
         })
@@ -2677,7 +2677,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CTransfer<'_
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CUnloadChunk {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CUnloadChunk(crate::pumpkin::plugin::java_packets::CUnloadChunk {
+        ClientboundPacket::CUnloadChunk(crate::sculith::plugin::java_packets::CUnloadChunk {
             x: self.x.try_into().unwrap(),
             z: self.z.try_into().unwrap(),
         })
@@ -2687,7 +2687,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CUnloadChunk
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateEntityPos {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CUpdateEntityPos(
-            crate::pumpkin::plugin::java_packets::CUpdateEntityPos {
+            crate::sculith::plugin::java_packets::CUpdateEntityPos {
                 entity_id: self.entity_id.0.try_into().unwrap(),
                 delta: (self.delta.x as _, self.delta.y as _, self.delta.z as _),
                 on_ground: self.on_ground.try_into().unwrap(),
@@ -2699,7 +2699,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateEntit
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateEntityPosRot {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CUpdateEntityPosRot(
-            crate::pumpkin::plugin::java_packets::CUpdateEntityPosRot {
+            crate::sculith::plugin::java_packets::CUpdateEntityPosRot {
                 entity_id: self.entity_id.0.try_into().unwrap(),
                 delta: (self.delta.x as _, self.delta.y as _, self.delta.z as _),
                 yaw: self.yaw.try_into().unwrap(),
@@ -2713,7 +2713,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateEntit
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateEntityRot {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CUpdateEntityRot(
-            crate::pumpkin::plugin::java_packets::CUpdateEntityRot {
+            crate::sculith::plugin::java_packets::CUpdateEntityRot {
                 entity_id: self.entity_id.0.try_into().unwrap(),
                 yaw: self.yaw.try_into().unwrap(),
                 pitch: self.pitch.try_into().unwrap(),
@@ -2726,7 +2726,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateEntit
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateMobEffect {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::CUpdateMobEffect(
-            crate::pumpkin::plugin::java_packets::CUpdateMobEffect {
+            crate::sculith::plugin::java_packets::CUpdateMobEffect {
                 entity_id: self.entity_id.0.try_into().unwrap(),
                 effect_id: self.effect_id.0.try_into().unwrap(),
                 amplifier: self.amplifier.0.try_into().unwrap(),
@@ -2739,7 +2739,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateMobEf
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateRecipes<'_> {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CUpdateRecipes(crate::pumpkin::plugin::java_packets::CUpdateRecipes {
+        ClientboundPacket::CUpdateRecipes(crate::sculith::plugin::java_packets::CUpdateRecipes {
             raw_data: self.raw_data.iter().map(|v| *v as _).collect(),
         })
     }
@@ -2747,7 +2747,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CUpdateRecip
 
 impl ToWitClientboundJava for sculith_protocol::java::client::play::CWorldEvent {
     fn to_wit(&self) -> ClientboundPacket {
-        ClientboundPacket::CWorldEvent(crate::pumpkin::plugin::java_packets::CWorldEvent {
+        ClientboundPacket::CWorldEvent(crate::sculith::plugin::java_packets::CWorldEvent {
             event: self.event.try_into().unwrap(),
             location: (self.location.0.x, self.location.0.y, self.location.0.z),
             data: self.data.try_into().unwrap(),
@@ -2759,7 +2759,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::play::CWorldEvent 
 impl ToWitClientboundJava for sculith_protocol::java::client::status::CPingResponse {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::StatusCPingResponse(
-            crate::pumpkin::plugin::java_packets::StatusCPingResponse {
+            crate::sculith::plugin::java_packets::StatusCPingResponse {
                 payload: self.payload.try_into().unwrap(),
             },
         )
@@ -2769,7 +2769,7 @@ impl ToWitClientboundJava for sculith_protocol::java::client::status::CPingRespo
 impl ToWitClientboundJava for sculith_protocol::java::client::status::CStatusResponse {
     fn to_wit(&self) -> ClientboundPacket {
         ClientboundPacket::StatusCStatusResponse(
-            crate::pumpkin::plugin::java_packets::StatusCStatusResponse {
+            crate::sculith::plugin::java_packets::StatusCStatusResponse {
                 json_response: self.json_response.to_string(),
             },
         )
@@ -3094,7 +3094,7 @@ pub fn clientbound_java_any_to_wit(any: &dyn Any) -> Option<ClientboundPacket> {
     None
 }
 
-use crate::pumpkin::plugin::bedrock_packets::{
+use crate::sculith::plugin::bedrock_packets::{
     ClientboundPacket as BClientboundPacket, ServerboundPacket as BServerboundPacket,
 };
 
@@ -3286,16 +3286,16 @@ pub fn serialize_bedrock_packet(packet: &BClientboundPacket) -> Option<Bytes> {
         }
         BClientboundPacket::CPlayStatus(data) => {
             let p = match data {
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::LoginSuccess => sculith_protocol::bedrock::client::CPlayStatus::LoginSuccess,
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::OutdatedClient => sculith_protocol::bedrock::client::CPlayStatus::OutdatedClient,
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::OutdatedServer => sculith_protocol::bedrock::client::CPlayStatus::OutdatedServer,
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::PlayerSpawn => sculith_protocol::bedrock::client::CPlayStatus::PlayerSpawn,
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::InvalidTenant => sculith_protocol::bedrock::client::CPlayStatus::InvalidTenant,
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::EditionMismatchEduToVanilla => sculith_protocol::bedrock::client::CPlayStatus::EditionMismatchEduToVanilla,
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::EditionMismatchVanillaToEdu => sculith_protocol::bedrock::client::CPlayStatus::EditionMismatchVanillaToEdu,
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::ServerFullSubClient => sculith_protocol::bedrock::client::CPlayStatus::ServerFullSubClient,
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::EditorMismatchEditorToVanilla => sculith_protocol::bedrock::client::CPlayStatus::EditorMismatchEditorToVanilla,
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::EditorMismatchVanillaToEditor => sculith_protocol::bedrock::client::CPlayStatus::EditorMismatchVanillaToEditor,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::LoginSuccess => sculith_protocol::bedrock::client::CPlayStatus::LoginSuccess,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::OutdatedClient => sculith_protocol::bedrock::client::CPlayStatus::OutdatedClient,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::OutdatedServer => sculith_protocol::bedrock::client::CPlayStatus::OutdatedServer,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::PlayerSpawn => sculith_protocol::bedrock::client::CPlayStatus::PlayerSpawn,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::InvalidTenant => sculith_protocol::bedrock::client::CPlayStatus::InvalidTenant,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::EditionMismatchEduToVanilla => sculith_protocol::bedrock::client::CPlayStatus::EditionMismatchEduToVanilla,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::EditionMismatchVanillaToEdu => sculith_protocol::bedrock::client::CPlayStatus::EditionMismatchVanillaToEdu,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::ServerFullSubClient => sculith_protocol::bedrock::client::CPlayStatus::ServerFullSubClient,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::EditorMismatchEditorToVanilla => sculith_protocol::bedrock::client::CPlayStatus::EditorMismatchEditorToVanilla,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::EditorMismatchVanillaToEditor => sculith_protocol::bedrock::client::CPlayStatus::EditorMismatchVanillaToEditor,
             };
             let mut buf = Vec::new();
             sculith_core::net::bedrock::BedrockClient::write_raw_packet(&p, &mut buf).unwrap();
@@ -3449,7 +3449,7 @@ pub fn deserialize_bedrock_serverbound_packet(
         id if id == <sculith_protocol::bedrock::server::SBlockPickRequest as sculith_protocol::Packet>::PACKET_ID as i32 => {
             use sculith_protocol::BServerPacket;
             let p = <sculith_protocol::bedrock::server::SBlockPickRequest as sculith_protocol::BServerPacket>::read(&mut Cursor::new(payload)).ok()?;
-            Some(BServerboundPacket::SBlockPickRequest(crate::pumpkin::plugin::bedrock_packets::SBlockPickRequest {
+            Some(BServerboundPacket::SBlockPickRequest(crate::sculith::plugin::bedrock_packets::SBlockPickRequest {
                 position: (p.position.0.x, p.position.0.y, p.position.0.z),
                 with_data: p.with_data.try_into().ok()?,
                 max_slots: p.max_slots.try_into().ok()?,
@@ -3458,14 +3458,14 @@ pub fn deserialize_bedrock_serverbound_packet(
         id if id == <sculith_protocol::bedrock::server::SClientCacheStatus as sculith_protocol::Packet>::PACKET_ID as i32 => {
             use sculith_protocol::BServerPacket;
             let p = <sculith_protocol::bedrock::server::SClientCacheStatus as sculith_protocol::BServerPacket>::read(&mut Cursor::new(payload)).ok()?;
-            Some(BServerboundPacket::SClientCacheStatus(crate::pumpkin::plugin::bedrock_packets::SClientCacheStatus {
+            Some(BServerboundPacket::SClientCacheStatus(crate::sculith::plugin::bedrock_packets::SClientCacheStatus {
                 is_cache_supported: p.is_cache_supported.try_into().ok()?,
             }))
         }
         id if id == <sculith_protocol::bedrock::server::SContainerClose as sculith_protocol::Packet>::PACKET_ID as i32 => {
             use sculith_protocol::BServerPacket;
             let p = <sculith_protocol::bedrock::server::SContainerClose as sculith_protocol::BServerPacket>::read(&mut Cursor::new(payload)).ok()?;
-            Some(BServerboundPacket::SContainerClose(crate::pumpkin::plugin::bedrock_packets::SContainerClose {
+            Some(BServerboundPacket::SContainerClose(crate::sculith::plugin::bedrock_packets::SContainerClose {
                 container_id: p.container_id.try_into().ok()?,
                 container_type: p.container_type.try_into().ok()?,
                 server_initiated_close: p.server_initiated_close.try_into().ok()?,
@@ -3474,7 +3474,7 @@ pub fn deserialize_bedrock_serverbound_packet(
         id if id == <sculith_protocol::bedrock::server::SPacketViolationWarning as sculith_protocol::Packet>::PACKET_ID as i32 => {
             use sculith_protocol::BServerPacket;
             let p = <sculith_protocol::bedrock::server::SPacketViolationWarning as sculith_protocol::BServerPacket>::read(&mut Cursor::new(payload)).ok()?;
-            Some(BServerboundPacket::SPacketViolationWarning(crate::pumpkin::plugin::bedrock_packets::SPacketViolationWarning {
+            Some(BServerboundPacket::SPacketViolationWarning(crate::sculith::plugin::bedrock_packets::SPacketViolationWarning {
                 violation_type: p.violation_type.0.try_into().ok()?,
                 violation_severity: p.violation_severity.0.try_into().ok()?,
                 violation_packet_id: p.violation_packet_id.0.try_into().ok()?,
@@ -3484,7 +3484,7 @@ pub fn deserialize_bedrock_serverbound_packet(
         id if id == <sculith_protocol::bedrock::server::SPlayerHotbar as sculith_protocol::Packet>::PACKET_ID as i32 => {
             use sculith_protocol::BServerPacket;
             let p = <sculith_protocol::bedrock::server::SPlayerHotbar as sculith_protocol::BServerPacket>::read(&mut Cursor::new(payload)).ok()?;
-            Some(BServerboundPacket::SPlayerHotbar(crate::pumpkin::plugin::bedrock_packets::SPlayerHotbar {
+            Some(BServerboundPacket::SPlayerHotbar(crate::sculith::plugin::bedrock_packets::SPlayerHotbar {
                 selected_slot: p.selected_slot.0.try_into().ok()?,
                 container_id: p.container_id.try_into().ok()?,
                 should_select_slot: p.should_select_slot.try_into().ok()?,
@@ -3493,7 +3493,7 @@ pub fn deserialize_bedrock_serverbound_packet(
         id if id == <sculith_protocol::bedrock::server::SRequestChunkRadius as sculith_protocol::Packet>::PACKET_ID as i32 => {
             use sculith_protocol::BServerPacket;
             let p = <sculith_protocol::bedrock::server::SRequestChunkRadius as sculith_protocol::BServerPacket>::read(&mut Cursor::new(payload)).ok()?;
-            Some(BServerboundPacket::SRequestChunkRadius(crate::pumpkin::plugin::bedrock_packets::SRequestChunkRadius {
+            Some(BServerboundPacket::SRequestChunkRadius(crate::sculith::plugin::bedrock_packets::SRequestChunkRadius {
                 chunk_radius: p.chunk_radius.0.try_into().ok()?,
                 max_chunk_radius: p.max_chunk_radius.try_into().ok()?,
             }))
@@ -3501,21 +3501,21 @@ pub fn deserialize_bedrock_serverbound_packet(
         id if id == <sculith_protocol::bedrock::server::SRequestNetworkSettings as sculith_protocol::Packet>::PACKET_ID as i32 => {
             use sculith_protocol::BServerPacket;
             let p = <sculith_protocol::bedrock::server::SRequestNetworkSettings as sculith_protocol::BServerPacket>::read(&mut Cursor::new(payload)).ok()?;
-            Some(BServerboundPacket::SRequestNetworkSettings(crate::pumpkin::plugin::bedrock_packets::SRequestNetworkSettings {
+            Some(BServerboundPacket::SRequestNetworkSettings(crate::sculith::plugin::bedrock_packets::SRequestNetworkSettings {
                 client_network_version: p.client_network_version.try_into().ok()?,
             }))
         }
         id if id == <sculith_protocol::bedrock::server::SSetLocalPlayerAsInitialized as sculith_protocol::Packet>::PACKET_ID as i32 => {
             use sculith_protocol::BServerPacket;
             let p = <sculith_protocol::bedrock::server::SSetLocalPlayerAsInitialized as sculith_protocol::BServerPacket>::read(&mut Cursor::new(payload)).ok()?;
-            Some(BServerboundPacket::SSetLocalPlayerAsInitialized(crate::pumpkin::plugin::bedrock_packets::SSetLocalPlayerAsInitialized {
+            Some(BServerboundPacket::SSetLocalPlayerAsInitialized(crate::sculith::plugin::bedrock_packets::SSetLocalPlayerAsInitialized {
                 player_id: p.player_id.0.try_into().ok()?,
             }))
         }
         id if id == <sculith_protocol::bedrock::server::SSetPlayerInventoryOptions as sculith_protocol::Packet>::PACKET_ID as i32 => {
             use sculith_protocol::BServerPacket;
             let p = <sculith_protocol::bedrock::server::SSetPlayerInventoryOptions as sculith_protocol::BServerPacket>::read(&mut Cursor::new(payload)).ok()?;
-            Some(BServerboundPacket::SSetPlayerInventoryOptions(crate::pumpkin::plugin::bedrock_packets::SSetPlayerInventoryOptions {
+            Some(BServerboundPacket::SSetPlayerInventoryOptions(crate::sculith::plugin::bedrock_packets::SSetPlayerInventoryOptions {
                 left_inventory_tab: p.left_inventory_tab.0.try_into().ok()?,
                 right_inventory_tab: p.right_inventory_tab.0.try_into().ok()?,
                 filtering: p.filtering.try_into().ok()?,
@@ -3533,7 +3533,7 @@ pub trait ToWitClientboundBedrock {
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CBlockEvent {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CBlockEvent(crate::pumpkin::plugin::bedrock_packets::CBlockEvent {
+        BClientboundPacket::CBlockEvent(crate::sculith::plugin::bedrock_packets::CBlockEvent {
             block_position: (
                 self.block_position.0.x,
                 self.block_position.0.y,
@@ -3547,7 +3547,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CBlockEvent 
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CBossEvent {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CBossEvent(crate::pumpkin::plugin::bedrock_packets::CBossEvent {
+        BClientboundPacket::CBossEvent(crate::sculith::plugin::bedrock_packets::CBossEvent {
             boss_entity_id: self.boss_entity_id.0.try_into().unwrap(),
             event_type: self.event_type.try_into().unwrap(),
             title: self.title.to_string(),
@@ -3562,7 +3562,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CBossEvent {
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CChunkRadiusUpdated {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CChunkRadiusUpdated(
-            crate::pumpkin::plugin::bedrock_packets::CChunkRadiusUpdated {
+            crate::sculith::plugin::bedrock_packets::CChunkRadiusUpdated {
                 chunk_radius: self.chunk_radius.0.try_into().unwrap(),
             },
         )
@@ -3572,7 +3572,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CChunkRadius
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CContainerOpen {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CContainerOpen(
-            crate::pumpkin::plugin::bedrock_packets::CContainerOpen {
+            crate::sculith::plugin::bedrock_packets::CContainerOpen {
                 container_id: self.container_id.try_into().unwrap(),
                 container_type: self.container_type.try_into().unwrap(),
                 position: (self.position.0.x, self.position.0.y, self.position.0.z),
@@ -3584,7 +3584,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CContainerOp
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CDisconnect {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CDisconnect(crate::pumpkin::plugin::bedrock_packets::CDisconnect {
+        BClientboundPacket::CDisconnect(crate::sculith::plugin::bedrock_packets::CDisconnect {
             reason: self.reason.0.try_into().unwrap(),
             skip_message: self.skip_message.try_into().unwrap(),
             message: self.message.to_string(),
@@ -3595,7 +3595,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CDisconnect 
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CLevelEvent {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CLevelEvent(crate::pumpkin::plugin::bedrock_packets::CLevelEvent {
+        BClientboundPacket::CLevelEvent(crate::sculith::plugin::bedrock_packets::CLevelEvent {
             event_id: self.event_id.0.try_into().unwrap(),
             position: (
                 self.position.x as _,
@@ -3609,7 +3609,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CLevelEvent 
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CMobEffect {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CMobEffect(crate::pumpkin::plugin::bedrock_packets::CMobEffect {
+        BClientboundPacket::CMobEffect(crate::sculith::plugin::bedrock_packets::CMobEffect {
             target_runtime_id: self.target_runtime_id.0.try_into().unwrap(),
             event_id: self.event_id.try_into().unwrap(),
             effect_id: self.effect_id.0.try_into().unwrap(),
@@ -3625,7 +3625,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CMobEffect {
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CModalFormRequest {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CModalFormRequest(
-            crate::pumpkin::plugin::bedrock_packets::CModalFormRequest {
+            crate::sculith::plugin::bedrock_packets::CModalFormRequest {
                 form_id: self.form_id.0.try_into().unwrap(),
                 form_ui_json: self.form_ui_json.to_string(),
             },
@@ -3636,7 +3636,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CModalFormRe
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CMoveActorAbsolute {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CMoveActorAbsolute(
-            crate::pumpkin::plugin::bedrock_packets::CMoveActorAbsolute {
+            crate::sculith::plugin::bedrock_packets::CMoveActorAbsolute {
                 actor_runtime_id: self.actor_runtime_id.0.try_into().unwrap(),
                 header: self.header.try_into().unwrap(),
                 position: (
@@ -3655,7 +3655,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CMoveActorAb
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CMoveActorDelta {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CMoveActorDelta(
-            crate::pumpkin::plugin::bedrock_packets::CMoveActorDelta {
+            crate::sculith::plugin::bedrock_packets::CMoveActorDelta {
                 entity_runtime_id: self.entity_runtime_id.0.try_into().unwrap(),
                 flags: self.flags.try_into().unwrap(),
                 x: self.x.try_into().unwrap(),
@@ -3672,7 +3672,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CMoveActorDe
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CMovePlayer {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CMovePlayer(crate::pumpkin::plugin::bedrock_packets::CMovePlayer {
+        BClientboundPacket::CMovePlayer(crate::sculith::plugin::bedrock_packets::CMovePlayer {
             player_runtime_id: self.player_runtime_id.0.try_into().unwrap(),
             position: (
                 self.position.x as _,
@@ -3695,7 +3695,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CMovePlayer 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CNetworkSettings {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CNetworkSettings(
-            crate::pumpkin::plugin::bedrock_packets::CNetworkSettings {
+            crate::sculith::plugin::bedrock_packets::CNetworkSettings {
                 compression_threshold: self.compression_threshold.try_into().unwrap(),
                 compression_algorithm: self.compression_algorithm.try_into().unwrap(),
                 client_throttle_enabled: self.client_throttle_enabled.try_into().unwrap(),
@@ -3710,34 +3710,34 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CPlayStatus 
     fn to_wit(&self) -> BClientboundPacket {
         match self {
             Self::LoginSuccess => BClientboundPacket::CPlayStatus(
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::LoginSuccess,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::LoginSuccess,
             ),
             Self::OutdatedClient => BClientboundPacket::CPlayStatus(
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::OutdatedClient,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::OutdatedClient,
             ),
             Self::OutdatedServer => BClientboundPacket::CPlayStatus(
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::OutdatedServer,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::OutdatedServer,
             ),
             Self::PlayerSpawn => BClientboundPacket::CPlayStatus(
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::PlayerSpawn,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::PlayerSpawn,
             ),
             Self::InvalidTenant => BClientboundPacket::CPlayStatus(
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::InvalidTenant,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::InvalidTenant,
             ),
             Self::EditionMismatchEduToVanilla => BClientboundPacket::CPlayStatus(
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::EditionMismatchEduToVanilla,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::EditionMismatchEduToVanilla,
             ),
             Self::EditionMismatchVanillaToEdu => BClientboundPacket::CPlayStatus(
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::EditionMismatchVanillaToEdu,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::EditionMismatchVanillaToEdu,
             ),
             Self::ServerFullSubClient => BClientboundPacket::CPlayStatus(
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::ServerFullSubClient,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::ServerFullSubClient,
             ),
             Self::EditorMismatchEditorToVanilla => BClientboundPacket::CPlayStatus(
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::EditorMismatchEditorToVanilla,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::EditorMismatchEditorToVanilla,
             ),
             Self::EditorMismatchVanillaToEditor => BClientboundPacket::CPlayStatus(
-                crate::pumpkin::plugin::bedrock_packets::CPlayStatus::EditorMismatchVanillaToEditor,
+                crate::sculith::plugin::bedrock_packets::CPlayStatus::EditorMismatchVanillaToEditor,
             ),
         }
     }
@@ -3745,7 +3745,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CPlayStatus 
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CPlayerHotbar {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CPlayerHotbar(crate::pumpkin::plugin::bedrock_packets::CPlayerHotbar {
+        BClientboundPacket::CPlayerHotbar(crate::sculith::plugin::bedrock_packets::CPlayerHotbar {
             selected_slot: self.selected_slot.0.try_into().unwrap(),
             container_id: self.container_id.try_into().unwrap(),
             should_select_slot: self.should_select_slot.try_into().unwrap(),
@@ -3755,7 +3755,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CPlayerHotba
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CRemoveActor {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CRemoveActor(crate::pumpkin::plugin::bedrock_packets::CRemoveActor {
+        BClientboundPacket::CRemoveActor(crate::sculith::plugin::bedrock_packets::CRemoveActor {
             target_actor_id: self.target_actor_id.0.try_into().unwrap(),
         })
     }
@@ -3764,7 +3764,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CRemoveActor
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CRemoveObjective {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CRemoveObjective(
-            crate::pumpkin::plugin::bedrock_packets::CRemoveObjective {
+            crate::sculith::plugin::bedrock_packets::CRemoveObjective {
                 objective_name: self.objective_name.to_string(),
             },
         )
@@ -3774,7 +3774,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CRemoveObjec
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetActorMotion {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CSetActorMotion(
-            crate::pumpkin::plugin::bedrock_packets::CSetActorMotion {
+            crate::sculith::plugin::bedrock_packets::CSetActorMotion {
                 target_runtime_id: self.target_runtime_id.0.try_into().unwrap(),
                 motion: (self.motion.x as _, self.motion.y as _, self.motion.z as _),
                 tick: self.tick.0.try_into().unwrap(),
@@ -3786,7 +3786,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetActorMot
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetDifficulty {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CSetDifficulty(
-            crate::pumpkin::plugin::bedrock_packets::CSetDifficulty {
+            crate::sculith::plugin::bedrock_packets::CSetDifficulty {
                 difficulty: self.difficulty.0.try_into().unwrap(),
             },
         )
@@ -3796,7 +3796,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetDifficul
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetDisplayObjective {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CSetDisplayObjective(
-            crate::pumpkin::plugin::bedrock_packets::CSetDisplayObjective {
+            crate::sculith::plugin::bedrock_packets::CSetDisplayObjective {
                 display_slot_name: self.display_slot_name.to_string(),
                 objective_name: self.objective_name.to_string(),
                 objective_display_name: self.objective_display_name.to_string(),
@@ -3809,7 +3809,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetDisplayO
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetHealth {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CSetHealth(crate::pumpkin::plugin::bedrock_packets::CSetHealth {
+        BClientboundPacket::CSetHealth(crate::sculith::plugin::bedrock_packets::CSetHealth {
             health: self.health.0.try_into().unwrap(),
         })
     }
@@ -3817,7 +3817,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetHealth {
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetTime {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CSetTime(crate::pumpkin::plugin::bedrock_packets::CSetTime {
+        BClientboundPacket::CSetTime(crate::sculith::plugin::bedrock_packets::CSetTime {
             time: self.time.0.try_into().unwrap(),
         })
     }
@@ -3825,7 +3825,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CSetTime {
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CShowCredits {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CShowCredits(crate::pumpkin::plugin::bedrock_packets::CShowCredits {
+        BClientboundPacket::CShowCredits(crate::sculith::plugin::bedrock_packets::CShowCredits {
             player_runtime_id: self.player_runtime_id.0.try_into().unwrap(),
             credits_state: self.credits_state.0.try_into().unwrap(),
         })
@@ -3835,7 +3835,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CShowCredits
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CTakeItemActor {
     fn to_wit(&self) -> BClientboundPacket {
         BClientboundPacket::CTakeItemActor(
-            crate::pumpkin::plugin::bedrock_packets::CTakeItemActor {
+            crate::sculith::plugin::bedrock_packets::CTakeItemActor {
                 item_runtime_id: self.item_runtime_id.0.try_into().unwrap(),
                 actor_runtime_id: self.actor_runtime_id.0.try_into().unwrap(),
             },
@@ -3845,7 +3845,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CTakeItemAct
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CTransfer {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CTransfer(crate::pumpkin::plugin::bedrock_packets::CTransfer {
+        BClientboundPacket::CTransfer(crate::sculith::plugin::bedrock_packets::CTransfer {
             server_address: self.server_address.to_string(),
             server_port: self.server_port.try_into().unwrap(),
             reload_world: self.reload_world.try_into().unwrap(),
@@ -3855,7 +3855,7 @@ impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CTransfer {
 
 impl ToWitClientboundBedrock for sculith_protocol::bedrock::client::CUpdateBlock {
     fn to_wit(&self) -> BClientboundPacket {
-        BClientboundPacket::CUpdateBlock(crate::pumpkin::plugin::bedrock_packets::CUpdateBlock {
+        BClientboundPacket::CUpdateBlock(crate::sculith::plugin::bedrock_packets::CUpdateBlock {
             block_position: (
                 self.block_position.0.x,
                 self.block_position.0.y,

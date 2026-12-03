@@ -1,4 +1,4 @@
-//! Pumpkin plugin API.
+//! Sculith Wasm plugin API.
 #![warn(missing_docs)]
 #![allow(
     clippy::undocumented_unsafe_blocks,
@@ -12,7 +12,7 @@
 )]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 //!
-//! This crate provides everything needed to write a Pumpkin server plugin compiled
+//! This crate provides everything needed to write a Sculith server plugin compiled
 //! to WebAssembly. A plugin consists of a type that implements [`Plugin`], registered
 //! with the [`register_plugin!`] macro.
 //!
@@ -112,13 +112,13 @@ pub mod worldgen;
 
 /// Command WIT API re-exports.
 pub mod command {
-    pub use crate::wit::pumpkin::plugin::command::{
+    pub use crate::wit::sculith::plugin::command::{
         Arg, ArgumentType, Command, CommandError, CommandNode, CommandSender, CommandSuggestion,
         CommandSuggestions, ConsumedArgs, StringType, SuggestionRequest,
     };
 }
 
-pub use wit::pumpkin::plugin::{
+pub use wit::sculith::plugin::{
     advancement as advancement_wit, bedrock_packets, block_entity, boss_bar,
     command as command_wit, common,
     context::{self, Context, MarketplaceMetadata, Server},
@@ -168,15 +168,15 @@ pub use recipe::{
 pub use screens_wit::Screen;
 pub use statistics_wit::{CustomStatistic, StatisticCategory};
 pub use team::{PlayerTeamExt, ScoreboardTeamExt, Team, TeamSettingsBuilder};
-pub use wit::pumpkin::plugin::attributes::{Attribute, AttributeModifier, ModifierOperation};
-pub use wit::pumpkin::plugin::item_stack::{ItemAttributeModifier, ItemStack};
-pub use wit::pumpkin::plugin::player::{
+pub use wit::sculith::plugin::attributes::{Attribute, AttributeModifier, ModifierOperation};
+pub use wit::sculith::plugin::item_stack::{ItemAttributeModifier, ItemStack};
+pub use wit::sculith::plugin::player::{
     BedrockMinecraftVersion, BedrockPlayer, InventoryEdit, InventoryEditStatus,
     JavaMinecraftVersion, JavaPlayer, Player,
 };
-pub use wit::pumpkin::plugin::scoreboard::{CollisionRule, NametagVisibility, TeamSettings};
-pub use wit::pumpkin::plugin::server::Dimension;
-pub use wit::pumpkin::plugin::world::{
+pub use wit::sculith::plugin::scoreboard::{CollisionRule, NametagVisibility, TeamSettings};
+pub use wit::sculith::plugin::server::Dimension;
+pub use wit::sculith::plugin::world::{
     Block, BlockDirection, BlockEdit, BlockEditStatus, BlockState, BlockStateInfo, Entity,
     Flammable, LivingEntity, Mob, PathNodeType, RayTraceBlockResult, RayTraceEntityResult,
     RaycastResult, World, WorldBorder,
@@ -185,14 +185,14 @@ pub use worldgen::{ChunkBuffer, ChunkGenerator, GenerationPhase, GeneratorManage
 
 /// Advancement WIT API re-exports.
 pub mod advancement {
-    pub use crate::wit::pumpkin::plugin::advancement::{
+    pub use crate::wit::sculith::plugin::advancement::{
         AdvancementDisplay, AdvancementInfo, AdvancementProgress, FrameType,
     };
 }
 
 /// Java dialog WIT API re-exports.
 pub mod java_dialog {
-    pub use crate::wit::pumpkin::plugin::java_dialogs::{
+    pub use crate::wit::sculith::plugin::java_dialogs::{
         Action, ActionButton, AfterAction, CustomClickAction, Dialog, DialogBody, DialogInput,
         DialogInputBool, DialogInputNumberRange, DialogInputSingleOption, DialogInputText,
         DialogType, Link, LinkLabel, LinkType,
@@ -209,11 +209,14 @@ pub mod wit {
         path: "../sculith-plugin-wit/v0.1",
         world: "plugin",
         chainable_methods: [
-            "pumpkin:plugin/command@0.1.0#command",
-            "pumpkin:plugin/command@0.1.0#command-node",
-            "pumpkin:plugin/text@0.1.0#text-component"
+            "sculith:plugin/command@0.1.0#command",
+            "sculith:plugin/command@0.1.0#command-node",
+            "sculith:plugin/text@0.1.0#text-component"
         ]
     });
+
+    #[doc(hidden)]
+    pub use sculith as pumpkin;
 
     use super::Component;
     export!(Component);
@@ -237,11 +240,11 @@ pub struct PluginMetadata {
     pub permissions: Vec<String>,
 }
 
-impl wit::exports::pumpkin::plugin::metadata::Guest for Component {
+impl wit::exports::sculith::plugin::metadata::Guest for Component {
     /// Returns the plugin metadata to the host.
-    fn get_metadata() -> wit::exports::pumpkin::plugin::metadata::PluginMetadata {
+    fn get_metadata() -> wit::exports::sculith::plugin::metadata::PluginMetadata {
         let metadata = plugin().metadata();
-        wit::exports::pumpkin::plugin::metadata::PluginMetadata {
+        wit::exports::sculith::plugin::metadata::PluginMetadata {
             name: metadata.name,
             version: metadata.version,
             authors: metadata.authors,
@@ -404,8 +407,8 @@ impl wit::Guest for Component {
 
     fn handle_generate_phase(
         generator_id: u32,
-        phase: wit::pumpkin::plugin::world::GenerationPhase,
-        chunk: wit::pumpkin::plugin::world::ChunkBuffer,
+        phase: wit::sculith::plugin::world::GenerationPhase,
+        chunk: wit::sculith::plugin::world::ChunkBuffer,
     ) {
         let generator = crate::worldgen::GENERATOR_HANDLERS
             .lock()
@@ -415,16 +418,16 @@ impl wit::Guest for Component {
         if let Some(generator) = generator {
             let mut buffer = crate::worldgen::ChunkBuffer::new(chunk);
             match phase {
-                wit::pumpkin::plugin::world::GenerationPhase::Biomes => {
+                wit::sculith::plugin::world::GenerationPhase::Biomes => {
                     generator.generate_biomes(&mut buffer);
                 }
-                wit::pumpkin::plugin::world::GenerationPhase::Noise => {
+                wit::sculith::plugin::world::GenerationPhase::Noise => {
                     generator.generate_noise(&mut buffer);
                 }
-                wit::pumpkin::plugin::world::GenerationPhase::Surface => {
+                wit::sculith::plugin::world::GenerationPhase::Surface => {
                     generator.generate_surface(&mut buffer);
                 }
-                wit::pumpkin::plugin::world::GenerationPhase::Features => {
+                wit::sculith::plugin::world::GenerationPhase::Features => {
                     generator.generate_features(&mut buffer);
                 }
             }
@@ -435,7 +438,7 @@ impl wit::Guest for Component {
 /// Convenience alias for `core::result::Result<T, String>` used throughout the plugin API.
 pub type Result<T, E = String> = core::result::Result<T, E>;
 
-/// The trait that every Pumpkin plugin must implement.
+/// The trait that every Sculith Wasm plugin must implement.
 ///
 /// Use the [`register_plugin!`] macro to register your implementation with the runtime.
 /// Lifecycle and IPC callbacks use shared references so the runtime can safely re-enter a
@@ -501,7 +504,7 @@ fn plugin() -> &'static dyn Plugin {
 /// The singleton plugin instance, initialised by [`register_plugin`].
 static PLUGIN: OnceLock<Box<dyn Plugin>> = OnceLock::new();
 
-/// Registers the provided type as a Pumpkin plugin.
+/// Registers the provided type as a Sculith Wasm plugin.
 ///
 /// This macro generates the WebAssembly export entry point that the server uses to
 /// instantiate the plugin. The type must implement the [`Plugin`] trait.
@@ -525,4 +528,4 @@ pub mod ai;
 pub mod persistent_data;
 pub use persistent_data::PersistentDataHolder;
 /// Game rules definitions and values.
-pub use wit::pumpkin::plugin::game_rules::{GameRule, GameRuleValue};
+pub use wit::sculith::plugin::game_rules::{GameRule, GameRuleValue};

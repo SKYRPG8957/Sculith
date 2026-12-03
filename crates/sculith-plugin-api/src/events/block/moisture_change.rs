@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, MoistureChangeEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, MoistureChangeEventData};
 
 use super::super::FromIntoEvent;
 

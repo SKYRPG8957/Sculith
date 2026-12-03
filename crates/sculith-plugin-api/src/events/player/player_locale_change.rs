@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PlayerLocaleChangeEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PlayerLocaleChangeEventData};
 
 use super::super::FromIntoEvent;
 

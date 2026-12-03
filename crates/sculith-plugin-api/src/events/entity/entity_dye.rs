@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{EntityDyeEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{EntityDyeEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

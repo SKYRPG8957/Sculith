@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, InventoryInteractEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, InventoryInteractEventData};
 
 /// Event triggered when a player interacts with an inventory.
 pub struct InventoryInteractEvent;

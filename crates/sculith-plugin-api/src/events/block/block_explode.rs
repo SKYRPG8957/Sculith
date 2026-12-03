@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{BlockExplodeEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{BlockExplodeEventData, Event, EventType};
 
 /// An event that occurs when a block explodes.
 pub struct BlockExplodeEvent;

@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, FurnaceBurnEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, FurnaceBurnEventData};
 
 /// Event triggered when fuel is burned in a furnace.
 pub struct FurnaceBurnEvent;

@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{BlockDamageEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{BlockDamageEventData, Event, EventType};
 
 /// Event triggered when a block is damaged by a player.
 pub struct BlockDamageEvent;

@@ -1,5 +1,5 @@
 pub use crate::generated::item::Item;
-use crate::wit::pumpkin::plugin::item_stack::ItemStack;
+use crate::wit::sculith::plugin::item_stack::ItemStack;
 
 /// Trait for converting types into a valid Minecraft item registry key (e.g. `"minecraft:diamond"`).
 pub trait IntoItemKey {

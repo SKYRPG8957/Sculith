@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{CraftItemEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{CraftItemEventData, Event, EventType};
 
 /// Event triggered when an item is crafted.
 pub struct CraftItemEvent;

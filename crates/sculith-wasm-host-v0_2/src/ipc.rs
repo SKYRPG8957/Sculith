@@ -1,15 +1,15 @@
 use super::in_active_context;
 use crate::RequireServer;
-use crate::pumpkin::{
+use crate::sculith::{
     self,
     plugin::ipc::{IpcMessage, PluginId},
 };
 use sculith_wasm_host_common::state::PluginHostState;
 use wasmtime::component::{Accessor, HasSelf};
 
-impl pumpkin::plugin::ipc::Host for PluginHostState {}
+impl sculith::plugin::ipc::Host for PluginHostState {}
 
-impl pumpkin::plugin::ipc::HostWithStore<PluginHostState> for HasSelf<PluginHostState> {
+impl sculith::plugin::ipc::HostWithStore<PluginHostState> for HasSelf<PluginHostState> {
     async fn send_ipc_message(
         accessor: &Accessor<PluginHostState, Self>,
         recipient: PluginId,

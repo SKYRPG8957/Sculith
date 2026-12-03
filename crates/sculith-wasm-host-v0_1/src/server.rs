@@ -1,16 +1,16 @@
 use sculith_util::text::TextComponent;
 use wasmtime::component::{Access, HasSelf, Resource};
 
-use crate::pumpkin::plugin::enchantments::{
+use crate::sculith::plugin::enchantments::{
     CustomEnchantment as WitCustomEnchantment, EnchantmentManager as WitEnchantmentManager,
 };
-use crate::pumpkin::plugin::recipe::RecipeManager as WitRecipeManager;
-use pumpkin::plugin::server::CommandSender as WasmCommandSender;
+use crate::sculith::plugin::recipe::RecipeManager as WitRecipeManager;
+use sculith::plugin::server::CommandSender as WasmCommandSender;
 use sculith_core::command::CommandSender;
 
 use super::player::{from_wit_permission_level, parse_ban_expiry, to_wit_permission_level};
 use crate::{
-    pumpkin::{
+    sculith::{
         self,
         plugin::{
             datapack::DatapackManager as WitDatapackManager,
@@ -29,9 +29,9 @@ use sculith_core::data::SaveJSONConfiguration;
 use sculith_core::plugin::permissions;
 use sculith_wasm_host_common::state::PluginHostState;
 
-impl pumpkin::plugin::server::Host for PluginHostState {}
+impl sculith::plugin::server::Host for PluginHostState {}
 
-impl pumpkin::plugin::server::HostServer for PluginHostState {
+impl sculith::plugin::server::HostServer for PluginHostState {
     fn get_sys_info(&mut self, _res: Resource<Server>) -> wasmtime::Result<SysInfo> {
         let has_perm = |p: &str| self.permissions.iter().any(|perm| perm == p);
 
@@ -164,7 +164,7 @@ impl pumpkin::plugin::server::HostServer for PluginHostState {
     fn get_all_worlds(
         &mut self,
         _rep: Resource<Server>,
-    ) -> wasmtime::Result<Vec<Resource<pumpkin::plugin::world::World>>> {
+    ) -> wasmtime::Result<Vec<Resource<sculith::plugin::world::World>>> {
         let server = self
             .server
             .as_ref()
@@ -185,7 +185,7 @@ impl pumpkin::plugin::server::HostServer for PluginHostState {
         &mut self,
         _rep: Resource<Server>,
         name: String,
-    ) -> wasmtime::Result<Option<Resource<pumpkin::plugin::world::World>>> {
+    ) -> wasmtime::Result<Option<Resource<sculith::plugin::world::World>>> {
         let server = self
             .server
             .as_ref()
@@ -218,8 +218,8 @@ impl pumpkin::plugin::server::HostServer for PluginHostState {
     fn get_players_in_world(
         &mut self,
         _rep: Resource<Server>,
-        world: Resource<pumpkin::plugin::world::World>,
-    ) -> wasmtime::Result<Vec<Resource<pumpkin::plugin::player::Player>>> {
+        world: Resource<sculith::plugin::world::World>,
+    ) -> wasmtime::Result<Vec<Resource<sculith::plugin::player::Player>>> {
         let world_res = self.take(world)?;
         let players = world_res.players.load();
         let mut player_resources = Vec::with_capacity(players.len());
@@ -233,7 +233,7 @@ impl pumpkin::plugin::server::HostServer for PluginHostState {
     fn get_player_count_in_world(
         &mut self,
         _rep: Resource<Server>,
-        world: Resource<pumpkin::plugin::world::World>,
+        world: Resource<sculith::plugin::world::World>,
     ) -> wasmtime::Result<u32> {
         let world_res = self.take(world)?;
         Ok(world_res.players.load().len() as u32)
@@ -270,8 +270,8 @@ impl pumpkin::plugin::server::HostServer for PluginHostState {
     fn broadcast_tab_list_header_footer(
         &mut self,
         _rep: Resource<Server>,
-        header: Resource<pumpkin::plugin::text::TextComponent>,
-        footer: Resource<pumpkin::plugin::text::TextComponent>,
+        header: Resource<sculith::plugin::text::TextComponent>,
+        footer: Resource<sculith::plugin::text::TextComponent>,
     ) -> wasmtime::Result<()> {
         let header = self.take(header)?;
         let footer = self.take(footer)?;
@@ -372,7 +372,7 @@ impl pumpkin::plugin::server::HostServer for PluginHostState {
     fn get_default_gamemode(
         &mut self,
         _rep: Resource<Server>,
-    ) -> wasmtime::Result<pumpkin::plugin::common::GameMode> {
+    ) -> wasmtime::Result<sculith::plugin::common::GameMode> {
         let server = self
             .server
             .as_ref()
@@ -431,7 +431,7 @@ impl pumpkin::plugin::server::HostServer for PluginHostState {
         &mut self,
         _rep: Resource<Server>,
         id: String,
-    ) -> wasmtime::Result<Option<pumpkin::plugin::advancement::AdvancementInfo>> {
+    ) -> wasmtime::Result<Option<sculith::plugin::advancement::AdvancementInfo>> {
         let Some(advancement) = crate::advancement::find_advancement(&id) else {
             return Ok(None);
         };
@@ -543,7 +543,7 @@ impl pumpkin::plugin::server::HostServer for PluginHostState {
     fn set_server_links(
         &mut self,
         _rep: Resource<Server>,
-        links: Vec<pumpkin::plugin::player::ServerLink>,
+        links: Vec<sculith::plugin::player::ServerLink>,
     ) -> wasmtime::Result<()> {
         let server = self
             .server
@@ -566,13 +566,13 @@ impl pumpkin::plugin::server::HostServer for PluginHostState {
     }
 }
 
-impl pumpkin::plugin::server::HostServerWithStore<PluginHostState> for HasSelf<PluginHostState> {
+impl sculith::plugin::server::HostServerWithStore<PluginHostState> for HasSelf<PluginHostState> {
     async fn create_world(
         mut host: Access<'_, PluginHostState, Self>,
         _rep: Resource<Server>,
         name: String,
         dimension: Dimension,
-    ) -> wasmtime::Result<Resource<pumpkin::plugin::world::World>> {
+    ) -> wasmtime::Result<Resource<sculith::plugin::world::World>> {
         let (server, plugin) = {
             let state = host.get();
             let server = state
@@ -719,7 +719,7 @@ impl pumpkin::plugin::server::HostServerWithStore<PluginHostState> for HasSelf<P
     }
 }
 
-impl pumpkin::plugin::server::HostOpManager for PluginHostState {
+impl sculith::plugin::server::HostOpManager for PluginHostState {
     fn is_op(&mut self, _res: Resource<WitOpManager>, id: WitUuid) -> wasmtime::Result<bool> {
         let server = self
             .server
@@ -761,7 +761,7 @@ impl pumpkin::plugin::server::HostOpManager for PluginHostState {
         &mut self,
         _res: Resource<WitOpManager>,
         id: WitUuid,
-    ) -> wasmtime::Result<pumpkin::plugin::permission::PermissionLevel> {
+    ) -> wasmtime::Result<sculith::plugin::permission::PermissionLevel> {
         let server = self
             .server
             .as_ref()
@@ -773,7 +773,7 @@ impl pumpkin::plugin::server::HostOpManager for PluginHostState {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         Ok(ops.get_entry(&uuid).map_or(
-            pumpkin::plugin::permission::PermissionLevel::Zero,
+            sculith::plugin::permission::PermissionLevel::Zero,
             |entry| to_wit_permission_level(entry.level),
         ))
     }
@@ -805,13 +805,13 @@ impl pumpkin::plugin::server::HostOpManager for PluginHostState {
     }
 }
 
-impl pumpkin::plugin::server::HostOpManagerWithStore<PluginHostState> for HasSelf<PluginHostState> {
+impl sculith::plugin::server::HostOpManagerWithStore<PluginHostState> for HasSelf<PluginHostState> {
     async fn op_player(
         mut host: Access<'_, PluginHostState, Self>,
         _res: Resource<WitOpManager>,
         name: String,
         id: WitUuid,
-        level: pumpkin::plugin::permission::PermissionLevel,
+        level: sculith::plugin::permission::PermissionLevel,
         bypasses_player_limit: bool,
     ) -> wasmtime::Result<()> {
         let (server, plugin) = {
@@ -917,7 +917,7 @@ impl pumpkin::plugin::server::HostOpManagerWithStore<PluginHostState> for HasSel
     }
 }
 
-impl pumpkin::plugin::server::HostBanManager for PluginHostState {
+impl sculith::plugin::server::HostBanManager for PluginHostState {
     fn is_player_banned(
         &mut self,
         _res: Resource<WitBanManager>,
@@ -1139,7 +1139,7 @@ impl pumpkin::plugin::server::HostBanManager for PluginHostState {
     }
 }
 
-impl pumpkin::plugin::server::HostBanManagerWithStore<PluginHostState>
+impl sculith::plugin::server::HostBanManagerWithStore<PluginHostState>
     for HasSelf<PluginHostState>
 {
     async fn ban_player(
@@ -1291,7 +1291,7 @@ impl pumpkin::plugin::server::HostBanManagerWithStore<PluginHostState>
     }
 }
 
-impl pumpkin::plugin::server::HostWhitelistManager for PluginHostState {
+impl sculith::plugin::server::HostWhitelistManager for PluginHostState {
     fn is_enabled(&mut self, _res: Resource<WitWhitelistManager>) -> wasmtime::Result<bool> {
         let server = self
             .server
@@ -1383,7 +1383,7 @@ impl pumpkin::plugin::server::HostWhitelistManager for PluginHostState {
     }
 }
 
-impl pumpkin::plugin::server::HostWhitelistManagerWithStore<PluginHostState>
+impl sculith::plugin::server::HostWhitelistManagerWithStore<PluginHostState>
     for HasSelf<PluginHostState>
 {
     async fn set_enabled(

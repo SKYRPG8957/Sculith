@@ -9,7 +9,7 @@ use tokio::sync::Mutex;
 use crate::{
     events::{ToFromWasmEvent, consume_player},
     player::text_component_from_resource,
-    pumpkin::plugin::{
+    sculith::plugin::{
         event::{DialogClearEventData, DialogClickActionEventData, DialogShowEventData, Event},
         java_dialogs::{
             Action, ActionButton, AfterAction, CustomClickAction, Dialog, DialogBody, DialogInput,

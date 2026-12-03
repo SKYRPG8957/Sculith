@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{BlockDamageAbortEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{BlockDamageAbortEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 

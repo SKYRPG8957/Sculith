@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, HangingPlaceEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, HangingPlaceEventData};
 
 use super::super::FromIntoEvent;
 

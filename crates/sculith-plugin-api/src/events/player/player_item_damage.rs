@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PlayerItemDamageEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PlayerItemDamageEventData};
 
 /// Event triggered when a player's held item receives damage.
 pub struct PlayerItemDamageEvent;

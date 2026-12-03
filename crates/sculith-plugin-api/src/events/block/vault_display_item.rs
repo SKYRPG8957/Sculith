@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, VaultDisplayItemEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, VaultDisplayItemEventData};
 
 use super::super::FromIntoEvent;
 

@@ -4,12 +4,12 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use wasmtime::component::{Access, HasSelf, Resource};
 
-use crate::pumpkin::plugin::forms::Form;
-use crate::pumpkin::plugin::java_dialogs::Dialog;
+use crate::sculith::plugin::forms::Form;
+use crate::sculith::plugin::java_dialogs::Dialog;
 use crate::{
     events::{from_wasm_game_mode, from_wasm_position, to_wasm_game_mode, to_wasm_position},
     living_entity::from_wit_damage_type,
-    pumpkin::{
+    sculith::{
         self,
         plugin::{
             damage_types::DamageType as WitDamageType,
@@ -49,9 +49,9 @@ use sculith_protocol::codec::var_ulong::VarULong;
 use sculith_util::version::{BedrockMinecraftVersion, JavaMinecraftVersion};
 
 const fn from_wit_client_game_event(
-    event: pumpkin::plugin::player::ClientGameEvent,
+    event: sculith::plugin::player::ClientGameEvent,
 ) -> sculith_protocol::java::client::play::GameEvent {
-    use pumpkin::plugin::player::ClientGameEvent as W;
+    use sculith::plugin::player::ClientGameEvent as W;
     use sculith_protocol::java::client::play::GameEvent as G;
     match event {
         W::NoRespawnBlockAvailable => G::NoRespawnBlockAvailable,
@@ -73,9 +73,9 @@ const fn from_wit_client_game_event(
 
 pub(crate) fn from_wit_server_link(
     state: &mut PluginHostState,
-    link: pumpkin::plugin::player::ServerLink,
+    link: sculith::plugin::player::ServerLink,
 ) -> wasmtime::Result<(sculith_protocol::Label, String)> {
-    use pumpkin::plugin::player::{KnownServerLink, ServerLinkLabel};
+    use sculith::plugin::player::{KnownServerLink, ServerLinkLabel};
     let label = match link.label {
         ServerLinkLabel::Known(known) => {
             let link_type = match known {
@@ -104,90 +104,90 @@ pub(crate) fn from_wit_server_link(
 
 const fn to_wasm_java_version(
     version: JavaMinecraftVersion,
-) -> pumpkin::plugin::player::JavaMinecraftVersion {
+) -> sculith::plugin::player::JavaMinecraftVersion {
     match version {
-        JavaMinecraftVersion::V_1_7_2 => pumpkin::plugin::player::JavaMinecraftVersion::V172,
-        JavaMinecraftVersion::V_1_7_6 => pumpkin::plugin::player::JavaMinecraftVersion::V176,
-        JavaMinecraftVersion::V_1_8 => pumpkin::plugin::player::JavaMinecraftVersion::V18,
-        JavaMinecraftVersion::V_1_9 => pumpkin::plugin::player::JavaMinecraftVersion::V19,
-        JavaMinecraftVersion::V_1_9_1 => pumpkin::plugin::player::JavaMinecraftVersion::V191,
-        JavaMinecraftVersion::V_1_9_2 => pumpkin::plugin::player::JavaMinecraftVersion::V192,
-        JavaMinecraftVersion::V_1_9_3 => pumpkin::plugin::player::JavaMinecraftVersion::V193,
-        JavaMinecraftVersion::V_1_10 => pumpkin::plugin::player::JavaMinecraftVersion::V110,
-        JavaMinecraftVersion::V_1_11 => pumpkin::plugin::player::JavaMinecraftVersion::V111,
-        JavaMinecraftVersion::V_1_11_1 => pumpkin::plugin::player::JavaMinecraftVersion::V1111,
-        JavaMinecraftVersion::V_1_12 => pumpkin::plugin::player::JavaMinecraftVersion::V112,
-        JavaMinecraftVersion::V_1_12_1 => pumpkin::plugin::player::JavaMinecraftVersion::V1121,
-        JavaMinecraftVersion::V_1_12_2 => pumpkin::plugin::player::JavaMinecraftVersion::V1122,
-        JavaMinecraftVersion::V_1_13 => pumpkin::plugin::player::JavaMinecraftVersion::V113,
-        JavaMinecraftVersion::V_1_13_1 => pumpkin::plugin::player::JavaMinecraftVersion::V1131,
-        JavaMinecraftVersion::V_1_13_2 => pumpkin::plugin::player::JavaMinecraftVersion::V1132,
-        JavaMinecraftVersion::V_1_14 => pumpkin::plugin::player::JavaMinecraftVersion::V114,
-        JavaMinecraftVersion::V_1_14_1 => pumpkin::plugin::player::JavaMinecraftVersion::V1141,
-        JavaMinecraftVersion::V_1_14_2 => pumpkin::plugin::player::JavaMinecraftVersion::V1142,
-        JavaMinecraftVersion::V_1_14_3 => pumpkin::plugin::player::JavaMinecraftVersion::V1143,
-        JavaMinecraftVersion::V_1_14_4 => pumpkin::plugin::player::JavaMinecraftVersion::V1144,
-        JavaMinecraftVersion::V_1_15 => pumpkin::plugin::player::JavaMinecraftVersion::V115,
-        JavaMinecraftVersion::V_1_15_1 => pumpkin::plugin::player::JavaMinecraftVersion::V1151,
-        JavaMinecraftVersion::V_1_15_2 => pumpkin::plugin::player::JavaMinecraftVersion::V1152,
-        JavaMinecraftVersion::V_1_16 => pumpkin::plugin::player::JavaMinecraftVersion::V116,
-        JavaMinecraftVersion::V_1_16_1 => pumpkin::plugin::player::JavaMinecraftVersion::V1161,
-        JavaMinecraftVersion::V_1_16_2 => pumpkin::plugin::player::JavaMinecraftVersion::V1162,
-        JavaMinecraftVersion::V_1_16_3 => pumpkin::plugin::player::JavaMinecraftVersion::V1163,
-        JavaMinecraftVersion::V_1_16_4 => pumpkin::plugin::player::JavaMinecraftVersion::V1164,
-        JavaMinecraftVersion::V_1_17 => pumpkin::plugin::player::JavaMinecraftVersion::V117,
-        JavaMinecraftVersion::V_1_17_1 => pumpkin::plugin::player::JavaMinecraftVersion::V1171,
-        JavaMinecraftVersion::V_1_18 => pumpkin::plugin::player::JavaMinecraftVersion::V118,
-        JavaMinecraftVersion::V_1_18_2 => pumpkin::plugin::player::JavaMinecraftVersion::V1182,
-        JavaMinecraftVersion::V_1_19 => pumpkin::plugin::player::JavaMinecraftVersion::V119,
-        JavaMinecraftVersion::V_1_19_1 => pumpkin::plugin::player::JavaMinecraftVersion::V1191,
-        JavaMinecraftVersion::V_1_19_3 => pumpkin::plugin::player::JavaMinecraftVersion::V1193,
-        JavaMinecraftVersion::V_1_19_4 => pumpkin::plugin::player::JavaMinecraftVersion::V1194,
-        JavaMinecraftVersion::V_1_20 => pumpkin::plugin::player::JavaMinecraftVersion::V120,
-        JavaMinecraftVersion::V_1_20_2 => pumpkin::plugin::player::JavaMinecraftVersion::V1202,
-        JavaMinecraftVersion::V_1_20_3 => pumpkin::plugin::player::JavaMinecraftVersion::V1203,
-        JavaMinecraftVersion::V_1_20_5 => pumpkin::plugin::player::JavaMinecraftVersion::V1205,
-        JavaMinecraftVersion::V_1_21 => pumpkin::plugin::player::JavaMinecraftVersion::V121,
-        JavaMinecraftVersion::V_1_21_2 => pumpkin::plugin::player::JavaMinecraftVersion::V1212,
-        JavaMinecraftVersion::V_1_21_4 => pumpkin::plugin::player::JavaMinecraftVersion::V1214,
-        JavaMinecraftVersion::V_1_21_5 => pumpkin::plugin::player::JavaMinecraftVersion::V1215,
-        JavaMinecraftVersion::V_1_21_6 => pumpkin::plugin::player::JavaMinecraftVersion::V1216,
-        JavaMinecraftVersion::V_1_21_7 => pumpkin::plugin::player::JavaMinecraftVersion::V1217,
-        JavaMinecraftVersion::V_1_21_9 => pumpkin::plugin::player::JavaMinecraftVersion::V1219,
-        JavaMinecraftVersion::V_1_21_11 => pumpkin::plugin::player::JavaMinecraftVersion::V12111,
-        JavaMinecraftVersion::V_26_1 => pumpkin::plugin::player::JavaMinecraftVersion::V261,
-        JavaMinecraftVersion::V_26_2 => pumpkin::plugin::player::JavaMinecraftVersion::V262,
-        JavaMinecraftVersion::V_26_3 => pumpkin::plugin::player::JavaMinecraftVersion::V263,
-        JavaMinecraftVersion::Unknown => pumpkin::plugin::player::JavaMinecraftVersion::Unknown,
+        JavaMinecraftVersion::V_1_7_2 => sculith::plugin::player::JavaMinecraftVersion::V172,
+        JavaMinecraftVersion::V_1_7_6 => sculith::plugin::player::JavaMinecraftVersion::V176,
+        JavaMinecraftVersion::V_1_8 => sculith::plugin::player::JavaMinecraftVersion::V18,
+        JavaMinecraftVersion::V_1_9 => sculith::plugin::player::JavaMinecraftVersion::V19,
+        JavaMinecraftVersion::V_1_9_1 => sculith::plugin::player::JavaMinecraftVersion::V191,
+        JavaMinecraftVersion::V_1_9_2 => sculith::plugin::player::JavaMinecraftVersion::V192,
+        JavaMinecraftVersion::V_1_9_3 => sculith::plugin::player::JavaMinecraftVersion::V193,
+        JavaMinecraftVersion::V_1_10 => sculith::plugin::player::JavaMinecraftVersion::V110,
+        JavaMinecraftVersion::V_1_11 => sculith::plugin::player::JavaMinecraftVersion::V111,
+        JavaMinecraftVersion::V_1_11_1 => sculith::plugin::player::JavaMinecraftVersion::V1111,
+        JavaMinecraftVersion::V_1_12 => sculith::plugin::player::JavaMinecraftVersion::V112,
+        JavaMinecraftVersion::V_1_12_1 => sculith::plugin::player::JavaMinecraftVersion::V1121,
+        JavaMinecraftVersion::V_1_12_2 => sculith::plugin::player::JavaMinecraftVersion::V1122,
+        JavaMinecraftVersion::V_1_13 => sculith::plugin::player::JavaMinecraftVersion::V113,
+        JavaMinecraftVersion::V_1_13_1 => sculith::plugin::player::JavaMinecraftVersion::V1131,
+        JavaMinecraftVersion::V_1_13_2 => sculith::plugin::player::JavaMinecraftVersion::V1132,
+        JavaMinecraftVersion::V_1_14 => sculith::plugin::player::JavaMinecraftVersion::V114,
+        JavaMinecraftVersion::V_1_14_1 => sculith::plugin::player::JavaMinecraftVersion::V1141,
+        JavaMinecraftVersion::V_1_14_2 => sculith::plugin::player::JavaMinecraftVersion::V1142,
+        JavaMinecraftVersion::V_1_14_3 => sculith::plugin::player::JavaMinecraftVersion::V1143,
+        JavaMinecraftVersion::V_1_14_4 => sculith::plugin::player::JavaMinecraftVersion::V1144,
+        JavaMinecraftVersion::V_1_15 => sculith::plugin::player::JavaMinecraftVersion::V115,
+        JavaMinecraftVersion::V_1_15_1 => sculith::plugin::player::JavaMinecraftVersion::V1151,
+        JavaMinecraftVersion::V_1_15_2 => sculith::plugin::player::JavaMinecraftVersion::V1152,
+        JavaMinecraftVersion::V_1_16 => sculith::plugin::player::JavaMinecraftVersion::V116,
+        JavaMinecraftVersion::V_1_16_1 => sculith::plugin::player::JavaMinecraftVersion::V1161,
+        JavaMinecraftVersion::V_1_16_2 => sculith::plugin::player::JavaMinecraftVersion::V1162,
+        JavaMinecraftVersion::V_1_16_3 => sculith::plugin::player::JavaMinecraftVersion::V1163,
+        JavaMinecraftVersion::V_1_16_4 => sculith::plugin::player::JavaMinecraftVersion::V1164,
+        JavaMinecraftVersion::V_1_17 => sculith::plugin::player::JavaMinecraftVersion::V117,
+        JavaMinecraftVersion::V_1_17_1 => sculith::plugin::player::JavaMinecraftVersion::V1171,
+        JavaMinecraftVersion::V_1_18 => sculith::plugin::player::JavaMinecraftVersion::V118,
+        JavaMinecraftVersion::V_1_18_2 => sculith::plugin::player::JavaMinecraftVersion::V1182,
+        JavaMinecraftVersion::V_1_19 => sculith::plugin::player::JavaMinecraftVersion::V119,
+        JavaMinecraftVersion::V_1_19_1 => sculith::plugin::player::JavaMinecraftVersion::V1191,
+        JavaMinecraftVersion::V_1_19_3 => sculith::plugin::player::JavaMinecraftVersion::V1193,
+        JavaMinecraftVersion::V_1_19_4 => sculith::plugin::player::JavaMinecraftVersion::V1194,
+        JavaMinecraftVersion::V_1_20 => sculith::plugin::player::JavaMinecraftVersion::V120,
+        JavaMinecraftVersion::V_1_20_2 => sculith::plugin::player::JavaMinecraftVersion::V1202,
+        JavaMinecraftVersion::V_1_20_3 => sculith::plugin::player::JavaMinecraftVersion::V1203,
+        JavaMinecraftVersion::V_1_20_5 => sculith::plugin::player::JavaMinecraftVersion::V1205,
+        JavaMinecraftVersion::V_1_21 => sculith::plugin::player::JavaMinecraftVersion::V121,
+        JavaMinecraftVersion::V_1_21_2 => sculith::plugin::player::JavaMinecraftVersion::V1212,
+        JavaMinecraftVersion::V_1_21_4 => sculith::plugin::player::JavaMinecraftVersion::V1214,
+        JavaMinecraftVersion::V_1_21_5 => sculith::plugin::player::JavaMinecraftVersion::V1215,
+        JavaMinecraftVersion::V_1_21_6 => sculith::plugin::player::JavaMinecraftVersion::V1216,
+        JavaMinecraftVersion::V_1_21_7 => sculith::plugin::player::JavaMinecraftVersion::V1217,
+        JavaMinecraftVersion::V_1_21_9 => sculith::plugin::player::JavaMinecraftVersion::V1219,
+        JavaMinecraftVersion::V_1_21_11 => sculith::plugin::player::JavaMinecraftVersion::V12111,
+        JavaMinecraftVersion::V_26_1 => sculith::plugin::player::JavaMinecraftVersion::V261,
+        JavaMinecraftVersion::V_26_2 => sculith::plugin::player::JavaMinecraftVersion::V262,
+        JavaMinecraftVersion::V_26_3 => sculith::plugin::player::JavaMinecraftVersion::V263,
+        JavaMinecraftVersion::Unknown => sculith::plugin::player::JavaMinecraftVersion::Unknown,
     }
 }
 
 const fn to_wasm_bedrock_version(
     version: BedrockMinecraftVersion,
-) -> pumpkin::plugin::player::BedrockMinecraftVersion {
+) -> sculith::plugin::player::BedrockMinecraftVersion {
     match version {
-        BedrockMinecraftVersion::V_1_21 => pumpkin::plugin::player::BedrockMinecraftVersion::V121,
+        BedrockMinecraftVersion::V_1_21 => sculith::plugin::player::BedrockMinecraftVersion::V121,
         BedrockMinecraftVersion::V_1_26_51 | BedrockMinecraftVersion::V_1_26_60 => {
             // The v0.1 ABI does not define this Bedrock version.
-            pumpkin::plugin::player::BedrockMinecraftVersion::Unknown
+            sculith::plugin::player::BedrockMinecraftVersion::Unknown
         }
         BedrockMinecraftVersion::Unknown => {
-            pumpkin::plugin::player::BedrockMinecraftVersion::Unknown
+            sculith::plugin::player::BedrockMinecraftVersion::Unknown
         }
     }
 }
 
 const fn to_wasm_chat_mode(
     mode: &sculith_core::entity::player::ChatMode,
-) -> pumpkin::plugin::player::ChatMode {
+) -> sculith::plugin::player::ChatMode {
     match mode {
         sculith_core::entity::player::ChatMode::Enabled => {
-            pumpkin::plugin::player::ChatMode::Enabled
+            sculith::plugin::player::ChatMode::Enabled
         }
         sculith_core::entity::player::ChatMode::CommandsOnly => {
-            pumpkin::plugin::player::ChatMode::CommandsOnly
+            sculith::plugin::player::ChatMode::CommandsOnly
         }
-        sculith_core::entity::player::ChatMode::Hidden => pumpkin::plugin::player::ChatMode::Hidden,
+        sculith_core::entity::player::ChatMode::Hidden => sculith::plugin::player::ChatMode::Hidden,
     }
 }
 
@@ -241,313 +241,313 @@ pub fn from_wit_custom_statistic(
         .unwrap_or(sculith_data::statistic::CustomStatistic::PlayTime)
 }
 
-const fn to_wasm_bedrock_device_os(os: i32) -> pumpkin::plugin::player::BedrockDeviceOs {
+const fn to_wasm_bedrock_device_os(os: i32) -> sculith::plugin::player::BedrockDeviceOs {
     match os {
-        1 => pumpkin::plugin::player::BedrockDeviceOs::Android,
-        2 => pumpkin::plugin::player::BedrockDeviceOs::Ios,
-        3 => pumpkin::plugin::player::BedrockDeviceOs::Osx,
-        4 => pumpkin::plugin::player::BedrockDeviceOs::Amazon,
-        5 => pumpkin::plugin::player::BedrockDeviceOs::GearVr,
-        6 => pumpkin::plugin::player::BedrockDeviceOs::HoloLens,
-        7 => pumpkin::plugin::player::BedrockDeviceOs::Windows10,
-        8 => pumpkin::plugin::player::BedrockDeviceOs::Win32,
-        9 => pumpkin::plugin::player::BedrockDeviceOs::Dedicated,
-        10 => pumpkin::plugin::player::BedrockDeviceOs::TvOs,
-        11 => pumpkin::plugin::player::BedrockDeviceOs::Playstation,
-        12 => pumpkin::plugin::player::BedrockDeviceOs::Nintendo,
-        13 => pumpkin::plugin::player::BedrockDeviceOs::Xbox,
-        14 => pumpkin::plugin::player::BedrockDeviceOs::WindowsPhone,
-        15 => pumpkin::plugin::player::BedrockDeviceOs::Linux,
-        _ => pumpkin::plugin::player::BedrockDeviceOs::Unknown,
+        1 => sculith::plugin::player::BedrockDeviceOs::Android,
+        2 => sculith::plugin::player::BedrockDeviceOs::Ios,
+        3 => sculith::plugin::player::BedrockDeviceOs::Osx,
+        4 => sculith::plugin::player::BedrockDeviceOs::Amazon,
+        5 => sculith::plugin::player::BedrockDeviceOs::GearVr,
+        6 => sculith::plugin::player::BedrockDeviceOs::HoloLens,
+        7 => sculith::plugin::player::BedrockDeviceOs::Windows10,
+        8 => sculith::plugin::player::BedrockDeviceOs::Win32,
+        9 => sculith::plugin::player::BedrockDeviceOs::Dedicated,
+        10 => sculith::plugin::player::BedrockDeviceOs::TvOs,
+        11 => sculith::plugin::player::BedrockDeviceOs::Playstation,
+        12 => sculith::plugin::player::BedrockDeviceOs::Nintendo,
+        13 => sculith::plugin::player::BedrockDeviceOs::Xbox,
+        14 => sculith::plugin::player::BedrockDeviceOs::WindowsPhone,
+        15 => sculith::plugin::player::BedrockDeviceOs::Linux,
+        _ => sculith::plugin::player::BedrockDeviceOs::Unknown,
     }
 }
 
-const fn to_wasm_bedrock_input_mode(mode: i32) -> pumpkin::plugin::player::BedrockInputMode {
+const fn to_wasm_bedrock_input_mode(mode: i32) -> sculith::plugin::player::BedrockInputMode {
     match mode {
-        1 => pumpkin::plugin::player::BedrockInputMode::Mouse,
-        2 => pumpkin::plugin::player::BedrockInputMode::Touch,
-        3 => pumpkin::plugin::player::BedrockInputMode::GamePad,
-        4 => pumpkin::plugin::player::BedrockInputMode::MotionController,
-        _ => pumpkin::plugin::player::BedrockInputMode::Unknown,
+        1 => sculith::plugin::player::BedrockInputMode::Mouse,
+        2 => sculith::plugin::player::BedrockInputMode::Touch,
+        3 => sculith::plugin::player::BedrockInputMode::GamePad,
+        4 => sculith::plugin::player::BedrockInputMode::MotionController,
+        _ => sculith::plugin::player::BedrockInputMode::Unknown,
     }
 }
 
-const fn to_wasm_bedrock_ui_profile(profile: i32) -> pumpkin::plugin::player::BedrockUiProfile {
+const fn to_wasm_bedrock_ui_profile(profile: i32) -> sculith::plugin::player::BedrockUiProfile {
     match profile {
-        0 => pumpkin::plugin::player::BedrockUiProfile::Classic,
-        1 => pumpkin::plugin::player::BedrockUiProfile::Pocket,
-        _ => pumpkin::plugin::player::BedrockUiProfile::Unknown,
+        0 => sculith::plugin::player::BedrockUiProfile::Classic,
+        1 => sculith::plugin::player::BedrockUiProfile::Pocket,
+        _ => sculith::plugin::player::BedrockUiProfile::Unknown,
     }
 }
 
-const fn to_wasm_bedrock_graphics_mode(mode: i32) -> pumpkin::plugin::player::BedrockGraphicsMode {
+const fn to_wasm_bedrock_graphics_mode(mode: i32) -> sculith::plugin::player::BedrockGraphicsMode {
     match mode {
-        0 => pumpkin::plugin::player::BedrockGraphicsMode::Simple,
-        1 => pumpkin::plugin::player::BedrockGraphicsMode::Fancy,
-        2 => pumpkin::plugin::player::BedrockGraphicsMode::RayTraced,
-        _ => pumpkin::plugin::player::BedrockGraphicsMode::Unknown,
+        0 => sculith::plugin::player::BedrockGraphicsMode::Simple,
+        1 => sculith::plugin::player::BedrockGraphicsMode::Fancy,
+        2 => sculith::plugin::player::BedrockGraphicsMode::RayTraced,
+        _ => sculith::plugin::player::BedrockGraphicsMode::Unknown,
     }
 }
 
 const fn from_wasm_bedrock_ability(
-    ability: pumpkin::plugin::player::BedrockAbility,
+    ability: sculith::plugin::player::BedrockAbility,
 ) -> sculith_protocol::bedrock::client::update_abilities::Ability {
     match ability {
-        pumpkin::plugin::player::BedrockAbility::Build => {
+        sculith::plugin::player::BedrockAbility::Build => {
             sculith_protocol::bedrock::client::update_abilities::Ability::Build
         }
-        pumpkin::plugin::player::BedrockAbility::Mine => {
+        sculith::plugin::player::BedrockAbility::Mine => {
             sculith_protocol::bedrock::client::update_abilities::Ability::Mine
         }
-        pumpkin::plugin::player::BedrockAbility::DoorsAndSwitches => {
+        sculith::plugin::player::BedrockAbility::DoorsAndSwitches => {
             sculith_protocol::bedrock::client::update_abilities::Ability::DoorsAndSwitches
         }
-        pumpkin::plugin::player::BedrockAbility::OpenContainers => {
+        sculith::plugin::player::BedrockAbility::OpenContainers => {
             sculith_protocol::bedrock::client::update_abilities::Ability::OpenContainers
         }
-        pumpkin::plugin::player::BedrockAbility::AttackPlayers => {
+        sculith::plugin::player::BedrockAbility::AttackPlayers => {
             sculith_protocol::bedrock::client::update_abilities::Ability::AttackPlayers
         }
-        pumpkin::plugin::player::BedrockAbility::AttackMobs => {
+        sculith::plugin::player::BedrockAbility::AttackMobs => {
             sculith_protocol::bedrock::client::update_abilities::Ability::AttackMobs
         }
-        pumpkin::plugin::player::BedrockAbility::OperatorCommands => {
+        sculith::plugin::player::BedrockAbility::OperatorCommands => {
             sculith_protocol::bedrock::client::update_abilities::Ability::OperatorCommands
         }
-        pumpkin::plugin::player::BedrockAbility::Teleport => {
+        sculith::plugin::player::BedrockAbility::Teleport => {
             sculith_protocol::bedrock::client::update_abilities::Ability::Teleport
         }
-        pumpkin::plugin::player::BedrockAbility::Invulnerable => {
+        sculith::plugin::player::BedrockAbility::Invulnerable => {
             sculith_protocol::bedrock::client::update_abilities::Ability::Invulnerable
         }
-        pumpkin::plugin::player::BedrockAbility::Flying => {
+        sculith::plugin::player::BedrockAbility::Flying => {
             sculith_protocol::bedrock::client::update_abilities::Ability::Flying
         }
-        pumpkin::plugin::player::BedrockAbility::MayFly => {
+        sculith::plugin::player::BedrockAbility::MayFly => {
             sculith_protocol::bedrock::client::update_abilities::Ability::MayFly
         }
-        pumpkin::plugin::player::BedrockAbility::Instabuild => {
+        sculith::plugin::player::BedrockAbility::Instabuild => {
             sculith_protocol::bedrock::client::update_abilities::Ability::Instabuild
         }
-        pumpkin::plugin::player::BedrockAbility::Lightning => {
+        sculith::plugin::player::BedrockAbility::Lightning => {
             sculith_protocol::bedrock::client::update_abilities::Ability::Lightning
         }
-        pumpkin::plugin::player::BedrockAbility::FlySpeed => {
+        sculith::plugin::player::BedrockAbility::FlySpeed => {
             sculith_protocol::bedrock::client::update_abilities::Ability::FlySpeed
         }
-        pumpkin::plugin::player::BedrockAbility::WalkSpeed => {
+        sculith::plugin::player::BedrockAbility::WalkSpeed => {
             sculith_protocol::bedrock::client::update_abilities::Ability::WalkSpeed
         }
-        pumpkin::plugin::player::BedrockAbility::Muted => {
+        sculith::plugin::player::BedrockAbility::Muted => {
             sculith_protocol::bedrock::client::update_abilities::Ability::Muted
         }
-        pumpkin::plugin::player::BedrockAbility::WorldBuilder => {
+        sculith::plugin::player::BedrockAbility::WorldBuilder => {
             sculith_protocol::bedrock::client::update_abilities::Ability::WorldBuilder
         }
-        pumpkin::plugin::player::BedrockAbility::NoClip => {
+        sculith::plugin::player::BedrockAbility::NoClip => {
             sculith_protocol::bedrock::client::update_abilities::Ability::NoClip
         }
-        pumpkin::plugin::player::BedrockAbility::PrivilegedBuilder => {
+        sculith::plugin::player::BedrockAbility::PrivilegedBuilder => {
             sculith_protocol::bedrock::client::update_abilities::Ability::PrivilegedBuilder
         }
-        pumpkin::plugin::player::BedrockAbility::VerticalFlySpeed => {
+        sculith::plugin::player::BedrockAbility::VerticalFlySpeed => {
             sculith_protocol::bedrock::client::update_abilities::Ability::VerticalFlySpeed
         }
     }
 }
 
 #[allow(clippy::too_many_lines)]
-const fn from_wasm_bedrock_status_flag(flag: pumpkin::plugin::player::BedrockStatusFlag) -> u32 {
+const fn from_wasm_bedrock_status_flag(flag: sculith::plugin::player::BedrockStatusFlag) -> u32 {
     use sculith_protocol::bedrock::client::set_actor_data::entity_data_flag;
     match flag {
-        pumpkin::plugin::player::BedrockStatusFlag::OnFire => entity_data_flag::ON_FIRE,
-        pumpkin::plugin::player::BedrockStatusFlag::Sneaking => entity_data_flag::SNEAKING,
-        pumpkin::plugin::player::BedrockStatusFlag::Riding => entity_data_flag::RIDING,
-        pumpkin::plugin::player::BedrockStatusFlag::Sprinting => entity_data_flag::SPRINTING,
-        pumpkin::plugin::player::BedrockStatusFlag::UsingItem => entity_data_flag::USING_ITEM,
-        pumpkin::plugin::player::BedrockStatusFlag::Invisible => entity_data_flag::INVISIBLE,
-        pumpkin::plugin::player::BedrockStatusFlag::Tempted => entity_data_flag::TEMPTED,
-        pumpkin::plugin::player::BedrockStatusFlag::InLove => entity_data_flag::IN_LOVE,
-        pumpkin::plugin::player::BedrockStatusFlag::Saddled => entity_data_flag::SADDLED,
-        pumpkin::plugin::player::BedrockStatusFlag::Powered => entity_data_flag::POWERED,
-        pumpkin::plugin::player::BedrockStatusFlag::Ignited => entity_data_flag::IGNITED,
-        pumpkin::plugin::player::BedrockStatusFlag::Baby => entity_data_flag::BABY,
-        pumpkin::plugin::player::BedrockStatusFlag::Converting => entity_data_flag::CONVERTING,
-        pumpkin::plugin::player::BedrockStatusFlag::Critical => entity_data_flag::CRITICAL,
-        pumpkin::plugin::player::BedrockStatusFlag::ShowName => entity_data_flag::SHOW_NAME,
-        pumpkin::plugin::player::BedrockStatusFlag::AlwaysShowName => {
+        sculith::plugin::player::BedrockStatusFlag::OnFire => entity_data_flag::ON_FIRE,
+        sculith::plugin::player::BedrockStatusFlag::Sneaking => entity_data_flag::SNEAKING,
+        sculith::plugin::player::BedrockStatusFlag::Riding => entity_data_flag::RIDING,
+        sculith::plugin::player::BedrockStatusFlag::Sprinting => entity_data_flag::SPRINTING,
+        sculith::plugin::player::BedrockStatusFlag::UsingItem => entity_data_flag::USING_ITEM,
+        sculith::plugin::player::BedrockStatusFlag::Invisible => entity_data_flag::INVISIBLE,
+        sculith::plugin::player::BedrockStatusFlag::Tempted => entity_data_flag::TEMPTED,
+        sculith::plugin::player::BedrockStatusFlag::InLove => entity_data_flag::IN_LOVE,
+        sculith::plugin::player::BedrockStatusFlag::Saddled => entity_data_flag::SADDLED,
+        sculith::plugin::player::BedrockStatusFlag::Powered => entity_data_flag::POWERED,
+        sculith::plugin::player::BedrockStatusFlag::Ignited => entity_data_flag::IGNITED,
+        sculith::plugin::player::BedrockStatusFlag::Baby => entity_data_flag::BABY,
+        sculith::plugin::player::BedrockStatusFlag::Converting => entity_data_flag::CONVERTING,
+        sculith::plugin::player::BedrockStatusFlag::Critical => entity_data_flag::CRITICAL,
+        sculith::plugin::player::BedrockStatusFlag::ShowName => entity_data_flag::SHOW_NAME,
+        sculith::plugin::player::BedrockStatusFlag::AlwaysShowName => {
             entity_data_flag::ALWAYS_SHOW_NAME
         }
-        pumpkin::plugin::player::BedrockStatusFlag::NoAi => entity_data_flag::NO_AI,
-        pumpkin::plugin::player::BedrockStatusFlag::Silent => entity_data_flag::SILENT,
-        pumpkin::plugin::player::BedrockStatusFlag::WallClimbing => entity_data_flag::WALL_CLIMBING,
-        pumpkin::plugin::player::BedrockStatusFlag::Climb => entity_data_flag::CLIMB,
-        pumpkin::plugin::player::BedrockStatusFlag::Swim => entity_data_flag::SWIM,
-        pumpkin::plugin::player::BedrockStatusFlag::Fly => entity_data_flag::FLY,
-        pumpkin::plugin::player::BedrockStatusFlag::Walk => entity_data_flag::WALK,
-        pumpkin::plugin::player::BedrockStatusFlag::Resting => entity_data_flag::RESTING,
-        pumpkin::plugin::player::BedrockStatusFlag::Sitting => entity_data_flag::SITTING,
-        pumpkin::plugin::player::BedrockStatusFlag::Angry => entity_data_flag::ANGRY,
-        pumpkin::plugin::player::BedrockStatusFlag::Interested => entity_data_flag::INTERESTED,
-        pumpkin::plugin::player::BedrockStatusFlag::Charged => entity_data_flag::CHARGED,
-        pumpkin::plugin::player::BedrockStatusFlag::Tamed => entity_data_flag::TAMED,
-        pumpkin::plugin::player::BedrockStatusFlag::Orphaned => entity_data_flag::ORPHANED,
-        pumpkin::plugin::player::BedrockStatusFlag::Leashed => entity_data_flag::LEASHED,
-        pumpkin::plugin::player::BedrockStatusFlag::Sheared => entity_data_flag::SHEARED,
-        pumpkin::plugin::player::BedrockStatusFlag::Gliding => entity_data_flag::GLIDING,
-        pumpkin::plugin::player::BedrockStatusFlag::Elder => entity_data_flag::ELDER,
-        pumpkin::plugin::player::BedrockStatusFlag::Moving => entity_data_flag::MOVING,
-        pumpkin::plugin::player::BedrockStatusFlag::Breathing => entity_data_flag::BREATHING,
-        pumpkin::plugin::player::BedrockStatusFlag::Chested => entity_data_flag::CHESTED,
-        pumpkin::plugin::player::BedrockStatusFlag::Stackable => entity_data_flag::STACKABLE,
-        pumpkin::plugin::player::BedrockStatusFlag::ShowBottom => entity_data_flag::SHOW_BOTTOM,
-        pumpkin::plugin::player::BedrockStatusFlag::Standing => entity_data_flag::STANDING,
-        pumpkin::plugin::player::BedrockStatusFlag::Shaking => entity_data_flag::SHAKING,
-        pumpkin::plugin::player::BedrockStatusFlag::Idling => entity_data_flag::IDLING,
-        pumpkin::plugin::player::BedrockStatusFlag::Casting => entity_data_flag::CASTING,
-        pumpkin::plugin::player::BedrockStatusFlag::Charging => entity_data_flag::CHARGING,
-        pumpkin::plugin::player::BedrockStatusFlag::KeyboardControlled => {
+        sculith::plugin::player::BedrockStatusFlag::NoAi => entity_data_flag::NO_AI,
+        sculith::plugin::player::BedrockStatusFlag::Silent => entity_data_flag::SILENT,
+        sculith::plugin::player::BedrockStatusFlag::WallClimbing => entity_data_flag::WALL_CLIMBING,
+        sculith::plugin::player::BedrockStatusFlag::Climb => entity_data_flag::CLIMB,
+        sculith::plugin::player::BedrockStatusFlag::Swim => entity_data_flag::SWIM,
+        sculith::plugin::player::BedrockStatusFlag::Fly => entity_data_flag::FLY,
+        sculith::plugin::player::BedrockStatusFlag::Walk => entity_data_flag::WALK,
+        sculith::plugin::player::BedrockStatusFlag::Resting => entity_data_flag::RESTING,
+        sculith::plugin::player::BedrockStatusFlag::Sitting => entity_data_flag::SITTING,
+        sculith::plugin::player::BedrockStatusFlag::Angry => entity_data_flag::ANGRY,
+        sculith::plugin::player::BedrockStatusFlag::Interested => entity_data_flag::INTERESTED,
+        sculith::plugin::player::BedrockStatusFlag::Charged => entity_data_flag::CHARGED,
+        sculith::plugin::player::BedrockStatusFlag::Tamed => entity_data_flag::TAMED,
+        sculith::plugin::player::BedrockStatusFlag::Orphaned => entity_data_flag::ORPHANED,
+        sculith::plugin::player::BedrockStatusFlag::Leashed => entity_data_flag::LEASHED,
+        sculith::plugin::player::BedrockStatusFlag::Sheared => entity_data_flag::SHEARED,
+        sculith::plugin::player::BedrockStatusFlag::Gliding => entity_data_flag::GLIDING,
+        sculith::plugin::player::BedrockStatusFlag::Elder => entity_data_flag::ELDER,
+        sculith::plugin::player::BedrockStatusFlag::Moving => entity_data_flag::MOVING,
+        sculith::plugin::player::BedrockStatusFlag::Breathing => entity_data_flag::BREATHING,
+        sculith::plugin::player::BedrockStatusFlag::Chested => entity_data_flag::CHESTED,
+        sculith::plugin::player::BedrockStatusFlag::Stackable => entity_data_flag::STACKABLE,
+        sculith::plugin::player::BedrockStatusFlag::ShowBottom => entity_data_flag::SHOW_BOTTOM,
+        sculith::plugin::player::BedrockStatusFlag::Standing => entity_data_flag::STANDING,
+        sculith::plugin::player::BedrockStatusFlag::Shaking => entity_data_flag::SHAKING,
+        sculith::plugin::player::BedrockStatusFlag::Idling => entity_data_flag::IDLING,
+        sculith::plugin::player::BedrockStatusFlag::Casting => entity_data_flag::CASTING,
+        sculith::plugin::player::BedrockStatusFlag::Charging => entity_data_flag::CHARGING,
+        sculith::plugin::player::BedrockStatusFlag::KeyboardControlled => {
             entity_data_flag::KEYBOARD_CONTROLLED
         }
-        pumpkin::plugin::player::BedrockStatusFlag::PowerJump => entity_data_flag::POWER_JUMP,
-        pumpkin::plugin::player::BedrockStatusFlag::Dash => entity_data_flag::DASH,
-        pumpkin::plugin::player::BedrockStatusFlag::Lingering => entity_data_flag::LINGERING,
-        pumpkin::plugin::player::BedrockStatusFlag::HasCollision => entity_data_flag::HAS_COLLISION,
-        pumpkin::plugin::player::BedrockStatusFlag::HasGravity => entity_data_flag::HAS_GRAVITY,
-        pumpkin::plugin::player::BedrockStatusFlag::FireImmune => entity_data_flag::FIRE_IMMUNE,
-        pumpkin::plugin::player::BedrockStatusFlag::Dancing => entity_data_flag::DANCING,
-        pumpkin::plugin::player::BedrockStatusFlag::Enchanted => entity_data_flag::ENCHANTED,
-        pumpkin::plugin::player::BedrockStatusFlag::ReturnTrident => {
+        sculith::plugin::player::BedrockStatusFlag::PowerJump => entity_data_flag::POWER_JUMP,
+        sculith::plugin::player::BedrockStatusFlag::Dash => entity_data_flag::DASH,
+        sculith::plugin::player::BedrockStatusFlag::Lingering => entity_data_flag::LINGERING,
+        sculith::plugin::player::BedrockStatusFlag::HasCollision => entity_data_flag::HAS_COLLISION,
+        sculith::plugin::player::BedrockStatusFlag::HasGravity => entity_data_flag::HAS_GRAVITY,
+        sculith::plugin::player::BedrockStatusFlag::FireImmune => entity_data_flag::FIRE_IMMUNE,
+        sculith::plugin::player::BedrockStatusFlag::Dancing => entity_data_flag::DANCING,
+        sculith::plugin::player::BedrockStatusFlag::Enchanted => entity_data_flag::ENCHANTED,
+        sculith::plugin::player::BedrockStatusFlag::ReturnTrident => {
             entity_data_flag::RETURN_TRIDENT
         }
-        pumpkin::plugin::player::BedrockStatusFlag::ContainerPrivate => {
+        sculith::plugin::player::BedrockStatusFlag::ContainerPrivate => {
             entity_data_flag::CONTAINER_PRIVATE
         }
-        pumpkin::plugin::player::BedrockStatusFlag::Transforming => entity_data_flag::TRANSFORMING,
-        pumpkin::plugin::player::BedrockStatusFlag::DamageNearbyMobs => {
+        sculith::plugin::player::BedrockStatusFlag::Transforming => entity_data_flag::TRANSFORMING,
+        sculith::plugin::player::BedrockStatusFlag::DamageNearbyMobs => {
             entity_data_flag::DAMAGE_NEARBY_MOBS
         }
-        pumpkin::plugin::player::BedrockStatusFlag::Swimming => entity_data_flag::SWIMMING,
-        pumpkin::plugin::player::BedrockStatusFlag::Bribed => entity_data_flag::BRIBED,
-        pumpkin::plugin::player::BedrockStatusFlag::Pregnant => entity_data_flag::PREGNANT,
-        pumpkin::plugin::player::BedrockStatusFlag::LayingEgg => entity_data_flag::LAYING_EGG,
-        pumpkin::plugin::player::BedrockStatusFlag::PassengerCanPick => {
+        sculith::plugin::player::BedrockStatusFlag::Swimming => entity_data_flag::SWIMMING,
+        sculith::plugin::player::BedrockStatusFlag::Bribed => entity_data_flag::BRIBED,
+        sculith::plugin::player::BedrockStatusFlag::Pregnant => entity_data_flag::PREGNANT,
+        sculith::plugin::player::BedrockStatusFlag::LayingEgg => entity_data_flag::LAYING_EGG,
+        sculith::plugin::player::BedrockStatusFlag::PassengerCanPick => {
             entity_data_flag::PASSENGER_CAN_PICK
         }
-        pumpkin::plugin::player::BedrockStatusFlag::TransitionSitting => {
+        sculith::plugin::player::BedrockStatusFlag::TransitionSitting => {
             entity_data_flag::TRANSITION_SITTING
         }
-        pumpkin::plugin::player::BedrockStatusFlag::Eating => entity_data_flag::EATING,
-        pumpkin::plugin::player::BedrockStatusFlag::LayingDown => entity_data_flag::LAYING_DOWN,
-        pumpkin::plugin::player::BedrockStatusFlag::Sneezing => entity_data_flag::SNEEZING,
-        pumpkin::plugin::player::BedrockStatusFlag::Trusting => entity_data_flag::TRUSTING,
-        pumpkin::plugin::player::BedrockStatusFlag::Rolling => entity_data_flag::ROLLING,
-        pumpkin::plugin::player::BedrockStatusFlag::Scared => entity_data_flag::SCARED,
-        pumpkin::plugin::player::BedrockStatusFlag::InScaffolding => {
+        sculith::plugin::player::BedrockStatusFlag::Eating => entity_data_flag::EATING,
+        sculith::plugin::player::BedrockStatusFlag::LayingDown => entity_data_flag::LAYING_DOWN,
+        sculith::plugin::player::BedrockStatusFlag::Sneezing => entity_data_flag::SNEEZING,
+        sculith::plugin::player::BedrockStatusFlag::Trusting => entity_data_flag::TRUSTING,
+        sculith::plugin::player::BedrockStatusFlag::Rolling => entity_data_flag::ROLLING,
+        sculith::plugin::player::BedrockStatusFlag::Scared => entity_data_flag::SCARED,
+        sculith::plugin::player::BedrockStatusFlag::InScaffolding => {
             entity_data_flag::IN_SCAFFOLDING
         }
-        pumpkin::plugin::player::BedrockStatusFlag::OverScaffolding => {
+        sculith::plugin::player::BedrockStatusFlag::OverScaffolding => {
             entity_data_flag::OVER_SCAFFOLDING
         }
-        pumpkin::plugin::player::BedrockStatusFlag::DescendThroughBlock => {
+        sculith::plugin::player::BedrockStatusFlag::DescendThroughBlock => {
             entity_data_flag::DESCEND_THROUGH_BLOCK
         }
-        pumpkin::plugin::player::BedrockStatusFlag::Blocking => entity_data_flag::BLOCKING,
-        pumpkin::plugin::player::BedrockStatusFlag::TransitionBlocking => {
+        sculith::plugin::player::BedrockStatusFlag::Blocking => entity_data_flag::BLOCKING,
+        sculith::plugin::player::BedrockStatusFlag::TransitionBlocking => {
             entity_data_flag::TRANSITION_BLOCKING
         }
-        pumpkin::plugin::player::BedrockStatusFlag::BlockedUsingShield => {
+        sculith::plugin::player::BedrockStatusFlag::BlockedUsingShield => {
             entity_data_flag::BLOCKED_USING_SHIELD
         }
-        pumpkin::plugin::player::BedrockStatusFlag::BlockedUsingDamagedShield => {
+        sculith::plugin::player::BedrockStatusFlag::BlockedUsingDamagedShield => {
             entity_data_flag::BLOCKED_USING_DAMAGED_SHIELD
         }
-        pumpkin::plugin::player::BedrockStatusFlag::Sleeping => entity_data_flag::SLEEPING,
-        pumpkin::plugin::player::BedrockStatusFlag::WantsToWake => entity_data_flag::WANTS_TO_WAKE,
-        pumpkin::plugin::player::BedrockStatusFlag::TradeInterest => {
+        sculith::plugin::player::BedrockStatusFlag::Sleeping => entity_data_flag::SLEEPING,
+        sculith::plugin::player::BedrockStatusFlag::WantsToWake => entity_data_flag::WANTS_TO_WAKE,
+        sculith::plugin::player::BedrockStatusFlag::TradeInterest => {
             entity_data_flag::TRADE_INTEREST
         }
-        pumpkin::plugin::player::BedrockStatusFlag::DoorBreaker => entity_data_flag::DOOR_BREAKER,
-        pumpkin::plugin::player::BedrockStatusFlag::BreakingObstruction => {
+        sculith::plugin::player::BedrockStatusFlag::DoorBreaker => entity_data_flag::DOOR_BREAKER,
+        sculith::plugin::player::BedrockStatusFlag::BreakingObstruction => {
             entity_data_flag::BREAKING_OBSTRUCTION
         }
-        pumpkin::plugin::player::BedrockStatusFlag::DoorOpener => entity_data_flag::DOOR_OPENER,
-        pumpkin::plugin::player::BedrockStatusFlag::Captain => entity_data_flag::CAPTAIN,
-        pumpkin::plugin::player::BedrockStatusFlag::Stunned => entity_data_flag::STUNNED,
-        pumpkin::plugin::player::BedrockStatusFlag::Roaring => entity_data_flag::ROARING,
-        pumpkin::plugin::player::BedrockStatusFlag::DelayedAttack => {
+        sculith::plugin::player::BedrockStatusFlag::DoorOpener => entity_data_flag::DOOR_OPENER,
+        sculith::plugin::player::BedrockStatusFlag::Captain => entity_data_flag::CAPTAIN,
+        sculith::plugin::player::BedrockStatusFlag::Stunned => entity_data_flag::STUNNED,
+        sculith::plugin::player::BedrockStatusFlag::Roaring => entity_data_flag::ROARING,
+        sculith::plugin::player::BedrockStatusFlag::DelayedAttack => {
             entity_data_flag::DELAYED_ATTACK
         }
-        pumpkin::plugin::player::BedrockStatusFlag::AvoidingMobs => entity_data_flag::AVOIDING_MOBS,
-        pumpkin::plugin::player::BedrockStatusFlag::AvoidingBlock => {
+        sculith::plugin::player::BedrockStatusFlag::AvoidingMobs => entity_data_flag::AVOIDING_MOBS,
+        sculith::plugin::player::BedrockStatusFlag::AvoidingBlock => {
             entity_data_flag::AVOIDING_BLOCK
         }
-        pumpkin::plugin::player::BedrockStatusFlag::FacingTargetToRangeAttack => {
+        sculith::plugin::player::BedrockStatusFlag::FacingTargetToRangeAttack => {
             entity_data_flag::FACING_TARGET_TO_RANGE_ATTACK
         }
-        pumpkin::plugin::player::BedrockStatusFlag::HiddenWhenInvisible => {
+        sculith::plugin::player::BedrockStatusFlag::HiddenWhenInvisible => {
             entity_data_flag::HIDDEN_WHEN_INVISIBLE
         }
-        pumpkin::plugin::player::BedrockStatusFlag::InUi => entity_data_flag::IN_UI,
-        pumpkin::plugin::player::BedrockStatusFlag::Stalking => entity_data_flag::STALKING,
-        pumpkin::plugin::player::BedrockStatusFlag::Emoting => entity_data_flag::EMOTING,
-        pumpkin::plugin::player::BedrockStatusFlag::Celebrating => entity_data_flag::CELEBRATING,
-        pumpkin::plugin::player::BedrockStatusFlag::Admiring => entity_data_flag::ADMIRING,
-        pumpkin::plugin::player::BedrockStatusFlag::CelebratingSpecial => {
+        sculith::plugin::player::BedrockStatusFlag::InUi => entity_data_flag::IN_UI,
+        sculith::plugin::player::BedrockStatusFlag::Stalking => entity_data_flag::STALKING,
+        sculith::plugin::player::BedrockStatusFlag::Emoting => entity_data_flag::EMOTING,
+        sculith::plugin::player::BedrockStatusFlag::Celebrating => entity_data_flag::CELEBRATING,
+        sculith::plugin::player::BedrockStatusFlag::Admiring => entity_data_flag::ADMIRING,
+        sculith::plugin::player::BedrockStatusFlag::CelebratingSpecial => {
             entity_data_flag::CELEBRATING_SPECIAL
         }
-        pumpkin::plugin::player::BedrockStatusFlag::OutOfControl => {
+        sculith::plugin::player::BedrockStatusFlag::OutOfControl => {
             entity_data_flag::OUT_OF_CONTROL
         }
-        pumpkin::plugin::player::BedrockStatusFlag::RamAttack => entity_data_flag::RAM_ATTACK,
-        pumpkin::plugin::player::BedrockStatusFlag::PlayingDead => entity_data_flag::PLAYING_DEAD,
-        pumpkin::plugin::player::BedrockStatusFlag::InAscendingBlock => {
+        sculith::plugin::player::BedrockStatusFlag::RamAttack => entity_data_flag::RAM_ATTACK,
+        sculith::plugin::player::BedrockStatusFlag::PlayingDead => entity_data_flag::PLAYING_DEAD,
+        sculith::plugin::player::BedrockStatusFlag::InAscendingBlock => {
             entity_data_flag::IN_ASCENDING_BLOCK
         }
-        pumpkin::plugin::player::BedrockStatusFlag::OverDescendingBlock => {
+        sculith::plugin::player::BedrockStatusFlag::OverDescendingBlock => {
             entity_data_flag::OVER_DESCENDING_BLOCK
         }
-        pumpkin::plugin::player::BedrockStatusFlag::Croaking => entity_data_flag::CROAKING,
-        pumpkin::plugin::player::BedrockStatusFlag::DigestMob => entity_data_flag::DIGEST_MOB,
-        pumpkin::plugin::player::BedrockStatusFlag::JumpGoal => entity_data_flag::JUMP_GOAL,
-        pumpkin::plugin::player::BedrockStatusFlag::Emerging => entity_data_flag::EMERGING,
-        pumpkin::plugin::player::BedrockStatusFlag::Sniffing => entity_data_flag::SNIFFING,
-        pumpkin::plugin::player::BedrockStatusFlag::Digging => entity_data_flag::DIGGING,
-        pumpkin::plugin::player::BedrockStatusFlag::SonicBoom => entity_data_flag::SONIC_BOOM,
-        pumpkin::plugin::player::BedrockStatusFlag::HasDashTimeout => {
+        sculith::plugin::player::BedrockStatusFlag::Croaking => entity_data_flag::CROAKING,
+        sculith::plugin::player::BedrockStatusFlag::DigestMob => entity_data_flag::DIGEST_MOB,
+        sculith::plugin::player::BedrockStatusFlag::JumpGoal => entity_data_flag::JUMP_GOAL,
+        sculith::plugin::player::BedrockStatusFlag::Emerging => entity_data_flag::EMERGING,
+        sculith::plugin::player::BedrockStatusFlag::Sniffing => entity_data_flag::SNIFFING,
+        sculith::plugin::player::BedrockStatusFlag::Digging => entity_data_flag::DIGGING,
+        sculith::plugin::player::BedrockStatusFlag::SonicBoom => entity_data_flag::SONIC_BOOM,
+        sculith::plugin::player::BedrockStatusFlag::HasDashTimeout => {
             entity_data_flag::HAS_DASH_TIMEOUT
         }
-        pumpkin::plugin::player::BedrockStatusFlag::PushTowardsClosestSpace => {
+        sculith::plugin::player::BedrockStatusFlag::PushTowardsClosestSpace => {
             entity_data_flag::PUSH_TOWARDS_CLOSEST_SPACE
         }
-        pumpkin::plugin::player::BedrockStatusFlag::Scenting => entity_data_flag::SCENTING,
-        pumpkin::plugin::player::BedrockStatusFlag::Rising => entity_data_flag::RISING,
-        pumpkin::plugin::player::BedrockStatusFlag::FeelingHappy => entity_data_flag::FEELING_HAPPY,
-        pumpkin::plugin::player::BedrockStatusFlag::Searching => entity_data_flag::SEARCHING,
-        pumpkin::plugin::player::BedrockStatusFlag::Crawling => entity_data_flag::CRAWLING,
-        pumpkin::plugin::player::BedrockStatusFlag::BodyRotationBlocked => {
+        sculith::plugin::player::BedrockStatusFlag::Scenting => entity_data_flag::SCENTING,
+        sculith::plugin::player::BedrockStatusFlag::Rising => entity_data_flag::RISING,
+        sculith::plugin::player::BedrockStatusFlag::FeelingHappy => entity_data_flag::FEELING_HAPPY,
+        sculith::plugin::player::BedrockStatusFlag::Searching => entity_data_flag::SEARCHING,
+        sculith::plugin::player::BedrockStatusFlag::Crawling => entity_data_flag::CRAWLING,
+        sculith::plugin::player::BedrockStatusFlag::BodyRotationBlocked => {
             entity_data_flag::BODY_ROTATION_BLOCKED
         }
-        pumpkin::plugin::player::BedrockStatusFlag::RenderWhenInvisible => {
+        sculith::plugin::player::BedrockStatusFlag::RenderWhenInvisible => {
             entity_data_flag::RENDER_WHEN_INVISIBLE
         }
-        pumpkin::plugin::player::BedrockStatusFlag::BodyRotationAxisAligned => {
+        sculith::plugin::player::BedrockStatusFlag::BodyRotationAxisAligned => {
             entity_data_flag::BODY_ROTATION_AXIS_ALIGNED
         }
-        pumpkin::plugin::player::BedrockStatusFlag::Collidable => entity_data_flag::COLLIDABLE,
-        pumpkin::plugin::player::BedrockStatusFlag::WasdAirControlled => {
+        sculith::plugin::player::BedrockStatusFlag::Collidable => entity_data_flag::COLLIDABLE,
+        sculith::plugin::player::BedrockStatusFlag::WasdAirControlled => {
             entity_data_flag::WASD_AIR_CONTROLLED
         }
-        pumpkin::plugin::player::BedrockStatusFlag::DoesServerAuthOnlyDismount => {
+        sculith::plugin::player::BedrockStatusFlag::DoesServerAuthOnlyDismount => {
             entity_data_flag::DOES_SERVER_AUTH_ONLY_DISMOUNT
         }
-        pumpkin::plugin::player::BedrockStatusFlag::BodyRotationAlwaysFollowsHead => {
+        sculith::plugin::player::BedrockStatusFlag::BodyRotationAlwaysFollowsHead => {
             entity_data_flag::BODY_ROTATION_ALWAYS_FOLLOWS_HEAD
         }
-        pumpkin::plugin::player::BedrockStatusFlag::CanUseVerticalMovementAction => {
+        sculith::plugin::player::BedrockStatusFlag::CanUseVerticalMovementAction => {
             entity_data_flag::CAN_USE_VERTICAL_MOVEMENT_ACTION
         }
-        pumpkin::plugin::player::BedrockStatusFlag::RotationLockedToVehicle => {
+        sculith::plugin::player::BedrockStatusFlag::RotationLockedToVehicle => {
             entity_data_flag::ROTATION_LOCKED_TO_VEHICLE
         }
     }
@@ -555,7 +555,7 @@ const fn from_wasm_bedrock_status_flag(flag: pumpkin::plugin::player::BedrockSta
 
 pub(crate) fn text_component_from_resource(
     state: &PluginHostState,
-    text: &Resource<pumpkin::plugin::text::TextComponent>,
+    text: &Resource<sculith::plugin::text::TextComponent>,
 ) -> sculith_util::text::TextComponent {
     state
         .get(text)
@@ -573,25 +573,25 @@ fn plugin_from_state(state: &PluginHostState) -> wasmtime::Result<Arc<WasmPlugin
 
 pub(crate) const fn to_wit_permission_level(
     level: PermissionLvl,
-) -> pumpkin::plugin::permission::PermissionLevel {
+) -> sculith::plugin::permission::PermissionLevel {
     match level {
-        PermissionLvl::Zero => pumpkin::plugin::permission::PermissionLevel::Zero,
-        PermissionLvl::One => pumpkin::plugin::permission::PermissionLevel::One,
-        PermissionLvl::Two => pumpkin::plugin::permission::PermissionLevel::Two,
-        PermissionLvl::Three => pumpkin::plugin::permission::PermissionLevel::Three,
-        PermissionLvl::Four => pumpkin::plugin::permission::PermissionLevel::Four,
+        PermissionLvl::Zero => sculith::plugin::permission::PermissionLevel::Zero,
+        PermissionLvl::One => sculith::plugin::permission::PermissionLevel::One,
+        PermissionLvl::Two => sculith::plugin::permission::PermissionLevel::Two,
+        PermissionLvl::Three => sculith::plugin::permission::PermissionLevel::Three,
+        PermissionLvl::Four => sculith::plugin::permission::PermissionLevel::Four,
     }
 }
 
 pub(crate) const fn from_wit_permission_level(
-    level: pumpkin::plugin::permission::PermissionLevel,
+    level: sculith::plugin::permission::PermissionLevel,
 ) -> PermissionLvl {
     match level {
-        pumpkin::plugin::permission::PermissionLevel::Zero => PermissionLvl::Zero,
-        pumpkin::plugin::permission::PermissionLevel::One => PermissionLvl::One,
-        pumpkin::plugin::permission::PermissionLevel::Two => PermissionLvl::Two,
-        pumpkin::plugin::permission::PermissionLevel::Three => PermissionLvl::Three,
-        pumpkin::plugin::permission::PermissionLevel::Four => PermissionLvl::Four,
+        sculith::plugin::permission::PermissionLevel::Zero => PermissionLvl::Zero,
+        sculith::plugin::permission::PermissionLevel::One => PermissionLvl::One,
+        sculith::plugin::permission::PermissionLevel::Two => PermissionLvl::Two,
+        sculith::plugin::permission::PermissionLevel::Three => PermissionLvl::Three,
+        sculith::plugin::permission::PermissionLevel::Four => PermissionLvl::Four,
     }
 }
 
@@ -626,443 +626,443 @@ pub(crate) fn parse_ban_expiry(
 
 #[allow(clippy::too_many_lines)]
 const fn from_wasm_bedrock_disconnect_reason(
-    reason: pumpkin::plugin::player::BedrockDisconnectReason,
+    reason: sculith::plugin::player::BedrockDisconnectReason,
 ) -> DisconnectReason {
     match reason {
-        pumpkin::plugin::player::BedrockDisconnectReason::Unknown => DisconnectReason::Unknown,
-        pumpkin::plugin::player::BedrockDisconnectReason::CantConnectNoInternet => {
+        sculith::plugin::player::BedrockDisconnectReason::Unknown => DisconnectReason::Unknown,
+        sculith::plugin::player::BedrockDisconnectReason::CantConnectNoInternet => {
             DisconnectReason::CantConnectNoInternet
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NoPermissions => {
+        sculith::plugin::player::BedrockDisconnectReason::NoPermissions => {
             DisconnectReason::NoPermissions
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::UnrecoverableError => {
+        sculith::plugin::player::BedrockDisconnectReason::UnrecoverableError => {
             DisconnectReason::UnrecoverableError
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::ThirdPartyBlocked => {
+        sculith::plugin::player::BedrockDisconnectReason::ThirdPartyBlocked => {
             DisconnectReason::ThirdPartyBlocked
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::ThirdPartyNoInternet => {
+        sculith::plugin::player::BedrockDisconnectReason::ThirdPartyNoInternet => {
             DisconnectReason::ThirdPartyNoInternet
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::ThirdPartyBadIp => {
+        sculith::plugin::player::BedrockDisconnectReason::ThirdPartyBadIp => {
             DisconnectReason::ThirdPartyBadIP
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::ThirdPartyNoServerOrServerLocked => {
+        sculith::plugin::player::BedrockDisconnectReason::ThirdPartyNoServerOrServerLocked => {
             DisconnectReason::ThirdPartyNoServerOrServerLocked
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::VersionMismatch => {
+        sculith::plugin::player::BedrockDisconnectReason::VersionMismatch => {
             DisconnectReason::VersionMismatch
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::SkinIssue => DisconnectReason::SkinIssue,
-        pumpkin::plugin::player::BedrockDisconnectReason::InviteSessionNotFound => {
+        sculith::plugin::player::BedrockDisconnectReason::SkinIssue => DisconnectReason::SkinIssue,
+        sculith::plugin::player::BedrockDisconnectReason::InviteSessionNotFound => {
             DisconnectReason::InviteSessionNotFound
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::EduLevelSettingsMissing => {
+        sculith::plugin::player::BedrockDisconnectReason::EduLevelSettingsMissing => {
             DisconnectReason::EduLevelSettingsMissing
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::LocalServerNotFound => {
+        sculith::plugin::player::BedrockDisconnectReason::LocalServerNotFound => {
             DisconnectReason::LocalServerNotFound
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::LegacyDisconnect => {
+        sculith::plugin::player::BedrockDisconnectReason::LegacyDisconnect => {
             DisconnectReason::LegacyDisconnect
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::UserLeaveGameAttempted => {
+        sculith::plugin::player::BedrockDisconnectReason::UserLeaveGameAttempted => {
             DisconnectReason::UserLeaveGameAttempted
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::PlatformLockedSkinsError => {
+        sculith::plugin::player::BedrockDisconnectReason::PlatformLockedSkinsError => {
             DisconnectReason::PlatformLockedSkinsError
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::RealmsWorldUnassigned => {
+        sculith::plugin::player::BedrockDisconnectReason::RealmsWorldUnassigned => {
             DisconnectReason::RealmsWorldUnassigned
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::RealmsServerCantConnect => {
+        sculith::plugin::player::BedrockDisconnectReason::RealmsServerCantConnect => {
             DisconnectReason::RealmsServerCantConnect
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::RealmsServerHidden => {
+        sculith::plugin::player::BedrockDisconnectReason::RealmsServerHidden => {
             DisconnectReason::RealmsServerHidden
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::RealmsServerDisabledBeta => {
+        sculith::plugin::player::BedrockDisconnectReason::RealmsServerDisabledBeta => {
             DisconnectReason::RealmsServerDisabledBeta
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::RealmsServerDisabled => {
+        sculith::plugin::player::BedrockDisconnectReason::RealmsServerDisabled => {
             DisconnectReason::RealmsServerDisabled
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::CrossPlatformDisabled => {
+        sculith::plugin::player::BedrockDisconnectReason::CrossPlatformDisabled => {
             DisconnectReason::CrossPlatformDisabled
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::CantConnect => {
+        sculith::plugin::player::BedrockDisconnectReason::CantConnect => {
             DisconnectReason::CantConnect
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::SessionNotFound => {
+        sculith::plugin::player::BedrockDisconnectReason::SessionNotFound => {
             DisconnectReason::SessionNotFound
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::ClientSettingsIncompatibleWithServer => {
+        sculith::plugin::player::BedrockDisconnectReason::ClientSettingsIncompatibleWithServer => {
             DisconnectReason::ClientSettingsIncompatibleWithServer
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::ServerFull => {
+        sculith::plugin::player::BedrockDisconnectReason::ServerFull => {
             DisconnectReason::ServerFull
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::InvalidPlatformSkin => {
+        sculith::plugin::player::BedrockDisconnectReason::InvalidPlatformSkin => {
             DisconnectReason::InvalidPlatformSkin
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::EditionVersionMismatch => {
+        sculith::plugin::player::BedrockDisconnectReason::EditionVersionMismatch => {
             DisconnectReason::EditionVersionMismatch
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::EditionMismatch => {
+        sculith::plugin::player::BedrockDisconnectReason::EditionMismatch => {
             DisconnectReason::EditionMismatch
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::LevelNewerThanExeVersion => {
+        sculith::plugin::player::BedrockDisconnectReason::LevelNewerThanExeVersion => {
             DisconnectReason::LevelNewerThanExeVersion
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NoFailOccurred => {
+        sculith::plugin::player::BedrockDisconnectReason::NoFailOccurred => {
             DisconnectReason::NoFailOccurred
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::BannedSkin => {
+        sculith::plugin::player::BedrockDisconnectReason::BannedSkin => {
             DisconnectReason::BannedSkin
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::Timeout => DisconnectReason::Timeout,
-        pumpkin::plugin::player::BedrockDisconnectReason::ServerNotFound => {
+        sculith::plugin::player::BedrockDisconnectReason::Timeout => DisconnectReason::Timeout,
+        sculith::plugin::player::BedrockDisconnectReason::ServerNotFound => {
             DisconnectReason::ServerNotFound
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::OutdatedServer => {
+        sculith::plugin::player::BedrockDisconnectReason::OutdatedServer => {
             DisconnectReason::OutdatedServer
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::OutdatedClient => {
+        sculith::plugin::player::BedrockDisconnectReason::OutdatedClient => {
             DisconnectReason::OutdatedClient
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NoPremiumPlatform => {
+        sculith::plugin::player::BedrockDisconnectReason::NoPremiumPlatform => {
             DisconnectReason::NoPremiumPlatform
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::MultiplayerDisabled => {
+        sculith::plugin::player::BedrockDisconnectReason::MultiplayerDisabled => {
             DisconnectReason::MultiplayerDisabled
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NoWifi => DisconnectReason::NoWiFi,
-        pumpkin::plugin::player::BedrockDisconnectReason::WorldCorruption => {
+        sculith::plugin::player::BedrockDisconnectReason::NoWifi => DisconnectReason::NoWiFi,
+        sculith::plugin::player::BedrockDisconnectReason::WorldCorruption => {
             DisconnectReason::WorldCorruption
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NoReason => DisconnectReason::NoReason,
-        pumpkin::plugin::player::BedrockDisconnectReason::Disconnected => {
+        sculith::plugin::player::BedrockDisconnectReason::NoReason => DisconnectReason::NoReason,
+        sculith::plugin::player::BedrockDisconnectReason::Disconnected => {
             DisconnectReason::Disconnected
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::InvalidPlayer => {
+        sculith::plugin::player::BedrockDisconnectReason::InvalidPlayer => {
             DisconnectReason::InvalidPlayer
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::LoggedInOtherLocation => {
+        sculith::plugin::player::BedrockDisconnectReason::LoggedInOtherLocation => {
             DisconnectReason::LoggedInOtherLocation
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::ServerIdConflict => {
+        sculith::plugin::player::BedrockDisconnectReason::ServerIdConflict => {
             DisconnectReason::ServerIdConflict
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NotAllowed => {
+        sculith::plugin::player::BedrockDisconnectReason::NotAllowed => {
             DisconnectReason::NotAllowed
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NotAuthenticated => {
+        sculith::plugin::player::BedrockDisconnectReason::NotAuthenticated => {
             DisconnectReason::NotAuthenticated
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::InvalidTenant => {
+        sculith::plugin::player::BedrockDisconnectReason::InvalidTenant => {
             DisconnectReason::InvalidTenant
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::UnknownPacket => {
+        sculith::plugin::player::BedrockDisconnectReason::UnknownPacket => {
             DisconnectReason::UnknownPacket
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::UnexpectedPacket => {
+        sculith::plugin::player::BedrockDisconnectReason::UnexpectedPacket => {
             DisconnectReason::UnexpectedPacket
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::InvalidCommandRequestPacket => {
+        sculith::plugin::player::BedrockDisconnectReason::InvalidCommandRequestPacket => {
             DisconnectReason::InvalidCommandRequestPacket
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::HostSuspended => {
+        sculith::plugin::player::BedrockDisconnectReason::HostSuspended => {
             DisconnectReason::HostSuspended
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::LoginPacketNoRequest => {
+        sculith::plugin::player::BedrockDisconnectReason::LoginPacketNoRequest => {
             DisconnectReason::LoginPacketNoRequest
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::LoginPacketNoCert => {
+        sculith::plugin::player::BedrockDisconnectReason::LoginPacketNoCert => {
             DisconnectReason::LoginPacketNoCert
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::MissingClient => {
+        sculith::plugin::player::BedrockDisconnectReason::MissingClient => {
             DisconnectReason::MissingClient
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::Kicked => DisconnectReason::Kicked,
-        pumpkin::plugin::player::BedrockDisconnectReason::KickedForExploit => {
+        sculith::plugin::player::BedrockDisconnectReason::Kicked => DisconnectReason::Kicked,
+        sculith::plugin::player::BedrockDisconnectReason::KickedForExploit => {
             DisconnectReason::KickedForExploit
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::KickedForIdle => {
+        sculith::plugin::player::BedrockDisconnectReason::KickedForIdle => {
             DisconnectReason::KickedForIdle
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::ResourcePackProblem => {
+        sculith::plugin::player::BedrockDisconnectReason::ResourcePackProblem => {
             DisconnectReason::ResourcePackProblem
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::IncompatiblePack => {
+        sculith::plugin::player::BedrockDisconnectReason::IncompatiblePack => {
             DisconnectReason::IncompatiblePack
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::OutOfStorage => {
+        sculith::plugin::player::BedrockDisconnectReason::OutOfStorage => {
             DisconnectReason::OutOfStorage
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::InvalidLevel => {
+        sculith::plugin::player::BedrockDisconnectReason::InvalidLevel => {
             DisconnectReason::InvalidLevel
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::DisconnectPacket => {
+        sculith::plugin::player::BedrockDisconnectReason::DisconnectPacket => {
             DisconnectReason::DisconnectPacket
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::BlockMismatch => {
+        sculith::plugin::player::BedrockDisconnectReason::BlockMismatch => {
             DisconnectReason::BlockMismatch
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::InvalidHeights => {
+        sculith::plugin::player::BedrockDisconnectReason::InvalidHeights => {
             DisconnectReason::InvalidHeights
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::InvalidWidths => {
+        sculith::plugin::player::BedrockDisconnectReason::InvalidWidths => {
             DisconnectReason::InvalidWidths
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::ConnectionLost => {
+        sculith::plugin::player::BedrockDisconnectReason::ConnectionLost => {
             DisconnectReason::ConnectionLost
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::ZombieConnection => {
+        sculith::plugin::player::BedrockDisconnectReason::ZombieConnection => {
             DisconnectReason::ZombieConnection
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::Shutdown => DisconnectReason::Shutdown,
-        pumpkin::plugin::player::BedrockDisconnectReason::ReasonNotSet => {
+        sculith::plugin::player::BedrockDisconnectReason::Shutdown => DisconnectReason::Shutdown,
+        sculith::plugin::player::BedrockDisconnectReason::ReasonNotSet => {
             DisconnectReason::ReasonNotSet
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::LoadingStateTimeout => {
+        sculith::plugin::player::BedrockDisconnectReason::LoadingStateTimeout => {
             DisconnectReason::LoadingStateTimeout
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::ResourcePackLoadingFailed => {
+        sculith::plugin::player::BedrockDisconnectReason::ResourcePackLoadingFailed => {
             DisconnectReason::ResourcePackLoadingFailed
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::SearchingForSessionLoadingScreenFailed => {
+        sculith::plugin::player::BedrockDisconnectReason::SearchingForSessionLoadingScreenFailed => {
             DisconnectReason::SearchingForSessionLoadingScreenFailed
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetProtocolVersion => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetProtocolVersion => {
             DisconnectReason::NetherNetProtocolVersion
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::SubsystemStatusError => {
+        sculith::plugin::player::BedrockDisconnectReason::SubsystemStatusError => {
             DisconnectReason::SubsystemStatusError
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::EmptyAuthFromDiscovery => {
+        sculith::plugin::player::BedrockDisconnectReason::EmptyAuthFromDiscovery => {
             DisconnectReason::EmptyAuthFromDiscovery
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::EmptyUrlFromDiscovery => {
+        sculith::plugin::player::BedrockDisconnectReason::EmptyUrlFromDiscovery => {
             DisconnectReason::EmptyUrlFromDiscovery
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::ExpiredAuthFromDiscovery => {
+        sculith::plugin::player::BedrockDisconnectReason::ExpiredAuthFromDiscovery => {
             DisconnectReason::ExpiredAuthFromDiscovery
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::UnknownSignalServiceSignInFailure => {
+        sculith::plugin::player::BedrockDisconnectReason::UnknownSignalServiceSignInFailure => {
             DisconnectReason::UnknownSignalServiceSignInFailure
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::XblJoinLobbyFailure => {
+        sculith::plugin::player::BedrockDisconnectReason::XblJoinLobbyFailure => {
             DisconnectReason::XBLJoinLobbyFailure
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::UnspecifiedClientInstanceDisconnection => {
+        sculith::plugin::player::BedrockDisconnectReason::UnspecifiedClientInstanceDisconnection => {
             DisconnectReason::UnspecifiedClientInstanceDisconnection
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetSessionNotFound => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetSessionNotFound => {
             DisconnectReason::NetherNetSessionNotFound
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetCreatePeerConnection => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetCreatePeerConnection => {
             DisconnectReason::NetherNetCreatePeerConnection
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetIce => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetIce => {
             DisconnectReason::NetherNetICE
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetConnectRequest => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetConnectRequest => {
             DisconnectReason::NetherNetConnectRequest
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetConnectResponse => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetConnectResponse => {
             DisconnectReason::NetherNetConnectResponse
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetNegotiationTimeout => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetNegotiationTimeout => {
             DisconnectReason::NetherNetNegotiationTimeout
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetInactivityTimeout => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetInactivityTimeout => {
             DisconnectReason::NetherNetInactivityTimeout
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::StaleConnectionBeingReplaced => {
+        sculith::plugin::player::BedrockDisconnectReason::StaleConnectionBeingReplaced => {
             DisconnectReason::StaleConnectionBeingReplaced
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::RealmsSessionNotFound => {
+        sculith::plugin::player::BedrockDisconnectReason::RealmsSessionNotFound => {
             DisconnectReason::RealmsSessionNotFound
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::BadPacket => DisconnectReason::BadPacket,
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetFailedToCreateOffer => {
+        sculith::plugin::player::BedrockDisconnectReason::BadPacket => DisconnectReason::BadPacket,
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetFailedToCreateOffer => {
             DisconnectReason::NetherNetFailedToCreateOffer
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetFailedToCreateAnswer => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetFailedToCreateAnswer => {
             DisconnectReason::NetherNetFailedToCreateAnswer
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetFailedToSetLocalDescription => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetFailedToSetLocalDescription => {
             DisconnectReason::NetherNetFailedToSetLocalDescription
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetFailedToSetRemoteDescription => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetFailedToSetRemoteDescription => {
             DisconnectReason::NetherNetFailedToSetRemoteDescription
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetNegotiationTimeoutWaitingForResponse => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetNegotiationTimeoutWaitingForResponse => {
             DisconnectReason::NetherNetNegotiationTimeoutWaitingForResponse
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetNegotiationTimeoutWaitingForAccept => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetNegotiationTimeoutWaitingForAccept => {
             DisconnectReason::NetherNetNegotiationTimeoutWaitingForAccept
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetIncomingConnectionIgnored => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetIncomingConnectionIgnored => {
             DisconnectReason::NetherNetIncomingConnectionIgnored
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetSignalingParsingFailure => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetSignalingParsingFailure => {
             DisconnectReason::NetherNetSignalingParsingFailure
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetSignalingUnknownError => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetSignalingUnknownError => {
             DisconnectReason::NetherNetSignalingUnknownError
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetSignalingUnicastDeliveryFailed => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetSignalingUnicastDeliveryFailed => {
             DisconnectReason::NetherNetSignalingUnicastDeliveryFailed
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetSignalingBroadcastDeliveryFailed => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetSignalingBroadcastDeliveryFailed => {
             DisconnectReason::NetherNetSignalingBroadcastDeliveryFailed
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetSignalingGenericDeliveryFailed => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetSignalingGenericDeliveryFailed => {
             DisconnectReason::NetherNetSignalingGenericDeliveryFailed
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::EditorMismatchEditorWorld => {
+        sculith::plugin::player::BedrockDisconnectReason::EditorMismatchEditorWorld => {
             DisconnectReason::EditorMismatchEditorWorld
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::EditorMismatchVanillaWorld => {
+        sculith::plugin::player::BedrockDisconnectReason::EditorMismatchVanillaWorld => {
             DisconnectReason::EditorMismatchVanillaWorld
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::WorldTransferNotPrimaryClient => {
+        sculith::plugin::player::BedrockDisconnectReason::WorldTransferNotPrimaryClient => {
             DisconnectReason::WorldTransferNotPrimaryClient
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::RequestServerShutdown => {
+        sculith::plugin::player::BedrockDisconnectReason::RequestServerShutdown => {
             DisconnectReason::RequestServerShutdown
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::ClientGameSetupCancelled => {
+        sculith::plugin::player::BedrockDisconnectReason::ClientGameSetupCancelled => {
             DisconnectReason::ClientGameSetupCancelled
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::ClientGameSetupFailed => {
+        sculith::plugin::player::BedrockDisconnectReason::ClientGameSetupFailed => {
             DisconnectReason::ClientGameSetupFailed
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NoVenue => DisconnectReason::NoVenue,
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetSignalingSigninFailed => {
+        sculith::plugin::player::BedrockDisconnectReason::NoVenue => DisconnectReason::NoVenue,
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetSignalingSigninFailed => {
             DisconnectReason::NetherNetSignalingSigninFailed
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::SessionAccessDenied => {
+        sculith::plugin::player::BedrockDisconnectReason::SessionAccessDenied => {
             DisconnectReason::SessionAccessDenied
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::ServiceSigninIssue => {
+        sculith::plugin::player::BedrockDisconnectReason::ServiceSigninIssue => {
             DisconnectReason::ServiceSigninIssue
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetNoSignalingChannel => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetNoSignalingChannel => {
             DisconnectReason::NetherNetNoSignalingChannel
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetNotLoggedIn => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetNotLoggedIn => {
             DisconnectReason::NetherNetNotLoggedIn
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetClientSignalingError => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetClientSignalingError => {
             DisconnectReason::NetherNetClientSignalingError
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::SubClientLoginDisabled => {
+        sculith::plugin::player::BedrockDisconnectReason::SubClientLoginDisabled => {
             DisconnectReason::SubClientLoginDisabled
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::DeepLinkTryingToOpenDemoWorldWhileSignedIn => {
+        sculith::plugin::player::BedrockDisconnectReason::DeepLinkTryingToOpenDemoWorldWhileSignedIn => {
             DisconnectReason::DeepLinkTryingToOpenDemoWorldWhileSignedIn
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::AsyncJoinTaskDenied => {
+        sculith::plugin::player::BedrockDisconnectReason::AsyncJoinTaskDenied => {
             DisconnectReason::AsyncJoinTaskDenied
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::RealmsTimelineRequired => {
+        sculith::plugin::player::BedrockDisconnectReason::RealmsTimelineRequired => {
             DisconnectReason::RealmsTimelineRequired
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::GuestWithoutHost => {
+        sculith::plugin::player::BedrockDisconnectReason::GuestWithoutHost => {
             DisconnectReason::GuestWithoutHost
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::FailedToJoinExperience => {
+        sculith::plugin::player::BedrockDisconnectReason::FailedToJoinExperience => {
             DisconnectReason::FailedToJoinExperience
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetDataChannelClosed => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetDataChannelClosed => {
             DisconnectReason::NetherNetDataChannelClosed
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::DiscoveryEnvironmentMismatch => {
+        sculith::plugin::player::BedrockDisconnectReason::DiscoveryEnvironmentMismatch => {
             DisconnectReason::DiscoveryEnvironmentMismatch
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::HostWithoutKeys => {
+        sculith::plugin::player::BedrockDisconnectReason::HostWithoutKeys => {
             DisconnectReason::HostWithoutKeys
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::HostSignedOut => {
+        sculith::plugin::player::BedrockDisconnectReason::HostSignedOut => {
             DisconnectReason::HostSignedOut
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::ScriptWatchdogException => {
+        sculith::plugin::player::BedrockDisconnectReason::ScriptWatchdogException => {
             DisconnectReason::ScriptWatchdogException
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::ScriptMemoryLimitExceeded => {
+        sculith::plugin::player::BedrockDisconnectReason::ScriptMemoryLimitExceeded => {
             DisconnectReason::ScriptMemoryLimitExceeded
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::StorageLowDuringGameplay => {
+        sculith::plugin::player::BedrockDisconnectReason::StorageLowDuringGameplay => {
             DisconnectReason::StorageLowDuringGameplay
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::StorageFullDuringGameplay => {
+        sculith::plugin::player::BedrockDisconnectReason::StorageFullDuringGameplay => {
             DisconnectReason::StorageFullDuringGameplay
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::LevelStorageCorruption => {
+        sculith::plugin::player::BedrockDisconnectReason::LevelStorageCorruption => {
             DisconnectReason::LevelStorageCorruption
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::EditionMismatchVanillaToEdu => {
+        sculith::plugin::player::BedrockDisconnectReason::EditionMismatchVanillaToEdu => {
             DisconnectReason::EditionMismatchVanillaToEdu
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::EditionMismatchEduToVanilla => {
+        sculith::plugin::player::BedrockDisconnectReason::EditionMismatchEduToVanilla => {
             DisconnectReason::EditionMismatchEduToVanilla
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::EditorMismatchEditorToVanilla => {
+        sculith::plugin::player::BedrockDisconnectReason::EditorMismatchEditorToVanilla => {
             DisconnectReason::EditorMismatchEditorToVanilla
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::EditorMismatchVanillaToEditor => {
+        sculith::plugin::player::BedrockDisconnectReason::EditorMismatchVanillaToEditor => {
             DisconnectReason::EditorMismatchVanillaToEditor
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::DenyListed => {
+        sculith::plugin::player::BedrockDisconnectReason::DenyListed => {
             DisconnectReason::DenyListed
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NonceMissing => {
+        sculith::plugin::player::BedrockDisconnectReason::NonceMissing => {
             DisconnectReason::NonceMissing
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NonceNotFound => {
+        sculith::plugin::player::BedrockDisconnectReason::NonceNotFound => {
             DisconnectReason::NonceNotFound
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NonceExpired => {
+        sculith::plugin::player::BedrockDisconnectReason::NonceExpired => {
             DisconnectReason::NonceExpired
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NonceNotValid => {
+        sculith::plugin::player::BedrockDisconnectReason::NonceNotValid => {
             DisconnectReason::NonceNotValid
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::HostDisconnected => {
+        sculith::plugin::player::BedrockDisconnectReason::HostDisconnected => {
             DisconnectReason::HostDisconnected
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::EditorJoinIntentPolicyFailure => {
+        sculith::plugin::player::BedrockDisconnectReason::EditorJoinIntentPolicyFailure => {
             DisconnectReason::EditorJoinIntentPolicyFailure
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NetherNetIdentityNotAllowed => {
+        sculith::plugin::player::BedrockDisconnectReason::NetherNetIdentityNotAllowed => {
             DisconnectReason::NetherNetIdentityNotAllowed
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::InvalidName => {
+        sculith::plugin::player::BedrockDisconnectReason::InvalidName => {
             DisconnectReason::InvalidName
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::ExpiredToken => {
+        sculith::plugin::player::BedrockDisconnectReason::ExpiredToken => {
             DisconnectReason::ExpiredToken
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::HostAcceptsNoTypeOfAuth => {
+        sculith::plugin::player::BedrockDisconnectReason::HostAcceptsNoTypeOfAuth => {
             DisconnectReason::HostAcceptsNoTypeOfAuth
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::NotAuthenticatedFastFail => {
+        sculith::plugin::player::BedrockDisconnectReason::NotAuthenticatedFastFail => {
             DisconnectReason::NotAuthenticatedFastFail
         }
-        pumpkin::plugin::player::BedrockDisconnectReason::EditorNotAllowed => {
+        sculith::plugin::player::BedrockDisconnectReason::EditorNotAllowed => {
             DisconnectReason::EditorNotAllowed
         }
     }
 }
 
-impl pumpkin::plugin::player::Host for PluginHostState {
+impl sculith::plugin::player::Host for PluginHostState {
     fn get_world_players(
         &mut self,
-        world: Resource<pumpkin::plugin::world::World>,
-    ) -> wasmtime::Result<Vec<Resource<pumpkin::plugin::player::Player>>> {
+        world: Resource<sculith::plugin::world::World>,
+    ) -> wasmtime::Result<Vec<Resource<sculith::plugin::player::Player>>> {
         let world = self.take(world)?;
 
         let mut players = Vec::new();
@@ -1080,9 +1080,9 @@ use sculith_inventory::{Clearable, Inventory};
 use sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer;
 use sculith_protocol::java::client::play::CSetContainerSlot;
 
-use crate::pumpkin::plugin::item_stack::ItemStack as WitHostItemStack;
+use crate::sculith::plugin::item_stack::ItemStack as WitHostItemStack;
 
-impl pumpkin::plugin::player::HostInventoryEdit for PluginHostState {
+impl sculith::plugin::player::HostInventoryEdit for PluginHostState {
     fn status(&mut self, edit: Resource<InventoryEdit>) -> wasmtime::Result<InventoryEditStatus> {
         use sculith_core::server::PlayerInventoryEditStatus as Status;
 
@@ -1099,11 +1099,11 @@ impl pumpkin::plugin::player::HostInventoryEdit for PluginHostState {
     }
 }
 
-impl pumpkin::plugin::player::HostPlayer for PluginHostState {
+impl sculith::plugin::player::HostPlayer for PluginHostState {
     async fn set_item_in_hand(
         &mut self,
         player: Resource<Player>,
-        hand: pumpkin::plugin::common::Hand,
+        hand: sculith::plugin::common::Hand,
         stack: Option<Resource<WitHostItemStack>>,
     ) -> wasmtime::Result<()> {
         let stack = if let Some(stack_res) = stack {
@@ -1173,14 +1173,14 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn get_inventory(
         &mut self,
         player: Resource<Player>,
-    ) -> wasmtime::Result<Resource<crate::pumpkin::plugin::inventory::PlayerInventory>> {
+    ) -> wasmtime::Result<Resource<crate::sculith::plugin::inventory::PlayerInventory>> {
         self.add(self.get(&player)?.clone())
     }
 
     fn get_ender_chest(
         &mut self,
         player: Resource<Player>,
-    ) -> wasmtime::Result<Resource<crate::pumpkin::plugin::inventory::Inventory>> {
+    ) -> wasmtime::Result<Resource<crate::sculith::plugin::inventory::Inventory>> {
         self.add(
             sculith_wasm_host_common::state::InventoryProvider::PlayerEnderChest(
                 self.get(&player)?.clone(),
@@ -1303,7 +1303,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn get_item_in_hand(
         &mut self,
         player: Resource<Player>,
-        hand: pumpkin::plugin::common::Hand,
+        hand: sculith::plugin::common::Hand,
     ) -> wasmtime::Result<Option<Resource<WitHostItemStack>>> {
         let player = self.get(&player)?;
         let hand = from_wasm_hand(hand);
@@ -1318,7 +1318,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn as_entity(
         &mut self,
         player: Resource<Player>,
-    ) -> wasmtime::Result<Resource<pumpkin::plugin::world::Entity>> {
+    ) -> wasmtime::Result<Resource<sculith::plugin::world::Entity>> {
         self.add(self.get(&player)?.clone() as _)
     }
 
@@ -1335,7 +1335,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn get_position(
         &mut self,
         player: Resource<Player>,
-    ) -> wasmtime::Result<pumpkin::plugin::common::Position> {
+    ) -> wasmtime::Result<sculith::plugin::common::Position> {
         let player = self.get(&player)?;
         Ok(to_wasm_position(player.position()))
     }
@@ -1353,7 +1353,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn get_world(
         &mut self,
         player: Resource<Player>,
-    ) -> wasmtime::Result<Resource<pumpkin::plugin::world::World>> {
+    ) -> wasmtime::Result<Resource<sculith::plugin::world::World>> {
         let player = self.get(&player)?;
         let world = player.world();
         self.add(world)
@@ -1370,7 +1370,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn get_gamemode(
         &mut self,
         player: Resource<Player>,
-    ) -> wasmtime::Result<pumpkin::plugin::common::GameMode> {
+    ) -> wasmtime::Result<sculith::plugin::common::GameMode> {
         let player = self.get(&player)?;
         Ok(to_wasm_game_mode(player.gamemode.load()))
     }
@@ -1388,7 +1388,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn get_permission_level(
         &mut self,
         player: Resource<Player>,
-    ) -> wasmtime::Result<pumpkin::plugin::permission::PermissionLevel> {
+    ) -> wasmtime::Result<sculith::plugin::permission::PermissionLevel> {
         let player = self.get(&player)?;
         Ok(to_wit_permission_level(player.permission_lvl.load()))
     }
@@ -1444,7 +1444,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn get_display_name(
         &mut self,
         player: Resource<Player>,
-    ) -> wasmtime::Result<Resource<pumpkin::plugin::text::TextComponent>> {
+    ) -> wasmtime::Result<Resource<sculith::plugin::text::TextComponent>> {
         let player = self.get(&player)?;
         let display_name = player.get_display_name();
         self.add(display_name)
@@ -1454,7 +1454,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn set_display_name(
         &mut self,
         player: Resource<Player>,
-        display_name: Resource<pumpkin::plugin::text::TextComponent>,
+        display_name: Resource<sculith::plugin::text::TextComponent>,
     ) -> wasmtime::Result<()> {
         let display_name = self.take(display_name)?;
         let player = self.get(&player)?;
@@ -1465,7 +1465,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn get_tab_list_name(
         &mut self,
         player: Resource<Player>,
-    ) -> wasmtime::Result<Option<Resource<pumpkin::plugin::text::TextComponent>>> {
+    ) -> wasmtime::Result<Option<Resource<sculith::plugin::text::TextComponent>>> {
         let player = self.get(&player)?;
         let tab_list_name = player.get_tab_list_name();
         tab_list_name.map_or_else(
@@ -1481,7 +1481,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn set_tab_list_name(
         &mut self,
         player: Resource<Player>,
-        name: Option<Resource<pumpkin::plugin::text::TextComponent>>,
+        name: Option<Resource<sculith::plugin::text::TextComponent>>,
     ) -> wasmtime::Result<()> {
         let name = name.map(|n| self.take(n)).transpose()?;
         let player = self.get(&player)?;
@@ -1492,7 +1492,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn send_system_message(
         &mut self,
         player: Resource<Player>,
-        text: Resource<pumpkin::plugin::text::TextComponent>,
+        text: Resource<sculith::plugin::text::TextComponent>,
         overlay: bool,
     ) -> wasmtime::Result<()> {
         let component = self.take(text)?;
@@ -1532,7 +1532,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn set_camera(
         &mut self,
         player: Resource<Player>,
-        entity: Option<Resource<crate::pumpkin::plugin::world::Entity>>,
+        entity: Option<Resource<crate::sculith::plugin::world::Entity>>,
     ) -> wasmtime::Result<()> {
         let entity = entity.map(|r| self.take(r)).transpose()?;
         let player = self.get(&player)?;
@@ -1568,7 +1568,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn send_block_change(
         &mut self,
         player: Resource<Player>,
-        pos: pumpkin::plugin::common::BlockPos,
+        pos: sculith::plugin::common::BlockPos,
         block_id: u16,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?;
@@ -1584,7 +1584,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn reset_block_change(
         &mut self,
         player: Resource<Player>,
-        pos: pumpkin::plugin::common::BlockPos,
+        pos: sculith::plugin::common::BlockPos,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?;
         player.reset_block_change(sculith_util::math::position::BlockPos(
@@ -1602,12 +1602,12 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn open_book(
         &mut self,
         player: Resource<Player>,
-        hand: pumpkin::plugin::common::Hand,
+        hand: sculith::plugin::common::Hand,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?;
         let hand = match hand {
-            pumpkin::plugin::common::Hand::Right => sculith_util::Hand::Right,
-            pumpkin::plugin::common::Hand::Left => sculith_util::Hand::Left,
+            sculith::plugin::common::Hand::Right => sculith_util::Hand::Right,
+            sculith::plugin::common::Hand::Left => sculith_util::Hand::Left,
         };
         player.open_book(hand);
         Ok(())
@@ -1616,7 +1616,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn open_sign_editor(
         &mut self,
         player: Resource<Player>,
-        pos: pumpkin::plugin::common::BlockPos,
+        pos: sculith::plugin::common::BlockPos,
         is_front_text: bool,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?;
@@ -1632,7 +1632,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn set_velocity(
         &mut self,
         player: Resource<Player>,
-        velocity: pumpkin::plugin::common::Position,
+        velocity: sculith::plugin::common::Position,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?;
         player.set_velocity(sculith_util::math::vector3::Vector3::new(
@@ -1682,7 +1682,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn set_server_links(
         &mut self,
         player: Resource<Player>,
-        links: Vec<pumpkin::plugin::player::ServerLink>,
+        links: Vec<sculith::plugin::player::ServerLink>,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?.clone();
         let mut converted = Vec::new();
@@ -1700,7 +1700,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn remove_effect(
         &mut self,
         player: Resource<Player>,
-        effect: pumpkin::plugin::status_effect::StatusEffectType,
+        effect: sculith::plugin::status_effect::StatusEffectType,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?;
         let effect_type = super::status_effect::from_wasm_status_effect_type(effect);
@@ -1721,7 +1721,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn has_effect(
         &mut self,
         player: Resource<Player>,
-        effect: pumpkin::plugin::status_effect::StatusEffectType,
+        effect: sculith::plugin::status_effect::StatusEffectType,
     ) -> wasmtime::Result<bool> {
         let player = self.get(&player)?;
         let effect_type = super::status_effect::from_wasm_status_effect_type(effect);
@@ -1734,8 +1734,8 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn get_effect(
         &mut self,
         player: Resource<Player>,
-        effect: pumpkin::plugin::status_effect::StatusEffectType,
-    ) -> wasmtime::Result<Option<pumpkin::plugin::status_effect::StatusEffectInstance>> {
+        effect: sculith::plugin::status_effect::StatusEffectType,
+    ) -> wasmtime::Result<Option<sculith::plugin::status_effect::StatusEffectInstance>> {
         let player = self.get(&player)?;
         let effect_type = super::status_effect::from_wasm_status_effect_type(effect);
         if let Some(status_effect) =
@@ -1750,7 +1750,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn get_active_effects(
         &mut self,
         player: Resource<Player>,
-    ) -> wasmtime::Result<Vec<pumpkin::plugin::status_effect::StatusEffectInstance>> {
+    ) -> wasmtime::Result<Vec<sculith::plugin::status_effect::StatusEffectInstance>> {
         let player = self.get(&player)?;
         let effects = player.get_active_effects();
         let mut list = Vec::with_capacity(effects.len());
@@ -1915,14 +1915,14 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn set_player_weather(
         &mut self,
         player: Resource<Player>,
-        weather: crate::pumpkin::plugin::player::PlayerWeather,
+        weather: crate::sculith::plugin::player::PlayerWeather,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?;
         let w = match weather {
-            crate::pumpkin::plugin::player::PlayerWeather::Clear => {
+            crate::sculith::plugin::player::PlayerWeather::Clear => {
                 sculith_core::entity::player::PlayerWeather::Clear
             }
-            crate::pumpkin::plugin::player::PlayerWeather::Downfall => {
+            crate::sculith::plugin::player::PlayerWeather::Downfall => {
                 sculith_core::entity::player::PlayerWeather::Downfall
             }
         };
@@ -1939,14 +1939,14 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn get_player_weather(
         &mut self,
         player: Resource<Player>,
-    ) -> wasmtime::Result<Option<crate::pumpkin::plugin::player::PlayerWeather>> {
+    ) -> wasmtime::Result<Option<crate::sculith::plugin::player::PlayerWeather>> {
         let player = self.get(&player)?;
         Ok(player.get_player_weather().map(|w| match w {
             sculith_core::entity::player::PlayerWeather::Clear => {
-                crate::pumpkin::plugin::player::PlayerWeather::Clear
+                crate::sculith::plugin::player::PlayerWeather::Clear
             }
             sculith_core::entity::player::PlayerWeather::Downfall => {
-                crate::pumpkin::plugin::player::PlayerWeather::Downfall
+                crate::sculith::plugin::player::PlayerWeather::Downfall
             }
         }))
     }
@@ -1954,7 +1954,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn set_compass_target(
         &mut self,
         player: Resource<Player>,
-        pos: crate::pumpkin::plugin::common::Position,
+        pos: crate::sculith::plugin::common::Position,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?;
         let pos_vec = from_wasm_position(pos);
@@ -1970,7 +1970,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn get_compass_target(
         &mut self,
         player: Resource<Player>,
-    ) -> wasmtime::Result<crate::pumpkin::plugin::common::Position> {
+    ) -> wasmtime::Result<crate::sculith::plugin::common::Position> {
         let player = self.get(&player)?;
         let target = player
             .get_compass_target()
@@ -1986,7 +1986,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn set_respawn_location(
         &mut self,
         player: Resource<Player>,
-        pos: crate::pumpkin::plugin::common::Position,
+        pos: crate::sculith::plugin::common::Position,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?;
         let pos_vec = from_wasm_position(pos);
@@ -2002,7 +2002,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn get_respawn_location(
         &mut self,
         player: Resource<Player>,
-    ) -> wasmtime::Result<Option<crate::pumpkin::plugin::common::Position>> {
+    ) -> wasmtime::Result<Option<crate::sculith::plugin::common::Position>> {
         let player = self.get(&player)?;
         Ok(player.get_respawn_location().map(|p| {
             let vec3 = sculith_util::math::vector3::Vector3::new(
@@ -2089,7 +2089,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
         player: Resource<Player>,
         max_distance: f64,
         include_fluids: bool,
-    ) -> wasmtime::Result<Option<pumpkin::plugin::world::RayTraceBlockResult>> {
+    ) -> wasmtime::Result<Option<sculith::plugin::world::RayTraceBlockResult>> {
         let player = self.get(&player)?;
         let start = player.living_entity.entity.get_eye_pos();
         let direction = player.living_entity.entity.get_looking_vector();
@@ -2099,8 +2099,8 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
         let hit = world.ray_trace_block(start, end, include_fluids);
 
         Ok(hit.map(
-            |(pos, face, hit_pos)| pumpkin::plugin::world::RayTraceBlockResult {
-                pos: pumpkin::plugin::world::BlockPos {
+            |(pos, face, hit_pos)| sculith::plugin::world::RayTraceBlockResult {
+                pos: sculith::plugin::world::BlockPos {
                     x: pos.0.x,
                     y: pos.0.y,
                     z: pos.0.z,
@@ -2115,7 +2115,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
         &mut self,
         player: Resource<Player>,
         max_distance: f64,
-    ) -> wasmtime::Result<Option<pumpkin::plugin::world::RayTraceEntityResult>> {
+    ) -> wasmtime::Result<Option<sculith::plugin::world::RayTraceEntityResult>> {
         let player = self.get(&player)?;
         let start = player.living_entity.entity.get_eye_pos();
         let direction = player.living_entity.entity.get_looking_vector();
@@ -2129,7 +2129,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
                 let entity_res = self
                     .add(hit_entity)
                     .map_err(|_| wasmtime::Error::msg("failed to add entity resource"))?;
-                return Ok(Some(pumpkin::plugin::world::RayTraceEntityResult {
+                return Ok(Some(sculith::plugin::world::RayTraceEntityResult {
                     entity: entity_res,
                     hit_pos: to_wasm_position(hit_pos),
                     distance,
@@ -2144,7 +2144,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
         &mut self,
         player: Resource<Player>,
         max_distance: f64,
-    ) -> wasmtime::Result<Option<Resource<pumpkin::plugin::world::Entity>>> {
+    ) -> wasmtime::Result<Option<Resource<sculith::plugin::world::Entity>>> {
         let res = self.ray_trace_entity(player, max_distance)?;
         Ok(res.map(|r| r.entity))
     }
@@ -2153,7 +2153,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
         &mut self,
         player: Resource<Player>,
         max_distance: u32,
-    ) -> wasmtime::Result<Option<crate::pumpkin::plugin::common::Position>> {
+    ) -> wasmtime::Result<Option<crate::sculith::plugin::common::Position>> {
         let player = self.get(&player)?;
         let res = player.get_target_block(
             &player.living_entity.entity.world.load_full(),
@@ -2174,23 +2174,23 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
         player: Resource<Player>,
         max_distance: f64,
         include_fluids: bool,
-    ) -> wasmtime::Result<Option<pumpkin::plugin::world::RayTraceBlockResult>> {
+    ) -> wasmtime::Result<Option<sculith::plugin::world::RayTraceBlockResult>> {
         self.ray_trace_block(player, max_distance, include_fluids)
     }
 
     fn launch_projectile(
         &mut self,
         _player: Resource<Player>,
-        _type_: crate::pumpkin::plugin::player::ProjectileType,
-    ) -> wasmtime::Result<Option<Resource<crate::pumpkin::plugin::world::Entity>>> {
+        _type_: crate::sculith::plugin::player::ProjectileType,
+    ) -> wasmtime::Result<Option<Resource<crate::sculith::plugin::world::Entity>>> {
         Ok(None)
     }
 
     fn set_tab_list_header_footer(
         &mut self,
         player: Resource<Player>,
-        header: Resource<pumpkin::plugin::text::TextComponent>,
-        footer: Resource<pumpkin::plugin::text::TextComponent>,
+        header: Resource<sculith::plugin::text::TextComponent>,
+        footer: Resource<sculith::plugin::text::TextComponent>,
     ) -> wasmtime::Result<()> {
         let header = self.take(header)?;
         let footer = self.take(footer)?;
@@ -2228,7 +2228,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn show_title(
         &mut self,
         player: Resource<Player>,
-        text: Resource<pumpkin::plugin::text::TextComponent>,
+        text: Resource<sculith::plugin::text::TextComponent>,
     ) -> wasmtime::Result<()> {
         let component = self.take(text)?;
         let player = self.get(&player)?;
@@ -2239,7 +2239,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn show_subtitle(
         &mut self,
         player: Resource<Player>,
-        text: Resource<pumpkin::plugin::text::TextComponent>,
+        text: Resource<sculith::plugin::text::TextComponent>,
     ) -> wasmtime::Result<()> {
         let component = self.take(text)?;
         let player = self.get(&player)?;
@@ -2250,7 +2250,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn show_actionbar(
         &mut self,
         player: Resource<Player>,
-        text: Resource<pumpkin::plugin::text::TextComponent>,
+        text: Resource<sculith::plugin::text::TextComponent>,
     ) -> wasmtime::Result<()> {
         let component = self.take(text)?;
         let player = self.get(&player)?;
@@ -2357,13 +2357,13 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn get_abilities(
         &mut self,
         player: Resource<Player>,
-    ) -> wasmtime::Result<pumpkin::plugin::player::PlayerAbilities> {
+    ) -> wasmtime::Result<sculith::plugin::player::PlayerAbilities> {
         let player = self.get(&player)?;
         let abilities = player
             .abilities
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        Ok(pumpkin::plugin::player::PlayerAbilities {
+        Ok(sculith::plugin::player::PlayerAbilities {
             invulnerable: abilities.invulnerable,
             flying: abilities.flying,
             allow_flying: abilities.allow_flying,
@@ -2377,7 +2377,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn set_abilities(
         &mut self,
         player: Resource<Player>,
-        abilities: pumpkin::plugin::player::PlayerAbilities,
+        abilities: sculith::plugin::player::PlayerAbilities,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?;
         {
@@ -2502,7 +2502,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
         &mut self,
         player: Resource<Player>,
         advancement_id: String,
-    ) -> wasmtime::Result<Option<pumpkin::plugin::advancement::AdvancementProgress>> {
+    ) -> wasmtime::Result<Option<sculith::plugin::advancement::AdvancementProgress>> {
         let player = self.get(&player)?;
         let Some(advancement) = crate::advancement::find_advancement(&advancement_id) else {
             return Ok(None);
@@ -2512,7 +2512,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let progress = guard.progress.map.get(advancement).map_or_else(
-            || pumpkin::plugin::advancement::AdvancementProgress {
+            || sculith::plugin::advancement::AdvancementProgress {
                 advancement_id: advancement.id.to_string(),
                 done: false,
                 awarded_criteria: Vec::new(),
@@ -2522,7 +2522,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
                     .map(ToString::to_string)
                     .collect(),
             },
-            |progress| pumpkin::plugin::advancement::AdvancementProgress {
+            |progress| sculith::plugin::advancement::AdvancementProgress {
                 advancement_id: advancement.id.to_string(),
                 done: progress.is_done(),
                 awarded_criteria: progress
@@ -2660,7 +2660,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn as_java(
         &mut self,
         player: Resource<Player>,
-    ) -> wasmtime::Result<Option<Resource<pumpkin::plugin::player::JavaPlayer>>> {
+    ) -> wasmtime::Result<Option<Resource<sculith::plugin::player::JavaPlayer>>> {
         let player = self.get(&player)?.clone();
         if let sculith_core::net::ClientPlatform::Java(_) = player.client.as_ref() {
             Ok(Some(self.add(player)?))
@@ -2672,7 +2672,7 @@ impl pumpkin::plugin::player::HostPlayer for PluginHostState {
     fn as_bedrock(
         &mut self,
         player: Resource<Player>,
-    ) -> wasmtime::Result<Option<Resource<pumpkin::plugin::player::BedrockPlayer>>> {
+    ) -> wasmtime::Result<Option<Resource<sculith::plugin::player::BedrockPlayer>>> {
         let player = self.get(&player)?.clone();
         if let sculith_core::net::ClientPlatform::Bedrock(_) = player.client.as_ref() {
             Ok(Some(self.add(player)?))
@@ -2702,7 +2702,7 @@ async fn set_player_attribute(
         .await
 }
 
-impl pumpkin::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<PluginHostState> {
+impl sculith::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<PluginHostState> {
     async fn set_health(
         host: Access<'_, PluginHostState, Self>,
         player: Resource<Player>,
@@ -2798,10 +2798,10 @@ impl pumpkin::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
     async fn spawn_particles(
         mut host: Access<'_, PluginHostState, Self>,
         player: Resource<Player>,
-        particle: pumpkin::plugin::particles::Particle,
-        pos: pumpkin::plugin::common::Position,
+        particle: sculith::plugin::particles::Particle,
+        pos: sculith::plugin::common::Position,
         count: u32,
-        offset: pumpkin::plugin::common::Position,
+        offset: sculith::plugin::common::Position,
         max_speed: f32,
     ) -> wasmtime::Result<()> {
         let (player, plugin) = {
@@ -2825,8 +2825,8 @@ impl pumpkin::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
     async fn play_sound(
         mut host: Access<'_, PluginHostState, Self>,
         player: Resource<Player>,
-        sound: pumpkin::plugin::sounds::Sound,
-        category: pumpkin::plugin::sounds::SoundCategory,
+        sound: sculith::plugin::sounds::Sound,
+        category: sculith::plugin::sounds::SoundCategory,
         volume: f32,
         pitch: f32,
     ) -> wasmtime::Result<()> {
@@ -2858,9 +2858,9 @@ impl pumpkin::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
     async fn play_sound_at(
         mut host: Access<'_, PluginHostState, Self>,
         player: Resource<Player>,
-        pos: pumpkin::plugin::common::Position,
-        sound: pumpkin::plugin::sounds::Sound,
-        category: pumpkin::plugin::sounds::SoundCategory,
+        pos: sculith::plugin::common::Position,
+        sound: sculith::plugin::sounds::Sound,
+        category: sculith::plugin::sounds::SoundCategory,
         volume: f32,
         pitch: f32,
     ) -> wasmtime::Result<()> {
@@ -2891,8 +2891,8 @@ impl pumpkin::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
     async fn stop_sound(
         mut host: Access<'_, PluginHostState, Self>,
         player: Resource<Player>,
-        sound: Option<pumpkin::plugin::sounds::Sound>,
-        category: Option<pumpkin::plugin::sounds::SoundCategory>,
+        sound: Option<sculith::plugin::sounds::Sound>,
+        category: Option<sculith::plugin::sounds::SoundCategory>,
     ) -> wasmtime::Result<()> {
         let (player, plugin) = {
             let state = host.get();
@@ -2916,7 +2916,7 @@ impl pumpkin::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
         mut host: Access<'_, PluginHostState, Self>,
         player: Resource<Player>,
         sound_name: String,
-        category: pumpkin::plugin::sounds::SoundCategory,
+        category: sculith::plugin::sounds::SoundCategory,
         volume: f32,
         pitch: f32,
     ) -> wasmtime::Result<()> {
@@ -2938,9 +2938,9 @@ impl pumpkin::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
     async fn play_custom_sound_at(
         mut host: Access<'_, PluginHostState, Self>,
         player: Resource<Player>,
-        pos: pumpkin::plugin::common::Position,
+        pos: sculith::plugin::common::Position,
         sound_name: String,
-        category: pumpkin::plugin::sounds::SoundCategory,
+        category: sculith::plugin::sounds::SoundCategory,
         volume: f32,
         pitch: f32,
     ) -> wasmtime::Result<()> {
@@ -2968,7 +2968,7 @@ impl pumpkin::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
         mut host: Access<'_, PluginHostState, Self>,
         player: Resource<Player>,
         sound_name: Option<String>,
-        category: Option<pumpkin::plugin::sounds::SoundCategory>,
+        category: Option<sculith::plugin::sounds::SoundCategory>,
     ) -> wasmtime::Result<()> {
         let (player, plugin) = {
             let state = host.get();
@@ -3007,7 +3007,7 @@ impl pumpkin::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
     async fn set_gamemode(
         mut host: Access<'_, PluginHostState, Self>,
         player: Resource<Player>,
-        mode: pumpkin::plugin::common::GameMode,
+        mode: sculith::plugin::common::GameMode,
     ) -> wasmtime::Result<bool> {
         let (player, plugin) = {
             let state = host.get();
@@ -3024,7 +3024,7 @@ impl pumpkin::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
     async fn set_permission_level(
         mut host: Access<'_, PluginHostState, Self>,
         player: Resource<Player>,
-        level: pumpkin::plugin::permission::PermissionLevel,
+        level: sculith::plugin::permission::PermissionLevel,
     ) -> wasmtime::Result<()> {
         let (player, server, plugin) = {
             let state = host.get();
@@ -3068,7 +3068,7 @@ impl pumpkin::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
     async fn add_effect(
         mut host: Access<'_, PluginHostState, Self>,
         player: Resource<Player>,
-        effect: pumpkin::plugin::status_effect::StatusEffectInstance,
+        effect: sculith::plugin::status_effect::StatusEffectInstance,
     ) -> wasmtime::Result<()> {
         let (player, plugin) = {
             let state = host.get();
@@ -3150,7 +3150,7 @@ impl pumpkin::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
     async fn teleport(
         mut host: Access<'_, PluginHostState, Self>,
         player: Resource<Player>,
-        position: pumpkin::plugin::common::Position,
+        position: sculith::plugin::common::Position,
         yaw: Option<f32>,
         pitch: Option<f32>,
         world: Resource<World>,
@@ -3177,7 +3177,7 @@ impl pumpkin::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
         mut host: Access<'_, PluginHostState, Self>,
         player: Resource<Player>,
         world: Resource<World>,
-        position: pumpkin::plugin::common::Position,
+        position: sculith::plugin::common::Position,
         yaw: Option<f32>,
         pitch: Option<f32>,
     ) -> wasmtime::Result<()> {
@@ -3200,7 +3200,7 @@ impl pumpkin::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
     async fn open_gui(
         mut host: Access<'_, PluginHostState, Self>,
         player: Resource<Player>,
-        gui: Resource<pumpkin::plugin::gui::Gui>,
+        gui: Resource<sculith::plugin::gui::Gui>,
     ) -> wasmtime::Result<()> {
         let (player, gui, plugin) = {
             let state = host.get();
@@ -3245,9 +3245,9 @@ impl pumpkin::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
     async fn ban(
         mut host: Access<'_, PluginHostState, Self>,
         player: Resource<Player>,
-        options: pumpkin::plugin::player::BanPlayerOptions,
+        options: sculith::plugin::player::BanPlayerOptions,
     ) -> wasmtime::Result<()> {
-        let pumpkin::plugin::player::BanPlayerOptions {
+        let sculith::plugin::player::BanPlayerOptions {
             reason,
             source,
             expires_at_utc,
@@ -3284,9 +3284,9 @@ impl pumpkin::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
     async fn ban_ip(
         mut host: Access<'_, PluginHostState, Self>,
         player: Resource<Player>,
-        options: pumpkin::plugin::player::BanIpOptions,
+        options: sculith::plugin::player::BanIpOptions,
     ) -> wasmtime::Result<()> {
-        let pumpkin::plugin::player::BanIpOptions {
+        let sculith::plugin::player::BanIpOptions {
             reason,
             source,
             expires_at_utc,
@@ -3505,11 +3505,11 @@ impl pumpkin::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
     }
 }
 
-impl pumpkin::plugin::player::HostJavaPlayer for PluginHostState {
+impl sculith::plugin::player::HostJavaPlayer for PluginHostState {
     fn get_version(
         &mut self,
-        player: Resource<pumpkin::plugin::player::JavaPlayer>,
-    ) -> wasmtime::Result<pumpkin::plugin::player::JavaMinecraftVersion> {
+        player: Resource<sculith::plugin::player::JavaPlayer>,
+    ) -> wasmtime::Result<sculith::plugin::player::JavaMinecraftVersion> {
         let player = self.get(&player)?.clone();
 
         let client = player
@@ -3521,7 +3521,7 @@ impl pumpkin::plugin::player::HostJavaPlayer for PluginHostState {
 
     fn get_brand(
         &mut self,
-        player: Resource<pumpkin::plugin::player::JavaPlayer>,
+        player: Resource<sculith::plugin::player::JavaPlayer>,
     ) -> wasmtime::Result<String> {
         let player = self.get(&player)?.clone();
 
@@ -3534,7 +3534,7 @@ impl pumpkin::plugin::player::HostJavaPlayer for PluginHostState {
 
     fn get_server_address(
         &mut self,
-        player: Resource<pumpkin::plugin::player::JavaPlayer>,
+        player: Resource<sculith::plugin::player::JavaPlayer>,
     ) -> wasmtime::Result<String> {
         let player = self.get(&player)?.clone();
 
@@ -3547,8 +3547,8 @@ impl pumpkin::plugin::player::HostJavaPlayer for PluginHostState {
 
     fn get_settings(
         &mut self,
-        player: Resource<pumpkin::plugin::player::JavaPlayer>,
-    ) -> wasmtime::Result<pumpkin::plugin::player::JavaPlayerSettings> {
+        player: Resource<sculith::plugin::player::JavaPlayer>,
+    ) -> wasmtime::Result<sculith::plugin::player::JavaPlayerSettings> {
         let player = self.get(&player)?.clone();
 
         let config = player.config.load();
@@ -3576,15 +3576,15 @@ impl pumpkin::plugin::player::HostJavaPlayer for PluginHostState {
             parts |= SkinParts::HAT;
         }
 
-        Ok(pumpkin::plugin::player::JavaPlayerSettings {
+        Ok(sculith::plugin::player::JavaPlayerSettings {
             locale: config.locale.clone(),
             view_distance: config.view_distance.get(),
             chat_mode: to_wasm_chat_mode(&config.chat_mode),
             chat_colors: config.chat_colors,
             skin_parts: parts,
             main_hand: match config.main_hand {
-                sculith_util::Hand::Left => pumpkin::plugin::common::Hand::Left,
-                sculith_util::Hand::Right => pumpkin::plugin::common::Hand::Right,
+                sculith_util::Hand::Left => sculith::plugin::common::Hand::Left,
+                sculith_util::Hand::Right => sculith::plugin::common::Hand::Right,
             },
             text_filtering: config.text_filtering,
             server_listing: config.server_listing,
@@ -3593,8 +3593,8 @@ impl pumpkin::plugin::player::HostJavaPlayer for PluginHostState {
 
     async fn send_packet(
         &mut self,
-        player: Resource<pumpkin::plugin::player::JavaPlayer>,
-        packet: pumpkin::plugin::java_packets::ClientboundPacket,
+        player: Resource<sculith::plugin::player::JavaPlayer>,
+        packet: sculith::plugin::java_packets::ClientboundPacket,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?.clone();
 
@@ -3613,7 +3613,7 @@ impl pumpkin::plugin::player::HostJavaPlayer for PluginHostState {
 
     async fn send_custom_payload(
         &mut self,
-        player: Resource<pumpkin::plugin::player::JavaPlayer>,
+        player: Resource<sculith::plugin::player::JavaPlayer>,
         channel: String,
         data: Vec<u8>,
     ) -> wasmtime::Result<()> {
@@ -3631,8 +3631,8 @@ impl pumpkin::plugin::player::HostJavaPlayer for PluginHostState {
 
     fn get_scoreboard(
         &mut self,
-        player: Resource<pumpkin::plugin::player::JavaPlayer>,
-    ) -> wasmtime::Result<Resource<pumpkin::plugin::scoreboard::Scoreboard>> {
+        player: Resource<sculith::plugin::player::JavaPlayer>,
+    ) -> wasmtime::Result<Resource<sculith::plugin::scoreboard::Scoreboard>> {
         let player = self.get(&player)?.clone();
         self.add(sculith_wasm_host_common::state::ScoreboardProvider::Player(
             player,
@@ -3641,7 +3641,7 @@ impl pumpkin::plugin::player::HostJavaPlayer for PluginHostState {
 
     fn reset_scoreboard(
         &mut self,
-        player: Resource<pumpkin::plugin::player::JavaPlayer>,
+        player: Resource<sculith::plugin::player::JavaPlayer>,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?.clone();
         player.reset_scoreboard();
@@ -3650,8 +3650,8 @@ impl pumpkin::plugin::player::HostJavaPlayer for PluginHostState {
 
     async fn send_resource_pack(
         &mut self,
-        player: Resource<pumpkin::plugin::player::JavaPlayer>,
-        pack: pumpkin::plugin::player::JavaResourcePack,
+        player: Resource<sculith::plugin::player::JavaPlayer>,
+        pack: sculith::plugin::player::JavaResourcePack,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?.clone();
 
@@ -3674,8 +3674,8 @@ impl pumpkin::plugin::player::HostJavaPlayer for PluginHostState {
 
     async fn remove_resource_pack(
         &mut self,
-        player: Resource<pumpkin::plugin::player::JavaPlayer>,
-        id: pumpkin::plugin::uuid::Uuid,
+        player: Resource<sculith::plugin::player::JavaPlayer>,
+        id: sculith::plugin::uuid::Uuid,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?.clone();
 
@@ -3691,7 +3691,7 @@ impl pumpkin::plugin::player::HostJavaPlayer for PluginHostState {
 
     async fn clear_resource_packs(
         &mut self,
-        player: Resource<pumpkin::plugin::player::JavaPlayer>,
+        player: Resource<sculith::plugin::player::JavaPlayer>,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?.clone();
 
@@ -3705,8 +3705,8 @@ impl pumpkin::plugin::player::HostJavaPlayer for PluginHostState {
 
     fn send_game_event(
         &mut self,
-        player: Resource<pumpkin::plugin::player::JavaPlayer>,
-        event: pumpkin::plugin::player::ClientGameEvent,
+        player: Resource<sculith::plugin::player::JavaPlayer>,
+        event: sculith::plugin::player::ClientGameEvent,
         value: f32,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?.clone();
@@ -3718,9 +3718,9 @@ impl pumpkin::plugin::player::HostJavaPlayer for PluginHostState {
 
     fn send_entity_status(
         &mut self,
-        player: Resource<pumpkin::plugin::player::JavaPlayer>,
+        player: Resource<sculith::plugin::player::JavaPlayer>,
         entity_id: i32,
-        status: pumpkin::plugin::entity_statuses::EntityStatus,
+        status: sculith::plugin::entity_statuses::EntityStatus,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?.clone();
 
@@ -3735,18 +3735,18 @@ impl pumpkin::plugin::player::HostJavaPlayer for PluginHostState {
         Ok(())
     }
 
-    fn drop(&mut self, rep: Resource<pumpkin::plugin::player::JavaPlayer>) -> wasmtime::Result<()> {
+    fn drop(&mut self, rep: Resource<sculith::plugin::player::JavaPlayer>) -> wasmtime::Result<()> {
         self.drop(rep)
     }
 }
 
-impl pumpkin::plugin::player::HostJavaPlayerWithStore<PluginHostState>
+impl sculith::plugin::player::HostJavaPlayerWithStore<PluginHostState>
     for HasSelf<PluginHostState>
 {
     #[allow(clippy::too_many_lines)]
     async fn show_dialog(
         mut host: Access<'_, PluginHostState, Self>,
-        player: Resource<pumpkin::plugin::player::JavaPlayer>,
+        player: Resource<sculith::plugin::player::JavaPlayer>,
         dialog: Dialog,
     ) -> wasmtime::Result<()> {
         let (player, protocol_dialog, plugin) = {
@@ -3806,7 +3806,7 @@ impl pumpkin::plugin::player::HostJavaPlayerWithStore<PluginHostState>
 
     async fn clear_dialog(
         mut host: Access<'_, PluginHostState, Self>,
-        player: Resource<pumpkin::plugin::player::JavaPlayer>,
+        player: Resource<sculith::plugin::player::JavaPlayer>,
     ) -> wasmtime::Result<()> {
         let (player, plugin) = {
             let state = host.get();
@@ -3855,8 +3855,8 @@ impl pumpkin::plugin::player::HostJavaPlayerWithStore<PluginHostState>
 
     async fn kick(
         mut host: Access<'_, PluginHostState, Self>,
-        player: Resource<pumpkin::plugin::player::JavaPlayer>,
-        options: pumpkin::plugin::player::JavaKickOptions,
+        player: Resource<sculith::plugin::player::JavaPlayer>,
+        options: sculith::plugin::player::JavaKickOptions,
     ) -> wasmtime::Result<()> {
         let (player, reason, plugin) = {
             let state = host.get();
@@ -3895,7 +3895,7 @@ impl pumpkin::plugin::player::HostJavaPlayerWithStore<PluginHostState>
             }
 
             let send_packet = options.teardown_policy
-                != pumpkin::plugin::player::SocketTeardownPolicy::DropConnection;
+                != sculith::plugin::player::SocketTeardownPolicy::DropConnection;
             if let sculith_core::net::ClientPlatform::Java(java) = player.client.as_ref() {
                 java.kick_explicit(&reason, send_packet).await;
             }
@@ -3907,24 +3907,24 @@ impl pumpkin::plugin::player::HostJavaPlayerWithStore<PluginHostState>
     }
 }
 
-impl pumpkin::plugin::player::HostBedrockPlayer for PluginHostState {
+impl sculith::plugin::player::HostBedrockPlayer for PluginHostState {
     fn get_version(
         &mut self,
-        player: Resource<pumpkin::plugin::player::BedrockPlayer>,
-    ) -> wasmtime::Result<pumpkin::plugin::player::BedrockMinecraftVersion> {
+        player: Resource<sculith::plugin::player::BedrockPlayer>,
+    ) -> wasmtime::Result<sculith::plugin::player::BedrockMinecraftVersion> {
         let player = self.get(&player)?;
 
         if let sculith_core::net::ClientPlatform::Bedrock(client) = player.client.as_ref() {
             Ok(to_wasm_bedrock_version(client.version.load()))
         } else {
-            Ok(pumpkin::plugin::player::BedrockMinecraftVersion::Unknown)
+            Ok(sculith::plugin::player::BedrockMinecraftVersion::Unknown)
         }
     }
 
     fn get_ability(
         &mut self,
-        player: Resource<pumpkin::plugin::player::BedrockPlayer>,
-        ability: pumpkin::plugin::player::BedrockAbility,
+        player: Resource<sculith::plugin::player::BedrockPlayer>,
+        ability: sculith::plugin::player::BedrockAbility,
     ) -> wasmtime::Result<bool> {
         let player = self.get(&player)?.clone();
 
@@ -3957,8 +3957,8 @@ impl pumpkin::plugin::player::HostBedrockPlayer for PluginHostState {
 
     fn set_ability(
         &mut self,
-        player: Resource<pumpkin::plugin::player::BedrockPlayer>,
-        ability: pumpkin::plugin::player::BedrockAbility,
+        player: Resource<sculith::plugin::player::BedrockPlayer>,
+        ability: sculith::plugin::player::BedrockAbility,
         value: bool,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?.clone();
@@ -3995,8 +3995,8 @@ impl pumpkin::plugin::player::HostBedrockPlayer for PluginHostState {
 
     fn get_status_flag(
         &mut self,
-        player: Resource<pumpkin::plugin::player::BedrockPlayer>,
-        flag: pumpkin::plugin::player::BedrockStatusFlag,
+        player: Resource<sculith::plugin::player::BedrockPlayer>,
+        flag: sculith::plugin::player::BedrockStatusFlag,
     ) -> wasmtime::Result<bool> {
         let player = self.get(&player)?.clone();
 
@@ -4020,8 +4020,8 @@ impl pumpkin::plugin::player::HostBedrockPlayer for PluginHostState {
 
     async fn set_status_flag(
         &mut self,
-        player: Resource<pumpkin::plugin::player::BedrockPlayer>,
-        flag: pumpkin::plugin::player::BedrockStatusFlag,
+        player: Resource<sculith::plugin::player::BedrockPlayer>,
+        flag: sculith::plugin::player::BedrockStatusFlag,
         value: bool,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?.clone();
@@ -4102,8 +4102,8 @@ impl pumpkin::plugin::player::HostBedrockPlayer for PluginHostState {
 
     fn get_settings(
         &mut self,
-        player: Resource<pumpkin::plugin::player::BedrockPlayer>,
-    ) -> wasmtime::Result<pumpkin::plugin::player::BedrockPlayerSettings> {
+        player: Resource<sculith::plugin::player::BedrockPlayer>,
+    ) -> wasmtime::Result<sculith::plugin::player::BedrockPlayerSettings> {
         let player = self.get(&player)?.clone();
 
         if let sculith_core::net::ClientPlatform::Bedrock(client) = player.client.as_ref() {
@@ -4111,7 +4111,7 @@ impl pumpkin::plugin::player::HostBedrockPlayer for PluginHostState {
             (**data).as_ref().map_or_else(
                 || Err(wasmtime::Error::msg("client data not available")),
                 |data| {
-                    Ok(pumpkin::plugin::player::BedrockPlayerSettings {
+                    Ok(sculith::plugin::player::BedrockPlayerSettings {
                         game_version: data.game_version.clone(),
                         device_os: to_wasm_bedrock_device_os(data.device_os),
                         device_id: data.device_id.clone(),
@@ -4144,8 +4144,8 @@ impl pumpkin::plugin::player::HostBedrockPlayer for PluginHostState {
 
     async fn send_packet(
         &mut self,
-        player: Resource<pumpkin::plugin::player::BedrockPlayer>,
-        packet: pumpkin::plugin::bedrock_packets::ClientboundPacket,
+        player: Resource<sculith::plugin::player::BedrockPlayer>,
+        packet: sculith::plugin::bedrock_packets::ClientboundPacket,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?.clone();
 
@@ -4157,7 +4157,7 @@ impl pumpkin::plugin::player::HostBedrockPlayer for PluginHostState {
 
     async fn open_form(
         &mut self,
-        player: Resource<pumpkin::plugin::player::BedrockPlayer>,
+        player: Resource<sculith::plugin::player::BedrockPlayer>,
         form: Form,
     ) -> wasmtime::Result<u32> {
         let player = self.get(&player)?.clone();
@@ -4183,15 +4183,15 @@ impl pumpkin::plugin::player::HostBedrockPlayer for PluginHostState {
 
     fn get_scoreboard(
         &mut self,
-        player: Resource<pumpkin::plugin::player::BedrockPlayer>,
-    ) -> wasmtime::Result<Resource<pumpkin::plugin::scoreboard::BedrockScoreboard>> {
+        player: Resource<sculith::plugin::player::BedrockPlayer>,
+    ) -> wasmtime::Result<Resource<sculith::plugin::scoreboard::BedrockScoreboard>> {
         let player = self.get(&player)?.clone();
         self.add(player)
     }
 
     fn reset_scoreboard(
         &mut self,
-        player: Resource<pumpkin::plugin::player::BedrockPlayer>,
+        player: Resource<sculith::plugin::player::BedrockPlayer>,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?.clone();
         player.reset_scoreboard();
@@ -4200,8 +4200,8 @@ impl pumpkin::plugin::player::HostBedrockPlayer for PluginHostState {
 
     async fn send_resource_packs_info(
         &mut self,
-        player: Resource<pumpkin::plugin::player::BedrockPlayer>,
-        info: pumpkin::plugin::player::BedrockResourcePacksInfo,
+        player: Resource<sculith::plugin::player::BedrockPlayer>,
+        info: sculith::plugin::player::BedrockResourcePacksInfo,
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?.clone();
 
@@ -4248,19 +4248,19 @@ impl pumpkin::plugin::player::HostBedrockPlayer for PluginHostState {
 
     fn drop(
         &mut self,
-        rep: Resource<pumpkin::plugin::player::BedrockPlayer>,
+        rep: Resource<sculith::plugin::player::BedrockPlayer>,
     ) -> wasmtime::Result<()> {
         self.drop(rep)
     }
 }
 
-impl pumpkin::plugin::player::HostBedrockPlayerWithStore<PluginHostState>
+impl sculith::plugin::player::HostBedrockPlayerWithStore<PluginHostState>
     for HasSelf<PluginHostState>
 {
     async fn kick(
         mut host: Access<'_, PluginHostState, Self>,
-        player: Resource<pumpkin::plugin::player::BedrockPlayer>,
-        options: pumpkin::plugin::player::BedrockKickOptions,
+        player: Resource<sculith::plugin::player::BedrockPlayer>,
+        options: sculith::plugin::player::BedrockKickOptions,
     ) -> wasmtime::Result<()> {
         let (player, plugin) = {
             let state = host.get();
@@ -4300,7 +4300,7 @@ impl pumpkin::plugin::player::HostBedrockPlayerWithStore<PluginHostState>
             }
 
             let send_packet = options.teardown_policy
-                != pumpkin::plugin::player::SocketTeardownPolicy::DropConnection;
+                != sculith::plugin::player::SocketTeardownPolicy::DropConnection;
             if let sculith_core::net::ClientPlatform::Bedrock(bedrock) = player.client.as_ref() {
                 bedrock
                     .kick_explicit(

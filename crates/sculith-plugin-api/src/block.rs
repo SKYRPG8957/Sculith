@@ -1,5 +1,5 @@
 pub use crate::generated::block::BlockType;
-use crate::wit::pumpkin::plugin::world::{Block, BlockState};
+use crate::wit::sculith::plugin::world::{Block, BlockState};
 
 /// Trait for converting types into a valid Minecraft block registry key (e.g. `"minecraft:stone"`).
 pub trait IntoBlockKey {

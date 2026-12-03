@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, NotePlayEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, NotePlayEventData};
 
 /// An event that occurs when a note block plays.
 pub struct NotePlayEvent;

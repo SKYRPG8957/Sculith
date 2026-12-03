@@ -11,7 +11,7 @@ use crate::{
         to_wasm_position,
     },
     gui::{from_wit_screen, to_wit_screen},
-    pumpkin::plugin::{
+    sculith::plugin::{
         event::{
             AsyncPlayerChatEventData, AsyncPlayerPreLoginEventData, BedrockFormResponseEventData,
             Event, InteractAction as WasmInteractAction, InventoryClickEventData,

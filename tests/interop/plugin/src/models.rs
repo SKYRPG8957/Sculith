@@ -2,7 +2,7 @@ use sculith_plugin_api::{
     Server,
     display::{EntityDisplayExt, ModelDisplayEntity},
     events::{EntitySpawnEvent, EventData, EventHandler},
-    wit::pumpkin::plugin::{player::Player, world::Entity},
+    wit::sculith::plugin::{player::Player, world::Entity},
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 

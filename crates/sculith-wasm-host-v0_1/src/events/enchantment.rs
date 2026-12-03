@@ -6,7 +6,7 @@ use wasmtime::component::Resource;
 use crate::{
     events::{ToFromWasmEvent, consume_player},
     item_stack::{from_wit_enchantment, to_wit_enchantment},
-    pumpkin::plugin::event::{
+    sculith::plugin::event::{
         EnchantItemEventData, EnchantmentOffer, EnchantmentValue as WitEnchantmentValue, Event,
         PrepareItemEnchantEventData,
     },
@@ -18,7 +18,7 @@ use sculith_wasm_host_common::state::PluginHostState;
 
 fn consume_item_stack(
     state: &mut PluginHostState,
-    item: &Resource<crate::pumpkin::plugin::item_stack::ItemStack>,
+    item: &Resource<crate::sculith::plugin::item_stack::ItemStack>,
 ) -> ItemStack {
     let mutex = state
         .resource_table

@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{Event, EventType, PlayerLevelChangeEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, PlayerLevelChangeEventData};
 
 use super::super::FromIntoEvent;
 

@@ -1,5 +1,5 @@
 use super::super::FromIntoEvent;
-use crate::wit::pumpkin::plugin::event::{Event, EventType, InventoryOpenEventData};
+use crate::wit::sculith::plugin::event::{Event, EventType, InventoryOpenEventData};
 
 /// Event triggered when an inventory container is opened.
 pub struct InventoryOpenEvent;

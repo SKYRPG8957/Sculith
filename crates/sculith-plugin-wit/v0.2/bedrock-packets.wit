@@ -1,4 +1,4 @@
-package pumpkin:plugin@0.2.0;
+package sculith:plugin@0.2.0;
 
 interface bedrock-packets {
   use common.{ inexpressible-host-type, nbt-tree };

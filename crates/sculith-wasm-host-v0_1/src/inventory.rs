@@ -2,7 +2,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 use wasmtime::component::Resource;
 
-use crate::pumpkin::plugin::{
+use crate::sculith::plugin::{
     common::Hand as WitHand,
     inventory::{
         Host as InventoryHost, HostInventory, HostPlayerInventory, Inventory as WitInventory,

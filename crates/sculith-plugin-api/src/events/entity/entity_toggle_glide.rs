@@ -1,4 +1,4 @@
-use crate::wit::pumpkin::plugin::event::{EntityToggleGlideEventData, Event, EventType};
+use crate::wit::sculith::plugin::event::{EntityToggleGlideEventData, Event, EventType};
 
 use super::super::FromIntoEvent;
 
