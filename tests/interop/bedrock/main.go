@@ -48,8 +48,13 @@ func run() error {
 	var actors modelRegistry
 	var pickActors actorPickRegistry
 	var creativeItems creativeRegistry
+	reconnect := len(os.Args) == 3 && os.Args[2] == "--reconnect"
 	modelMode := len(os.Args) == 3 && (os.Args[2] == "--models-check" || os.Args[2] == "--model-snapshot" || os.Args[2] == "--model-unavailable")
 	d.IdentityData.DisplayName = "ForkProbe"
+	if reconnect {
+		d.IdentityData.DisplayName = "HandoffBedrock"
+		d.IdentityData.Identity = "ef537841-7e70-4cdc-873c-7ec4d56a6de4"
+	}
 	if len(os.Args) == 3 {
 		for option, name := range map[string]string{
 			"--inventory-requests": "InvSurvival", "--inventory-creative": "InvCreative", "--inventory-spectator": "InvSpectator",
@@ -139,6 +144,9 @@ func run() error {
 	c.SetReadDeadline(time.Now().Add(15 * time.Second))
 	if err = c.DoSpawn(); err != nil {
 		return fmt.Errorf("spawn: %w", err)
+	}
+	if reconnect {
+		return observeReconnect(c)
 	}
 	g := c.GameData()
 	fmt.Printf("SPAWN id=%d position=%v hashed=%v\n", g.EntityRuntimeID, g.PlayerPosition, g.UseBlockNetworkIDHashes)

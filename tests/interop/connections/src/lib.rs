@@ -1,5 +1,6 @@
 //! Native connection-event fixture, installed only into the interop scratch server.
 
+mod player_reconnect;
 mod storage_contention;
 
 use std::sync::{
@@ -75,6 +76,9 @@ impl Plugin for Connections {
             context.init_log();
             if std::env::var_os("SCULITH_INTEROP_NATIVE_WORLD").is_some() {
                 return check_native_world(&context).await;
+            }
+            if let Some(directory) = std::env::var_os("SCULITH_INTEROP_RECONNECT_FENCE") {
+                return player_reconnect::register(&context, directory.into());
             }
             let observer = Arc::new(Observer(Arc::downgrade(&context)));
             context.register_event::<BedrockConnectionPacketReceivedEvent, _>(
