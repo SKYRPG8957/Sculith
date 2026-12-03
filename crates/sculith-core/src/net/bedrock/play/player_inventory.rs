@@ -1,7 +1,8 @@
 use std::{
     borrow::Cow,
     io::Cursor,
-    sync::{Arc, Mutex, atomic::Ordering::Relaxed},
+    sync::{Arc, Mutex, Weak, atomic::Ordering::Relaxed},
+    time::Instant,
 };
 
 use base64::Engine as _;
@@ -48,7 +49,7 @@ use sculith_protocol::{
     packet::Packet,
     serial::PacketRead,
 };
-use sculith_util::GameMode;
+use sculith_util::{GameMode, math::position::BlockPos};
 
 use crate::{
     entity::player::Player,
@@ -86,8 +87,9 @@ enum Target {
 }
 
 pub(super) struct StorageContext {
-    screen: Arc<Mutex<dyn ScreenHandler>>,
-    world: Arc<World>,
+    screen: Weak<Mutex<dyn ScreenHandler>>,
+    world: Weak<World>,
+    position: Option<BlockPos>,
 }
 
 impl StorageContext {
@@ -103,8 +105,9 @@ impl StorageContext {
             .as_any()
             .is::<GenericContainerScreenHandler>();
         storage.then(|| Self {
-            screen,
-            world: player.world(),
+            screen: Arc::downgrade(&screen),
+            world: Arc::downgrade(&player.world()),
+            position: player.open_container_pos.load(),
         })
     }
 }
@@ -198,14 +201,15 @@ impl ManualCraft {
 }
 
 struct InventoryPlan {
-    world: Arc<World>,
+    world: Weak<World>,
     mode: GameMode,
     creative: bool,
     craft: Option<ManualCraft>,
     cursor_placement: bool,
     clicked_slot: Option<usize>,
     click: Option<InventoryClickEvent>,
-    screen: Arc<Mutex<dyn ScreenHandler>>,
+    screen: Weak<Mutex<dyn ScreenHandler>>,
+    open_container_pos: Option<BlockPos>,
     slots: Vec<Arc<dyn Slot>>,
     before: Vec<ItemStack>,
     after: Vec<ItemStack>,
@@ -216,6 +220,32 @@ struct InventoryPlan {
     updates: Vec<SlotUpdate>,
     drops: Vec<ItemStack>,
     destroyed: Vec<Target>,
+}
+
+#[derive(PartialEq, Eq)]
+pub(super) enum InventoryCommit {
+    Applied,
+    Rejected,
+    Busy,
+}
+
+pub(super) struct WaitingStorageRequest {
+    pub(super) request_id: VarInt,
+    plan: Box<InventoryPlan>,
+}
+
+impl WaitingStorageRequest {
+    pub(super) fn try_commit(
+        &self,
+        player: &Arc<Player>,
+        before_deadline: bool,
+    ) -> InventoryCommit {
+        if before_deadline && can_resume_storage_request(player) {
+            self.plan.commit(player, true)
+        } else {
+            InventoryCommit::Rejected
+        }
+    }
 }
 
 fn same_stack(a: &ItemStack, b: &ItemStack) -> bool {
@@ -684,8 +714,12 @@ impl InventoryPlan {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
+        let world = player.world();
+        let open_container_pos = player.open_container_pos.load();
         if storage.is_some_and(|context| {
-            !Arc::ptr_eq(&screen, &context.screen) || !Arc::ptr_eq(&player.world(), &context.world)
+            !std::ptr::addr_eq(Arc::as_ptr(&screen), context.screen.as_ptr())
+                || !std::ptr::eq(world.as_ref(), context.world.as_ptr())
+                || open_container_pos != context.position
         }) {
             return Err(());
         }
@@ -713,7 +747,6 @@ impl InventoryPlan {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        let world = player.world();
         let (craft, actions) = if let Some(grid) = grid {
             let [Action::CraftRecipe { repetitions, .. }, actions @ ..] =
                 request.actions.as_slice()
@@ -739,7 +772,7 @@ impl InventoryPlan {
             (None, request.actions.as_slice())
         };
         let mut plan = Self {
-            world,
+            world: Arc::downgrade(&world),
             mode,
             creative,
             clicked_slot: craft.as_ref().map(|_| 0),
@@ -749,7 +782,8 @@ impl InventoryPlan {
             craft,
             cursor_placement: false,
             click: None,
-            screen: screen.clone(),
+            screen: Arc::downgrade(&screen),
+            open_container_pos,
             slots,
             after: before.clone(),
             before,
@@ -998,7 +1032,11 @@ impl InventoryPlan {
     }
 
     fn authorize(&self, player: &Arc<Player>, dragging: bool) -> bool {
-        let Some(server) = self.world.server.upgrade() else {
+        let Some(server) = self
+            .world
+            .upgrade()
+            .and_then(|world| world.server.upgrade())
+        else {
             return false;
         };
         if let Some(event) = &self.click {
@@ -1081,16 +1119,18 @@ impl InventoryPlan {
         true
     }
 
-    fn commit(&self, player: &Arc<Player>) -> bool {
+    fn commit(&self, player: &Arc<Player>, checkpoint_required: bool) -> InventoryCommit {
         let current = player
             .current_screen_handler
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if !Arc::ptr_eq(&current, &self.screen)
-            || !Arc::ptr_eq(&player.world(), &self.world)
+        let world = player.world();
+        if !std::ptr::addr_eq(Arc::as_ptr(&current), self.screen.as_ptr())
+            || !std::ptr::eq(world.as_ref(), self.world.as_ptr())
             || player.gamemode.load() != self.mode
+            || player.open_container_pos.load() != self.open_container_pos
         {
-            return false;
+            return InventoryCommit::Rejected;
         }
         let mut handler = current
             .lock()
@@ -1098,7 +1138,7 @@ impl InventoryPlan {
         if handler.get_behaviour().slots.len() != self.slots.len()
             || !player.can_use_screen(&*handler)
         {
-            return false;
+            return InventoryCommit::Rejected;
         }
         for (index, before) in self.before.iter().enumerate() {
             let recipe_input = self
@@ -1109,12 +1149,12 @@ impl InventoryPlan {
                 && (!Arc::ptr_eq(&self.slots[index], &handler.get_behaviour().slots[index])
                     || !same_stack(before, &self.slots[index].get_cloned_stack()))
             {
-                return false;
+                return InventoryCommit::Rejected;
             }
         }
         let cursor_changed = !same_stack(&self.cursor_before, &self.cursor_after);
         if cursor_changed && !Arc::ptr_eq(&self.cursor, &handler.get_behaviour().cursor_stack) {
-            return false;
+            return InventoryCommit::Rejected;
         }
         let mut cursor = cursor_changed.then(|| {
             self.cursor
@@ -1124,27 +1164,32 @@ impl InventoryPlan {
         if let Some(cursor) = &cursor
             && !same_stack(cursor, &self.cursor_before)
         {
-            return false;
+            return InventoryCommit::Rejected;
         }
         let transfer = if self.drops.is_empty()
             && self.crosses_storage_boundaries(&*handler, cursor_changed)
-            && let Some(server) = self.world.server.upgrade()
+            && let Some(server) = world.server.upgrade()
         {
             match server.prepare_storage_transfer(player, &*handler) {
                 Ok(transfer) => transfer,
-                Err(StorageTransferError::Busy) => return false,
+                Err(StorageTransferError::Busy) => return InventoryCommit::Busy,
                 Err(StorageTransferError::StaleContainer) => {
                     drop(cursor);
                     drop(handler);
                     // Closing the screen reacquires the active handler lock.
                     drop(current);
                     player.close_handled_screen();
-                    return false;
+                    return InventoryCommit::Rejected;
                 }
             }
         } else {
             None
         };
+        // A parked request already needed a checkpoint. Its original backing storage
+        // may have been detached or disabled while it was waiting.
+        if checkpoint_required && transfer.is_none() {
+            return InventoryCommit::Rejected;
+        }
         for (index, after) in self.after.iter().enumerate() {
             if !same_stack(&self.before[index], after) {
                 self.slots[index].set_stack(after.clone());
@@ -1157,7 +1202,7 @@ impl InventoryPlan {
         if let Some(transfer) = transfer {
             transfer.record();
         }
-        true
+        InventoryCommit::Applied
     }
 
     fn crosses_storage_boundaries(
@@ -1194,8 +1239,30 @@ impl InventoryPlan {
             })
     }
 
-    fn execute(self, player: &Arc<Player>, dragging: bool) -> Option<Vec<SlotUpdate>> {
-        let accepted = self.authorize(player, dragging) && self.commit(player);
+    fn execute(
+        mut self,
+        player: &Arc<Player>,
+        dragging: bool,
+        retry_until: Option<Instant>,
+    ) -> Result<Option<Vec<SlotUpdate>>, Box<Self>> {
+        let outcome = if self.authorize(player, dragging)
+            && (retry_until.is_none() || can_resume_storage_request(player))
+        {
+            self.commit(player, false)
+        } else {
+            InventoryCommit::Rejected
+        };
+        if outcome == InventoryCommit::Busy
+            && retry_until.is_some_and(|deadline| Instant::now() < deadline)
+        {
+            // The event holds the player, which owns the connection and its queued request.
+            self.click = None;
+            return Err(Box::new(self));
+        }
+        Ok(self.finish(player, outcome == InventoryCommit::Applied))
+    }
+
+    fn finish(self, player: &Arc<Player>, accepted: bool) -> Option<Vec<SlotUpdate>> {
         for (index, before) in self.before.iter().enumerate() {
             let current = self.slots[index].get_cloned_stack();
             if !before.are_equal(&current)
@@ -1220,6 +1287,12 @@ impl InventoryPlan {
         }
         Some(self.updates)
     }
+}
+
+pub(super) fn can_resume_storage_request(player: &Player) -> bool {
+    player.has_client_loaded()
+        && player.has_stable_world_membership()
+        && !player.living_entity.is_dead_or_dying()
 }
 
 impl BedrockClient {
@@ -1511,11 +1584,12 @@ impl BedrockClient {
         player: &Arc<Player>,
         request: &ItemStackRequest,
         storage: Option<&StorageContext>,
-    ) {
-        let (result, updates) = InventoryPlan::prepare(player, request, storage, false)
+        retry_until: Option<Instant>,
+    ) -> Option<WaitingStorageRequest> {
+        let outcome = InventoryPlan::prepare(player, request, storage, false)
             .ok()
             .flatten()
-            .and_then(|plan| {
+            .map_or(Ok(None), |plan| {
                 let dragging = plan.cursor_placement
                     && !plan.creative
                     && self
@@ -1524,14 +1598,44 @@ impl BedrockClient {
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .as_ref()
                         .is_some_and(|drag| {
-                            std::ptr::addr_eq(drag.screen.as_ptr(), Arc::as_ptr(&plan.screen))
-                                && std::ptr::addr_eq(drag.world.as_ptr(), Arc::as_ptr(&plan.world))
+                            std::ptr::addr_eq(drag.screen.as_ptr(), plan.screen.as_ptr())
+                                && drag.world.ptr_eq(&plan.world)
                         });
-                plan.execute(player, dragging)
-            })
-            .map_or_else(|| (1, Vec::new()), |updates| (0, updates));
+                plan.execute(player, dragging, retry_until)
+            });
+        match outcome {
+            Ok(updates) => {
+                self.finish_inventory_request(player, request.request_id, updates);
+                None
+            }
+            Err(plan) => Some(WaitingStorageRequest {
+                request_id: request.request_id,
+                plan,
+            }),
+        }
+    }
+
+    pub(super) fn finish_waiting_inventory_request(
+        &self,
+        player: &Arc<Player>,
+        waiting: WaitingStorageRequest,
+    ) {
+        self.finish_inventory_request(
+            player,
+            waiting.request_id,
+            waiting.plan.finish(player, true),
+        );
+    }
+
+    fn finish_inventory_request(
+        &self,
+        player: &Arc<Player>,
+        request_id: VarInt,
+        updates: Option<Vec<SlotUpdate>>,
+    ) {
+        let (status, updates) = updates.map_or_else(|| (1, Vec::new()), |updates| (0, updates));
         self.try_enqueue_client_packet(&CItemStackResponse {
-            responses: vec![build_stack_response(request.request_id, result, updates)],
+            responses: vec![build_stack_response(request_id, status, updates)],
         });
         self.resend_player_inventory(player);
     }
@@ -1542,7 +1646,7 @@ impl BedrockClient {
         request: &ItemStackRequest,
     ) -> bool {
         let result = match InventoryPlan::prepare(player, request, None, true) {
-            Ok(Some(plan)) => plan.execute(player, false),
+            Ok(Some(plan)) => plan.execute(player, false, None).ok().flatten(),
             Ok(None) => return false,
             Err(()) => None,
         };
@@ -1644,7 +1748,7 @@ impl BedrockClient {
         {
             return None;
         }
-        plan.execute(player, false)
+        plan.execute(player, false, None).ok().flatten()
     }
 
     pub(super) fn resend_player_inventory(&self, player: &Player) {

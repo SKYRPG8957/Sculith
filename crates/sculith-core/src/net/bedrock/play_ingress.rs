@@ -11,7 +11,7 @@ use sculith_protocol::{
         server::{
             client_cache_blob_status::SClientCacheBlobStatus,
             inventory_transaction::{HandSlot, SInventoryTransaction, TransactionData},
-            item_stack_request::ItemStackRequest,
+            item_stack_request::{ItemStackRequest, SItemStackRequest},
             player_auth_input::SPlayerAuthInput,
         },
     },
@@ -37,7 +37,7 @@ use crate::{
 use super::{
     BedrockClient, SClientCacheStatus, SLoadingScreen, SPacketViolationWarning,
     SRequestChunkRadius, SResourcePackChunkRequest, SResourcePackClientResponse, SRespawn,
-    SSetLocalPlayerAsInitialized,
+    SSetLocalPlayerAsInitialized, play::item_stack_request::WaitingStorageBatch,
 };
 
 const REGIONAL_PACKET_BUDGET: usize = 8;
@@ -57,6 +57,7 @@ pub(super) struct QueuedPlayInput {
     arrival_motion: bool,
     movement: Option<PreparedMovement>,
     attack: Option<PreparedAttack>,
+    waiting_storage: Option<Box<WaitingStorageBatch>>,
 }
 
 impl From<ReceivedPlayInput> for QueuedPlayInput {
@@ -67,6 +68,24 @@ impl From<ReceivedPlayInput> for QueuedPlayInput {
             arrival_motion: received.arrival_motion,
             movement: None,
             attack: None,
+            waiting_storage: None,
+        }
+    }
+}
+
+impl QueuedPlayInput {
+    const fn waiting_storage(epoch: u64, batch: Box<WaitingStorageBatch>) -> Self {
+        Self {
+            // The decoded batch replaces the raw bytes so filtering and authorization run once.
+            packet: RawPacket {
+                id: SItemStackRequest::PACKET_ID,
+                payload: bytes::Bytes::new(),
+            },
+            epoch,
+            arrival_motion: false,
+            movement: None,
+            attack: None,
+            waiting_storage: Some(batch),
         }
     }
 }
@@ -237,6 +256,10 @@ impl BedrockClient {
         Self::is_connection_packet(id) || epoch == self.world_input_epoch()
     }
 
+    #[allow(
+        clippy::too_many_lines,
+        reason = "Packet owners share the connection's input order"
+    )]
     pub(crate) fn drain_world_input(
         self: &Arc<Self>,
         player: &Player,
@@ -270,6 +293,7 @@ impl BedrockClient {
                 arrival_motion,
                 mut movement,
                 attack,
+                waiting_storage,
             }) = head
                 .take()
                 .or_else(|| self.activity.inbound_queue.pop().map(Into::into))
@@ -280,6 +304,15 @@ impl BedrockClient {
                 break;
             }
             if !self.input_is_current(packet.id, epoch) {
+                continue;
+            }
+            if let Some(waiting) = waiting_storage {
+                if epoch == self.world_input_epoch()
+                    && let Some(waiting) = self.resume_queued_stack_requests(&player, waiting)
+                {
+                    *head = Some(QueuedPlayInput::waiting_storage(epoch, waiting));
+                    break;
+                }
                 continue;
             }
             if movement.as_mut().is_some_and(|movement| {
@@ -330,6 +363,19 @@ impl BedrockClient {
             {
                 tracing::trace!(player = %player.gameprofile.name, "Applying region-prepared Bedrock melee attack");
                 self.handle_inventory_action(&player, attack.packet);
+            } else if packet.id == SItemStackRequest::PACKET_ID {
+                if epoch != self.world_input_epoch() {
+                    continue;
+                }
+                match SItemStackRequest::read(&mut packet.payload.as_ref()) {
+                    Ok(request) => {
+                        if let Some(waiting) = self.start_queued_stack_requests(&player, request) {
+                            *head = Some(QueuedPlayInput::waiting_storage(epoch, waiting));
+                            break;
+                        }
+                    }
+                    Err(err) => tracing::error!("Failed to handle Bedrock play packet: {err}"),
+                }
             } else if let Err(err) = self.handle_queued_play_packet(
                 &player,
                 &server,
@@ -342,9 +388,12 @@ impl BedrockClient {
         }
         // A trident release can follow its predicted start in the same packet drain.
         self.reconcile_spin_attack_prediction(&player, spin_attack_prediction);
+        let waiting_storage = head
+            .as_ref()
+            .is_some_and(|input| input.waiting_storage.is_some());
         drop(head);
         // A world-only packet can have held the head while regional work was offered.
-        if owned && !self.activity.inbound_queue.is_empty() {
+        if owned && !waiting_storage && !self.activity.inbound_queue.is_empty() {
             player.world().offer_regional_input(self.id, &player);
         }
     }
@@ -670,7 +719,7 @@ impl BedrockClient {
             if !self.input_is_current(queued.packet.id, queued.epoch) {
                 continue;
             }
-            if queued.arrival_motion {
+            if queued.arrival_motion || queued.waiting_storage.is_some() {
                 *head = Some(queued);
                 return false;
             }
@@ -812,6 +861,216 @@ pub(super) mod tests {
     };
 
     const TICK_PERIOD: Duration = Duration::from_millis(50);
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn checkpoint_busy_chest_request_preserves_order_until_it_can_commit()
+    -> Result<(), Box<dyn std::error::Error>> {
+        check_deferred_chest_request(false).await
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn replacing_a_chest_rejects_its_parked_request_batch()
+    -> Result<(), Box<dyn std::error::Error>> {
+        check_deferred_chest_request(true).await
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "the test exercises a real chest and packet order"
+    )]
+    async fn check_deferred_chest_request(
+        replace_chest: bool,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use crate::{
+            block::entities::chest::ChestBlockEntity,
+            plugin::api::events::inventory::inventory_interact::InventoryInteractEvent,
+        };
+        use sculith_inventory::{Inventory, generic_container_screen_handler::create_generic_9x3};
+        use sculith_protocol::bedrock::client::item_stack_response::CItemStackResponse;
+        use sculith_util::text::TextComponent;
+        use std::{
+            io::Error,
+            sync::{PoisonError, atomic::AtomicUsize},
+        };
+
+        #[derive(Default)]
+        struct InventoryAuthorization(AtomicUsize);
+        impl EventHandler<InventoryInteractEvent> for InventoryAuthorization {
+            fn handle_blocking<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                _: &'a mut InventoryInteractEvent,
+            ) -> BoxFuture<'a, ()> {
+                self.0.fetch_add(1, Relaxed);
+                Box::pin(async {})
+            }
+        }
+
+        let directory = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&directory).await;
+        player.set_client_loaded(true);
+        player.get_entity().set_pos(Vector3::new(8.5, 100.0, 8.5));
+        player.inventory.set_selected_slot(0);
+        player.inventory.set_slot(10, ItemStack::EMPTY.clone());
+        assert!(server.player_data_storage.is_save_enabled());
+        assert!(world.level.save_enabled.load(Relaxed));
+
+        let pos = BlockPos::new(9, 100, 8);
+        world
+            .level
+            .loaded_chunks
+            .entry(pos.chunk_position())
+            .or_insert_with(|| sculith_world::chunk::ChunkData::empty_sync(0, 0));
+        world.set_block_state(&pos, Block::CHEST.default_state.id, BlockFlags::NOTIFY_ALL);
+        let chest = Arc::new(ChestBlockEntity::new(pos));
+        chest.set_stack(0, ItemStack::new(3, &Item::DIAMOND));
+        world.add_block_entity(chest.clone());
+        let screen = create_generic_9x3(1, &player.inventory, chest.clone(), player.as_ref());
+        player.open_handled_screen_direct(
+            Arc::new(Mutex::new(screen)),
+            &TextComponent::text("Chest"),
+        );
+        player.open_container_pos.store(Some(pos));
+
+        let authorization = Arc::new(InventoryAuthorization::default());
+        server.plugin_manager.register::<InventoryInteractEvent, _>(
+            authorization.clone(),
+            EventPriority::Normal,
+            true,
+        );
+
+        let request_ids: &[i32] = if replace_chest { &[-51, -53] } else { &[-51] };
+        let slot = |container_name, slot_id, stack_id| ItemStackRequestSlotInfo {
+            container_name: FullContainerName {
+                container_name,
+                dynamic_id: None,
+            },
+            slot_id,
+            stack_id,
+        };
+        let mut bytes = Vec::new();
+        VarUInt(request_ids.len() as u32).write(&mut bytes)?;
+        for &request_id in request_ids {
+            VarInt(request_id).write(&mut bytes)?;
+            VarUInt(1).write(&mut bytes)?; // One action.
+            VarUInt(0).write(&mut bytes)?; // Take.
+            0u8.write(&mut bytes)?; // Legacy action discriminator.
+            1u8.write(&mut bytes)?; // Move one item.
+            slot(ContainerName::LevelEntity, 0, chest.get_stack(0).uid.get()).write(&mut bytes)?;
+            slot(ContainerName::Inventory, 10, 0).write(&mut bytes)?;
+            VarUInt(0).write(&mut bytes)?; // No filter strings.
+            0i32.write(&mut bytes)?;
+        }
+
+        let responses = || -> Result<Vec<(i32, u8)>, Box<dyn std::error::Error>> {
+            let mut queue = client.outgoing_packet_queue_recv.try_lock()?;
+            let queue = queue
+                .as_mut()
+                .ok_or_else(|| Error::other("missing packet receiver"))?;
+            let mut responses = Vec::new();
+            while let Ok(packet) = queue.try_recv() {
+                if let Some((id, data)) = super::super::split_raw_packet(&packet.data)
+                    && i32::from(id) == CItemStackResponse::PACKET_ID
+                {
+                    responses.extend(
+                        CItemStackResponse::read(&mut data.as_ref())?
+                            .responses
+                            .into_iter()
+                            .map(|response| (response.client_request_id.0, response.result)),
+                    );
+                }
+            }
+            Ok(responses)
+        };
+        let counts = || {
+            (
+                chest.get_stack(0).item_count,
+                player.inventory.get_slot(10).item_count,
+            )
+        };
+        let fence = &server.player_data_storage.checkpoint;
+        let checkpoint_reader = fence
+            .try_read()
+            .ok_or_else(|| Error::other("fixture fence already busy"))?;
+        assert!(fence.try_write().is_none());
+        client.enqueue_play_input(
+            &player,
+            RawPacket {
+                id: SItemStackRequest::PACKET_ID,
+                payload: bytes.into(),
+            },
+        );
+        client.enqueue_play_input(
+            &player,
+            RawPacket {
+                id: SPlayerHotbar::PACKET_ID,
+                payload: vec![3, 0, 1].into(),
+            },
+        );
+
+        for _ in 0..3 {
+            client.drain_world_input(&player, None, Some(&world), 8);
+            assert_eq!(counts(), (3, 0));
+            assert_eq!(player.inventory.get_selected_slot(), 0);
+            assert!(responses()?.is_empty());
+            let head = client
+                .activity
+                .inbound_head
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            assert!(head.is_some());
+        }
+        assert_eq!(authorization.0.load(Relaxed), 1);
+        let replacement = replace_chest.then(|| {
+            let replacement = Arc::new(ChestBlockEntity::new(pos));
+            replacement.set_stack(0, ItemStack::new(7, &Item::DIAMOND));
+            world.add_block_entity(replacement.clone());
+            replacement
+        });
+        drop(checkpoint_reader);
+
+        let replies = tokio::time::timeout(Duration::from_millis(500), async {
+            loop {
+                client.drain_world_input(&player, None, Some(&world), 1);
+                let received = responses()?;
+                if !received.is_empty() {
+                    break Ok::<_, Box<dyn std::error::Error>>(received);
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await??;
+        let expected_counts = replacement.map_or_else(
+            || {
+                assert_eq!(player.inventory.get_slot(10).item, &Item::DIAMOND);
+                (2, 1)
+            },
+            |replacement| {
+                assert_eq!(replacement.get_stack(0).item_count, 7);
+                (3, 0)
+            },
+        );
+        assert_eq!(counts(), expected_counts);
+        assert_eq!(player.inventory.get_selected_slot(), 0);
+        assert_eq!(
+            replies,
+            request_ids
+                .iter()
+                .map(|&id| (id, u8::from(replace_chest)))
+                .collect::<Vec<_>>()
+        );
+
+        client.drain_world_input(&player, None, Some(&world), 8);
+        assert_eq!(player.inventory.get_selected_slot(), 3);
+        assert_eq!(counts(), expected_counts);
+        assert_eq!(authorization.0.load(Relaxed), 1);
+        assert!(responses()?.is_empty());
+
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn prepared_bedrock_attack_requires_the_current_target_and_region() {

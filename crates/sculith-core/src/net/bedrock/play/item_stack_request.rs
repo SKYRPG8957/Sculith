@@ -17,6 +17,23 @@ use sculith_protocol::bedrock::{
     },
     server::item_stack_request::{ItemStackRequest, ItemStackRequestSlotInfo, SItemStackRequest},
 };
+use std::{
+    time::{Duration, Instant},
+    vec::IntoIter,
+};
+
+use super::player_inventory::{
+    InventoryCommit, StorageContext, WaitingStorageRequest, can_resume_storage_request,
+};
+
+const STORAGE_REQUEST_WAIT: Duration = Duration::from_secs(1);
+
+pub(in crate::net::bedrock) struct WaitingStorageBatch {
+    current: WaitingStorageRequest,
+    remaining: IntoIter<ItemStackRequest>,
+    storage: StorageContext,
+    retry_until: Instant,
+}
 
 impl BedrockClient {
     pub(in crate::net::bedrock) fn finish_inline_inventory(
@@ -47,12 +64,108 @@ impl BedrockClient {
     }
 
     pub fn handle_item_stack_request(&self, player: &Arc<Player>, packet: SItemStackRequest) {
+        let _ = self.apply_stack_requests(player, packet, None);
+    }
+
+    pub(in crate::net::bedrock) fn start_queued_stack_requests(
+        &self,
+        player: &Arc<Player>,
+        packet: SItemStackRequest,
+    ) -> Option<Box<WaitingStorageBatch>> {
+        self.apply_stack_requests(player, packet, Some(Instant::now() + STORAGE_REQUEST_WAIT))
+            .map(Box::new)
+    }
+
+    fn apply_stack_requests(
+        &self,
+        player: &Arc<Player>,
+        packet: SItemStackRequest,
+        retry_until: Option<Instant>,
+    ) -> Option<WaitingStorageBatch> {
+        if let Some(storage) = StorageContext::capture(player) {
+            self.apply_storage_requests(player, storage, packet.requests.into_iter(), retry_until)
+        } else {
+            self.apply_other_stack_requests(player, packet);
+            None
+        }
+    }
+
+    fn apply_storage_requests(
+        &self,
+        player: &Arc<Player>,
+        storage: StorageContext,
+        mut remaining: IntoIter<ItemStackRequest>,
+        retry_until: Option<Instant>,
+    ) -> Option<WaitingStorageBatch> {
+        while let Some(request) = remaining.next() {
+            if retry_until.is_some() && !can_resume_storage_request(player) {
+                self.reject_storage_requests(player, request.request_id, remaining);
+                return None;
+            }
+            if let Some(current) =
+                self.handle_inventory_request(player, &request, Some(&storage), retry_until)
+                && let Some(retry_until) = retry_until
+            {
+                tracing::trace!(target: "sculith::inventory", request_id = request.request_id.0, "Bedrock storage transfer deferred while checkpoint is busy");
+                return Some(WaitingStorageBatch {
+                    current,
+                    remaining,
+                    storage,
+                    retry_until,
+                });
+            }
+        }
+        None
+    }
+
+    pub(in crate::net::bedrock) fn resume_queued_stack_requests(
+        &self,
+        player: &Arc<Player>,
+        waiting: Box<WaitingStorageBatch>,
+    ) -> Option<Box<WaitingStorageBatch>> {
+        let outcome = waiting
+            .current
+            .try_commit(player, Instant::now() < waiting.retry_until);
+        if outcome == InventoryCommit::Busy {
+            return Some(waiting);
+        }
+        let WaitingStorageBatch {
+            current,
+            remaining,
+            storage,
+            retry_until,
+        } = *waiting;
+        if outcome == InventoryCommit::Rejected {
+            self.reject_storage_requests(player, current.request_id, remaining);
+            return None;
+        }
+        self.finish_waiting_inventory_request(player, current);
+        self.apply_storage_requests(player, storage, remaining, Some(retry_until))
+            .map(Box::new)
+    }
+
+    fn reject_storage_requests(
+        &self,
+        player: &Player,
+        first: VarInt,
+        remaining: IntoIter<ItemStackRequest>,
+    ) {
+        self.try_enqueue_client_packet(&CItemStackResponse {
+            responses: std::iter::once(first)
+                .chain(remaining.map(|request| request.request_id))
+                .map(|request_id| build_stack_response(request_id, 1, Vec::new()))
+                .collect(),
+        });
+        if can_resume_storage_request(player) {
+            self.resend_player_inventory(player);
+        }
+    }
+
+    fn apply_other_stack_requests(&self, player: &Arc<Player>, packet: SItemStackRequest) {
         use sculith_protocol::bedrock::server::item_stack_request::ItemStackRequestAction;
-        let storage = super::player_inventory::StorageContext::capture(player);
         let planned =
             |request: &sculith_protocol::bedrock::server::item_stack_request::ItemStackRequest| {
-                storage.is_some()
-                    || super::player_inventory::is_player_inventory_request(request)
+                super::player_inventory::is_player_inventory_request(request)
                     || request.actions.iter().any(|action| {
                         matches!(action, ItemStackRequestAction::CraftCreative { .. })
                     })
@@ -77,7 +190,7 @@ impl BedrockClient {
                 continue;
             }
             if planned(&request) {
-                self.handle_inventory_request(player, &request, storage.as_ref());
+                let _ = self.handle_inventory_request(player, &request, None, None);
             } else {
                 self.handle_regular_stack_requests(
                     player,
