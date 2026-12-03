@@ -375,16 +375,15 @@ mod tests {
         assert!(!Arc::ptr_eq(&overworld.ticking_areas, &arena.ticking_areas));
 
         let writer = arena.ticking_areas.save_order.lock().await;
-        {
-            let mut closing = std::pin::pin!(arena.close_for_unload("arena"));
-            assert!(futures::poll!(closing.as_mut()).is_pending());
-            assert!(!arena.is_open());
-            assert!(
-                arena
-                    .add_ticking_area(Some("WhileClosing"), shape, false)
-                    .is_err()
-            )
-        };
+        let mut closing = Box::pin(arena.close_for_unload("arena"));
+        assert!(futures::poll!(closing.as_mut()).is_pending());
+        assert!(!arena.is_open());
+        assert!(
+            arena
+                .add_ticking_area(Some("WhileClosing"), shape, false)
+                .is_err()
+        );
+        drop(closing);
         assert!(arena.is_open());
         drop(writer);
 
