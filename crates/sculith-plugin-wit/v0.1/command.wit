@@ -25,7 +25,9 @@ interface command {
 
     record suggestion-request {
         input: string,
+        /// UTF-8 byte offset of the cursor within input.
         cursor: u32,
+        /// UTF-8 byte offset of the current argument within input.
         start: u32,
         remaining: string,
     }
@@ -36,7 +38,9 @@ interface command {
     }
 
     record command-suggestions {
+        /// UTF-8 byte offset within the request input shared by all values.
         start: u32,
+        /// Number of bytes to replace. Zero inserts at start.
         length: u32,
         values: list<command-suggestion>,
     }

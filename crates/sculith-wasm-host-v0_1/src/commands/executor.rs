@@ -21,7 +21,8 @@ use sculith_core::{
     server::Server,
 };
 use sculith_wasm_host_common::{
-    args::build_consumed_args_from_context, plugin::WasmPlugin, state::PluginHostState,
+    args::build_consumed_args_from_context, command_suggestions::project_response,
+    plugin::WasmPlugin, state::PluginHostState,
 };
 use wasmtime::component::Resource;
 
@@ -177,20 +178,18 @@ impl SuggestionProvider for WasmCommandSuggestionProvider {
                                 .map(|(response,)| response);
                             guest.with(|mut store| {
                                 response.map(|response| {
-                                    let mut builder = builder;
-                                    for suggestion in response.values {
-                                        if let Some(tooltip) = suggestion.tooltip {
-                                            let text = store
-                                                .data_mut()
-                                                .take(tooltip)
-                                                .expect("Invalid text component");
-                                            builder = builder
-                                                .suggest_with_tooltip(suggestion.value, text);
-                                        } else {
-                                            builder = builder.suggest(suggestion.value);
-                                        }
-                                    }
-                                    builder.build()
+                                    let values = response.values.into_iter().map(|suggestion| {
+                                        let tooltip = suggestion.tooltip.and_then(|tooltip| {
+                                            store.data_mut().take(tooltip).ok()
+                                        });
+                                        (suggestion.value, tooltip)
+                                    });
+                                    project_response(
+                                        &builder,
+                                        response.start,
+                                        response.length,
+                                        values,
+                                    )
                                 })
                             })
                         })

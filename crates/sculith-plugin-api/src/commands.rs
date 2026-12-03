@@ -84,10 +84,12 @@ pub trait CommandHandler: Send + Sync {
 pub trait CommandSuggestionHandler: Send + Sync {
     /// Computes suggestions for the current command input.
     ///
-    /// `request.remaining` contains the replacement text currently covered by
-    /// the suggestion range. Handlers may return a narrower range when only part
-    /// of an argument should be replaced, for example after the last comma in a
-    /// weighted block pattern.
+    /// The request's `start` and `cursor` are UTF-8 byte offsets into `input`.
+    /// `remaining` is the text between them. The response gives a replacement
+    /// start and byte length shared by all its values. Both ends must be on
+    /// character boundaries within `input`. A zero length inserts at `start`.
+    /// A narrower range can replace a token inside an argument, such as the
+    /// last entry of a weighted block pattern.
     fn suggest(
         &self,
         sender: CommandSender,
