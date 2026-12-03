@@ -267,7 +267,7 @@ pub struct Server {
     /// Serializes login commits against transfers and the closing of admission.
     admission_closed: std::sync::RwLock<bool>,
     network_sessions: Arc<std::sync::Mutex<rustc_hash::FxHashSet<uuid::Uuid>>>,
-    /// Stores the latest available Pumpkin release if the startup update checker found a newer version.
+    /// Stores the latest Sculith release when the startup update checker finds a newer version.
     pub available_update: std::sync::OnceLock<crate::update_checker::GitHubRelease>,
 
     // world stuff which maybe should be put into a struct
@@ -1234,11 +1234,7 @@ impl Server {
         self.spawn_task(async move {
             let properties = player_clone.gameprofile.properties.load().clone();
             if let Some(mut skin) = Player::fetch_skin(&properties).await {
-                if skin.skin_id == "Standard_Custom" {
-                    let skin_id = format!("pumpkin:{}", player_clone.gameprofile.id);
-                    skin.skin_id.clone_from(&skin_id);
-                    skin.full_id = skin_id;
-                }
+                Player::set_bedrock_fallback_skin_id(&mut skin, player_clone.gameprofile.id);
                 player_clone.bedrock_skin.store(Arc::new(skin));
             }
         });
@@ -1720,7 +1716,7 @@ impl Server {
         crate::update_checker::start_update_checker(self);
     }
 
-    /// Notifies a joining player in chat if they are an operator and a Pumpkin update is available.
+    /// Notifies a joining operator in chat when a Sculith update is available.
     pub fn notify_update_if_op(&self, player: &Player) {
         crate::update_checker::notify_update_if_op(self, player);
     }

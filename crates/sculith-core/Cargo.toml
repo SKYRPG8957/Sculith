@@ -12,7 +12,6 @@ doctest = false
 
 [dependencies]
 sculith-packs = { path = "../sculith-packs" }
-# pumpkin
 arc-swap.workspace = true
 rayon.workspace = true
 sculith-util.workspace = true

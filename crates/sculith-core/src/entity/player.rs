@@ -993,6 +993,18 @@ impl Player {
     pub const FULL_SLEEP_TICKS: u8 = 100;
     pub const SLEEP_TIMER_RESET_TICKS: u8 = 110;
 
+    pub(crate) fn set_bedrock_fallback_skin_id(
+        skin: &mut sculith_protocol::bedrock::client::Skin,
+        player_uuid: Uuid,
+    ) {
+        // The shared placeholder needs a per-player ID for Bedrock's skin cache.
+        if skin.skin_id == "Standard_Custom" {
+            let skin_id = format!("sculith:{player_uuid}");
+            skin.skin_id.clone_from(&skin_id);
+            skin.full_id = skin_id;
+        }
+    }
+
     pub async fn fetch_skin(
         properties: &[Property],
     ) -> Option<sculith_protocol::bedrock::client::Skin> {
@@ -1105,14 +1117,7 @@ impl Player {
         abilities.set_for_gamemode(gamemode);
 
         let mut bedrock_skin = sculith_protocol::bedrock::client::Skin::steve();
-
-        // Standard_Custom is a shared placeholder. Give fallback skins a stable,
-        // per-player identity so Bedrock never sees duplicate skin IDs.
-        if bedrock_skin.skin_id == "Standard_Custom" {
-            let skin_id = format!("pumpkin:{player_uuid}");
-            bedrock_skin.skin_id.clone_from(&skin_id);
-            bedrock_skin.full_id = skin_id;
-        }
+        Self::set_bedrock_fallback_skin_id(&mut bedrock_skin, player_uuid);
 
         let supports_player_loaded = match client.as_ref() {
             ClientPlatform::Java(client) => client.version.load() >= JavaMinecraftVersion::V_1_21_4,
@@ -6395,7 +6400,7 @@ impl Player {
         true
     }
 
-    /// Checks shared by both dig actions: Pumpkin's item behaviour hook and the vanilla
+    /// Checks shared by both dig actions: the item behaviour hook and the vanilla
     /// spectator, creative tool and adventure `can_break` restrictions.
     pub(crate) fn cannot_mine_block(
         &self,
@@ -6417,7 +6422,7 @@ impl Player {
                     .is_some_and(|c| c.matches_block(block)))
     }
 
-    /// The id under which Pumpkin will store it's `mining_efficiency` modifier value
+    /// Identifier for the `mining_efficiency` attribute modifier.
     const EFFICIENCY_ATTRIBUTE_MODIFIER_ID: &'static str = "minecraft:enchantment.efficiency";
 
     fn sync_mining_efficiency(&self) {

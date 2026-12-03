@@ -616,8 +616,8 @@ impl<'a> SignEntityRef<'a> {
 
     /// Mirrors the gate in `SignBlockEntity#updateSignText`: only the player the editor was
     /// opened for may write text, and only while they can still reach the sign. Vanilla keeps
-    /// that registration from going stale in `SignBlockEntity#tick`; Pumpkin has no sign
-    /// ticker, so `SignBlockEntity#playerIsTooFarAwayToEdit` is checked here instead.
+    /// that registration from going stale in `SignBlockEntity#tick`. Sculith checks
+    /// `SignBlockEntity#playerIsTooFarAwayToEdit` when the write arrives.
     #[must_use]
     pub fn may_update_text(&self, world: &World, player: &Player) -> bool {
         if self.is_waxed() {
@@ -751,7 +751,7 @@ mod tests {
         let front = SignText::from_messages([
             Box::from("Welcome"),
             Box::from("To"),
-            Box::from("Pumpkin"),
+            Box::from("Sculith"),
             Box::from("Server"),
         ]);
         front.set_color(DyeColor::Red);
@@ -776,7 +776,7 @@ mod tests {
         let front_nbt = nbt.get_compound("FrontText").expect("FrontText missing");
         assert_eq!(
             front_nbt.get_string("Text"),
-            Some("Welcome\nTo\nPumpkin\nServer")
+            Some("Welcome\nTo\nSculith\nServer")
         );
         assert_eq!(
             front_nbt.get_int("SignTextColor"),

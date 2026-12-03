@@ -356,9 +356,8 @@ mod test {
         assert!(!items[&particles].dirty && items[&health].dirty);
     }
 
-    /// Metadata ids no longer vary per version: core serializes the current format for
-    /// every client and `pumpkin-java-multiversion` translates. So the senders need no
-    /// version check of their own to decide whether a value reaches a client.
+    /// Core serializes current metadata IDs for every client. The protocol translator
+    /// maps them for older clients.
     #[test]
     fn a_set_value_is_serialized_for_every_version() {
         let data = SynchedEntityData::new();

@@ -88,7 +88,7 @@ impl ShiftableStructurePiece {
         for z in bounding_box.min.z..=bounding_box.max.z {
             for x in bounding_box.min.x..=bounding_box.max.x {
                 // Vanilla uses MOTION_BLOCKING_NO_LEAVES.
-                // In Pumpkin/Standard generation, OceanFloorWg is usually the closest equivalent for terrain height.
+                // OceanFloorWg is the closest equivalent for terrain height in this generator.
                 let y = chunk.get_top_y(&HeightMap::OceanFloorWg, x, z);
 
                 if y < min_y {

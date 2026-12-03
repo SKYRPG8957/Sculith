@@ -2741,7 +2741,7 @@ impl LivingEntity {
     }
 
     /// Vanilla `LivingEntity.isPushable` for the caller's own `onClimbable`, without the
-    /// unloaded-chunk short circuit: Pumpkin only ticks entities in ticking chunks.
+    /// unloaded-chunk short circuit: entities only tick in ticking chunks.
     pub fn can_be_pushed(&self, on_climbable: bool) -> bool {
         self.health.load() > 0.0 && !self.dead.load(Relaxed) && !on_climbable
     }

@@ -19,7 +19,7 @@ use crate::{
 };
 
 const MAX_HYDRATION_LEVEL: u8 = 3;
-/// Clamped to `u8::MAX` due to Pumpkin's block tick delay representation.
+/// Clamped to `u8::MAX`, the maximum stored block tick delay.
 const HYDRATION_TICK_DELAY: u8 = u8::MAX;
 
 #[sculith_block("minecraft:dried_ghast")]

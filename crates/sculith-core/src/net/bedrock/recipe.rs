@@ -243,7 +243,7 @@ fn append_dynamic_crafting_recipe(
             for input in ingredient_variants(&options) {
                 let id_str = recipe_id
                     .clone()
-                    .unwrap_or_else(|| format!("pumpkin:dynamic_{network_id}"));
+                    .unwrap_or_else(|| format!("sculith:dynamic_{network_id}"));
                 recipes.push(BedrockRecipe::Shaped(BedrockShapedRecipe {
                     recipe_id: id_str,
                     width: VarInt(width),
@@ -276,7 +276,7 @@ fn append_dynamic_crafting_recipe(
             for input in ingredient_variants(&options) {
                 let id_str = recipe_id
                     .clone()
-                    .unwrap_or_else(|| format!("pumpkin:dynamic_{network_id}"));
+                    .unwrap_or_else(|| format!("sculith:dynamic_{network_id}"));
                 recipes.push(BedrockRecipe::Shapeless(BedrockShapelessRecipe {
                     recipe_id: id_str,
                     input,

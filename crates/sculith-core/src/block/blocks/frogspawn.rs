@@ -25,7 +25,7 @@ use crate::{
 
 const MIN_TADPOLES_SPAWN: u8 = 2;
 const MAX_TADPOLES_SPAWN: u8 = 5;
-/// Clamped to `u8::MAX` due to Pumpkin's block tick delay representation.
+/// Clamped to `u8::MAX`, the maximum stored block tick delay.
 const HATCH_DELAY: u8 = u8::MAX;
 
 #[sculith_block("minecraft:frogspawn")]

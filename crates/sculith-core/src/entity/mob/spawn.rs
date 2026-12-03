@@ -186,7 +186,7 @@ impl MobEntity {
         flag.store(baby, std::sync::atomic::Ordering::Relaxed);
         let entity = &self.living_entity.entity;
         entity.set_synced_data(tracked, baby);
-        // Pumpkin's negative age is what reports the Bedrock baby flag.
+        // A negative age reports the Bedrock baby flag.
         entity.age.store(
             if baby { -24000 } else { 0 },
             std::sync::atomic::Ordering::Relaxed,

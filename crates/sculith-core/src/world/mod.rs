@@ -4039,7 +4039,7 @@ impl World {
             entity_id: VarLong(runtime_id as _),
             runtime_entity_id: VarULong(runtime_id),
             player_gamemode: player.gamemode.load().into(),
-            // Bedrock represents the local player at eye height; Pumpkin stores feet position.
+            // Bedrock represents the local player at eye height. The engine stores feet position.
             position: Vector3::new(
                 position.x as f32,
                 position.y as f32 + player.get_entity().entity_type.eye_height,

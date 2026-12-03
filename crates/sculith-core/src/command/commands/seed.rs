@@ -63,9 +63,7 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
     registry.register_permission_or_panic(Permission::new(
         PERMISSION,
         DESCRIPTION,
-        // For integrated servers, the permission level is 0,
-        // but Pumpkin is always a dedicated server. For dedicated servers,
-        // /seed is limited to level 2.
+        // Dedicated servers require permission level 2 for /seed.
         PermissionDefault::Op(PermissionLvl::Two),
     ));
 

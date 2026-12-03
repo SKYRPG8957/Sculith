@@ -1,4 +1,4 @@
-//! Utility functions and shared types for the Pumpkin server.
+//! Shared types and utilities for Sculith.
 
 #![deny(clippy::unwrap_used)]
 #![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic))]

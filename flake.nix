@@ -61,7 +61,7 @@
 
             CARGO_PROFILE_RELEASE_LTO = "thin";
             CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "16";
-            PUMPKIN_MINECRAFT_SERVER_JAR = minecraft-server-jar;
+            SCULITH_MINECRAFT_SERVER_JAR = minecraft-server-jar;
 
             doCheck = false;
           };
