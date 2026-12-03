@@ -334,15 +334,11 @@ pub fn import_world(
             .ok_or_else(|| invalid("invalid destination"))?,
     )?;
     let input = archive::WorldInput::prepare(&source, staging.path())?;
-    let BedrockLevel {
-        mut info,
-        default_generator_selected,
-        default_game_type,
-    } = read_level(input.directory(), &registry, options.generator)?;
+    let mut level = read_level(input.directory(), &registry, options.generator)?;
     let db = input.open_database(staging.path())?;
 
     let mut stats = ImportStats {
-        default_generator_selected,
+        default_generator_selected: level.default_generator_selected,
         ..ImportStats::default()
     };
     let mut actors = actors::References::default();
@@ -364,7 +360,7 @@ pub fn import_world(
     let players = players::read_selected(
         &db,
         options.player_map,
-        default_game_type,
+        level.default_game_type,
         &registry,
         &items,
         &mut stats,
@@ -386,13 +382,13 @@ pub fn import_world(
                 .read_chunk(dimension, pos, sections, &mut stats)
                 .map_err(|error| dimension.chunk_error(pos, error))?;
             if dimension == SavedDimension::Overworld {
-                update_spawn_height(&mut info, &chunk);
+                update_spawn_height(&mut level.info, &chunk);
             }
             let records = actors::read_chunk(
                 &db,
                 dimension,
                 pos,
-                info.world_gen_settings.seed,
+                level.info.world_gen_settings.seed,
                 &actors,
                 &mut stats,
             )
@@ -421,12 +417,8 @@ pub fn import_world(
         }
         stats.regions += 1;
     }
-    write_import_metadata(&output, &mut info, &ticking_areas)?;
-    if !players.is_empty() {
-        crate::data::player_data::PlayerDataStorage::new(output.join("players/data"), true)
-            .save_batch(players)
-            .map_err(|error| invalid(format!("could not write imported player data: {error}")))?;
-    }
+    write_import_metadata(&output, &mut level.info, &ticking_areas)?;
+    players::write_selected(&output, players)?;
     ensure_absent(&destination)?;
     fs::rename(output, destination)?;
     Ok(stats)

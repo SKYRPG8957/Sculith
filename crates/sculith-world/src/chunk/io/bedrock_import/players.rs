@@ -18,7 +18,9 @@ use super::{
     storage::{StorageItemRegistry, convert_stack},
     terrain::TerrainRegistry,
 };
-use crate::world_info::MAXIMUM_SUPPORTED_WORLD_DATA_VERSION;
+use crate::{
+    data::player_data::PlayerDataStorage, world_info::MAXIMUM_SUPPORTED_WORLD_DATA_VERSION,
+};
 
 const SERVER_PREFIX: &str = "player_server_";
 const MAX_MAP_BYTES: u64 = 1024 * 1024;
@@ -103,6 +105,18 @@ pub(super) fn read_selected(
     stats.players_imported = imported.len();
     stats.other_records_excluded = stats.other_records_excluded.saturating_sub(visited.len());
     Ok(imported)
+}
+
+pub(super) fn write_selected(
+    world: &Path,
+    records: BTreeMap<Uuid, NbtCompound>,
+) -> Result<(), Error> {
+    if records.is_empty() {
+        return Ok(());
+    }
+    PlayerDataStorage::new(world.join("players/data"), true)
+        .save_batch(records)
+        .map_err(|error| invalid(format!("could not write imported player data: {error}")))
 }
 
 fn load(db: &DB, key: &str, include: impl Fn(&str) -> bool) -> Result<NbtCompound, Error> {
