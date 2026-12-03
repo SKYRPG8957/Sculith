@@ -5853,7 +5853,8 @@ impl World {
             return;
         }
         self.entities.rcu(|current_entities| {
-            let mut new_entities = (**current_entities).clone();
+            let mut new_entities = Vec::with_capacity(current_entities.len() + entities.len());
+            new_entities.extend_from_slice(current_entities);
             new_entities.extend_from_slice(entities);
             new_entities
         });

@@ -11,7 +11,7 @@ use flate2::{Compression, write::DeflateEncoder};
 #[cfg(not(target_family = "wasm"))]
 use libdeflater::{CompressionLvl, Compressor};
 use sculith_data::bedrock_packet::{
-    BIOME_DEFINITION_LIST, CLIENT_CACHE_MISS_RESPONSE, CRAFTING_DATA, CREATIVE_CONTENT,
+    ADD_ACTOR, BIOME_DEFINITION_LIST, CLIENT_CACHE_MISS_RESPONSE, CRAFTING_DATA, CREATIVE_CONTENT,
     ITEM_REGISTRY, JIGSAW_STRUCTURE_DATA, LEVEL_CHUNK, PLAYER_LIST, VOXEL_SHAPES,
 };
 use zlib_rs::{Deflate, DeflateConfig, DeflateFlush, Status, compress_bound};
@@ -141,7 +141,7 @@ impl BedrockBatchEncoder {
             }
             Ok(())
         };
-        self.write_batch(size, false, write_frames, writer)
+        self.write_batch(size, None, write_frames, writer)
     }
 
     /// Writes length prefixes around packets that already contain a canonical Bedrock
@@ -152,21 +152,31 @@ impl BedrockBatchEncoder {
         writer: impl Write,
     ) -> Result<bool, Error> {
         let mut size = 0;
-        let mut world_frames = true;
+        let mut shareable = true;
+        let mut includes_spawn = false;
         for packet in packets.clone() {
             // A canonical 14-bit header occupies one byte, or two with a nonzero high part.
             let Some(header) = canonical_frame_header(packet) else {
                 return Ok(false);
             };
-            world_frames &= shares_world_batch(header);
+            if header == ADD_ACTOR {
+                includes_spawn = true;
+            } else {
+                shareable &= shares_world_batch(header);
+            }
             let len = u32::try_from(packet.len()).map_err(|_| {
                 Error::new(ErrorKind::InvalidInput, "Bedrock game packet is too long")
             })?;
             size += packet.len() + VarUInt(len).written_size();
         }
+        let cache = if includes_spawn {
+            (shareable && size <= SMALL_BATCH_MAX_SIZE).then_some(&SHARED_SPAWN_BATCHES)
+        } else {
+            shareable.then_some(&SHARED_BATCHES)
+        };
         self.write_batch(
             size,
-            world_frames,
+            cache,
             |out| {
                 let mut prefix = [0; 5];
                 for packet in packets {
@@ -285,7 +295,7 @@ impl BedrockBatchEncoder {
     fn write_batch(
         &self,
         size: usize,
-        share: bool,
+        shared: Option<&LazyLock<SharedBatches>>,
         write_frames: impl FnOnce(&mut dyn Write) -> Result<(), Error>,
         mut writer: impl Write,
     ) -> Result<(), Error> {
@@ -301,7 +311,7 @@ impl BedrockBatchEncoder {
             return write_frames(&mut writer);
         }
         let wide = size > 1 << BATCH_WINDOW_BITS;
-        if wide && (!share || size > MAX_SHARED_TERRAIN_FRAME + VarUInt::MAX_SIZE.get()) {
+        if wide && (shared.is_none() || size > MAX_SHARED_TERRAIN_FRAME + VarUInt::MAX_SIZE.get()) {
             let mut deflater = DeflateEncoder::new(writer, Compression::new(level.min(9)));
             write_frames(&mut deflater)?;
             deflater.finish()?;
@@ -333,7 +343,9 @@ impl BedrockBatchEncoder {
             write_frames(&mut d.scratch)?;
             // The negotiated prefix and threshold were applied above. The raw
             // DEFLATE suffix depends only on these bytes and the chosen level.
-            let slot = (share && small).then(|| SHARED_BATCHES.slot(level, &d.scratch));
+            let slot = shared
+                .filter(|_| small)
+                .map(|batches| batches.slot(level, &d.scratch));
             if let Some(encoded) = slot.and_then(|s| s.get(level, &d.scratch)) {
                 cache.set(Some(d));
                 return writer.write_all(&encoded);
@@ -515,16 +527,22 @@ struct SharedBatches {
 }
 
 impl SharedBatches {
+    fn new() -> Self {
+        Self {
+            hasher: RandomState::new(),
+            slots: std::array::from_fn(|_| BatchSlot::default()),
+        }
+    }
+
     fn slot(&self, level: CompressionLevel, plain: &[u8]) -> &BatchSlot {
         let index = self.hasher.hash_one((level, plain)) as usize % self.slots.len();
         &self.slots[index]
     }
 }
 
-static SHARED_BATCHES: LazyLock<SharedBatches> = LazyLock::new(|| SharedBatches {
-    hasher: RandomState::new(),
-    slots: std::array::from_fn(|_| BatchSlot::default()),
-});
+static SHARED_BATCHES: LazyLock<SharedBatches> = LazyLock::new(SharedBatches::new);
+// Spawn bursts churn through runtime IDs. Keep their encodes out of the movement cache.
+static SHARED_SPAWN_BATCHES: LazyLock<SharedBatches> = LazyLock::new(SharedBatches::new);
 
 /// Encodes a typed Bedrock clientbound packet with default encoder settings.
 pub fn write_packet<P: crate::BClientPacket + ?Sized>(
@@ -888,6 +906,82 @@ mod batch_tests {
     }
 
     #[test]
+    fn spawn_batches_use_a_separate_deflate_cache() -> Result<(), Error> {
+        use crate::{
+            BClientPacket,
+            bedrock::{
+                client::{
+                    add_actor::CAddActor,
+                    set_actor_data::{PropertySyncData, SyncedActorDataList},
+                },
+                packet_decoder::BedrockBatchDecoder,
+            },
+            codec::{var_long::VarLong, var_ulong::VarULong},
+        };
+        use sculith_util::math::{vector2::Vector2, vector3::Vector3};
+
+        let mut frames = Vec::new();
+        for id in 900u32..908 {
+            let mut frame = vec![ADD_ACTOR as u8];
+            CAddActor {
+                target_actor_id: VarLong(i64::from(id)),
+                target_runtime_id: VarULong(u64::from(id)),
+                actor_type: "arrow".into(),
+                position: Vector3::new(9.25, -54.125, 8.5),
+                velocity: Vector3::new(0.125, 0.25, -0.375),
+                rotation: Vector2::new(0.0, 0.0),
+                y_head_rotation: 0.0,
+                y_body_rotation: 0.0,
+                attributes_list: Vec::new(),
+                actor_data: SyncedActorDataList::default(),
+                synced_properties: PropertySyncData::default(),
+                actor_links: Vec::new(),
+                passenger_of_block: None,
+            }
+            .write_packet(&mut frame)?;
+            frames.push(frame);
+        }
+
+        let packets: Vec<_> = frames
+            .iter()
+            .map(|frame| (u16::from(frame[0]), &frame[1..]))
+            .collect();
+        let mut expected = Vec::new();
+        BedrockBatchEncoder::new().write_game_packets(
+            &packets,
+            SubClient::Main,
+            SubClient::Main,
+            &mut expected,
+        )?;
+        let plain = &expected[1..];
+
+        let mut encoder = BedrockBatchEncoder::new();
+        encoder.set_compression((256, 4));
+        let mut decoder = BedrockBatchDecoder::new();
+        decoder.set_compression(256);
+        for _ in 0..2 {
+            let mut encoded = Vec::new();
+            assert!(
+                encoder.try_write_framed_game_packets(
+                    frames.iter().map(Vec::as_slice),
+                    &mut encoded
+                )?
+            );
+            assert_eq!(&encoded[..2], &[BEDROCK_GAME_PACKET, 0]);
+            assert_eq!(
+                SHARED_SPAWN_BATCHES.slot(4, plain).get(4, plain).as_deref(),
+                Some(&encoded[2..])
+            );
+            let decoded = decoder
+                .decode_nethernet_batch(Bytes::from(encoded).slice(1..))
+                .map_err(Error::other)?;
+            assert_eq!(decoded.as_ref(), plain);
+        }
+        assert!(SHARED_BATCHES.slot(4, plain).get(4, plain).is_none());
+        Ok(())
+    }
+
+    #[test]
     fn independent_deflate_streams_round_trip_at_batch_limits() {
         let mut seed = 37u32;
         let noise: Vec<u8> = (0..=MAX_SHARED_TERRAIN_FRAME + 5)
@@ -914,8 +1008,13 @@ mod batch_tests {
                 (1, false),
             ] {
                 let mut wire = Vec::new();
-                enc.write_batch(size, share, |out| out.write_all(&noise[..size]), &mut wire)
-                    .unwrap();
+                enc.write_batch(
+                    size,
+                    share.then_some(&SHARED_BATCHES),
+                    |out| out.write_all(&noise[..size]),
+                    &mut wire,
+                )
+                .unwrap();
                 assert_eq!(&wire[..2], &[BEDROCK_GAME_PACKET, 0]);
                 let mut decoded = Vec::new();
                 DeflateDecoder::new(&wire[2..])
