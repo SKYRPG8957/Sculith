@@ -10,6 +10,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from uuid import uuid4
 
 from shared_resources import configure, stop_server, write_engine_settings
 
@@ -66,6 +67,128 @@ def host_interval(start, end):
     return detail
 
 
+class ArrowWave:
+    """Fire one repeating command block and observe its world tick during play."""
+
+    def __init__(self, size, arena, command, server, log_path, finished):
+        cx, cy, cz = arena
+        self.block = (cx + 8, cy + 4, cz + 8)
+        self.point = " ".join(map(str, self.block))
+        coordinates = ", ".join(map(str, self.block))
+        self.changed_block = rf"Changed the block at {coordinates}\b"
+        self.modified_block = rf"Modified block data of {coordinates}\b"
+        self.block_success = rf"{coordinates} has the following block data: (-?\d+)\s*$"
+        self.seed_point = f"{cx + 9} {cy + 4} {cz + 8}"
+        self.child_point = f"{cx + 11} {cy + 4} {cz + 8}"
+        self.tag = f"burst_arrow_{uuid4().hex}"
+        self.size = size
+        self.command = command
+        self.server = server
+        self.log_path = log_path
+        self.finished = finished
+        x, y, z = self.block
+        self.command_event = re.compile(
+            r"SCULITH_BENCH_COMMAND_WAVE world=([0-9a-f-]{36}) command_block_tick=(\d+) "
+            rf"x={x} y={y} z={z} success_count=(-?\d+) dispatch_ns=(\d+)\b"
+        )
+        self.report = {"seed_count": size, "block_position": self.block, "tag": self.tag}
+
+    def expect(self, feed, pattern):
+        pattern = re.compile(pattern)
+        deadline = time.monotonic() + 8
+        while not self.finished.is_set() and self.server.poll() is None and time.monotonic() < deadline:
+            offset = feed.tell()
+            line = feed.readline()
+            if line.endswith(b"\n"):
+                if match := pattern.search(line.decode(errors="replace")):
+                    return match
+            else:
+                feed.seek(offset)
+                self.finished.wait(0.02)
+        raise RuntimeError(f"Arrow-wave response missing for {pattern.pattern}. See {self.log_path}")
+
+    def selector(self, tag):
+        return f"@e[type=minecraft:arrow,tag={tag}]"
+
+    def summon(self, point, tag):
+        tags = json.dumps([self.tag, tag])
+        return f"summon minecraft:arrow {point} {{Tags:{tags},NoGravity:1b}}"
+
+    def entity_count(self, feed, tag, expected):
+        self.command(f"execute if entity {self.selector(tag)}")
+        actual = int(self.expect(feed, r"Test passed\. Count: (\d+)\s*$")[1])
+        if actual != expected:
+            raise RuntimeError(f"Expected {expected} live arrows for {tag}, found {actual}")
+        return actual
+
+    def stage(self):
+        seed_tag = f"{self.tag}_seed"
+        child = self.summon(self.child_point, f"{self.tag}_child")
+        burst = f"execute as {self.selector(seed_tag)} run {child}"
+        with self.log_path.open("rb") as feed:
+            feed.seek(0, os.SEEK_END)
+            self.command("gamerule command_blocks_work true")
+            self.command(f"setblock {self.point} minecraft:repeating_command_block")
+            self.expect(feed, self.changed_block)
+            # Fire on the next eligible tick, with ample time to remove the block before it repeats.
+            self.command(
+                f"data merge block {self.point} {{Command:{json.dumps(burst)},auto:0b,"
+                "TrackOutput:0b,TickDelay:1200,ExecuteOnFirstTick:1b,SuccessCount:0}"
+            )
+            self.expect(feed, self.modified_block)
+            seed = self.summon(self.seed_point, seed_tag)
+            for _ in range(self.size):
+                self.command(seed)
+            self.entity_count(feed, seed_tag, self.size)
+
+    def run(self, play_seconds, expected_players):
+        try:
+            # Keep the wave away from the Go client's quarter-interval block updates.
+            if self.finished.wait(play_seconds * 0.4):
+                raise RuntimeError("Play ended before the arrow wave could start")
+            with self.log_path.open("rb") as feed:
+                feed.seek(0, os.SEEK_END)
+                self.command(f"data merge block {self.point} {{auto:1b}}")
+                wake = self.expect(feed, self.command_event)
+                world, tick, successes, dispatch = wake.groups()
+                self.report.update(world=world, command_block_tick=int(tick),
+                                   dispatch_ns=int(dispatch), dispatch_success_count=int(successes))
+                step = self.expect(
+                    feed, rf"SCULITH_BENCH_WORLD_TICK world={world} command_block_tick={tick} "
+                    r"elapsed_ns=(\d+) chunk_ns=(\d+) player_ns=(\d+) entity_ns=(\d+) "
+                    r"block_entity_ns=(\d+) players=(\d+) entities=(\d+) coordinated=(true|false)\b",
+                )
+                elapsed, chunks, players_ns, entities_ns, blocks, players, entities = map(int, step.groups()[:-1])
+                self.report.update(world_tick_ns=elapsed, world_tick_ms=elapsed / 1_000_000,
+                                   chunk_ns=chunks, player_ns=players_ns, entity_ns=entities_ns,
+                                   block_entity_ns=blocks, players=players, entities=entities,
+                                   coordinated=step[8] == "true")
+                self.command(f"data get block {self.point} SuccessCount")
+                self.report["success_count"] = int(self.expect(feed, self.block_success)[1])
+                self.command(f"setblock {self.point} minecraft:air")
+                self.expect(feed, self.changed_block)
+                self.report["child_count"] = self.entity_count(feed, f"{self.tag}_child", self.size)
+                self.report["live_arrow_count"] = self.entity_count(feed, self.tag, 2 * self.size)
+                self.command(f"kill {self.selector(self.tag)}")
+                self.expect(feed, rf"Killed {2 * self.size} entities\b")
+                if int(successes) != self.size or self.report["success_count"] != self.size:
+                    raise RuntimeError(f"The arrow wave should have succeeded {self.size} times")
+                if players != expected_players or self.report["coordinated"]:
+                    raise RuntimeError(f"Expected {expected_players} players and an independent world tick")
+        except (OSError, RuntimeError) as error:
+            self.report["error"] = str(error)
+
+    def verify(self):
+        with self.log_path.open(encoding="utf-8", errors="replace") as feed:
+            executions = sum(self.command_event.search(line) is not None for line in feed)
+        self.report["command_executions"] = executions
+        if executions != 1:
+            self.report.setdefault("error", f"Expected one command-block execution, observed {executions}")
+        if "live_arrow_count" not in self.report:
+            self.report.setdefault("error", "The arrow wave did not complete during play")
+        return "error" not in self.report
+
+
 parser = argparse.ArgumentParser()
 parser.add_argument("--server", type=Path, required=True)
 parser.add_argument("--wine", type=Path)
@@ -83,6 +206,7 @@ parser.add_argument("--required-pack", action="store_true", help="require an unc
 parser.add_argument("--distant-terrain", action="store_true", help="include the distant terrain models and require each player to see a tile")
 parser.add_argument("--require-budgets", action="store_true", help="exit with status 2 if any measured latency or delivery budget is missed")
 parser.add_argument("--encounter", action="store_true", help="grant XP, damage every player and verify a synchronized heal")
+parser.add_argument("--arrow-wave", type=int, choices=(256, 1024), help="time one repeating command-block arrow wave during play")
 parser.add_argument("--threshold", type=int, default=256)
 parser.add_argument("--compression-level", type=int, choices=range(10), default=4)
 parser.add_argument("--output", type=Path, required=True)
@@ -105,6 +229,8 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
     shutil.copy2(args.rpg, root / "plugins/sculith-rpg.wasm")
     server_cmd = ([str(args.wine.resolve())] if args.wine else []) + [str(args.server.resolve())]
     env = dict(os.environ, RUST_LOG="info", NO_COLOR="1", RUST_BACKTRACE="1")
+    if args.arrow_wave:
+        env["RUST_LOG"] += ",sculith::benchmark=trace"
     subprocess.run(server_cmd + ["--init-settings"], cwd=root, env=env, check=True, stdout=subprocess.DEVNULL, timeout=90)
     changes = {
         ("", "allow_nether"): "false", ("", "allow_end"): "false", ("", "default_gamemode"): '"Survival"',
@@ -188,6 +314,8 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
                     raise RuntimeError(f"Server stopped or timed out. See {log_path}")
         fin = threading.Event()
         builder = None
+        arrow_wave = None
+        arrow_worker = None
         try:
             wait(started,120)
             builder = subprocess.Popen([str(args.client.resolve()),"-address",f"127.0.0.1:{args.port}","-prepare"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
@@ -279,6 +407,9 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
                         raise RuntimeError(f"RPG check failed. See {out.with_suffix('.rpg.log')}")
                 finally:
                     if check.poll() is None: check.kill();check.wait()
+            if args.arrow_wave:
+                arrow_wave = ArrowWave(args.arrow_wave, args.arena, command, server, log_path, fin)
+                arrow_wave.stage()
             time.sleep(1)
             def tick_samples():
                 while not fin.wait(1):
@@ -297,7 +428,13 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
                         client_log.flush()
                         if line.strip() == "JOIN" or line.startswith("PLAY ") or line.strip() == "FINISHED":
                             counters[line.split()[0]] = host_counters(server.pid, client.pid)
-                        if line.startswith("PLAY "): phase="play"
+                        if line.startswith("PLAY "):
+                            phase="play"
+                            if arrow_wave:
+                                arrow_worker = threading.Thread(target=arrow_wave.run, args=(args.play, args.players))
+                                arrow_worker.start()
+                        if arrow_wave and line.strip() == "FINISHED":
+                            fin.set()
                         if line.startswith("MARK "):
                             wave=int(line.split()[1])
                             command(f"setblock {position(3+wave,0,4)} minecraft:gold_block")
@@ -309,6 +446,8 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
                 if client.poll() is None: client.kill(); client.wait()
                 fin.set()
                 meter.join()
+                if arrow_worker:
+                    arrow_worker.join()
             if not out.exists():
                 raise RuntimeError(f"No client report. See {out.with_suffix('.clients.log')}")
             report=json.loads(out.read_text())
@@ -373,12 +512,20 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
                 report["checks"]["lod_actor_order_and_budget"] = report.get("lod_invalid_sequences", -1) == 0 and 0 < report.get("lod_peak_per_viewer", 0) <= 32
             if coverage := report.get("initial_terrain_coverage"):
                 report["checks"]["initial_view_delivered_during_workload"] = coverage["viewers_receiving_every_position"] == args.players
+            wave_verified = True
+            if arrow_wave:
+                wave_verified = arrow_wave.verify()
+                report["arrow_wave"] = arrow_wave.report
+                report["checks"]["arrow_wave_verified_during_play"] = wave_verified
+                report["checks"]["arrow_wave_world_tick_within_50_ms"] = (
+                    wave_verified and arrow_wave.report["world_tick_ns"] <= 50_000_000
+                )
             report["all_budgets_met"]=all(report["checks"].values())
             out.write_text(json.dumps(report,indent=2)+"\n")
             print(json.dumps({k:v for k,v in report.items() if k not in ("tick_windows","client_errors")},ensure_ascii=False), flush=True)
             functional_checks = [value for key, value in report["checks"].items()
                                  if key.startswith("everyone_") or key == "compression_threshold_negotiated"]
-            if result or not all(functional_checks):
+            if result or not wave_verified or not all(functional_checks):
                 raise SystemExit(1)
             if args.require_budgets and not report["all_budgets_met"]:
                 raise SystemExit(2)

@@ -175,3 +175,23 @@ sentinel from the stable Rust Wasm fixture. `--connections-plugin` installs the
 native connection fixture into the scratch server and checks the pre-player
 stages. See the [connection fixture](../connections/README.md) for its build and
 harness invocation.
+
+## Bedrock load test
+
+Build the burst client and run the harness from the repository root with an
+optimized server, a stopped flat world and the Sculith RPG Wasm example.
+
+```sh
+(cd tests/interop/bedrock && go build -mod=readonly -o /tmp/sculith-burst ./cmd/burst)
+python3 tests/interop/bedrock_burst.py --server /path/to/sculith \
+  --world /path/to/stopped-flat-world --client /tmp/sculith-burst \
+  --rpg /path/to/sculith_rpg.wasm --players 100 --play 60 --pigs 64 \
+  --port 19195 --arrow-wave 1024 --output /tmp/sculith-arrows-1024.json
+```
+
+The harness copies the world and drives clients at 20 inputs per second on
+loopback. Set `--arrow-wave` to `256` or `1024` to fire one repeating command
+block while everyone is playing. The report records its success count, the
+number of spawned arrows and timings for the matching world tick. The rolling
+server tick P95 and viewer motion statistics cover the entire run. Repeat with
+the same world, client, CPU allocation and settings to compare server builds.

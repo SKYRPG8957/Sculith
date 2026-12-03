@@ -2299,6 +2299,25 @@ impl World {
         }
 
         let total_elapsed = start.elapsed();
+        if tracing::enabled!(target: "sculith::benchmark", tracing::Level::TRACE) {
+            let nanos = |duration: std::time::Duration| {
+                u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
+            };
+            tracing::trace!(
+                target: "sculith::benchmark",
+                "SCULITH_BENCH_WORLD_TICK world={} command_block_tick={} elapsed_ns={} chunk_ns={} player_ns={} entity_ns={} block_entity_ns={} players={} entities={} coordinated={}",
+                self.uuid,
+                self.command_block_tick(),
+                nanos(total_elapsed),
+                nanos(chunk_elapsed),
+                nanos(player_elapsed),
+                nanos(entity_elapsed),
+                nanos(block_entity_elapsed),
+                player_count,
+                entity_count,
+                coordinated,
+            );
+        }
         if total_elapsed.as_millis() > 50 {
             debug!(
                 "Slow Tick [{}ms]: Chunks: {:?} | Players({}): {:?} | Entities({}): {:?} | Block Entities({}): {:?}",

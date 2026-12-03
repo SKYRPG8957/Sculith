@@ -484,8 +484,28 @@ impl CommandBlock {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
+        let dispatch_started =
+            (tracing::enabled!(target: "sculith::benchmark", tracing::Level::TRACE)
+                && !command.is_empty())
+            .then(std::time::Instant::now);
         Self::execute(server, world.clone(), block_entity.clone(), &command);
-        if command_entity.success_count.load(Ordering::Acquire) != previous {
+        let success_count = command_entity.success_count.load(Ordering::Acquire);
+        if let Some(start) = dispatch_started {
+            let dispatch_ns = u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
+            let position = command_entity.position.0;
+            tracing::trace!(
+                target: "sculith::benchmark",
+                "SCULITH_BENCH_COMMAND_WAVE world={} command_block_tick={} x={} y={} z={} success_count={} dispatch_ns={}",
+                world.uuid,
+                world.command_block_tick(),
+                position.x,
+                position.y,
+                position.z,
+                success_count.cast_signed(),
+                dispatch_ns,
+            );
+        }
+        if success_count != previous {
             world.persist_command_block_timers(command_entity);
         }
     }
