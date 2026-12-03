@@ -79,7 +79,7 @@ impl TemplateCache {
 
     /// Gets a template by `name`, loading it from embedded resources if not cached.
     ///
-    /// `name` may be bare (`foo`) or namespaced (`minecraft:foo`, `pumpkin:foo`).
+    /// `name` may be bare (`foo`) or namespaced (`minecraft:foo`, `sculith:foo`).
     ///
     /// Returns the loaded template wrapped in an `Arc`, or `None` if the template
     /// doesn't exist or failed to load.
@@ -109,12 +109,16 @@ impl TemplateCache {
 
         let mut template = if let Some(bytes) = self.dynamic_templates.get(&key) {
             StructureTemplate::from_nbt_bytes(&bytes)?
-        } else if let Some(static_template) =
-            sculith_data::structure_template::get_structure_template(&key)
-        {
-            StructureTemplate::from_static(static_template)?
         } else {
-            return Err(TemplateError::MissingField("template file not found"));
+            let embedded_name = match key.as_str() {
+                "pumpkin:summon_cat" => "sculith:summon_cat",
+                "pumpkin:creeper_should_run_from_cat" => "sculith:creeper_should_run_from_cat",
+                name => name,
+            };
+            let static_template =
+                sculith_data::structure_template::get_structure_template(embedded_name)
+                    .ok_or(TemplateError::MissingField("template file not found"))?;
+            StructureTemplate::from_static(static_template)?
         };
         template.name = Some(key.clone());
 

@@ -308,14 +308,14 @@ mod tests {
     #[test]
     fn validates_structure_data_version() {
         let bytes = include_bytes!(
-            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/structure/summon_cat.nbt"
+            "../../../../assets/tests/datapacks/sculith-unit-test/data/sculith/structure/summon_cat.nbt"
         );
         let mut structure = read_gzip_compound_tag(Cursor::new(bytes))
             .expect("test structure should contain valid NBT");
         assert!(GameTestStructureTemplate::from_nbt(&structure).is_ok());
 
         let creeper_bytes = include_bytes!(
-            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/structure/creeper_should_run_from_cat.nbt"
+            "../../../../assets/tests/datapacks/sculith-unit-test/data/sculith/structure/creeper_should_run_from_cat.nbt"
         );
         let creeper_structure = read_gzip_compound_tag(Cursor::new(creeper_bytes))
             .expect("creeper structure should contain valid NBT");
@@ -335,13 +335,18 @@ mod tests {
     }
 
     #[test]
-    fn embedded_structure_uses_current_data_version() {
-        let template = get_template("pumpkin:summon_cat").expect("embedded structure should exist");
+    fn embedded_structure_uses_current_data_version() -> std::io::Result<()> {
+        let template = get_template("sculith:summon_cat")
+            .ok_or_else(|| std::io::Error::other("missing embedded structure"))?;
         let structure = template.save();
         assert_eq!(
             structure.get_int("DataVersion"),
             Some(CURRENT_MC_DATA_VERSION)
         );
         assert!(GameTestStructureTemplate::from_nbt(&structure).is_ok());
+        let legacy = get_template("pumpkin:summon_cat")
+            .ok_or_else(|| std::io::Error::other("missing legacy structure alias"))?;
+        assert_eq!(legacy.save(), structure);
+        Ok(())
     }
 }

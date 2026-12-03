@@ -8446,8 +8446,8 @@ static TEMPLATE_INDEX: [(&str, usize); 3024usize] = [
     ("pillager_outpost/feature_tent2", 586usize),
     ("pillager_outpost/watchtower", 587usize),
     ("pillager_outpost/watchtower_overgrown", 588usize),
-    ("pumpkin:creeper_should_run_from_cat", 1511usize),
-    ("pumpkin:summon_cat", 1512usize),
+    ("sculith:creeper_should_run_from_cat", 1511usize),
+    ("sculith:summon_cat", 1512usize),
     ("ruined_portal/giant_portal_1", 589usize),
     ("ruined_portal/giant_portal_2", 590usize),
     ("ruined_portal/giant_portal_3", 591usize),
@@ -11172,12 +11172,12 @@ pub const fn all_template_names() -> &'static [&'static str] {
         "minecraft:woodland_mansion/wall_corner",
         "minecraft:woodland_mansion/wall_flat",
         "minecraft:woodland_mansion/wall_window",
-        "pumpkin:creeper_should_run_from_cat",
-        "pumpkin:summon_cat",
+        "sculith:creeper_should_run_from_cat",
+        "sculith:summon_cat",
     ]
 }
 #[must_use]
 #[allow(clippy::too_many_lines, clippy::large_stack_arrays)]
 pub const fn all_embedded_datapack_names() -> &'static [&'static str] {
-    &["vanilla", "pumpkin-unit-test"]
+    &["vanilla", "sculith-unit-test"]
 }

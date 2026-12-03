@@ -9,11 +9,11 @@ pub fn get_test_instance_json(path: &str) -> Option<&'static str> {
         "minecraft:always_pass" | "always_pass" => Some(include_str!(
             "../../../../assets/datapack/data/minecraft/test_instance/always_pass.json"
         )),
-        "pumpkin:creeper_should_run_from_cat" => Some(include_str!(
-            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/creeper_should_run_from_cat.json"
+        "sculith:creeper_should_run_from_cat" => Some(include_str!(
+            "../../../../assets/tests/datapacks/sculith-unit-test/data/sculith/test_instance/creeper_should_run_from_cat.json"
         )),
-        "pumpkin:summon_command_regression" => Some(include_str!(
-            "../../../../assets/tests/datapacks/pumpkin-unit-test/data/pumpkin/test_instance/summon_command_regression.json"
+        "sculith:summon_command_regression" => Some(include_str!(
+            "../../../../assets/tests/datapacks/sculith-unit-test/data/sculith/test_instance/summon_command_regression.json"
         )),
         _ => None,
     }
@@ -23,7 +23,7 @@ pub fn get_test_instance_json(path: &str) -> Option<&'static str> {
 pub const fn all_test_instance_names() -> &'static [&'static str] {
     &[
         "minecraft:always_pass",
-        "pumpkin:creeper_should_run_from_cat",
-        "pumpkin:summon_command_regression",
+        "sculith:creeper_should_run_from_cat",
+        "sculith:summon_command_regression",
     ]
 }

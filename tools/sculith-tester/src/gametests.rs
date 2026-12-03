@@ -61,8 +61,8 @@ pub async fn run_gametests(
 
     let mut all_tests = vec![
         "minecraft:always_pass",
-        "pumpkin:summon_command_regression",
-        "pumpkin:creeper_should_run_from_cat",
+        "sculith:summon_command_regression",
+        "sculith:creeper_should_run_from_cat",
     ];
     all_tests.extend_from_slice(builtin_game_test_ids());
 
@@ -94,7 +94,7 @@ pub async fn run_gametests(
 
     let mut grid_slot = 0i32;
     for &test_id in &all_tests {
-        let entry = if test_id == "pumpkin:creeper_should_run_from_cat" {
+        let entry = if test_id == "sculith:creeper_should_run_from_cat" {
             prepare_flat_test_surroundings(&world, CREEPER_TEST_X, CREEPER_TEST_Z).await;
             GameTestQueueEntry::new(
                 test_id,

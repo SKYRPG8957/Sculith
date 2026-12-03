@@ -441,10 +441,16 @@ impl DatapackManager {
     }
 
     pub fn get_test_instance(&self, name: &str) -> Option<TestInstance> {
-        self.test_instances
+        let tests = self
+            .test_instances
             .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        tests
             .get(name)
+            .or_else(|| {
+                let canonical = sculith_world::test_instance::canonical_test_instance_alias(name)?;
+                tests.get(canonical)
+            })
             .cloned()
     }
 

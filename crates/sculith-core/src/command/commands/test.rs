@@ -119,12 +119,14 @@ struct RunExecutor;
 impl CommandExecutor for RunExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
         let selector = TestInstanceArgumentType::get(context, ARG_TESTS)?;
-        let selected: Vec<_> = context
-            .server()
-            .datapack_manager
-            .get_test_instance_names()
-            .into_iter()
-            .filter(|name| resource_selector_matches(selector, name))
+        let names = context.server().datapack_manager.get_test_instance_names();
+        let selected: Vec<_> = names
+            .iter()
+            .filter(|name| {
+                resource_selector_matches(selector, name)
+                    || matches_legacy_fixture(selector, name, &names)
+            })
+            .cloned()
             .collect();
 
         if selected.is_empty() {
@@ -308,6 +310,18 @@ fn resource_selector_matches(selector: &str, name: &str) -> bool {
     };
 
     wildcard_match(selector.as_bytes(), name.as_bytes())
+}
+
+fn matches_legacy_fixture(selector: &str, name: &str, names: &[String]) -> bool {
+    sculith_world::test_instance::LEGACY_TEST_INSTANCE_ALIASES
+        .into_iter()
+        .any(|(legacy, canonical)| {
+            name == canonical
+                && resource_selector_matches(selector, legacy)
+                && names
+                    .binary_search_by(|candidate| candidate.as_str().cmp(legacy))
+                    .is_err()
+        })
 }
 
 const fn wildcard_match(pattern: &[u8], value: &[u8]) -> bool {
