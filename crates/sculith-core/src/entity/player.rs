@@ -8655,10 +8655,19 @@ impl EntityBase for Player {
     fn send_bedrock_spawn_packet(&self, client: &crate::net::bedrock::BedrockClient) {
         client.ensure_listed(self);
         let mut add_player = self.bedrock_add_player();
-        if let Some(score) = bedrock_hud::player_nameplate(client, self.entity_id()) {
+        let nameplate = bedrock_hud::player_nameplate(client, self.entity_id());
+        let replay_nameplate = matches!(nameplate, Some(bedrock_hud::SpawnNameplate::AfterPair));
+        if let Some(bedrock_hud::SpawnNameplate::Inline(score)) = nameplate {
             add_player
                 .entity_data
                 .set(entity_data_key::SCORE, MetadataValue::String(score));
+        }
+        if replay_nameplate {
+            if client.try_enqueue_player_spawn(&add_player) {
+                bedrock_hud::replay_player_nameplate(client, self);
+            }
+        } else if let Ok(data) = client.serialize_packet(&add_player) {
+            client.try_enqueue_packet(data);
         }
         let main_hand = sculith_protocol::bedrock::client::CMobEquipment {
             target_runtime_id: (self.entity_id() as u64).into(),
@@ -8676,7 +8685,6 @@ impl EntityBase for Player {
         };
         let armor = self.living_entity.bedrock_armor_packet(&[]);
         for data in [
-            client.serialize_packet(&add_player),
             client.serialize_packet(&main_hand),
             client.serialize_packet(&off_hand),
             client.serialize_packet(&armor),

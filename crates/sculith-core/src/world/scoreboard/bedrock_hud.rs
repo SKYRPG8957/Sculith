@@ -1,8 +1,10 @@
 //! The score rows and slots published on each Bedrock connection.
 
-use std::sync::{Arc, LazyLock, Mutex, PoisonError, atomic::Ordering};
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Mutex, PoisonError, atomic::Ordering},
+};
 
-use dashmap::DashMap;
 use rustc_hash::FxHashMap;
 use sculith_data::scoreboard::ScoreboardDisplaySlot;
 use sculith_protocol::{
@@ -21,7 +23,11 @@ use sculith_util::translation::Locale;
 use uuid::Uuid;
 
 use super::{BedrockDisplaySlot, BedrockScoreboard, BedrockSortOrder, Scoreboard};
-use crate::{entity::player::Player, net::bedrock::BedrockClient, world::World};
+use crate::{
+    entity::player::{CustomScoreboard, Player},
+    net::bedrock::{BedrockClient, DeferredPlayPacket},
+    world::World,
+};
 
 const SLOTS: [(BedrockDisplaySlot, ScoreboardDisplaySlot); 3] = [
     (BedrockDisplaySlot::PlayerList, ScoreboardDisplaySlot::List),
@@ -32,10 +38,6 @@ const SLOTS: [(BedrockDisplaySlot, ScoreboardDisplaySlot); 3] = [
     ),
 ];
 const BELOW_NAME: usize = 2;
-
-// Keep rendering state outside the native plugin's shared Player/World layouts.
-type Connection = (u64, usize);
-static VIEWS: LazyLock<DashMap<Connection, Arc<Mutex<Hud>>>> = LazyLock::new(DashMap::new);
 
 #[derive(Clone, Copy)]
 pub(super) enum Change<'a> {
@@ -126,39 +128,150 @@ struct Holder {
     actor: Option<i32>,
 }
 
+#[derive(Clone, Copy)]
+enum Publication {
+    ActiveView,
+    Cleanup,
+}
+
+struct PendingPacket {
+    publication: Option<u64>,
+    frame: DeferredPlayPacket,
+}
+
 #[derive(Default)]
-struct Hud {
+struct HudDelivery {
+    generation: u64,
+    pending: VecDeque<PendingPacket>,
+    running: bool,
+}
+
+impl HudDelivery {
+    fn advance_view(&mut self) {
+        self.generation = self.generation.wrapping_add(1);
+        // A cleanup may refer to a row that was sent before this view advanced.
+        self.pending.retain(|packet| packet.publication.is_none());
+    }
+
+    fn is_current(&self, publication: Option<u64>) -> bool {
+        publication.is_none_or(|generation| generation == self.generation)
+    }
+
+    fn needs_deferred_send(&self, client: &BedrockClient) -> bool {
+        self.running
+            || !self.pending.is_empty()
+            || !client.is_current_protocol()
+            || client.observes_play_packets()
+    }
+
+    fn send(
+        &mut self,
+        client: &BedrockClient,
+        packet: &impl BClientPacket,
+        publication: Publication,
+    ) -> bool {
+        let data = match client.serialize_packet(packet) {
+            Ok(data) => data,
+            Err(err) => {
+                tracing::warn!(%err, "Could not encode Bedrock scoreboard packet");
+                return false;
+            }
+        };
+        if !self.needs_deferred_send(client) {
+            return client.queue_translated_packet(data, Vec::new());
+        }
+        let Some(frame) = client.reserve_deferred_play_packet(data) else {
+            return false;
+        };
+        let publication = match publication {
+            Publication::ActiveView => Some(self.generation),
+            Publication::Cleanup => None,
+        };
+        self.pending.push_back(PendingPacket { publication, frame });
+        true
+    }
+
+    fn start(&mut self, client: &Arc<BedrockClient>) {
+        if self.running || self.pending.is_empty() {
+            return;
+        }
+        self.running = true;
+        if !client.start_scoreboard_delivery() {
+            self.pending.clear();
+            self.running = false;
+        }
+    }
+}
+
+pub fn start_delivery(client: &Arc<BedrockClient>) -> bool {
+    client.spawn_task(deliver(client.clone())).is_some()
+}
+
+async fn deliver(client: Arc<BedrockClient>) {
+    let Some(state) = client.scoreboard_hud().get() else {
+        return;
+    };
+    while !client.is_closed() {
+        let packet = {
+            let mut view = state.lock().unwrap_or_else(PoisonError::into_inner);
+            let Some(packet) = view.delivery.pending.pop_front() else {
+                view.delivery.running = false;
+                return;
+            };
+            packet
+        };
+        // Plugins can acquire the scoreboard and await an ordinary wire send.
+        let translated = tokio::select! {
+            biased;
+            () = client.await_close_interrupt() => break,
+            translated = client.translate_outgoing_async(packet.frame.data.clone(), true) => translated,
+        };
+        let view = state.lock().unwrap_or_else(PoisonError::into_inner);
+        let publication = packet.publication;
+        drop(packet);
+        // Retire and commit use the same gate so an old callback cannot publish
+        // either its packet or its extras after the view changes.
+        if view.delivery.is_current(publication) {
+            client.queue_play_translation(translated);
+        }
+    }
+    let mut view = state.lock().unwrap_or_else(PoisonError::into_inner);
+    view.delivery.pending.clear();
+    view.delivery.running = false;
+}
+
+#[derive(Default)]
+pub struct Hud {
     source: Option<Source>,
     retired_world: Option<Uuid>,
     slots: [Option<Binding>; SLOTS.len()],
     holders: FxHashMap<String, Holder>,
     nameplates: FxHashMap<i32, String>,
     last_id: i64,
+    delivery: HudDelivery,
 }
 
 impl Hud {
     fn mount(&mut self, client: &BedrockClient, world: &World, source: Source, board: Board<'_>) {
-        if source == Source::World(world.uuid) && self.retired_world == Some(world.uuid) {
-            return;
-        }
+        self.delivery.advance_view();
         if !self.clear(client) {
             return;
         }
         self.source = Some(source);
-        if matches!(source, Source::World(_)) {
-            self.retired_world = None;
-        }
+        client.set_personal_scoreboard_hud(source == Source::Personal);
+        self.retired_world = None;
         self.sync_bindings(client, world, board);
     }
 
     fn clear(&mut self, client: &BedrockClient) -> bool {
         self.source = None;
+        client.set_personal_scoreboard_hud(false);
         if !self.clear_nameplates(client) {
             return false;
         }
         while let Some(binding) = self.slots.iter().flatten().next() {
             let objective = binding.name.clone();
-            if !remove_objective(client, &objective) {
+            if !self.delivery.remove_objective(client, &objective) {
                 return false;
             }
             let matching = self.objective_slots(&objective);
@@ -255,7 +368,14 @@ impl Hud {
                 if slots & slot_bit(BELOW_NAME) != 0
                     && let Some(actor) = actor
                 {
-                    self.set_nameplate(client, actor, Some(value));
+                    if self.delivery.needs_deferred_send(client) {
+                        // A filtered metadata frame must follow this actor's AddPlayer.
+                        if let Some(label) = self.nameplate_label(value) {
+                            self.nameplates.insert(actor, label);
+                        }
+                    } else {
+                        self.set_nameplate(client, actor, Some(value));
+                    }
                 }
             }
         }
@@ -281,7 +401,7 @@ impl Hud {
             {
                 let objective = old.name.clone();
                 let bit = slot_bit(index);
-                if !send_display(client, *slot, None) {
+                if !self.delivery.send_display(client, *slot, None) {
                     return;
                 }
                 if index == BELOW_NAME && !self.clear_nameplates(client) {
@@ -289,7 +409,8 @@ impl Hud {
                 }
                 // A client can retain the score rows of an objective after its last slot goes away.
                 // Remove it before allowing that name to be displayed with a fresh snapshot.
-                if self.objective_slots(&objective) == bit && !remove_objective(client, &objective)
+                if self.objective_slots(&objective) == bit
+                    && !self.delivery.remove_objective(client, &objective)
                 {
                     return;
                 }
@@ -299,7 +420,7 @@ impl Hud {
             let Some(next) = next else {
                 continue;
             };
-            if !send_display(client, *slot, Some(&next)) {
+            if !self.delivery.send_display(client, *slot, Some(&next)) {
                 return;
             }
             let objective = next.name.clone();
@@ -376,7 +497,7 @@ impl Hud {
                 },
             }],
         };
-        if send(client, &packet) {
+        if self.delivery.send(client, &packet, Publication::ActiveView) {
             if let Some(row) = self.holders.get_mut(holder) {
                 row.slots |= slots;
             } else {
@@ -406,7 +527,7 @@ impl Hud {
                 custom_name: String::new(),
             }],
         };
-        if send(client, &packet) {
+        if self.delivery.send(client, &packet, Publication::Cleanup) {
             row.slots &= !slots;
             if row.slots == 0 {
                 self.holders.remove(holder);
@@ -414,16 +535,21 @@ impl Hud {
         }
     }
 
+    fn nameplate_label(&self, score: i32) -> Option<String> {
+        self.slots[BELOW_NAME]
+            .as_ref()
+            .map(|slot| format!("{score} {}", slot.title))
+    }
+
     fn set_nameplate(&mut self, client: &BedrockClient, actor: i32, score: Option<i32>) {
-        let label = score.and_then(|score| {
-            self.slots[BELOW_NAME]
-                .as_ref()
-                .map(|slot| format!("{score} {}", slot.title))
-        });
+        let label = score.and_then(|score| self.nameplate_label(score));
         if self.nameplates.get(&actor) == label.as_ref() {
             return;
         }
-        if send_nameplate(client, actor, label.clone().unwrap_or_default()) {
+        if self
+            .delivery
+            .send_nameplate(client, actor, label.clone().unwrap_or_default())
+        {
             if let Some(label) = label {
                 self.nameplates.insert(actor, label);
             } else {
@@ -434,7 +560,7 @@ impl Hud {
 
     fn clear_nameplates(&mut self, client: &BedrockClient) -> bool {
         self.nameplates
-            .retain(|actor, _| !send_nameplate(client, *actor, String::new()));
+            .retain(|actor, _| !self.delivery.send_nameplate(client, *actor, String::new()));
         self.nameplates.is_empty()
     }
 }
@@ -450,89 +576,88 @@ fn actor_id(world: &World, holder: &str) -> Option<i32> {
         .map(|player| player.entity_id())
 }
 
-fn send_nameplate(client: &BedrockClient, actor: i32, label: String) -> bool {
-    let mut actor_data = SyncedActorDataList::new();
-    actor_data.set(entity_data_key::SCORE, MetadataValue::String(label));
-    send(
-        client,
-        &CSetActorData {
-            target_runtime_id: VarULong(actor as u64),
-            actor_data,
-            synced_properties: PropertySyncData::default(),
-            tick: VarULong(0),
-        },
-    )
-}
-
-fn send_display(
-    client: &BedrockClient,
-    slot: BedrockDisplaySlot,
-    binding: Option<&Binding>,
-) -> bool {
-    send(
-        client,
-        &CSetDisplayObjective {
-            display_slot_name: slot.to_str().to_owned(),
-            objective_name: binding.map_or_else(String::new, |binding| binding.name.clone()),
-            objective_display_name: binding
-                .map_or_else(String::new, |binding| binding.title.clone()),
-            criteria_name: if binding.is_some() {
-                "dummy".to_owned()
-            } else {
-                String::new()
+impl HudDelivery {
+    fn send_nameplate(&mut self, client: &BedrockClient, actor: i32, label: String) -> bool {
+        let publication = if label.is_empty() {
+            Publication::Cleanup
+        } else {
+            Publication::ActiveView
+        };
+        let mut actor_data = SyncedActorDataList::new();
+        actor_data.set(entity_data_key::SCORE, MetadataValue::String(label));
+        self.send(
+            client,
+            &CSetActorData {
+                target_runtime_id: VarULong(actor as u64),
+                actor_data,
+                synced_properties: PropertySyncData::default(),
+                tick: VarULong(0),
             },
-            sort_order: binding.map_or(VarInt(0), |binding| binding.sort),
-        },
-    )
-}
-
-fn remove_objective(client: &BedrockClient, objective: &str) -> bool {
-    send(
-        client,
-        &CRemoveObjective {
-            objective_name: objective.to_owned(),
-        },
-    )
-}
-
-fn send(client: &BedrockClient, packet: &impl BClientPacket) -> bool {
-    // The current-protocol queue does not call packet observers. Keep the
-    // projection and its enqueue in order without reentrant plugin callbacks.
-    match client.serialize_packet(packet) {
-        Ok(data) => client.queue_translated_packet(data, Vec::new()),
-        Err(err) => {
-            tracing::warn!(%err, "Could not encode Bedrock scoreboard packet");
-            false
-        }
+            publication,
+        )
     }
-}
 
-fn connection(client: &BedrockClient) -> Connection {
-    (client.id, std::ptr::from_ref(client).addr())
+    fn send_display(
+        &mut self,
+        client: &BedrockClient,
+        slot: BedrockDisplaySlot,
+        binding: Option<&Binding>,
+    ) -> bool {
+        self.send(
+            client,
+            &CSetDisplayObjective {
+                display_slot_name: slot.to_str().to_owned(),
+                objective_name: binding.map_or_else(String::new, |binding| binding.name.clone()),
+                objective_display_name: binding
+                    .map_or_else(String::new, |binding| binding.title.clone()),
+                criteria_name: if binding.is_some() {
+                    "dummy".to_owned()
+                } else {
+                    String::new()
+                },
+                sort_order: binding.map_or(VarInt(0), |binding| binding.sort),
+            },
+            if binding.is_some() {
+                Publication::ActiveView
+            } else {
+                Publication::Cleanup
+            },
+        )
+    }
+
+    fn remove_objective(&mut self, client: &BedrockClient, objective: &str) -> bool {
+        self.send(
+            client,
+            &CRemoveObjective {
+                objective_name: objective.to_owned(),
+            },
+            Publication::Cleanup,
+        )
+    }
 }
 
 fn with_view(player: &Player, publish: impl FnOnce(&BedrockClient, &mut Hud)) {
     let Some(client) = player.client.bedrock() else {
         return;
     };
-    if !client.is_current_protocol()
-        || client.is_closed()
+    if client.is_closed() || !player.bedrock_spawned.load(Ordering::Acquire) {
+        return;
+    }
+    let mut view = client
+        .scoreboard_hud()
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    if client.is_closed()
         || !player.bedrock_spawned.load(Ordering::Acquire)
+        || view
+            .retired_world
+            .is_some_and(|world| player.world().uuid == world)
     {
         return;
     }
-    let key = connection(client);
-    let state = VIEWS.entry(key).or_default().value().clone();
-    let mut view = state.lock().unwrap_or_else(PoisonError::into_inner);
-    if client.is_closed() {
-        drop(view);
-        VIEWS.remove(&key);
-        return;
-    }
-    if !player.bedrock_spawned.load(Ordering::Acquire) {
-        return;
-    }
     publish(client, &mut view);
+    view.delivery.start(client);
 }
 
 pub fn mount_shared(player: &Player, world: &World, board: &Scoreboard) {
@@ -596,57 +721,125 @@ pub fn retire_world(player: &Player, world: Uuid) {
     let Some(client) = player.client.bedrock() else {
         return;
     };
-    if !client.is_current_protocol() || client.is_closed() {
+    if client.is_closed() {
         return;
     }
-    let key = connection(client);
-    let state = VIEWS.entry(key).or_default().value().clone();
-    let mut view = state.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut view = client
+        .scoreboard_hud()
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
     if client.is_closed() {
-        drop(view);
-        VIEWS.remove(&key);
         return;
     }
     view.retired_world = Some(world);
+    view.delivery.advance_view();
     if view.source == Some(Source::World(world)) {
         view.clear(client);
     }
+    view.delivery.start(client);
 }
 
 pub fn forget(client: &BedrockClient) {
-    VIEWS.remove(&connection(client));
+    if let Some(state) = client.scoreboard_hud().get() {
+        *state.lock().unwrap_or_else(PoisonError::into_inner) = Hud::default();
+    }
+    client.set_personal_scoreboard_hud(false);
 }
 
-pub fn player_nameplate(client: &BedrockClient, actor_id: i32) -> Option<String> {
-    let state = VIEWS.get(&connection(client))?.value().clone();
-    state
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .nameplates
+pub enum SpawnNameplate {
+    Inline(String),
+    AfterPair,
+}
+
+pub fn player_nameplate(client: &BedrockClient, actor_id: i32) -> Option<SpawnNameplate> {
+    let state = client.scoreboard_hud().get()?;
+    let view = state.lock().unwrap_or_else(PoisonError::into_inner);
+    if view.delivery.needs_deferred_send(client) {
+        return Some(SpawnNameplate::AfterPair);
+    }
+    view.nameplates
         .get(&actor_id)
         .cloned()
+        .map(SpawnNameplate::Inline)
+}
+
+pub fn replay_player_nameplate(client: &BedrockClient, subject: &Player) {
+    let player = client.player.load();
+    let Some(viewer) = player.as_deref() else {
+        return;
+    };
+    let Some(connection_arc) = viewer
+        .client
+        .bedrock()
+        .filter(|connection| std::ptr::eq(connection.as_ref(), client))
+    else {
+        return;
+    };
+    let Some(state) = client.scoreboard_hud().get() else {
+        return;
+    };
+    let mut view = state.lock().unwrap_or_else(PoisonError::into_inner);
+    let actor = subject.entity_id();
+    let Some(label) = view.nameplates.get(&actor).cloned() else {
+        return;
+    };
+    let world = subject.world();
+    if view.retired_world == Some(world.uuid)
+        || !viewer.bedrock_spawned.load(Ordering::Acquire)
+        || viewer.world().uuid != world.uuid
+    {
+        return;
+    }
+    view.delivery.send_nameplate(client, actor, label);
+    view.delivery.start(connection_arc);
 }
 
 pub fn refresh_world_player(world: &World, subject: &Player, arriving: bool) {
     let holder = &subject.gameprofile.name;
-    let board = world
-        .scoreboard
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner);
-    if board.get_display_slots().is_empty()
-        || !board
-            .get_scores()
-            .values()
-            .any(|scores| scores.contains_key(holder))
-    {
-        return;
-    }
     let actor = arriving.then(|| subject.entity_id());
     let viewers = world.players.load();
+    {
+        let board = world
+            .scoreboard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !board.get_display_slots().is_empty()
+            && board
+                .get_scores()
+                .values()
+                .any(|scores| scores.contains_key(holder))
+        {
+            for viewer in viewers.iter() {
+                with_view(viewer, |client, view| {
+                    if view.source == Some(Source::World(world.uuid))
+                        && viewer.world().uuid == world.uuid
+                    {
+                        view.refresh_holder(client, Board::Shared(&board), holder, actor);
+                    }
+                });
+            }
+        }
+    }
+
     for viewer in viewers.iter() {
+        if !viewer
+            .client
+            .bedrock()
+            .is_some_and(|client| client.has_personal_scoreboard_hud())
+        {
+            continue;
+        }
+        let personal = viewer
+            .custom_scoreboard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(CustomScoreboard::Bedrock(board)) = personal.as_ref() else {
+            continue;
+        };
         with_view(viewer, |client, view| {
-            if view.source == Some(Source::World(world.uuid)) && viewer.world().uuid == world.uuid {
-                view.refresh_holder(client, Board::Shared(&board), holder, actor);
+            if view.source == Some(Source::Personal) && viewer.world().uuid == world.uuid {
+                view.refresh_holder(client, Board::Personal(board), holder, actor);
             }
         });
     }

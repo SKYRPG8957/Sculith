@@ -20,6 +20,12 @@ packets. These are queued after the original, or on their own when it is cancell
 Stable Wasm v0.1 retains its existing record and supports ID, payload and
 cancellation changes without a component ABI change.
 
+Bedrock scoreboard packets pass through the play event in display order. The
+per-connection queue runs filters outside the scoreboard locks and lets
+ordinary packets flow while the filter waits. A world or personal board change
+discards pending updates from the old display and sends its cleanup before
+publishing the new board. The same queue serves registered protocol translators.
+
 The Bedrock decoder checks that the current protocol codec consumes the complete
 packet body. Code generation uses existing packet readers and the field layout
 of supported `PacketWrite` derives. It projects nested records, lists,

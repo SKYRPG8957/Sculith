@@ -24,6 +24,7 @@ use sculith_protocol::{
     bedrock::{
         SubClient,
         client::{
+            add_player::CAddPlayer,
             client_cache_miss_response::{CClientCacheMissResponse, MissingBlobData},
             disconnect::CDisconnect,
             modal_form_request::CModalFormRequest,
@@ -102,6 +103,7 @@ use crate::{
         Server,
         player_commands::{PlayerCommandIngress, submit_inbound_player_command},
     },
+    world::scoreboard::bedrock_hud::{self, Hud},
 };
 use arc_swap::{ArcSwap, ArcSwapOption};
 use sculith_protocol::{bedrock::server::login::ClientData, codec::var_uint::VarUInt};
@@ -224,7 +226,19 @@ pub struct BedrockStreamingPack {
     pub data: Arc<[u8]>,
 }
 
-type TranslatedPacket = (Option<Bytes>, Vec<Bytes>);
+pub(crate) type TranslatedPacket = (Option<Bytes>, Vec<Bytes>);
+
+pub(crate) struct DeferredPlayPacket {
+    pub(crate) data: Bytes,
+    pending_bytes: Arc<AtomicUsize>,
+    reserved: usize,
+}
+
+impl Drop for DeferredPlayPacket {
+    fn drop(&mut self) {
+        decrement_pending_bytes(&self.pending_bytes, self.reserved);
+    }
+}
 
 fn retains_tag_values(mut bytes: &[u8], expected: &[String]) -> bool {
     use sculith_protocol::bedrock::client::available_commands::{CAvailableCommands, arg_flags};
@@ -348,6 +362,21 @@ pub fn split_raw_packet(packet_data: &Bytes) -> Option<(u16, Bytes)> {
     Some((packet_id, payload))
 }
 
+fn matches_player_spawn(frame: &Bytes, spawn: &CAddPlayer) -> bool {
+    let Some((packet_id, payload)) = split_raw_packet(frame) else {
+        return false;
+    };
+    if packet_id != CAddPlayer::PACKET_ID as u16 {
+        return false;
+    }
+    let mut data = payload.as_ref();
+    CAddPlayer::read(&mut data).is_ok_and(|parsed| {
+        data.is_empty()
+            && parsed.uuid == spawn.uuid
+            && parsed.target_runtime_id.0 == spawn.target_runtime_id.0
+    })
+}
+
 struct CursorDrag {
     screen: Weak<std::sync::Mutex<dyn ScreenHandler>>,
     world: Weak<crate::world::World>,
@@ -380,6 +409,11 @@ struct ClientActivity {
     food_use: AtomicCell<Option<item_use::FoodUseClock>>,
     food_use_metadata_dirty: AtomicBool,
     mining: std::sync::Mutex<Option<mining::MiningClock>>,
+    // Native plugins and the server enqueue updates on the same view.
+    scoreboard_hud: std::sync::OnceLock<std::sync::Mutex<Hud>>,
+    // Presence changes only need the custom board lock for personal viewers.
+    personal_scoreboard_hud: AtomicBool,
+    start_scoreboard_delivery: fn(&Arc<BedrockClient>) -> bool,
 }
 
 pub struct BedrockClient {
@@ -535,6 +569,9 @@ impl BedrockClient {
                 food_use: AtomicCell::new(None),
                 food_use_metadata_dirty: AtomicBool::new(false),
                 mining: std::sync::Mutex::default(),
+                scoreboard_hud: std::sync::OnceLock::new(),
+                personal_scoreboard_hud: AtomicBool::new(false),
+                start_scoreboard_delivery: bedrock_hud::start_delivery,
             }),
             incoming_game_packet_send: incoming_send,
             incoming_game_packet_recv: Mutex::new(Some(incoming_recv)),
@@ -1287,6 +1324,27 @@ impl BedrockClient {
         protocol == 0 || protocol == CURRENT_BEDROCK_MC_PROTOCOL
     }
 
+    pub(crate) fn scoreboard_hud(&self) -> &std::sync::OnceLock<std::sync::Mutex<Hud>> {
+        &self.activity.scoreboard_hud
+    }
+
+    pub(crate) fn has_personal_scoreboard_hud(&self) -> bool {
+        self.activity
+            .personal_scoreboard_hud
+            .load(Ordering::Acquire)
+    }
+
+    pub(crate) fn set_personal_scoreboard_hud(&self, personal: bool) {
+        self.activity
+            .personal_scoreboard_hud
+            .store(personal, Ordering::Release);
+    }
+
+    pub(crate) fn start_scoreboard_delivery(self: &Arc<Self>) -> bool {
+        // Start the worker in the executable even when a native library queues a frame.
+        (self.activity.start_scoreboard_delivery)(self)
+    }
+
     /// Serialized by the player's abilities and hunger lock.
     pub(crate) fn claim_food_drain(&self, deadline: Option<crate::server::TickDeadline>) -> bool {
         crate::server::TickDeadline::claim(&self.activity.last_food_drain, deadline)
@@ -1445,7 +1503,7 @@ impl BedrockClient {
         (Some(packet_data), Vec::new())
     }
 
-    async fn translate_outgoing_async(
+    pub(crate) async fn translate_outgoing_async(
         &self,
         packet_data: Bytes,
         observe: bool,
@@ -1480,6 +1538,16 @@ impl BedrockClient {
             return None;
         }
         Some(packet_len)
+    }
+
+    pub(crate) fn reserve_deferred_play_packet(&self, data: Bytes) -> Option<DeferredPlayPacket> {
+        // Small frames also consume a queue entry while a packet handler is pending.
+        let reserved = self.reserve_bytes(data.len().max(64))?;
+        Some(DeferredPlayPacket {
+            data,
+            pending_bytes: self.pending_bytes.clone(),
+            reserved,
+        })
     }
 
     fn queue_outgoing(&self, packet: OutgoingPacket, packet_len: usize) -> bool {
@@ -1578,11 +1646,36 @@ impl BedrockClient {
         if self.is_closed() {
             return false;
         }
-        let (packet_data, extras) = self.translate_outgoing_async(packet_data, true).await;
+        let translated = self.translate_outgoing_async(packet_data, true).await;
+        self.queue_play_translation(translated)
+    }
+
+    pub(crate) fn queue_play_translation(&self, (packet_data, extras): TranslatedPacket) -> bool {
         match packet_data {
             Some(packet_data) => self.queue_translated_packet(packet_data, extras),
             None => self.queue_extra_packets(extras),
         }
+    }
+
+    pub(crate) fn try_enqueue_player_spawn(&self, spawn: &CAddPlayer) -> bool {
+        if self.is_closed() {
+            return false;
+        }
+        let Ok(packet_data) = self.serialize_packet(spawn) else {
+            return false;
+        };
+        let translated = self.translate_outgoing(packet_data.clone(), true);
+        let mut frames = translated.0.iter().chain(&translated.1);
+        let has_spawn = if self.is_current_protocol() {
+            frames.any(|frame| {
+                (frame.as_ptr() == packet_data.as_ptr() && frame.len() == packet_data.len())
+                    || matches_player_spawn(frame, spawn)
+            })
+        } else {
+            // The registered translator supplies the negotiated version's spawn layout.
+            frames.next().is_some()
+        };
+        self.queue_play_translation(translated) && has_spawn
     }
 
     /// `false` when the packet was dropped instead of queued.
@@ -1749,7 +1842,7 @@ impl BedrockClient {
     }
 
     async fn finish_close(&self) {
-        crate::world::scoreboard::bedrock_hud::forget(self);
+        bedrock_hud::forget(self);
         if let Some(server) = self.server.upgrade() {
             server.tag_completions.unsubscribe(self.id);
         }
