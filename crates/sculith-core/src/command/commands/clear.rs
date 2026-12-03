@@ -138,15 +138,13 @@ mod tests {
 
     #[test]
     fn clear_counts_the_restored_hotbar_stack_once() {
-        let equipment = Arc::new(Mutex::new(EntityEquipment::new()));
-        let inventory = PlayerInventory::new(equipment.clone(), Arc::default());
         let held = ItemStack::new(11, &Item::EMERALD);
-        inventory.set_slot(0, held.clone());
-        {
-            let mut equipment = equipment.lock().unwrap_or_else(PoisonError::into_inner);
-            equipment.put(&EquipmentSlot::MAIN_HAND, held);
-            equipment.put(&EquipmentSlot::OFF_HAND, ItemStack::new(2, &Item::EMERALD));
-        }
+        let mut restored_equipment = EntityEquipment::new();
+        restored_equipment.put(&EquipmentSlot::MAIN_HAND, held.clone());
+        restored_equipment.put(&EquipmentSlot::OFF_HAND, ItemStack::new(2, &Item::EMERALD));
+        let equipment = Arc::new(Mutex::new(restored_equipment));
+        let inventory = PlayerInventory::new(equipment.clone(), Arc::default());
+        inventory.set_slot(0, held);
 
         let predicate = ItemPredicate::Item(&Item::EMERALD);
         let (count, updates) = clear_player_inventory(&inventory, &predicate, 0);
