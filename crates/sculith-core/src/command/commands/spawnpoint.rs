@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use sculith_data::translation;
 use sculith_util::PermissionLvl;
 use sculith_util::math::position::BlockPos;
@@ -12,6 +14,7 @@ use crate::command::context::command_context::CommandContext;
 use crate::command::errors::error_types::CommandErrorType;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
+use crate::entity::player::Player;
 
 const DESCRIPTION: &str = "Sets the spawn point for a player.";
 const PERMISSION: &str = "minecraft:command.spawnpoint";
@@ -36,8 +39,9 @@ impl CommandExecutor for SpawnpointExecutor {
             SpawnpointMode::SelfDefault => {
                 let player = context
                     .source
-                    .output
-                    .as_player()
+                    .entity
+                    .clone()
+                    .and_then(|entity| Arc::downcast::<Player>(entity).ok())
                     .ok_or_else(|| ERROR_NOT_PLAYER.create_without_context())?;
                 vec![player]
             }

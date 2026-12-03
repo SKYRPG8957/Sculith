@@ -794,16 +794,7 @@ impl Server {
 
         let folder = LevelFolder::for_dimension(world_path.clone(), &dimension);
         let scoreboard = scoreboard_persistence::read(&folder.dim_folder)?;
-        let clock = WorldClockSnapshot::read(&folder.dim_folder)?.unwrap_or_else(|| {
-            let legacy = read_world_clocks(&world_path);
-            WorldClockSnapshot {
-                time_of_day: legacy
-                    .clocks
-                    .get(dimension.minecraft_name)
-                    .map_or(0, |clock| clock.total_ticks),
-                ..WorldClockSnapshot::default()
-            }
-        });
+        let saved_clock = WorldClockSnapshot::read(&folder.dim_folder)?;
         let config = &self.advanced_config.world;
         // A world can save runtime gamerule changes on unload. Seed its
         // configured rules only on its first successful opening this run.
@@ -819,6 +810,23 @@ impl Server {
                 ticking_areas,
             )
         };
+        let clock = saved_clock.unwrap_or_else(|| {
+            let legacy = read_world_clocks(&world_path);
+            let time_of_day = legacy.clocks.get(dimension.minecraft_name).map_or_else(
+                || {
+                    if dimension.minecraft_name == Dimension::OVERWORLD.minecraft_name {
+                        level_info.load().day_time
+                    } else {
+                        0
+                    }
+                },
+                |clock| clock.total_ticks,
+            );
+            WorldClockSnapshot {
+                time_of_day,
+                ..WorldClockSnapshot::default()
+            }
+        });
         let world = self.open_world(
             world_path.clone(),
             level_info,

@@ -1,6 +1,9 @@
 use std::{
     collections::VecDeque,
-    sync::{Arc, Mutex, PoisonError, TryLockError},
+    sync::{
+        Arc, Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use super::World;
@@ -10,7 +13,7 @@ use sculith_protocol::java::client::play::{CGameEvent, GameEvent};
 use sculith_util::math::vector3::Vector3;
 use sculith_world::world_info::data_files::WeatherData;
 
-use crate::net::bedrock::BedrockClient;
+use crate::{entity::player::Player, net::bedrock::BedrockClient};
 
 // Weather timing constants
 const RAIN_DELAY_MIN: i32 = 12_000;
@@ -69,17 +72,29 @@ impl WeatherDelta {
 
 enum WeatherUpdate {
     Changed(WeatherDelta),
-    Sync {
+    SyncBedrock {
         client: Arc<BedrockClient>,
         raining: bool,
         thundering: bool,
+    },
+    SyncJava {
+        player: Arc<Player>,
+        packets: [CGameEvent; 3],
     },
 }
 
 #[derive(Default)]
 pub(super) struct WeatherPublications {
     pending: Mutex<VecDeque<WeatherUpdate>>,
-    publisher: Mutex<()>,
+    publishing: AtomicBool,
+}
+
+struct WeatherPublisher<'a>(&'a AtomicBool);
+
+impl Drop for WeatherPublisher<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
 }
 
 impl WeatherPublications {
@@ -91,12 +106,20 @@ impl WeatherPublications {
         true
     }
 
-    pub(super) fn queue_sync(&self, client: Arc<BedrockClient>, weather: &Mutex<Weather>) {
+    pub(super) fn queue_bedrock_sync(&self, client: Arc<BedrockClient>, weather: &Mutex<Weather>) {
         let weather = weather.lock().unwrap_or_else(PoisonError::into_inner);
-        self.queue(WeatherUpdate::Sync {
+        self.queue(WeatherUpdate::SyncBedrock {
             client,
             raining: weather.raining,
             thundering: weather.thundering,
+        });
+    }
+
+    pub(super) fn queue_java_sync(&self, player: Arc<Player>, weather: &Mutex<Weather>) {
+        let weather = weather.lock().unwrap_or_else(PoisonError::into_inner);
+        self.queue(WeatherUpdate::SyncJava {
+            player,
+            packets: java_weather_snapshot(&weather),
         });
     }
 
@@ -110,7 +133,7 @@ impl WeatherPublications {
     pub(super) fn publish(&self, world: &World) {
         self.drain(|update| match update {
             WeatherUpdate::Changed(delta) => delta.publish(world),
-            WeatherUpdate::Sync {
+            WeatherUpdate::SyncBedrock {
                 client,
                 raining,
                 thundering,
@@ -126,15 +149,35 @@ impl WeatherPublications {
                     client.try_enqueue_client_packet(&bedrock_thunder_event(thundering));
                 }
             }
+            WeatherUpdate::SyncJava { player, packets } => {
+                for packet in packets {
+                    // Login and arrival are registered before the client starts simulating.
+                    // An earlier packet callback may have retired the destination membership.
+                    if player.client.closed()
+                        || !std::ptr::eq(player.world().as_ref(), world)
+                        || !world
+                            .players
+                            .load()
+                            .iter()
+                            .any(|registered| Arc::ptr_eq(registered, &player))
+                    {
+                        break;
+                    }
+                    player.try_send_client_packet(&packet);
+                }
+            }
         });
     }
 
     fn drain(&self, mut publish: impl FnMut(WeatherUpdate)) {
-        let publisher = match self.publisher.try_lock() {
-            Ok(guard) => guard,
-            Err(TryLockError::Poisoned(error)) => error.into_inner(),
-            Err(TryLockError::WouldBlock) => return,
-        };
+        if self
+            .publishing
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            return;
+        }
+        let publisher = WeatherPublisher(&self.publishing);
         loop {
             let update = {
                 let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
@@ -148,6 +191,25 @@ impl WeatherPublications {
             publish(update);
         }
     }
+}
+
+const fn java_weather_snapshot(weather: &Weather) -> [CGameEvent; 3] {
+    let rain = if weather.raining {
+        GameEvent::BeginRaining
+    } else {
+        GameEvent::EndRaining
+    };
+    [
+        CGameEvent::new(rain, 0.0),
+        CGameEvent::new(
+            GameEvent::RainLevelChange,
+            weather.rain_level.clamp(0.0, 1.0),
+        ),
+        CGameEvent::new(
+            GameEvent::ThunderLevelChange,
+            weather.thunder_level.clamp(0.0, 1.0),
+        ),
+    ]
 }
 
 pub struct Weather {
@@ -378,6 +440,27 @@ impl Clone for Weather {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn java_snapshot_sets_both_gradients_even_when_rain_has_stopped() {
+        let mut weather = Weather::new();
+        let clear = java_weather_snapshot(&weather);
+        assert_eq!(
+            clear.map(|packet| (packet.event, packet.value.to_bits())),
+            [(2, 0), (7, 0), (8, 0)]
+        );
+
+        weather.rain_level = 0.5;
+        weather.thunder_level = 0.25;
+        let fading = java_weather_snapshot(&weather);
+        assert_eq!(
+            fading.map(|packet| (packet.event, packet.value.to_bits())),
+            [(2, 0), (7, 0.5f32.to_bits()), (8, 0.25f32.to_bits()),]
+        );
+
+        weather.raining = true;
+        assert_eq!(java_weather_snapshot(&weather)[0].event, 1);
+    }
 
     #[test]
     fn edits_queued_by_a_packet_callback_publish_in_state_change_order() {

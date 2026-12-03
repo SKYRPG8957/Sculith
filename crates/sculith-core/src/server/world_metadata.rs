@@ -250,8 +250,74 @@ mod tests {
     use crate::world::scoreboard::{NoTarget, ScoreboardBuilder};
     use sculith_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig};
     use sculith_data::game_rules::{GameRule, GameRuleValue};
+    use sculith_nbt::nbt_compress::{read_gzip_compound_tag, write_gzip_compound_tag};
+    use sculith_world::world_info::{anvil::LEVEL_DAT_FILE_NAME, clock::WorldClockSnapshot};
+    use std::fs::{self, File};
     use std::sync::{Mutex, PoisonError, mpsc};
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn named_overworld_restores_legacy_day_time_before_writing_its_clock()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let main = folder.path().join("world");
+        let arena = main.join("arena");
+        let mut info = LevelData::default_with_preset(Seed(7), "flat");
+        info.day_time = 4_250;
+        AnvilLevelInfo.write_world_info(&info, &main)?;
+        AnvilLevelInfo.write_world_info(&info, &arena)?;
+
+        let legacy_file = arena.join(LEVEL_DAT_FILE_NAME);
+        let mut root = read_gzip_compound_tag(File::open(&legacy_file)?)?;
+        let mut data = root
+            .get_compound("Data")
+            .cloned()
+            .ok_or_else(|| io::Error::other("Missing Data in test level.dat"))?;
+        data.put_long("DayTime", 16_300);
+        root.put_compound("Data", data);
+        write_gzip_compound_tag(root, File::create(legacy_file)?)?;
+        fs::remove_file(minecraft_data_dir(&arena).join("world_clocks.dat"))?;
+
+        let basic = BasicConfiguration {
+            default_level_name: main.to_string_lossy().into_owned(),
+            allow_nether: false,
+            allow_end: false,
+            ..Default::default()
+        };
+        let mut config = AdvancedConfiguration::default();
+        config.networking.bedrock.enabled = false;
+        let server = Server::new(
+            basic,
+            config,
+            TelemetryConfig::default(),
+            VanillaData::default(),
+            Vec::new(),
+        )
+        .await?;
+
+        let primary = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let world = server.try_create_world("arena".into(), Dimension::OVERWORLD)?;
+        assert_eq!(primary.get_time_of_day(), 4_250);
+        assert_eq!(world.get_time_of_day(), 16_300);
+        server
+            .unload_world("arena")
+            .await
+            .map_err(io::Error::other)?;
+
+        let clock = WorldClockSnapshot::read(&world.level.level_folder.dim_folder)?;
+        assert_eq!(clock.map(|clock| clock.time_of_day), Some(16_300));
+        WorldClockSnapshot {
+            time_of_day: 18_500,
+            ..WorldClockSnapshot::default()
+        }
+        .write(&world.level.level_folder.dim_folder)?;
+
+        let world = server.try_create_world("arena".into(), Dimension::OVERWORLD)?;
+        assert_eq!(world.get_time_of_day(), 18_500);
+        assert_eq!(primary.get_time_of_day(), 4_250);
+        server.shutdown().await;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn spawn_properties_seed_world_rules_once_per_server_run()

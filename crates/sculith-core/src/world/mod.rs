@@ -3745,7 +3745,13 @@ impl World {
 
     pub(crate) fn sync_bedrock_weather(&self, client: &Arc<BedrockClient>) {
         self.weather_publications
-            .queue_sync(client.clone(), &self.weather);
+            .queue_bedrock_sync(client.clone(), &self.weather);
+        self.weather_publications.publish(self);
+    }
+
+    fn sync_java_weather(&self, player: &Arc<Player>) {
+        self.weather_publications
+            .queue_java_sync(player.clone(), &self.weather);
         self.weather_publications.publish(self);
     }
 
@@ -4672,33 +4678,7 @@ impl World {
             ))
             .await;
 
-        // Send initial weather state
-        let (is_raining, rain_level, thunder_level) = {
-            let weather = self
-                .weather
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            (
-                weather.raining,
-                weather.rain_level.clamp(0.0, 1.0),
-                weather.thunder_level.clamp(0.0, 1.0),
-            )
-        };
-        if is_raining {
-            client
-                .enqueue_client_packet(&CGameEvent::new(GameEvent::BeginRaining, 0.0))
-                .await;
-
-            client
-                .enqueue_client_packet(&CGameEvent::new(GameEvent::RainLevelChange, rain_level))
-                .await;
-            client
-                .enqueue_client_packet(&CGameEvent::new(
-                    GameEvent::ThunderLevelChange,
-                    thunder_level,
-                ))
-                .await;
-        }
+        self.sync_java_weather(player);
 
         let player_bossbars = server
             .bossbars
@@ -4811,6 +4791,7 @@ impl World {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .init_client(client);
+                self.sync_java_weather(player);
             }
             ClientPlatform::Bedrock(client) => {
                 self.sync_bedrock_game_rules(client);
