@@ -34,7 +34,7 @@ To roll back, stop the new server, put the saved executable back at `sculith.exe
 
 ## Building the Package
 
-For other revisions, the manual GitHub Actions workflow builds the selected revision on Windows with the locked Rust dependencies. It smoke-tests the extracted archive and uploads a CI artifact for 14 days. Extract the Actions download to get the server ZIP and checksum. The server archive includes the source revision, corresponding source link, and license notices. [Package Windows workflow](https://github.com/SKYRPG8957/Sculith/actions/workflows/package-windows.yml)
+For other revisions, the manual GitHub Actions workflow builds the selected revision on Windows with the locked Rust dependencies. It smoke-tests the extracted archive and checks that the server can load a native Rust test plugin and reopen its saved world after a restart. It uploads a CI artifact for 14 days. Extract the Actions download to get the server ZIP and checksum. The server archive includes the source revision, corresponding source link, and license notices. [Package Windows workflow](https://github.com/SKYRPG8957/Sculith/actions/workflows/package-windows.yml)
 
 Create a draft targeting the successful build's exact commit. Use `vX.Y.Z` for a stable release or `vX.Y.Z-alpha.N` with the prerelease flag for an alpha. Run [Attach Windows Release](https://github.com/SKYRPG8957/Sculith/actions/workflows/attach-windows-alpha.yml) with the package run ID and draft tag. Publish the draft once the verified ZIP and checksum appear under Assets.
 

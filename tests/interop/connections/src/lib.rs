@@ -31,8 +31,13 @@ use sculith_core::{
     server::Server,
 };
 use sculith_data::{
-    Block, data_component_impl::EquipmentSlot, dimension::Dimension, entity::EntityType,
-    item::Item, item_stack::ItemStack,
+    Block,
+    data_component_impl::EquipmentSlot,
+    dimension::Dimension,
+    entity::EntityType,
+    game_rules::{GameRule, GameRuleValue},
+    item::Item,
+    item_stack::ItemStack,
 };
 use sculith_inventory::screen_handler::ScreenHandler;
 use sculith_protocol::{
@@ -74,8 +79,8 @@ impl Plugin for Connections {
     fn on_load(&self, context: Arc<Context>) -> PluginFuture<'_, Result<(), String>> {
         Box::pin(async move {
             context.init_log();
-            if std::env::var_os("SCULITH_INTEROP_NATIVE_WORLD").is_some() {
-                return check_native_world(&context).await;
+            if let Some(phase) = std::env::var_os("SCULITH_INTEROP_NATIVE_WORLD") {
+                return check_native_world(&context, phase == "restore").await;
             }
             if let Some(directory) = std::env::var_os("SCULITH_INTEROP_RECONNECT_FENCE") {
                 return player_reconnect::register(&context, directory.into());
@@ -164,7 +169,7 @@ impl Plugin for Connections {
     }
 }
 
-async fn check_native_world(context: &Context) -> Result<(), String> {
+async fn check_native_world(context: &Context, restoring: bool) -> Result<(), String> {
     let name = "interop-native-world";
     let server = &context.server;
     let timelines = "#sculith:interop_native_world";
@@ -204,7 +209,32 @@ async fn check_native_world(context: &Context) -> Result<(), String> {
     if floor != Some(Block::BEDROCK.default_state.id) {
         return Err(format!("The named world's terrain was missing: {floor:?}"));
     }
-    context.log("PROBE_NATIVE_WORLD_READY");
+
+    let rule = GameRule::KeepInventory;
+    let initial = world.get_game_rule(&rule);
+    if !matches!(&initial, GameRuleValue::Bool(value) if *value == restoring) {
+        return Err(format!(
+            "Named world keep_inventory was {initial}, expected {restoring} before writes"
+        ));
+    }
+    if !restoring {
+        world.set_game_rule(&rule, GameRuleValue::Bool(true));
+    }
+    let named_rule = world.get_game_rule(&rule);
+    let primary_rule = primary.get_game_rule(&rule);
+    if !matches!(
+        (&named_rule, &primary_rule),
+        (GameRuleValue::Bool(true), GameRuleValue::Bool(false))
+    ) {
+        return Err(format!(
+            "Expected independent keep_inventory rules, found named={named_rule} primary={primary_rule}"
+        ));
+    }
+    context.log(if restoring {
+        "PROBE_NATIVE_WORLD_RESTORED"
+    } else {
+        "PROBE_NATIVE_WORLD_READY"
+    });
     Ok(())
 }
 
