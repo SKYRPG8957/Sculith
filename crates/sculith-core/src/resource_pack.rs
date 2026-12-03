@@ -3,7 +3,7 @@
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
     fs::File,
-    io::{self, Read},
+    io,
     net::IpAddr,
     path::PathBuf,
     sync::{Arc, Mutex, RwLock, TryLockError, Weak},
@@ -199,8 +199,14 @@ fn open_local_bedrock_pack(pack: &BedrockPack) -> io::Result<(PathBuf, File)> {
     Ok((path, file))
 }
 
+#[expect(
+    clippy::verbose_file_reads,
+    reason = "read from the same file handle that was validated"
+)]
 pub(crate) async fn read_local_bedrock_pack(pack: BedrockPack) -> io::Result<(Arc<[u8]>, Vec<u8>)> {
     tokio::task::spawn_blocking(move || {
+        use std::io::Read;
+
         let (_, mut file) = open_local_bedrock_pack(&pack)?;
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
