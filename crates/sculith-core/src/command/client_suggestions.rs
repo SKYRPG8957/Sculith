@@ -861,7 +861,10 @@ fn append_bedrock_argument(
                 name,
                 "SoundEvent" | "PlacedFeature" | "TemplatePool" | "StructureTemplate"
             )
-            || matches!(argument, ArgumentType::Particle | ArgumentType::Dimension)
+            || matches!(
+                argument,
+                ArgumentType::Particle | ArgumentType::Dimension | ArgumentType::Swizzle
+            )
         {
             ctx.text_registry_symbols.insert(symbol);
         }
@@ -1005,8 +1008,12 @@ mod tests {
 
     use sculith_command::{
         argument_builder::{ArgumentBuilder, argument, command, literal},
-        argument_types::core::bool::BoolArgumentType,
+        argument_types::{
+            argument_type::ArgumentType as ServerArgumentType,
+            coordinates::swizzle::SwizzleArgumentType, core::bool::BoolArgumentType,
+        },
         context::command_context::CommandContext,
+        string_reader::StringReader,
     };
     use sculith_data::item::Item;
     use sculith_util::PermissionLvl;
@@ -1132,6 +1139,65 @@ mod tests {
                         .all(|param| param.parse_symbol == relative_value)
             }));
         }
+        Ok(())
+    }
+
+    fn assert_align_suggestions(
+        stock: &CAvailableCommands,
+        execute: &CommandData,
+        chain_index: u32,
+    ) -> io::Result<()> {
+        let enum_flags = arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_ENUM;
+        let swizzle_index = stock
+            .enum_data
+            .iter()
+            .position(|data| data.name == "SculithSwizzle")
+            .ok_or_else(|| io::Error::other("missing Bedrock swizzle choices"))?;
+        let swizzle_symbol = enum_flags | swizzle_index as u32;
+        let expected = BTreeSet::from([
+            "x", "xy", "xyz", "xz", "xzy", "y", "yx", "yxz", "yz", "yzx", "z", "zx", "zxy", "zy",
+            "zyx",
+        ]);
+        assert_eq!(choices(stock, swizzle_symbol), expected);
+        for axes in expected {
+            let mut reader = StringReader::new(axes);
+            assert!(
+                ServerArgumentType::<CommandSource>::parse(&SwizzleArgumentType, &mut reader)
+                    .is_ok()
+            );
+            assert!(!reader.can_read_char());
+        }
+
+        let chain_symbol =
+            arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_CHAINED_COMMAND | chain_index;
+        let mut axes_symbols = BTreeSet::new();
+        for overload in execute.overloads.iter().filter(|overload| {
+            overload
+                .parameter_data
+                .first()
+                .is_some_and(|param| param.name == "align")
+        }) {
+            let [align, axes, chain] = overload.parameter_data.as_slice() else {
+                return Err(io::Error::other("expected align, axes and chained command"));
+            };
+            assert!(overload.is_chaining);
+            assert_eq!(
+                choices(stock, align.parse_symbol),
+                BTreeSet::from(["align"])
+            );
+            assert_eq!(
+                (axes.name.as_str(), axes.is_optional, axes.options),
+                ("axes", false, 0)
+            );
+            assert_eq!(chain.parse_symbol, chain_symbol);
+            assert!(!chain.is_optional);
+            assert_eq!(chain.options, param_options::AS_CHAINED_COMMAND);
+            assert!(axes_symbols.insert(axes.parse_symbol));
+        }
+        assert_eq!(
+            axes_symbols,
+            BTreeSet::from([TEXT_PARAMETER, swizzle_symbol])
+        );
         Ok(())
     }
 
@@ -1570,11 +1636,12 @@ mod tests {
             return Err(io::Error::other("expected the execute chain"));
         };
         let subcommands = &stock.chained_subcommand_data[*chain as usize].subcommand_values;
-        for name in ["as", "run"] {
+        for name in ["align", "as", "run"] {
             assert!(subcommands.iter().any(|relationship| {
                 stock.chained_subcommand_values[relationship.index.0 as usize] == name
             }));
         }
+        assert_align_suggestions(stock, execute, *chain)?;
 
         let gamerule = advertised(stock, "gamerule")?;
         let [query, set_boolean, set_integer] = gamerule.overloads.as_slice() else {

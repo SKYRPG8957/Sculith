@@ -83,6 +83,14 @@ static ATTRIBUTES: LazyLock<Vec<String>> =
     LazyLock::new(|| identifiers(Attributes::ALL.iter().map(|attribute| attribute.name)));
 static ANCHORS: LazyLock<Vec<String>> =
     LazyLock::new(|| ["eyes", "feet"].into_iter().map(str::to_owned).collect());
+static SWIZZLES: LazyLock<Vec<String>> = LazyLock::new(|| {
+    [
+        "x", "xy", "xyz", "xz", "xzy", "y", "yx", "yxz", "yz", "yzx", "z", "zx", "zxy", "zy", "zyx",
+    ]
+    .into_iter()
+    .map(str::to_owned)
+    .collect()
+});
 static ITEM_SLOTS: LazyLock<Vec<String>> = LazyLock::new(|| {
     SLOT_RANGE_SINGLE_SLOT_NAMES
         .into_iter()
@@ -139,6 +147,7 @@ pub(super) fn choices(argument: &ArgumentType) -> Option<(&'static str, &'static
         ArgumentType::Gamemode => ("GameMode", GAMEMODES.as_slice()),
         ArgumentType::Dimension => ("Dimension", DIMENSIONS.as_slice()),
         ArgumentType::EntityAnchor => ("EntityAnchor", ANCHORS.as_slice()),
+        ArgumentType::Swizzle => ("SculithSwizzle", SWIZZLES.as_slice()),
         ArgumentType::Feature => ("PlacedFeature", PLACED_FEATURES.as_slice()),
         ArgumentType::Resource { identifier } | ArgumentType::ResourceKey { identifier } => {
             match (identifier.namespace(), identifier.path()) {
