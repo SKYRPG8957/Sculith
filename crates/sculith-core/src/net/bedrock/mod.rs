@@ -103,14 +103,18 @@ use crate::{
         Server,
         player_commands::{PlayerCommandIngress, submit_inbound_player_command},
     },
-    world::scoreboard::{
-        ScoreboardCompletion,
-        bedrock_hud::{self, Hud},
-        holder_completions,
+    world::{
+        scoreboard::{
+            ScoreboardCompletion,
+            bedrock_hud::{self, Hud},
+            holder_completions,
+        },
+        ticking_area_completions,
     },
 };
 use arc_swap::{ArcSwap, ArcSwapOption};
 use sculith_protocol::{bedrock::server::login::ClientData, codec::var_uint::VarUInt};
+use sculith_util::PermissionLvl;
 use sculith_util::math::vector2::Vector2;
 use sculith_util::version::BedrockMinecraftVersion;
 use sculith_world::{CURRENT_BEDROCK_MC_PROTOCOL, level::SyncChunk};
@@ -281,10 +285,18 @@ struct TrackedTerrain<'a> {
     deliveries: Option<&'a [TerrainDelivery]>,
 }
 
-fn retains_queued_score_holder_choices(
+pub(crate) struct CommandCatalogChoices<'a> {
+    pub(crate) tag_values: Option<&'a [String]>,
+    pub(crate) holder_values: Option<&'a [String]>,
+    pub(crate) ticking_area_names: bool,
+    pub(crate) permission: PermissionLvl,
+}
+
+fn retains_queued_command_choices(
     original: &Bytes,
     translated: &Bytes,
     extras: &[Bytes],
+    enum_name: &str,
     expected: &[String],
 ) -> bool {
     let catalog = extras
@@ -296,11 +308,7 @@ fn retains_queued_score_holder_choices(
         })
         .unwrap_or(translated);
     (catalog.as_ptr() == original.as_ptr() && catalog.len() == original.len())
-        || retains_command_choices(
-            catalog.as_ref(),
-            ScoreboardCompletion::Holder.name(),
-            expected,
-        )
+        || retains_command_choices(catalog.as_ref(), enum_name, expected)
 }
 
 impl TrackedTerrain<'_> {
@@ -1341,6 +1349,7 @@ impl BedrockClient {
     pub fn clear_player(&self) {
         self.player.store(Arc::new(None));
         holder_completions::unsubscribe(self);
+        ticking_area_completions::unsubscribe(self);
     }
 
     pub(crate) fn is_current_protocol(&self) -> bool {
@@ -1712,9 +1721,7 @@ impl BedrockClient {
         packet_data: Bytes,
         server: &Server,
         connection: &Arc<crate::net::ClientPlatform>,
-        tag_values: Option<&[String]>,
-        holder_values: Option<&[String]>,
-        permission: sculith_util::PermissionLvl,
+        choices: &CommandCatalogChoices<'_>,
     ) -> bool {
         if !self.is_current_protocol() {
             return self.try_enqueue_packet_data(packet_data);
@@ -1723,45 +1730,63 @@ impl BedrockClient {
             return false;
         }
         let (translated, extras) = self.translate_outgoing(packet_data.clone(), true);
-        let Some(translated) = translated else {
-            server.tag_completions.unsubscribe(self.id);
-            holder_completions::unsubscribe(self);
-            return self.queue_extra_packets(extras);
-        };
-        let unchanged =
-            translated.as_ptr() == packet_data.as_ptr() && translated.len() == packet_data.len();
         // A packet observer can replace the catalog or take over the dynamic choices.
-        let tag_values = tag_values.filter(|values| {
-            unchanged
-                || retains_command_choices(
-                    translated.as_ref(),
-                    crate::server::tag_completions::TAG_VALUES_ENUM_NAME,
-                    values,
-                )
+        let tag_values = choices.tag_values.filter(|values| {
+            translated.as_ref().is_some_and(|catalog| {
+                (catalog.as_ptr() == packet_data.as_ptr() && catalog.len() == packet_data.len())
+                    || retains_command_choices(
+                        catalog.as_ref(),
+                        crate::server::tag_completions::TAG_VALUES_ENUM_NAME,
+                        values,
+                    )
+            })
         });
-        let has_holders = holder_values.is_some_and(|values| {
-            retains_queued_score_holder_choices(&packet_data, &translated, &extras, values)
-        });
-        if has_holders
+        let retains = |name: &str, values: &[String]| {
+            translated.as_ref().is_some_and(|catalog| {
+                retains_queued_command_choices(&packet_data, catalog, &extras, name, values)
+            })
+        };
+        let has_holders = choices
+            .holder_values
+            .is_some_and(|values| retains(ScoreboardCompletion::Holder.name(), values));
+        let has_names =
+            choices.ticking_area_names && retains(ticking_area_completions::ENUM_NAME, &[]);
+        if (has_holders || has_names)
             && self
                 .player
                 .load()
                 .as_deref()
-                .is_none_or(|player| player.permission_lvl.load() != permission)
+                .is_none_or(|player| player.permission_lvl.load() != choices.permission)
         {
             return false;
         }
-        server
-            .tag_completions
-            .queue_catalog(connection, self, tag_values, || {
-                if let Some(client) = connection.bedrock() {
-                    holder_completions::queue_catalog(client, has_holders, permission, || {
-                        self.queue_translated_packet(translated, extras)
-                    })
-                } else {
-                    self.queue_translated_packet(translated, extras)
-                }
-            })
+        let client = connection.bedrock();
+        // A late observer cancellation must pass the permission check before replacing subscriptions.
+        let enqueue_packets = || match translated {
+            Some(catalog) => self.queue_translated_packet(catalog, extras),
+            None => self.queue_extra_packets(extras),
+        };
+        let enqueue = || {
+            server
+                .tag_completions
+                .queue_catalog(connection, self, tag_values, || {
+                    if let Some(client) = client {
+                        holder_completions::queue_catalog(
+                            client,
+                            has_holders,
+                            choices.permission,
+                            enqueue_packets,
+                        )
+                    } else {
+                        enqueue_packets()
+                    }
+                })
+        };
+        if let Some(client) = client {
+            ticking_area_completions::queue_catalog(client, has_names, choices.permission, enqueue)
+        } else {
+            enqueue()
+        }
     }
 
     /// Like [`Self::try_enqueue_packet_data`] without firing `PacketSentEvent` on current-version
@@ -1895,6 +1920,7 @@ impl BedrockClient {
     async fn finish_close(&self) {
         bedrock_hud::forget(self);
         holder_completions::unsubscribe(self);
+        ticking_area_completions::unsubscribe(self);
         if let Some(server) = self.server.upgrade() {
             server.tag_completions.unsubscribe(self.id);
         }
@@ -2399,23 +2425,26 @@ mod tests {
         };
         let original = make_catalog(ScoreboardCompletion::Holder.name())?;
         let replacement = make_catalog("PluginHolderChoices")?;
-        assert!(retains_queued_score_holder_choices(
+        assert!(retains_queued_command_choices(
             &original,
             &original,
             &[],
+            ScoreboardCompletion::Holder.name(),
             &[]
         ));
-        assert!(!retains_queued_score_holder_choices(
+        assert!(!retains_queued_command_choices(
             &original,
             &original,
             std::slice::from_ref(&replacement),
+            ScoreboardCompletion::Holder.name(),
             &[],
         ));
         let last = make_catalog(ScoreboardCompletion::Holder.name())?;
-        assert!(retains_queued_score_holder_choices(
+        assert!(retains_queued_command_choices(
             &original,
             &original,
             &[replacement, last, Bytes::new()],
+            ScoreboardCompletion::Holder.name(),
             &[],
         ));
         Ok(())

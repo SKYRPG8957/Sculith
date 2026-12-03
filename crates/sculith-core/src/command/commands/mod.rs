@@ -88,6 +88,7 @@ mod tellraw;
 mod test;
 mod tick;
 mod tickingarea;
+pub(crate) use tickingarea::TickingAreaNameArgumentType;
 mod time;
 mod title;
 pub(crate) mod tps;

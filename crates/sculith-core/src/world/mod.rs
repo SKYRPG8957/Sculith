@@ -58,6 +58,7 @@ use regional_actors::RegionalActors;
 pub(crate) use regional_actors::actor_deadline;
 pub mod stopwatches;
 mod tick_regions;
+pub(crate) mod ticking_area_completions;
 pub(crate) mod ticking_areas;
 pub(crate) use tick_regions::{RegionChunks, RegionId, RegionLayout};
 pub mod time;
@@ -916,15 +917,20 @@ impl World {
         self.level.shutdown_with_clock(Some(clock)).await;
 
         let writer = self.custom_data_file.lock_files().await;
-        // Unload saves before closing admission so a failed write remains retryable.
+        // An explicit unload has already saved this world while closing admission.
         let was_open = std::mem::take(
             &mut *self
                 .player_admission
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
-        if was_open && let Err(err) = self.save_scoreboard(writer).await {
-            error!(%err, dimension = self.dimension.minecraft_name, "Failed to save scoreboard on world shutdown");
+        if was_open {
+            if let Err(err) = self.save_ticking_areas().await {
+                error!(%err, world = %self.level.level_folder.root_folder.display(), "Failed to save ticking areas on world shutdown");
+            }
+            if let Err(err) = self.save_scoreboard(writer).await {
+                error!(%err, dimension = self.dimension.minecraft_name, "Failed to save scoreboard on world shutdown");
+            }
         }
     }
 
@@ -2546,7 +2552,7 @@ impl World {
         };
 
         if autosave {
-            self.queue_scoreboard_autosave();
+            self.queue_world_metadata_autosave();
         }
 
         let (should_reset_weather, weather_cycle_enabled) = self.edit_weather(|weather| {
@@ -4792,6 +4798,7 @@ impl World {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .send_command_completions(self, client);
+                ticking_area_completions::send_current(self, client);
                 if let Some(server) = self.server.upgrade() {
                     server.tag_completions.send_current(client);
                 }
@@ -5444,11 +5451,34 @@ impl World {
         self.check_unload_admission(*admission, name)
     }
 
-    pub(crate) async fn close_with_scoreboard_save(&self, name: &str) -> Result<(), String> {
+    pub(crate) async fn close_for_unload(&self, name: &str) -> Result<(), String> {
+        struct AdmissionRollback<'a> {
+            admission: &'a std::sync::Mutex<bool>,
+            committed: bool,
+        }
+
+        impl Drop for AdmissionRollback<'_> {
+            fn drop(&mut self) {
+                if !self.committed {
+                    *self
+                        .admission
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+                }
+            }
+        }
+
         let writer = self.custom_data_file.lock_files().await;
-        self.check_player_admission_for_unload(name)?;
+        self.close_player_admission(name)?;
+        // Commands routed from other worlds can edit ticking areas without this world's simulation owner.
+        let mut rollback = AdmissionRollback {
+            admission: &self.player_admission,
+            committed: false,
+        };
+        self.save_ticking_areas().await?;
         let _writer = self.save_scoreboard(writer).await?;
-        self.close_player_admission(name)
+        rollback.committed = true;
+        Ok(())
     }
 
     pub(crate) fn close_player_admission(&self, name: &str) -> Result<(), String> {
@@ -8558,7 +8588,7 @@ impl World {
         .map_err(|err| format!("World scoreboard save task failed: {err}"))?
     }
 
-    fn queue_scoreboard_autosave(self: &Arc<Self>) {
+    fn queue_world_metadata_autosave(self: &Arc<Self>) {
         let (Some(server), Some(writer)) = (
             self.server.upgrade(),
             self.custom_data_file.try_lock_files(),
@@ -8567,7 +8597,13 @@ impl World {
         };
         let world = self.clone();
         server.spawn_task(async move {
-            if world.is_open() && let Err(err) = world.save_scoreboard(writer).await {
+            if !world.is_open() {
+                return;
+            }
+            if let Err(err) = world.save_ticking_areas().await {
+                error!(%err, world = %world.level.level_folder.root_folder.display(), "Failed to autosave ticking areas");
+            }
+            if let Err(err) = world.save_scoreboard(writer).await {
                 error!(%err, dimension = world.dimension.minecraft_name, "Failed to autosave world scoreboard");
             }
         });

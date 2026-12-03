@@ -899,7 +899,7 @@ impl Server {
         self.save_independent_world_info(&world_to_unload)
             .await
             .map_err(|error| format!("Failed to save world '{name}': {error}"))?;
-        world_to_unload.close_with_scoreboard_save(name).await?;
+        world_to_unload.close_for_unload(name).await?;
         world_to_unload.shutdown().await;
         world_to_unload.unload().await;
         for actor in world_to_unload.entities.load().iter() {

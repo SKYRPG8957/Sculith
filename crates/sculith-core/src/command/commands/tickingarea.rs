@@ -1,5 +1,6 @@
 use std::sync::LazyLock;
 
+use sculith_protocol::java::client::play::SuggestionProviders;
 use sculith_util::{
     PermissionLvl,
     math::vector2::Vector2,
@@ -9,12 +10,15 @@ use sculith_util::{
 
 use crate::{
     command::{
+        CommandSource,
         argument_builder::{ArgumentBuilder, RequiredArgumentBuilder, argument, command, literal},
         argument_types::{
+            argument_type::{ArgumentType, JavaClientArgumentType},
             coordinates::block_pos::BlockPosArgumentType,
             core::{
                 bool::BoolArgumentType, integer::IntegerArgumentType, string::StringArgumentType,
             },
+            tag_name::quote_command_string,
         },
         context::command_context::CommandContext,
         errors::{command_syntax_error::CommandSyntaxError, error_types::CommandErrorType},
@@ -22,6 +26,8 @@ use crate::{
             CommandExecutor, CommandExecutorResult, detached::CommandDetachedNode,
             dispatcher::CommandDispatcher,
         },
+        string_reader::StringReader,
+        suggestion::suggestions::{Suggestions, SuggestionsBuilder},
     },
     world::ticking_areas::{AreaSelection, AreaShape, MAX_AREAS, TickingArea},
 };
@@ -127,6 +133,63 @@ impl Target {
             Self::Position => AreaSelection::Column(column(context, "position")?),
             Self::All => AreaSelection::All,
         })
+    }
+}
+
+/// A quoted or unquoted name used to select an existing ticking area.
+pub struct TickingAreaNameArgumentType;
+
+impl ArgumentType<CommandSource> for TickingAreaNameArgumentType {
+    type Item = String;
+
+    fn parse(&self, reader: &mut StringReader) -> Result<Self::Item, CommandSyntaxError> {
+        ArgumentType::<CommandSource>::parse(&StringArgumentType::QuotablePhrase, reader)
+    }
+
+    fn client_side_parser(&self) -> JavaClientArgumentType {
+        ArgumentType::<CommandSource>::client_side_parser(&StringArgumentType::QuotablePhrase)
+    }
+
+    fn override_suggestion_providers(&self) -> Option<SuggestionProviders> {
+        Some(SuggestionProviders::AskServer)
+    }
+
+    fn examples(&self) -> Vec<String> {
+        ArgumentType::<CommandSource>::examples(&StringArgumentType::QuotablePhrase)
+    }
+
+    fn list_suggestions(
+        &self,
+        context: &CommandContext,
+        mut builder: SuggestionsBuilder,
+    ) -> Suggestions {
+        let Some(world) = &context.source.world else {
+            return builder.build();
+        };
+        let quote =
+            builder.remaining().chars().next().filter(|&character| {
+                StringReader::is_allowed_as_quoted_string_start_end(character)
+            });
+        let prefix = builder.remaining_lowercase().to_owned();
+        for name in world.ticking_area_names() {
+            if let Some(quote) = quote {
+                let encoded = quote_command_string(&name, quote);
+                if encoded.to_lowercase().starts_with(&prefix) {
+                    builder = builder.suggest(encoded);
+                }
+            } else if name.to_lowercase().starts_with(&prefix) {
+                let encoded = if name
+                    .chars()
+                    .all(StringReader::is_allowed_in_unquoted_string)
+                {
+                    name
+                } else {
+                    quote_command_string(&name, '"')
+                };
+                builder = builder.suggest(encoded);
+            }
+        }
+        builder.build_distinct()
     }
 }
 
@@ -255,7 +318,7 @@ pub(super) static TICKING_AREA_COMMAND: LazyLock<CommandDetachedNode> = LazyLock
         .then(
             literal("remove")
                 .then(
-                    argument("name", StringArgumentType::QuotablePhrase)
+                    argument("name", TickingAreaNameArgumentType)
                         .executes(RemoveArea(Target::Name)),
                 )
                 .then(
@@ -267,7 +330,7 @@ pub(super) static TICKING_AREA_COMMAND: LazyLock<CommandDetachedNode> = LazyLock
         .then(
             literal("preload")
                 .then(with_preload(
-                    argument("name", StringArgumentType::QuotablePhrase),
+                    argument("name", TickingAreaNameArgumentType),
                     Target::Name,
                 ))
                 .then(with_preload(

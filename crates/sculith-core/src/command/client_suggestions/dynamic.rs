@@ -7,7 +7,7 @@ use sculith_protocol::java::client::play::ArgumentType;
 use crate::command::CommandSource;
 use crate::data::datapack::DatapackManager;
 use crate::server::tag_completions::TAG_VALUES_ENUM_NAME;
-use crate::world::scoreboard::ScoreboardCompletion;
+use crate::world::{scoreboard::ScoreboardCompletion, ticking_area_completions};
 
 static ADVANCEMENT_CRITERIA: LazyLock<Vec<String>> = LazyLock::new(|| {
     let mut choices: Vec<_> = Advancement::get_advancements_list()
@@ -50,6 +50,7 @@ pub(super) enum Catalog {
     DamageType,
     TagValues,
     ScoreHolders,
+    TickingAreaNames,
 }
 
 pub(super) fn catalog(argument: &ArgumentType) -> Option<Catalog> {
@@ -83,6 +84,7 @@ impl Catalog {
             Self::DamageType => "DamageType",
             Self::TagValues => TAG_VALUES_ENUM_NAME,
             Self::ScoreHolders => ScoreboardCompletion::Holder.name(),
+            Self::TickingAreaNames => ticking_area_completions::ENUM_NAME,
         }
     }
 
@@ -105,6 +107,13 @@ impl Catalog {
                 return SoftEnumData {
                     enum_name,
                     enum_options: ADVANCEMENT_CRITERIA.clone(),
+                };
+            }
+            Self::TickingAreaNames => {
+                // The current world is resolved when the catalog has reached the wire queue.
+                return SoftEnumData {
+                    enum_name,
+                    enum_options: Vec::new(),
                 };
             }
             Self::Recipe => server.map_or_else(Vec::new, |server| {

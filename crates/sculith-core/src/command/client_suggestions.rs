@@ -12,7 +12,7 @@ use std::sync::Arc;
 use crate::command::{
     CommandSource,
     argument_types::{tag_name::TagNameArgumentType, template::TemplateNameArgumentType},
-    commands::AdvancementCriterionArgumentType,
+    commands::{AdvancementCriterionArgumentType, TickingAreaNameArgumentType},
     node::{
         Redirection,
         attached::{ArgumentAttachedNode, AttachedNode, NodeId},
@@ -21,7 +21,9 @@ use crate::command::{
     },
 };
 use crate::entity::player::Player;
+use crate::net::bedrock::CommandCatalogChoices;
 use crate::server::Server;
+use crate::world::ticking_area_completions;
 use sculith_command::argument_types::sound_event::sound_event_choices;
 use sculith_protocol::bedrock::client::available_commands::{
     CAvailableCommands, ChainedSubcommandData, ChainedSubcommandRelationship, CommandData,
@@ -187,6 +189,7 @@ const TEXT_PARAMETER: u32 = arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_STRI
 // Builder-only markers. Strip them before writing the catalog.
 const SCORE_HOLDER_ALTERNATIVE: u8 = 0x80;
 const ADVANCEMENT_CRITERION_ALTERNATIVE: u8 = 0x40;
+const TICKING_AREA_NAME_ALTERNATIVE: u8 = 0x20;
 const TIME_ALTERNATIVES: [u32; 4] = [
     arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_INT,
     TICKS_POSTFIX | 1,
@@ -205,24 +208,24 @@ pub fn send_bedrock_commands_packet(
     let permission = player.permission_lvl.load();
     let source = super::CommandSender::Player(player.clone()).into_source(server);
     let packet = build_bedrock_catalog(dispatcher, &source);
-    let tag_values = packet
-        .soft_enums
-        .iter()
-        .find(|choices| choices.enum_name == crate::server::tag_completions::TAG_VALUES_ENUM_NAME)
-        .map(|choices| choices.enum_options.as_slice());
-    let score_holders = packet
-        .soft_enums
-        .iter()
-        .find(|choices| choices.enum_name == dynamic::Catalog::ScoreHolders.name())
-        .map(|choices| choices.enum_options.as_slice());
+    let values = |name| {
+        packet
+            .soft_enums
+            .iter()
+            .find(|choices| choices.enum_name == name)
+            .map(|choices| choices.enum_options.as_slice())
+    };
     if let Ok(data) = bedrock_client.serialize_packet(&packet)
         && bedrock_client.try_enqueue_command_catalog(
             data,
             server,
             &player.client,
-            tag_values,
-            score_holders,
-            permission,
+            &CommandCatalogChoices {
+                tag_values: values(dynamic::Catalog::TagValues.name()),
+                holder_values: values(dynamic::Catalog::ScoreHolders.name()),
+                ticking_area_names: values(ticking_area_completions::ENUM_NAME).is_some(),
+                permission,
+            },
         )
     {
         let world = player.world();
@@ -232,6 +235,7 @@ pub fn send_bedrock_commands_packet(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .send_command_completions(&world, bedrock_client);
+        ticking_area_completions::send_current(&world, bedrock_client);
     }
 }
 
@@ -374,6 +378,12 @@ fn build_bedrock_catalog(
             &mut ctx,
             ADVANCEMENT_CRITERION_ALTERNATIVE,
             dynamic::Catalog::AdvancementCriteria,
+        );
+        add_completion_overloads(
+            &mut overloads,
+            &mut ctx,
+            TICKING_AREA_NAME_ALTERNATIVE,
+            dynamic::Catalog::TickingAreaNames,
         );
 
         commands.push(CommandData {
@@ -788,14 +798,19 @@ fn append_attached_bedrock_argument(
         });
         return;
     }
-    if argument.as_any().is::<AdvancementCriterionArgumentType>()
-        && supports_current_bedrock_catalog(ctx.source)
-    {
+    let alternative = if argument.as_any().is::<AdvancementCriterionArgumentType>() {
+        ADVANCEMENT_CRITERION_ALTERNATIVE
+    } else if argument.as_any().is::<TickingAreaNameArgumentType>() {
+        TICKING_AREA_NAME_ALTERNATIVE
+    } else {
+        0
+    };
+    if alternative != 0 && supports_current_bedrock_catalog(ctx.source) {
         params.push(ParamData {
             name: arg.meta.name.to_string(),
             parse_symbol: bedrock_param_type(&argument.client_side_parser(), ctx),
             is_optional: false,
-            options: ADVANCEMENT_CRITERION_ALTERNATIVE,
+            options: alternative,
         });
         return;
     }
@@ -1448,6 +1463,46 @@ mod tests {
         Ok(())
     }
 
+    fn assert_ticking_area_names(stock: &CAvailableCommands, projected: bool) -> io::Result<()> {
+        let projected_catalog = stock
+            .soft_enums
+            .iter()
+            .enumerate()
+            .find(|(_, data)| data.enum_name == ticking_area_completions::ENUM_NAME);
+        assert_eq!(projected_catalog.is_some(), projected);
+        let forms = [("remove", false), ("preload", false), ("preload", true)];
+        let mut expected = BTreeSet::from(forms.map(|(verb, value)| (verb, value, TEXT_PARAMETER)));
+        if let Some((index, data)) = projected_catalog {
+            assert!(data.enum_options.is_empty());
+            let symbol = arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_SOFT_ENUM | index as u32;
+            expected.extend(forms.map(|(verb, value)| (verb, value, symbol)));
+        }
+        let mut actual = BTreeSet::new();
+        for overload in &advertised(stock, "tickingarea")?.overloads {
+            let [verb, name, rest @ ..] = overload.parameter_data.as_slice() else {
+                continue;
+            };
+            if name.name != "name" || !matches!(verb.name.as_str(), "remove" | "preload") {
+                continue;
+            }
+            assert!(!name.is_optional && name.options == 0);
+            match rest {
+                [] => {}
+                [value] => {
+                    assert_eq!(value.name, "preload");
+                    assert_eq!(
+                        choices(stock, value.parse_symbol),
+                        BTreeSet::from(["false", "true"])
+                    );
+                }
+                _ => return Err(io::Error::other("unexpected ticking area name arguments")),
+            }
+            assert!(actual.insert((verb.name.as_str(), !rest.is_empty(), name.parse_symbol)));
+        }
+        assert_eq!(actual, expected);
+        Ok(())
+    }
+
     fn assert_tag_suggestions(
         stock: &CAvailableCommands,
         supports_tag_values: bool,
@@ -1688,6 +1743,7 @@ mod tests {
         assert_place_choices(stock)?;
         assert_dynamic_choices(stock)?;
         assert_advancement_criteria(stock, true)?;
+        assert_ticking_area_names(stock, true)?;
         assert_tag_suggestions(stock, true)?;
         assert_score_holder_targets(stock)?;
         Ok(())
@@ -1787,6 +1843,7 @@ mod tests {
             .store(previous_protocol, std::sync::atomic::Ordering::Relaxed);
         assert_tag_suggestions(&legacy, false)?;
         assert_advancement_criteria(&legacy, false)?;
+        assert_ticking_area_names(&legacy, false)?;
         assert!(
             !legacy
                 .soft_enums
@@ -1812,12 +1869,12 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["ScoreboardObjectives", "SculithTeams"]
         );
-        assert!(
-            member_catalog
-                .commands
-                .iter()
-                .all(|command| !matches!(command.name.as_str(), "give" | "tag" | "advancement"))
-        );
+        assert!(member_catalog.commands.iter().all(|command| {
+            !matches!(
+                command.name.as_str(),
+                "give" | "tag" | "advancement" | "tickingarea"
+            )
+        }));
         assert!(
             member_catalog
                 .enum_data

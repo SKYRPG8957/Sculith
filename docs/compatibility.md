@@ -6,7 +6,7 @@ Sculith targets **Bedrock Edition 1.26.63 (protocol 2225)** and unmodified **Jav
 | --- | --- | --- | --- |
 | Joining, movement, building | Supported | Supported | Both editions join the same world and synchronize movement and block edits. |
 | World clocks and rules | Shared | Shared | Named worlds keep independent deadlines, time, weather, and game rules across transfers and reconnects. |
-| Ticking areas | Shared | Shared | Operators manage persistent areas with `/tickingarea` to keep columns loaded and simulating. |
+| Ticking areas | Shared | Shared | Operators manage persistent areas with `/tickingarea`. Both editions suggest the current world's area names for `remove` and `preload`. Changes are saved by autosave, world unload, and clean shutdown. |
 | Region execution | Partial | Partial | Active regions advance eligible block, fluid, entity, and player work on their own deadlines; complex mob AI and selected interactions run in world phases. |
 | Gameplay rules | Partial | Partial | Bedrock-first rules cover natural healing, melee combat, potions, status effects, and equipment; additional mob AI and vanilla edge cases remain incremental. |
 | Advancement progress | Shared | Shared | With advancement saving enabled, progress is stored by player UUID after logout and restored on reconnect or restart. |
