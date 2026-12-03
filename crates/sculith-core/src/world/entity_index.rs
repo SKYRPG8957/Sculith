@@ -548,6 +548,25 @@ impl EntityIndex {
         Some(registry[slot].clone())
     }
 
+    pub(super) fn by_id_for_removal(
+        &self,
+        registry: &Arc<Registry>,
+        id: i32,
+    ) -> Option<Arc<dyn EntityBase>> {
+        if let Ok(index) = self.inner.try_read()
+            && index.matches(registry)
+        {
+            return index.slots.get(&id).map(|&slot| registry[slot].clone());
+        }
+
+        // Rebuilding here would be wasted by the removal. The last matching ID wins in the index.
+        registry
+            .iter()
+            .rev()
+            .find(|entity| entity.get_entity().entity_id == id)
+            .cloned()
+    }
+
     /// The first entity with `uuid` in registry order, without a scan.
     pub fn by_uuid(&self, registry: &Arc<Registry>, uuid: Uuid) -> Option<Arc<dyn EntityBase>> {
         let slot = self.with_index(registry, |index| index.uuids.get(&uuid).copied())?;
@@ -943,6 +962,51 @@ mod tests {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         assert!(index.cached_mob_slots(&current).is_none());
         drop(writer);
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn removal_lookup_follows_registry_order_without_rebuilding()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let index = &world.entity_index;
+        let id = Entity::reserve_ids(1);
+        let make_entity = || -> Arc<dyn EntityBase> {
+            InteractionEntity::new(Entity::from_uuid_with_id(
+                id,
+                Uuid::new_v4(),
+                world.clone(),
+                Vector3::new(0.5, 64.0, 0.5),
+                &EntityType::INTERACTION,
+            ))
+        };
+
+        let original = Arc::new(vec![make_entity()]);
+        world.entities.store(original.clone());
+        assert!(index.by_id(&original, id).is_some());
+
+        let last = make_entity();
+        world
+            .entities
+            .store(Arc::new(vec![make_entity(), last.clone()]));
+        let current = world.entities.load_full();
+        let found = index
+            .by_id_for_removal(&current, id)
+            .ok_or("missing replacement for removal")?;
+        assert!(Arc::ptr_eq(&found, &last));
+        assert!(index.cached_mob_slots(&original).is_some());
+        assert!(index.cached_mob_slots(&current).is_none());
+
+        let indexed = index
+            .by_id(&current, id)
+            .ok_or("missing indexed replacement")?;
+        let cached = index
+            .by_id_for_removal(&current, id)
+            .ok_or("missing cached removal lookup")?;
+        assert!(Arc::ptr_eq(&found, &indexed));
+        assert!(Arc::ptr_eq(&cached, &indexed));
         world.level.shutdown().await;
         Ok(())
     }

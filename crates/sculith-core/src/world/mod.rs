@@ -5876,7 +5876,15 @@ impl World {
 
     pub fn remove_entity(&self, entity: &dyn EntityBase) {
         // Entity::remove passes its base projection; retain the registered living owner.
-        let registered = self.get_entity_by_id(entity.get_entity().entity_id);
+        let id = entity.get_entity().entity_id;
+        let registered = self
+            .entity_index
+            .by_id_for_removal(&self.entities.load_full(), id)
+            .inspect(|_| entity_islands::check_reached(id))
+            .or_else(|| {
+                self.get_player_by_id(id)
+                    .map(|player| player as Arc<dyn EntityBase>)
+            });
         let entity = registered.as_deref().unwrap_or(entity);
         let base_entity = entity.get_entity();
         let _motion = base_entity.hold_actor_motion();
@@ -5907,9 +5915,14 @@ impl World {
         self.spawn_state.load().remove_entity(self, entity);
         self.entity_tracker.remove_entity(entity, self);
         self.entities.rcu(|current_entities| {
-            let mut new_entities = (**current_entities).clone();
-            new_entities.retain(|e| e.get_entity().entity_uuid != base_entity.entity_uuid);
-            new_entities
+            let mut remaining = Vec::with_capacity(current_entities.len());
+            remaining.extend(
+                current_entities
+                    .iter()
+                    .filter(|entity| entity.get_entity().entity_uuid != base_entity.entity_uuid)
+                    .cloned(),
+            );
+            remaining
         });
         if let Some(mob) = entity.get_mob() {
             mob.get_mob_entity().finish_removal(mob);
