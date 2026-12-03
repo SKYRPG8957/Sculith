@@ -2,8 +2,10 @@
 
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
-    io,
+    fs::File,
+    io::{self, Read},
     net::IpAddr,
+    path::PathBuf,
     sync::{Arc, Mutex, RwLock, TryLockError, Weak},
     time::Duration,
 };
@@ -67,7 +69,7 @@ pub struct SharedResources {
     http_slots: Semaphore,
 }
 
-/// Compile before listeners or worlds are opened.
+/// Prepare Bedrock offers and compile shared packs before listeners or worlds are opened.
 ///
 /// # Errors
 /// Returns an error for conflicting edition settings, unsupported proxy delivery,
@@ -76,6 +78,35 @@ pub async fn prepare(
     config: &mut AdvancedConfiguration,
 ) -> io::Result<Option<Arc<SharedResources>>> {
     let Some(shared) = config.resource_pack.shared.clone() else {
+        let bedrock = &mut config.resource_pack.bedrock;
+        if bedrock.enabled && !bedrock.force && !bedrock.packs.is_empty() {
+            // Pack info, downloads, and the stack must use the same offer list.
+            let mut packs = std::mem::take(&mut bedrock.packs);
+            bedrock.packs = tokio::task::spawn_blocking(move || {
+                packs.retain_mut(|pack| {
+                    if !pack.download_url.is_empty() {
+                        return true;
+                    }
+                    match open_local_bedrock_pack(pack) {
+                        Ok((path, _)) => {
+                            // Do not substitute another fallback after the offer is made.
+                            pack.path = Some(path);
+                            true
+                        }
+                        Err(error) => {
+                            tracing::warn!(
+                                pack_id = %pack.uuid, version = %pack.version, %error,
+                                "Skipping unavailable optional Bedrock resource pack"
+                            );
+                            false
+                        }
+                    }
+                });
+                packs
+            })
+            .await
+            .map_err(io::Error::other)?;
+        }
         return Ok(None);
     };
     if config.resource_pack.java.enabled || config.resource_pack.bedrock.enabled {
@@ -128,6 +159,59 @@ pub async fn prepare(
         actor_identifiers,
         http_slots: Semaphore::new(HTTP_CONNECTIONS),
     })))
+}
+
+fn resolve_pack_path(pack: &BedrockPack) -> Option<PathBuf> {
+    pack.path.as_ref().map_or_else(
+        || {
+            [
+                format!("resource_packs/{}_{}.zip", pack.uuid, pack.version),
+                format!("resource_packs/{}_{}.mcpack", pack.uuid, pack.version),
+                format!("resource_packs/{}.zip", pack.uuid),
+                format!("resource_packs/{}.mcpack", pack.uuid),
+            ]
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|path| path.is_file())
+        },
+        |path| path.is_file().then(|| path.clone()),
+    )
+}
+
+fn open_local_bedrock_pack(pack: &BedrockPack) -> io::Result<(PathBuf, File)> {
+    let path = resolve_pack_path(pack)
+        .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "pack file not found on disk"))?;
+    let file = File::open(&path)
+        .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "pack path is not a file",
+        ));
+    }
+    if metadata.len() == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "pack file is empty",
+        ));
+    }
+    Ok((path, file))
+}
+
+pub(crate) async fn read_local_bedrock_pack(pack: BedrockPack) -> io::Result<(Arc<[u8]>, Vec<u8>)> {
+    tokio::task::spawn_blocking(move || {
+        let (_, mut file) = open_local_bedrock_pack(&pack)?;
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        if bytes.is_empty() {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        let hash = Sha256::digest(&bytes).to_vec();
+        Ok((bytes.into(), hash))
+    })
+    .await
+    .map_err(io::Error::other)?
 }
 
 fn invalid_pack(error: impl std::fmt::Display) -> io::Error {
@@ -526,6 +610,71 @@ mod tests {
     use super::*;
     use std::path::Path;
     use tokio::net::TcpListener;
+
+    fn manual_pack(path: PathBuf) -> BedrockPack {
+        BedrockPack {
+            uuid: uuid::Uuid::new_v4(),
+            version: "1.0.0".into(),
+            size: 12,
+            download_url: String::new(),
+            path: Some(path),
+            content_key: String::new(),
+            sub_pack_name: String::new(),
+            content_id: String::new(),
+            has_scripts: false,
+            addon_pack: false,
+            rtx_enabled: false,
+        }
+    }
+
+    #[tokio::test]
+    async fn preparation_filters_only_unavailable_optional_local_packs() -> io::Result<()> {
+        let temporary = tempfile::tempdir()?;
+        let local_file = temporary.path().join("available.mcpack");
+        let missing_file = temporary.path().join("missing.mcpack");
+        let empty_file = temporary.path().join("empty.mcpack");
+        tokio::fs::write(&local_file, b"test archive").await?;
+        tokio::fs::write(&empty_file, b"").await?;
+        let local = manual_pack(local_file.clone());
+        let missing = manual_pack(missing_file.clone());
+        let empty = manual_pack(empty_file);
+        let cdn = BedrockPack {
+            download_url: "https://example.com/pack.mcpack".into(),
+            ..manual_pack(missing_file)
+        };
+        let pack_ids = [&missing, &empty, &local, &cdn].map(|pack| pack.uuid);
+        let mut config = AdvancedConfiguration::default();
+        config.resource_pack.bedrock.enabled = true;
+        config.resource_pack.bedrock.force = true;
+        config.resource_pack.bedrock.packs = vec![missing, empty, local, cdn];
+
+        assert!(prepare(&mut config).await?.is_none());
+        let ids = |config: &AdvancedConfiguration| {
+            config
+                .resource_pack
+                .bedrock
+                .packs
+                .iter()
+                .map(|pack| pack.uuid)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(&config), pack_ids);
+
+        config.resource_pack.bedrock.force = false;
+        assert!(prepare(&mut config).await?.is_none());
+        assert_eq!(ids(&config), pack_ids[2..]);
+        let local = &config.resource_pack.bedrock.packs[0];
+        assert_eq!(local.path.as_ref(), Some(&local_file));
+        let (bytes, _) = read_local_bedrock_pack(local.clone()).await?;
+        assert_eq!(bytes.as_ref(), b"test archive");
+
+        tokio::fs::remove_file(local_file).await?;
+        assert!(matches!(
+            read_local_bedrock_pack(local.clone()).await,
+            Err(error) if error.kind() == io::ErrorKind::NotFound
+        ));
+        Ok(())
+    }
 
     async fn resources() -> Arc<SharedResources> {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../sculith-packs/tests/fixtures");

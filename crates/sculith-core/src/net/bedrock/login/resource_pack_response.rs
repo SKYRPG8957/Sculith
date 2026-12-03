@@ -1,25 +1,7 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
-use crate::resource_pack::{BEDROCK_PACK_CHUNK_SIZE, SharedPack};
+use crate::resource_pack::{BEDROCK_PACK_CHUNK_SIZE, SharedPack, read_local_bedrock_pack};
 use sculith_config::resource_pack::BedrockPack;
-
-fn resolve_pack_path(pack: &BedrockPack) -> Option<std::path::PathBuf> {
-    pack.path.as_ref().map_or_else(
-        || {
-            let candidates = [
-                format!("resource_packs/{}_{}.zip", pack.uuid, pack.version),
-                format!("resource_packs/{}_{}.mcpack", pack.uuid, pack.version),
-                format!("resource_packs/{}.zip", pack.uuid),
-                format!("resource_packs/{}.mcpack", pack.uuid),
-            ];
-            candidates
-                .into_iter()
-                .map(std::path::PathBuf::from)
-                .find(|p| p.is_file())
-        },
-        |path| path.is_file().then(|| path.clone()),
-    )
-}
 
 impl BedrockClient {
     pub(super) fn offered_packs<'a>(
@@ -189,7 +171,7 @@ impl BedrockClient {
             };
 
             if !self
-                .stage_and_send_pack_info(requested_id, pack, br_config.force, shared)
+                .stage_and_send_pack_info(requested_id, pack, shared)
                 .await
             {
                 return;
@@ -201,53 +183,30 @@ impl BedrockClient {
         &self,
         requested_id: &str,
         pack: &BedrockPack,
-        force: bool,
         shared: Option<&SharedPack>,
     ) -> bool {
-        let (data, file_hash): (Arc<[u8]>, _) =
-            if let Some(shared) = shared.filter(|shared| shared.bundle.bedrock_id == pack.uuid) {
-                (
-                    shared.bundle.bedrock.bytes.clone(),
-                    shared.bundle.bedrock.sha256.to_vec(),
-                )
-            } else {
-                let Some(resolved_path) = resolve_pack_path(pack) else {
-                    tracing::warn!(
-                        "Bedrock: Pack file for {requested_id} (UUID {}) not found on disk",
-                        pack.uuid
-                    );
-                    if force {
-                        self.kick(
-                            DisconnectReason::ResourcePackProblem,
-                            "Required resource pack not found on server.".into(),
-                        )
-                        .await;
-                        return false;
-                    }
-                    return true;
-                };
-
-                let bytes = match tokio::fs::read(&resolved_path).await {
-                    Ok(bytes) => bytes,
-                    Err(err) => {
-                        tracing::error!(
-                            "Bedrock: Failed to read resource pack {}: {err}",
-                            resolved_path.display()
-                        );
-                        if force {
-                            self.kick(
-                                DisconnectReason::ResourcePackProblem,
-                                "Failed to read resource pack on server.".into(),
-                            )
-                            .await;
-                            return false;
-                        }
-                        return true;
-                    }
-                };
-                let file_hash = Sha256::digest(&bytes).to_vec();
-                (bytes.into(), file_hash)
-            };
+        let (data, file_hash): (Arc<[u8]>, _) = if let Some(shared) =
+            shared.filter(|shared| shared.bundle.bedrock_id == pack.uuid)
+        {
+            (
+                shared.bundle.bedrock.bytes.clone(),
+                shared.bundle.bedrock.sha256.to_vec(),
+            )
+        } else {
+            match read_local_bedrock_pack(pack.clone()).await {
+                Ok(data_and_hash) => data_and_hash,
+                Err(error) => {
+                    tracing::warn!("Bedrock: Failed to read resource pack {requested_id}: {error}");
+                    // After a client requests an advertised pack, it waits for download data.
+                    self.kick(
+                        DisconnectReason::ResourcePackProblem,
+                        "Failed to read resource pack on server.".into(),
+                    )
+                    .await;
+                    return false;
+                }
+            }
+        };
 
         let total_size = data.len() as u64;
         let chunk_count = if total_size == 0 {
@@ -353,7 +312,6 @@ impl BedrockClient {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use uuid::Uuid;
 
     #[tokio::test]
     async fn pack_responses_cannot_restart_pack_exchange_after_spawn() {
@@ -396,48 +354,5 @@ mod tests {
         world.players.store(Arc::default());
         client.close().await;
         world.level.shutdown().await;
-    }
-
-    #[test]
-    fn resolve_pack_path_custom_file() {
-        let temp_dir = tempfile::tempdir().unwrap();
-        let pack_file = temp_dir.path().join("test_pack.zip");
-        std::fs::write(&pack_file, b"test content").unwrap();
-
-        let pack = BedrockPack {
-            uuid: Uuid::new_v4(),
-            version: "1.0.0".to_string(),
-            size: 12,
-            download_url: String::new(),
-            path: Some(pack_file.clone()),
-            content_key: String::new(),
-            sub_pack_name: String::new(),
-            content_id: String::new(),
-            has_scripts: false,
-            addon_pack: false,
-            rtx_enabled: false,
-        };
-
-        let resolved = resolve_pack_path(&pack);
-        assert_eq!(resolved, Some(pack_file));
-    }
-
-    #[test]
-    fn resolve_pack_path_missing_file_returns_none() {
-        let pack = BedrockPack {
-            uuid: Uuid::new_v4(),
-            version: "1.0.0".to_string(),
-            size: 0,
-            download_url: String::new(),
-            path: Some(std::path::PathBuf::from("non_existent_dir/no_pack.zip")),
-            content_key: String::new(),
-            sub_pack_name: String::new(),
-            content_id: String::new(),
-            has_scripts: false,
-            addon_pack: false,
-            rtx_enabled: false,
-        };
-
-        assert_eq!(resolve_pack_path(&pack), None);
     }
 }
