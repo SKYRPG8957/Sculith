@@ -183,6 +183,8 @@ const BEDROCK_MAX_CHAIN_RELATIONSHIPS: usize = 32;
 const TIME_SUFFIXES: [&str; 3] = ["t", "s", "d"];
 const TICKS_POSTFIX: u32 = arg_flags::ARG_FLAG_POSTFIX;
 const TEXT_PARAMETER: u32 = arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_STRING;
+// Builder-only marker. Strip it before writing the catalog.
+const SCORE_HOLDER_ALTERNATIVE: u8 = 0x80;
 const TIME_ALTERNATIVES: [u32; 4] = [
     arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_INT,
     TICKS_POSTFIX | 1,
@@ -198,6 +200,7 @@ pub fn send_bedrock_commands_packet(
     let crate::net::ClientPlatform::Bedrock(bedrock_client) = player.client.as_ref() else {
         return;
     };
+    let permission = player.permission_lvl.load();
     let source = super::CommandSender::Player(player.clone()).into_source(server);
     let packet = build_bedrock_catalog(dispatcher, &source);
     let tag_values = packet
@@ -205,16 +208,28 @@ pub fn send_bedrock_commands_packet(
         .iter()
         .find(|choices| choices.enum_name == crate::server::tag_completions::TAG_VALUES_ENUM_NAME)
         .map(|choices| choices.enum_options.as_slice());
+    let score_holders = packet
+        .soft_enums
+        .iter()
+        .find(|choices| choices.enum_name == dynamic::Catalog::ScoreHolders.name())
+        .map(|choices| choices.enum_options.as_slice());
     if let Ok(data) = bedrock_client.serialize_packet(&packet)
-        && bedrock_client.try_enqueue_command_catalog(data, server, &player.client, tag_values)
-        && let Some(world) = &source.world
+        && bedrock_client.try_enqueue_command_catalog(
+            data,
+            server,
+            &player.client,
+            tag_values,
+            score_holders,
+            permission,
+        )
     {
+        let world = player.world();
         // A scoreboard change can enqueue a delta while the catalog is being built.
         world
             .scoreboard
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .send_command_completions(bedrock_client);
+            .send_command_completions(&world, bedrock_client);
     }
 }
 
@@ -346,6 +361,7 @@ fn build_bedrock_catalog(
                 }
             }
         }
+        add_score_holder_overloads(&mut overloads, &mut ctx);
 
         commands.push(CommandData {
             name,
@@ -382,25 +398,32 @@ fn parameter_alternatives(symbol: u32, registry_symbols: &FxHashSet<u32>) -> &'s
 }
 
 fn add_parameter_overloads(overloads: &mut Vec<OverloadData>, ctx: &mut BuilderContext<'_>) {
+    if !expand_parameter_overloads(overloads, |param| {
+        parameter_alternatives(param.parse_symbol, &ctx.text_registry_symbols)
+    }) {
+        use_open_parameters(overloads, ctx);
+    }
+}
+
+fn expand_parameter_overloads<'a>(
+    overloads: &mut Vec<OverloadData>,
+    alternatives: impl Fn(&ParamData) -> &'a [u32],
+) -> bool {
     let overload_count = overloads.iter().try_fold(0usize, |count, overload| {
         let variants = overload
             .parameter_data
             .iter()
             .try_fold(1usize, |variants, param| {
-                variants.checked_mul(
-                    1 + parameter_alternatives(param.parse_symbol, &ctx.text_registry_symbols)
-                        .len(),
-                )
+                variants.checked_mul(1 + alternatives(param).len())
             })?;
         let total = count.checked_add(variants)?;
         (total <= BEDROCK_MAX_OVERLOADS).then_some(total)
     });
     let Some(overload_count) = overload_count else {
-        use_open_parameters(overloads, ctx);
-        return;
+        return false;
     };
     if overload_count == overloads.len() {
-        return;
+        return true;
     }
 
     let mut extra_overloads = Vec::with_capacity(overload_count - overloads.len());
@@ -417,7 +440,7 @@ fn add_parameter_overloads(overloads: &mut Vec<OverloadData>, ctx: &mut BuilderC
                     parameter_data,
                 }
             };
-            for &symbol in parameter_alternatives(param.parse_symbol, &ctx.text_registry_symbols) {
+            for &symbol in alternatives(param) {
                 extra_overloads.push(alternate(&overload.parameter_data, symbol));
                 for variant in start..end {
                     extra_overloads
@@ -427,6 +450,35 @@ fn add_parameter_overloads(overloads: &mut Vec<OverloadData>, ctx: &mut BuilderC
         }
     }
     overloads.extend(extra_overloads);
+    true
+}
+
+fn add_score_holder_overloads(overloads: &mut Vec<OverloadData>, ctx: &mut BuilderContext<'_>) {
+    if overloads
+        .iter()
+        .flat_map(|overload| &overload.parameter_data)
+        .all(|param| param.options & SCORE_HOLDER_ALTERNATIVE == 0)
+    {
+        return;
+    }
+    let soft_enum_start = ctx.soft_enums.len();
+    let holder = [bedrock_catalog_symbol(ctx, dynamic::Catalog::ScoreHolders)];
+    if !expand_parameter_overloads(overloads, |param| {
+        if param.options & SCORE_HOLDER_ALTERNATIVE != 0 {
+            &holder
+        } else {
+            &[]
+        }
+    }) {
+        // Keep the native grammar when a custom command leaves no room for alternatives.
+        ctx.soft_enums.truncate(soft_enum_start);
+    }
+    for param in overloads
+        .iter_mut()
+        .flat_map(|overload| &mut overload.parameter_data)
+    {
+        param.options &= !SCORE_HOLDER_ALTERNATIVE;
+    }
 }
 
 fn use_open_parameters(overloads: &mut [OverloadData], ctx: &mut BuilderContext<'_>) {
@@ -652,7 +704,8 @@ fn collect_overloads_from_attached(
             }
             AttachedNode::Argument(arg) => {
                 let argument = &arg.meta.argument_type;
-                if argument.as_any().is::<TagNameArgumentType>() && supports_tag_values(ctx.source)
+                if argument.as_any().is::<TagNameArgumentType>()
+                    && supports_current_bedrock_catalog(ctx.source)
                 {
                     params.push(ParamData {
                         name: arg.meta.name.to_string(),
@@ -729,7 +782,7 @@ fn collect_overloads_from_attached(
     }
 }
 
-fn supports_tag_values(source: &CommandSource) -> bool {
+fn supports_current_bedrock_catalog(source: &CommandSource) -> bool {
     if let super::CommandSender::Player(player) = &source.output
         && let crate::net::ClientPlatform::Bedrock(client) = player.client.as_ref()
     {
@@ -791,6 +844,13 @@ fn append_bedrock_argument(
         (bedrock_catalog_symbol(ctx, kind), 0)
     } else {
         (bedrock_param_type(argument, ctx), 0)
+    };
+    let options = if matches!(argument, ArgumentType::ScoreHolder { .. })
+        && supports_current_bedrock_catalog(ctx.source)
+    {
+        options | SCORE_HOLDER_ALTERNATIVE
+    } else {
+        options
     };
     params.extend(names.iter().map(|&name| ParamData {
         name: name.to_owned(),
@@ -1295,7 +1355,18 @@ mod tests {
     fn assert_score_holder_targets(stock: &CAvailableCommands) -> io::Result<()> {
         let target = arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_TARGET;
         let wildcard = arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_WILDCARD_TARGET;
+        let (holder_index, holder_choices) = stock
+            .soft_enums
+            .iter()
+            .enumerate()
+            .find(|(_, data)| data.enum_name == dynamic::Catalog::ScoreHolders.name())
+            .ok_or_else(|| io::Error::other("missing score holder soft enum"))?;
+        assert!(holder_choices.enum_options.is_empty());
+        let literal =
+            arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_SOFT_ENUM | holder_index as u32;
         let mut scoreboard_actions = BTreeSet::new();
+        let mut literal_actions = BTreeSet::new();
+        let mut operation_forms = BTreeSet::new();
         for overload in &advertised(stock, "scoreboard")?.overloads {
             let [category, action, holder, rest @ ..] = overload.parameter_data.as_slice() else {
                 continue;
@@ -1303,26 +1374,27 @@ mod tests {
             if category.name != "players" {
                 continue;
             }
-            scoreboard_actions.insert(action.name.as_str());
             assert_eq!(holder.name, "targets");
             let symbol = if action.name == "get" {
                 target
             } else {
                 wildcard
             };
-            assert_eq!(
-                (holder.parse_symbol, holder.is_optional, holder.options),
-                (symbol, false, 0)
-            );
+            assert_eq!((holder.is_optional, holder.options), (false, 0));
+            if holder.parse_symbol == literal {
+                literal_actions.insert(action.name.as_str());
+            } else {
+                assert_eq!(holder.parse_symbol, symbol);
+                scoreboard_actions.insert(action.name.as_str());
+            }
             if action.name == "operation" {
                 let source = rest
                     .iter()
                     .find(|param| param.name == "source")
                     .ok_or_else(|| io::Error::other("missing scoreboard operation source"))?;
-                assert_eq!(
-                    (source.parse_symbol, source.is_optional, source.options),
-                    (wildcard, false, 0)
-                );
+                assert_eq!((source.is_optional, source.options), (false, 0));
+                assert!([wildcard, literal].contains(&source.parse_symbol));
+                operation_forms.insert((holder.parse_symbol, source.parse_symbol));
             }
         }
         assert_eq!(
@@ -1337,7 +1409,40 @@ mod tests {
                 "set"
             ])
         );
+        assert_eq!(literal_actions, scoreboard_actions);
+        assert_eq!(
+            operation_forms,
+            BTreeSet::from([
+                (wildcard, wildcard),
+                (wildcard, literal),
+                (literal, wildcard),
+                (literal, literal),
+            ])
+        );
 
+        assert_execute_holder_targets(stock, target, literal)?;
+        for (root, name, symbol) in [("team", "members", wildcard), ("op", "targets", target)] {
+            let parameters: BTreeSet<_> = advertised(stock, root)?
+                .overloads
+                .iter()
+                .flat_map(|overload| &overload.parameter_data)
+                .filter(|param| param.name == name)
+                .map(|param| (param.parse_symbol, param.options))
+                .collect();
+            let mut expected = BTreeSet::from([(symbol, 0)]);
+            if root == "team" {
+                expected.insert((literal, 0));
+            }
+            assert_eq!(parameters, expected);
+        }
+        Ok(())
+    }
+
+    fn assert_execute_holder_targets(
+        stock: &CAvailableCommands,
+        target: u32,
+        literal: u32,
+    ) -> io::Result<()> {
         let mut execute_actions = BTreeSet::new();
         for overload in &advertised(stock, "execute")?.overloads {
             let [action, condition, holder, rest @ ..] = overload.parameter_data.as_slice() else {
@@ -1346,26 +1451,23 @@ mod tests {
             if condition.name != "score" {
                 continue;
             }
-            execute_actions.insert(action.name.as_str());
+            execute_actions.insert((action.name.as_str(), holder.parse_symbol));
             assert_eq!(holder.name, "target");
-            assert_eq!(holder.parse_symbol, target);
+            assert_eq!(holder.options, 0);
             for source in rest.iter().filter(|param| param.name == "source") {
-                assert_eq!(source.parse_symbol, target);
+                assert!([target, literal].contains(&source.parse_symbol));
+                assert_eq!(source.options, 0);
             }
         }
-        assert_eq!(execute_actions, BTreeSet::from(["if", "unless"]));
-        for (root, name, symbol) in [("team", "members", wildcard), ("op", "targets", target)] {
-            let mut parameters = advertised(stock, root)?
-                .overloads
-                .iter()
-                .flat_map(|overload| &overload.parameter_data)
-                .filter(|param| param.name == name);
-            assert_eq!(
-                parameters.next().map(|param| param.parse_symbol),
-                Some(symbol)
-            );
-            assert!(parameters.all(|param| param.parse_symbol == symbol));
-        }
+        assert_eq!(
+            execute_actions,
+            BTreeSet::from([
+                ("if", target),
+                ("if", literal),
+                ("unless", target),
+                ("unless", literal),
+            ])
+        );
         Ok(())
     }
 
@@ -1527,6 +1629,28 @@ mod tests {
         Ok(())
     }
 
+    fn assert_legacy_catalog(
+        dispatcher: &CommandDispatcher,
+        source: &CommandSource,
+        client: &BedrockClient,
+    ) -> io::Result<()> {
+        let previous_protocol = client
+            .protocol_version
+            .swap(1, std::sync::atomic::Ordering::Relaxed);
+        let legacy = build_bedrock_catalog(dispatcher, source);
+        client
+            .protocol_version
+            .store(previous_protocol, std::sync::atomic::Ordering::Relaxed);
+        assert_tag_suggestions(&legacy, false)?;
+        assert!(
+            !legacy
+                .soft_enums
+                .iter()
+                .any(|data| data.enum_name == dynamic::Catalog::ScoreHolders.name())
+        );
+        Ok(())
+    }
+
     #[tokio::test]
     async fn operator_catalog_preserves_stock_arguments_and_bounds_individual_overloads()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -1561,14 +1685,7 @@ mod tests {
             &server.command_dispatcher.load(),
             &source,
         ))?;
-        let previous_protocol = client
-            .protocol_version
-            .swap(1, std::sync::atomic::Ordering::Relaxed);
-        let legacy = build_bedrock_catalog(&server.command_dispatcher.load(), &source);
-        client
-            .protocol_version
-            .store(previous_protocol, std::sync::atomic::Ordering::Relaxed);
-        assert_tag_suggestions(&legacy, false)?;
+        assert_legacy_catalog(&server.command_dispatcher.load(), &source, &client)?;
 
         let mut dispatcher = CommandDispatcher::new();
         for (name, branches) in [

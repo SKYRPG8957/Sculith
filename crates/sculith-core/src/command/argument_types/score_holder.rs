@@ -17,7 +17,8 @@ use crate::command::{
     string_reader::StringReader,
     suggestion::suggestions::{Suggestions, SuggestionsBuilder},
 };
-use crate::entity::EntityBase;
+use crate::entity::{EntityBase, player::Player};
+use crate::server::Server;
 use rustc_hash::FxHashSet;
 use sculith_data::translation;
 use sculith_protocol::java::client::play::SuggestionProviders;
@@ -189,12 +190,12 @@ impl ArgumentType<CommandSource> for ScoreHolderArgumentType {
     }
 }
 
-fn is_literal_score_holder(name: &str) -> bool {
+pub(crate) fn is_literal_score_holder(name: &str) -> bool {
     !name.is_empty() && name != "*" && !name.starts_with('@') && !name.contains(' ')
 }
 
 #[derive(Default)]
-struct HiddenScoreHolders {
+pub(crate) struct HiddenScoreHolders {
     uuids: HashSet<Uuid>,
     names: FxHashSet<String>,
 }
@@ -204,13 +205,29 @@ impl HiddenScoreHolders {
         let CommandSender::Player(player) = &source.output else {
             return Self::default();
         };
-        let uuids = player
-            .hidden_players
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        Self::for_player(player, source.server.as_deref())
+    }
+
+    fn for_player(player: &Player, server: Option<&Server>) -> Self {
+        Self::read(player, server, false).unwrap_or_default()
+    }
+
+    pub(crate) fn try_for_player(player: &Player, server: &Server) -> Option<Self> {
+        Self::read(player, Some(server), true)
+    }
+
+    fn read(player: &Player, server: Option<&Server>, nonblocking: bool) -> Option<Self> {
+        let uuids = if nonblocking {
+            player.hidden_players.try_lock().ok()?.clone()
+        } else {
+            player
+                .hidden_players
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()
+        };
         let mut names = FxHashSet::default();
-        if let Some(server) = &source.server
+        if let Some(server) = server
             && !uuids.is_empty()
         {
             server.for_each_player(|online| {
@@ -219,21 +236,29 @@ impl HiddenScoreHolders {
                 }
             });
             // Keep names hidden if a previously known player disconnects.
-            let cache = server
-                .data
-                .user_cache
-                .read()
-                .unwrap_or_else(PoisonError::into_inner);
+            let cache = if nonblocking {
+                server.data.user_cache.try_read().ok()?
+            } else {
+                server
+                    .data
+                    .user_cache
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+            };
             names.extend(
                 uuids
                     .iter()
                     .filter_map(|uuid| cache.cached_name(uuid).map(str::to_ascii_lowercase)),
             );
         }
-        Self { uuids, names }
+        Some(Self { uuids, names })
     }
 
-    fn contains(&self, name: &str) -> bool {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.uuids.is_empty()
+    }
+
+    pub(crate) fn contains(&self, name: &str) -> bool {
         !self.uuids.is_empty()
             && (self.names.contains(&name.to_ascii_lowercase())
                 || Uuid::try_parse(name).is_ok_and(|uuid| self.uuids.contains(&uuid)))

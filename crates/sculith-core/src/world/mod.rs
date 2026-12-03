@@ -4791,7 +4791,7 @@ impl World {
                 self.scoreboard
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .send_command_completions(client);
+                    .send_command_completions(self, client);
                 if let Some(server) = self.server.upgrade() {
                     server.tag_completions.send_current(client);
                 }

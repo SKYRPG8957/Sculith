@@ -9,6 +9,7 @@ use crate::{
         server_tick_start::ServerTickStartEvent,
     },
     server::Server,
+    world::scoreboard::refresh_score_holder_completions,
 };
 use sculith_gametest::GameTestRunner;
 use std::sync::Arc;
@@ -214,6 +215,7 @@ impl Ticker {
                 next_tps_action_bar_nanos = tick_end_nanos + NANOSECONDS_PER_SECOND;
                 observed_ticks.rates.prune(Instant::now());
                 tps::update_action_bars(server);
+                refresh_score_holder_completions(server);
             }
 
             wait_until_next_tick(

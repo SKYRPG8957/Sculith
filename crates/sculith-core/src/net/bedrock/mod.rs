@@ -103,7 +103,11 @@ use crate::{
         Server,
         player_commands::{PlayerCommandIngress, submit_inbound_player_command},
     },
-    world::scoreboard::bedrock_hud::{self, Hud},
+    world::scoreboard::{
+        ScoreboardCompletion,
+        bedrock_hud::{self, Hud},
+        holder_completions,
+    },
 };
 use arc_swap::{ArcSwap, ArcSwapOption};
 use sculith_protocol::{bedrock::server::login::ClientData, codec::var_uint::VarUInt};
@@ -240,7 +244,7 @@ impl Drop for DeferredPlayPacket {
     }
 }
 
-fn retains_tag_values(mut bytes: &[u8], expected: &[String]) -> bool {
+fn retains_command_choices(mut bytes: &[u8], enum_name: &str, expected: &[String]) -> bool {
     use sculith_protocol::bedrock::client::available_commands::{CAvailableCommands, arg_flags};
 
     if !VarUInt::read(&mut bytes).is_ok_and(|id| id.0 == CAvailableCommands::PACKET_ID as u32) {
@@ -249,20 +253,17 @@ fn retains_tag_values(mut bytes: &[u8], expected: &[String]) -> bool {
     let Ok(catalog) = CAvailableCommands::read(&mut bytes) else {
         return false;
     };
-    let Some((index, mut tag_values)) =
-        catalog
-            .soft_enums
-            .into_iter()
-            .enumerate()
-            .find(|(_, values)| {
-                values.enum_name == crate::server::tag_completions::TAG_VALUES_ENUM_NAME
-            })
+    let Some((index, mut choices)) = catalog
+        .soft_enums
+        .into_iter()
+        .enumerate()
+        .find(|(_, values)| values.enum_name == enum_name)
     else {
         return false;
     };
-    tag_values.enum_options.sort_unstable();
+    choices.enum_options.sort_unstable();
     let symbol = arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_SOFT_ENUM | index as u32;
-    tag_values.enum_options == expected
+    choices.enum_options == expected
         && catalog.commands.iter().any(|command| {
             command.overloads.iter().any(|overload| {
                 overload
@@ -278,6 +279,28 @@ type TerrainDelivery = (Vector2<i32>, u64);
 struct TrackedTerrain<'a> {
     sender: &'a ChunkSender,
     deliveries: Option<&'a [TerrainDelivery]>,
+}
+
+fn retains_queued_score_holder_choices(
+    original: &Bytes,
+    translated: &Bytes,
+    extras: &[Bytes],
+    expected: &[String],
+) -> bool {
+    let catalog = extras
+        .iter()
+        .rev()
+        .find(|frame| {
+            VarUInt::read(&mut frame.as_ref())
+                .is_ok_and(|id| id.0 == sculith_data::bedrock_packet::AVAILABLE_COMMANDS as u32)
+        })
+        .unwrap_or(translated);
+    (catalog.as_ptr() == original.as_ptr() && catalog.len() == original.len())
+        || retains_command_choices(
+            catalog.as_ref(),
+            ScoreboardCompletion::Holder.name(),
+            expected,
+        )
 }
 
 impl TrackedTerrain<'_> {
@@ -1317,6 +1340,7 @@ impl BedrockClient {
 
     pub fn clear_player(&self) {
         self.player.store(Arc::new(None));
+        holder_completions::unsubscribe(self);
     }
 
     pub(crate) fn is_current_protocol(&self) -> bool {
@@ -1689,6 +1713,8 @@ impl BedrockClient {
         server: &Server,
         connection: &Arc<crate::net::ClientPlatform>,
         tag_values: Option<&[String]>,
+        holder_values: Option<&[String]>,
+        permission: sculith_util::PermissionLvl,
     ) -> bool {
         if !self.is_current_protocol() {
             return self.try_enqueue_packet_data(packet_data);
@@ -1699,17 +1725,42 @@ impl BedrockClient {
         let (translated, extras) = self.translate_outgoing(packet_data.clone(), true);
         let Some(translated) = translated else {
             server.tag_completions.unsubscribe(self.id);
+            holder_completions::unsubscribe(self);
             return self.queue_extra_packets(extras);
         };
-        // A packet observer can replace the catalog or take over the tag choices.
+        let unchanged =
+            translated.as_ptr() == packet_data.as_ptr() && translated.len() == packet_data.len();
+        // A packet observer can replace the catalog or take over the dynamic choices.
         let tag_values = tag_values.filter(|values| {
-            (translated.as_ptr() == packet_data.as_ptr() && translated.len() == packet_data.len())
-                || retains_tag_values(translated.as_ref(), values)
+            unchanged
+                || retains_command_choices(
+                    translated.as_ref(),
+                    crate::server::tag_completions::TAG_VALUES_ENUM_NAME,
+                    values,
+                )
         });
+        let has_holders = holder_values.is_some_and(|values| {
+            retains_queued_score_holder_choices(&packet_data, &translated, &extras, values)
+        });
+        if has_holders
+            && self
+                .player
+                .load()
+                .as_deref()
+                .is_none_or(|player| player.permission_lvl.load() != permission)
+        {
+            return false;
+        }
         server
             .tag_completions
             .queue_catalog(connection, self, tag_values, || {
-                self.queue_translated_packet(translated, extras)
+                if let Some(client) = connection.bedrock() {
+                    holder_completions::queue_catalog(client, has_holders, permission, || {
+                        self.queue_translated_packet(translated, extras)
+                    })
+                } else {
+                    self.queue_translated_packet(translated, extras)
+                }
             })
     }
 
@@ -1843,6 +1894,7 @@ impl BedrockClient {
 
     async fn finish_close(&self) {
         bedrock_hud::forget(self);
+        holder_completions::unsubscribe(self);
         if let Some(server) = self.server.upgrade() {
             server.tag_completions.unsubscribe(self.id);
         }
@@ -2302,6 +2354,177 @@ impl BedrockClient {
 mod tests {
     use super::*;
     use sculith_protocol::bedrock::client::biome_definition_list::CBiomeDefinitionList;
+
+    #[test]
+    fn last_queued_catalog_controls_score_holder_updates() -> std::io::Result<()> {
+        use sculith_protocol::bedrock::client::{
+            CommandPermissionLevel,
+            available_commands::{
+                CAvailableCommands, CommandData, OverloadData, ParamData, SoftEnumData, arg_flags,
+            },
+        };
+        let make_catalog = |enum_name: &str| -> std::io::Result<Bytes> {
+            let packet = CAvailableCommands {
+                enum_values: Vec::new(),
+                chained_subcommand_values: Vec::new(),
+                post_fixes: Vec::new(),
+                enum_data: Vec::new(),
+                chained_subcommand_data: Vec::new(),
+                commands: vec![CommandData {
+                    name: "holder_test".to_owned(),
+                    description: String::new(),
+                    flags: 0,
+                    permission_level: CommandPermissionLevel::Any.into(),
+                    alias_enum: -1,
+                    command_data_chained_subcommand_indexes: Vec::new(),
+                    overloads: vec![OverloadData {
+                        is_chaining: false,
+                        parameter_data: vec![ParamData {
+                            name: "holder".to_owned(),
+                            parse_symbol: arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_SOFT_ENUM,
+                            is_optional: false,
+                            options: 0,
+                        }],
+                    }],
+                }],
+                soft_enums: vec![SoftEnumData {
+                    enum_name: enum_name.to_owned(),
+                    enum_options: Vec::new(),
+                }],
+                constraints: Vec::new(),
+            };
+            let mut frame = Vec::new();
+            BedrockClient::write_raw_packet(&packet, &mut frame)?;
+            Ok(frame.into())
+        };
+        let original = make_catalog(ScoreboardCompletion::Holder.name())?;
+        let replacement = make_catalog("PluginHolderChoices")?;
+        assert!(retains_queued_score_holder_choices(
+            &original,
+            &original,
+            &[],
+            &[]
+        ));
+        assert!(!retains_queued_score_holder_choices(
+            &original,
+            &original,
+            std::slice::from_ref(&replacement),
+            &[],
+        ));
+        let last = make_catalog(ScoreboardCompletion::Holder.name())?;
+        assert!(retains_queued_score_holder_choices(
+            &original,
+            &original,
+            &[replacement, last, Bytes::new()],
+            &[],
+        ));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn score_holder_choices_follow_the_installed_catalog_and_live_board()
+    -> std::io::Result<()> {
+        use crate::world::scoreboard::{
+            NoTarget, ScoreboardObjective, refresh_score_holder_completions,
+        };
+        use sculith_protocol::{
+            bedrock::client::{CUpdateSoftEnum, SoftEnumAction},
+            java::client::play::RenderType,
+        };
+        use sculith_util::{PermissionLvl, text::TextComponent};
+
+        let directory = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&directory).await;
+        client.set_player(player.clone());
+        client
+            .protocol_version
+            .store(CURRENT_BEDROCK_MC_PROTOCOL, Ordering::Relaxed);
+        let mut names: Vec<_> = (0..300).map(|index| format!("Holder{index:03}")).collect();
+        names.insert(0, "#숨김".into());
+        {
+            let mut board = world
+                .scoreboard
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            board.add_objective(
+                &NoTarget,
+                ScoreboardObjective::new(
+                    "points",
+                    TextComponent::empty(),
+                    RenderType::Integer,
+                    None,
+                    "dummy",
+                ),
+            );
+            for name in names
+                .iter()
+                .map(String::as_str)
+                .chain(["*", "@s", "two words"])
+            {
+                board.set_score_value(&NoTarget, name, "points", 1);
+            }
+        }
+
+        let mut queued = client.outgoing_packet_queue_recv.lock().await;
+        let receiver = queued
+            .as_mut()
+            .ok_or_else(|| Error::other("missing Bedrock queue"))?;
+        let mut drain = || -> std::io::Result<(bool, Vec<CUpdateSoftEnum>)> {
+            let enum_name = ScoreboardCompletion::Holder.name();
+            let mut installed = false;
+            let mut updates = Vec::new();
+            while let Ok(packet) = receiver.try_recv() {
+                installed |= retains_command_choices(&packet.data, enum_name, &[]);
+                if let Some((id, payload)) = split_raw_packet(&packet.data)
+                    && i32::from(id) == CUpdateSoftEnum::PACKET_ID
+                {
+                    let update = CUpdateSoftEnum::read(&mut payload.as_ref())?;
+                    if update.enum_name == enum_name {
+                        updates.push(update);
+                    }
+                }
+            }
+            Ok((installed, updates))
+        };
+
+        player.permission_lvl.store(PermissionLvl::Zero);
+        server.send_player_commands(&player);
+        assert_eq!(drain()?, (false, Vec::new()));
+        player.permission_lvl.store(PermissionLvl::Four);
+        server.send_player_commands(&player);
+        let (catalog, updates) = drain()?;
+        assert!(catalog);
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].action, SoftEnumAction::Set);
+        assert_eq!(updates[0].values, names);
+
+        refresh_score_holder_completions(&server);
+        assert_eq!(drain()?, (false, Vec::new()));
+        world
+            .scoreboard
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove_score(&NoTarget, "#숨김", "points");
+        refresh_score_holder_completions(&server);
+        let (_, updates) = drain()?;
+        assert_eq!(updates.len(), 1);
+        assert_eq!(updates[0].values, names[1..]);
+        player.permission_lvl.store(PermissionLvl::Zero);
+        server.send_player_commands(&player);
+        world
+            .scoreboard
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .set_score_value(&NoTarget, "#new", "points", 1);
+        refresh_score_holder_completions(&server);
+        assert_eq!(drain()?, (false, Vec::new()));
+        drop(queued);
+        client.clear_player();
+        client.close().await;
+        world.players.store(Arc::default());
+        world.level.shutdown().await;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn queued_terrain_encodes_only_columns_still_in_the_view() {

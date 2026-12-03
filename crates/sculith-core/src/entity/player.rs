@@ -4183,7 +4183,7 @@ impl Player {
             .scoreboard
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .send_command_completions(bedrock_client);
+            .send_command_completions(&world, bedrock_client);
         self.send_scoreboard();
         self.send_health();
         if self.living_entity.health.load() <= 0.0 {

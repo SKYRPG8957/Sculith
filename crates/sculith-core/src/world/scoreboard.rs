@@ -16,11 +16,14 @@ use sculith_util::text::{TextComponent, color::NamedColor};
 use tracing::warn;
 
 use super::World;
+use crate::command::argument_types::score_holder::is_literal_score_holder;
 use crate::entity::player::Player;
 use crate::net::bedrock::BedrockClient;
 
 pub(crate) mod bedrock_hud;
+pub(crate) mod holder_completions;
 pub(crate) mod persistence;
+pub(crate) use holder_completions::refresh_score_holder_completions;
 
 use bedrock_hud::Change;
 
@@ -175,6 +178,7 @@ pub struct Scoreboard {
 pub(crate) enum ScoreboardCompletion {
     Objective = 0,
     Team = 1,
+    Holder,
 }
 
 impl ScoreboardCompletion {
@@ -184,6 +188,7 @@ impl ScoreboardCompletion {
         match self {
             Self::Objective => "ScoreboardObjectives",
             Self::Team => "SculithTeams",
+            Self::Holder => "SculithScoreHolders",
         }
     }
 
@@ -191,9 +196,15 @@ impl ScoreboardCompletion {
         let mut enum_options: Vec<_> = match (self, scoreboard) {
             (Self::Objective, Some(board)) => board.objectives.keys().cloned().collect(),
             (Self::Team, Some(board)) => board.teams.keys().cloned().collect(),
+            (Self::Holder, Some(board)) => board
+                .score_holder_names()
+                .filter(|name| is_literal_score_holder(name))
+                .map(str::to_owned)
+                .collect(),
             (_, None) => Vec::new(),
         };
         enum_options.sort_unstable();
+        enum_options.dedup();
         SoftEnumData {
             enum_name: self.name().to_owned(),
             enum_options,
@@ -674,7 +685,7 @@ impl Scoreboard {
         team.players.clear();
     }
 
-    pub(crate) fn send_command_completions(&self, client: &BedrockClient) {
+    pub(crate) fn send_command_completions(&self, world: &World, client: &BedrockClient) {
         for kind in ScoreboardCompletion::ALL {
             let choices = kind.choices(Some(self));
             let packet = CUpdateSoftEnum {
@@ -689,6 +700,7 @@ impl Scoreboard {
                 Err(error) => warn!(%error, "Could not serialize Bedrock command completion"),
             }
         }
+        holder_completions::send_current(world, self, client);
     }
 
     pub fn send_to_player(&self, player: &Player) {

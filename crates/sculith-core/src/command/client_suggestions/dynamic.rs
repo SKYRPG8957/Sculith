@@ -35,6 +35,7 @@ pub(super) enum Catalog {
     LootTable,
     DamageType,
     TagValues,
+    ScoreHolders,
 }
 
 pub(super) fn catalog(argument: &ArgumentType) -> Option<Catalog> {
@@ -66,6 +67,7 @@ impl Catalog {
             Self::LootTable => "SculithLootTables",
             Self::DamageType => "DamageType",
             Self::TagValues => TAG_VALUES_ENUM_NAME,
+            Self::ScoreHolders => ScoreboardCompletion::Holder.name(),
         }
     }
 
@@ -100,6 +102,10 @@ impl Catalog {
                     enum_options: server
                         .map_or_else(Vec::new, |server| server.tag_completions.snapshot()),
                 };
+            }
+            Self::ScoreHolders => {
+                // Set names after queueing the catalog, using the viewer's current world.
+                return ScoreboardCompletion::Holder.choices(None);
             }
         };
         let mut enum_options: Vec<_> = identifiers
