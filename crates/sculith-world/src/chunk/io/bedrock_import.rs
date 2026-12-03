@@ -232,16 +232,17 @@ pub fn inspect_world(source: &Path, options: ImportOptions<'_>) -> Result<Inspec
     let items = storage::item_registry();
     let mut inspection = Inspection::default();
     let mut stats = ImportStats::default();
-    let seed = match read_level(input.directory(), &registry, options.generator) {
-        Ok((info, default_selected)) => {
-            stats.default_generator_selected = default_selected;
-            info.world_gen_settings.seed
-        }
-        Err(error) => {
-            inspection.record_blocker(error);
-            0
-        }
-    };
+    let (seed, default_game_type) =
+        match read_level(input.directory(), &registry, options.generator) {
+            Ok(level) => {
+                stats.default_generator_selected = level.default_generator_selected;
+                (level.info.world_gen_settings.seed, level.default_game_type)
+            }
+            Err(error) => {
+                inspection.record_blocker(error);
+                (0, None)
+            }
+        };
     let db = input.open_database(staging.path())?;
     let mut actors = actors::References::default();
     let mut ticking_areas = TickingAreaDimensions::new();
@@ -282,9 +283,14 @@ pub fn inspect_world(source: &Path, options: ImportOptions<'_>) -> Result<Inspec
             stats.regions += 1;
         }
     }
-    if let Err(error) =
-        players::read_selected(&db, options.player_map, &registry, &items, &mut stats)
-    {
+    if let Err(error) = players::read_selected(
+        &db,
+        options.player_map,
+        default_game_type,
+        &registry,
+        &items,
+        &mut stats,
+    ) {
         inspection.record_blocker(error);
     }
     inspection.stats = stats;
@@ -328,8 +334,11 @@ pub fn import_world(
             .ok_or_else(|| invalid("invalid destination"))?,
     )?;
     let input = archive::WorldInput::prepare(&source, staging.path())?;
-    let (mut info, default_generator_selected) =
-        read_level(input.directory(), &registry, options.generator)?;
+    let BedrockLevel {
+        mut info,
+        default_generator_selected,
+        default_game_type,
+    } = read_level(input.directory(), &registry, options.generator)?;
     let db = input.open_database(staging.path())?;
 
     let mut stats = ImportStats {
@@ -352,7 +361,14 @@ pub fn import_world(
         return Err(invalid("the source contains no saved Overworld terrain"));
     }
 
-    let players = players::read_selected(&db, options.player_map, &registry, &items, &mut stats)?;
+    let players = players::read_selected(
+        &db,
+        options.player_map,
+        default_game_type,
+        &registry,
+        &items,
+        &mut stats,
+    )?;
     let output = staging.path().join("world");
     let config = AnvilChunkConfig::default();
     let source = TerrainSource::new(&db, &registry, &items);
@@ -979,11 +995,17 @@ fn read_level_nbt(source: &Path) -> Result<Nbt, Error> {
     Ok(data)
 }
 
+struct BedrockLevel {
+    info: LevelData,
+    default_generator_selected: bool,
+    default_game_type: Option<i32>,
+}
+
 fn read_level(
     source: &Path,
     registry: &terrain::TerrainRegistry,
     policy: GeneratorPolicy,
-) -> Result<(LevelData, bool), Error> {
+) -> Result<BedrockLevel, Error> {
     let data = read_level_nbt(source)?;
     let seed = Seed(
         data.get_long("RandomSeed")
@@ -1030,7 +1052,11 @@ fn read_level(
     if let Some(time) = data.get_long("Time") {
         info.day_time = time;
     }
-    Ok((info, default_generator_selected))
+    Ok(BedrockLevel {
+        info,
+        default_generator_selected,
+        default_game_type: data.get_int("GameType"),
+    })
 }
 
 fn import_game_rules(data: &NbtCompound, registry: &mut GameRuleRegistry) -> Result<(), Error> {

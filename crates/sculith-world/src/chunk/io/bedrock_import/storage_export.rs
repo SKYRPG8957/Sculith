@@ -108,7 +108,7 @@ pub fn export_world(
         .then(|| DiskBlockStates::load(&terrain))
         .transpose()?;
     let items = storage::read_import_registry(&sculith)?;
-    let (template_info, _) = read_level(&template, &terrain, GeneratorPolicy::NormalIfUnspecified)?;
+    let template_info = read_level(&template, &terrain, GeneratorPolicy::NormalIfUnspecified)?.info;
     let sculith_info = AnvilLevelInfo.read_world_info(&sculith)?;
     if template_info.world_gen_settings.seed != sculith_info.world_gen_settings.seed {
         return Err(invalid("the Bedrock and Sculith world seeds differ"));

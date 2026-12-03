@@ -59,6 +59,20 @@ sculith --import-bedrock-terrain "/path/to/bedrock-world" world
 
 3. Set `level-name=world` in `server.properties` (if using a non-default folder name) and start Sculith.
 
+To import selected players, run `--inspect-bedrock-world` to find the source
+record keys. Create a JSON array pairing each selected key with the player's
+destination server UUID.
+
+```json
+[
+  {"source": "player_0123456", "uuid": "01234567-89ab-4cde-8f01-23456789abcd"}
+]
+```
+
+Pass `--player-map players.json` to both inspection and import to validate the
+selected records before creating the destination. Players using the source
+world's default game mode inherit its saved `GameType`.
+
 ### Imported Data
 
 - Mapped blocks and biomes across Overworld, Nether, and End

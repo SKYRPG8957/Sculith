@@ -1891,7 +1891,13 @@ fn missing_generator_requires_an_explicit_policy_for_new_chunks() {
     assert_eq!(snapshot(&source), before);
 }
 
-fn write_player_fixture(source: &Path, key: &str, body_key: &str, dimensions: [i32; 2]) {
+fn write_player_fixture(
+    source: &Path,
+    key: &str,
+    body_key: &str,
+    dimensions: [i32; 2],
+    game_mode: i32,
+) {
     let mut alias = vec![COMPOUND_ID, 0, 0];
     string_tag(&mut alias, "ServerId", body_key);
     alias.push(END_ID);
@@ -1900,7 +1906,7 @@ fn write_player_fixture(source: &Path, key: &str, body_key: &str, dimensions: [i
     string_tag(&mut body, "identifier", "minecraft:player");
     for (name, value) in [
         ("DimensionId", dimensions[0]),
-        ("PlayerGameMode", 0),
+        ("PlayerGameMode", game_mode),
         ("PlayerLevel", 4),
         ("SelectedInventorySlot", 0),
         ("SpawnX", -3),
@@ -1960,7 +1966,7 @@ fn imports_a_selected_player_and_rejects_duplicate_player_links() {
     let key = "player_0123456";
     let body_key = "player_server_eee37dc7-41a2-4e3f-9265-8877db158165";
     let player = Uuid::from_u128(1);
-    write_player_fixture(&source, key, body_key, [0, 0]);
+    write_player_fixture(&source, key, body_key, [0, 0], 0);
     let untouched = snapshot(&source);
 
     let map = temp.path().join("map.json");
@@ -2021,7 +2027,7 @@ fn imports_players_with_separate_saved_and_respawn_dimensions() {
     write_world(&source, false, FLAT_LAYERS);
     let key = "player_0123456";
     let body_key = "player_server_eee37dc7-41a2-4e3f-9265-8877db158165";
-    write_player_fixture(&source, key, body_key, [2, 1]);
+    write_player_fixture(&source, key, body_key, [2, 1], 0);
     let player = Uuid::from_u128(1);
     let map = temp.path().join("map.json");
     let selected = serde_json::json!([{"source": key, "uuid": player}]);
@@ -2047,6 +2053,106 @@ fn imports_players_with_separate_saved_and_respawn_dimensions() {
         Some("minecraft:the_nether")
     );
     assert_eq!(respawn.get("pos"), Some(&NbtTag::IntArray(vec![-3, 65, 3])));
+}
+
+fn set_world_game_type(source: &Path, game_type: NbtTag) -> Result<(), Box<dyn std::error::Error>> {
+    let mut level = read_level_nbt(source)?;
+    level.root_tag.put("GameType", game_type);
+    let mut payload = Vec::new();
+    level.write_to_writer_bedrock_disk(&mut payload)?;
+    let mut bytes = STORAGE_VERSION.to_le_bytes().to_vec();
+    bytes.extend_from_slice(&u32::try_from(payload.len())?.to_le_bytes());
+    bytes.extend_from_slice(&payload);
+    fs::write(source.join("level.dat"), bytes)?;
+    Ok(())
+}
+
+#[test]
+fn resolves_selected_players_default_game_mode_from_the_source_world()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::data::player_data::PlayerDataStorage;
+    use uuid::Uuid;
+
+    let temp = tempfile::tempdir()?;
+    let source = temp.path().join("bedrock");
+    write_world(&source, false, FLAT_LAYERS);
+    set_world_game_type(&source, NbtTag::Int(1))?;
+    let default_key = "player_0123456";
+    let explicit_key = "player_0123457";
+    write_player_fixture(&source, default_key, "player_server_a1", [0, 0], 5);
+    write_player_fixture(&source, explicit_key, "player_server_a2", [0, 0], 0);
+    let untouched = snapshot(&source);
+
+    let map = temp.path().join("map.json");
+    let default_player = Uuid::from_u128(1);
+    let explicit_player = Uuid::from_u128(2);
+    let selected = serde_json::json!([
+        {"source": default_key, "uuid": default_player},
+        {"source": explicit_key, "uuid": explicit_player},
+    ]);
+    fs::write(&map, serde_json::to_vec(&selected)?)?;
+    let options = ImportOptions {
+        generator: GeneratorPolicy::RequireSource,
+        player_map: Some(&map),
+    };
+
+    let inspection = inspect_world(&source, options)?;
+    assert_eq!(inspection.blockers, 0, "{:?}", inspection.blocker_examples);
+    assert_eq!(inspection.stats.players_imported, 2);
+    let output = temp.path().join("sculith");
+    assert_eq!(import_world(&source, &output, options)?.players_imported, 2);
+    let data = PlayerDataStorage::new(output.join("players/data"), true);
+    for (id, expected) in [(default_player, 1), (explicit_player, 0)] {
+        let (found, record) = data.load_player_data(&id)?;
+        assert!(found);
+        assert_eq!(record.get_int("playerGameType"), Some(expected));
+    }
+    assert_eq!(snapshot(&source), untouched);
+    Ok(())
+}
+
+#[test]
+fn rejects_selected_player_with_missing_or_invalid_world_game_type()
+-> Result<(), Box<dyn std::error::Error>> {
+    use uuid::Uuid;
+
+    for game_type in [None, Some(NbtTag::Int(5)), Some(NbtTag::String("1".into()))] {
+        let temp = tempfile::tempdir()?;
+        let source = temp.path().join("bedrock");
+        write_world(&source, false, FLAT_LAYERS);
+        if let Some(game_type) = game_type {
+            set_world_game_type(&source, game_type)?;
+        }
+        let key = "player_0123456";
+        write_player_fixture(&source, key, "player_server_a1", [0, 0], 5);
+        let untouched = snapshot(&source);
+
+        let map = temp.path().join("map.json");
+        let selected = serde_json::json!([{"source": key, "uuid": Uuid::from_u128(1)}]);
+        fs::write(&map, serde_json::to_vec(&selected)?)?;
+        let options = ImportOptions {
+            generator: GeneratorPolicy::RequireSource,
+            player_map: Some(&map),
+        };
+
+        let inspection = inspect_world(&source, options)?;
+        assert_eq!(inspection.blockers, 1);
+        assert_eq!(inspection.stats.players_imported, 0);
+        assert!(
+            inspection.blocker_examples[0]
+                .to_string()
+                .contains("level.dat GameType")
+        );
+        let output = temp.path().join("sculith");
+        let result = import_world(&source, &output, options);
+        assert!(
+            matches!(&result, Err(error) if error.to_string().contains("level.dat GameType")),
+            "{result:?}"
+        );
+        assert!(!output.exists());
+        assert_eq!(snapshot(&source), untouched);
+    }
+    Ok(())
 }
 
 #[test]

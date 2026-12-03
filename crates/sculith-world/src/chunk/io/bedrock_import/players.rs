@@ -23,6 +23,7 @@ use crate::world_info::MAXIMUM_SUPPORTED_WORLD_DATA_VERSION;
 const SERVER_PREFIX: &str = "player_server_";
 const MAX_MAP_BYTES: u64 = 1024 * 1024;
 const MAX_PLAYER_BYTES: usize = 256 * 1024;
+const INHERIT_WORLD_GAME_MODE: i32 = 5;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -47,6 +48,7 @@ pub(super) fn source_key(key: &[u8]) -> Option<&str> {
 pub(super) fn read_selected(
     db: &DB,
     map: Option<&Path>,
+    default_game_type: Option<i32>,
     terrain: &TerrainRegistry,
     items: &StorageItemRegistry,
     stats: &mut ImportStats,
@@ -94,7 +96,7 @@ pub(super) fn read_selected(
         }
         visited.insert(source.clone());
         let saved = load(db, &record_key, |field| field != "internalComponents")?;
-        let record = convert(&saved, uuid, terrain, items)
+        let record = convert(&saved, uuid, default_game_type, terrain, items)
             .map_err(|reason| invalid(format!("player {source:?}: {reason}")))?;
         imported.insert(uuid, record);
     }
@@ -113,6 +115,7 @@ fn load(db: &DB, key: &str, include: impl Fn(&str) -> bool) -> Result<NbtCompoun
 fn convert(
     saved: &NbtCompound,
     uuid: Uuid,
+    default_game_type: Option<i32>,
     terrain: &TerrainRegistry,
     items: &StorageItemRegistry,
 ) -> Result<NbtCompound, String> {
@@ -138,12 +141,19 @@ fn convert(
         return Err("player position is outside the supported coordinate range".into());
     }
     let yaw_pitch = finite_floats::<2>(saved, "Rotation").ok_or("invalid player rotation")?;
-    let mode = match saved.get_int("PlayerGameMode") {
+    let (game_type, mode_error) = match saved.get_int("PlayerGameMode") {
+        Some(INHERIT_WORLD_GAME_MODE) => (
+            default_game_type,
+            "missing or unsupported Bedrock level.dat GameType for the default player game mode",
+        ),
+        explicit => (explicit, "unsupported Bedrock game mode"),
+    };
+    let mode = match game_type {
         Some(0) => GameMode::Survival,
         Some(1) => GameMode::Creative,
         Some(2) => GameMode::Adventure,
         Some(6) => GameMode::Spectator,
-        _ => return Err("unsupported Bedrock game mode".into()),
+        _ => return Err(mode_error.into()),
     };
     let mut record = NbtCompound::new();
     record.put_int("DataVersion", MAXIMUM_SUPPORTED_WORLD_DATA_VERSION);
