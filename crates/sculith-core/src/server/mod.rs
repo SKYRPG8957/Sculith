@@ -114,6 +114,7 @@ pub(crate) use transfer_checkpoint::StorageTransferError;
 use world_membership::WorldOperation;
 
 use crate::data::advancement_data::AdvancementManager;
+use crate::entity::player::advancement::AdvancementDataError;
 
 struct SuspendedPlayerFlushes(Vec<Arc<Player>>);
 
@@ -1036,15 +1037,28 @@ impl Server {
             return Err(format!("Failed to save player data: {err}"));
         }
 
-        if let Err(err) = self
-            .advancement_manager
-            .save_all_players(&self.get_all_players())
-            .await
-        {
+        if let Err(err) = self.save_advancements(None).await {
             error!("Failed to save player advancements: {err}");
             return Err(format!("Failed to save player advancements: {err}"));
         }
         Ok(())
+    }
+
+    pub(super) async fn save_advancements(
+        &self,
+        departing: Option<&Arc<Player>>,
+    ) -> Result<(), AdvancementDataError> {
+        if !self.advancement_manager.save_enabled {
+            return Ok(());
+        }
+        let order = self.player_data_storage.lock_save_order().await;
+        // Capture the roster under the write order so a bulk save cannot write a departing
+        // player's old snapshot after their logout save.
+        let players =
+            departing.map_or_else(|| self.get_all_players(), |player| vec![player.clone()]);
+        self.advancement_manager
+            .save_players(players, Some(order))
+            .await
     }
 
     pub async fn save_all(&self) -> Result<(), String> {

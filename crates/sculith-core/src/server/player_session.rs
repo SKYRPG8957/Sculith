@@ -133,9 +133,7 @@ impl Server {
         {
             tracing::error!("Failed to save player data on disconnect: {error}");
         }
-        if player.client.java().is_some()
-            && let Err(error) = self.advancement_manager.save_player(player).await
-        {
+        if let Err(error) = self.save_advancements(Some(player)).await {
             tracing::error!("Failed to save player advancement on disconnect: {error}");
         }
     }

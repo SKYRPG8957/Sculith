@@ -162,7 +162,7 @@ impl ServerPlayerData {
         if !self.storage.is_save_enabled() {
             return Ok(());
         }
-        let order = self.save_order.clone().lock_owned().await;
+        let order = self.lock_save_order().await;
         let access = self
             .checkpoint
             .read_ready()
@@ -202,6 +202,10 @@ impl ServerPlayerData {
         self.storage.is_save_enabled()
     }
 
+    pub(crate) async fn lock_save_order(&self) -> OwnedMutexGuard<()> {
+        self.save_order.clone().lock_owned().await
+    }
+
     /// Extracts and saves data from a player.
     ///
     /// This function extracts NBT data from a player and saves it to disk.
@@ -228,7 +232,7 @@ impl ServerPlayerData {
             return Ok(());
         }
 
-        let order = self.save_order.clone().lock_owned().await;
+        let order = self.lock_save_order().await;
         let access = self
             .checkpoint
             .read_ready()

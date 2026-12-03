@@ -2,7 +2,7 @@ pub mod predicate;
 pub mod trigger;
 mod visibility_evaluator;
 
-use crate::data::advancement_data::AdvancementManager;
+use crate::data::advancement_data::{AdvancementManager, save_advancement_json};
 use crate::entity::EntityBase;
 use crate::entity::player::Player;
 use crate::net::ClientPlatform;
@@ -27,7 +27,7 @@ use std::fs::read;
 use std::path::PathBuf;
 use std::sync::{Arc, LazyLock, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
-use tracing::{error, warn};
+use tracing::warn;
 use uuid::Uuid;
 
 #[derive(Clone, Serialize, Deserialize, Debug, Default)]
@@ -470,17 +470,7 @@ impl PlayerAdvancement {
             return Ok(());
         }
         let json = to_string_pretty(self).map_err(AdvancementDataError::Json)?;
-        let Some(parent) = self.path.parent() else {
-            return Ok(());
-        };
-        if let Err(e) = tokio::fs::create_dir_all(parent).await {
-            error!("Failed to create player advancement directory : {e}");
-            return Err(AdvancementDataError::Io(e));
-        }
-        tokio::fs::write(&self.path, json)
-            .await
-            .map_err(AdvancementDataError::Io)?;
-        Ok(())
+        save_advancement_json(self.path.clone(), json).await
     }
 
     /// Loads the player's advancement progress from disk.

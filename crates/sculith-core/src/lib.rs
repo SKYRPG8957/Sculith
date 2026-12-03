@@ -628,12 +628,7 @@ impl SculithServer {
             error!("Error saving all players during shutdown: {e}");
         }
 
-        if let Err(e) = self
-            .server
-            .advancement_manager
-            .save_all_players(&self.server.get_all_players())
-            .await
-        {
+        if let Err(e) = self.server.save_advancements(None).await {
             error!("Error saving all players advancements during shutdown: {e}");
         }
 
