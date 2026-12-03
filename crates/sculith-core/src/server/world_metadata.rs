@@ -39,16 +39,19 @@ impl Server {
         root.strip_prefix(&self.storage_root).unwrap_or(root)
     }
 
-    pub(crate) fn named_world_path<'a>(&self, world: &'a World) -> Option<&'a Path> {
-        let key = self.world_storage_key(world);
-        (key.is_relative() && !key.as_os_str().is_empty()).then_some(key)
-    }
-
     pub(crate) fn find_world_by_storage_key(
         &self,
         key: &Path,
         dimension: &Dimension,
     ) -> Option<Arc<World>> {
+        // Legacy respawn records wrote '/' even in verbatim Windows paths.
+        #[cfg(windows)]
+        let normalized = key
+            .to_str()
+            .filter(|key| key.contains('/'))
+            .map(|key| PathBuf::from(key.replace('/', "\\")));
+        #[cfg(windows)]
+        let key = normalized.as_deref().unwrap_or(key);
         self.worlds
             .load()
             .iter()

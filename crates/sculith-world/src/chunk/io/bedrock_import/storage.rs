@@ -22,6 +22,7 @@ use crate::chunk::ChunkData;
 mod cooking;
 mod items;
 mod paired_chests;
+pub(super) use cooking::validate_export as validate_cooking_export;
 pub(super) use items::{
     StorageItemRegistry, convert_stack, item_registry, new_bedrock_stack, read_import_registry,
     read_sculith_stack, write_item_version,
@@ -30,11 +31,11 @@ pub(super) use paired_chests::has_pair_fields;
 
 pub(super) const SLOTS: usize = 27;
 
-struct SavedContainer {
+pub(super) struct SavedContainer {
     block: &'static Block,
     id: &'static str,
-    slots: usize,
-    cooking: Option<CookingRecipeKind>,
+    pub(super) slots: usize,
+    pub(super) cooking: Option<CookingRecipeKind>,
 }
 
 impl SavedContainer {
@@ -45,7 +46,7 @@ impl SavedContainer {
         cooking: None,
     };
 
-    fn from_bedrock_name(name: &str) -> Option<Self> {
+    pub(super) fn from_bedrock_name(name: &str) -> Option<Self> {
         let (block, id, cooking) = match name {
             "Chest" => return Some(Self::CHEST),
             "Barrel" => (&Block::BARREL, "minecraft:barrel", None),
@@ -73,6 +74,14 @@ impl SavedContainer {
             slots,
             cooking,
         })
+    }
+
+    pub(super) fn check_single_block(
+        &self,
+        chunk: &ChunkData,
+        position: BlockPos,
+    ) -> Result<(), String> {
+        check_single_container(chunk, self.block, position)
     }
 }
 
@@ -231,7 +240,7 @@ fn convert_single_record(
     items: &StorageItemRegistry,
 ) -> Result<(BlockPos, NbtCompound), String> {
     let container = SavedContainer::from_bedrock_name(kind)
-        .filter(|container| container.cooking.is_none() || items.import_cooking_appliances)
+        .filter(|container| container.cooking.is_none() || items.supports_cooking_inventories())
         .ok_or("unsupported block entity type")?;
     let position = position.ok_or("invalid container coordinates")?;
     let entity = convert_container(saved, &container, position, chunk, terrain, items)?;
@@ -252,16 +261,6 @@ pub(super) fn position(saved: &NbtCompound) -> Option<BlockPos> {
         saved.get_int("y")?,
         saved.get_int("z")?,
     ))
-}
-
-pub(super) fn check_container_at(
-    chunk: &ChunkData,
-    kind: &str,
-    position: BlockPos,
-) -> Result<(), String> {
-    let container =
-        SavedContainer::from_bedrock_name(kind).ok_or("unsupported block entity type")?;
-    check_single_container(chunk, container.block, position)
 }
 
 pub(super) fn check_paired_chest_state(
@@ -327,7 +326,7 @@ fn convert_container(
     terrain: &TerrainRegistry,
     items: &StorageItemRegistry,
 ) -> Result<NbtCompound, String> {
-    check_single_container(chunk, container.block, position)?;
+    container.check_single_block(chunk, position)?;
     convert_contents(saved, container, position, terrain, items, false)
 }
 

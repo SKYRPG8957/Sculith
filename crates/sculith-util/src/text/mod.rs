@@ -1075,6 +1075,17 @@ impl TextComponentBase {
 
     #[must_use]
     pub fn to_bedrock_legacy(&self, locale: Locale) -> String {
+        self.bedrock_legacy_text(locale, false)
+    }
+
+    /// Serializes the styles supported by Bedrock's `SetTitle` text field.
+    #[must_use]
+    pub fn to_bedrock_title_text(&self, locale: Locale) -> String {
+        // §n is copper on Bedrock, so a Java underline would change the title's color.
+        self.bedrock_legacy_text(locale, true)
+    }
+
+    fn bedrock_legacy_text(&self, locale: Locale, for_title: bool) -> String {
         let mut text = String::new();
 
         // 1. Inject Bedrock formatting codes
@@ -1100,7 +1111,7 @@ impl TextComponentBase {
         if self.style.italic == Some(true) {
             text.push_str("§o");
         }
-        if self.style.underlined == Some(true) {
+        if !for_title && self.style.underlined == Some(true) {
             text.push_str("§n");
         }
         if self.style.obfuscated == Some(true) {
@@ -1116,8 +1127,12 @@ impl TextComponentBase {
                 bedrock_translate,
                 with,
             } => {
-                let key = bedrock_translate.as_ref().unwrap_or(translate);
-                text.push_str(&get_translation_text(key.to_string(), locale, with.clone()));
+                let key = if for_title && bedrock_translate.is_none() && !translate.contains(':') {
+                    format!("minecraft:{translate}")
+                } else {
+                    bedrock_translate.as_ref().unwrap_or(translate).to_string()
+                };
+                text.push_str(&get_translation_text(key, locale, with.clone()));
             }
             TextContent::EntityNames { selector, .. } => text.push_str(selector),
             TextContent::Keybind { keybind } => text.push_str(keybind),
@@ -1133,7 +1148,7 @@ impl TextComponentBase {
 
         // 3. Recursively append extra components
         for child in &self.extra {
-            text.push_str(&child.to_bedrock_legacy(locale));
+            text.push_str(&child.bedrock_legacy_text(locale, for_title));
             // Bedrock styles bleed into subsequent text. We append a reset code
             // to ensure child styles are properly isolated from one another.
             text.push_str("§r");
@@ -2203,8 +2218,31 @@ mod test {
         color::{Color, NamedColor},
         hover::HoverEvent,
     };
+    use crate::translation::Locale;
     use crate::version::JavaMinecraftVersion;
     use std::borrow::Cow;
+
+    #[test]
+    fn bedrock_title_localizes_and_keeps_supported_styles() {
+        #[allow(deprecated)]
+        let title = TextComponent::translate("sculith:commands.sculith.github", Vec::new())
+            .color_named(NamedColor::Yellow)
+            .underlined()
+            .add_child(TextComponent::text(" §nCopper").color_named(NamedColor::Aqua));
+
+        assert_eq!(
+            title.0.to_bedrock_title_text(Locale::KoKr),
+            "§e[깃허브 저장소]§b §nCopper§r"
+        );
+        assert_eq!(
+            title.0.to_bedrock_title_text(Locale::EnUs),
+            "§e[Github Repository]§b §nCopper§r"
+        );
+
+        #[allow(deprecated)]
+        let item = TextComponent::translate("item.minecraft.diamond", Vec::new());
+        assert_eq!(item.0.to_bedrock_title_text(Locale::KoKr), "Diamond");
+    }
 
     #[test]
     fn serialize_text_component() {

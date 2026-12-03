@@ -1158,15 +1158,7 @@ impl Server {
         });
         let destination = match (data.get_string(SAVED_WORLD_ROOT), dimension) {
             (Some(root), Some(dimension)) => {
-                let path = Path::new(root);
-                worlds
-                    .iter()
-                    .find(|world| {
-                        world.is_open()
-                            && world.dimension == *dimension
-                            && self.named_world_path(world) == Some(path)
-                    })
-                    .cloned()
+                self.find_world_by_storage_key(Path::new(root), dimension)
             }
             (Some(_), None) => None,
             (None, Some(dimension)) => self.find_sibling_dimension(&first_world, dimension),

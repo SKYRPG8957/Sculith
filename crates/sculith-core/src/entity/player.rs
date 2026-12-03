@@ -22,7 +22,7 @@ use core::f32;
 use std::collections::{HashMap, VecDeque};
 use std::f64::consts::TAU;
 use std::num::NonZero;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, AtomicI8, AtomicI32, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -46,6 +46,7 @@ use sculith_inventory::player::ender_chest_inventory::EnderChestInventory;
 use sculith_protocol::RawPacket;
 use sculith_protocol::bedrock::client::play_status::CPlayStatus;
 use sculith_protocol::bedrock::client::set_time::CSetTime;
+use sculith_protocol::bedrock::client::set_title::{CSetTitle, TitleType as BedrockTitleType};
 use sculith_protocol::bedrock::client::update_abilities::{Ability, CUpdateAbilities};
 use sculith_protocol::bedrock::client::{
     CSetActorMotion, CommandPermissionLevel, PlayerPermissionLevel, SerializedAbilitiesData,
@@ -438,6 +439,15 @@ fn read_root_vehicle(nbt: &NbtCompound) -> Option<Uuid> {
             | (uuid[2] as u32 as u128) << 32
             | uuid[3] as u32 as u128,
     ))
+}
+
+fn encode_saved_world_root(root: &Path) -> Option<String> {
+    let root_name = root.to_str()?;
+    Some(if root.is_absolute() {
+        root_name.to_owned()
+    } else {
+        root_name.replace(std::path::MAIN_SEPARATOR, "/")
+    })
 }
 
 fn write_last_death_location(nbt: &mut NbtCompound, dimension: &ResourceLocation, pos: &BlockPos) {
@@ -3025,51 +3035,32 @@ impl Player {
     }
 
     pub fn show_title(&self, text: &TextComponent, mode: &TitleMode) {
+        if let Some(client) = self.client.bedrock() {
+            let title_type = match mode {
+                TitleMode::Title => BedrockTitleType::Title,
+                TitleMode::SubTitle => BedrockTitleType::Subtitle,
+                TitleMode::ActionBar => BedrockTitleType::Actionbar,
+            };
+            let locale = Locale::from_str(&self.config.load().locale).unwrap_or(Locale::EnUs);
+            let packet = CSetTitle::new(title_type, text.0.to_bedrock_title_text(locale), 0, 0, 0);
+            if let Ok(data) = client.serialize_packet(&packet) {
+                client.try_enqueue_packet(data);
+            }
+            return;
+        }
+
         match mode {
-            TitleMode::Title => {
-                self.client.try_enqueue_packet_editioned(
-                    &CTitleText::new(text),
-                    &sculith_protocol::bedrock::client::set_title::CSetTitle::new(
-                        sculith_protocol::bedrock::client::TitleType::Title,
-                        text.clone().get_text(),
-                        0,
-                        0,
-                        0,
-                    ),
-                );
-            }
-            TitleMode::SubTitle => {
-                self.client.try_enqueue_packet_editioned(
-                    &CSubtitle::new(text),
-                    &sculith_protocol::bedrock::client::set_title::CSetTitle::new(
-                        sculith_protocol::bedrock::client::TitleType::Subtitle,
-                        text.clone().get_text(),
-                        0,
-                        0,
-                        0,
-                    ),
-                );
-            }
-            TitleMode::ActionBar => {
-                self.client.try_enqueue_packet_editioned(
-                    &CActionBar::new(text),
-                    &sculith_protocol::bedrock::client::set_title::CSetTitle::new(
-                        sculith_protocol::bedrock::client::TitleType::Actionbar,
-                        text.clone().get_text(),
-                        0,
-                        0,
-                        0,
-                    ),
-                );
-            }
+            TitleMode::Title => self.try_send_client_packet(&CTitleText::new(text)),
+            TitleMode::SubTitle => self.try_send_client_packet(&CSubtitle::new(text)),
+            TitleMode::ActionBar => self.try_send_client_packet(&CActionBar::new(text)),
         }
     }
 
     pub fn send_title_animation(&self, fade_in: i32, stay: i32, fade_out: i32) {
         self.try_enqueue_packet_editioned(
             &CTitleAnimation::new(fade_in, stay, fade_out),
-            &sculith_protocol::bedrock::client::set_title::CSetTitle::new(
-                sculith_protocol::bedrock::client::TitleType::Times,
+            &CSetTitle::new(
+                BedrockTitleType::Times,
                 String::new(),
                 fade_in,
                 stay,
@@ -8849,15 +8840,15 @@ impl EntityBase for Player {
         let world = self.world();
         nbt.put_string("Dimension", world.dimension.minecraft_name.to_string());
         let world_root_tag = crate::data::player_server::SAVED_WORLD_ROOT;
-        if let Some(server) = world.server.upgrade()
-            && let Some(relative) = server
-                .named_world_path(&world)
-                .and_then(std::path::Path::to_str)
-        {
-            nbt.put_string(
-                world_root_tag,
-                relative.replace(std::path::MAIN_SEPARATOR, "/"),
-            );
+        let saved_world_root = world.server.upgrade().and_then(|server| {
+            let root = server.world_storage_key(&world);
+            if root.as_os_str().is_empty() {
+                return None;
+            }
+            encode_saved_world_root(root)
+        });
+        if let Some(root) = saved_world_root {
+            nbt.put_string(world_root_tag, root);
         } else {
             nbt.child_tags.remove(world_root_tag);
         }
@@ -8882,10 +8873,9 @@ impl EntityBase for Player {
             if let Some(root) = respawn
                 .world_root
                 .as_deref()
-                .and_then(std::path::Path::to_str)
+                .and_then(encode_saved_world_root)
             {
-                respawn_compound
-                    .put_string(world_root_tag, root.replace(std::path::MAIN_SEPARATOR, "/"));
+                respawn_compound.put_string(world_root_tag, root);
             }
             respawn_compound.put(
                 "pos",
@@ -10357,6 +10347,26 @@ mod tests {
         };
         assert!(super::decode_skin_png(&invalid_bytes).is_none());
         assert!(super::decode_skin_png(&[]).is_none());
+    }
+
+    #[test]
+    fn saved_world_storage_key_preserves_external_native_path() {
+        let relative = super::PathBuf::from("worlds").join("arena");
+        assert_eq!(
+            super::encode_saved_world_root(&relative).as_deref(),
+            Some("worlds/arena")
+        );
+        let external = if cfg!(windows) {
+            r"\\?\C:\ExternalWorlds\arena"
+        } else {
+            "/external/worlds/arena"
+        };
+        let root = super::Path::new(external);
+        assert!(root.is_absolute());
+        assert_eq!(
+            super::encode_saved_world_root(root).as_deref(),
+            Some(external)
+        );
     }
 
     #[test]

@@ -965,6 +965,195 @@ fn write_storage_column(db: &DB, position: BlockPos, id: i32, count: u8) -> Vec<
     key
 }
 
+fn write_cooking_template(
+    template: &Path,
+    kind: &str,
+    block: &str,
+    input: &str,
+) -> Result<(Vec<u8>, Vec<u8>), Error> {
+    write_world(template, false, FLAT_LAYERS);
+    let db = DB::open(template.join("db"), bedrock_db_options())?;
+    let mut key = (-1i32).to_le_bytes().to_vec();
+    key.extend_from_slice(&0i32.to_le_bytes());
+    key.extend_from_slice(&[SUBCHUNK, (-4i8).cast_unsigned()]);
+    let mut states = Vec::new();
+    string_tag(&mut states, "minecraft:cardinal_direction", "north");
+    states.push(END_ID);
+    let mut section = vec![9, 1, (-4i8).cast_unsigned(), 0];
+    block_entry(&mut section, block, &states);
+    db.put(&key, &section)?;
+    key.pop();
+    key[8] = BLOCK_ENTITY;
+    let mut native = Vec::new();
+    container(&mut native, kind, -1, &[(0, input, 4)]);
+    assert_eq!(native.pop(), Some(END_ID));
+    for (name, value) in [("BurnDuration", 800i16), ("BurnTime", 0), ("CookTime", 0)] {
+        named_tag(
+            &mut native,
+            sculith_nbt::SHORT_ID,
+            name,
+            &value.to_le_bytes(),
+        );
+    }
+    // Dragonfly uses a short for experience. Stock Bedrock uses an int.
+    if kind == "Smoker" {
+        named_tag(&mut native, sculith_nbt::SHORT_ID, "StoredXPInt", &[0; 2]);
+    } else {
+        named_tag(&mut native, sculith_nbt::INT_ID, "StoredXPInt", &[0; 4]);
+    }
+    native.push(END_ID);
+    db.put(&key, &native)?;
+    db.close()?;
+    Ok((key, native))
+}
+
+fn assert_cooking_export_slots(
+    record: &[u8],
+    position: BlockPos,
+    stacks: &[(i8, &str, i32)],
+) -> Result<(), Box<dyn std::error::Error>> {
+    let saved = storage::block_entity_at(record, position)?.ok_or("missing exported cooker")?;
+    assert_eq!(saved.get_short("BurnDuration"), Some(800));
+    assert_eq!(saved.get_short("BurnTime"), Some(0));
+    assert_eq!(saved.get_short("CookTime"), Some(0));
+    let exported_items = saved.get_list("Items").ok_or("missing exported items")?;
+    assert_eq!(exported_items.len(), stacks.len());
+    for (tag, &(slot, item, count)) in exported_items.iter().zip(stacks) {
+        let stack = tag.extract_compound().ok_or("invalid exported stack")?;
+        assert_eq!(stack.get_byte("Slot"), Some(slot));
+        assert_eq!(stack.get_string("Name"), Some(item));
+        assert_eq!(stack.get_byte("Count").map(i32::from), Some(count));
+    }
+    Ok(())
+}
+
+fn set_cooking_test_slots(entity: &mut NbtCompound, stacks: &[(i8, &str, i32)]) {
+    let entries = stacks
+        .iter()
+        .map(|&(slot, item, count)| {
+            let mut entry = NbtCompound::new();
+            entry.put_byte("Slot", slot);
+            entry.put_string("id", item.to_owned());
+            entry.put_int("count", count);
+            NbtTag::Compound(entry)
+        })
+        .collect();
+    entity.put_list("Items", entries);
+}
+
+fn cooking_test_entity(
+    chunk: &mut ChunkData,
+    position: BlockPos,
+) -> Result<&mut NbtCompound, &'static str> {
+    chunk
+        .pending_block_entities
+        .get_mut()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get_mut(&position)
+        .ok_or("missing imported cooker")
+}
+
+#[test]
+fn cooking_inventory_export_requires_a_current_import_and_idle_timers()
+-> Result<(), Box<dyn std::error::Error>> {
+    for (kind, block, input, output, total) in [
+        ("Furnace", "furnace", "raw_iron", "iron_ingot", 200),
+        (
+            "BlastFurnace",
+            "blast_furnace",
+            "raw_gold",
+            "gold_ingot",
+            100,
+        ),
+        ("Smoker", "smoker", "beef", "cooked_beef", 100),
+    ] {
+        let directory = tempfile::tempdir()?;
+        let template = directory.path().join("bedrock");
+        let shared = directory.path().join("sculith");
+        let position = BlockPos::new(-1, -60, 0);
+        let chunk_pos = position.chunk_position();
+        let region_pos = region_of(chunk_pos);
+        let input = format!("minecraft:{input}");
+        let output = format!("minecraft:{output}");
+        let (key, native) =
+            write_cooking_template(&template, kind, &format!("minecraft:{block}"), &input)?;
+        let read_record = |world: &Path| -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+            let db = DB::open(world.join("db"), bedrock_db_options())?;
+            let record = db.try_get(&key)?.ok_or("missing exported record")?;
+            db.close()?;
+            Ok(record)
+        };
+        let template_before = snapshot(&template);
+        assert_eq!(import_terrain(&template, &shared)?.containers_imported, 1);
+        let marker = shared.join(".sculith-bedrock-storage-version");
+        assert_eq!(fs::read(&marker)?, b"13\n");
+
+        let region_path = shared
+            .join("region")
+            .join(AnvilRegion::file_name(region_pos));
+        let mut region = AnvilRegion::open(&region_path, region_pos)?;
+        let index = region_chunk_index(chunk_pos);
+        let data = AnvilRegion::decode_chunk(region.read_chunk(index)?.ok_or("missing chunk")?)?;
+        let mut chunk = ChunkData::internal_from_bytes(&data, chunk_pos)?;
+        let mut write_chunk = |chunk: &ChunkData| -> Result<(), Box<dyn std::error::Error>> {
+            let encoded =
+                AnvilRegion::encode_chunk(chunk.internal_to_bytes(), &AnvilChunkConfig::default())?;
+            region.stage_chunk(index, encoded);
+            region.flush(true)?;
+            Ok(())
+        };
+        let entity = cooking_test_entity(&mut chunk, position)?;
+        assert_eq!(entity.get_short("cooking_total_time"), Some(total));
+        let stacks = [
+            (0, input.as_str(), 2),
+            (1, "minecraft:coal", 1),
+            (2, output.as_str(), 3),
+        ];
+        set_cooking_test_slots(entity, &stacks);
+        write_chunk(&chunk)?;
+
+        let shared_before = snapshot(&shared);
+        let exported = directory.path().join("exported");
+        let stats = export_storage(&template, &shared, &exported)?;
+        assert_eq!(
+            (stats.containers_checked, stats.inventories_updated),
+            (1, 1)
+        );
+        assert_eq!(snapshot(&shared), shared_before);
+        assert_cooking_export_slots(&read_record(&exported)?, position, &stacks)?;
+        assert_eq!(
+            import_terrain(&exported, &directory.path().join("reimported"))?.containers_imported,
+            1
+        );
+
+        fs::write(&marker, b"12\n")?;
+        let legacy = directory.path().join("legacy");
+        let stats = export_world(
+            &template,
+            &shared,
+            &legacy,
+            StorageExportOptions {
+                include_world_state: true,
+                ..StorageExportOptions::default()
+            },
+        )?;
+        assert_eq!(stats.storage.containers_checked, 0);
+        assert_eq!(read_record(&legacy)?, native);
+
+        fs::write(&marker, b"13\n")?;
+        cooking_test_entity(&mut chunk, position)?.put_short("cooking_time_spent", 1);
+        write_chunk(&chunk)?;
+        let rejected = directory.path().join("rejected");
+        let Err(error) = export_storage(&template, &shared, &rejected) else {
+            return Err("export accepted changed cooking timers".into());
+        };
+        assert!(error.to_string().contains("cooking timers changed"));
+        assert!(!rejected.exists());
+        assert_eq!(snapshot(&template), template_before);
+    }
+    Ok(())
+}
+
 #[test]
 fn storage_export_routes_same_coordinates_to_each_dimension() {
     use crate::chunk::io::converter::convert_world;

@@ -25,7 +25,7 @@ use sculith_util::text::TextComponent;
 use super::super::{Error, invalid, terrain::TerrainRegistry};
 
 const VERSION_FILE: &str = ".sculith-bedrock-storage-version";
-const CURRENT_VERSION: &[u8] = b"12\n";
+const CURRENT_VERSION: &[u8] = b"13\n";
 const RGB_MASK: i32 = 0x00ff_ffff;
 const OPAQUE_ALPHA: i32 = -0x0100_0000;
 
@@ -43,12 +43,12 @@ enum StorageVersion {
     PairedChests,
     CrossChunkChests,
     PairsWithoutLead,
+    CookingInventories,
 }
 
 pub(in crate::chunk::io::bedrock_import) struct StorageItemRegistry {
     by_name: HashMap<&'static str, i16>,
     version: StorageVersion,
-    pub(super) import_cooking_appliances: bool,
 }
 
 impl StorageItemRegistry {
@@ -62,6 +62,10 @@ impl StorageItemRegistry {
 
     pub(super) fn supports_pairs_without_lead(&self) -> bool {
         self.version >= StorageVersion::PairsWithoutLead
+    }
+
+    pub(super) fn supports_cooking_inventories(&self) -> bool {
+        self.version >= StorageVersion::CookingInventories
     }
 
     pub(in crate::chunk::io::bedrock_import) fn supports_named_containers(&self) -> bool {
@@ -94,8 +98,7 @@ pub(in crate::chunk::io::bedrock_import) fn item_registry() -> StorageItemRegist
             .iter()
             .map(|item| (item.registry_key, item.id))
             .collect(),
-        version: StorageVersion::PairsWithoutLead,
-        import_cooking_appliances: true,
+        version: StorageVersion::CookingInventories,
     }
 }
 
@@ -107,14 +110,13 @@ pub(in crate::chunk::io::bedrock_import) fn read_import_registry(
     world: &Path,
 ) -> Result<StorageItemRegistry, Error> {
     let mut registry = item_registry();
-    // Template exports still preserve native cooking records.
-    registry.import_cooking_appliances = false;
     registry.version = match File::open(world.join(VERSION_FILE)) {
         Ok(file) => {
             let mut version = Vec::new();
             file.take(16).read_to_end(&mut version)?;
             match version.as_slice() {
-                CURRENT_VERSION => StorageVersion::PairsWithoutLead,
+                CURRENT_VERSION => StorageVersion::CookingInventories,
+                b"12\n" => StorageVersion::PairsWithoutLead,
                 b"11\n" => StorageVersion::CrossChunkChests,
                 b"10\n" => StorageVersion::PairedChests,
                 b"9\n" => StorageVersion::ArmorAppearance,

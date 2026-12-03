@@ -5,6 +5,8 @@ Build the server and plugin in one `cargo build --locked -p sculith
 if desired. Build the probe with `go build -o PATH .` from tests/interop/bedrock.
 Pass the resulting server revision and both SHA-256 digests. The test generates
 two flat Overworld roots or copies the flat world supplied with --world.
+Use --external-arena to place the same-dimension destination outside the main
+storage root through its normal named-world entry.
 """
 
 import argparse
@@ -300,6 +302,7 @@ def main():
     parser.add_argument("--sha256", required=True, help="archived server SHA-256")
     parser.add_argument("--connections-sha256", required=True, help="archived native fixture SHA-256")
     parser.add_argument("--world", type=Path, help="optional flat world to copy for both roots")
+    parser.add_argument("--external-arena", action="store_true", help="open the arena through a symlink to a sibling root")
     parser.add_argument("--evidence-dir", type=Path, default=Path(tempfile.gettempdir()))
     args = parser.parse_args()
     binary, plugin, probe = (path.resolve(strict=True) for path in (args.server, args.connections_plugin, args.bedrock_probe))
@@ -309,9 +312,16 @@ def main():
 
     root = Path(tempfile.mkdtemp(prefix="sculith-reconnect-", dir=args.evidence_dir)).resolve()
     print(f"EVIDENCE {root}\nREVISION {embedded}\nSHA256 {args.sha256}\nCONNECTIONS_SHA256 {args.connections_sha256}", flush=True)
+    world = root / "world"
+    arena = root / "arenas/arena" if args.external_arena else world / "arena"
     if args.world:
-        shutil.copytree(args.world, root / "world")
-        shutil.copytree(args.world, root / "world/arena")
+        shutil.copytree(args.world, world)
+        shutil.copytree(args.world, arena)
+    if args.external_arena:
+        world.mkdir(exist_ok=True)
+        arena.mkdir(parents=True, exist_ok=True)
+        (world / "arena").symlink_to(arena, target_is_directory=True)
+        print(f"RECONNECT_EXTERNAL_ARENA {arena}", flush=True)
     (root / "plugins").mkdir()
     (root / "plugins" / plugin.name).symlink_to(plugin)
     fence_dir = root / "reconnect-fence"

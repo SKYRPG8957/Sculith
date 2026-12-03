@@ -11,6 +11,7 @@ use std::time::Instant;
 use tracing::warn;
 
 use crate::net::java::chunk_data::CChunkData;
+use sculith_data::chunk_view_lut::MAX_VIEW_DISTANCE;
 use sculith_data::packet::CURRENT_MC_VERSION;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_protocol::java::client::play::{CChunkBatchEnd, CChunkBatchStart, CUnloadChunk};
@@ -420,11 +421,16 @@ impl ChunkSender {
         &self,
         loaded: impl Fn(Vector2<i32>) -> Option<SyncChunk>,
         center: Vector2<i32>,
-        view_distance: NonZero<u8>,
+        view: Cylindrical,
         max_chunks: usize,
     ) -> Vec<PreparedChunk> {
         let quota_limit = (self.send_quota.floor() as usize).min(max_chunks);
         let mut ready = Vec::with_capacity(quota_limit);
+        let load_visible = |pos: Vector2<i32>| {
+            view.is_within_distance(pos.x, pos.y)
+                .then(|| loaded(pos))
+                .flatten()
+        };
 
         // If pending_chunks is small, sorting it directly avoids scanning offsets.
         if self.pending_chunks.len() <= 16 {
@@ -440,7 +446,7 @@ impl ChunkSender {
                     break;
                 }
 
-                if let Some(chunk) = loaded(pos) {
+                if let Some(chunk) = load_visible(pos) {
                     ready.push(PreparedChunk {
                         position: pos,
                         chunk,
@@ -449,14 +455,17 @@ impl ChunkSender {
             }
         } else {
             // Re-use precompiled cylindrical chunk view LUT which is already sorted center-outward.
-            let offsets = Cylindrical::get_offsets(view_distance.get());
-            for &(dx, dy) in offsets {
+            let scan_distance = NonZero::new(view.view_distance.get().min(MAX_VIEW_DISTANCE))
+                .unwrap_or(view.view_distance);
+            let scan = Cylindrical::new(center, scan_distance);
+            let same_center = center == view.center;
+            for pos in scan.all_chunks_within() {
                 if ready.len() >= quota_limit {
                     break;
                 }
 
-                let pos = Vector2::new(center.x + i32::from(dx), center.y + i32::from(dy));
                 if self.pending_chunks.contains(&pos)
+                    && (same_center || view.is_within_distance(pos.x, pos.y))
                     && let Some(chunk) = loaded(pos)
                 {
                     ready.push(PreparedChunk {
@@ -466,14 +475,16 @@ impl ChunkSender {
                 }
             }
 
-            // The published Bedrock center can lag the player by a chunk.
-            // Retry its visible edge when the player-centered scan finds no loaded work.
-            if ready.is_empty() {
+            // The published view can lag the player or extend beyond the lookup
+            // table. Only probe columns the center-out scan could not reach.
+            if ready.is_empty() && scan != view {
                 for &pos in &self.pending_chunks {
                     if ready.len() >= quota_limit {
                         break;
                     }
-                    if let Some(chunk) = loaded(pos) {
+                    if !scan.is_within_distance(pos.x, pos.y)
+                        && let Some(chunk) = load_visible(pos)
+                    {
                         ready.push(PreparedChunk {
                             position: pos,
                             chunk,
@@ -572,17 +583,7 @@ impl ChunkSender {
             return None;
         }
 
-        let load_visible = |pos: Vector2<i32>| {
-            view.is_within_distance(pos.x, pos.y)
-                .then(|| loaded(pos))
-                .flatten()
-        };
-        let candidates = self.collect_sorted_candidates(
-            load_visible,
-            player_chunk,
-            view.view_distance,
-            max_chunks,
-        );
+        let candidates = self.collect_sorted_candidates(loaded, player_chunk, view, max_chunks);
         if candidates.is_empty() {
             return None;
         }
@@ -1018,6 +1019,42 @@ mod tests {
             assert_eq!(world_reads.get(), 1);
             assert_eq!(batch.chunks.len(), 1);
             assert_eq!(batch.chunks[0].position, retained_edge);
+        }
+    }
+
+    #[test]
+    fn unavailable_terrain_is_checked_once_per_preparation() {
+        let origin = Vector2::new(0, 0);
+        for (distance, center_x) in [(16, 0), (16, 1), (MAX_VIEW_DISTANCE + 1, 0)] {
+            let view =
+                Cylindrical::new(origin, NonZero::new(distance).unwrap_or(NonZero::<u8>::MIN));
+            let center = Vector2::new(center_x, 0);
+            let edge = Vector2::new(-i32::from(distance) - 1, 0);
+            let departed = Vector2::new(i32::from(distance) + 2, 0);
+            let mut sender = ChunkSender::new();
+            for pos in view.all_chunks_within().chain([edge, departed]) {
+                sender.enqueue_chunk(pos);
+            }
+
+            let probed = std::cell::RefCell::new(FxHashSet::default());
+            let missing =
+                sender.prepare_batch_with(center, view, 7, CURRENT_MC_VERSION, 2, |pos| {
+                    assert_ne!(pos, departed);
+                    assert!(
+                        probed.borrow_mut().insert(pos),
+                        "repeated lookup at {pos:?}"
+                    );
+                    None
+                });
+            assert!(missing.is_none());
+            assert_eq!(probed.into_inner().len(), sender.pending_chunks.len() - 1);
+
+            let ready = sender.prepare_batch_with(center, view, 7, CURRENT_MC_VERSION, 2, |pos| {
+                (pos == edge).then(|| ChunkData::empty_sync(pos.x, pos.y))
+            });
+            assert!(ready.is_some_and(|batch| {
+                batch.chunks.len() == 1 && batch.chunks[0].position == edge
+            }));
         }
     }
 

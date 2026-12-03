@@ -2677,6 +2677,10 @@ impl World {
                 for scheduled_tick in batch {
                     let pos = scheduled_tick.position;
                     let fluid = world.get_fluid(&pos);
+                    // A replaced liquid must wait for its own scheduled tick.
+                    if !fluid.matches_type(scheduled_tick.value) {
+                        continue;
+                    }
                     if let Some(fluid_behaviour) = world.block_registry.fluid_behaviour(fluid.id) {
                         fluid_behaviour.on_scheduled_tick(&world, fluid, &pos);
                     }
@@ -9285,6 +9289,9 @@ fn block_entity_nbt(block_entity: &dyn BlockEntity) -> NbtCompound {
     block_entity.write_internal(&mut nbt);
     nbt
 }
+
+#[cfg(test)]
+mod regional_fluid_tests;
 
 #[cfg(test)]
 mod tests {

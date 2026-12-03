@@ -14,8 +14,8 @@ pub(super) fn write_metadata(
     let remaining = nonnegative_short(saved, "BurnTime")?;
     let progress = nonnegative_short(saved, "CookTime")?;
     match saved.get("StoredXPInt") {
-        None | Some(NbtTag::Int(0)) => {}
-        Some(NbtTag::Int(1..=i32::MAX)) => {
+        None | Some(NbtTag::Short(0) | NbtTag::Int(0)) => {}
+        Some(NbtTag::Short(1..=i16::MAX) | NbtTag::Int(1..=i32::MAX)) => {
             return Err("stored Bedrock cooking experience cannot be converted".into());
         }
         _ => return Err("invalid Bedrock cooking experience field".into()),
@@ -23,12 +23,7 @@ pub(super) fn write_metadata(
     if remaining > duration {
         return Err("remaining fuel time exceeds the Bedrock burn duration".into());
     }
-    let total = input
-        .and_then(|item| get_cooking_recipe_with_ingredient(item, kind.clone()))
-        .map(|recipe| i16::try_from(crate::cooking::recipe_ticks(recipe, kind)))
-        .transpose()
-        .map_err(|_| "cooking recipe duration is too long")?
-        .unwrap_or(0);
+    let total = recipe_time(kind, input)?;
     if progress != 0 && progress >= total {
         return Err("saved Bedrock cooking progress does not match a supported recipe".into());
     }
@@ -39,11 +34,55 @@ pub(super) fn write_metadata(
     Ok(())
 }
 
+pub(in crate::chunk::io::bedrock_import) fn validate_export(
+    previous: &NbtCompound,
+    current: &NbtCompound,
+    kind: &CookingRecipeKind,
+    input: Option<&Item>,
+    slots_changed: bool,
+) -> Result<(), String> {
+    if let Some(value) = current.get("RecipesUsed")
+        && !matches!(value, NbtTag::Compound(recipes) if recipes.is_empty())
+    {
+        return Err("Sculith cooking experience cannot be exported".into());
+    }
+    let remaining = nonnegative_short(current, "lit_time_remaining")?;
+    let spent = nonnegative_short(current, "cooking_time_spent")?;
+    if remaining != nonnegative_short(previous, "lit_time_remaining")?
+        || spent != nonnegative_short(previous, "cooking_time_spent")?
+        || nonnegative_short(current, "lit_total_time")?
+            != nonnegative_short(previous, "lit_total_time")?
+    {
+        return Err("cooking timers changed".into());
+    }
+    if slots_changed && (remaining != 0 || spent != 0) {
+        return Err("inventory changes require an idle cooking container".into());
+    }
+    // Recipe duration is derived on import. Removing items can leave the old
+    // duration in an idle Sculith container until its input changes again.
+    let total = nonnegative_short(current, "cooking_total_time")?;
+    if total != nonnegative_short(previous, "cooking_total_time")?
+        && (!slots_changed || total != recipe_time(kind, input)?)
+    {
+        return Err("Sculith cooking duration does not match the input recipe".into());
+    }
+    Ok(())
+}
+
+fn recipe_time(kind: &CookingRecipeKind, input: Option<&Item>) -> Result<i16, String> {
+    input
+        .and_then(|item| get_cooking_recipe_with_ingredient(item, kind.clone()))
+        .map(|recipe| i16::try_from(crate::cooking::recipe_ticks(recipe, kind)))
+        .transpose()
+        .map(|total| total.unwrap_or(0))
+        .map_err(|_| "cooking recipe duration is too long".into())
+}
+
 fn nonnegative_short(saved: &NbtCompound, name: &str) -> Result<i16, String> {
     match saved.get(name) {
         None => Ok(0),
         Some(NbtTag::Short(value)) if *value >= 0 => Ok(*value),
-        _ => Err(format!("invalid Bedrock cooking field {name}")),
+        _ => Err(format!("invalid cooking field {name}")),
     }
 }
 

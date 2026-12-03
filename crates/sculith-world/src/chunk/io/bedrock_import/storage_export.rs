@@ -372,8 +372,10 @@ fn replace_slots(
     let kind = saved
         .get_string("id")
         .ok_or("missing Bedrock container type")?;
+    let container =
+        storage::SavedContainer::from_bedrock_name(kind).ok_or("unsupported block entity type")?;
     if !storage::has_pair_fields(saved) {
-        storage::check_container_at(shared, kind, position)?;
+        container.check_single_block(shared, position)?;
     }
     if current.get_string("id") != previous.get_string("id") {
         return Err("container type changed".into());
@@ -385,6 +387,12 @@ fn replace_slots(
             "id" | "x" | "y" | "z" | "Items" => None,
             "keepPacked" if matches!(value, NbtTag::Byte(0)) => None,
             "CustomName" if items.supports_named_containers() => None,
+            "lit_total_time" | "lit_time_remaining" | "cooking_total_time"
+            | "cooking_time_spent" | "RecipesUsed"
+                if container.cooking.is_some() =>
+            {
+                None
+            }
             _ => Some(field),
         })
         .min()
@@ -394,17 +402,21 @@ fn replace_slots(
     if previous.get("CustomName") != current.get("CustomName") {
         return Err("container name changed".into());
     }
-    let before = java_slots(previous, items)?;
-    let after = java_slots(current, items)?;
-    if before
+    let before = java_slots(previous, items, container.slots)?;
+    let after = java_slots(current, items, container.slots)?;
+    let unchanged = before
         .iter()
         .zip(&after)
         .all(|(before, after)| match (before, after) {
             (Some(before), Some(after)) => before.are_equal(after),
             (None, None) => true,
             _ => false,
-        })
-    {
+        });
+    if let Some(kind) = &container.cooking {
+        let input = after[0].as_ref().map(|stack| stack.item);
+        storage::validate_cooking_export(previous, current, kind, input, !unchanged)?;
+    }
+    if unchanged {
         return Ok(false);
     }
     let existing = saved.get_list("Items").unwrap_or_default();
@@ -441,6 +453,7 @@ fn replace_slots(
 fn java_slots(
     entity: &NbtCompound,
     items: &StorageItemRegistry,
+    limit: usize,
 ) -> Result<[Option<ItemStack>; SLOTS], String> {
     let entries = match entity.get("Items") {
         None => &[][..],
@@ -455,7 +468,7 @@ fn java_slots(
         let slot = entry
             .get_byte("Slot")
             .and_then(|slot| usize::try_from(slot).ok())
-            .filter(|&slot| slot < SLOTS)
+            .filter(|&slot| slot < limit)
             .ok_or("invalid Sculith item slot")?;
         let stack = storage::read_sculith_stack(entry, items)
             .map_err(|error| format!("slot {slot}: {error}"))?;
