@@ -60,6 +60,9 @@ use crate::world::World;
 use crate::world::chunker::get_view_distance;
 
 use super::tick_phases::{self, ReadyChunks, TrackerPhases};
+use visibility::{ChunkView, ChunkViews, ViewBounds};
+
+mod visibility;
 
 const MIN_MOVE_DISTANCE_SQUARED: f32 = 7.629_394_5e-6;
 const MIN_INDEXED_PLAYER_VIEWS: usize = 16;
@@ -105,6 +108,8 @@ struct PlayerViewSnapshot<'a> {
 struct PlayerViews<'a> {
     players: Vec<PlayerViewSnapshot<'a>>,
     index: OnceLock<Option<PlayerViewIndex>>,
+    chunks: OnceLock<ChunkViews>,
+    bounds: OnceLock<Option<ViewBounds>>,
 }
 
 impl<'a> PlayerViews<'a> {
@@ -112,6 +117,8 @@ impl<'a> PlayerViews<'a> {
         Self {
             players,
             index: OnceLock::new(),
+            chunks: OnceLock::new(),
+            bounds: OnceLock::new(),
         }
     }
 
@@ -122,6 +129,18 @@ impl<'a> PlayerViews<'a> {
                     self.players
                         .iter()
                         .map(|view| (view.player.gameprofile.id, view.pos, view.view_distance)),
+                )
+            })
+            .as_ref()
+    }
+
+    fn bounds(&self) -> Option<&ViewBounds> {
+        self.bounds
+            .get_or_init(|| {
+                ViewBounds::from_positions(
+                    self.players
+                        .iter()
+                        .map(|view| (view.pos, view.view_distance)),
                 )
             })
             .as_ref()
@@ -752,11 +771,18 @@ impl TrackedEntity {
         effective_range
     }
 
-    fn broadcast_to_player(&self, player: &Player) -> bool {
-        self.entity.get_player().is_none_or(|target_player| {
-            player.gamemode.load() == GameMode::Spectator
-                || target_player.gamemode.load() != GameMode::Spectator
-        })
+    fn is_spectator(&self) -> bool {
+        self.entity
+            .get_player()
+            .is_some_and(|player| player.gamemode.load() == GameMode::Spectator)
+    }
+
+    fn can_render(&self) -> bool {
+        !self.entity.get_entity().is_removed() && self.entity.has_client_representation()
+    }
+
+    fn viewer_ready(player: &Player) -> bool {
+        player.initial_spawn_complete.load(Ordering::Acquire) && !player.client.closed()
     }
 
     pub fn update_player(&self, player: &Arc<Player>, _world: &World) {
@@ -799,76 +825,60 @@ impl TrackedEntity {
         chunk_changed: bool,
         add_pairing: impl FnOnce(),
     ) {
-        if !player.initial_spawn_complete.load(Ordering::Acquire)
-            || player.client.closed()
-            || self.entity.get_entity().is_removed()
-            || !self.entity.has_client_representation()
+        if !Self::viewer_ready(player)
+            || !self.can_render()
+            || !in_tracking_range(player_pos, entity_pos, player_vd, effective_range)
+            || (self.is_spectator() && player.gamemode.load() != GameMode::Spectator)
         {
             self.remove_player(player);
             return;
         }
-        if in_tracking_range(player_pos, entity_pos, player_vd, effective_range)
-            && self.broadcast_to_player(player)
-        {
-            if !chunk_changed
-                && self
-                    .seen_by
-                    .read()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .players
-                    .contains_key(&player.gameprofile.id)
-            {
-                return;
-            }
-            // Vanilla `isChunkTracked`: never spawn before the chunk packet.
-            if player
-                .chunk_sender
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .is_chunk_ready(&entity_chunk)
-            {
-                if chunk_changed
-                    && self
-                        .seen_by
-                        .read()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .players
-                        .contains_key(&player.gameprofile.id)
-                {
-                    return;
-                }
-                // A drop stays at the checked chunk while its spawn is queued.
-                let base = self.entity.get_entity();
-                let pairing = base.hold_actor_motion();
-                if base.is_removed() {
-                    self.remove_player(player);
-                    return;
-                }
-                if pairing.is_some() && base.chunk_pos.load() != entity_chunk {
-                    return;
-                }
-                let inserted = {
-                    let mut viewers = self
-                        .seen_by
-                        .write()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    let inserted = viewers.insert(player.gameprofile.id, player.clone());
-                    if inserted {
-                        self.pending_spawns.fetch_add(1, Relaxed);
-                        if matches!(player.client.as_ref(), ClientPlatform::Bedrock(_)) {
-                            self.bedrock_watchers.fetch_add(1, Relaxed);
-                        }
-                    }
-                    inserted
-                };
-                if inserted {
-                    add_pairing();
-                    self.pending_spawns.fetch_sub(1, Ordering::Release);
-                }
-                return;
-            }
+        if !chunk_changed && self.is_seen_by(&player.gameprofile.id) {
+            return;
         }
-        self.remove_player(player);
+
+        // A newly visible actor follows the terrain packet, including after a crossing.
+        let chunk_ready = player
+            .chunk_sender
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_chunk_ready(&entity_chunk);
+        if !chunk_ready {
+            self.remove_player(player);
+            return;
+        }
+        if chunk_changed && self.is_seen_by(&player.gameprofile.id) {
+            return;
+        }
+
+        // A drop stays at the checked chunk while its spawn is queued.
+        let base = self.entity.get_entity();
+        let pairing = base.hold_actor_motion();
+        if base.is_removed() {
+            self.remove_player(player);
+            return;
+        }
+        if pairing.is_some() && base.chunk_pos.load() != entity_chunk {
+            return;
+        }
+        let inserted = {
+            let mut viewers = self
+                .seen_by
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let inserted = viewers.insert(player.gameprofile.id, player.clone());
+            if inserted {
+                self.pending_spawns.fetch_add(1, Relaxed);
+                if matches!(player.client.as_ref(), ClientPlatform::Bedrock(_)) {
+                    self.bedrock_watchers.fetch_add(1, Relaxed);
+                }
+            }
+            inserted
+        };
+        if inserted {
+            add_pairing();
+            self.pending_spawns.fetch_sub(1, Ordering::Release);
+        }
     }
 
     pub fn update_players(&self, players: &[Arc<Player>], _world: &World) {
@@ -932,12 +942,21 @@ impl TrackedEntity {
             let position = base.pos.load();
             let range = self.get_effective_range();
             lazy_state = Some((position, range));
-            index.nearby(position, range).map(|nearby| {
-                index.ordered_candidates(
+            if let Some(nearby) = index.nearby(position, range) {
+                Some(index.ordered_candidates(
                     nearby,
                     self.viewers().iter().map(|viewer| viewer.gameprofile.id),
-                )
-            })
+                ))
+            } else {
+                self.reconcile_dense_viewers(
+                    snapshots,
+                    entity_chunk,
+                    position,
+                    range,
+                    chunk_changed,
+                );
+                return;
+            }
         } else {
             None
         };
@@ -985,6 +1004,87 @@ impl TrackedEntity {
                 check(snap);
             }
         }
+    }
+
+    fn reconcile_dense_viewers(
+        &self,
+        snapshots: &PlayerViews<'_>,
+        chunk: Vector2<i32>,
+        position: Vector3<f64>,
+        range: u32,
+        chunk_changed: bool,
+    ) {
+        let coverage = snapshots
+            .chunks
+            .get_or_init(ChunkViews::default)
+            .for_chunk(chunk, snapshots.players.iter().map(|view| view.watched));
+        let first = if chunk_changed {
+            // A paired viewer can require removal if the destination terrain is pending.
+            0
+        } else {
+            let Some(first) = self.first_visibility_change(snapshots, &coverage, position, range)
+            else {
+                return;
+            };
+            first
+        };
+
+        // A pairing callback can change a later viewer or the actor. Keep applying
+        // transitions in roster order with the live checks after the first change.
+        for (index, snap) in snapshots.players.iter().enumerate().skip(first) {
+            if snap.entity_id == self.entity_id {
+                continue;
+            }
+            if !coverage.watches(index) {
+                self.remove_player(snap.player);
+                continue;
+            }
+            self.update_player_in_view(
+                snap.player,
+                snap.pos,
+                snap.view_distance,
+                chunk,
+                position,
+                range,
+                chunk_changed,
+                || self.add_pairing(snap.player),
+            );
+        }
+    }
+
+    fn first_visibility_change(
+        &self,
+        snapshots: &PlayerViews<'_>,
+        coverage: &ChunkView,
+        position: Vector3<f64>,
+        range: u32,
+    ) -> Option<usize> {
+        let renderable = self.can_render();
+        let spectator = self.is_spectator();
+        let all_in_range = snapshots
+            .bounds()
+            .is_some_and(|bounds| bounds.includes_all(position, range));
+        let viewers = self
+            .seen_by
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        snapshots
+            .players
+            .iter()
+            .enumerate()
+            .find_map(|(index, view)| {
+                if view.entity_id == self.entity_id {
+                    return None;
+                }
+                let paired = viewers.players.contains_key(&view.player.gameprofile.id);
+                let visible = renderable
+                    && coverage.watches(index)
+                    && (all_in_range
+                        || in_tracking_range(view.pos, position, view.view_distance, range))
+                    && Self::viewer_ready(view.player)
+                    && (!spectator || view.player.gamemode.load() == GameMode::Spectator);
+                (paired != visible).then_some(index)
+            })
     }
 
     fn encode_restored_java_actor(
