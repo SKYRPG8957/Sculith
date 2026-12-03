@@ -1,15 +1,20 @@
-use std::{net::SocketAddr, sync::Arc};
+use std::{
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+};
 
 use axum::{
     Router,
     body::Bytes,
-    extract::{ConnectInfo, DefaultBodyLimit, Path, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Path, State, connect_info::Connected},
     http::{
         HeaderMap, HeaderValue, StatusCode, Uri,
         header::{CONTENT_TYPE, HOST},
+        uri::Authority,
     },
     response::{IntoResponse, Response},
     routing::{get, post},
+    serve::IncomingStream,
 };
 use sculith_auth::{jwt::Jwks, p384::ecdsa::SigningKey};
 use sculith_world::{CURRENT_BEDROCK_MC_PROTOCOL, CURRENT_BEDROCK_MC_VERSION};
@@ -32,6 +37,22 @@ use super::{
 };
 
 const MAX_SDP_SIZE: usize = 1 << 20;
+
+#[derive(Clone, Copy)]
+struct SignalingConnection {
+    remote_addr: SocketAddr,
+    local_ip: Option<IpAddr>,
+}
+
+impl Connected<IncomingStream<'_, TcpListener>> for SignalingConnection {
+    fn connect_info(stream: IncomingStream<'_, TcpListener>) -> Self {
+        Self {
+            remote_addr: *stream.remote_addr(),
+            // On a wildcard listener the accepted socket identifies the actual interface.
+            local_ip: stream.io().local_addr().ok().map(|address| address.ip()),
+        }
+    }
+}
 
 /// Accepts Bedrock `NetherNet` connections negotiated through Mojang's HTTP endpoint.
 pub struct NetherNetListener {
@@ -120,7 +141,7 @@ impl NetherNetListener {
         tokio::spawn(async move {
             let result = axum::serve(
                 listener,
-                router.into_make_service_with_connect_info::<SocketAddr>(),
+                router.into_make_service_with_connect_info::<SignalingConnection>(),
             )
             .with_graceful_shutdown(stop_token.cancelled_owned())
             .await;
@@ -146,7 +167,11 @@ impl NetherNetListener {
     }
 }
 
-async fn unknown_request(ConnectInfo(address): ConnectInfo<SocketAddr>, uri: Uri) -> Response {
+async fn unknown_request(
+    ConnectInfo(connection): ConnectInfo<SignalingConnection>,
+    uri: Uri,
+) -> Response {
+    let address = connection.remote_addr;
     debug!(%address, %uri, "Unhandled NetherNet signaling request");
     (StatusCode::NOT_FOUND, "Unknown NetherNet endpoint").into_response()
 }
@@ -166,8 +191,9 @@ struct NetherNetStatus<'a> {
 
 async fn status(
     State(state): State<NetherNetState>,
-    ConnectInfo(address): ConnectInfo<SocketAddr>,
+    ConnectInfo(connection): ConnectInfo<SignalingConnection>,
 ) -> Response {
+    let address = connection.remote_addr;
     let Some(server) = state.server.upgrade() else {
         warn!(%address, "Rejected NetherNet status request because the server is stopping");
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
@@ -207,12 +233,13 @@ async fn status(
 
 async fn join(
     State(state): State<NetherNetState>,
-    ConnectInfo(address): ConnectInfo<SocketAddr>,
+    ConnectInfo(connection): ConnectInfo<SignalingConnection>,
     Path(network_id): Path<String>,
     uri: Uri,
     headers: HeaderMap,
     offer: Bytes,
 ) -> Response {
+    let address = connection.remote_addr;
     trace!(%address, %network_id, length = offer.len(), "Received NetherNet SDP offer");
     if offer.is_empty() {
         debug!(%address, %network_id, "Rejected empty NetherNet SDP offer");
@@ -224,14 +251,12 @@ async fn join(
     };
 
     let host = headers.get(HOST).and_then(|host| host.to_str().ok());
-    let uri_authority = uri.authority().map(axum::http::uri::Authority::as_str);
-    let advertised_ip = host
-        .or(uri_authority)
-        .and_then(|host| host.parse::<axum::http::uri::Authority>().ok())
-        .and_then(|authority| authority.host().parse().ok());
+    let uri_authority = uri.authority().map(Authority::as_str);
+    let advertised_ip = direct_advertised_ip(host.or(uri_authority), connection.local_ip);
     trace!(
         ?host,
         ?uri_authority,
+        local_ip = ?connection.local_ip,
         ?advertised_ip,
         "Resolved NetherNet advertised address"
     );
@@ -248,5 +273,69 @@ async fn join(
             warn!("NetherNet negotiation with {address} failed: {error}");
             (StatusCode::BAD_REQUEST, error).into_response()
         }
+    }
+}
+
+fn direct_advertised_ip(authority: Option<&str>, local_ip: Option<IpAddr>) -> Option<IpAddr> {
+    authority
+        .and_then(|authority| authority.parse::<Authority>().ok())
+        .and_then(|authority| {
+            let host = authority.host();
+            let address = host
+                .strip_prefix('[')
+                .and_then(|host| host.strip_suffix(']'))
+                .unwrap_or(host);
+            address.parse().ok()
+        })
+        .and_then(ice_ipv4)
+        .or_else(|| local_ip.and_then(ice_ipv4))
+}
+
+fn ice_ipv4(address: IpAddr) -> Option<IpAddr> {
+    // The public ICE socket currently carries IPv4 datagrams, including on dual-stack listeners.
+    let address = address.to_canonical();
+    address.is_ipv4().then_some(address)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::direct_advertised_ip;
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    const LOCAL: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 10);
+    const HOST: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 21));
+
+    #[test]
+    fn numeric_http_authority_takes_priority_over_the_socket() {
+        for authority in ["198.51.100.21:19132", "[::ffff:198.51.100.21]:19132"] {
+            assert_eq!(
+                direct_advertised_ip(Some(authority), Some(IpAddr::V4(LOCAL))),
+                Some(HOST)
+            );
+        }
+    }
+
+    #[test]
+    fn unusable_authority_falls_back_to_the_accepted_socket() {
+        for authority in [
+            None,
+            Some("bedrock.example:19132"),
+            Some("invalid host"),
+            Some("[2001:db8::1]:19132"),
+        ] {
+            assert_eq!(
+                direct_advertised_ip(authority, Some(IpAddr::V4(LOCAL))),
+                Some(IpAddr::V4(LOCAL))
+            );
+        }
+        assert_eq!(
+            direct_advertised_ip(None, Some(IpAddr::V6(LOCAL.to_ipv6_mapped()))),
+            Some(IpAddr::V4(LOCAL))
+        );
+        assert_eq!(
+            direct_advertised_ip(None, Some(IpAddr::V6(Ipv6Addr::LOCALHOST))),
+            None
+        );
+        assert_eq!(direct_advertised_ip(None, None), None);
     }
 }
