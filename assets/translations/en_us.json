@@ -1,12 +1,12 @@
 {
-    "commands.pumpkin.version": "Sculith %s\n",
-    "commands.pumpkin.description": "Empowering everyone to host fast \nand efficient Minecraft servers.\n",
-    "commands.pumpkin.minecraft_version": "(Minecraft %s, Protocol %s)\n",
-    "commands.pumpkin.github": "[Github Repository]",
-    "commands.pumpkin.website": "[Website]",
-    "commands.pumpkin.version.hover": "Click to Copy Version",
-    "commands.pumpkin.description.hover": "Click to Copy Description",
-    "commands.pumpkin.minecraft_version.hover": "Click to Copy Minecraft Version",
-    "commands.pumpkin.github.hover": "Click to open repository.",
-    "commands.pumpkin.website.hover": "Click to open website."
+    "commands.sculith.version": "Sculith %s\n",
+    "commands.sculith.description": "Empowering everyone to host fast \nand efficient Minecraft servers.\n",
+    "commands.sculith.minecraft_version": "(Minecraft %s, Protocol %s)\n",
+    "commands.sculith.github": "[Github Repository]",
+    "commands.sculith.website": "[Website]",
+    "commands.sculith.version.hover": "Click to Copy Version",
+    "commands.sculith.description.hover": "Click to Copy Description",
+    "commands.sculith.minecraft_version.hover": "Click to Copy Minecraft Version",
+    "commands.sculith.github.hover": "Click to open repository.",
+    "commands.sculith.website.hover": "Click to open website."
 }

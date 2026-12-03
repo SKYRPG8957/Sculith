@@ -1,12 +1,12 @@
 {
-    "commands.pumpkin.version": "Sculith %s\n",
-    "commands.pumpkin.description": "Omogućuje svima pokretanje brzih \ni učinkovitih Minecraft servera.\n",
-    "commands.pumpkin.minecraft_version": "(Minecraft %s, Protokol %s)\n",
-    "commands.pumpkin.github": "[GitHub Repozitorij]",
-    "commands.pumpkin.website": "[Web-stranica]",
-    "commands.pumpkin.version.hover": "Klikni za kopiranje verzije",
-    "commands.pumpkin.description.hover": "Klikni za kopiranje opisa",
-    "commands.pumpkin.minecraft_version.hover": "Klikni za kopiranje Minecraft verzije",
-    "commands.pumpkin.github.hover": "Klikni za otvaranje repozitorija.",
-    "commands.pumpkin.website.hover": "Klikni za otvaranje stranice."
+    "commands.sculith.version": "Sculith %s\n",
+    "commands.sculith.description": "Omogućuje svima pokretanje brzih \ni učinkovitih Minecraft servera.\n",
+    "commands.sculith.minecraft_version": "(Minecraft %s, Protokol %s)\n",
+    "commands.sculith.github": "[GitHub Repozitorij]",
+    "commands.sculith.website": "[Web-stranica]",
+    "commands.sculith.version.hover": "Klikni za kopiranje verzije",
+    "commands.sculith.description.hover": "Klikni za kopiranje opisa",
+    "commands.sculith.minecraft_version.hover": "Klikni za kopiranje Minecraft verzije",
+    "commands.sculith.github.hover": "Klikni za otvaranje repozitorija.",
+    "commands.sculith.website.hover": "Klikni za otvaranje stranice."
 }

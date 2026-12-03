@@ -1,12 +1,12 @@
 {
-    "commands.pumpkin.version": "Sculith %s\n",
-    "commands.pumpkin.description": "Dando a todos el poder de alojar servidores \nde Minecraft rápidos y eficientes.\n",
-    "commands.pumpkin.minecraft_version": "(Minecraft %1$s, Protocolo %2$s)\n",
-    "commands.pumpkin.github": "[Repositorio de Github]",
-    "commands.pumpkin.website": "[Página Web]",
-    "commands.pumpkin.version.hover": "Haz clic para copiar la versión",
-    "commands.pumpkin.description.hover": "Haz clic para copiar la descripción",
-    "commands.pumpkin.minecraft_version.hover": "Haz clic para copiar la versión de Minecraft",
-    "commands.pumpkin.github.hover": "Haz clic para abrir el repositorio.",
-    "commands.pumpkin.website.hover": "Haz clic para abrir la página web."
+    "commands.sculith.version": "Sculith %s\n",
+    "commands.sculith.description": "Dando a todos el poder de alojar servidores \nde Minecraft rápidos y eficientes.\n",
+    "commands.sculith.minecraft_version": "(Minecraft %1$s, Protocolo %2$s)\n",
+    "commands.sculith.github": "[Repositorio de Github]",
+    "commands.sculith.website": "[Página Web]",
+    "commands.sculith.version.hover": "Haz clic para copiar la versión",
+    "commands.sculith.description.hover": "Haz clic para copiar la descripción",
+    "commands.sculith.minecraft_version.hover": "Haz clic para copiar la versión de Minecraft",
+    "commands.sculith.github.hover": "Haz clic para abrir el repositorio.",
+    "commands.sculith.website.hover": "Haz clic para abrir la página web."
 }

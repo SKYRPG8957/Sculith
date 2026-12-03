@@ -1,12 +1,12 @@
 {
-    "commands.pumpkin.version": "Sculith %s\n",
-    "commands.pumpkin.description": "Împuternicind tuturor posibilitatea de a găzdui servere de\nMinecraft rapide și eficiente.\n",
-    "commands.pumpkin.minecraft_version": "(Minecraft %s, Protocol %s)\n",
-    "commands.pumpkin.github": "[Repozitoriu Github]",
-    "commands.pumpkin.website": "[Website]",
-    "commands.pumpkin.version.hover": "Click pentru a copia versiunea",
-    "commands.pumpkin.description.hover": "Click pentru a copia descrierea",
-    "commands.pumpkin.minecraft_version.hover": "Click pentru a copia versiunea Minecraft",
-    "commands.pumpkin.github.hover": "Click pentru a deschide repozitoriul.",
-    "commands.pumpkin.website.hover": "Click pentru a deschide website-ul."
+    "commands.sculith.version": "Sculith %s\n",
+    "commands.sculith.description": "Împuternicind tuturor posibilitatea de a găzdui servere de\nMinecraft rapide și eficiente.\n",
+    "commands.sculith.minecraft_version": "(Minecraft %s, Protocol %s)\n",
+    "commands.sculith.github": "[Repozitoriu Github]",
+    "commands.sculith.website": "[Website]",
+    "commands.sculith.version.hover": "Click pentru a copia versiunea",
+    "commands.sculith.description.hover": "Click pentru a copia descrierea",
+    "commands.sculith.minecraft_version.hover": "Click pentru a copia versiunea Minecraft",
+    "commands.sculith.github.hover": "Click pentru a deschide repozitoriul.",
+    "commands.sculith.website.hover": "Click pentru a deschide website-ul."
 }

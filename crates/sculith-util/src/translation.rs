@@ -120,14 +120,22 @@ pub fn get_translation(key: &str, locale: Locale) -> String {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let key = key.to_lowercase();
-    translations[locale as usize].get(&key).map_or_else(
-        || {
-            translations[Locale::EnUs as usize]
-                .get(&key)
-                .map_or(key, Clone::clone)
-        },
-        Clone::clone,
-    )
+    let alias = key.strip_prefix("pumpkin:").map(|suffix| {
+        suffix.strip_prefix("commands.pumpkin.").map_or_else(
+            || format!("sculith:{suffix}"),
+            |field| format!("sculith:commands.sculith.{field}"),
+        )
+    });
+    let localized = |locale: Locale| {
+        let table = &translations[locale as usize];
+        table
+            .get(&key)
+            .or_else(|| alias.as_ref().and_then(|alias| table.get(alias)))
+    };
+    localized(locale)
+        .or_else(|| localized(Locale::EnUs))
+        .cloned()
+        .unwrap_or(key)
 }
 
 /// What a `%` in a translation string introduces.
@@ -355,79 +363,79 @@ pub static TRANSLATIONS: LazyLock<Mutex<[HashMap<String, String>; Locale::COUNT]
             array[Locale::EnUs as usize].insert(format!("minecraft:{key}").to_lowercase(), value);
         }
         for (key, value) in sculith_en_us {
-            array[Locale::EnUs as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::EnUs as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_brb {
-            array[Locale::Brb as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::Brb as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_de_de {
-            array[Locale::DeDe as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::DeDe as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_es_es {
-            array[Locale::EsEs as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::EsEs as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_fr_fr {
-            array[Locale::FrFr as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::FrFr as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_hr_hr {
-            array[Locale::HrHr as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::HrHr as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_it_it {
-            array[Locale::ItIt as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::ItIt as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_ja_jp {
-            array[Locale::JaJp as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::JaJp as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_ka_ge {
-            array[Locale::KaGe as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::KaGe as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_ko_kr {
-            array[Locale::KoKr as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::KoKr as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_nds_de {
-            array[Locale::NdsDe as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::NdsDe as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_nl_be {
-            array[Locale::NlBe as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::NlBe as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_nl_nl {
-            array[Locale::NlNl as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::NlNl as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_ro_ro {
-            array[Locale::RoRo as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::RoRo as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_ru_ru {
-            array[Locale::RuRu as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::RuRu as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_sq_al {
-            array[Locale::SqAl as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::SqAl as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_zh_cn {
-            array[Locale::ZhCn as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::ZhCn as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_zh_hk {
-            array[Locale::ZhHk as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::ZhHk as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_zh_tw {
-            array[Locale::ZhTw as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::ZhTw as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_lzh {
-            array[Locale::Lzh as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::Lzh as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_tr_tr {
-            array[Locale::TrTr as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::TrTr as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_uk_ua {
-            array[Locale::UkUa as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::UkUa as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_vi_vn {
-            array[Locale::ViVn as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::ViVn as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_pt_br {
-            array[Locale::PtBr as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::PtBr as usize].insert(format!("sculith:{key}"), value);
         }
         for (key, value) in sculith_pl_pl {
-            array[Locale::PlPl as usize].insert(format!("pumpkin:{key}"), value);
+            array[Locale::PlPl as usize].insert(format!("sculith:{key}"), value);
         }
 
         for line in BEDROCK_EN_US_LANG.lines() {
@@ -443,7 +451,7 @@ pub static TRANSLATIONS: LazyLock<Mutex<[HashMap<String, String>; Locale::COUNT]
                 array[Locale::EnUs as usize]
                     .entry(format!("minecraft:{key}"))
                     .or_insert_with(|| value.clone());
-                array[Locale::EnUs as usize].insert(format!("pumpkin:{key}"), value);
+                array[Locale::EnUs as usize].insert(format!("sculith:{key}"), value);
             }
         }
 
@@ -796,6 +804,33 @@ mod tests {
             with: vec![arg("7")],
         });
         assert_eq!(message.0.to_bedrock_legacy(Locale::EnUs), "7");
+    }
+
+    #[test]
+    fn sculith_translation_keys_accept_legacy_plugin_lookups() {
+        for (current, legacy, locale, message) in [
+            (
+                "sculith:commands.sculith.github",
+                "pumpkin:commands.pumpkin.github",
+                Locale::KoKr,
+                "[깃허브 저장소]",
+            ),
+            (
+                "sculith:commands.sculith.version",
+                "pumpkin:commands.pumpkin.version",
+                Locale::EnGb,
+                "Sculith %s\n",
+            ),
+            (
+                "sculith:commands.scoreboard.players.get.success",
+                "pumpkin:commands.scoreboard.players.get.success",
+                Locale::EnUs,
+                "%1$d",
+            ),
+        ] {
+            assert_eq!(get_translation(current, locale), message);
+            assert_eq!(get_translation(legacy, locale), message);
+        }
     }
 
     #[test]

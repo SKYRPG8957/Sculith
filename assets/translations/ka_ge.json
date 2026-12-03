@@ -1,12 +1,12 @@
 {
-    "commands.pumpkin.version": "Sculith %s\n",
-    "commands.pumpkin.description": "ვაძლევთ ყველას შესაძლებლობას შექმნან სწრაფი \nდა ქმედითი  Minecraft სერვერები.\n",
-    "commands.pumpkin.minecraft_version": "(Minecraft %s, პროტოკოლი %s)\n",
-    "commands.pumpkin.github": "[Github სათავსი]",
-    "commands.pumpkin.website": "[ვებსაიტი]",
-    "commands.pumpkin.version.hover": "დააჭირე, რომ დააკოპირო ვერსია",
-    "commands.pumpkin.description.hover": "დააჭირე, რომ დააკოპირო აღწერილობა",
-    "commands.pumpkin.minecraft_version.hover": "დააჭირე, რომ დააკოპირო Minecraft ვერსია",
-    "commands.pumpkin.github.hover": "დააჭირე, რომ გახსნა სათავსი.",
-    "commands.pumpkin.website.hover": "დააჭირე, რომ გახსნა ვებსაიტი."
+    "commands.sculith.version": "Sculith %s\n",
+    "commands.sculith.description": "ვაძლევთ ყველას შესაძლებლობას შექმნან სწრაფი \nდა ქმედითი  Minecraft სერვერები.\n",
+    "commands.sculith.minecraft_version": "(Minecraft %s, პროტოკოლი %s)\n",
+    "commands.sculith.github": "[Github სათავსი]",
+    "commands.sculith.website": "[ვებსაიტი]",
+    "commands.sculith.version.hover": "დააჭირე, რომ დააკოპირო ვერსია",
+    "commands.sculith.description.hover": "დააჭირე, რომ დააკოპირო აღწერილობა",
+    "commands.sculith.minecraft_version.hover": "დააჭირე, რომ დააკოპირო Minecraft ვერსია",
+    "commands.sculith.github.hover": "დააჭირე, რომ გახსნა სათავსი.",
+    "commands.sculith.website.hover": "დააჭირე, რომ გახსნა ვებსაიტი."
 }

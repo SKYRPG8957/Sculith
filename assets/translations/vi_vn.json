@@ -1,12 +1,12 @@
 {
-    "commands.pumpkin.version": "Sculith %s\n",
-    "commands.pumpkin.description": "Giúp bất cứ ai có thể host một server Minecraft nhanh và mượt.\n",
-    "commands.pumpkin.minecraft_version": "(Minecraft %1$s, Giao thức %2$s)\n",
-    "commands.pumpkin.github": "[Repositorys GitHub]",
-    "commands.pumpkin.website": "[Trang web]",
-    "commands.pumpkin.version.hover": "Click để sao chép phiên bản",
-    "commands.pumpkin.description.hover": "Click để sao chép mô tả",
-    "commands.pumpkin.minecraft_version.hover": "Click để sao chép phiên bản Minecraft",
-    "commands.pumpkin.github.hover": "Click để mở repository.",
-    "commands.pumpkin.website.hover": "Click để mở trang web."
+    "commands.sculith.version": "Sculith %s\n",
+    "commands.sculith.description": "Giúp bất cứ ai có thể host một server Minecraft nhanh và mượt.\n",
+    "commands.sculith.minecraft_version": "(Minecraft %1$s, Giao thức %2$s)\n",
+    "commands.sculith.github": "[Repositorys GitHub]",
+    "commands.sculith.website": "[Trang web]",
+    "commands.sculith.version.hover": "Click để sao chép phiên bản",
+    "commands.sculith.description.hover": "Click để sao chép mô tả",
+    "commands.sculith.minecraft_version.hover": "Click để sao chép phiên bản Minecraft",
+    "commands.sculith.github.hover": "Click để mở repository.",
+    "commands.sculith.website.hover": "Click để mở trang web."
 }
