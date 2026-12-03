@@ -35,6 +35,8 @@ mod header_journal;
 pub mod linear;
 pub mod pump;
 
+const CUSTOM_DATA_TAG: &str = "SculithCustomData";
+
 impl SingleChunkDataSerializer for ChunkData {
     #[inline]
     fn from_bytes(bytes: &Bytes, pos: Vector2<i32>) -> Result<Self, ChunkReadingError> {
@@ -468,7 +470,8 @@ impl ChunkData {
         };
 
         let custom_data = root_tag
-            .get_compound("PumpkinCustomData")
+            .get_compound(CUSTOM_DATA_TAG)
+            .or_else(|| root_tag.get_compound("PumpkinCustomData"))
             .or_else(|| root_tag.get_compound("BukkitValues"))
             .cloned()
             .unwrap_or_default();
@@ -691,7 +694,7 @@ impl ChunkData {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !custom_data.is_empty() {
-            root_compound.put_compound("PumpkinCustomData", custom_data.clone());
+            root_compound.put_compound(CUSTOM_DATA_TAG, custom_data.clone());
         }
 
         let nbt = sculith_nbt::Nbt::from(root_compound);
@@ -1639,6 +1642,37 @@ mod tests {
             NbtTag::List(sections.into_iter().map(NbtTag::Compound).collect()),
         );
         sculith_nbt::Nbt::new(String::new(), root)
+    }
+
+    #[test]
+    fn anvil_chunk_rewrites_legacy_custom_data_under_the_current_key()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let position = Vector2::new(0, 0);
+        let mut source = test_chunk(vec![test_section(-4, "minecraft:stone", true)]);
+        for (tag, value) in [
+            ("BukkitValues", 1),
+            ("PumpkinCustomData", 2),
+            (CUSTOM_DATA_TAG, 3),
+        ] {
+            let mut custom = NbtCompound::new();
+            custom.put_int("example:counter", value);
+            source.root_tag.put_compound(tag, custom);
+
+            let chunk = ChunkData::internal_from_bytes(&source.write(), position)?;
+            let bytes = chunk.internal_to_bytes();
+            let mut cursor = std::io::Cursor::new(bytes.as_ref());
+            let mut reader = sculith_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
+            let saved = sculith_nbt::Nbt::read(&mut reader)?;
+            assert_eq!(
+                saved
+                    .get_compound(CUSTOM_DATA_TAG)
+                    .and_then(|custom| custom.get_int("example:counter")),
+                Some(value)
+            );
+            assert!(!saved.has("PumpkinCustomData"));
+            assert!(!saved.has("BukkitValues"));
+        }
+        Ok(())
     }
 
     #[test]
