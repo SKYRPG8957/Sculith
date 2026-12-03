@@ -77,8 +77,8 @@ mod tests {
 
     /// The address `BungeeCord` sends downstream when `ip_forward` is enabled:
     /// the host, the client's IP, its UUID and the signed profile properties,
-    /// separated by NUL bytes. `bungeecord_login` in the `pumpkin` crate splits
-    /// this exact value back into those four parts.
+    /// separated by NUL bytes. The server's `bungeecord_login` handler splits
+    /// this value into those four parts.
     fn bungeecord_forwarded_address() -> String {
         let textures = "e".repeat(432);
         let signature = "s".repeat(684);

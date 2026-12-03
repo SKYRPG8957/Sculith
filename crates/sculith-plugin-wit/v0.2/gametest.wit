@@ -32,7 +32,7 @@ interface gametest {
     /// @minecraft/server.GameMode.
     type game-mode = server-game-mode;
 
-    /// @minecraft/server.BlockPermutation, mapped to Pumpkin's detailed block-state value.
+    /// @minecraft/server.BlockPermutation, mapped to Sculith's block-state value.
     type block-permutation = server-block-permutation;
 
     /// @minecraft/server.ItemType.

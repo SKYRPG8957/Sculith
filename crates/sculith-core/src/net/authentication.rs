@@ -85,8 +85,6 @@ fn format_auth_url(url_template: &str, username: &str, server_hash: &str, ip: &I
 /// 1. A client with a premium account sends a login request to the session server.
 /// 2. Session servers verify the client's credentials and add the player to their server session list.
 /// 3. Sculith authenticates the player against the primary auth server and tries configured fallback servers if the primary is unavailable.
-///
-/// See <https://pumpkinmc.org/developer/networking/authentication>
 pub async fn authenticate(
     username: &str,
     server_hash: &str,

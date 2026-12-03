@@ -800,7 +800,7 @@ mod tests {
     }
 
     #[test]
-    fn clocks_still_read_the_old_pumpkin_version_location() {
+    fn clocks_read_the_legacy_version_location() {
         let mut inner = NbtCompound::new();
         inner.put_int("DataVersion", crate::CURRENT_MC_DATA_VERSION);
         let mut root = NbtCompound::new();

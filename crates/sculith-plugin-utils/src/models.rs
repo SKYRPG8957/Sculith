@@ -1,16 +1,16 @@
-//! Data models for Pumpkin plugin licensing, metadata, and marketplace endpoints.
+//! Data models for plugin licensing, metadata, and marketplace endpoints.
 
 use serde::{Deserialize, Serialize};
 
-/// Default Pumpkin Marketplace URL.
+/// Legacy marketplace URL supported when explicitly configured as the issuer.
 pub const DEFAULT_MARKETPLACE_URL: &str = "https://market.pumpkinmc.org";
 
-/// Default Pumpkin Telemetry & Crashlytics URL.
+/// Base crash reporting URL for plugins from the legacy marketplace.
 pub const DEFAULT_TELEMETRY_URL: &str = "https://telemetry.pumpkinmc.org";
 
-/// Metadata embedded in a Pumpkin WASM plugin by the marketplace or developer.
+/// Marketplace metadata embedded in a Wasm plugin.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
-pub struct PumpkinMetadata {
+pub struct MarketplaceMetadata {
     /// The marketplace base URL where this plugin is registered.
     pub marketplace_url: String,
     /// The unique plugin ID on the marketplace.
@@ -36,7 +36,10 @@ pub struct PumpkinMetadata {
     pub wasm_signature_hex: Option<String>,
 }
 
-impl From<sculith_plugin_api::MarketplaceMetadata> for PumpkinMetadata {
+#[doc(hidden)]
+pub type PumpkinMetadata = MarketplaceMetadata;
+
+impl From<sculith_plugin_api::MarketplaceMetadata> for MarketplaceMetadata {
     fn from(m: sculith_plugin_api::MarketplaceMetadata) -> Self {
         let (clean_issued_at, extracted_sig) = match m.issued_at.split_once('#') {
             Some((ts, sig)) if !sig.trim().is_empty() => {
@@ -64,11 +67,11 @@ impl From<sculith_plugin_api::MarketplaceMetadata> for PumpkinMetadata {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LicenseStatus {
     /// The license is completely valid.
-    Valid(PumpkinMetadata),
+    Valid(MarketplaceMetadata),
     /// Operating in an offline grace period with valid cached lease.
     GracePeriod {
         /// The metadata.
-        metadata: PumpkinMetadata,
+        metadata: MarketplaceMetadata,
         /// Remaining days in the grace period.
         days_remaining: u32,
         /// Reason for operating in grace period (e.g. market unreachable).
@@ -116,7 +119,7 @@ pub struct CheckUpdateResponse {
 /// Host runtime environment metadata reported alongside crash reports.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct RuntimeEnvironment {
-    /// Host runtime type (`"pumpkin"` or `"vine"`).
+    /// Host runtime type such as `"sculith"`.
     pub server_type: String,
     /// Host software version (e.g. `"0.2.2"`).
     pub server_version: String,
@@ -134,7 +137,7 @@ pub struct RuntimeEnvironment {
 impl Default for RuntimeEnvironment {
     fn default() -> Self {
         Self {
-            server_type: "pumpkin".to_string(),
+            server_type: "sculith".to_string(),
             server_version: env!("CARGO_PKG_VERSION").to_string(),
             minecraft_version: None,
             os: Some("Linux".to_string()),
@@ -160,16 +163,16 @@ pub struct CrashBacktraceFrame {
     pub wasm_offset: Option<u64>,
 }
 
-/// Payload transmitted to `POST /v1/crash` on Pumpkin Telemetry.
+/// Payload transmitted to the selected issuer's `POST /v1/crash` endpoint.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CrashReportPayload {
     /// Verified `pumpkin.metadata` extracted from the WASM binary.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub metadata: Option<PumpkinMetadata>,
+    pub metadata: Option<MarketplaceMetadata>,
     /// Marketplace Ed25519 signature hex over the metadata proving binary authenticity.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wasm_signature_hex: Option<String>,
-    /// Host runtime environment (`"pumpkin"` or `"vine"`).
+    /// Host runtime environment such as `"sculith"`.
     pub server_type: String,
     /// Host software version.
     pub server_version: String,

@@ -6,14 +6,13 @@ use wasm_encoder::{CustomSection, Encode};
 use wasmparser::{Parser, Payload};
 
 pub const WASM_SIGNATURE_SECTION: &str = "wasm_signature";
-pub const PUMPKIN_METADATA_SECTION: &str = "pumpkin.metadata";
-pub const PUMPKIN_MARKET_PUBLIC_KEY_URL: &str =
-    "https://market.pumpkinmc.org/api/v1/rest/public-key";
+pub const MARKETPLACE_METADATA_SECTION: &str = "pumpkin.metadata";
+pub const LEGACY_MARKETPLACE_KEY_URL: &str = "https://market.pumpkinmc.org/api/v1/rest/public-key";
 
 static MARKET_PUBLIC_KEY_CACHE: Mutex<Option<String>> = Mutex::new(None);
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct PumpkinMetadata {
+pub struct MarketplaceMetadata {
     pub marketplace_url: String,
     pub plugin_id: i64,
     pub plugin_name: String,
@@ -37,9 +36,9 @@ pub struct WasmSignatureEnvelope {
     pub metadata_signature_hex: Option<String>,
 }
 
-/// Builds a canonical, deterministic byte representation of `PumpkinMetadata` for Ed25519 signing.
+/// Builds a canonical, deterministic byte representation of `MarketplaceMetadata` for Ed25519 signing.
 #[must_use]
-pub fn canonical_metadata_bytes(meta: &PumpkinMetadata) -> Vec<u8> {
+pub fn canonical_metadata_bytes(meta: &MarketplaceMetadata) -> Vec<u8> {
     let clean_issued_at = meta
         .issued_at
         .split('#')
@@ -91,9 +90,9 @@ impl KeyManager {
         self.signing_key.sign(data).to_bytes().to_vec()
     }
 
-    /// Signs `PumpkinMetadata` with the marketplace Ed25519 private key.
+    /// Signs `MarketplaceMetadata` with the marketplace Ed25519 private key.
     #[must_use]
-    pub fn sign_metadata(&self, meta: &PumpkinMetadata) -> String {
+    pub fn sign_metadata(&self, meta: &MarketplaceMetadata) -> String {
         let payload = canonical_metadata_bytes(meta);
         hex::encode(self.sign(&payload))
     }
@@ -116,7 +115,7 @@ fn read_leb128(bytes: &[u8]) -> Option<(u64, usize)> {
 }
 
 /// Strips any existing `pumpkin.metadata` and `wasm_signature` sections from a WASM binary.
-pub fn strip_pumpkin_sections(wasm_bytes: &[u8]) -> Result<Vec<u8>, String> {
+pub fn strip_marketplace_sections(wasm_bytes: &[u8]) -> Result<Vec<u8>, String> {
     let mut last_valid_end = wasm_bytes.len();
     let parser = Parser::new(0);
 
@@ -126,7 +125,7 @@ pub fn strip_pumpkin_sections(wasm_bytes: &[u8]) -> Result<Vec<u8>, String> {
                 last_valid_end = range.end as usize;
             }
             Ok(Payload::CustomSection(cs)) => {
-                if cs.name() == PUMPKIN_METADATA_SECTION
+                if cs.name() == MARKETPLACE_METADATA_SECTION
                     || cs.name() == WASM_SIGNATURE_SECTION
                     || cs.name() == "pumpkin.signature"
                 {
@@ -150,12 +149,12 @@ pub fn strip_pumpkin_sections(wasm_bytes: &[u8]) -> Result<Vec<u8>, String> {
 }
 
 /// Injects `pumpkin.metadata` and official `wasm_signature` into a WASM binary using `wasmsign2` standard section structure.
-pub fn inject_pumpkin_sections(
+pub fn inject_marketplace_sections(
     wasm_bytes: &[u8],
-    meta: &PumpkinMetadata,
+    meta: &MarketplaceMetadata,
     key_manager: &KeyManager,
 ) -> Result<Vec<u8>, String> {
-    let clean_wasm = strip_pumpkin_sections(wasm_bytes)?;
+    let clean_wasm = strip_marketplace_sections(wasm_bytes)?;
 
     let meta_json = serde_json::to_vec(meta).map_err(|e| e.to_string())?;
 
@@ -174,7 +173,7 @@ pub fn inject_pumpkin_sections(
     let sig_json = serde_json::to_vec(&sig_envelope).map_err(|e| e.to_string())?;
 
     let meta_section = CustomSection {
-        name: PUMPKIN_METADATA_SECTION.into(),
+        name: MARKETPLACE_METADATA_SECTION.into(),
         data: meta_json.as_slice().into(),
     };
 
@@ -196,7 +195,7 @@ pub struct VerificationResult {
     pub is_valid: bool,
     pub is_signed: bool,
     pub error: Option<String>,
-    pub metadata: Option<PumpkinMetadata>,
+    pub metadata: Option<MarketplaceMetadata>,
     pub signature_envelope: Option<WasmSignatureEnvelope>,
     pub public_key_hex: String,
 }
@@ -220,11 +219,11 @@ pub fn fetch_market_public_key() -> Result<String, String> {
         tokio::task::block_in_place(|| {
             handle.block_on(async {
                 let client = sculith_auth::client_builder()
-                    .user_agent("Pumpkin-MC")
+                    .user_agent("Sculith")
                     .build()
                     .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
                 let response = client
-                    .get(PUMPKIN_MARKET_PUBLIC_KEY_URL)
+                    .get(LEGACY_MARKETPLACE_KEY_URL)
                     .send()
                     .await
                     .map_err(|e| format!("Failed to fetch public key from market: {e}"))?;
@@ -239,11 +238,11 @@ pub fn fetch_market_public_key() -> Result<String, String> {
             .map_err(|e| format!("Failed to create runtime: {e}"))?
             .block_on(async {
                 let client = sculith_auth::client_builder()
-                    .user_agent("Pumpkin-MC")
+                    .user_agent("Sculith")
                     .build()
                     .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
                 let response = client
-                    .get(PUMPKIN_MARKET_PUBLIC_KEY_URL)
+                    .get(LEGACY_MARKETPLACE_KEY_URL)
                     .send()
                     .await
                     .map_err(|e| format!("Failed to fetch public key from market: {e}"))?;
@@ -263,11 +262,11 @@ pub fn fetch_market_public_key() -> Result<String, String> {
     }
 }
 
-/// Verifies a WASM binary's pumpkin custom sections against a public key using `wasmsign2`.
+/// Verifies a WASM binary's marketplace custom sections against a public key using `wasmsign2`.
 #[must_use]
 #[allow(clippy::too_many_lines)]
-pub fn verify_pumpkin_wasm(wasm_bytes: &[u8], public_key_hex: &str) -> VerificationResult {
-    let clean_wasm = match strip_pumpkin_sections(wasm_bytes) {
+pub fn verify_marketplace_wasm(wasm_bytes: &[u8], public_key_hex: &str) -> VerificationResult {
+    let clean_wasm = match strip_marketplace_sections(wasm_bytes) {
         Ok(w) => w,
         Err(e) => {
             return VerificationResult {
@@ -287,7 +286,7 @@ pub fn verify_pumpkin_wasm(wasm_bytes: &[u8], public_key_hex: &str) -> Verificat
     let parser = Parser::new(0);
     for payload in parser.parse_all(wasm_bytes) {
         if let Ok(Payload::CustomSection(cs)) = payload {
-            if cs.name() == PUMPKIN_METADATA_SECTION {
+            if cs.name() == MARKETPLACE_METADATA_SECTION {
                 metadata_raw = Some(cs.data().to_vec());
             } else if cs.name() == WASM_SIGNATURE_SECTION || cs.name() == "pumpkin.signature" {
                 signature_raw = Some(cs.data().to_vec());
@@ -296,7 +295,7 @@ pub fn verify_pumpkin_wasm(wasm_bytes: &[u8], public_key_hex: &str) -> Verificat
     }
 
     if metadata_raw.is_none() || signature_raw.is_none() {
-        let clean_wasm = strip_pumpkin_sections(wasm_bytes).unwrap_or_default();
+        let clean_wasm = strip_marketplace_sections(wasm_bytes).unwrap_or_default();
         if clean_wasm.len() < wasm_bytes.len() {
             let trailing = &wasm_bytes[clean_wasm.len()..];
 
@@ -318,7 +317,7 @@ pub fn verify_pumpkin_wasm(wasm_bytes: &[u8], public_key_hex: &str) -> Verificat
                                 std::str::from_utf8(&section_data[name_start..name_end])
                         {
                             let payload_data = &section_data[name_end..];
-                            if name == PUMPKIN_METADATA_SECTION {
+                            if name == MARKETPLACE_METADATA_SECTION {
                                 metadata_raw = Some(payload_data.to_vec());
                             } else if name == WASM_SIGNATURE_SECTION || name == "pumpkin.signature"
                             {
@@ -339,8 +338,7 @@ pub fn verify_pumpkin_wasm(wasm_bytes: &[u8], public_key_hex: &str) -> Verificat
             is_valid: false,
             is_signed: false,
             error: Some(
-                "WASM does not contain Pumpkin Market metadata or standard wasm_signature custom sections."
-                    .into(),
+                "WASM is missing marketplace metadata or the wasm_signature custom section.".into(),
             ),
             metadata: None,
             signature_envelope: None,
@@ -348,13 +346,13 @@ pub fn verify_pumpkin_wasm(wasm_bytes: &[u8], public_key_hex: &str) -> Verificat
         };
     };
 
-    let meta: PumpkinMetadata = match serde_json::from_slice(&meta_bytes) {
+    let meta: MarketplaceMetadata = match serde_json::from_slice(&meta_bytes) {
         Ok(m) => m,
         Err(e) => {
             return VerificationResult {
                 is_valid: false,
                 is_signed: true,
-                error: Some(format!("Failed to parse pumpkin metadata: {e}")),
+                error: Some(format!("Failed to parse marketplace metadata: {e}")),
                 metadata: None,
                 signature_envelope: None,
                 public_key_hex: public_key_hex.to_string(),
@@ -489,10 +487,10 @@ pub fn is_wasm_signed(wasm_bytes: &[u8]) -> bool {
 
 /// Verifies a WASM binary, fetching the market key only for signed plugins.
 fn verify_with_market_key(wasm_bytes: &[u8]) -> VerificationResult {
-    let result = verify_pumpkin_wasm(wasm_bytes, "");
+    let result = verify_marketplace_wasm(wasm_bytes, "");
     if result.is_signed {
         let public_key = fetch_market_public_key().unwrap_or_default();
-        return verify_pumpkin_wasm(wasm_bytes, &public_key);
+        return verify_marketplace_wasm(wasm_bytes, &public_key);
     }
     result
 }

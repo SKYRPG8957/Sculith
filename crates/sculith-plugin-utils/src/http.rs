@@ -16,7 +16,17 @@ pub enum HttpError {
     BodyRead(String),
 }
 
-/// Helper client for querying Pumpkin marketplace REST APIs.
+pub(crate) fn configured_marketplace_url(url: &str) -> Result<&str, HttpError> {
+    let base = url.trim().trim_end_matches('/');
+    if base.is_empty() {
+        return Err(HttpError::RequestFailed(
+            "Marketplace URL is not configured".into(),
+        ));
+    }
+    Ok(base)
+}
+
+/// Helper client for querying marketplace REST APIs.
 pub struct HttpClient {
     client: reqwest::blocking::Client,
 }

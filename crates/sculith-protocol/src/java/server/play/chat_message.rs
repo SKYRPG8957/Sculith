@@ -47,10 +47,7 @@ impl<'a> ServerPacket<'a> for SChatMessage<'a> {
             } else {
                 let _signed_preview = read.get_u8()? != 0;
                 if version >= &JavaMinecraftVersion::V_1_19_1 {
-                    // Legacy last seen messages
-                    // Not fully mapping legacy fields, just reading to consume bytes if needed, but the packet structure doesn't match easily without bigger refactor
-                    // Since pumpkin relies on these bytes to be consumed, we might just leave this for now or skip
-                    // Actually, if we just want to compile, let's leave legacy unhandled as it requires more structs
+                    // Legacy last-seen message lists require a dedicated decoder.
                 }
             }
         }

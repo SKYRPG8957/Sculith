@@ -6,8 +6,8 @@ use thiserror::Error;
 
 /// Default Minecraft namespace string (`"minecraft"`).
 pub const VANILLA_NAMESPACE: &str = "minecraft";
-/// Pumpkin server namespace string (`"pumpkin"`).
-pub const PUMPKIN_NAMESPACE: &str = "pumpkin";
+/// Namespace used by Sculith resources and commands.
+pub const SCULITH_NAMESPACE: &str = "sculith";
 
 /// An immutable structure that identifies a particular resource,
 /// which is possibly heap-allocated.
@@ -190,19 +190,19 @@ impl Identifier {
         Self::from_static(VANILLA_NAMESPACE, path)
     }
 
-    /// Creates a new [`Identifier`] that has a namespace of `pumpkin`.
-    pub fn pumpkin(path: impl Into<Cow<'static, str>>) -> IdentifierCreationResult {
-        Self::new(PUMPKIN_NAMESPACE, path)
+    /// Creates an [`Identifier`] in the `sculith` namespace.
+    pub fn sculith(path: impl Into<Cow<'static, str>>) -> IdentifierCreationResult {
+        Self::new(SCULITH_NAMESPACE, path)
     }
 
-    /// Creates a new [`Identifier`] that has a namespace of `pumpkin` at compile-time.
+    /// Creates an [`Identifier`] in the `sculith` namespace at compile time.
     ///
     /// # Panics
     ///
     /// Panics if the provided path is invalid.
     #[must_use]
-    pub const fn pumpkin_static(path: &'static str) -> Self {
-        Self::from_static(PUMPKIN_NAMESPACE, path)
+    pub const fn sculith_static(path: &'static str) -> Self {
+        Self::from_static(SCULITH_NAMESPACE, path)
     }
 
     /// Consumes this identifier to replace its current path with the specified path.
@@ -325,10 +325,10 @@ impl Identifier {
         self.namespace() == VANILLA_NAMESPACE
     }
 
-    /// Returns whether this identifier is a `pumpkin:` prefixed one.
+    /// Returns whether this identifier uses the `sculith` namespace.
     #[must_use]
-    pub fn is_pumpkin(&self) -> bool {
-        self.namespace() == PUMPKIN_NAMESPACE
+    pub fn is_sculith(&self) -> bool {
+        self.namespace() == SCULITH_NAMESPACE
     }
 
     /// If this identifier is a `minecraft:` prefixed one, it returns
@@ -339,12 +339,10 @@ impl Identifier {
         self.is_vanilla().then_some(&self.path)
     }
 
-    /// If this identifier is a `pumpkin:` prefixed one, it returns
-    /// a [`Some`] containing the path of this identifier. Otherwise,
-    /// a [`None`] is returned.
+    /// Returns the path when the identifier uses the `sculith` namespace.
     #[must_use]
-    pub fn is_pumpkin_then(&self) -> Option<&str> {
-        self.is_pumpkin().then_some(&self.path)
+    pub fn is_sculith_then(&self) -> Option<&str> {
+        self.is_sculith().then_some(&self.path)
     }
 }
 

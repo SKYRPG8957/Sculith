@@ -170,11 +170,6 @@ pub async fn prepare_test_run_with_reporter(
     let test_instance = server
         .datapack_manager
         .get_test_instance(&request.test_id)
-        .or_else(|| {
-            sculith_gametest::registered_test_definitions()
-                .into_iter()
-                .find_map(|(id, def)| (id == request.test_id).then_some(def))
-        })
         .ok_or_else(|| {
             GameTestError::World(format!("Unknown test instance '{}'", request.test_id))
         })?;

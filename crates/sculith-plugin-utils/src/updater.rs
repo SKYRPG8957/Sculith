@@ -1,7 +1,7 @@
 //! Non-blocking update checks against the marketplace `/api/v1/rest/check-update` endpoint.
 
 use crate::{
-    http::{HttpClient, HttpError},
+    http::{HttpClient, HttpError, configured_marketplace_url},
     models::CheckUpdateResponse,
 };
 use thiserror::Error;
@@ -23,7 +23,7 @@ pub enum UpdateError {
     Json(#[from] serde_json::Error),
 }
 
-/// Checks for plugin updates against the Pumpkin Marketplace API.
+/// Checks for plugin updates against a configured marketplace API.
 pub struct UpdateChecker {
     http_client: HttpClient,
 }
@@ -55,9 +55,9 @@ impl UpdateChecker {
         current_version_str: &str,
         marketplace_url: &str,
     ) -> Result<CheckUpdateResponse, UpdateError> {
+        let base = configured_marketplace_url(marketplace_url)?;
         let url = format!(
-            "{}/api/v1/rest/check-update?plugin_name={}&current_version={}",
-            marketplace_url.trim_end_matches('/'),
+            "{base}/api/v1/rest/check-update?plugin_name={}&current_version={}",
             urlencoding(plugin_name),
             urlencoding(current_version_str),
         );

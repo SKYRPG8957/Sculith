@@ -1027,7 +1027,7 @@ mod tests {
 
     #[test]
     fn poi_find_closest_matching() {
-        let mut storage = PoiStorage::new(std::env::temp_dir().join("pumpkin_poi_closest_test"));
+        let mut storage = PoiStorage::new(std::env::temp_dir().join("sculith_poi_closest_test"));
 
         storage.add_portal(BlockPos(Vector3::new(100, 64, 100)));
         storage.add_portal(BlockPos(Vector3::new(120, 64, 100)));
@@ -1062,7 +1062,7 @@ mod tests {
 
     #[test]
     fn poi_storage_mca() {
-        let dir = std::env::temp_dir().join("pumpkin_poi_mca_test");
+        let dir = std::env::temp_dir().join("sculith_poi_mca_test");
         let _ = std::fs::remove_dir_all(&dir);
 
         let mut storage = PoiStorage::new(dir.join("poi"));
@@ -1098,7 +1098,7 @@ mod tests {
 
     #[test]
     fn poi_ticket_round_trip() {
-        let dir = std::env::temp_dir().join("pumpkin_poi_ticket_test");
+        let dir = std::env::temp_dir().join("sculith_poi_ticket_test");
         let _ = std::fs::remove_dir_all(&dir);
         let mut storage = PoiStorage::new(dir);
 
@@ -1146,7 +1146,7 @@ mod tests {
 
     #[test]
     fn poi_occupancy_filters() {
-        let dir = std::env::temp_dir().join("pumpkin_poi_occupancy_test");
+        let dir = std::env::temp_dir().join("sculith_poi_occupancy_test");
         let _ = std::fs::remove_dir_all(&dir);
         let mut storage = PoiStorage::new(dir);
 
@@ -1173,7 +1173,7 @@ mod tests {
 
     #[test]
     fn poi_sections_to_village() {
-        let dir = std::env::temp_dir().join("pumpkin_poi_village_test");
+        let dir = std::env::temp_dir().join("sculith_poi_village_test");
         let _ = std::fs::remove_dir_all(&dir);
         let mut storage = PoiStorage::new(dir);
 
@@ -1206,7 +1206,7 @@ mod tests {
 
     #[test]
     fn poi_refresh_section() {
-        let dir = std::env::temp_dir().join("pumpkin_poi_refresh_test");
+        let dir = std::env::temp_dir().join("sculith_poi_refresh_test");
         let _ = std::fs::remove_dir_all(&dir);
         let mut storage = PoiStorage::new(dir);
 
@@ -1258,7 +1258,7 @@ mod tests {
 
     #[test]
     fn poi_save_and_reload_typed() {
-        let dir = std::env::temp_dir().join("pumpkin_poi_typed_reload_test");
+        let dir = std::env::temp_dir().join("sculith_poi_typed_reload_test");
         let _ = std::fs::remove_dir_all(&dir);
 
         let home = BlockPos(Vector3::new(0, 64, 0));

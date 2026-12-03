@@ -64,7 +64,7 @@ mod tests {
 
     #[test]
     fn scan_section_finds_poi_blocks() {
-        let dir = std::env::temp_dir().join("pumpkin_poi_scan_test");
+        let dir = std::env::temp_dir().join("sculith_poi_scan_test");
         let _ = std::fs::remove_dir_all(&dir);
 
         let bed_state = Block::WHITE_BED

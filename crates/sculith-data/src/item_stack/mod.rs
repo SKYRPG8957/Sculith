@@ -24,6 +24,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 pub mod bedrock;
 mod categories;
 
+const CUSTOM_ENCHANTMENTS: &str = "sculith:enchantments";
+const LEGACY_CUSTOM_ENCHANTMENTS: &str = "pumpkin:enchantments";
+
 /// The outcome of a [`ItemStack::damage_item`] call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DamageResult {
@@ -676,6 +679,76 @@ impl ItemStack {
             .map(|custom_data| &custom_data.data)
     }
 
+    fn custom_enchantment_compound(&self, namespace: &str) -> Option<&NbtCompound> {
+        self.custom_data_compound()?
+            .get(namespace)?
+            .extract_compound()
+    }
+
+    /// Returns the custom enchantments stored on this item, including items from older worlds.
+    pub fn stored_custom_enchantments(&self) -> impl Iterator<Item = (&str, u32)> {
+        let current = self.custom_enchantment_compound(CUSTOM_ENCHANTMENTS);
+        let legacy = self.custom_enchantment_compound(LEGACY_CUSTOM_ENCHANTMENTS);
+        current
+            .into_iter()
+            .flat_map(|data| &data.child_tags)
+            .chain(
+                legacy
+                    .into_iter()
+                    .flat_map(|data| &data.child_tags)
+                    .filter(move |(id, _)| {
+                        current
+                            .and_then(|data| data.get(id))
+                            .and_then(NbtTag::extract_int)
+                            .is_none()
+                    }),
+            )
+            .filter_map(|(id, value)| {
+                value
+                    .extract_int()
+                    .map(|level| (id.as_ref(), level.max(1) as u32))
+            })
+    }
+
+    /// Returns the stored level, preferring the current key when both are present.
+    #[must_use]
+    pub fn stored_custom_enchantment_level(&self, id: &str) -> Option<u32> {
+        [CUSTOM_ENCHANTMENTS, LEGACY_CUSTOM_ENCHANTMENTS]
+            .into_iter()
+            .find_map(|namespace| {
+                self.custom_enchantment_compound(namespace)?
+                    .get(id)?
+                    .extract_int()
+            })
+            .map(|level| level.max(1) as u32)
+    }
+
+    /// Checks the current and legacy storage keys for an enchantment ID.
+    #[must_use]
+    pub fn has_stored_custom_enchantment(&self, id: &str) -> bool {
+        [CUSTOM_ENCHANTMENTS, LEGACY_CUSTOM_ENCHANTMENTS]
+            .into_iter()
+            .any(|namespace| {
+                self.custom_enchantment_compound(namespace)
+                    .is_some_and(|data| data.has(id))
+            })
+    }
+
+    /// Writes the level under the current key. A level of zero removes the enchantment.
+    pub fn set_stored_custom_enchantment_level(&mut self, id: &str, level: u32) {
+        if self
+            .custom_enchantment_compound(LEGACY_CUSTOM_ENCHANTMENTS)
+            .is_some_and(|data| data.has(id))
+        {
+            self.remove_custom_data(LEGACY_CUSTOM_ENCHANTMENTS, id);
+        }
+        if level == 0 {
+            self.remove_custom_data(CUSTOM_ENCHANTMENTS, id);
+        } else {
+            self.set_custom_data(CUSTOM_ENCHANTMENTS, id, NbtTag::Int(level as i32));
+        }
+    }
+
     pub fn set_custom_data(&mut self, namespace: &str, key: &str, value: NbtTag) {
         let mut custom_data = self
             .get_data_component::<CustomDataImpl>()
@@ -1270,6 +1343,70 @@ mod tests {
             Some(NbtTag::String("pos1".into()))
         );
         assert!(decoded.get_data_component::<UnbreakableImpl>().is_some());
+    }
+
+    #[test]
+    fn custom_enchantments_migrate_by_id_across_item_saves() -> Result<(), &'static str> {
+        let mut stack = ItemStack::new(1, &Item::DIAMOND_SWORD);
+        stack.set_custom_data(LEGACY_CUSTOM_ENCHANTMENTS, "smith:shared", NbtTag::Int(2));
+        stack.set_custom_data(CUSTOM_ENCHANTMENTS, "smith:shared", NbtTag::Int(4));
+        stack.set_custom_data(LEGACY_CUSTOM_ENCHANTMENTS, "smith:moved", NbtTag::Int(3));
+        stack.set_custom_data(
+            LEGACY_CUSTOM_ENCHANTMENTS,
+            "smith:untouched",
+            NbtTag::Int(0),
+        );
+        stack.set_custom_data(CUSTOM_ENCHANTMENTS, "smith:untouched", NbtTag::Byte(1));
+        stack.set_custom_data("smith:profile", "retained", NbtTag::Byte(1));
+
+        let mut saved = NbtCompound::new();
+        stack.write_item_stack(&mut saved);
+        let mut restored = ItemStack::read_item_stack(&saved).ok_or("old item should decode")?;
+        let mut entries: Vec<_> = restored.stored_custom_enchantments().collect();
+        entries.sort_unstable();
+        assert_eq!(
+            entries,
+            [
+                ("smith:moved", 3),
+                ("smith:shared", 4),
+                ("smith:untouched", 1)
+            ]
+        );
+        assert_eq!(
+            restored.stored_custom_enchantment_level("smith:shared"),
+            Some(4)
+        );
+        assert_eq!(
+            restored.stored_custom_enchantment_level("smith:untouched"),
+            Some(1)
+        );
+        assert!(restored.has_stored_custom_enchantment("smith:moved"));
+
+        restored.set_stored_custom_enchantment_level("smith:moved", 7);
+        restored.set_stored_custom_enchantment_level("smith:shared", 0);
+
+        let mut saved = NbtCompound::new();
+        restored.write_item_stack(&mut saved);
+        let restored = ItemStack::read_item_stack(&saved).ok_or("updated item should decode")?;
+        assert_eq!(
+            restored.stored_custom_enchantment_level("smith:moved"),
+            Some(7)
+        );
+        assert_eq!(
+            restored.get_custom_data(CUSTOM_ENCHANTMENTS, "smith:moved"),
+            Some(NbtTag::Int(7))
+        );
+        assert!(!restored.has_custom_data(LEGACY_CUSTOM_ENCHANTMENTS, "smith:moved"));
+        assert!(!restored.has_stored_custom_enchantment("smith:shared"));
+        assert_eq!(
+            restored.stored_custom_enchantment_level("smith:untouched"),
+            Some(1)
+        );
+        assert_eq!(
+            restored.get_custom_data("smith:profile", "retained"),
+            Some(NbtTag::Byte(1))
+        );
+        Ok(())
     }
 
     #[test]

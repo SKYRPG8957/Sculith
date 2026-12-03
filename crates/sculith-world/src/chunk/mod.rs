@@ -2107,12 +2107,12 @@ mod tests {
         chunk.set_custom_data(
             "my_plugin",
             "test_key",
-            NbtTag::String("hello_pumpkin".into()),
+            NbtTag::String("hello_sculith".into()),
         );
         assert!(chunk.has_custom_data("my_plugin", "test_key"));
         assert_eq!(
             chunk.get_custom_data("my_plugin", "test_key"),
-            Some(NbtTag::String("hello_pumpkin".into()))
+            Some(NbtTag::String("hello_sculith".into()))
         );
 
         chunk.set_custom_data("my_plugin", "number_key", NbtTag::Int(42));

@@ -1,17 +1,18 @@
 //! # Sculith Plugin Utilities (`sculith-plugin-utils`)
 //!
-//! A fast, secure, and developer-friendly utility crate for Sculith server plugins, providing:
-//! - **Automatic Metadata Caching**: Call `init(context)` once on load; marketplace metadata is retrieved from host WIT and cached globally.
-//! - **Zero-Argument Crashlytics**: `init(context)` automatically installs a panic hook that captures uncaught panics (`file:line:col`, message, and active hook context), scrubs PII, and transmits signed crash reports to `https://telemetry.pumpkinmc.org/v1/crash`. Also provides `record_error` / `report_crash` for handled errors.
-//! - **Zero-Argument Updates & Online Licensing**: Check licenses and updates against official Pumpkin Marketplace endpoints without manual arguments.
-//! - **Online License Checks**: Verify active licenses with `https://market.pumpkinmc.org/api/v1/rest/check-license`.
-//! - **License Checks & Grace Periods**: Local lease management (`license_lease.json`) to prevent outages during marketplace downtime.
+//! Call [`init`] to cache the host's marketplace metadata and runtime details locally.
+//! Explicit online license and update checks use the issuer URL from that metadata.
+//! Cached `license_lease.json` leases support offline license checks.
+//!
+//! With the `crashlytics` feature, call `install_panic_hook` to enable panic reporting
+//! and `flush_pending_crashes` to send a previously queued report. Use `record_error`
+//! or `report_crash` for handled errors.
 //!
 //! # Quick Start
 //!
 //! ```rust,ignore
 //! use sculith_plugin_api::{Plugin, Context, register_plugin};
-//! use sculith_plugin_utils::{init, check_license_online, check_for_updates};
+//! use sculith_plugin_utils::{check_license_online, init};
 //!
 //! struct MyPlugin;
 //!
@@ -19,23 +20,12 @@
 //!     fn new() -> Self { MyPlugin }
 //!
 //!     fn on_load(&self, context: &Context) -> Result<(), String> {
-//!         // 1. Initialize plugin-utils (retrieves verified marketplace metadata from host)
-//!         let metadata = sculith_plugin_utils::init(context)
-//!             .map_err(|e| format!("Plugin initialization failed: {e}"))?;
-//!
-//!         // 2. Check license online against marketplace
-//!         let license_check = sculith_plugin_utils::check_license_online(None)
+//!         init(context).map_err(|e| format!("Plugin initialization failed: {e}"))?;
+//!         let license_check = check_license_online(None)
 //!             .map_err(|e| format!("License check failed: {e}"))?;
 //!
 //!         if !license_check.valid {
 //!             return Err(format!("Invalid license status: {}", license_check.status));
-//!         }
-//!
-//!         // 3. Check for updates (zero arguments required)
-//!         if let Ok(update) = sculith_plugin_utils::check_for_updates() {
-//!             if update.update_available {
-//!                 println!("A new version is available: {:?}", update.latest_version);
-//!             }
 //!         }
 //!
 //!         Ok(())
@@ -80,10 +70,12 @@ pub use crashlytics::{
 #[cfg(feature = "license")]
 pub use license::LicenseChecker;
 pub use license::LicenseError;
+#[doc(hidden)]
+pub use models::PumpkinMetadata;
 pub use models::{
     CheckLicenseResponse, CheckUpdateResponse, CrashBacktraceFrame, CrashReportPayload,
     CrashReportResponse, DEFAULT_MARKETPLACE_URL, DEFAULT_TELEMETRY_URL, LicenseLease,
-    LicenseStatus, PumpkinMetadata, RuntimeEnvironment,
+    LicenseStatus, MarketplaceMetadata, RuntimeEnvironment,
 };
 #[cfg(feature = "updater")]
 pub use updater::{UpdateChecker, UpdateError};
@@ -94,7 +86,7 @@ use std::{
 };
 
 /// Global cache for verified plugin metadata.
-static GLOBAL_METADATA: OnceLock<PumpkinMetadata> = OnceLock::new();
+static GLOBAL_METADATA: OnceLock<MarketplaceMetadata> = OnceLock::new();
 /// Global cache for plugin data folder path.
 static GLOBAL_DATA_FOLDER: OnceLock<PathBuf> = OnceLock::new();
 /// Global cache for host runtime environment metadata.
@@ -121,16 +113,14 @@ pub fn get_runtime_environment() -> RuntimeEnvironment {
 
 /// Initializes `sculith-plugin-utils` using the plugin's runtime `Context`.
 ///
-/// Retrieves verified marketplace metadata provided by the host if the plugin is signed,
-/// caches host environment information, installs the automatic Crashlytics panic hook,
-/// and flushes any pending offline crash report from a previous run.
+/// Caches marketplace metadata provided by the host and the runtime environment locally.
 ///
 /// # Errors
 ///
 /// Returns `LicenseError::UnsignedPlugin` if the plugin is not signed or marketplace metadata is missing.
 pub fn init(
     context: &sculith_plugin_api::Context,
-) -> Result<&'static PumpkinMetadata, LicenseError> {
+) -> Result<&'static MarketplaceMetadata, LicenseError> {
     let data_folder = PathBuf::from(context.get_data_folder());
 
     #[cfg(target_arch = "wasm32")]
@@ -143,7 +133,7 @@ pub fn init(
             (None, None) => Some("Linux".to_string()),
         };
         set_runtime_environment(RuntimeEnvironment {
-            server_type: "pumpkin".to_string(),
+            server_type: "sculith".to_string(),
             server_version: sys_info.pumpkin_version,
             minecraft_version: None,
             os: os_str,
@@ -151,7 +141,7 @@ pub fn init(
         });
 
         if let Some(market_meta) = context.get_marketplace_metadata() {
-            let meta: PumpkinMetadata = market_meta.into();
+            let meta: MarketplaceMetadata = market_meta.into();
             return init_with_metadata(meta, data_folder);
         }
         Err(LicenseError::UnsignedPlugin)
@@ -166,31 +156,25 @@ pub fn init(
 
 /// Initializes `sculith-plugin-utils` with explicit metadata (useful for tests or custom initialization).
 ///
-/// Automatically installs the Crashlytics panic hook and flushes any previously queued crash report.
+/// Stores the metadata and data-folder path for later calls.
 ///
 /// # Errors
 ///
 /// Returns `LicenseError::NotInitialized` if caching fails.
 pub fn init_with_metadata(
-    metadata: PumpkinMetadata,
+    metadata: MarketplaceMetadata,
     data_folder: impl AsRef<Path>,
-) -> Result<&'static PumpkinMetadata, LicenseError> {
+) -> Result<&'static MarketplaceMetadata, LicenseError> {
     let folder = data_folder.as_ref().to_path_buf();
     let _ = GLOBAL_DATA_FOLDER.set(folder);
     let _ = GLOBAL_METADATA.set(metadata);
-
-    #[cfg(feature = "crashlytics")]
-    {
-        install_panic_hook();
-        let _ = flush_pending_crashes();
-    }
 
     GLOBAL_METADATA.get().ok_or(LicenseError::NotInitialized)
 }
 
 /// Returns a reference to the globally cached metadata if `init` has been called.
 #[must_use]
-pub fn get_metadata() -> Option<&'static PumpkinMetadata> {
+pub fn get_metadata() -> Option<&'static MarketplaceMetadata> {
     GLOBAL_METADATA.get()
 }
 
@@ -199,7 +183,7 @@ pub fn get_metadata() -> Option<&'static PumpkinMetadata> {
 /// # Errors
 ///
 /// Returns `LicenseError::NotInitialized` if `init(context)` has not been called yet.
-pub fn metadata() -> Result<&'static PumpkinMetadata, LicenseError> {
+pub fn metadata() -> Result<&'static MarketplaceMetadata, LicenseError> {
     GLOBAL_METADATA.get().ok_or(LicenseError::NotInitialized)
 }
 
@@ -254,8 +238,7 @@ pub fn evaluate_license(grace_period_days: u32) -> LicenseStatus {
     checker.evaluate_license(meta, grace_period_days)
 }
 
-/// Reports a crash or non-fatal trap to Pumpkin Crashlytics using the globally cached
-/// plugin metadata (`POST /v1/crash`).
+/// Reports a crash or non-fatal trap to the issuer from the cached plugin metadata.
 ///
 /// # Errors
 ///
@@ -324,7 +307,7 @@ pub fn record_error_at(
     )
 }
 
-/// Flushes any previously queued offline crash report (`pending_crash.json`) to Pumpkin Marketplace.
+/// Sends a previously queued `pending_crash.json` report to the configured issuer.
 ///
 /// # Errors
 ///

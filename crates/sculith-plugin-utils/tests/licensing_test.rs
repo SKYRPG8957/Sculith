@@ -7,8 +7,10 @@
 
 use sculith_plugin_utils::{
     CheckLicenseResponse, CheckUpdateResponse, CrashReportPayload, CrashReporter, CrashlyticsError,
-    LicenseChecker, LicenseLease, LicenseStatus, PumpkinMetadata, get_crash_context, get_metadata,
-    init_with_metadata, metadata, scrub_crash_pii, sign_telemetry_payload, with_crash_context,
+    LicenseChecker, LicenseError, LicenseLease, LicenseStatus, MarketplaceMetadata,
+    PumpkinMetadata, RuntimeEnvironment, UpdateChecker, UpdateError, get_crash_context,
+    get_metadata, init_with_metadata, metadata, scrub_crash_pii, sign_telemetry_payload,
+    with_crash_context,
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 use tempfile::tempdir;
@@ -18,7 +20,7 @@ fn license_checker_offline_and_grace_period() {
     let dir = tempdir().unwrap();
     let data_folder = dir.path();
 
-    let metadata = PumpkinMetadata {
+    let metadata = MarketplaceMetadata {
         marketplace_url: "http://127.0.0.1:0".to_string(),
         plugin_id: 123,
         plugin_name: "anti-grief".to_string(),
@@ -80,9 +82,13 @@ fn license_checker_offline_and_grace_period() {
 }
 
 #[test]
-fn global_init_and_metadata_access() {
-    let dir = tempdir().unwrap();
+fn global_init_caches_metadata_without_flushing_pending_reports()
+-> Result<(), Box<dyn std::error::Error>> {
+    let dir = tempdir()?;
     let data_folder = dir.path();
+    let pending = data_folder.join(sculith_plugin_utils::crashlytics::PENDING_CRASH_FILE);
+    let queued_report = br#"{"server_type":"pumpkin","server_version":"0.2.2","trap_code":"panic","error_message":"queued"}"#;
+    std::fs::write(&pending, queued_report)?;
 
     let original_meta = PumpkinMetadata {
         marketplace_url: "http://127.0.0.1:0".to_string(),
@@ -99,27 +105,34 @@ fn global_init_and_metadata_access() {
     };
 
     // 1. Initialize globally with metadata
-    let verified = init_with_metadata(original_meta, data_folder).expect("Init should succeed");
+    let verified: &MarketplaceMetadata = init_with_metadata(original_meta, data_folder)?;
     assert_eq!(verified.plugin_name, "economy-core");
     assert_eq!(verified.version, "3.2.1");
     assert_eq!(verified.user_id, 8888);
 
     // 2. Global metadata access
-    assert_eq!(get_metadata().unwrap().plugin_id, 777);
-    assert_eq!(metadata().unwrap().dev_name, "pumpkin-dev");
+    assert_eq!(get_metadata().map(|meta| meta.plugin_id), Some(777));
+    assert_eq!(metadata()?.dev_name, "pumpkin-dev");
+    assert_eq!(RuntimeEnvironment::default().server_type, "sculith");
+    assert_eq!(std::fs::read(pending)?.as_slice(), queued_report);
+    assert!(
+        !data_folder
+            .join(sculith_plugin_utils::crashlytics::CRASHLYTICS_IDENTITY_KEY_FILE)
+            .exists()
+    );
 
     // 3. Verify check license models deserialize properly
     let check_resp =
-        serde_json::from_str::<CheckLicenseResponse>(r#"{"valid":true,"status":"valid"}"#).unwrap();
+        serde_json::from_str::<CheckLicenseResponse>(r#"{"valid":true,"status":"valid"}"#)?;
     assert!(check_resp.valid);
     assert_eq!(check_resp.status, "valid");
 
     let update_resp = serde_json::from_str::<CheckUpdateResponse>(
         r#"{"update_available":true,"latest_version":"4.0.0"}"#,
-    )
-    .unwrap();
+    )?;
     assert!(update_resp.update_available);
     assert_eq!(update_resp.latest_version.as_deref(), Some("4.0.0"));
+    Ok(())
 }
 
 #[test]
@@ -141,7 +154,7 @@ fn crashlytics_reporter_key_persistence_pii_scrubbing_and_signature_guard() {
     };
 
     // 1. Verify WIT MarketplaceMetadata conversion splits clean `issued_at` and extracts `wasm_signature_hex`
-    let parsed_meta: PumpkinMetadata = wit_meta.into();
+    let parsed_meta: MarketplaceMetadata = wit_meta.into();
     assert_eq!(parsed_meta.issued_at, "2026-11-11T08:00:00Z");
     assert_eq!(
         parsed_meta.wasm_signature_hex.as_deref(),
@@ -183,7 +196,7 @@ fn crashlytics_reporter_key_persistence_pii_scrubbing_and_signature_guard() {
     let dummy_payload = CrashReportPayload {
         metadata: Some(unsigned_meta.clone()),
         wasm_signature_hex: None,
-        server_type: "pumpkin".to_string(),
+        server_type: "sculith".to_string(),
         server_version: "0.2.2".to_string(),
         minecraft_version: Some("1.21.4".to_string()),
         os: Some("Linux".to_string()),
@@ -206,5 +219,22 @@ fn crashlytics_reporter_key_persistence_pii_scrubbing_and_signature_guard() {
     assert_eq!(
         CrashReporter::resolve_crash_endpoint("http://127.0.0.1:5000"),
         "http://127.0.0.1:5000/v1/crash"
+    );
+
+    let mut unconfigured_meta = unsigned_meta;
+    unconfigured_meta.marketplace_url = " /// ".into();
+    unconfigured_meta.wasm_signature_hex = Some("ab".repeat(64));
+    assert!(CrashReporter::resolve_crash_endpoint(&unconfigured_meta.marketplace_url).is_empty());
+    let message = "Marketplace URL is not configured";
+    assert!(
+        matches!(reporter.send_payload(&unconfigured_meta, &dummy_payload), Err(CrashlyticsError::Http(err)) if err.to_string().contains(message))
+    );
+    let checker = LicenseChecker::new(data_folder);
+    assert!(
+        matches!(checker.check_license_online(&unconfigured_meta, Some("local-fixture")), Err(LicenseError::Http(err)) if err.to_string().contains(message))
+    );
+    let updater = UpdateChecker::new();
+    assert!(
+        matches!(updater.check_for_updates(&unconfigured_meta.plugin_name, &unconfigured_meta.version, &unconfigured_meta.marketplace_url), Err(UpdateError::Http(err)) if err.to_string().contains(message))
     );
 }

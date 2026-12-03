@@ -1,10 +1,10 @@
 //! Crashlytics reporting, automatic panic hook capture, and offline crash queue management.
 
 use crate::{
-    http::{HttpClient, HttpError},
+    http::{HttpClient, HttpError, configured_marketplace_url},
     models::{
         CrashBacktraceFrame, CrashReportPayload, CrashReportResponse, DEFAULT_MARKETPLACE_URL,
-        DEFAULT_TELEMETRY_URL, PumpkinMetadata, RuntimeEnvironment,
+        DEFAULT_TELEMETRY_URL, MarketplaceMetadata, RuntimeEnvironment,
     },
 };
 use ed25519_dalek::{Signer, SigningKey};
@@ -140,6 +140,7 @@ pub fn scrub_crash_pii(input: &str, max_len: usize) -> String {
             out_words.push("[REDACTED_IP]".to_string());
         } else if stripped.contains('@')
             && !stripped.starts_with("pumpkin:")
+            && !stripped.starts_with("sculith:plugin/")
             && !stripped.starts_with("wasi:")
             && stripped.split_once('@').is_some_and(|(l, r)| {
                 !l.is_empty()
@@ -177,7 +178,7 @@ pub fn sign_telemetry_payload(
 }
 
 /// Manages Crashlytics identity keys, local deduplication batching, offline crash persistence,
-/// and signed crash report transmission to Pumpkin Marketplace.
+/// and signed crash report transmission to the configured issuer.
 pub struct CrashReporter {
     data_folder: PathBuf,
     http_client: HttpClient,
@@ -211,7 +212,7 @@ impl CrashReporter {
     /// Loads the persisted 32-byte Ed25519 identity key from `data/crashlytics_identity.key`,
     /// or derives and persists a deterministic installation key if the file does not exist yet.
     #[must_use]
-    pub fn load_or_derive_signing_key(&self, metadata: &PumpkinMetadata) -> SigningKey {
+    pub fn load_or_derive_signing_key(&self, metadata: &MarketplaceMetadata) -> SigningKey {
         let path = self.key_path();
         if path.exists()
             && let Ok(bytes) = std::fs::read(&path)
@@ -269,7 +270,7 @@ impl CrashReporter {
     /// Returns `CrashlyticsError` if sending the queued report fails.
     pub fn flush_pending_crash(
         &self,
-        metadata: &PumpkinMetadata,
+        metadata: &MarketplaceMetadata,
     ) -> Result<Option<CrashReportResponse>, CrashlyticsError> {
         let path = self.pending_crash_path();
         if !path.exists() {
@@ -282,16 +283,19 @@ impl CrashReporter {
         Ok(Some(resp))
     }
 
-    /// Resolves the crash ingestion URL, routing official Marketplace plugins to the isolated
-    /// `https://telemetry.pumpkinmc.org/v1/crash` endpoint while preserving custom/local URLs.
+    /// Resolves the crash URL for an explicit issuer. An empty issuer returns an empty URL.
     #[must_use]
     pub fn resolve_crash_endpoint(marketplace_url: &str) -> String {
-        let base = marketplace_url.trim_end_matches('/');
-        if base.is_empty() || base.eq_ignore_ascii_case(DEFAULT_MARKETPLACE_URL) {
+        Self::configured_crash_endpoint(marketplace_url).unwrap_or_default()
+    }
+
+    fn configured_crash_endpoint(marketplace_url: &str) -> Result<String, HttpError> {
+        let base = configured_marketplace_url(marketplace_url)?;
+        Ok(if base.eq_ignore_ascii_case(DEFAULT_MARKETPLACE_URL) {
             format!("{DEFAULT_TELEMETRY_URL}/v1/crash")
         } else {
             format!("{base}/v1/crash")
-        }
+        })
     }
 
     /// Signs and transmits a `CrashReportPayload` to the telemetry crash endpoint (`POST /v1/crash`).
@@ -301,7 +305,7 @@ impl CrashReporter {
     /// Returns `CrashlyticsError` if the metadata has no marketplace signature or the HTTP call fails.
     pub fn send_payload(
         &self,
-        metadata: &PumpkinMetadata,
+        metadata: &MarketplaceMetadata,
         payload: &CrashReportPayload,
     ) -> Result<CrashReportResponse, CrashlyticsError> {
         let has_sig = payload
@@ -315,13 +319,13 @@ impl CrashReporter {
             return Err(CrashlyticsError::MissingSignatureProof);
         }
 
+        let url = Self::configured_crash_endpoint(&metadata.marketplace_url)?;
         let signing_key = self.load_or_derive_signing_key(metadata);
         let json_bytes = serde_json::to_vec(payload)?;
         let timestamp_str = Self::current_timestamp().to_string();
         let (pubkey_hex, sig_hex) =
             sign_telemetry_payload(&signing_key, &timestamp_str, &json_bytes);
 
-        let url = Self::resolve_crash_endpoint(&metadata.marketplace_url);
         debug!(
             "Transmitting plugin crash report for '{}' v{} to {}",
             metadata.plugin_name, metadata.version, url
@@ -346,7 +350,7 @@ impl CrashReporter {
     #[allow(clippy::too_many_arguments)]
     pub fn report_crash(
         &self,
-        metadata: &PumpkinMetadata,
+        metadata: &MarketplaceMetadata,
         env: &RuntimeEnvironment,
         trap_code: &str,
         error_message: &str,
@@ -438,7 +442,7 @@ impl CrashReporter {
 
 /// Installs the global Rust panic hook that automatically captures uncaught plugin panics
 /// (message, source file/line/column, and active `entry_hook`) and reports them to
-/// Pumpkin Marketplace Crashlytics.
+/// the configured issuer.
 ///
 /// Safe to call multiple times; the hook is registered at most once per plugin instance.
 pub fn install_panic_hook() {

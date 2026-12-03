@@ -268,8 +268,7 @@ impl<E: ToFromWasmEvent + Send + 'static> PendingWasmEvent for BlockingEvent<E> 
 }
 
 impl WasmPluginEventHandler {
-    // Kept non-generic over the event type so the guest round trip is compiled once, not
-    // once per event (~27% of the pumpkin crate's LLVM IR before this was split out).
+    // Keep dispatch non-generic so every event shares the same compiled guest round trip.
     async fn dispatch(
         &self,
         server: Arc<Server>,

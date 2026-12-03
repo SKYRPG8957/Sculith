@@ -320,7 +320,7 @@ mod tests {
     #[test]
     fn load_damage_types_from_directory_recursively() {
         let temp_dir =
-            std::env::temp_dir().join(format!("pumpkin_test_dt_{}", uuid::Uuid::new_v4()));
+            std::env::temp_dir().join(format!("sculith_test_dt_{}", uuid::Uuid::new_v4()));
         let sub_dir = temp_dir.join("sub");
         fs::create_dir_all(&sub_dir).unwrap();
 

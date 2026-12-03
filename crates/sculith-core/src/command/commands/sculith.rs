@@ -11,8 +11,7 @@ use sculith_util::{
 };
 use sculith_world::{CURRENT_BEDROCK_MC_PROTOCOL, CURRENT_BEDROCK_MC_VERSION};
 
-// Permission files from older servers may explicitly grant or deny this command.
-pub(super) const PERMISSION: &str = "pumpkin:command.pumpkin";
+const PERMISSION: &str = "sculith:command.sculith";
 const DESCRIPTION: &str = "Display information about Sculith.";
 
 struct Version;

@@ -441,17 +441,27 @@ impl DatapackManager {
     }
 
     pub fn get_test_instance(&self, name: &str) -> Option<TestInstance> {
+        use sculith_gametest::helper::{
+            canonical_builtin_test_alias, get_registered_test_definition,
+        };
+
         let tests = self
             .test_instances
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         tests
             .get(name)
-            .or_else(|| {
-                let canonical = sculith_world::test_instance::canonical_test_instance_alias(name)?;
-                tests.get(canonical)
-            })
             .cloned()
+            .or_else(|| get_registered_test_definition(name))
+            .or_else(|| {
+                let canonical = canonical_builtin_test_alias(name).or_else(|| {
+                    sculith_world::test_instance::canonical_test_instance_alias(name)
+                })?;
+                tests
+                    .get(canonical)
+                    .cloned()
+                    .or_else(|| get_registered_test_definition(canonical))
+            })
     }
 
     pub fn get_test_instance_names(&self) -> Vec<String> {
@@ -2169,6 +2179,71 @@ fn load_recipes_from_dir(
 #[cfg(test)]
 mod tests {
     use super::DatapackManager;
+
+    #[test]
+    fn built_in_game_tests_preserve_existing_datapack_ids() -> std::io::Result<()> {
+        use sculith_gametest::{get_test_function, helper::legacy_builtin_test_alias};
+        use std::sync::{Arc, PoisonError};
+
+        let mut manager = DatapackManager::new();
+        super::test_loader::load_embedded_test_instances(
+            manager
+                .test_instances
+                .get_mut()
+                .unwrap_or_else(PoisonError::into_inner),
+        );
+        let names = manager.get_test_instance_names();
+        for &canonical in crate::server::builtin_game_tests::builtin_game_test_ids() {
+            let legacy = legacy_builtin_test_alias(canonical).ok_or_else(|| {
+                std::io::Error::other(format!("missing test alias for {canonical}"))
+            })?;
+            assert!(names.iter().any(|name| name == canonical));
+            assert!(!names.iter().any(|name| name == legacy));
+            let definition = manager.get_test_instance(legacy).ok_or_else(|| {
+                std::io::Error::other(format!("missing test definition for {legacy}"))
+            })?;
+            assert_eq!(definition.function.as_deref(), Some(canonical));
+            assert_eq!(manager.get_test_instance(canonical), Some(definition));
+            let canonical_function = get_test_function(canonical).ok_or_else(|| {
+                std::io::Error::other(format!("missing test function for {canonical}"))
+            })?;
+            let legacy_function = get_test_function(legacy).ok_or_else(|| {
+                std::io::Error::other(format!("missing test function for {legacy}"))
+            })?;
+            assert!(Arc::ptr_eq(&canonical_function, &legacy_function));
+        }
+
+        let directory = tempfile::tempdir()?;
+        std::fs::write(
+            directory.path().join("redstone_torch_inverter.json"),
+            r#"{
+                "type":"minecraft:function", "environment":"minecraft:default",
+                "structure":"pumpkin:empty_5x5x5",
+                "function":"pumpkin:redstone_torch_inverter", "max_ticks":42
+            }"#,
+        )?;
+        assert_eq!(
+            super::test_loader::load_test_instances_from_dir(
+                "pumpkin",
+                directory.path(),
+                manager
+                    .test_instances
+                    .get_mut()
+                    .unwrap_or_else(PoisonError::into_inner),
+            ),
+            1
+        );
+        let installed = manager
+            .get_test_instance("pumpkin:redstone_torch_inverter")
+            .ok_or_else(|| std::io::Error::other("missing installed legacy test"))?;
+        assert_eq!(
+            installed.function.as_deref(),
+            Some("pumpkin:redstone_torch_inverter")
+        );
+        assert_eq!(installed.max_ticks, 42);
+        assert!(get_test_function("pumpkin:redstone_torch_inverter").is_some());
+        Ok(())
+    }
 
     #[test]
     fn function_dispatch_releases_the_functions_lock() {

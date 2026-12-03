@@ -2,6 +2,13 @@ use dashmap::DashMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::HashMap;
 
+const RENAMED_COMMAND_PERMISSIONS: [(&str, &str); 4] = [
+    ("sculith:command.sculith", "pumpkin:command.pumpkin"),
+    ("sculith:command.plugin", "pumpkin:command.plugin"),
+    ("sculith:command.plugins", "pumpkin:command.plugins"),
+    ("sculith:command.tps", "pumpkin:command.tps"),
+];
+
 /// Describes the default behaviour for permissions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PermissionDefault {
@@ -79,6 +86,18 @@ impl PermissionRegistry {
         }
     }
 
+    fn renamed_command(&self, node: &str) -> Option<(&'static str, &'static str)> {
+        let names = RENAMED_COMMAND_PERMISSIONS
+            .into_iter()
+            .find(|&(current, old)| node == current || node == old)?;
+        self.permissions.contains_key(names.0).then_some(names)
+    }
+
+    fn registered_node<'a>(&self, node: &'a str) -> &'a str {
+        self.renamed_command(node)
+            .map_or(node, |(current, _)| current)
+    }
+
     /// Registers a new permission in the registry.
     ///
     /// # Parameters
@@ -88,7 +107,7 @@ impl PermissionRegistry {
     /// - `Ok(())` if the permission was successfully registered.
     /// - `Err(String)` if a permission with the same node already exists.
     pub fn register_permission(&self, permission: Permission) -> Result<(), String> {
-        if self.permissions.contains_key(&permission.node) {
+        if self.has_permission(&permission.node) {
             return Err(format!(
                 "Permission {} is already registered",
                 permission.node
@@ -124,7 +143,7 @@ impl PermissionRegistry {
         &self,
         node: &str,
     ) -> Option<dashmap::mapref::one::Ref<'_, String, Permission>> {
-        self.permissions.get(node)
+        self.permissions.get(self.registered_node(node))
     }
 
     /// Returns a copy of every registered permission, in no particular order.
@@ -150,7 +169,7 @@ impl PermissionRegistry {
     /// - `false` if no permission with that node is registered.
     #[must_use]
     pub fn set_default(&self, node: &str, default: PermissionDefault) -> bool {
-        if let Some(mut permission) = self.permissions.get_mut(node) {
+        if let Some(mut permission) = self.permissions.get_mut(self.registered_node(node)) {
             permission.default = default;
             true
         } else {
@@ -167,7 +186,7 @@ impl PermissionRegistry {
     /// `true` if the node exists, `false` otherwise.
     #[must_use]
     pub fn has_permission(&self, node: &str) -> bool {
-        self.permissions.contains_key(node)
+        self.permissions.contains_key(self.registered_node(node))
     }
 }
 
@@ -359,63 +378,61 @@ impl PermissionManager {
         permission_node: &str,
         player_op_level: PermissionLvl,
     ) -> bool {
-        // Check explicitly set permissions
+        let renamed = self.registry.renamed_command(permission_node);
+        let current = renamed.map_or(permission_node, |(current, _)| current);
+        let previous = renamed.map(|(_, previous)| previous);
+
         if let Some(attachment) = self.attachments.get(player_id) {
-            // Check for the exact permission match
-            if let Some(value) = attachment.get(permission_node) {
-                return *value;
-            }
-
-            // Check parent nodes (for wildcard permissions)
-            let node_parts: Vec<&str> = permission_node.split(':').collect();
-            if node_parts.len() == 2 {
-                let namespace = node_parts[0];
-                let key_parts: Vec<&str> = node_parts[1].split('.').collect();
-
-                // Check wildcard permissions at each level
-                let mut current_node = namespace.to_string();
-                if let Some(value) = attachment.get(&format!("{current_node}:*")) {
-                    return *value;
-                }
-
-                current_node.push(':');
-                for (i, part) in key_parts.iter().enumerate() {
-                    current_node.push_str(part);
-
-                    if let Some(value) = attachment.get(&current_node) {
-                        return *value;
-                    }
-
-                    if i < key_parts.len() - 1 {
-                        if let Some(value) = attachment.get(&format!("{current_node}.*")) {
-                            return *value;
-                        }
-                        current_node.push('.');
-                    }
-                }
-            }
-
-            // Check for inherited permissions from parent nodes
-            for item in attachment.iter() {
-                let node = item.key();
-                let value = *item.value();
-                if let Some(permission) = self.registry.get_permission(node)
-                    && let Some(child_val) = permission.children.get(permission_node)
-                {
-                    return value && *child_val;
-                }
+            let exact = |node: &str| attachment.get(node).as_deref().copied();
+            // An exact denial survives a namespace wildcard under either spelling.
+            let result = exact(current)
+                .or_else(|| previous.and_then(exact))
+                .or_else(|| parent_permission(&attachment, current))
+                .or_else(|| previous.and_then(|node| parent_permission(&attachment, node)))
+                .or_else(|| self.inherited_permission(&attachment, current))
+                .or_else(|| previous.and_then(|node| self.inherited_permission(&attachment, node)));
+            if let Some(value) = result {
+                return value;
             }
         }
 
         // Fall back to the default permission value
         self.registry
-            .get_permission(permission_node)
+            .get_permission(current)
             .is_some_and(|permission| match permission.default {
                 PermissionDefault::Allow => true,
                 PermissionDefault::Deny => false,
                 PermissionDefault::Op(required_level) => player_op_level >= required_level,
             })
     }
+
+    fn inherited_permission(&self, attachment: &DashMap<String, bool>, node: &str) -> Option<bool> {
+        attachment.iter().find_map(|item| {
+            let permission = self.registry.get_permission(item.key())?;
+            let child = permission.children.get(node)?;
+            Some(*item.value() && *child)
+        })
+    }
+}
+
+fn parent_permission(attachment: &DashMap<String, bool>, node: &str) -> Option<bool> {
+    let (namespace, key) = node.split_once(':')?;
+    if key.contains(':') {
+        return None;
+    }
+    if let Some(value) = attachment.get(&format!("{namespace}:*")) {
+        return Some(*value);
+    }
+    for (end, _) in key.match_indices('.') {
+        let parent = &key[..end];
+        if let Some(value) = attachment.get(&format!("{namespace}:{parent}")) {
+            return Some(*value);
+        }
+        if let Some(value) = attachment.get(&format!("{namespace}:{parent}.*")) {
+            return Some(*value);
+        }
+    }
+    None
 }
 
 /// Represents the player's permission level
@@ -476,5 +493,99 @@ impl<'de> Deserialize<'de> for PermissionLvl {
                 "Invalid value for OpLevel: {value}"
             ))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renamed_commands_keep_exact_grants_and_denials_with_current_key_precedence()
+    -> Result<(), String> {
+        let manager = PermissionManager::new();
+        let player = uuid::Uuid::nil();
+        for (current, previous) in RENAMED_COMMAND_PERMISSIONS {
+            manager.register_permission(Permission::new(current, "", PermissionDefault::Deny))?;
+
+            manager.set_permission(player, previous, true);
+            assert!(manager.has_permission(&player, current, PermissionLvl::Zero));
+            assert!(manager.has_permission(&player, previous, PermissionLvl::Zero));
+            manager.set_permission(player, current, false);
+            assert!(!manager.has_permission(&player, previous, PermissionLvl::Four));
+            assert!(!manager.has_permission(&player, current, PermissionLvl::Four));
+            assert_eq!(manager.has_permission_set(&player, previous), Some(true));
+            assert_eq!(manager.remove_permission(&player, current), Some(false));
+            assert!(manager.has_permission(&player, current, PermissionLvl::Zero));
+
+            manager.set_permission(player, previous, false);
+            manager.set_permission(player, "sculith:command.*", true);
+            assert!(!manager.has_permission(&player, current, PermissionLvl::Four));
+            manager.set_permission(player, current, true);
+            assert!(manager.has_permission(&player, previous, PermissionLvl::Zero));
+            manager.remove_attachment(&player);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn legacy_wildcards_and_parents_apply_only_to_the_renamed_commands() -> Result<(), String> {
+        const UNRELATED: &str = "sculith:command.extension";
+        let manager = PermissionManager::new();
+        let player = uuid::Uuid::nil();
+        manager.register_permission(Permission::new(UNRELATED, "", PermissionDefault::Deny))?;
+        for (current, _) in RENAMED_COMMAND_PERMISSIONS {
+            manager.register_permission(Permission::new(
+                current,
+                "",
+                PermissionDefault::Op(PermissionLvl::Two),
+            ))?;
+        }
+
+        for parent in ["pumpkin:*", "pumpkin:command", "pumpkin:command.*"] {
+            manager.set_permission(player, parent, true);
+            for (current, _) in RENAMED_COMMAND_PERMISSIONS {
+                assert!(manager.has_permission(&player, current, PermissionLvl::Zero));
+            }
+            assert!(!manager.has_permission(&player, UNRELATED, PermissionLvl::Four));
+            manager.set_permission(player, parent, false);
+            for (current, _) in RENAMED_COMMAND_PERMISSIONS {
+                assert!(!manager.has_permission(&player, current, PermissionLvl::Four));
+            }
+            manager.unset_permission(&player, parent);
+        }
+
+        manager.set_permission(player, "pumpkin:*", false);
+        manager.set_permission(player, "pumpkin:command.*", true);
+        assert!(!manager.has_permission(&player, "sculith:command.tps", PermissionLvl::Four));
+        manager.set_permission(player, "sculith:command.*", true);
+        assert!(manager.has_permission(&player, "pumpkin:command.tps", PermissionLvl::Zero));
+        Ok(())
+    }
+
+    #[test]
+    fn registered_commands_expose_canonical_defaults_and_keep_legacy_children() -> Result<(), String>
+    {
+        let manager = PermissionManager::new();
+        let player = uuid::Uuid::nil();
+        let (current, previous) = RENAMED_COMMAND_PERMISSIONS[0];
+        manager.set_permission(player, previous, true);
+        assert!(!manager.has_permission(&player, current, PermissionLvl::Zero));
+        manager.unset_permission(&player, previous);
+
+        manager.register_permission(Permission::new(current, "", PermissionDefault::Deny))?;
+        assert!(manager.has_registered_permission(previous));
+        assert_eq!(manager.registry.get_permissions()[0].node, current);
+        assert!(manager.set_default(previous, PermissionDefault::Op(PermissionLvl::Two)));
+        assert!(!manager.has_permission(&player, current, PermissionLvl::One));
+        assert!(manager.has_permission(&player, previous, PermissionLvl::Two));
+
+        let parent = "example:revoke";
+        let mut permission = Permission::new(parent, "", PermissionDefault::Deny);
+        permission.add_child(previous, false);
+        manager.register_permission(permission)?;
+        manager.set_permission(player, parent, true);
+        assert!(!manager.has_permission(&player, current, PermissionLvl::Four));
+        Ok(())
     }
 }

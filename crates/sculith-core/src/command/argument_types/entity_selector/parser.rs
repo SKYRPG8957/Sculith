@@ -835,7 +835,7 @@ mod tests {
         assert!(parse("@e[type=iron_golem]"));
         assert!(parse("@e[type=minecraft:iron_golem]"));
         assert!(parse("@e[type=!minecraft:iron_golem]"));
-        assert!(!parse("@e[type=pumpkin:iron_golem]"));
+        assert!(!parse("@e[type=example:iron_golem]"));
         assert!(!parse("@e[type=minecraft:not_an_entity]"));
     }
 

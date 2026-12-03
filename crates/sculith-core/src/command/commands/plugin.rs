@@ -13,7 +13,7 @@ use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
 
 const DESCRIPTION: &str = "Manage server plugins.";
-const PERMISSION: &str = "pumpkin:command.plugin";
+const PERMISSION: &str = "sculith:command.plugin";
 
 struct ListExecutor;
 

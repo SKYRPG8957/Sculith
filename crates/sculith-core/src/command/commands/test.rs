@@ -124,7 +124,7 @@ impl CommandExecutor for RunExecutor {
             .iter()
             .filter(|name| {
                 resource_selector_matches(selector, name)
-                    || matches_legacy_fixture(selector, name, &names)
+                    || matches_legacy_test_name(selector, name, &names)
             })
             .cloned()
             .collect();
@@ -312,16 +312,18 @@ fn resource_selector_matches(selector: &str, name: &str) -> bool {
     wildcard_match(selector.as_bytes(), name.as_bytes())
 }
 
-fn matches_legacy_fixture(selector: &str, name: &str, names: &[String]) -> bool {
-    sculith_world::test_instance::LEGACY_TEST_INSTANCE_ALIASES
-        .into_iter()
-        .any(|(legacy, canonical)| {
-            name == canonical
-                && resource_selector_matches(selector, legacy)
-                && names
-                    .binary_search_by(|candidate| candidate.as_str().cmp(legacy))
-                    .is_err()
-        })
+fn matches_legacy_test_name(selector: &str, name: &str, names: &[String]) -> bool {
+    let legacy = sculith_gametest::helper::legacy_builtin_test_alias(name).or_else(|| {
+        sculith_world::test_instance::LEGACY_TEST_INSTANCE_ALIASES
+            .into_iter()
+            .find_map(|(legacy, canonical)| (name == canonical).then_some(legacy))
+    });
+    legacy.is_some_and(|legacy| {
+        resource_selector_matches(selector, legacy)
+            && names
+                .binary_search_by(|candidate| candidate.as_str().cmp(legacy))
+                .is_err()
+    })
 }
 
 const fn wildcard_match(pattern: &[u8], value: &[u8]) -> bool {
@@ -351,4 +353,33 @@ const fn wildcard_match(pattern: &[u8], value: &[u8]) -> bool {
     }
 
     p == pattern.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches_legacy_test_name;
+    use crate::server::builtin_game_tests::ensure_builtin_game_tests_registered;
+
+    #[test]
+    fn legacy_test_selectors_preserve_exact_datapack_names() {
+        ensure_builtin_game_tests_registered();
+        let current = "sculith:redstone_torch_inverter";
+        let legacy = "pumpkin:redstone_torch_inverter";
+        let names = ["sculith:custom".to_owned(), current.to_owned()];
+        assert!(matches_legacy_test_name(legacy, current, &names));
+        assert!(matches_legacy_test_name(
+            "pumpkin:redstone_*",
+            current,
+            &names
+        ));
+        assert!(!matches_legacy_test_name(
+            "pumpkin:*",
+            "sculith:custom",
+            &names
+        ));
+
+        let names = [legacy.to_owned(), current.to_owned()];
+        assert!(!matches_legacy_test_name(legacy, current, &names));
+        assert!(!matches_legacy_test_name("pumpkin:*", current, &names));
+    }
 }

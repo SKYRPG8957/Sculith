@@ -234,10 +234,10 @@ mod test {
 
     #[test]
     fn apply_insertion_start() {
-        let suggestion = Suggestion::without_tooltip(StringRange::at(0), "Pumpkin once said: ");
+        let suggestion = Suggestion::without_tooltip(StringRange::at(0), "Sculith once said: ");
         assert_eq!(
             suggestion.apply("'Server is now running'"),
-            "Pumpkin once said: 'Server is now running'".to_owned()
+            "Sculith once said: 'Server is now running'".to_owned()
         );
     }
 

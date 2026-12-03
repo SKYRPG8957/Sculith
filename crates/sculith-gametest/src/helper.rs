@@ -1,7 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, LazyLock, Mutex, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, OnceLock, RwLock};
 
 use async_trait::async_trait;
 use sculith_data::{Block, BlockStateId};
@@ -56,6 +56,49 @@ static TEST_FUNCTIONS: LazyLock<TestFunctionMap> = LazyLock::new(|| {
 
 static REGISTERED_TEST_DEFINITIONS: LazyLock<TestDefinitionMap> =
     LazyLock::new(|| RwLock::new(HashMap::new()));
+
+struct BuiltinTestAlias {
+    canonical: &'static str,
+    legacy: String,
+}
+
+static BUILTIN_TEST_ALIASES: OnceLock<HashMap<&'static str, BuiltinTestAlias>> = OnceLock::new();
+
+/// Registers aliases for the server's built-in game tests.
+pub fn register_builtin_test_aliases(ids: &[&'static str]) {
+    BUILTIN_TEST_ALIASES.get_or_init(|| {
+        ids.iter()
+            .filter_map(|&canonical| {
+                let path = canonical.strip_prefix("sculith:")?;
+                Some((
+                    path,
+                    BuiltinTestAlias {
+                        canonical,
+                        legacy: format!("pumpkin:{path}"),
+                    },
+                ))
+            })
+            .collect()
+    });
+}
+
+/// Returns the current ID for a former built-in game test ID.
+#[must_use]
+pub fn canonical_builtin_test_alias(id: &str) -> Option<&'static str> {
+    BUILTIN_TEST_ALIASES
+        .get()?
+        .get(id.strip_prefix("pumpkin:")?)
+        .map(|alias| alias.canonical)
+}
+
+/// Returns the former ID for a built-in game test.
+#[must_use]
+pub fn legacy_builtin_test_alias(id: &str) -> Option<&'static str> {
+    BUILTIN_TEST_ALIASES
+        .get()?
+        .get(id.strip_prefix("sculith:")?)
+        .map(|alias| alias.legacy.as_str())
+}
 
 pub fn register_test_function(
     id: impl Into<String>,
@@ -116,10 +159,22 @@ pub fn register_flaky_function_test(
 #[must_use]
 pub fn get_test_function(id: &str) -> Option<Arc<dyn GameTestFunction>> {
     let normalized = normalize_resource_id(id.to_owned());
-    TEST_FUNCTIONS
+    let functions = TEST_FUNCTIONS
+        .read()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    functions
+        .get(&normalized)
+        .or_else(|| functions.get(canonical_builtin_test_alias(&normalized)?))
+        .cloned()
+}
+
+/// Looks up a registered game test definition by exact ID.
+#[must_use]
+pub fn get_registered_test_definition(id: &str) -> Option<GameTestDefinition> {
+    REGISTERED_TEST_DEFINITIONS
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .get(&normalized)
+        .get(id)
         .cloned()
 }
 
@@ -1060,6 +1115,35 @@ impl GameTestHelper {
         self.start_sequence()
             .then_wait_until_after(tick, asserter)
             .then_succeed();
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        Arc, GameTestHelper, get_test_function, register_builtin_test_aliases,
+        register_test_function,
+    };
+
+    #[test]
+    fn built_in_function_alias_checks_the_exact_registration_first() -> std::io::Result<()> {
+        let canonical = "sculith:built_in_alias_probe";
+        let legacy = "pumpkin:built_in_alias_probe";
+        let callback = |_: GameTestHelper| async { Ok(()) };
+        let built_in = register_test_function(canonical, callback);
+        register_builtin_test_aliases(&[canonical]);
+        let alias = get_test_function(legacy)
+            .ok_or_else(|| std::io::Error::other("missing built-in function alias"))?;
+        assert!(Arc::ptr_eq(&alias, &built_in));
+
+        let custom = register_test_function(legacy, callback);
+        let exact = get_test_function(legacy)
+            .ok_or_else(|| std::io::Error::other("missing exact legacy function"))?;
+        assert!(Arc::ptr_eq(&exact, &custom));
+
+        register_test_function("sculith:custom_alias_probe", callback);
+        assert!(get_test_function("pumpkin:custom_alias_probe").is_none());
         Ok(())
     }
 }

@@ -12,7 +12,7 @@ use sculith_wasm_host_common::{
         ComponentNames, PluginApiVersion, PluginInitError, WasmPlugin, normalize_component_names,
     },
     scheduler::TaskScheduler,
-    signature,
+    signature::{strip_marketplace_sections, verify_wasm_plugin},
     state::PluginHostState,
 };
 
@@ -153,7 +153,7 @@ impl PluginRuntime {
             &path.as_ref().to_string_lossy(),
             verify_signatures,
             |bytes, path_str| {
-                let verification = signature::verify_wasm_plugin(bytes, path_str);
+                let verification = verify_wasm_plugin(bytes, path_str);
                 (verification.is_signed && verification.is_valid)
                     .then_some(verification.metadata)
                     .flatten()
@@ -161,7 +161,7 @@ impl PluginRuntime {
         )
         .flatten();
 
-        let mut wasm_bytes = signature::strip_pumpkin_sections(&wasm_bytes).unwrap_or(wasm_bytes);
+        let mut wasm_bytes = strip_marketplace_sections(&wasm_bytes).unwrap_or(wasm_bytes);
 
         let (api_version, binding_language) =
             inspect_plugin(normalize_component_names(&mut wasm_bytes)?)?;

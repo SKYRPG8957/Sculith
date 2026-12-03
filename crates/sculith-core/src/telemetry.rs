@@ -288,7 +288,7 @@ impl TelemetrySessionTracker {
 pub struct HeartbeatPayload {
     /// The server software implementation type.
     pub server_type: String,
-    /// The Pumpkin server software version.
+    /// The server software version.
     pub server_version: String,
     /// The Minecraft game version string.
     pub minecraft_version: String,

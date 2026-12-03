@@ -6826,9 +6826,8 @@ impl Entity {
         self.portal_cooldown
             .store(nbt.get_int("PortalCooldown").unwrap_or(0) as u32, Relaxed);
         if let Some(name) = nbt.get("CustomName") {
-            // Vanilla stores a text component tag; a string is literal text. Older
-            // Pumpkin saves hold a JSON string (same data version, so it can't be told
-            // apart by version); the writer never emits a literal starting with '{'.
+            // Newer saves use text component tags, while some older saves store JSON
+            // strings under the same data version. A leading '{' identifies those strings.
             let component = match name {
                 NbtTag::String(json) if json.starts_with('{') => {
                     sculith_util::serde_json::from_str(json)

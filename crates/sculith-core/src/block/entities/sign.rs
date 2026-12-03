@@ -67,7 +67,7 @@ fn component_to_json(component: &TextComponent) -> Box<str> {
 /// Converts a stored NBT message to JSON.
 ///
 /// String tags are literal text unless the sign allows op features, where they may be
-/// component JSON written by an older Pumpkin version.
+/// component JSON written by older server versions.
 fn nbt_message_to_json(tag: &NbtTag, allow_op_features: bool) -> Box<str> {
     match tag {
         NbtTag::String(value) => {

@@ -14,7 +14,7 @@ use crate::server::Server;
 use crate::server::tick_observation::WorldTickRates;
 
 const DESCRIPTION: &str = "Displays the current world's TPS and the server MSPT.";
-const PERMISSION: &str = "pumpkin:command.tps";
+const PERMISSION: &str = "sculith:command.tps";
 
 struct TpsExecutor;
 

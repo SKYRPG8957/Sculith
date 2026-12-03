@@ -36,225 +36,226 @@ use std::sync::Once;
 
 use sculith_data::Block;
 use sculith_gametest::{
-    GameTestHelper, GameTestResult, register_flaky_function_test, register_function_test,
+    GameTestHelper, GameTestResult, helper::register_builtin_test_aliases,
+    register_flaky_function_test, register_function_test,
 };
 use sculith_util::math::position::BlockPos;
 
 static REGISTER_BUILTIN_TESTS: Once = Once::new();
 
 const BUILTIN_TEST_IDS: &[&str] = &[
-    "pumpkin:redstone_torch_inverter",
-    "pumpkin:redstone_repeater_delay",
-    "pumpkin:redstone_comparator_modes",
-    "pumpkin:composter_and_cauldron_comparators",
-    "pumpkin:end_portal_frame_and_respawn_anchor_comparators",
-    "pumpkin:note_block_instrument_and_power",
-    "pumpkin:redstone_observer_pulse",
-    "pumpkin:stone_button_pulse",
-    "pumpkin:lever_toggles_power",
-    "pumpkin:pressure_plate_entity_activation",
-    "pumpkin:target_block_projectile_hit",
-    "pumpkin:arrow_falls_onto_block_below",
-    "pumpkin:copper_bulb_toggles_and_comparator",
-    "pumpkin:redstone_lamp_delayed_off",
-    "pumpkin:piston_and_sticky_piston",
-    "pumpkin:dispenser_and_dropper",
-    "pumpkin:dispenser_honeycomb_beehive_and_shulker",
-    "pumpkin:crafter_crafts_into_chest",
-    "pumpkin:crafter_dispenses_crafting_remainders",
-    "pumpkin:brewing_returns_glass_bottle_from_dragon_breath",
-    "pumpkin:doors_trapdoors_fence_gates_redstone",
-    "pumpkin:water_lava_interactions",
-    "pumpkin:sponge_absorbs_water",
-    "pumpkin:bubble_column_upward_and_downward",
-    "pumpkin:falling_sand_lands",
-    "pumpkin:scaffolding_distance_and_collapse",
-    "pumpkin:command_block_chain_execution",
-    "pumpkin:hopper_transfers_to_chest",
-    "pumpkin:tnt_redstone_ignites",
-    "pumpkin:furnace_ignites_and_smelts",
-    "pumpkin:furnace_returns_empty_bucket_from_lava_bucket_fuel",
-    "pumpkin:powered_rail_propagation",
-    "pumpkin:activator_rail_propagation",
-    "pumpkin:detector_rail_minecart",
-    "pumpkin:tripwire_entity_collision",
-    "pumpkin:snow_golem_pattern_spawns",
-    "pumpkin:iron_golem_pattern_spawns",
-    "pumpkin:wither_pattern_spawns",
-    "pumpkin:item_entities_merge",
-    "pumpkin:zombie_pathfinds_to_villager",
+    "sculith:redstone_torch_inverter",
+    "sculith:redstone_repeater_delay",
+    "sculith:redstone_comparator_modes",
+    "sculith:composter_and_cauldron_comparators",
+    "sculith:end_portal_frame_and_respawn_anchor_comparators",
+    "sculith:note_block_instrument_and_power",
+    "sculith:redstone_observer_pulse",
+    "sculith:stone_button_pulse",
+    "sculith:lever_toggles_power",
+    "sculith:pressure_plate_entity_activation",
+    "sculith:target_block_projectile_hit",
+    "sculith:arrow_falls_onto_block_below",
+    "sculith:copper_bulb_toggles_and_comparator",
+    "sculith:redstone_lamp_delayed_off",
+    "sculith:piston_and_sticky_piston",
+    "sculith:dispenser_and_dropper",
+    "sculith:dispenser_honeycomb_beehive_and_shulker",
+    "sculith:crafter_crafts_into_chest",
+    "sculith:crafter_dispenses_crafting_remainders",
+    "sculith:brewing_returns_glass_bottle_from_dragon_breath",
+    "sculith:doors_trapdoors_fence_gates_redstone",
+    "sculith:water_lava_interactions",
+    "sculith:sponge_absorbs_water",
+    "sculith:bubble_column_upward_and_downward",
+    "sculith:falling_sand_lands",
+    "sculith:scaffolding_distance_and_collapse",
+    "sculith:command_block_chain_execution",
+    "sculith:hopper_transfers_to_chest",
+    "sculith:tnt_redstone_ignites",
+    "sculith:furnace_ignites_and_smelts",
+    "sculith:furnace_returns_empty_bucket_from_lava_bucket_fuel",
+    "sculith:powered_rail_propagation",
+    "sculith:activator_rail_propagation",
+    "sculith:detector_rail_minecart",
+    "sculith:tripwire_entity_collision",
+    "sculith:snow_golem_pattern_spawns",
+    "sculith:iron_golem_pattern_spawns",
+    "sculith:wither_pattern_spawns",
+    "sculith:item_entities_merge",
+    "sculith:zombie_pathfinds_to_villager",
     // redstone_wire_and_power (14)
-    "pumpkin:redstone_wire_attenuation_1_to_4",
-    "pumpkin:redstone_wire_attenuation_5_to_8",
-    "pumpkin:redstone_wire_attenuation_9_to_12",
-    "pumpkin:redstone_wire_attenuation_13_to_15",
-    "pumpkin:redstone_wire_corner_ne_and_sw",
-    "pumpkin:redstone_wire_t_junction",
-    "pumpkin:redstone_wire_cross_4_way",
-    "pumpkin:redstone_wire_step_up_climb",
-    "pumpkin:redstone_wire_step_down_drop",
-    "pumpkin:redstone_wire_dual_sources_max",
-    "pumpkin:redstone_wire_source_removal_deenergizes",
-    "pumpkin:redstone_wire_repeater_reboosts_to_15",
-    "pumpkin:redstone_wire_strong_power_through_stone",
-    "pumpkin:redstone_block_powers_all_horizontal_wires",
+    "sculith:redstone_wire_attenuation_1_to_4",
+    "sculith:redstone_wire_attenuation_5_to_8",
+    "sculith:redstone_wire_attenuation_9_to_12",
+    "sculith:redstone_wire_attenuation_13_to_15",
+    "sculith:redstone_wire_corner_ne_and_sw",
+    "sculith:redstone_wire_t_junction",
+    "sculith:redstone_wire_cross_4_way",
+    "sculith:redstone_wire_step_up_climb",
+    "sculith:redstone_wire_step_down_drop",
+    "sculith:redstone_wire_dual_sources_max",
+    "sculith:redstone_wire_source_removal_deenergizes",
+    "sculith:redstone_wire_repeater_reboosts_to_15",
+    "sculith:redstone_wire_strong_power_through_stone",
+    "sculith:redstone_block_powers_all_horizontal_wires",
     // redstone_logic_circuits (12)
-    "pumpkin:redstone_double_inverter_buffer",
-    "pumpkin:redstone_wall_torch_inverter",
-    "pumpkin:redstone_or_gate",
-    "pumpkin:redstone_nor_gate",
-    "pumpkin:redstone_and_gate_three_torches",
-    "pumpkin:redstone_nand_gate_two_torches",
-    "pumpkin:redstone_rs_nor_latch",
-    "pumpkin:redstone_repeater_delay_2_ticks",
-    "pumpkin:redstone_repeater_delay_3_ticks",
-    "pumpkin:redstone_repeater_delay_4_ticks",
-    "pumpkin:redstone_repeater_locking_holds_off",
-    "pumpkin:redstone_repeater_locking_holds_on",
+    "sculith:redstone_double_inverter_buffer",
+    "sculith:redstone_wall_torch_inverter",
+    "sculith:redstone_or_gate",
+    "sculith:redstone_nor_gate",
+    "sculith:redstone_and_gate_three_torches",
+    "sculith:redstone_nand_gate_two_torches",
+    "sculith:redstone_rs_nor_latch",
+    "sculith:redstone_repeater_delay_2_ticks",
+    "sculith:redstone_repeater_delay_3_ticks",
+    "sculith:redstone_repeater_delay_4_ticks",
+    "sculith:redstone_repeater_locking_holds_off",
+    "sculith:redstone_repeater_locking_holds_on",
     // comparators_extended (14)
-    "pumpkin:comparator_composter_levels_1_to_4",
-    "pumpkin:comparator_composter_levels_5_to_8",
-    "pumpkin:comparator_water_cauldron_levels_1_to_3",
-    "pumpkin:comparator_powder_snow_cauldron_levels_1_to_3",
-    "pumpkin:comparator_respawn_anchor_charges_0_to_4",
-    "pumpkin:comparator_cake_bites_0_2_4_6",
-    "pumpkin:comparator_candle_cake_and_lit_candle_cake",
-    "pumpkin:comparator_chest_single_item_signal_1",
-    "pumpkin:comparator_chest_nonstackable_items_signal",
-    "pumpkin:comparator_hopper_partial_and_full",
-    "pumpkin:comparator_dispenser_and_dropper_signal",
-    "pumpkin:comparator_furnace_slots_signal",
-    "pumpkin:comparator_copper_bulb_oxidized_variants",
-    "pumpkin:comparator_subtract_clamps_to_zero",
+    "sculith:comparator_composter_levels_1_to_4",
+    "sculith:comparator_composter_levels_5_to_8",
+    "sculith:comparator_water_cauldron_levels_1_to_3",
+    "sculith:comparator_powder_snow_cauldron_levels_1_to_3",
+    "sculith:comparator_respawn_anchor_charges_0_to_4",
+    "sculith:comparator_cake_bites_0_2_4_6",
+    "sculith:comparator_candle_cake_and_lit_candle_cake",
+    "sculith:comparator_chest_single_item_signal_1",
+    "sculith:comparator_chest_nonstackable_items_signal",
+    "sculith:comparator_hopper_partial_and_full",
+    "sculith:comparator_dispenser_and_dropper_signal",
+    "sculith:comparator_furnace_slots_signal",
+    "sculith:comparator_copper_bulb_oxidized_variants",
+    "sculith:comparator_subtract_clamps_to_zero",
     // buttons_levers_plates_variants (12)
-    "pumpkin:oak_button_30_tick_pulse",
-    "pumpkin:polished_blackstone_button_20_tick_pulse",
-    "pumpkin:button_floor_and_ceiling_power",
-    "pumpkin:button_wall_strong_powers_behind_block",
-    "pumpkin:button_breaks_when_support_removed",
-    "pumpkin:lever_wall_and_ceiling_orientations",
-    "pumpkin:lever_strong_powers_supporting_block",
-    "pumpkin:lever_breaks_when_support_removed",
-    "pumpkin:stone_pressure_plate_ignores_items_activates_on_mob",
-    "pumpkin:wooden_pressure_plate_activates_on_item_and_clears",
-    "pumpkin:light_weighted_pressure_plate_counts_entities",
-    "pumpkin:heavy_weighted_pressure_plate_signal_1",
+    "sculith:oak_button_30_tick_pulse",
+    "sculith:polished_blackstone_button_20_tick_pulse",
+    "sculith:button_floor_and_ceiling_power",
+    "sculith:button_wall_strong_powers_behind_block",
+    "sculith:button_breaks_when_support_removed",
+    "sculith:lever_wall_and_ceiling_orientations",
+    "sculith:lever_strong_powers_supporting_block",
+    "sculith:lever_breaks_when_support_removed",
+    "sculith:stone_pressure_plate_ignores_items_activates_on_mob",
+    "sculith:wooden_pressure_plate_activates_on_item_and_clears",
+    "sculith:light_weighted_pressure_plate_counts_entities",
+    "sculith:heavy_weighted_pressure_plate_signal_1",
     // doors_trapdoors_gates_variants (12)
-    "pumpkin:oak_and_spruce_doors_redstone",
-    "pumpkin:birch_and_jungle_doors_redstone",
-    "pumpkin:acacia_dark_oak_mangrove_cherry_doors_redstone",
-    "pumpkin:bamboo_crimson_warped_doors_redstone",
-    "pumpkin:copper_doors_oxidation_variants_redstone",
-    "pumpkin:door_breaking_lower_removes_upper",
-    "pumpkin:trapdoor_wooden_variants_redstone",
-    "pumpkin:copper_trapdoors_oxidation_variants_redstone",
-    "pumpkin:fence_gate_wooden_variants_redstone",
-    "pumpkin:fence_gate_in_wall_neighbor_update",
-    "pumpkin:fence_horizontal_connections",
-    "pumpkin:iron_bars_and_glass_pane_connections",
+    "sculith:oak_and_spruce_doors_redstone",
+    "sculith:birch_and_jungle_doors_redstone",
+    "sculith:acacia_dark_oak_mangrove_cherry_doors_redstone",
+    "sculith:bamboo_crimson_warped_doors_redstone",
+    "sculith:copper_doors_oxidation_variants_redstone",
+    "sculith:door_breaking_lower_removes_upper",
+    "sculith:trapdoor_wooden_variants_redstone",
+    "sculith:copper_trapdoors_oxidation_variants_redstone",
+    "sculith:fence_gate_wooden_variants_redstone",
+    "sculith:fence_gate_in_wall_neighbor_update",
+    "sculith:fence_horizontal_connections",
+    "sculith:iron_bars_and_glass_pane_connections",
     // pistons_extended (12)
-    "pumpkin:piston_pushes_upward_and_retracts",
-    "pumpkin:piston_pushes_downward_and_retracts",
-    "pumpkin:piston_pushes_north_and_south",
-    "pumpkin:piston_pushes_west_and_east",
-    "pumpkin:sticky_piston_pulls_upward_and_downward",
-    "pumpkin:piston_pushes_multi_block_row",
-    "pumpkin:piston_blocked_by_obsidian",
-    "pumpkin:piston_blocked_by_bedrock",
-    "pumpkin:piston_destroys_torch_and_moss_carpet",
-    "pumpkin:sticky_piston_leaves_obsidian_behind",
-    "pumpkin:sticky_piston_redstone_block_powers_lamp",
-    "pumpkin:piston_one_stone_leaves_pushed_block",
+    "sculith:piston_pushes_upward_and_retracts",
+    "sculith:piston_pushes_downward_and_retracts",
+    "sculith:piston_pushes_north_and_south",
+    "sculith:piston_pushes_west_and_east",
+    "sculith:sticky_piston_pulls_upward_and_downward",
+    "sculith:piston_pushes_multi_block_row",
+    "sculith:piston_blocked_by_obsidian",
+    "sculith:piston_blocked_by_bedrock",
+    "sculith:piston_destroys_torch_and_moss_carpet",
+    "sculith:sticky_piston_leaves_obsidian_behind",
+    "sculith:sticky_piston_redstone_block_powers_lamp",
+    "sculith:piston_one_stone_leaves_pushed_block",
     // dispensers_and_droppers_extended (12)
-    "pumpkin:dispenser_lava_bucket_places_and_picks_up",
-    "pumpkin:dispenser_powder_snow_bucket_places_and_picks_up",
-    "pumpkin:dispenser_shears_harvest_full_beehive",
-    "pumpkin:dispenser_glass_bottle_fills_from_water",
-    "pumpkin:dispenser_flint_and_steel_primes_tnt",
-    "pumpkin:dispenser_flint_and_steel_lights_campfire",
-    "pumpkin:dispenser_armor_stand_spawns_entity",
-    "pumpkin:dispenser_tnt_spawns_primed_tnt",
-    "pumpkin:dispenser_minecart_places_on_rail",
-    "pumpkin:dispenser_boat_places_on_water",
-    "pumpkin:dropper_drops_bucket_as_item_entity",
-    "pumpkin:dropper_transfers_into_hopper_and_barrel",
+    "sculith:dispenser_lava_bucket_places_and_picks_up",
+    "sculith:dispenser_powder_snow_bucket_places_and_picks_up",
+    "sculith:dispenser_shears_harvest_full_beehive",
+    "sculith:dispenser_glass_bottle_fills_from_water",
+    "sculith:dispenser_flint_and_steel_primes_tnt",
+    "sculith:dispenser_flint_and_steel_lights_campfire",
+    "sculith:dispenser_armor_stand_spawns_entity",
+    "sculith:dispenser_tnt_spawns_primed_tnt",
+    "sculith:dispenser_minecart_places_on_rail",
+    "sculith:dispenser_boat_places_on_water",
+    "sculith:dropper_drops_bucket_as_item_entity",
+    "sculith:dropper_transfers_into_hopper_and_barrel",
     // containers_and_hoppers_extended (12)
-    "pumpkin:hopper_pulls_item_entity_from_above",
-    "pumpkin:hopper_pulls_from_chest_above",
-    "pumpkin:hopper_pushes_sideways_into_barrel",
-    "pumpkin:hopper_chain_three_hoppers_to_chest",
-    "pumpkin:hopper_locked_by_redstone_stops_transfer",
-    "pumpkin:hopper_unlocks_when_redstone_removed",
-    "pumpkin:hopper_feeds_furnace_top_and_side",
-    "pumpkin:blast_furnace_smelts_raw_iron",
-    "pumpkin:smoker_cooks_raw_beef",
-    "pumpkin:crafter_crafts_iron_ingot_from_nuggets",
-    "pumpkin:crafter_crafts_sticks_from_two_planks",
-    "pumpkin:barrel_and_trapped_chest_store_items",
+    "sculith:hopper_pulls_item_entity_from_above",
+    "sculith:hopper_pulls_from_chest_above",
+    "sculith:hopper_pushes_sideways_into_barrel",
+    "sculith:hopper_chain_three_hoppers_to_chest",
+    "sculith:hopper_locked_by_redstone_stops_transfer",
+    "sculith:hopper_unlocks_when_redstone_removed",
+    "sculith:hopper_feeds_furnace_top_and_side",
+    "sculith:blast_furnace_smelts_raw_iron",
+    "sculith:smoker_cooks_raw_beef",
+    "sculith:crafter_crafts_iron_ingot_from_nuggets",
+    "sculith:crafter_crafts_sticks_from_two_planks",
+    "sculith:barrel_and_trapped_chest_store_items",
     // walls_stairs_and_shapes (12)
-    "pumpkin:wall_straight_line_has_no_center_post",
-    "pumpkin:wall_corner_raises_center_post",
-    "pumpkin:wall_under_full_block_turns_tall",
-    "pumpkin:wall_connects_to_iron_bars_and_glass_pane",
-    "pumpkin:wall_connects_to_fence_gate",
-    "pumpkin:stairs_inner_left_and_inner_right_shapes",
-    "pumpkin:stairs_outer_left_and_outer_right_shapes",
-    "pumpkin:stairs_revert_to_straight_when_neighbor_removed",
-    "pumpkin:dirt_path_turns_to_dirt_under_solid_block",
-    "pumpkin:farmland_turns_to_dirt_under_solid_block",
-    "pumpkin:campfire_signal_fire_over_hay_block",
-    "pumpkin:campfire_waterlogged_extinguishes_lit",
+    "sculith:wall_straight_line_has_no_center_post",
+    "sculith:wall_corner_raises_center_post",
+    "sculith:wall_under_full_block_turns_tall",
+    "sculith:wall_connects_to_iron_bars_and_glass_pane",
+    "sculith:wall_connects_to_fence_gate",
+    "sculith:stairs_inner_left_and_inner_right_shapes",
+    "sculith:stairs_outer_left_and_outer_right_shapes",
+    "sculith:stairs_revert_to_straight_when_neighbor_removed",
+    "sculith:dirt_path_turns_to_dirt_under_solid_block",
+    "sculith:farmland_turns_to_dirt_under_solid_block",
+    "sculith:campfire_signal_fire_over_hay_block",
+    "sculith:campfire_waterlogged_extinguishes_lit",
     // plants_and_support_blocks (12)
-    "pumpkin:cactus_breaks_when_solid_block_placed_adjacent",
-    "pumpkin:cactus_breaks_when_sand_below_removed",
-    "pumpkin:sugar_cane_breaks_when_water_removed",
-    "pumpkin:sugar_cane_tall_column_cascades_break",
-    "pumpkin:torch_and_soul_torch_break_without_support",
-    "pumpkin:wall_torch_breaks_when_wall_removed",
-    "pumpkin:standing_lantern_breaks_when_floor_removed",
-    "pumpkin:hanging_lantern_breaks_when_ceiling_removed",
-    "pumpkin:lantern_on_fence_gate_breaks_when_gate_opens",
-    "pumpkin:cake_and_candle_cake_break_without_support",
-    "pumpkin:carpet_and_moss_carpet_break_without_support",
-    "pumpkin:pressure_plate_and_redstone_wire_break_without_support",
+    "sculith:cactus_breaks_when_solid_block_placed_adjacent",
+    "sculith:cactus_breaks_when_sand_below_removed",
+    "sculith:sugar_cane_breaks_when_water_removed",
+    "sculith:sugar_cane_tall_column_cascades_break",
+    "sculith:torch_and_soul_torch_break_without_support",
+    "sculith:wall_torch_breaks_when_wall_removed",
+    "sculith:standing_lantern_breaks_when_floor_removed",
+    "sculith:hanging_lantern_breaks_when_ceiling_removed",
+    "sculith:lantern_on_fence_gate_breaks_when_gate_opens",
+    "sculith:cake_and_candle_cake_break_without_support",
+    "sculith:carpet_and_moss_carpet_break_without_support",
+    "sculith:pressure_plate_and_redstone_wire_break_without_support",
     // lamps_bulbs_and_noteblocks_extended (12)
-    "pumpkin:copper_bulb_variants_toggle_and_remember_lit",
-    "pumpkin:waxed_copper_bulb_variants_toggle_and_remember_lit",
-    "pumpkin:redstone_lamp_stays_lit_while_powered",
-    "pumpkin:note_block_instruments_rock_sand_glass_wood",
-    "pumpkin:note_block_instruments_clay_gold_wool_ice",
-    "pumpkin:note_block_instruments_bone_iron_soul_pumpkin",
-    "pumpkin:note_block_instruments_emerald_hay_glowstone_default",
-    "pumpkin:note_block_mob_head_above_sets_instrument",
-    "pumpkin:daylight_detector_normal_and_inverted_signal",
-    "pumpkin:observer_detects_redstone_lamp_state_change",
-    "pumpkin:observer_chain_propagates_pulse",
-    "pumpkin:target_block_egg_hit_emits_pulse_and_clears",
+    "sculith:copper_bulb_variants_toggle_and_remember_lit",
+    "sculith:waxed_copper_bulb_variants_toggle_and_remember_lit",
+    "sculith:redstone_lamp_stays_lit_while_powered",
+    "sculith:note_block_instruments_rock_sand_glass_wood",
+    "sculith:note_block_instruments_clay_gold_wool_ice",
+    "sculith:note_block_instruments_bone_iron_soul_pumpkin",
+    "sculith:note_block_instruments_emerald_hay_glowstone_default",
+    "sculith:note_block_mob_head_above_sets_instrument",
+    "sculith:daylight_detector_normal_and_inverted_signal",
+    "sculith:observer_detects_redstone_lamp_state_change",
+    "sculith:observer_chain_propagates_pulse",
+    "sculith:target_block_egg_hit_emits_pulse_and_clears",
     // rails_and_fluids_extended (12)
-    "pumpkin:powered_rail_deenergizes_beyond_8_blocks",
-    "pumpkin:activator_rail_deenergizes_beyond_8_blocks",
-    "pumpkin:powered_rail_bidirectional_boost_from_center",
-    "pumpkin:detector_rail_powers_adjacent_powered_rail",
-    "pumpkin:detector_rail_activates_on_chest_minecart",
-    "pumpkin:rail_breaks_when_supporting_block_removed",
-    "pumpkin:water_flows_horizontally_to_neighbors",
-    "pumpkin:water_flows_downward_into_hole",
-    "pumpkin:lava_source_turned_to_obsidian_by_water",
-    "pumpkin:water_flow_breaks_redstone_torch",
-    "pumpkin:sponge_absorbs_multi_block_water_pool",
-    "pumpkin:sponge_does_not_absorb_lava",
+    "sculith:powered_rail_deenergizes_beyond_8_blocks",
+    "sculith:activator_rail_deenergizes_beyond_8_blocks",
+    "sculith:powered_rail_bidirectional_boost_from_center",
+    "sculith:detector_rail_powers_adjacent_powered_rail",
+    "sculith:detector_rail_activates_on_chest_minecart",
+    "sculith:rail_breaks_when_supporting_block_removed",
+    "sculith:water_flows_horizontally_to_neighbors",
+    "sculith:water_flows_downward_into_hole",
+    "sculith:lava_source_turned_to_obsidian_by_water",
+    "sculith:water_flow_breaks_redstone_torch",
+    "sculith:sponge_absorbs_multi_block_water_pool",
+    "sculith:sponge_does_not_absorb_lava",
     // commands_and_entities_extended (11)
-    "pumpkin:impulse_command_block_setblock_on_power",
-    "pumpkin:chain_command_block_three_stage_pipeline",
-    "pumpkin:conditional_chain_command_block_skips_on_failure",
-    "pumpkin:auto_command_block_executes_without_redstone",
-    "pumpkin:falling_gravel_and_red_sand_land",
-    "pumpkin:falling_concrete_powder_and_anvil_land",
-    "pumpkin:tnt_primed_by_redstone_torch",
-    "pumpkin:snow_golem_horizontal_pattern_spawns",
-    "pumpkin:iron_golem_pattern_clears_all_four_blocks",
-    "pumpkin:different_item_entities_do_not_merge",
-    "pumpkin:item_entities_stack_up_to_combined_count",
+    "sculith:impulse_command_block_setblock_on_power",
+    "sculith:chain_command_block_three_stage_pipeline",
+    "sculith:conditional_chain_command_block_skips_on_failure",
+    "sculith:auto_command_block_executes_without_redstone",
+    "sculith:falling_gravel_and_red_sand_land",
+    "sculith:falling_concrete_powder_and_anvil_land",
+    "sculith:tnt_primed_by_redstone_torch",
+    "sculith:snow_golem_horizontal_pattern_spawns",
+    "sculith:iron_golem_pattern_clears_all_four_blocks",
+    "sculith:different_item_entities_do_not_merge",
+    "sculith:item_entities_stack_up_to_combined_count",
 ];
 
 #[must_use]
@@ -269,281 +270,281 @@ pub const fn builtin_game_test_ids() -> &'static [&'static str] {
 pub fn ensure_builtin_game_tests_registered() {
     REGISTER_BUILTIN_TESTS.call_once(|| {
         register_function_test(
-            "pumpkin:redstone_torch_inverter",
-            "pumpkin:empty_5x5x5",
+            "sculith:redstone_torch_inverter",
+            "sculith:empty_5x5x5",
             40,
             0,
             redstone_gates::test_redstone_torch_inverter,
         );
         register_function_test(
-            "pumpkin:redstone_repeater_delay",
-            "pumpkin:empty_5x4x5",
+            "sculith:redstone_repeater_delay",
+            "sculith:empty_5x4x5",
             30,
             0,
             redstone_gates::test_redstone_repeater_delay,
         );
         register_function_test(
-            "pumpkin:redstone_comparator_modes",
-            "pumpkin:empty_5x4x5",
+            "sculith:redstone_comparator_modes",
+            "sculith:empty_5x4x5",
             30,
             0,
             redstone_gates::test_redstone_comparator_modes,
         );
         register_function_test(
-            "pumpkin:composter_and_cauldron_comparators",
-            "pumpkin:empty_5x4x5",
+            "sculith:composter_and_cauldron_comparators",
+            "sculith:empty_5x4x5",
             20,
             0,
             composter_and_cauldron::test_composter_and_cauldron_comparators,
         );
         register_function_test(
-            "pumpkin:end_portal_frame_and_respawn_anchor_comparators",
-            "pumpkin:empty_5x4x5",
+            "sculith:end_portal_frame_and_respawn_anchor_comparators",
+            "sculith:empty_5x4x5",
             20,
             0,
             note_and_comparators::test_end_portal_frame_and_respawn_anchor_comparators,
         );
         register_function_test(
-            "pumpkin:note_block_instrument_and_power",
-            "pumpkin:empty_5x4x5",
+            "sculith:note_block_instrument_and_power",
+            "sculith:empty_5x4x5",
             20,
             0,
             note_and_comparators::test_note_block_instrument_and_power,
         );
         register_function_test(
-            "pumpkin:redstone_observer_pulse",
-            "pumpkin:empty_5x4x5",
+            "sculith:redstone_observer_pulse",
+            "sculith:empty_5x4x5",
             30,
             0,
             redstone_inputs::test_redstone_observer_pulse,
         );
         register_function_test(
-            "pumpkin:stone_button_pulse",
-            "pumpkin:empty_5x4x5",
+            "sculith:stone_button_pulse",
+            "sculith:empty_5x4x5",
             40,
             0,
             redstone_inputs::test_stone_button_pulse,
         );
         register_function_test(
-            "pumpkin:lever_toggles_power",
-            "pumpkin:empty_5x4x5",
+            "sculith:lever_toggles_power",
+            "sculith:empty_5x4x5",
             20,
             0,
             redstone_inputs::test_lever_toggles_power,
         );
         register_function_test(
-            "pumpkin:pressure_plate_entity_activation",
-            "pumpkin:empty_5x4x4",
+            "sculith:pressure_plate_entity_activation",
+            "sculith:empty_5x4x4",
             40,
             0,
             redstone_inputs::test_pressure_plate_entity_activation,
         );
         register_function_test(
-            "pumpkin:target_block_projectile_hit",
-            "pumpkin:empty_5x4x5",
+            "sculith:target_block_projectile_hit",
+            "sculith:empty_5x4x5",
             30,
             0,
             target_and_projectiles::test_target_block_projectile_hit,
         );
         register_function_test(
-            "pumpkin:arrow_falls_onto_block_below",
-            "pumpkin:empty_5x4x5",
+            "sculith:arrow_falls_onto_block_below",
+            "sculith:empty_5x4x5",
             100,
             0,
             target_and_projectiles::test_arrow_falls_onto_block_below,
         );
         register_function_test(
-            "pumpkin:copper_bulb_toggles_and_comparator",
-            "pumpkin:empty_5x4x5",
+            "sculith:copper_bulb_toggles_and_comparator",
+            "sculith:empty_5x4x5",
             30,
             0,
             redstone_lamps_and_bulbs::test_copper_bulb_toggles_and_comparator,
         );
         register_function_test(
-            "pumpkin:redstone_lamp_delayed_off",
-            "pumpkin:empty_5x4x5",
+            "sculith:redstone_lamp_delayed_off",
+            "sculith:empty_5x4x5",
             30,
             0,
             redstone_lamps_and_bulbs::test_redstone_lamp_delayed_off,
         );
         register_function_test(
-            "pumpkin:piston_and_sticky_piston",
-            "pumpkin:empty_6x4x6",
+            "sculith:piston_and_sticky_piston",
+            "sculith:empty_6x4x6",
             40,
             0,
             pistons::test_piston_and_sticky_piston,
         );
         register_function_test(
-            "pumpkin:dispenser_and_dropper",
-            "pumpkin:empty_6x4x6",
+            "sculith:dispenser_and_dropper",
+            "sculith:empty_6x4x6",
             40,
             0,
             dispensers_and_crafters::test_dispenser_and_dropper,
         );
         register_function_test(
-            "pumpkin:dispenser_honeycomb_beehive_and_shulker",
-            "pumpkin:empty_5x4x6",
+            "sculith:dispenser_honeycomb_beehive_and_shulker",
+            "sculith:empty_5x4x6",
             30,
             0,
             dispenser_utilities::test_dispenser_honeycomb_beehive_and_shulker,
         );
         register_function_test(
-            "pumpkin:crafter_crafts_into_chest",
-            "pumpkin:empty_5x4x5",
+            "sculith:crafter_crafts_into_chest",
+            "sculith:empty_5x4x5",
             30,
             0,
             dispensers_and_crafters::test_crafter_crafts_into_chest,
         );
         register_function_test(
-            "pumpkin:crafter_dispenses_crafting_remainders",
-            "pumpkin:empty_5x4x5",
+            "sculith:crafter_dispenses_crafting_remainders",
+            "sculith:empty_5x4x5",
             30,
             0,
             dispensers_and_crafters::test_crafter_dispenses_crafting_remainders,
         );
         register_function_test(
-            "pumpkin:brewing_returns_glass_bottle_from_dragon_breath",
-            "pumpkin:empty_3x4x3",
+            "sculith:brewing_returns_glass_bottle_from_dragon_breath",
+            "sculith:empty_3x4x3",
             450,
             0,
             brewing_stand::test_brewing_returns_glass_bottle_from_dragon_breath,
         );
         register_function_test(
-            "pumpkin:doors_trapdoors_fence_gates_redstone",
-            "pumpkin:empty_7x4x4",
+            "sculith:doors_trapdoors_fence_gates_redstone",
+            "sculith:empty_7x4x4",
             30,
             0,
             doors_and_gates::test_doors_trapdoors_fence_gates_redstone,
         );
         register_function_test(
-            "pumpkin:water_lava_interactions",
-            "pumpkin:empty_7x4x5",
+            "sculith:water_lava_interactions",
+            "sculith:empty_7x4x5",
             20,
             0,
             fluids_and_sponge::test_water_lava_interactions,
         );
         register_function_test(
-            "pumpkin:sponge_absorbs_water",
-            "pumpkin:empty_5x4x5",
+            "sculith:sponge_absorbs_water",
+            "sculith:empty_5x4x5",
             20,
             0,
             fluids_and_sponge::test_sponge_absorbs_water,
         );
         register_function_test(
-            "pumpkin:bubble_column_upward_and_downward",
-            "pumpkin:empty_5x4x5",
+            "sculith:bubble_column_upward_and_downward",
+            "sculith:empty_5x4x5",
             40,
             0,
             bubble_columns::test_bubble_column_upward_and_downward,
         );
         register_function_test(
-            "pumpkin:falling_sand_lands",
-            "pumpkin:empty_3x6x3",
+            "sculith:falling_sand_lands",
+            "sculith:empty_3x6x3",
             60,
             0,
             containers_and_commands::test_falling_sand_lands,
         );
         register_function_test(
-            "pumpkin:scaffolding_distance_and_collapse",
-            "pumpkin:empty_5x5x5",
+            "sculith:scaffolding_distance_and_collapse",
+            "sculith:empty_5x5x5",
             20,
             0,
             scaffolding::test_scaffolding_distance_and_collapse,
         );
         register_function_test(
-            "pumpkin:command_block_chain_execution",
-            "pumpkin:empty_6x4x4",
+            "sculith:command_block_chain_execution",
+            "sculith:empty_6x4x4",
             20,
             0,
             containers_and_commands::test_command_block_chain_execution,
         );
         register_function_test(
-            "pumpkin:hopper_transfers_to_chest",
-            "pumpkin:empty_3x5x3",
+            "sculith:hopper_transfers_to_chest",
+            "sculith:empty_3x5x3",
             60,
             0,
             containers_and_commands::test_hopper_transfers_to_chest,
         );
         register_function_test(
-            "pumpkin:tnt_redstone_ignites",
-            "pumpkin:empty_5x4x5",
+            "sculith:tnt_redstone_ignites",
+            "sculith:empty_5x4x5",
             20,
             0,
             containers_and_commands::test_tnt_redstone_ignites,
         );
         register_function_test(
-            "pumpkin:furnace_ignites_and_smelts",
-            "pumpkin:empty_3x4x3",
+            "sculith:furnace_ignites_and_smelts",
+            "sculith:empty_3x4x3",
             30,
             0,
             furnace_smelting::test_furnace_ignites_and_smelts,
         );
         register_function_test(
-            "pumpkin:furnace_returns_empty_bucket_from_lava_bucket_fuel",
-            "pumpkin:empty_3x4x3",
+            "sculith:furnace_returns_empty_bucket_from_lava_bucket_fuel",
+            "sculith:empty_3x4x3",
             30,
             0,
             furnace_smelting::test_furnace_returns_empty_bucket_from_lava_bucket_fuel,
         );
         register_function_test(
-            "pumpkin:powered_rail_propagation",
-            "pumpkin:empty_3x4x10",
+            "sculith:powered_rail_propagation",
+            "sculith:empty_3x4x10",
             20,
             0,
             rails::test_powered_rail_propagation,
         );
         register_function_test(
-            "pumpkin:activator_rail_propagation",
-            "pumpkin:empty_3x4x10",
+            "sculith:activator_rail_propagation",
+            "sculith:empty_3x4x10",
             20,
             0,
             rails::test_activator_rail_propagation,
         );
         register_function_test(
-            "pumpkin:detector_rail_minecart",
-            "pumpkin:empty_5x4x5",
+            "sculith:detector_rail_minecart",
+            "sculith:empty_5x4x5",
             30,
             0,
             rails::test_detector_rail_minecart,
         );
         register_function_test(
-            "pumpkin:tripwire_entity_collision",
-            "pumpkin:empty_5x4x5",
+            "sculith:tripwire_entity_collision",
+            "sculith:empty_5x4x5",
             30,
             0,
             tripwire::test_tripwire_entity_collision,
         );
         register_function_test(
-            "pumpkin:snow_golem_pattern_spawns",
-            "pumpkin:empty_5x5x5",
+            "sculith:snow_golem_pattern_spawns",
+            "sculith:empty_5x5x5",
             20,
             0,
             golems::test_snow_golem_pattern_spawns,
         );
         register_function_test(
-            "pumpkin:iron_golem_pattern_spawns",
-            "pumpkin:empty_5x5x5",
+            "sculith:iron_golem_pattern_spawns",
+            "sculith:empty_5x5x5",
             20,
             0,
             golems::test_iron_golem_pattern_spawns,
         );
         register_function_test(
-            "pumpkin:wither_pattern_spawns",
-            "pumpkin:empty_5x5x5",
+            "sculith:wither_pattern_spawns",
+            "sculith:empty_5x5x5",
             20,
             0,
             golems::test_wither_pattern_spawns,
         );
         register_function_test(
-            "pumpkin:item_entities_merge",
-            "pumpkin:empty_4x4x4",
+            "sculith:item_entities_merge",
+            "sculith:empty_4x4x4",
             80,
             0,
             entities_and_ai::test_item_entities_merge,
         );
         register_flaky_function_test(
-            "pumpkin:zombie_pathfinds_to_villager",
-            "pumpkin:empty_5x4x8",
+            "sculith:zombie_pathfinds_to_villager",
+            "sculith:empty_5x4x8",
             160,
             0,
             3,
@@ -553,99 +554,99 @@ pub fn ensure_builtin_game_tests_registered() {
 
         // redstone_wire_and_power (14)
         register_function_test(
-            "pumpkin:redstone_wire_attenuation_1_to_4",
-            "pumpkin:empty_6x4x4",
+            "sculith:redstone_wire_attenuation_1_to_4",
+            "sculith:empty_6x4x4",
             20,
             0,
             redstone_wire_and_power::test_redstone_wire_attenuation_1_to_4,
         );
         register_function_test(
-            "pumpkin:redstone_wire_attenuation_5_to_8",
-            "pumpkin:empty_10x4x4",
+            "sculith:redstone_wire_attenuation_5_to_8",
+            "sculith:empty_10x4x4",
             20,
             0,
             redstone_wire_and_power::test_redstone_wire_attenuation_5_to_8,
         );
         register_function_test(
-            "pumpkin:redstone_wire_attenuation_9_to_12",
-            "pumpkin:empty_8x4x8",
+            "sculith:redstone_wire_attenuation_9_to_12",
+            "sculith:empty_8x4x8",
             20,
             0,
             redstone_wire_and_power::test_redstone_wire_attenuation_9_to_12,
         );
         register_function_test(
-            "pumpkin:redstone_wire_attenuation_13_to_15",
-            "pumpkin:empty_8x4x8",
+            "sculith:redstone_wire_attenuation_13_to_15",
+            "sculith:empty_8x4x8",
             20,
             0,
             redstone_wire_and_power::test_redstone_wire_attenuation_13_to_15,
         );
         register_function_test(
-            "pumpkin:redstone_wire_corner_ne_and_sw",
-            "pumpkin:empty_6x4x6",
+            "sculith:redstone_wire_corner_ne_and_sw",
+            "sculith:empty_6x4x6",
             20,
             0,
             redstone_wire_and_power::test_redstone_wire_corner_north_east,
         );
         register_function_test(
-            "pumpkin:redstone_wire_t_junction",
-            "pumpkin:empty_5x4x5",
+            "sculith:redstone_wire_t_junction",
+            "sculith:empty_5x4x5",
             20,
             0,
             redstone_wire_and_power::test_redstone_wire_t_junction_split,
         );
         register_function_test(
-            "pumpkin:redstone_wire_cross_4_way",
-            "pumpkin:empty_5x4x5",
+            "sculith:redstone_wire_cross_4_way",
+            "sculith:empty_5x4x5",
             20,
             0,
             redstone_wire_and_power::test_redstone_wire_cross_junction_four_way,
         );
         register_function_test(
-            "pumpkin:redstone_wire_step_up_climb",
-            "pumpkin:empty_6x5x4",
+            "sculith:redstone_wire_step_up_climb",
+            "sculith:empty_6x5x4",
             20,
             0,
             redstone_wire_and_power::test_redstone_wire_step_up_climb,
         );
         register_function_test(
-            "pumpkin:redstone_wire_step_down_drop",
-            "pumpkin:empty_6x5x4",
+            "sculith:redstone_wire_step_down_drop",
+            "sculith:empty_6x5x4",
             20,
             0,
             redstone_wire_and_power::test_redstone_wire_step_down_drop,
         );
         register_function_test(
-            "pumpkin:redstone_wire_dual_sources_max",
-            "pumpkin:empty_7x4x4",
+            "sculith:redstone_wire_dual_sources_max",
+            "sculith:empty_7x4x4",
             20,
             0,
             redstone_wire_and_power::test_redstone_wire_dual_sources_max_power,
         );
         register_function_test(
-            "pumpkin:redstone_wire_source_removal_deenergizes",
-            "pumpkin:empty_6x4x4",
+            "sculith:redstone_wire_source_removal_deenergizes",
+            "sculith:empty_6x4x4",
             20,
             0,
             redstone_wire_and_power::test_redstone_wire_source_removal_deenergizes,
         );
         register_function_test(
-            "pumpkin:redstone_wire_repeater_reboosts_to_15",
-            "pumpkin:empty_5x4x8",
+            "sculith:redstone_wire_repeater_reboosts_to_15",
+            "sculith:empty_5x4x8",
             20,
             0,
             redstone_wire_and_power::test_redstone_wire_repeater_reboosts_signal,
         );
         register_function_test(
-            "pumpkin:redstone_wire_strong_power_through_stone",
-            "pumpkin:empty_5x4x6",
+            "sculith:redstone_wire_strong_power_through_stone",
+            "sculith:empty_5x4x6",
             20,
             0,
             redstone_wire_and_power::test_redstone_wire_strong_power_through_stone,
         );
         register_function_test(
-            "pumpkin:redstone_block_powers_all_horizontal_wires",
-            "pumpkin:empty_6x4x6",
+            "sculith:redstone_block_powers_all_horizontal_wires",
+            "sculith:empty_6x4x6",
             20,
             0,
             redstone_wire_and_power::test_redstone_wire_corner_south_west,
@@ -653,85 +654,85 @@ pub fn ensure_builtin_game_tests_registered() {
 
         // redstone_logic_circuits (12)
         register_function_test(
-            "pumpkin:redstone_double_inverter_buffer",
-            "pumpkin:empty_5x5x8",
+            "sculith:redstone_double_inverter_buffer",
+            "sculith:empty_5x5x8",
             30,
             0,
             redstone_logic_circuits::test_redstone_double_inverter_buffer,
         );
         register_function_test(
-            "pumpkin:redstone_wall_torch_inverter",
-            "pumpkin:empty_5x4x5",
+            "sculith:redstone_wall_torch_inverter",
+            "sculith:empty_5x4x5",
             30,
             0,
             redstone_logic_circuits::test_redstone_wall_torch_inverter,
         );
         register_function_test(
-            "pumpkin:redstone_or_gate",
-            "pumpkin:empty_5x4x5",
+            "sculith:redstone_or_gate",
+            "sculith:empty_5x4x5",
             20,
             0,
             redstone_logic_circuits::test_redstone_or_gate_two_inputs,
         );
         register_function_test(
-            "pumpkin:redstone_nor_gate",
-            "pumpkin:empty_5x5x5",
+            "sculith:redstone_nor_gate",
+            "sculith:empty_5x5x5",
             30,
             0,
             redstone_logic_circuits::test_redstone_nor_gate_two_inputs,
         );
         register_function_test(
-            "pumpkin:redstone_and_gate_three_torches",
-            "pumpkin:empty_5x5x5",
+            "sculith:redstone_and_gate_three_torches",
+            "sculith:empty_5x5x5",
             30,
             0,
             redstone_logic_circuits::test_redstone_and_gate_three_torches,
         );
         register_function_test(
-            "pumpkin:redstone_nand_gate_two_torches",
-            "pumpkin:empty_5x5x5",
+            "sculith:redstone_nand_gate_two_torches",
+            "sculith:empty_5x5x5",
             30,
             0,
             redstone_logic_circuits::test_redstone_nand_gate_two_torches,
         );
         register_function_test(
-            "pumpkin:redstone_rs_nor_latch",
-            "pumpkin:empty_6x4x5",
+            "sculith:redstone_rs_nor_latch",
+            "sculith:empty_6x4x5",
             30,
             0,
             redstone_logic_circuits::test_redstone_rs_nor_latch_memory,
         );
         register_function_test(
-            "pumpkin:redstone_repeater_delay_2_ticks",
-            "pumpkin:empty_5x4x5",
+            "sculith:redstone_repeater_delay_2_ticks",
+            "sculith:empty_5x4x5",
             30,
             0,
             redstone_logic_circuits::test_redstone_repeater_delay_2_ticks,
         );
         register_function_test(
-            "pumpkin:redstone_repeater_delay_3_ticks",
-            "pumpkin:empty_5x4x5",
+            "sculith:redstone_repeater_delay_3_ticks",
+            "sculith:empty_5x4x5",
             30,
             0,
             redstone_logic_circuits::test_redstone_repeater_delay_3_ticks,
         );
         register_function_test(
-            "pumpkin:redstone_repeater_delay_4_ticks",
-            "pumpkin:empty_5x4x5",
+            "sculith:redstone_repeater_delay_4_ticks",
+            "sculith:empty_5x4x5",
             30,
             0,
             redstone_logic_circuits::test_redstone_repeater_delay_4_ticks,
         );
         register_function_test(
-            "pumpkin:redstone_repeater_locking_holds_off",
-            "pumpkin:empty_5x4x5",
+            "sculith:redstone_repeater_locking_holds_off",
+            "sculith:empty_5x4x5",
             30,
             0,
             redstone_logic_circuits::test_redstone_repeater_locking_holds_off,
         );
         register_function_test(
-            "pumpkin:redstone_repeater_locking_holds_on",
-            "pumpkin:empty_5x4x5",
+            "sculith:redstone_repeater_locking_holds_on",
+            "sculith:empty_5x4x5",
             30,
             0,
             redstone_logic_circuits::test_redstone_repeater_locking_holds_on,
@@ -739,99 +740,99 @@ pub fn ensure_builtin_game_tests_registered() {
 
         // comparators_extended (14)
         register_function_test(
-            "pumpkin:comparator_composter_levels_1_to_4",
-            "pumpkin:empty_8x4x5",
+            "sculith:comparator_composter_levels_1_to_4",
+            "sculith:empty_8x4x5",
             20,
             0,
             comparators_extended::test_comparator_composter_levels_1_to_4,
         );
         register_function_test(
-            "pumpkin:comparator_composter_levels_5_to_8",
-            "pumpkin:empty_8x4x5",
+            "sculith:comparator_composter_levels_5_to_8",
+            "sculith:empty_8x4x5",
             20,
             0,
             comparators_extended::test_comparator_composter_levels_5_to_8,
         );
         register_function_test(
-            "pumpkin:comparator_water_cauldron_levels_1_to_3",
-            "pumpkin:empty_8x4x5",
+            "sculith:comparator_water_cauldron_levels_1_to_3",
+            "sculith:empty_8x4x5",
             20,
             0,
             comparators_extended::test_comparator_water_cauldron_levels_1_2_3,
         );
         register_function_test(
-            "pumpkin:comparator_powder_snow_cauldron_levels_1_to_3",
-            "pumpkin:empty_8x4x5",
+            "sculith:comparator_powder_snow_cauldron_levels_1_to_3",
+            "sculith:empty_8x4x5",
             20,
             0,
             comparators_extended::test_comparator_powder_snow_cauldron_levels_1_2_3,
         );
         register_function_test(
-            "pumpkin:comparator_respawn_anchor_charges_0_to_4",
-            "pumpkin:empty_8x4x5",
+            "sculith:comparator_respawn_anchor_charges_0_to_4",
+            "sculith:empty_8x4x5",
             20,
             0,
             comparators_extended::test_comparator_respawn_anchor_charges_0_1_3_4,
         );
         register_function_test(
-            "pumpkin:comparator_cake_bites_0_2_4_6",
-            "pumpkin:empty_8x4x5",
+            "sculith:comparator_cake_bites_0_2_4_6",
+            "sculith:empty_8x4x5",
             20,
             0,
             comparators_extended::test_comparator_cake_bites_0_2_4_6,
         );
         register_function_test(
-            "pumpkin:comparator_candle_cake_and_lit_candle_cake",
-            "pumpkin:empty_8x4x5",
+            "sculith:comparator_candle_cake_and_lit_candle_cake",
+            "sculith:empty_8x4x5",
             20,
             0,
             comparators_extended::test_comparator_candle_cake_full_signal,
         );
         register_function_test(
-            "pumpkin:comparator_chest_single_item_signal_1",
-            "pumpkin:empty_8x4x5",
+            "sculith:comparator_chest_single_item_signal_1",
+            "sculith:empty_8x4x5",
             20,
             0,
             comparators_extended::test_comparator_chest_single_item_signal_1,
         );
         register_function_test(
-            "pumpkin:comparator_chest_nonstackable_items_signal",
-            "pumpkin:empty_8x4x5",
+            "sculith:comparator_chest_nonstackable_items_signal",
+            "sculith:empty_8x4x5",
             20,
             0,
             comparators_extended::test_comparator_chest_nine_swords_signal_5,
         );
         register_function_test(
-            "pumpkin:comparator_hopper_partial_and_full",
-            "pumpkin:empty_8x4x5",
+            "sculith:comparator_hopper_partial_and_full",
+            "sculith:empty_8x4x5",
             20,
             0,
             comparators_extended::test_comparator_hopper_fill_levels_1_and_5,
         );
         register_function_test(
-            "pumpkin:comparator_dispenser_and_dropper_signal",
-            "pumpkin:empty_8x4x5",
+            "sculith:comparator_dispenser_and_dropper_signal",
+            "sculith:empty_8x4x5",
             20,
             0,
             comparators_extended::test_comparator_dispenser_and_dropper_three_swords,
         );
         register_function_test(
-            "pumpkin:comparator_furnace_slots_signal",
-            "pumpkin:empty_8x4x5",
+            "sculith:comparator_furnace_slots_signal",
+            "sculith:empty_8x4x5",
             20,
             0,
             comparators_extended::test_comparator_furnace_slot_signal,
         );
         register_function_test(
-            "pumpkin:comparator_copper_bulb_oxidized_variants",
-            "pumpkin:empty_8x4x5",
+            "sculith:comparator_copper_bulb_oxidized_variants",
+            "sculith:empty_8x4x5",
             20,
             0,
             comparators_extended::test_comparator_copper_bulbs_oxidation_variants,
         );
         register_function_test(
-            "pumpkin:comparator_subtract_clamps_to_zero",
-            "pumpkin:empty_5x4x5",
+            "sculith:comparator_subtract_clamps_to_zero",
+            "sculith:empty_5x4x5",
             20,
             0,
             comparators_extended::test_comparator_subtract_mode_clamps_to_zero,
@@ -839,85 +840,85 @@ pub fn ensure_builtin_game_tests_registered() {
 
         // buttons_levers_plates_variants (12)
         register_function_test(
-            "pumpkin:oak_button_30_tick_pulse",
-            "pumpkin:empty_5x4x5",
+            "sculith:oak_button_30_tick_pulse",
+            "sculith:empty_5x4x5",
             45,
             0,
             buttons_levers_plates_variants::test_oak_button_30_tick_pulse,
         );
         register_function_test(
-            "pumpkin:polished_blackstone_button_20_tick_pulse",
-            "pumpkin:empty_5x4x5",
+            "sculith:polished_blackstone_button_20_tick_pulse",
+            "sculith:empty_5x4x5",
             35,
             0,
             buttons_levers_plates_variants::test_polished_blackstone_button_20_tick_pulse,
         );
         register_function_test(
-            "pumpkin:button_floor_and_ceiling_power",
-            "pumpkin:empty_6x5x5",
+            "sculith:button_floor_and_ceiling_power",
+            "sculith:empty_6x5x5",
             30,
             0,
             buttons_levers_plates_variants::test_stone_button_floor_mount_strong_power,
         );
         register_function_test(
-            "pumpkin:button_wall_strong_powers_behind_block",
-            "pumpkin:empty_5x4x5",
+            "sculith:button_wall_strong_powers_behind_block",
+            "sculith:empty_5x4x5",
             30,
             0,
             buttons_levers_plates_variants::test_stone_button_wall_mount_strong_power,
         );
         register_function_test(
-            "pumpkin:button_breaks_when_support_removed",
-            "pumpkin:empty_5x4x5",
+            "sculith:button_breaks_when_support_removed",
+            "sculith:empty_5x4x5",
             20,
             0,
             buttons_levers_plates_variants::test_button_breaks_when_support_removed,
         );
         register_function_test(
-            "pumpkin:lever_wall_and_ceiling_orientations",
-            "pumpkin:empty_6x5x5",
+            "sculith:lever_wall_and_ceiling_orientations",
+            "sculith:empty_6x5x5",
             20,
             0,
             buttons_levers_plates_variants::test_lever_ceiling_mount_strong_power,
         );
         register_function_test(
-            "pumpkin:lever_strong_powers_supporting_block",
-            "pumpkin:empty_5x4x5",
+            "sculith:lever_strong_powers_supporting_block",
+            "sculith:empty_5x4x5",
             20,
             0,
             buttons_levers_plates_variants::test_lever_wall_mount_strong_power,
         );
         register_function_test(
-            "pumpkin:lever_breaks_when_support_removed",
-            "pumpkin:empty_5x4x5",
+            "sculith:lever_breaks_when_support_removed",
+            "sculith:empty_5x4x5",
             20,
             0,
             buttons_levers_plates_variants::test_lever_breaks_when_support_removed,
         );
         register_function_test(
-            "pumpkin:stone_pressure_plate_ignores_items_activates_on_mob",
-            "pumpkin:empty_6x5x5",
+            "sculith:stone_pressure_plate_ignores_items_activates_on_mob",
+            "sculith:empty_6x5x5",
             30,
             0,
             buttons_levers_plates_variants::test_stone_button_ceiling_mount_strong_power,
         );
         register_function_test(
-            "pumpkin:wooden_pressure_plate_activates_on_item_and_clears",
-            "pumpkin:empty_5x4x5",
+            "sculith:wooden_pressure_plate_activates_on_item_and_clears",
+            "sculith:empty_5x4x5",
             40,
             0,
             buttons_levers_plates_variants::test_wooden_pressure_plate_item_activation,
         );
         register_function_test(
-            "pumpkin:light_weighted_pressure_plate_counts_entities",
-            "pumpkin:empty_5x4x5",
+            "sculith:light_weighted_pressure_plate_counts_entities",
+            "sculith:empty_5x4x5",
             30,
             0,
             buttons_levers_plates_variants::test_weighted_pressure_plate_light_scaling,
         );
         register_function_test(
-            "pumpkin:heavy_weighted_pressure_plate_signal_1",
-            "pumpkin:empty_5x4x5",
+            "sculith:heavy_weighted_pressure_plate_signal_1",
+            "sculith:empty_5x4x5",
             30,
             0,
             buttons_levers_plates_variants::test_weighted_pressure_plate_heavy_scaling,
@@ -925,85 +926,85 @@ pub fn ensure_builtin_game_tests_registered() {
 
         // doors_trapdoors_gates_variants (12)
         register_function_test(
-            "pumpkin:oak_and_spruce_doors_redstone",
-            "pumpkin:empty_6x4x4",
+            "sculith:oak_and_spruce_doors_redstone",
+            "sculith:empty_6x4x4",
             20,
             0,
             doors_trapdoors_gates_variants::test_oak_and_spruce_doors_redstone,
         );
         register_function_test(
-            "pumpkin:birch_and_jungle_doors_redstone",
-            "pumpkin:empty_6x4x4",
+            "sculith:birch_and_jungle_doors_redstone",
+            "sculith:empty_6x4x4",
             20,
             0,
             doors_trapdoors_gates_variants::test_birch_and_jungle_doors_redstone,
         );
         register_function_test(
-            "pumpkin:acacia_dark_oak_mangrove_cherry_doors_redstone",
-            "pumpkin:empty_8x4x4",
+            "sculith:acacia_dark_oak_mangrove_cherry_doors_redstone",
+            "sculith:empty_8x4x4",
             20,
             0,
             doors_trapdoors_gates_variants::test_acacia_dark_oak_mangrove_cherry_doors,
         );
         register_function_test(
-            "pumpkin:bamboo_crimson_warped_doors_redstone",
-            "pumpkin:empty_7x4x4",
+            "sculith:bamboo_crimson_warped_doors_redstone",
+            "sculith:empty_7x4x4",
             20,
             0,
             doors_trapdoors_gates_variants::test_bamboo_crimson_warped_doors,
         );
         register_function_test(
-            "pumpkin:copper_doors_oxidation_variants_redstone",
-            "pumpkin:empty_8x4x4",
+            "sculith:copper_doors_oxidation_variants_redstone",
+            "sculith:empty_8x4x4",
             20,
             0,
             doors_trapdoors_gates_variants::test_copper_doors_oxidation_variants,
         );
         register_function_test(
-            "pumpkin:door_breaking_lower_removes_upper",
-            "pumpkin:empty_5x4x4",
+            "sculith:door_breaking_lower_removes_upper",
+            "sculith:empty_5x4x4",
             20,
             0,
             doors_trapdoors_gates_variants::test_door_breaks_when_lower_half_removed,
         );
         register_function_test(
-            "pumpkin:trapdoor_wooden_variants_redstone",
-            "pumpkin:empty_8x4x4",
+            "sculith:trapdoor_wooden_variants_redstone",
+            "sculith:empty_8x4x4",
             20,
             0,
             doors_trapdoors_gates_variants::test_wooden_trapdoors_variants_redstone,
         );
         register_function_test(
-            "pumpkin:copper_trapdoors_oxidation_variants_redstone",
-            "pumpkin:empty_8x4x4",
+            "sculith:copper_trapdoors_oxidation_variants_redstone",
+            "sculith:empty_8x4x4",
             20,
             0,
             doors_trapdoors_gates_variants::test_copper_trapdoors_oxidation_variants,
         );
         register_function_test(
-            "pumpkin:fence_gate_wooden_variants_redstone",
-            "pumpkin:empty_8x4x4",
+            "sculith:fence_gate_wooden_variants_redstone",
+            "sculith:empty_8x4x4",
             20,
             0,
             doors_trapdoors_gates_variants::test_fence_gates_wood_variants_redstone,
         );
         register_function_test(
-            "pumpkin:fence_gate_in_wall_neighbor_update",
-            "pumpkin:empty_5x4x5",
+            "sculith:fence_gate_in_wall_neighbor_update",
+            "sculith:empty_5x4x5",
             20,
             0,
             doors_trapdoors_gates_variants::test_fence_gate_in_wall_neighbor_update,
         );
         register_function_test(
-            "pumpkin:fence_horizontal_connections",
-            "pumpkin:empty_5x4x5",
+            "sculith:fence_horizontal_connections",
+            "sculith:empty_5x4x5",
             20,
             0,
             doors_trapdoors_gates_variants::test_fence_horizontal_connections_update,
         );
         register_function_test(
-            "pumpkin:iron_bars_and_glass_pane_connections",
-            "pumpkin:empty_6x4x5",
+            "sculith:iron_bars_and_glass_pane_connections",
+            "sculith:empty_6x4x5",
             20,
             0,
             doors_trapdoors_gates_variants::test_iron_bars_and_glass_pane_connections,
@@ -1011,85 +1012,85 @@ pub fn ensure_builtin_game_tests_registered() {
 
         // pistons_extended (12)
         register_function_test(
-            "pumpkin:piston_pushes_upward_and_retracts",
-            "pumpkin:empty_5x6x5",
+            "sculith:piston_pushes_upward_and_retracts",
+            "sculith:empty_5x6x5",
             30,
             0,
             pistons_extended::test_piston_pushes_upward_and_retracts,
         );
         register_function_test(
-            "pumpkin:piston_pushes_downward_and_retracts",
-            "pumpkin:empty_5x6x5",
+            "sculith:piston_pushes_downward_and_retracts",
+            "sculith:empty_5x6x5",
             30,
             0,
             pistons_extended::test_piston_pushes_downward_and_retracts,
         );
         register_function_test(
-            "pumpkin:piston_pushes_north_and_south",
-            "pumpkin:empty_6x4x6",
+            "sculith:piston_pushes_north_and_south",
+            "sculith:empty_6x4x6",
             30,
             0,
             pistons_extended::test_piston_pushes_north_and_south,
         );
         register_function_test(
-            "pumpkin:piston_pushes_west_and_east",
-            "pumpkin:empty_6x4x6",
+            "sculith:piston_pushes_west_and_east",
+            "sculith:empty_6x4x6",
             30,
             0,
             pistons_extended::test_piston_pushes_west_and_east,
         );
         register_function_test(
-            "pumpkin:sticky_piston_pulls_upward_and_downward",
-            "pumpkin:empty_5x6x5",
+            "sculith:sticky_piston_pulls_upward_and_downward",
+            "sculith:empty_5x6x5",
             30,
             0,
             pistons_extended::test_sticky_piston_pulls_upward_and_downward,
         );
         register_function_test(
-            "pumpkin:piston_pushes_multi_block_row",
-            "pumpkin:empty_8x4x5",
+            "sculith:piston_pushes_multi_block_row",
+            "sculith:empty_8x4x5",
             30,
             0,
             pistons_extended::test_piston_pushes_multi_block_row,
         );
         register_function_test(
-            "pumpkin:piston_blocked_by_obsidian",
-            "pumpkin:empty_5x4x5",
+            "sculith:piston_blocked_by_obsidian",
+            "sculith:empty_5x4x5",
             20,
             0,
             pistons_extended::test_piston_blocked_by_obsidian,
         );
         register_function_test(
-            "pumpkin:piston_blocked_by_bedrock",
-            "pumpkin:empty_5x4x5",
+            "sculith:piston_blocked_by_bedrock",
+            "sculith:empty_5x4x5",
             20,
             0,
             pistons_extended::test_piston_blocked_by_bedrock,
         );
         register_function_test(
-            "pumpkin:piston_destroys_torch_and_moss_carpet",
-            "pumpkin:empty_6x4x5",
+            "sculith:piston_destroys_torch_and_moss_carpet",
+            "sculith:empty_6x4x5",
             20,
             0,
             pistons_extended::test_piston_destroys_fragile_torch_and_moss,
         );
         register_function_test(
-            "pumpkin:sticky_piston_leaves_obsidian_behind",
-            "pumpkin:empty_6x4x5",
+            "sculith:sticky_piston_leaves_obsidian_behind",
+            "sculith:empty_6x4x5",
             30,
             0,
             pistons_extended::test_sticky_piston_leaves_obsidian_unmoved,
         );
         register_function_test(
-            "pumpkin:sticky_piston_redstone_block_powers_lamp",
-            "pumpkin:empty_6x4x5",
+            "sculith:sticky_piston_redstone_block_powers_lamp",
+            "sculith:empty_6x4x5",
             30,
             0,
             pistons_extended::test_piston_pushes_redstone_block_powers_lamp,
         );
         register_function_test(
-            "pumpkin:piston_one_stone_leaves_pushed_block",
-            "pumpkin:empty_6x4x5",
+            "sculith:piston_one_stone_leaves_pushed_block",
+            "sculith:empty_6x4x5",
             30,
             0,
             pistons_extended::test_sticky_piston_pulls_redstone_block_cuts_power,
@@ -1097,85 +1098,85 @@ pub fn ensure_builtin_game_tests_registered() {
 
         // dispensers_and_droppers_extended (12)
         register_function_test(
-            "pumpkin:dispenser_lava_bucket_places_and_picks_up",
-            "pumpkin:empty_5x4x5",
+            "sculith:dispenser_lava_bucket_places_and_picks_up",
+            "sculith:empty_5x4x5",
             30,
             0,
             dispensers_and_droppers_extended::test_dispenser_lava_bucket_place_and_pickup,
         );
         register_function_test(
-            "pumpkin:dispenser_powder_snow_bucket_places_and_picks_up",
-            "pumpkin:empty_5x4x5",
+            "sculith:dispenser_powder_snow_bucket_places_and_picks_up",
+            "sculith:empty_5x4x5",
             30,
             0,
             dispensers_and_droppers_extended::test_dispenser_powder_snow_bucket_place_and_pickup,
         );
         register_function_test(
-            "pumpkin:dispenser_shears_harvest_full_beehive",
-            "pumpkin:empty_5x4x5",
+            "sculith:dispenser_shears_harvest_full_beehive",
+            "sculith:empty_5x4x5",
             20,
             0,
             dispensers_and_droppers_extended::test_dispenser_shears_full_beehive_drops_honeycomb,
         );
         register_function_test(
-            "pumpkin:dispenser_glass_bottle_fills_from_water",
-            "pumpkin:empty_5x4x5",
+            "sculith:dispenser_glass_bottle_fills_from_water",
+            "sculith:empty_5x4x5",
             20,
             0,
             dispensers_and_droppers_extended::test_dispenser_glass_bottle_fills_water_from_source,
         );
         register_function_test(
-            "pumpkin:dispenser_flint_and_steel_primes_tnt",
-            "pumpkin:empty_5x4x5",
+            "sculith:dispenser_flint_and_steel_primes_tnt",
+            "sculith:empty_5x4x5",
             20,
             0,
             dispensers_and_droppers_extended::test_dispenser_flint_and_steel_primes_tnt,
         );
         register_function_test(
-            "pumpkin:dispenser_flint_and_steel_lights_campfire",
-            "pumpkin:empty_5x4x5",
+            "sculith:dispenser_flint_and_steel_lights_campfire",
+            "sculith:empty_5x4x5",
             20,
             0,
             dispensers_and_droppers_extended::test_dispenser_flint_and_steel_lights_campfire,
         );
         register_function_test(
-            "pumpkin:dispenser_armor_stand_spawns_entity",
-            "pumpkin:empty_5x4x5",
+            "sculith:dispenser_armor_stand_spawns_entity",
+            "sculith:empty_5x4x5",
             20,
             0,
             dispensers_and_droppers_extended::test_dispenser_armor_stand_spawns_entity,
         );
         register_function_test(
-            "pumpkin:dispenser_tnt_spawns_primed_tnt",
-            "pumpkin:empty_5x4x5",
+            "sculith:dispenser_tnt_spawns_primed_tnt",
+            "sculith:empty_5x4x5",
             20,
             0,
             dispensers_and_droppers_extended::test_dispenser_tnt_spawns_primed_tnt,
         );
         register_function_test(
-            "pumpkin:dispenser_minecart_places_on_rail",
-            "pumpkin:empty_5x4x5",
+            "sculith:dispenser_minecart_places_on_rail",
+            "sculith:empty_5x4x5",
             20,
             0,
             dispensers_and_droppers_extended::test_dispenser_minecart_places_on_rail,
         );
         register_function_test(
-            "pumpkin:dispenser_boat_places_on_water",
-            "pumpkin:empty_6x4x5",
+            "sculith:dispenser_boat_places_on_water",
+            "sculith:empty_6x4x5",
             20,
             0,
             dispensers_and_droppers_extended::test_dispenser_boat_places_on_water,
         );
         register_function_test(
-            "pumpkin:dropper_drops_bucket_as_item_entity",
-            "pumpkin:empty_5x4x5",
+            "sculith:dropper_drops_bucket_as_item_entity",
+            "sculith:empty_5x4x5",
             20,
             0,
             dispensers_and_droppers_extended::test_dropper_drops_item_entity_into_air,
         );
         register_function_test(
-            "pumpkin:dropper_transfers_into_hopper_and_barrel",
-            "pumpkin:empty_6x4x5",
+            "sculith:dropper_transfers_into_hopper_and_barrel",
+            "sculith:empty_6x4x5",
             30,
             0,
             dispensers_and_droppers_extended::test_dropper_transfers_into_hopper_and_barrel,
@@ -1183,85 +1184,85 @@ pub fn ensure_builtin_game_tests_registered() {
 
         // containers_and_hoppers_extended (12)
         register_function_test(
-            "pumpkin:hopper_pulls_item_entity_from_above",
-            "pumpkin:empty_5x5x5",
+            "sculith:hopper_pulls_item_entity_from_above",
+            "sculith:empty_5x5x5",
             30,
             0,
             containers_and_hoppers_extended::test_hopper_pulls_item_entity_from_above,
         );
         register_function_test(
-            "pumpkin:hopper_pulls_from_chest_above",
-            "pumpkin:empty_5x5x5",
+            "sculith:hopper_pulls_from_chest_above",
+            "sculith:empty_5x5x5",
             30,
             0,
             containers_and_hoppers_extended::test_hopper_pulls_from_chest_above,
         );
         register_function_test(
-            "pumpkin:hopper_pushes_sideways_into_barrel",
-            "pumpkin:empty_5x4x5",
+            "sculith:hopper_pushes_sideways_into_barrel",
+            "sculith:empty_5x4x5",
             30,
             0,
             containers_and_hoppers_extended::test_hopper_pushes_sideways_into_barrel,
         );
         register_function_test(
-            "pumpkin:hopper_chain_three_hoppers_to_chest",
-            "pumpkin:empty_6x4x5",
+            "sculith:hopper_chain_three_hoppers_to_chest",
+            "sculith:empty_6x4x5",
             60,
             0,
             containers_and_hoppers_extended::test_hopper_chain_three_hoppers_to_chest,
         );
         register_function_test(
-            "pumpkin:hopper_locked_by_redstone_stops_transfer",
-            "pumpkin:empty_5x5x5",
+            "sculith:hopper_locked_by_redstone_stops_transfer",
+            "sculith:empty_5x5x5",
             30,
             0,
             containers_and_hoppers_extended::test_hopper_locked_by_redstone_stops_transfer,
         );
         register_function_test(
-            "pumpkin:hopper_unlocks_when_redstone_removed",
-            "pumpkin:empty_5x5x5",
+            "sculith:hopper_unlocks_when_redstone_removed",
+            "sculith:empty_5x5x5",
             40,
             0,
             containers_and_hoppers_extended::test_hopper_unlocked_resumes_transfer,
         );
         register_function_test(
-            "pumpkin:hopper_feeds_furnace_top_and_side",
-            "pumpkin:empty_5x5x5",
+            "sculith:hopper_feeds_furnace_top_and_side",
+            "sculith:empty_5x5x5",
             40,
             0,
             containers_and_hoppers_extended::test_hopper_feeds_furnace_top_and_side,
         );
         register_function_test(
-            "pumpkin:blast_furnace_smelts_raw_iron",
-            "pumpkin:empty_4x4x4",
+            "sculith:blast_furnace_smelts_raw_iron",
+            "sculith:empty_4x4x4",
             30,
             0,
             containers_and_hoppers_extended::test_blast_furnace_smelts_raw_iron,
         );
         register_function_test(
-            "pumpkin:smoker_cooks_raw_beef",
-            "pumpkin:empty_4x4x4",
+            "sculith:smoker_cooks_raw_beef",
+            "sculith:empty_4x4x4",
             30,
             0,
             containers_and_hoppers_extended::test_smoker_cooks_raw_beef,
         );
         register_function_test(
-            "pumpkin:crafter_crafts_iron_ingot_from_nuggets",
-            "pumpkin:empty_5x4x5",
+            "sculith:crafter_crafts_iron_ingot_from_nuggets",
+            "sculith:empty_5x4x5",
             30,
             0,
             containers_and_hoppers_extended::test_crafter_crafts_iron_ingot_from_nuggets,
         );
         register_function_test(
-            "pumpkin:crafter_crafts_sticks_from_two_planks",
-            "pumpkin:empty_5x4x5",
+            "sculith:crafter_crafts_sticks_from_two_planks",
+            "sculith:empty_5x4x5",
             30,
             0,
             containers_and_hoppers_extended::test_crafter_disabled_slots_skip_items,
         );
         register_function_test(
-            "pumpkin:barrel_and_trapped_chest_store_items",
-            "pumpkin:empty_5x4x5",
+            "sculith:barrel_and_trapped_chest_store_items",
+            "sculith:empty_5x4x5",
             20,
             0,
             containers_and_hoppers_extended::test_barrel_and_trapped_chest_inventories,
@@ -1269,85 +1270,85 @@ pub fn ensure_builtin_game_tests_registered() {
 
         // walls_stairs_and_shapes (12)
         register_function_test(
-            "pumpkin:wall_straight_line_has_no_center_post",
-            "pumpkin:empty_5x4x5",
+            "sculith:wall_straight_line_has_no_center_post",
+            "sculith:empty_5x4x5",
             20,
             0,
             walls_stairs_and_shapes::test_cobblestone_wall_connects_north_south_straight,
         );
         register_function_test(
-            "pumpkin:wall_corner_raises_center_post",
-            "pumpkin:empty_5x4x5",
+            "sculith:wall_corner_raises_center_post",
+            "sculith:empty_5x4x5",
             20,
             0,
             walls_stairs_and_shapes::test_cobblestone_wall_corner_raises_center_post,
         );
         register_function_test(
-            "pumpkin:wall_under_full_block_turns_tall",
-            "pumpkin:empty_5x4x5",
+            "sculith:wall_under_full_block_turns_tall",
+            "sculith:empty_5x4x5",
             20,
             0,
             walls_stairs_and_shapes::test_cobblestone_wall_tall_side_under_full_block,
         );
         register_function_test(
-            "pumpkin:wall_connects_to_iron_bars_and_glass_pane",
-            "pumpkin:empty_6x4x5",
+            "sculith:wall_connects_to_iron_bars_and_glass_pane",
+            "sculith:empty_6x4x5",
             20,
             0,
             walls_stairs_and_shapes::test_wall_connects_to_iron_bars_and_glass_pane,
         );
         register_function_test(
-            "pumpkin:wall_connects_to_fence_gate",
-            "pumpkin:empty_5x4x5",
+            "sculith:wall_connects_to_fence_gate",
+            "sculith:empty_5x4x5",
             20,
             0,
             walls_stairs_and_shapes::test_wall_connects_to_fence_gate,
         );
         register_function_test(
-            "pumpkin:stairs_inner_left_and_inner_right_shapes",
-            "pumpkin:empty_6x4x5",
+            "sculith:stairs_inner_left_and_inner_right_shapes",
+            "sculith:empty_6x4x5",
             20,
             0,
             walls_stairs_and_shapes::test_stairs_inner_left_and_right_corner_shapes,
         );
         register_function_test(
-            "pumpkin:stairs_outer_left_and_outer_right_shapes",
-            "pumpkin:empty_6x4x5",
+            "sculith:stairs_outer_left_and_outer_right_shapes",
+            "sculith:empty_6x4x5",
             20,
             0,
             walls_stairs_and_shapes::test_stairs_outer_left_and_right_corner_shapes,
         );
         register_function_test(
-            "pumpkin:stairs_revert_to_straight_when_neighbor_removed",
-            "pumpkin:empty_5x4x5",
+            "sculith:stairs_revert_to_straight_when_neighbor_removed",
+            "sculith:empty_5x4x5",
             20,
             0,
             walls_stairs_and_shapes::test_stairs_revert_to_straight_when_neighbor_removed,
         );
         register_function_test(
-            "pumpkin:dirt_path_turns_to_dirt_under_solid_block",
-            "pumpkin:empty_4x4x4",
+            "sculith:dirt_path_turns_to_dirt_under_solid_block",
+            "sculith:empty_4x4x4",
             20,
             0,
             walls_stairs_and_shapes::test_dirt_path_turns_to_dirt_under_solid_block,
         );
         register_function_test(
-            "pumpkin:farmland_turns_to_dirt_under_solid_block",
-            "pumpkin:empty_4x4x4",
+            "sculith:farmland_turns_to_dirt_under_solid_block",
+            "sculith:empty_4x4x4",
             20,
             0,
             walls_stairs_and_shapes::test_farmland_turns_to_dirt_under_solid_block,
         );
         register_function_test(
-            "pumpkin:campfire_signal_fire_over_hay_block",
-            "pumpkin:empty_5x4x5",
+            "sculith:campfire_signal_fire_over_hay_block",
+            "sculith:empty_5x4x5",
             20,
             0,
             walls_stairs_and_shapes::test_campfire_signal_fire_over_hay_block,
         );
         register_function_test(
-            "pumpkin:campfire_waterlogged_extinguishes_lit",
-            "pumpkin:empty_4x4x4",
+            "sculith:campfire_waterlogged_extinguishes_lit",
+            "sculith:empty_4x4x4",
             20,
             0,
             walls_stairs_and_shapes::test_campfire_waterlogged_extinguishes_lit,
@@ -1355,85 +1356,85 @@ pub fn ensure_builtin_game_tests_registered() {
 
         // plants_and_support_blocks (12)
         register_function_test(
-            "pumpkin:cactus_breaks_when_solid_block_placed_adjacent",
-            "pumpkin:empty_5x4x5",
+            "sculith:cactus_breaks_when_solid_block_placed_adjacent",
+            "sculith:empty_5x4x5",
             20,
             0,
             plants_and_support_blocks::test_cactus_breaks_when_solid_block_placed_adjacent,
         );
         register_function_test(
-            "pumpkin:cactus_breaks_when_sand_below_removed",
-            "pumpkin:empty_5x5x5",
+            "sculith:cactus_breaks_when_sand_below_removed",
+            "sculith:empty_5x5x5",
             20,
             0,
             plants_and_support_blocks::test_cactus_breaks_when_sand_support_removed,
         );
         register_function_test(
-            "pumpkin:sugar_cane_breaks_when_water_removed",
-            "pumpkin:empty_5x4x5",
+            "sculith:sugar_cane_breaks_when_water_removed",
+            "sculith:empty_5x4x5",
             20,
             0,
             plants_and_support_blocks::test_sugar_cane_breaks_when_water_removed,
         );
         register_function_test(
-            "pumpkin:sugar_cane_tall_column_cascades_break",
-            "pumpkin:empty_5x5x5",
+            "sculith:sugar_cane_tall_column_cascades_break",
+            "sculith:empty_5x5x5",
             20,
             0,
             plants_and_support_blocks::test_sugar_cane_column_cascades_break,
         );
         register_function_test(
-            "pumpkin:torch_and_soul_torch_break_without_support",
-            "pumpkin:empty_5x4x5",
+            "sculith:torch_and_soul_torch_break_without_support",
+            "sculith:empty_5x4x5",
             20,
             0,
             plants_and_support_blocks::test_torch_and_soul_torch_break_without_support,
         );
         register_function_test(
-            "pumpkin:wall_torch_breaks_when_wall_removed",
-            "pumpkin:empty_5x4x5",
+            "sculith:wall_torch_breaks_when_wall_removed",
+            "sculith:empty_5x4x5",
             20,
             0,
             plants_and_support_blocks::test_wall_torch_breaks_when_wall_removed,
         );
         register_function_test(
-            "pumpkin:standing_lantern_breaks_when_floor_removed",
-            "pumpkin:empty_5x4x5",
+            "sculith:standing_lantern_breaks_when_floor_removed",
+            "sculith:empty_5x4x5",
             20,
             0,
             plants_and_support_blocks::test_lantern_standing_breaks_when_floor_removed,
         );
         register_function_test(
-            "pumpkin:hanging_lantern_breaks_when_ceiling_removed",
-            "pumpkin:empty_5x5x5",
+            "sculith:hanging_lantern_breaks_when_ceiling_removed",
+            "sculith:empty_5x5x5",
             20,
             0,
             plants_and_support_blocks::test_lantern_hanging_breaks_when_ceiling_removed,
         );
         register_function_test(
-            "pumpkin:lantern_on_fence_gate_breaks_when_gate_opens",
-            "pumpkin:empty_5x5x5",
+            "sculith:lantern_on_fence_gate_breaks_when_gate_opens",
+            "sculith:empty_5x5x5",
             20,
             0,
             plants_and_support_blocks::test_lantern_on_fence_gate_breaks_when_gate_opens,
         );
         register_function_test(
-            "pumpkin:cake_and_candle_cake_break_without_support",
-            "pumpkin:empty_5x4x5",
+            "sculith:cake_and_candle_cake_break_without_support",
+            "sculith:empty_5x4x5",
             20,
             0,
             plants_and_support_blocks::test_cake_and_candle_cake_break_when_floor_removed,
         );
         register_function_test(
-            "pumpkin:carpet_and_moss_carpet_break_without_support",
-            "pumpkin:empty_5x4x5",
+            "sculith:carpet_and_moss_carpet_break_without_support",
+            "sculith:empty_5x4x5",
             20,
             0,
             plants_and_support_blocks::test_carpet_and_moss_carpet_break_when_floor_removed,
         );
         register_function_test(
-            "pumpkin:pressure_plate_and_redstone_wire_break_without_support",
-            "pumpkin:empty_5x4x5",
+            "sculith:pressure_plate_and_redstone_wire_break_without_support",
+            "sculith:empty_5x4x5",
             20,
             0,
             plants_and_support_blocks::test_pressure_plate_breaks_when_floor_removed,
@@ -1441,85 +1442,85 @@ pub fn ensure_builtin_game_tests_registered() {
 
         // lamps_bulbs_and_noteblocks_extended (12)
         register_function_test(
-            "pumpkin:copper_bulb_variants_toggle_and_remember_lit",
-            "pumpkin:empty_8x4x5",
+            "sculith:copper_bulb_variants_toggle_and_remember_lit",
+            "sculith:empty_8x4x5",
             30,
             0,
             lamps_bulbs_and_noteblocks_extended::test_copper_bulb_oxidation_variants_toggle,
         );
         register_function_test(
-            "pumpkin:waxed_copper_bulb_variants_toggle_and_remember_lit",
-            "pumpkin:empty_8x4x5",
+            "sculith:waxed_copper_bulb_variants_toggle_and_remember_lit",
+            "sculith:empty_8x4x5",
             30,
             0,
             lamps_bulbs_and_noteblocks_extended::test_waxed_copper_bulb_variants_toggle,
         );
         register_function_test(
-            "pumpkin:redstone_lamp_stays_lit_while_powered",
-            "pumpkin:empty_5x4x5",
+            "sculith:redstone_lamp_stays_lit_while_powered",
+            "sculith:empty_5x4x5",
             30,
             0,
             lamps_bulbs_and_noteblocks_extended::test_redstone_lamp_stays_lit_while_powered,
         );
         register_function_test(
-            "pumpkin:note_block_instruments_rock_sand_glass_wood",
-            "pumpkin:empty_8x4x5",
+            "sculith:note_block_instruments_rock_sand_glass_wood",
+            "sculith:empty_8x4x5",
             20,
             0,
             lamps_bulbs_and_noteblocks_extended::test_note_block_instruments_basedrum_snare_hat_bass,
         );
         register_function_test(
-            "pumpkin:note_block_instruments_clay_gold_wool_ice",
-            "pumpkin:empty_8x4x5",
+            "sculith:note_block_instruments_clay_gold_wool_ice",
+            "sculith:empty_8x4x5",
             20,
             0,
             lamps_bulbs_and_noteblocks_extended::test_note_block_instruments_flute_bell_guitar_chime,
         );
         register_function_test(
-            "pumpkin:note_block_instruments_bone_iron_soul_pumpkin",
-            "pumpkin:empty_8x4x5",
+            "sculith:note_block_instruments_bone_iron_soul_pumpkin",
+            "sculith:empty_8x4x5",
             20,
             0,
             lamps_bulbs_and_noteblocks_extended::test_note_block_instruments_xylophone_iron_cowbell_didgeridoo,
         );
         register_function_test(
-            "pumpkin:note_block_instruments_emerald_hay_glowstone_default",
-            "pumpkin:empty_8x4x5",
+            "sculith:note_block_instruments_emerald_hay_glowstone_default",
+            "sculith:empty_8x4x5",
             20,
             0,
             lamps_bulbs_and_noteblocks_extended::test_note_block_instruments_bit_banjo_pling_harp,
         );
         register_function_test(
-            "pumpkin:note_block_mob_head_above_sets_instrument",
-            "pumpkin:empty_8x4x5",
+            "sculith:note_block_mob_head_above_sets_instrument",
+            "sculith:empty_8x4x5",
             20,
             0,
             lamps_bulbs_and_noteblocks_extended::test_note_block_top_mob_head_instruments,
         );
         register_function_test(
-            "pumpkin:daylight_detector_normal_and_inverted_signal",
-            "pumpkin:empty_6x4x5",
+            "sculith:daylight_detector_normal_and_inverted_signal",
+            "sculith:empty_6x4x5",
             20,
             0,
             lamps_bulbs_and_noteblocks_extended::test_daylight_detector_signal_calculation,
         );
         register_function_test(
-            "pumpkin:observer_detects_redstone_lamp_state_change",
-            "pumpkin:empty_6x4x5",
+            "sculith:observer_detects_redstone_lamp_state_change",
+            "sculith:empty_6x4x5",
             30,
             0,
             lamps_bulbs_and_noteblocks_extended::test_observer_detects_repeater_and_lamp_changes,
         );
         register_function_test(
-            "pumpkin:observer_chain_propagates_pulse",
-            "pumpkin:empty_7x4x5",
+            "sculith:observer_chain_propagates_pulse",
+            "sculith:empty_7x4x5",
             30,
             0,
             lamps_bulbs_and_noteblocks_extended::test_observer_chain_propagates_pulse,
         );
         register_function_test(
-            "pumpkin:target_block_egg_hit_emits_pulse_and_clears",
-            "pumpkin:empty_5x4x5",
+            "sculith:target_block_egg_hit_emits_pulse_and_clears",
+            "sculith:empty_5x4x5",
             40,
             0,
             lamps_bulbs_and_noteblocks_extended::test_target_block_arrow_hit_20_tick_pulse,
@@ -1527,85 +1528,85 @@ pub fn ensure_builtin_game_tests_registered() {
 
         // rails_and_fluids_extended (12)
         register_function_test(
-            "pumpkin:powered_rail_deenergizes_beyond_8_blocks",
-            "pumpkin:empty_3x4x12",
+            "sculith:powered_rail_deenergizes_beyond_8_blocks",
+            "sculith:empty_3x4x12",
             20,
             0,
             rails_and_fluids_extended::test_powered_rail_deenergizes_beyond_8_blocks,
         );
         register_function_test(
-            "pumpkin:activator_rail_deenergizes_beyond_8_blocks",
-            "pumpkin:empty_3x4x12",
+            "sculith:activator_rail_deenergizes_beyond_8_blocks",
+            "sculith:empty_3x4x12",
             20,
             0,
             rails_and_fluids_extended::test_activator_rail_deenergizes_beyond_8_blocks,
         );
         register_function_test(
-            "pumpkin:powered_rail_bidirectional_boost_from_center",
-            "pumpkin:empty_3x4x11",
+            "sculith:powered_rail_bidirectional_boost_from_center",
+            "sculith:empty_3x4x11",
             20,
             0,
             rails_and_fluids_extended::test_powered_rail_bidirectional_boost_from_center,
         );
         register_function_test(
-            "pumpkin:detector_rail_powers_adjacent_powered_rail",
-            "pumpkin:empty_5x4x6",
+            "sculith:detector_rail_powers_adjacent_powered_rail",
+            "sculith:empty_5x4x6",
             20,
             0,
             rails_and_fluids_extended::test_detector_rail_powers_adjacent_powered_rail,
         );
         register_function_test(
-            "pumpkin:detector_rail_activates_on_chest_minecart",
-            "pumpkin:empty_5x4x5",
+            "sculith:detector_rail_activates_on_chest_minecart",
+            "sculith:empty_5x4x5",
             20,
             0,
             rails_and_fluids_extended::test_detector_rail_comparator_reads_chest_minecart,
         );
         register_function_test(
-            "pumpkin:rail_breaks_when_supporting_block_removed",
-            "pumpkin:empty_5x4x5",
+            "sculith:rail_breaks_when_supporting_block_removed",
+            "sculith:empty_5x4x5",
             20,
             0,
             rails_and_fluids_extended::test_rail_breaks_when_support_block_removed,
         );
         register_function_test(
-            "pumpkin:water_flows_horizontally_to_neighbors",
-            "pumpkin:empty_6x4x6",
+            "sculith:water_flows_horizontally_to_neighbors",
+            "sculith:empty_6x4x6",
             20,
             0,
             rails_and_fluids_extended::test_water_flows_horizontally_and_decreases_level,
         );
         register_function_test(
-            "pumpkin:water_flows_downward_into_hole",
-            "pumpkin:empty_5x4x5",
+            "sculith:water_flows_downward_into_hole",
+            "sculith:empty_5x4x5",
             20,
             0,
             rails_and_fluids_extended::test_water_falls_downward_into_basin,
         );
         register_function_test(
-            "pumpkin:lava_source_turned_to_obsidian_by_water",
-            "pumpkin:empty_6x4x5",
+            "sculith:lava_source_turned_to_obsidian_by_water",
+            "sculith:empty_6x4x5",
             20,
             0,
             rails_and_fluids_extended::test_lava_meets_flowing_water_forms_cobblestone,
         );
         register_function_test(
-            "pumpkin:water_flow_breaks_redstone_torch",
-            "pumpkin:empty_5x4x5",
+            "sculith:water_flow_breaks_redstone_torch",
+            "sculith:empty_5x4x5",
             20,
             0,
             rails_and_fluids_extended::test_water_breaks_torch_and_carpet_in_path,
         );
         register_function_test(
-            "pumpkin:sponge_absorbs_multi_block_water_pool",
-            "pumpkin:empty_5x4x5",
+            "sculith:sponge_absorbs_multi_block_water_pool",
+            "sculith:empty_5x4x5",
             20,
             0,
             rails_and_fluids_extended::test_water_meets_lava_source_forms_obsidian,
         );
         register_function_test(
-            "pumpkin:sponge_does_not_absorb_lava",
-            "pumpkin:empty_5x4x5",
+            "sculith:sponge_does_not_absorb_lava",
+            "sculith:empty_5x4x5",
             20,
             0,
             rails_and_fluids_extended::test_sponge_ignores_lava_and_stays_dry,
@@ -1613,82 +1614,83 @@ pub fn ensure_builtin_game_tests_registered() {
 
         // commands_and_entities_extended (11)
         register_function_test(
-            "pumpkin:impulse_command_block_setblock_on_power",
-            "pumpkin:empty_5x4x5",
+            "sculith:impulse_command_block_setblock_on_power",
+            "sculith:empty_5x4x5",
             20,
             0,
             commands_and_entities_extended::test_command_block_impulse_setblock,
         );
         register_function_test(
-            "pumpkin:chain_command_block_three_stage_pipeline",
-            "pumpkin:empty_7x4x5",
+            "sculith:chain_command_block_three_stage_pipeline",
+            "sculith:empty_7x4x5",
             20,
             0,
             commands_and_entities_extended::test_command_block_chain_three_stages,
         );
         register_function_test(
-            "pumpkin:conditional_chain_command_block_skips_on_failure",
-            "pumpkin:empty_6x4x5",
+            "sculith:conditional_chain_command_block_skips_on_failure",
+            "sculith:empty_6x4x5",
             20,
             0,
             commands_and_entities_extended::test_command_block_unconditional_vs_conditional,
         );
         register_function_test(
-            "pumpkin:auto_command_block_executes_without_redstone",
-            "pumpkin:empty_5x4x5",
+            "sculith:auto_command_block_executes_without_redstone",
+            "sculith:empty_5x4x5",
             20,
             0,
             commands_and_entities_extended::test_command_block_auto_executes_on_placement,
         );
         register_function_test(
-            "pumpkin:falling_gravel_and_red_sand_land",
-            "pumpkin:empty_5x6x5",
+            "sculith:falling_gravel_and_red_sand_land",
+            "sculith:empty_5x6x5",
             60,
             0,
             commands_and_entities_extended::test_falling_gravel_and_red_sand_land,
         );
         register_function_test(
-            "pumpkin:falling_concrete_powder_and_anvil_land",
-            "pumpkin:empty_5x6x5",
+            "sculith:falling_concrete_powder_and_anvil_land",
+            "sculith:empty_5x6x5",
             60,
             0,
             commands_and_entities_extended::test_falling_concrete_powder_solidifies_in_water,
         );
         register_function_test(
-            "pumpkin:tnt_primed_by_redstone_torch",
-            "pumpkin:empty_5x4x5",
+            "sculith:tnt_primed_by_redstone_torch",
+            "sculith:empty_5x4x5",
             20,
             0,
             commands_and_entities_extended::test_tnt_primed_by_redstone_torch_and_wire,
         );
         register_function_test(
-            "pumpkin:snow_golem_horizontal_pattern_spawns",
-            "pumpkin:empty_6x4x5",
+            "sculith:snow_golem_horizontal_pattern_spawns",
+            "sculith:empty_6x4x5",
             20,
             0,
             commands_and_entities_extended::test_snow_golem_horizontal_pattern_spawns,
         );
         register_function_test(
-            "pumpkin:iron_golem_pattern_clears_all_four_blocks",
-            "pumpkin:empty_5x5x5",
+            "sculith:iron_golem_pattern_clears_all_four_blocks",
+            "sculith:empty_5x5x5",
             20,
             0,
             commands_and_entities_extended::test_iron_golem_clears_all_four_pattern_blocks,
         );
         register_function_test(
-            "pumpkin:different_item_entities_do_not_merge",
-            "pumpkin:empty_4x4x4",
+            "sculith:different_item_entities_do_not_merge",
+            "sculith:empty_4x4x4",
             40,
             0,
             commands_and_entities_extended::test_item_entities_different_types_do_not_merge,
         );
         register_function_test(
-            "pumpkin:item_entities_stack_up_to_combined_count",
-            "pumpkin:empty_5x6x5",
+            "sculith:item_entities_stack_up_to_combined_count",
+            "sculith:empty_5x6x5",
             60,
             0,
             commands_and_entities_extended::test_falling_anvil_lands_and_preserves_block,
         );
+        register_builtin_test_aliases(BUILTIN_TEST_IDS);
     });
 }
 

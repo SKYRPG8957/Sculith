@@ -674,7 +674,7 @@ mod tests {
         };
         vec![
             BedrockRecipe::Shaped(BedrockShapedRecipe {
-                recipe_id: "pumpkin:test_shaped".to_string(),
+                recipe_id: "sculith:test_shaped".to_string(),
                 width: VarInt(1),
                 height: VarInt(1),
                 input: vec![ItemDescriptorCount::tag("minecraft:planks".to_string())],
@@ -687,7 +687,7 @@ mod tests {
                 recipe_network_id: VarUInt(dynamic_net_id),
             }),
             BedrockRecipe::Shapeless(BedrockShapelessRecipe {
-                recipe_id: "pumpkin:test_shapeless".to_string(),
+                recipe_id: "sculith:test_shapeless".to_string(),
                 input: vec![ItemDescriptorCount::item("minecraft:stick".to_string(), 0)],
                 output: vec![output_item(1)],
                 uuid: Uuid::from_u128(2),

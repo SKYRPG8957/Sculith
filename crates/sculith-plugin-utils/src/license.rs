@@ -4,8 +4,8 @@
 use crate::http::HttpError;
 #[cfg(feature = "license")]
 use crate::{
-    http::HttpClient,
-    models::{CheckLicenseResponse, LicenseLease, LicenseStatus, PumpkinMetadata},
+    http::{HttpClient, configured_marketplace_url},
+    models::{CheckLicenseResponse, LicenseLease, LicenseStatus, MarketplaceMetadata},
 };
 #[cfg(feature = "license")]
 use std::{
@@ -110,7 +110,7 @@ impl LicenseChecker {
     #[must_use]
     pub fn evaluate_license(
         &self,
-        metadata: &PumpkinMetadata,
+        metadata: &MarketplaceMetadata,
         grace_period_days: u32,
     ) -> LicenseStatus {
         // Free/Open-Source plugins are always valid
@@ -163,7 +163,7 @@ impl LicenseChecker {
     /// Returns `LicenseError` if the HTTP request fails or no license key is available.
     pub fn check_license_online(
         &self,
-        metadata: &PumpkinMetadata,
+        metadata: &MarketplaceMetadata,
         license_key_override: Option<&str>,
     ) -> Result<CheckLicenseResponse, LicenseError> {
         let license_key = license_key_override
@@ -174,14 +174,14 @@ impl LicenseChecker {
                 )
             })?;
 
+        let base = configured_marketplace_url(&metadata.marketplace_url)?;
         let url = format!(
-            "{}/api/v1/rest/check-license?plugin_name={}&license_key={}",
-            metadata.marketplace_url.trim_end_matches('/'),
+            "{base}/api/v1/rest/check-license?plugin_name={}&license_key={}",
             urlencoding(&metadata.plugin_name),
             urlencoding(license_key),
         );
 
-        debug!("Checking license online at {url}");
+        debug!(plugin = %metadata.plugin_name, issuer = base, "Checking license online");
 
         let response_str = self.http_client.get(&url)?;
         let check_response: CheckLicenseResponse = serde_json::from_str(&response_str)?;

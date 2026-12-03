@@ -711,7 +711,7 @@ mod tests {
     #[test]
     fn load_from_directory_structure() {
         let temp_dir =
-            std::env::temp_dir().join(format!("pumpkin_trade_test_{}", rand::random::<u64>()));
+            std::env::temp_dir().join(format!("sculith_trade_test_{}", rand::random::<u64>()));
         let trade_set_dir = temp_dir.join("trade_set").join("cleric");
         let tag_dir = temp_dir.join("tags").join("villager_trade").join("cleric");
         let trade_dir = temp_dir.join("villager_trade").join("cleric").join("1");

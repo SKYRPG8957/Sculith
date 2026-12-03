@@ -296,9 +296,6 @@ fn resolve_permission_node(
     name: &str,
 ) -> Option<String> {
     let name = dispatcher.primary_command_name(name);
-    if name == "sculith" {
-        return Some(sculith::PERMISSION.to_owned());
-    }
     for namespace in ["minecraft", "sculith", "pumpkin"] {
         let candidate = format!("{namespace}:command.{name}");
         if registry.get_permission(&candidate).is_some() {
@@ -482,5 +479,45 @@ mod override_tests {
         assert!(dispatcher.has_command("version"));
         assert_eq!(dispatcher.primary_command_name("version"), "sculith");
         assert!(!dispatcher.has_command("ver"));
+    }
+
+    #[test]
+    fn command_overrides_find_registered_sculith_permissions() -> Result<(), String> {
+        let mut commands = CommandsConfig::default();
+        permission(&mut commands, "version", PermissionLvl::Two);
+        permission(&mut commands, "plugin", PermissionLvl::Four);
+        permission(&mut commands, "plugins", PermissionLvl::Zero);
+        permission(&mut commands, "tps", PermissionLvl::One);
+
+        let manager = PermissionManager::new();
+        let _dispatcher = default_dispatcher(&manager, &commands);
+        let registered = manager.registry.get_permissions();
+        for (node, expected) in [
+            (
+                "sculith:command.sculith",
+                PermissionDefault::Op(PermissionLvl::Two),
+            ),
+            (
+                "sculith:command.plugin",
+                PermissionDefault::Op(PermissionLvl::Four),
+            ),
+            ("sculith:command.plugins", PermissionDefault::Allow),
+            (
+                "sculith:command.tps",
+                PermissionDefault::Op(PermissionLvl::One),
+            ),
+        ] {
+            let permission = registered
+                .iter()
+                .find(|entry| entry.node == node)
+                .ok_or_else(|| format!("Missing registered permission {node}"))?;
+            assert_eq!(permission.default, expected);
+        }
+        assert!(
+            registered
+                .iter()
+                .all(|entry| !entry.node.starts_with("pumpkin:command."))
+        );
+        Ok(())
     }
 }

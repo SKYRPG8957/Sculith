@@ -27,7 +27,6 @@ use sculith_data::data_component_impl::combat::{Modifier, Operation};
 use sculith_data::data_component_impl::{
     AttributeModifiersImpl, CustomNameImpl, EnchantmentsImpl, LoreImpl, MAX_ENCHANTMENT_LEVEL,
 };
-use sculith_nbt::tag::NbtTag;
 use sculith_protocol::codec::data_component::{deserialize, serialize};
 use std::borrow::Cow;
 
@@ -497,22 +496,13 @@ impl HostItemStackWithStore<PluginHostState> for HasSelf<PluginHostState> {
     ) -> wasmtime::Result<Vec<WitCustomEnchantmentValue>> {
         let stack = accessor.get_res(&res)?;
         let stack = stack.lock().await;
-        let mut result = Vec::new();
-
-        if let Some(compound) = stack.custom_data_compound()
-            && let Some(pumpkin_encs) = compound
-                .get("pumpkin:enchantments")
-                .and_then(NbtTag::extract_compound)
-        {
-            for (k, v) in &pumpkin_encs.child_tags {
-                if let Some(lvl) = v.extract_int() {
-                    result.push(WitCustomEnchantmentValue {
-                        enchantment_id: k.to_string(),
-                        level: (lvl.max(1)) as u32,
-                    });
-                }
-            }
-        }
+        let mut result: Vec<_> = stack
+            .stored_custom_enchantments()
+            .map(|(id, level)| WitCustomEnchantmentValue {
+                enchantment_id: id.to_owned(),
+                level,
+            })
+            .collect();
 
         if let Some((_, Some(data))) = stack
             .patch
@@ -542,15 +532,7 @@ impl HostItemStackWithStore<PluginHostState> for HasSelf<PluginHostState> {
         let stack = accessor.get_res(&res)?;
         let mut stack = stack.lock().await;
 
-        if level == 0 {
-            stack.remove_custom_data("pumpkin:enchantments", &enchantment_id);
-        } else {
-            stack.set_custom_data(
-                "pumpkin:enchantments",
-                &enchantment_id,
-                NbtTag::Int(level as i32),
-            );
-        }
+        stack.set_stored_custom_enchantment_level(&enchantment_id, level);
 
         if let Some(vanilla) = super::enchantment::find_vanilla_enchantment(&enchantment_id) {
             let mut current_encs = if let Some((_, Some(data))) = stack
@@ -600,7 +582,7 @@ impl HostItemStackWithStore<PluginHostState> for HasSelf<PluginHostState> {
         let stack = accessor.get_res(&res)?;
         let mut stack = stack.lock().await;
 
-        stack.remove_custom_data("pumpkin:enchantments", &enchantment_id);
+        stack.set_stored_custom_enchantment_level(&enchantment_id, 0);
 
         if let Some(vanilla) = super::enchantment::find_vanilla_enchantment(&enchantment_id)
             && let Some((_, Some(data))) = stack
@@ -625,10 +607,8 @@ impl HostItemStackWithStore<PluginHostState> for HasSelf<PluginHostState> {
         let stack = accessor.get_res(&res)?;
         let stack = stack.lock().await;
 
-        if let Some(NbtTag::Int(level)) =
-            stack.get_custom_data("pumpkin:enchantments", &enchantment_id)
-        {
-            return Ok(Some(level.max(1) as u32));
+        if let Some(level) = stack.stored_custom_enchantment_level(&enchantment_id) {
+            return Ok(Some(level));
         }
 
         if let Some(vanilla) = super::enchantment::find_vanilla_enchantment(&enchantment_id)
@@ -656,7 +636,7 @@ impl HostItemStackWithStore<PluginHostState> for HasSelf<PluginHostState> {
         let stack = accessor.get_res(&res)?;
         let stack = stack.lock().await;
 
-        if stack.has_custom_data("pumpkin:enchantments", &enchantment_id) {
+        if stack.has_stored_custom_enchantment(&enchantment_id) {
             return Ok(true);
         }
 

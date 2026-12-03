@@ -133,7 +133,7 @@ pub struct PluginHostState {
     pub server: Option<Arc<Server>>,
     pub permissions: Vec<String>,
     pub name: Option<String>,
-    pub marketplace_metadata: Option<crate::signature::PumpkinMetadata>,
+    pub marketplace_metadata: Option<crate::signature::MarketplaceMetadata>,
 }
 
 impl Default for PluginHostState {

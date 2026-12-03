@@ -1,18 +1,9 @@
-# Upstream
+# Source attribution
 
-This server is a fork of [Pumpkin-MC/Pumpkin](https://github.com/Pumpkin-MC/Pumpkin),
-based on commit `87f8822ac36da62102350977be2f62f155a303dc` (2026-11-17).
-The upstream history, GPL-3.0 license, copyright notices and individual plugin
-SDK licenses are retained.
-
-Sculith changes start after that commit. The initial changes repair Bedrock
-input-carried block use and Java 26.3 world serialization, set the executable and discovery name to Sculith, and
-disable upstream telemetry, update notifications and distribution workflows by
-default. Sculith uses its own engine crate names and server settings. The
-configuration loader can migrate existing Pumpkin settings.
-
-This branch is independently maintained. Report Sculith issues to
-https://github.com/SKYRPG8957/Sculith/issues.
+Sculith contains code from Pumpkin-MC/Pumpkin, revision
+`87f8822ac36da62102350977be2f62f155a303dc`. Sculith contributors began modifying
+that source on 2026-11-17. The server source is licensed under GPL-3.0, and the
+plugin SDK crates are dual-licensed under MIT OR Apache-2.0. [Upstream revision](https://github.com/Pumpkin-MC/Pumpkin/commit/87f8822ac36da62102350977be2f62f155a303dc) · [Server license](LICENSE)
 
 Bedrock terrain import uses the MIT-licensed pure Rust LevelDB implementation
 from bedrock-crustaceans, also used by bedrock-rs.
@@ -36,3 +27,7 @@ Bedrock command block editing uses the same editor container type and window
 as Allay's command block screen. Cow appearance follows the property order in
 the BDS protocol 2225 property definition and Mojang's model selection.
 [Allay source](https://github.com/AllayMC/Allay/tree/426e401417d3c7a79dd02f15861c6d8d4311ae3d) · [Bedrock cow model definition](https://github.com/Mojang/bedrock-samples/blob/v1.26.60.5/resource_pack/entity/cow.entity.json#L39-L47)
+
+## Registry data
+
+The registry extractor produces vanilla input tables for the Sculith code generator. [Extractor source](https://github.com/Pumpkin-MC/Extractor)

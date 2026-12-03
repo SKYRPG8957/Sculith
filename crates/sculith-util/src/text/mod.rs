@@ -1417,7 +1417,7 @@ impl TextComponent {
     /// Creates a new text component with a custom translation key.
     ///
     /// # Arguments
-    /// - `namespace` – The namespace for the translation (e.g. "pumpkinplus").
+    /// - `namespace` – The namespace for the translation (e.g. `sculith`).
     /// - `key` – The translation key within the namespace.
     /// - `locale` – The locale to use for translation.
     /// - `with` – The substitution parameters for the translation.
@@ -2161,7 +2161,7 @@ pub enum TextContent {
     /// before serialization using `to_translated()`.
     #[serde(skip)]
     Custom {
-        /// The full translation key with namespace (e.g. "pumpkinplus:some.text").
+        /// The full translation key with namespace (e.g. `sculith:some.text`).
         key: Cow<'static, str>,
         /// The locale to use for translation.
         locale: Locale,
