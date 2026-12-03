@@ -1658,7 +1658,7 @@ mod tests {
             custom.put_int("example:counter", value);
             source.root_tag.put_compound(tag, custom);
 
-            let chunk = ChunkData::internal_from_bytes(&source.write(), position)?;
+            let chunk = ChunkData::internal_from_bytes(&source.clone().write(), position)?;
             let bytes = chunk.internal_to_bytes();
             let mut cursor = std::io::Cursor::new(bytes.as_ref());
             let mut reader = sculith_nbt::deserializer::NbtReadHelperJava::new(&mut cursor);
