@@ -1,3 +1,6 @@
+use std::sync::LazyLock;
+
+use sculith_data::Advancement;
 use sculith_protocol::bedrock::client::SoftEnumData;
 use sculith_protocol::java::client::play::ArgumentType;
 
@@ -5,6 +8,16 @@ use crate::command::CommandSource;
 use crate::data::datapack::DatapackManager;
 use crate::server::tag_completions::TAG_VALUES_ENUM_NAME;
 use crate::world::scoreboard::ScoreboardCompletion;
+
+static ADVANCEMENT_CRITERIA: LazyLock<Vec<String>> = LazyLock::new(|| {
+    let mut choices: Vec<_> = Advancement::get_advancements_list()
+        .iter()
+        .flat_map(|advancement| advancement.criteria.iter().copied())
+        .collect();
+    choices.sort_unstable();
+    choices.dedup();
+    choices.into_iter().map(str::to_owned).collect()
+});
 
 pub(super) const fn completion(argument: &ArgumentType) -> Option<ScoreboardCompletion> {
     match argument {
@@ -31,6 +44,7 @@ pub(super) fn scoreboard_choices(source: &CommandSource) -> Vec<SoftEnumData> {
 pub(super) enum Catalog {
     Function,
     Advancement,
+    AdvancementCriteria,
     Recipe,
     LootTable,
     DamageType,
@@ -63,6 +77,7 @@ impl Catalog {
         match self {
             Self::Function => "FunctionName",
             Self::Advancement => "SculithAdvancements",
+            Self::AdvancementCriteria => "SculithAdvancementCriteria",
             Self::Recipe => "UnlockableRecipeValues",
             Self::LootTable => "SculithLootTables",
             Self::DamageType => "DamageType",
@@ -80,10 +95,18 @@ impl Catalog {
             }),
             // The command resolves the built-in advancement registry. Datapack
             // advancement progress is not currently addressable through this argument.
-            Self::Advancement => sculith_data::Advancement::get_identifier_list()
+            Self::Advancement => Advancement::get_identifier_list()
                 .iter()
                 .map(ToString::to_string)
                 .collect(),
+            Self::AdvancementCriteria => {
+                // A Bedrock soft enum is shared by both grant and revoke. The command
+                // checks the selected advancement's criteria when it runs.
+                return SoftEnumData {
+                    enum_name,
+                    enum_options: ADVANCEMENT_CRITERIA.clone(),
+                };
+            }
             Self::Recipe => server.map_or_else(Vec::new, |server| {
                 server.recipe_manager.command_recipe_ids()
             }),

@@ -12,9 +12,10 @@ use std::sync::Arc;
 use crate::command::{
     CommandSource,
     argument_types::{tag_name::TagNameArgumentType, template::TemplateNameArgumentType},
+    commands::AdvancementCriterionArgumentType,
     node::{
         Redirection,
-        attached::{AttachedNode, NodeId},
+        attached::{ArgumentAttachedNode, AttachedNode, NodeId},
         dispatcher::CommandDispatcher,
         tree::ROOT_NODE_ID,
     },
@@ -183,8 +184,9 @@ const BEDROCK_MAX_CHAIN_RELATIONSHIPS: usize = 32;
 const TIME_SUFFIXES: [&str; 3] = ["t", "s", "d"];
 const TICKS_POSTFIX: u32 = arg_flags::ARG_FLAG_POSTFIX;
 const TEXT_PARAMETER: u32 = arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_STRING;
-// Builder-only marker. Strip it before writing the catalog.
+// Builder-only markers. Strip them before writing the catalog.
 const SCORE_HOLDER_ALTERNATIVE: u8 = 0x80;
+const ADVANCEMENT_CRITERION_ALTERNATIVE: u8 = 0x40;
 const TIME_ALTERNATIVES: [u32; 4] = [
     arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_INT,
     TICKS_POSTFIX | 1,
@@ -361,7 +363,18 @@ fn build_bedrock_catalog(
                 }
             }
         }
-        add_score_holder_overloads(&mut overloads, &mut ctx);
+        add_completion_overloads(
+            &mut overloads,
+            &mut ctx,
+            SCORE_HOLDER_ALTERNATIVE,
+            dynamic::Catalog::ScoreHolders,
+        );
+        add_completion_overloads(
+            &mut overloads,
+            &mut ctx,
+            ADVANCEMENT_CRITERION_ALTERNATIVE,
+            dynamic::Catalog::AdvancementCriteria,
+        );
 
         commands.push(CommandData {
             name,
@@ -453,19 +466,24 @@ fn expand_parameter_overloads<'a>(
     true
 }
 
-fn add_score_holder_overloads(overloads: &mut Vec<OverloadData>, ctx: &mut BuilderContext<'_>) {
+fn add_completion_overloads(
+    overloads: &mut Vec<OverloadData>,
+    ctx: &mut BuilderContext<'_>,
+    marker: u8,
+    catalog: dynamic::Catalog,
+) {
     if overloads
         .iter()
         .flat_map(|overload| &overload.parameter_data)
-        .all(|param| param.options & SCORE_HOLDER_ALTERNATIVE == 0)
+        .all(|param| param.options & marker == 0)
     {
         return;
     }
     let soft_enum_start = ctx.soft_enums.len();
-    let holder = [bedrock_catalog_symbol(ctx, dynamic::Catalog::ScoreHolders)];
+    let choice = [bedrock_catalog_symbol(ctx, catalog)];
     if !expand_parameter_overloads(overloads, |param| {
-        if param.options & SCORE_HOLDER_ALTERNATIVE != 0 {
-            &holder
+        if param.options & marker != 0 {
+            &choice
         } else {
             &[]
         }
@@ -477,7 +495,7 @@ fn add_score_holder_overloads(overloads: &mut Vec<OverloadData>, ctx: &mut Build
         .iter_mut()
         .flat_map(|overload| &mut overload.parameter_data)
     {
-        param.options &= !SCORE_HOLDER_ALTERNATIVE;
+        param.options &= !marker;
     }
 }
 
@@ -703,35 +721,7 @@ fn collect_overloads_from_attached(
                 params.push(bedrock_literal_parameter(&cmd.meta.literal, ctx));
             }
             AttachedNode::Argument(arg) => {
-                let argument = &arg.meta.argument_type;
-                if argument.as_any().is::<TagNameArgumentType>()
-                    && supports_current_bedrock_catalog(ctx.source)
-                {
-                    params.push(ParamData {
-                        name: arg.meta.name.to_string(),
-                        parse_symbol: bedrock_catalog_symbol(ctx, dynamic::Catalog::TagValues),
-                        is_optional: false,
-                        options: 0,
-                    });
-                } else {
-                    let catalog = if matches!(
-                        argument.override_suggestion_providers(),
-                        Some(SuggestionProviders::AvailableSounds)
-                    ) {
-                        Some(("SoundEvent", sound_event_choices()))
-                    } else if argument.as_any().is::<TemplateNameArgumentType>() {
-                        Some(("StructureTemplate", registry::structure_templates()))
-                    } else {
-                        None
-                    };
-                    append_bedrock_argument(
-                        &mut params,
-                        &arg.meta.name,
-                        &argument.client_side_parser(),
-                        catalog,
-                        ctx,
-                    );
-                }
+                append_attached_bedrock_argument(&mut params, arg, ctx);
             }
             AttachedNode::Root(_) => continue,
         }
@@ -780,6 +770,52 @@ fn collect_overloads_from_attached(
             }
         }
     }
+}
+
+fn append_attached_bedrock_argument(
+    params: &mut Vec<ParamData>,
+    arg: &ArgumentAttachedNode,
+    ctx: &mut BuilderContext<'_>,
+) {
+    let argument = &arg.meta.argument_type;
+    if argument.as_any().is::<TagNameArgumentType>() && supports_current_bedrock_catalog(ctx.source)
+    {
+        params.push(ParamData {
+            name: arg.meta.name.to_string(),
+            parse_symbol: bedrock_catalog_symbol(ctx, dynamic::Catalog::TagValues),
+            is_optional: false,
+            options: 0,
+        });
+        return;
+    }
+    if argument.as_any().is::<AdvancementCriterionArgumentType>()
+        && supports_current_bedrock_catalog(ctx.source)
+    {
+        params.push(ParamData {
+            name: arg.meta.name.to_string(),
+            parse_symbol: bedrock_param_type(&argument.client_side_parser(), ctx),
+            is_optional: false,
+            options: ADVANCEMENT_CRITERION_ALTERNATIVE,
+        });
+        return;
+    }
+    let catalog = if matches!(
+        argument.override_suggestion_providers(),
+        Some(SuggestionProviders::AvailableSounds)
+    ) {
+        Some(("SoundEvent", sound_event_choices()))
+    } else if argument.as_any().is::<TemplateNameArgumentType>() {
+        Some(("StructureTemplate", registry::structure_templates()))
+    } else {
+        None
+    };
+    append_bedrock_argument(
+        params,
+        &arg.meta.name,
+        &argument.client_side_parser(),
+        catalog,
+        ctx,
+    );
 }
 
 fn supports_current_bedrock_catalog(source: &CommandSource) -> bool {
@@ -1306,6 +1342,46 @@ mod tests {
         Ok(())
     }
 
+    fn assert_advancement_criteria(stock: &CAvailableCommands, projected: bool) -> io::Result<()> {
+        let raw = arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_RAW_TEXT;
+        let mut expected = BTreeSet::from([("grant", raw), ("revoke", raw)]);
+        let catalog = stock
+            .soft_enums
+            .iter()
+            .enumerate()
+            .find(|(_, data)| data.enum_name == dynamic::Catalog::AdvancementCriteria.name());
+        assert_eq!(catalog.is_some(), projected);
+        if let Some((index, data)) = catalog {
+            let builtins: BTreeSet<_> = sculith_data::Advancement::get_advancements_list()
+                .iter()
+                .flat_map(|advancement| advancement.criteria.iter().copied())
+                .collect();
+            assert!(builtins.contains("minecraft:blaze"));
+            assert!(data.enum_options.iter().map(String::as_str).eq(builtins));
+            let symbol = arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_SOFT_ENUM | index as u32;
+            expected.extend([("grant", symbol), ("revoke", symbol)]);
+        }
+
+        let mut actual = BTreeSet::new();
+        for overload in &advertised(stock, "advancement")?.overloads {
+            let [action, _, mode, id, criterion] = overload.parameter_data.as_slice() else {
+                continue;
+            };
+            assert_eq!(criterion.name, "criterion");
+            assert_eq!(id.name, "advancement");
+            assert_eq!(choices(stock, mode.parse_symbol), BTreeSet::from(["only"]));
+            assert_eq!(
+                choices(stock, action.parse_symbol),
+                BTreeSet::from([action.name.as_str()])
+            );
+            assert!(!criterion.is_optional);
+            assert_eq!(criterion.options, 0);
+            assert!(actual.insert((action.name.as_str(), criterion.parse_symbol)));
+        }
+        assert_eq!(actual, expected);
+        Ok(())
+    }
+
     fn assert_tag_suggestions(
         stock: &CAvailableCommands,
         supports_tag_values: bool,
@@ -1544,6 +1620,7 @@ mod tests {
         assert_sound_and_slot_choices(stock)?;
         assert_place_choices(stock)?;
         assert_dynamic_choices(stock)?;
+        assert_advancement_criteria(stock, true)?;
         assert_tag_suggestions(stock, true)?;
         assert_score_holder_targets(stock)?;
         Ok(())
@@ -1642,6 +1719,7 @@ mod tests {
             .protocol_version
             .store(previous_protocol, std::sync::atomic::Ordering::Relaxed);
         assert_tag_suggestions(&legacy, false)?;
+        assert_advancement_criteria(&legacy, false)?;
         assert!(
             !legacy
                 .soft_enums
@@ -1671,7 +1749,7 @@ mod tests {
             member_catalog
                 .commands
                 .iter()
-                .all(|command| command.name != "give" && command.name != "tag")
+                .all(|command| !matches!(command.name.as_str(), "give" | "tag" | "advancement"))
         );
         assert!(
             member_catalog

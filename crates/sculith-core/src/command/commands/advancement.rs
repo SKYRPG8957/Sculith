@@ -1,4 +1,5 @@
 use crate::command::argument_builder::{ArgumentBuilder, argument, command, literal};
+use crate::command::argument_types::argument_type::{ArgumentType, JavaClientArgumentType};
 use crate::command::argument_types::core::string::StringArgumentType;
 use crate::command::argument_types::entity::EntityArgumentType;
 use crate::command::argument_types::resource_key::{ADVANCEMENT_REGISTRY, ResourceKeyArgument};
@@ -8,6 +9,7 @@ use crate::command::errors::command_syntax_error::CommandSyntaxError;
 use crate::command::errors::error_types::CommandErrorType;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
+use crate::command::string_reader::StringReader;
 use crate::command::suggestion::provider::{SuggestionProvider, SuggestionProviderResult};
 use crate::command::suggestion::suggestions::SuggestionsBuilder;
 use crate::entity::EntityBase;
@@ -553,6 +555,25 @@ impl CommandExecutor for AdvancementExecutor {
     }
 }
 
+/// Identifies the advancement criterion argument in client command catalogs.
+pub(crate) struct AdvancementCriterionArgumentType;
+
+impl ArgumentType<CommandSource> for AdvancementCriterionArgumentType {
+    type Item = String;
+
+    fn parse(&self, reader: &mut StringReader) -> Result<Self::Item, CommandSyntaxError> {
+        ArgumentType::<CommandSource>::parse(&StringArgumentType::GreedyPhrase, reader)
+    }
+
+    fn client_side_parser(&self) -> JavaClientArgumentType {
+        ArgumentType::<CommandSource>::client_side_parser(&StringArgumentType::GreedyPhrase)
+    }
+
+    fn examples(&self) -> Vec<String> {
+        ArgumentType::<CommandSource>::examples(&StringArgumentType::GreedyPhrase)
+    }
+}
+
 /// suggest the corresponding criterion of the specified advancement
 struct CriterionSuggestionProvider;
 
@@ -612,7 +633,7 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
                                     mode: Mode::Only,
                                 })
                                 .then(
-                                    argument(ARG_CRITERION, StringArgumentType::GreedyPhrase)
+                                    argument(ARG_CRITERION, AdvancementCriterionArgumentType)
                                         .suggests(CriterionSuggestionProvider)
                                         .executes(OnlyAdvancementCriterionExecutor {
                                             action: $action,

@@ -7,6 +7,7 @@ use sculith_util::{
 use tracing::{info, warn};
 
 mod advancement;
+pub(crate) use advancement::AdvancementCriterionArgumentType;
 mod attribute;
 mod ban;
 mod banip;
