@@ -116,6 +116,9 @@ sculith.toml
 pumpkin.toml
 nethernet-key.der
 .pumpkin-server-id
+/.sculith/identity.key
+/.pumpkin/identity.key
+/telemetry_key.bin
 
 
 *.local.nbt

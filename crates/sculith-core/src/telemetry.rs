@@ -1,3 +1,5 @@
+use std::fs::{self, File};
+use std::io::{self, ErrorKind, Read, Write};
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -19,7 +21,10 @@ pub const MAX_TELEMETRY_PLAYERS: usize = 500;
 pub const MAX_COMPLETED_SESSIONS_PER_HEARTBEAT: usize = 1000;
 
 /// Filename used to persist the telemetry identity key across restarts.
-pub const IDENTITY_KEY_PATH: &str = ".pumpkin/identity.key";
+pub const IDENTITY_KEY_PATH: &str = ".sculith/identity.key";
+
+const LEGACY_IDENTITY_KEY_PATH: &str = ".pumpkin/identity.key";
+const SERVER_TYPE: &str = "sculith";
 
 /// Fallback filename used to persist the telemetry identity key across restarts.
 pub const FALLBACK_IDENTITY_KEY_PATH: &str = "telemetry_key.bin";
@@ -205,7 +210,7 @@ impl TelemetrySessionTracker {
         (raw, wire)
     }
 
-    /// Non-destructively clones buffered completed sessions (used by `/pumpkin link`).
+    /// Clones buffered completed sessions without draining them.
     pub fn peek_completed(&self, player_salt: &[u8; 32]) -> Vec<PlayerTelemetryInfo> {
         let guard = self
             .completed
@@ -281,7 +286,7 @@ impl TelemetrySessionTracker {
 /// The telemetry heartbeat payload transmitted to the backend.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct HeartbeatPayload {
-    /// The server software implementation type (e.g. "pumpkin").
+    /// The server software implementation type.
     pub server_type: String,
     /// The Pumpkin server software version.
     pub server_version: String,
@@ -443,7 +448,7 @@ fn resolve_telemetry_urls(endpoint: &str) -> (String, String) {
     )
 }
 
-/// Client for communicating with the Pumpkin telemetry backend.
+/// Client for communicating with the configured telemetry backend.
 pub struct TelemetryClient {
     pub signing_key: SigningKey,
     pub http_client: reqwest::Client,
@@ -474,38 +479,39 @@ impl TelemetryClient {
     }
 
     /// Loads an existing Ed25519 private key/seed from the given path or generates and persists a new one.
-    pub fn load_or_generate_key(key_path: &Path) -> Result<SigningKey, std::io::Error> {
-        if key_path.exists() {
-            let bytes = std::fs::read(key_path)?;
-            if bytes.len() == 32 {
-                let mut seed = [0u8; 32];
-                seed.copy_from_slice(&bytes);
-                return Ok(SigningKey::from_bytes(&seed));
+    pub fn load_or_generate_key(key_path: &Path) -> io::Result<SigningKey> {
+        let replace_invalid = match load_identity_key(key_path) {
+            Ok(key) => return Ok(key),
+            Err(error) if error.kind() == ErrorKind::NotFound => false,
+            Err(error) if error.kind() == ErrorKind::InvalidData => {
+                tracing::warn!(path = %key_path.display(), "Replacing an invalid telemetry identity key");
+                true
             }
-            tracing::warn!(
-                "Failed to read valid 32-byte identity key from {}, generating a new one",
-                key_path.display()
-            );
-        }
+            Err(error) => return Err(error),
+        };
 
-        // Generate new key
+        let parent = key_path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        fs::create_dir_all(parent)?;
         let seed: [u8; 32] = rand::random();
-        let key = SigningKey::from_bytes(&seed);
-
-        if let Some(parent) = key_path.parent()
-            && !parent.as_os_str().is_empty()
-        {
-            std::fs::create_dir_all(parent)?;
+        let mut pending = tempfile::NamedTempFile::new_in(parent)?;
+        pending.write_all(&seed)?;
+        pending.as_file().sync_all()?;
+        if replace_invalid {
+            pending.persist(key_path).map_err(|error| error.error)?;
+        } else {
+            match pending.persist_noclobber(key_path) {
+                Ok(_) => {}
+                Err(error) if error.error.kind() == ErrorKind::AlreadyExists => {
+                    return load_identity_key(key_path);
+                }
+                Err(error) => return Err(error.error),
+            }
         }
-        std::fs::write(key_path, seed)?;
 
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = std::fs::set_permissions(key_path, std::fs::Permissions::from_mode(0o600));
-        }
-
-        Ok(key)
+        Ok(SigningKey::from_bytes(&seed))
     }
 
     /// Sends a signed heartbeat request to the telemetry backend.
@@ -577,45 +583,48 @@ impl TelemetryClient {
     }
 }
 
+fn load_identity_key(path: &Path) -> io::Result<SigningKey> {
+    let mut bytes = Vec::with_capacity(33);
+    File::open(path)?.take(33).read_to_end(&mut bytes)?;
+    let seed = bytes
+        .try_into()
+        .map_err(|_| io::Error::new(ErrorKind::InvalidData, "expected a 32-byte identity key"))?;
+    Ok(SigningKey::from_bytes(&seed))
+}
+
 /// Resolves the server identity key by checking default locations or generating a new one.
 #[must_use]
 pub fn resolve_identity_key() -> SigningKey {
-    let primary = Path::new(IDENTITY_KEY_PATH);
-    if primary.exists()
-        && let Ok(key) = TelemetryClient::load_or_generate_key(primary)
+    resolve_identity_key_in(Path::new("."))
+}
+
+fn resolve_identity_key_in(root: &Path) -> SigningKey {
+    let primary = root.join(IDENTITY_KEY_PATH);
+    let data = root.join("data");
+    let data_primary = data.join(IDENTITY_KEY_PATH);
+    // Legacy spellings are read-only so an upgrade can reuse the existing identity.
+    let candidates = [
+        &primary,
+        &root.join(LEGACY_IDENTITY_KEY_PATH),
+        &root.join(FALLBACK_IDENTITY_KEY_PATH),
+        &data_primary,
+        &data.join(LEGACY_IDENTITY_KEY_PATH),
+        &data.join(FALLBACK_IDENTITY_KEY_PATH),
+    ];
+    if let Some(key) = candidates
+        .into_iter()
+        .find_map(|path| load_identity_key(path).ok())
     {
         return key;
     }
 
-    let fallback = Path::new(FALLBACK_IDENTITY_KEY_PATH);
-    if fallback.exists()
-        && let Ok(key) = TelemetryClient::load_or_generate_key(fallback)
-    {
-        return key;
-    }
-
-    let data_primary = Path::new("data").join(IDENTITY_KEY_PATH);
-    if data_primary.exists()
+    if data.is_dir()
         && let Ok(key) = TelemetryClient::load_or_generate_key(&data_primary)
     {
         return key;
     }
 
-    let data_fallback = Path::new("data").join(FALLBACK_IDENTITY_KEY_PATH);
-    if data_fallback.exists()
-        && let Ok(key) = TelemetryClient::load_or_generate_key(&data_fallback)
-    {
-        return key;
-    }
-
-    let data_dir_key = Path::new("data").join(IDENTITY_KEY_PATH);
-    if Path::new("data").is_dir()
-        && let Ok(key) = TelemetryClient::load_or_generate_key(&data_dir_key)
-    {
-        return key;
-    }
-
-    TelemetryClient::load_or_generate_key(primary).unwrap_or_else(|err| {
+    TelemetryClient::load_or_generate_key(&primary).unwrap_or_else(|err| {
         tracing::warn!(
             "Failed to persist telemetry identity key at {}: {err}, using ephemeral key",
             primary.display()
@@ -643,6 +652,7 @@ pub fn get_or_create_identity_key(path: &Path) -> SigningKey {
 #[must_use]
 pub fn derive_player_telemetry_salt(signing_key: &SigningKey) -> [u8; 32] {
     let mut hasher = Sha256::new();
+    // This domain is part of the persisted anonymous player identity.
     hasher.update(b"pumpkin-telemetry-player-salt-v1:");
     hasher.update(signing_key.to_bytes());
     hasher.finalize().into()
@@ -832,7 +842,7 @@ fn build_heartbeat_payload_inner(
     };
 
     HeartbeatPayload {
-        server_type: "pumpkin".to_string(),
+        server_type: SERVER_TYPE.to_string(),
         server_version: env!("CARGO_PKG_VERSION").to_string(),
         minecraft_version: sculith_data::packet::CURRENT_MC_VERSION.to_string(),
         protocol_version: sculith_data::packet::CURRENT_MC_VERSION.protocol_version(),
@@ -957,7 +967,7 @@ mod tests {
     #[test]
     fn identity_key_generation_and_persistence() {
         let dir = tempfile::tempdir().unwrap();
-        let key_path = dir.path().join(".pumpkin/identity.key");
+        let key_path = dir.path().join(IDENTITY_KEY_PATH);
 
         assert!(!key_path.exists());
         let key1 = TelemetryClient::load_or_generate_key(&key_path).unwrap();
@@ -994,9 +1004,54 @@ mod tests {
     }
 
     #[test]
+    fn runtime_identity_loads_legacy_keys_in_place() -> io::Result<()> {
+        let seed = [11u8; 32];
+        let expected = SigningKey::from_bytes(&seed).verifying_key();
+        for directory in ["", "data"] {
+            for filename in [LEGACY_IDENTITY_KEY_PATH, FALLBACK_IDENTITY_KEY_PATH] {
+                let dir = tempfile::tempdir()?;
+                let legacy = dir.path().join(directory).join(filename);
+                let parent = legacy
+                    .parent()
+                    .ok_or_else(|| io::Error::other("legacy key path must have a parent"))?;
+                fs::create_dir_all(parent)?;
+                fs::write(&legacy, seed)?;
+
+                assert_eq!(
+                    resolve_identity_key_in(dir.path()).verifying_key(),
+                    expected
+                );
+                assert_eq!(fs::read(legacy)?, seed);
+                assert!(!dir.path().join(IDENTITY_KEY_PATH).exists());
+                assert!(!dir.path().join("data").join(IDENTITY_KEY_PATH).exists());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn runtime_identity_generates_sculith_key_without_repairing_legacy_file() -> io::Result<()> {
+        let malformed = [13u8; 33];
+        for directory in ["", "data"] {
+            let dir = tempfile::tempdir()?;
+            let storage = dir.path().join(directory);
+            let legacy = storage.join(LEGACY_IDENTITY_KEY_PATH);
+            fs::create_dir_all(storage.join(".pumpkin"))?;
+            fs::write(&legacy, malformed)?;
+
+            let first = resolve_identity_key_in(dir.path()).verifying_key();
+            let new_key = storage.join(IDENTITY_KEY_PATH);
+            assert_eq!(load_identity_key(&new_key)?.verifying_key(), first);
+            assert_eq!(resolve_identity_key_in(dir.path()).verifying_key(), first);
+            assert_eq!(fs::read(legacy)?, malformed);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn heartbeat_payload_serialization() {
         let payload = HeartbeatPayload {
-            server_type: "pumpkin".to_string(),
+            server_type: SERVER_TYPE.to_string(),
             server_version: "0.3.2".to_string(),
             minecraft_version: "1.21.4".to_string(),
             protocol_version: 769,
@@ -1016,7 +1071,7 @@ mod tests {
                     language: Some("rust".to_string()),
                 },
                 PluginInfo {
-                    name: "PumpkinAuth".to_string(),
+                    name: "SculithAuth".to_string(),
                     version: "1.2.0".to_string(),
                     language: Some("go".to_string()),
                 },
@@ -1042,7 +1097,7 @@ mod tests {
                 },
             ],
             is_public: true,
-            public_name: Some("My High-Performance Pumpkin SMP".to_string()),
+            public_name: Some("My High-Performance Sculith SMP".to_string()),
         };
 
         let json_str = serde_json::to_string_pretty(&payload).unwrap();
@@ -1053,7 +1108,7 @@ mod tests {
         assert!(parsed.get("players_data").is_none());
         assert!(parsed.get("completed_sessions").is_none());
 
-        assert_eq!(parsed["server_type"], "pumpkin");
+        assert_eq!(parsed["server_type"], "sculith");
         assert_eq!(parsed["server_version"], "0.3.2");
         assert_eq!(parsed["minecraft_version"], "1.21.4");
         assert_eq!(parsed["protocol_version"], 769);
@@ -1067,7 +1122,7 @@ mod tests {
         assert_eq!(parsed["ram_allocated_mb"], 8192);
         assert_eq!(parsed["total_ram_mb"], 16384);
         assert_eq!(parsed["is_public"], true);
-        assert_eq!(parsed["public_name"], "My High-Performance Pumpkin SMP");
+        assert_eq!(parsed["public_name"], "My High-Performance Sculith SMP");
         assert_eq!(parsed["plugins"].as_array().unwrap().len(), 2);
         assert_eq!(parsed["plugins"][0]["language"], "rust");
         assert_eq!(parsed["plugins"][1]["language"], "go");
@@ -1108,7 +1163,7 @@ mod tests {
         let seed = [42u8; 32];
         let signing_key = SigningKey::from_bytes(&seed);
         let timestamp_str = "1757185000";
-        let body = br#"{"server_type":"pumpkin","online_players":5}"#;
+        let body = br#"{"server_type":"sculith","online_players":5}"#;
 
         // Verify signed data format: "{timestamp}.{body}"
         let signed_data = compute_signed_data(timestamp_str, body);
@@ -1161,7 +1216,7 @@ mod tests {
         ));
 
         // Corrupted body
-        let tampered_body = br#"{"server_type":"pumpkin","online_players":6}"#;
+        let tampered_body = br#"{"server_type":"sculith","online_players":6}"#;
         let tampered_result = verify_telemetry_request(
             &pubkey_hex,
             &sig_hex,
@@ -1267,7 +1322,7 @@ mod tests {
         let client = TelemetryClient::new(signing_key, http_client, endpoint);
 
         let payload = HeartbeatPayload {
-            server_type: "pumpkin".to_string(),
+            server_type: SERVER_TYPE.to_string(),
             server_version: "0.1.0".to_string(),
             minecraft_version: "1.21.4".to_string(),
             protocol_version: 769,
