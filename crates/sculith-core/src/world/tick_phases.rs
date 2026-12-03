@@ -172,7 +172,7 @@ pub async fn flush() {
         match tokio::task::spawn_blocking(move || profile.write()).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
-                tracing::warn!(%error, path = %profile.output.display(), "Could not write tick phases")
+                tracing::warn!(%error, path = %profile.output.display(), "Could not write tick phases");
             }
             Err(error) => tracing::warn!(%error, "Tick phase writer did not complete"),
         }
