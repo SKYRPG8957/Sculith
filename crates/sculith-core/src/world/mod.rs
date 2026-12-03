@@ -57,6 +57,7 @@ mod regional_mining;
 use regional_actors::RegionalActors;
 pub(crate) use regional_actors::actor_deadline;
 pub mod stopwatches;
+pub(crate) mod tick_phases;
 mod tick_regions;
 pub(crate) mod ticking_area_completions;
 pub(crate) mod ticking_areas;
@@ -2035,6 +2036,7 @@ impl World {
     ) {
         let coordinated = deadline.is_none();
         let start = std::time::Instant::now();
+        let profile = tick_phases::profile();
 
         self.flush_regional_navigation_updates();
         self.flush_block_updates();
@@ -2254,7 +2256,9 @@ impl World {
         for player in players.iter() {
             player.send_velocity_changes();
         }
-        self.entity_tracker.update_all(self);
+        let tracker_phases = self
+            .entity_tracker
+            .update_all_profiled(self, profile.is_some());
 
         let mut block_entities: Vec<Arc<dyn BlockEntity>> = Vec::new();
         if self.block_entities.len() < active_chunks.len() {
@@ -2305,6 +2309,19 @@ impl World {
         }
 
         let total_elapsed = start.elapsed();
+        if let (Some(profile), Some(tracker)) = (profile, tracker_phases) {
+            profile.record_world(tick_phases::WorldTick {
+                world: self.uuid,
+                tick: self.command_block_tick(),
+                start,
+                end: start + total_elapsed,
+                prelude: t_chunks.duration_since(start),
+                tracker,
+                players: player_count,
+                entities: entity_count,
+                coordinated,
+            });
+        }
         if tracing::enabled!(target: "sculith::benchmark", tracing::Level::TRACE) {
             let nanos = |duration: std::time::Duration| {
                 u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)

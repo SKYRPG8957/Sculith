@@ -3,6 +3,7 @@ use std::sync::atomic::{
     Ordering::{self, Relaxed},
 };
 use std::sync::{Arc, MutexGuard, OnceLock, RwLock, RwLockReadGuard};
+use std::time::Instant;
 
 use bytes::{BufMut, Bytes};
 use crossbeam::atomic::AtomicCell;
@@ -57,6 +58,8 @@ use crate::plugin::server::packet::{BedrockConnectionPacketSentEvent, PacketSent
 use crate::server::Server;
 use crate::world::World;
 use crate::world::chunker::get_view_distance;
+
+use super::tick_phases::{self, ReadyChunks, TrackerPhases};
 
 const MIN_MOVE_DISTANCE_SQUARED: f32 = 7.629_394_5e-6;
 const MIN_INDEXED_PLAYER_VIEWS: usize = 16;
@@ -2190,6 +2193,8 @@ impl EntityTracker {
         if chunks.is_empty() {
             return;
         }
+        let timing = tick_phases::sample_ready()
+            .map(|profile| (profile, world.command_block_tick(), Instant::now()));
         let chunk_set: Option<FxHashSet<_>> =
             (chunks.len() > 4).then(|| chunks.iter().copied().collect());
         let contains = |chunk| {
@@ -2198,12 +2203,32 @@ impl EntityTracker {
                 .map_or_else(|| chunks.contains(&chunk), |set| set.contains(&chunk))
         };
         let entity_id = player.get_entity().entity_id;
-        for tracked in self.tracked_entities() {
+        let snapshot_start = timing.map(|_| Instant::now());
+        let scanned = self.tracked_entities();
+        let snapshot = snapshot_start.map(|start| start.elapsed());
+        let scanned_count = scanned.len();
+        let mut matched = 0;
+        for tracked in scanned {
             if tracked.entity_id != entity_id
                 && contains(tracked.entity.get_entity().chunk_pos.load())
             {
+                if timing.is_some() {
+                    matched += 1;
+                }
                 tracked.update_player(player, world);
             }
+        }
+        if let (Some((profile, tick, start)), Some(snapshot)) = (timing, snapshot) {
+            profile.record_ready(ReadyChunks {
+                world: world.uuid,
+                tick,
+                start,
+                end: Instant::now(),
+                snapshot,
+                chunks: chunks.len(),
+                scanned: scanned_count,
+                matched,
+            });
         }
     }
 
@@ -2834,6 +2859,15 @@ impl EntityTracker {
     }
 
     pub fn update_all(&self, world: &World) {
+        let _ = self.update_all_profiled(world, false);
+    }
+
+    pub(super) fn update_all_profiled(
+        &self,
+        world: &World,
+        measure: bool,
+    ) -> Option<TrackerPhases> {
+        let start = measure.then(Instant::now);
         let players = world.players.load();
         let all_snapshots = PlayerViews::new(
             players
@@ -2852,6 +2886,7 @@ impl EntityTracker {
         );
 
         let tracked_entities = self.tracked_entities();
+        let snapshots_done = measure.then(Instant::now);
 
         let mut entity_moved = vec![false; tracked_entities.len()];
         let moved_player_ids: FxHashSet<i32> = tracked_entities
@@ -2895,6 +2930,7 @@ impl EntityTracker {
                 });
         }
 
+        let visibility_done = measure.then(Instant::now);
         tracked_entities.par_iter().for_each(|tracked| {
             if tracked.entity.get_player().is_none() {
                 tracked.send_changes(world);
@@ -2905,6 +2941,13 @@ impl EntityTracker {
                 }
             }
         });
+        let snapshots_done = snapshots_done?;
+        let visibility_done = visibility_done?;
+        Some(TrackerPhases {
+            snapshot: snapshots_done.duration_since(start?),
+            visibility: visibility_done.duration_since(snapshots_done),
+            packets: visibility_done.elapsed(),
+        })
     }
 }
 

@@ -10,7 +10,7 @@ Sculith targets **Bedrock Edition 1.26.63 (protocol 2225)** and unmodified **Jav
 | Region execution | Partial | Partial | Active regions advance eligible block, fluid, entity, and player work on their own deadlines; complex mob AI and selected interactions run in world phases. |
 | Gameplay rules | Partial | Partial | Bedrock-first rules cover natural healing, melee combat, potions, status effects, and equipment; additional mob AI and vanilla edge cases remain incremental. |
 | Advancement progress | Shared | Shared | With advancement saving enabled, progress is stored by player UUID after logout and restored on reconnect or restart. |
-| Command completion | Supported | Supported | Both editions receive permitted commands. Bedrock advertises complete lists for supported registries, refreshes pack entries after reload, suggests saved score holders from the player's current world, and offers every built-in advancement criterion and `/execute align` axis combination. Java resolves nested suggestions in the command's target world and offers criteria for the selected advancement. |
+| Command completion | Supported | Supported | Both editions receive permitted commands. Bedrock advertises complete lists for supported registries, refreshes pack entries after reload, suggests saved score holders from the player's current world, and offers every built-in advancement criterion, `/execute align` axis combination, and named color for `/team` and `/waypoint`. Java resolves nested suggestions in the command's target world and offers criteria for the selected advancement. |
 | Placed command blocks | Shared | Shared | Creative operators can edit the command, mode, conditions, redstone requirement, and output tracking. Bedrock editors can set the delay for impulse, repeating, and chain blocks. Repeating blocks also support execution on the first active tick. Java edits retain timing settings. Active repeating blocks run once per game tick at the default timing. |
 | Cow appearance | Projected | Native | The shared cow climate maps to the corresponding Bedrock temperate, warm, or cold model. |
 | Shared resource packs | Native | Projected | Mapped PNG textures, bitmap fonts, Ogg sounds, and static cuboid models compile from one Bedrock pack for both editions. |
@@ -28,3 +28,7 @@ Sculith targets **Bedrock Edition 1.26.63 (protocol 2225)** and unmodified **Jav
 ## Terrain Diagnostics
 
 Set `RUST_LOG=info,sculith::terrain=trace` to inspect shared chunk loading, generation timings, cache hits, Bedrock transport credit wait times, and pre-compression payload bytes.
+
+## Tick Diagnostics
+
+Set `SCULITH_BENCH_TICK_PHASES=1` before starting the server to collect elapsed times for world tick preparation, entity tracking, visibility checks, and packet queuing. Clean shutdown writes the bounded samples to `tick-phases.tsv`. Set `SCULITH_BENCH_TICK_PHASES_OUTPUT` to choose the output path.

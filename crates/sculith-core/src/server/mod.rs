@@ -316,6 +316,7 @@ impl Server {
         vanilla_data: VanillaData,
         plugin_loaders: Vec<Arc<dyn PluginLoader>>,
     ) -> Result<Arc<Self>, WorldInfoError> {
+        crate::world::tick_phases::enable_from_env();
         let shared_resources = crate::resource_pack::prepare(&mut advanced_config).await?;
         let permission_manager = Arc::new(PermissionManager::new());
         // First register the default commands. After that, plugins can put in their own.
@@ -1406,6 +1407,7 @@ impl Server {
             error!("Failed to save level.dat: {err}");
         }
         info!("Completed worlds");
+        crate::world::tick_phases::flush().await;
     }
 
     /// Broadcasts a packet to all players in all worlds.
