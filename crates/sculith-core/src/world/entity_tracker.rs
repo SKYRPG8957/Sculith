@@ -60,7 +60,6 @@ use crate::world::chunker::get_view_distance;
 
 const MIN_MOVE_DISTANCE_SQUARED: f32 = 7.629_394_5e-6;
 const MIN_INDEXED_PLAYER_VIEWS: usize = 16;
-const MIN_PLAYERS_FOR_ARROW_SPAWN_REUSE: usize = 3;
 const BEDROCK_POSITION_FIELDS: u16 =
     MOVE_ACTOR_DELTA_FLAG_HAS_X | MOVE_ACTOR_DELTA_FLAG_HAS_Y | MOVE_ACTOR_DELTA_FLAG_HAS_Z;
 const BEDROCK_ROTATION_FIELDS: u16 = MOVE_ACTOR_DELTA_FLAG_HAS_PITCH
@@ -1995,7 +1994,7 @@ impl EntityTracker {
         let players = world.players.load();
         if !unpublished
             || !new_tracker
-            || players.len() < MIN_PLAYERS_FOR_ARROW_SPAWN_REUSE
+            || players.len() < 2
             || !(entity.as_ref() as &dyn std::any::Any).is::<ArrowEntity>()
             || !std::ptr::eq(base.world.load().as_ref(), world)
         {
