@@ -20,7 +20,7 @@ use sculith_core::{
 };
 use sculith_data::dimension::Dimension;
 
-pub(super) fn register(context: &Arc<Context>, directory: PathBuf) -> Result<(), String> {
+pub fn register(context: &Arc<Context>, directory: PathBuf) -> Result<(), String> {
     if !directory.is_dir() {
         return Err(format!(
             "Reconnect fence directory is missing: {}",
