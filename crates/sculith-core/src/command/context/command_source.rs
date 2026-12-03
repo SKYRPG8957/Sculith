@@ -4,6 +4,7 @@ use crate::command::argument_types::resource_key::DIMENSION_REGISTRY;
 use crate::command::commands::execute_dimension_path;
 use crate::entity::EntityBase;
 use crate::entity::player::Player;
+use crate::net::ClientPlatform;
 use crate::server::Server;
 use crate::world::World;
 use sculith_command::context::command_context::CommandContextBuilder;
@@ -20,6 +21,7 @@ use sculith_util::math::wrap_degrees;
 use sculith_util::resource::ResourceKey;
 use sculith_util::text::TextComponent;
 use sculith_util::text::color::{Color, NamedColor};
+use sculith_util::translation::Locale;
 use std::sync::Arc;
 
 pub const REQUIRES_PLAYER: CommandErrorType<0> = CommandErrorType::new(
@@ -376,18 +378,27 @@ impl CommandSource {
     }
 
     /// Sends a message to all online operators.
-    fn send_to_ops(&self, message: TextComponent) {
-        let text = TextComponent::translate_cross(
-            "chat.type.admin",
-            "chat.type.admin",
-            &[self.display_name.clone(), message],
-        )
-        .color(Color::Named(NamedColor::Gray))
-        .italic();
+    fn send_to_ops(&self, message: TextComponent, bedrock_message: Option<TextComponent>) {
         let Some(server) = &self.server else {
             return;
         };
         if server.level_info.load().game_rules.send_command_feedback {
+            let wrap = |message| {
+                TextComponent::translate_cross(
+                    "chat.type.admin",
+                    "chat.type.admin",
+                    &[self.display_name.clone(), message],
+                )
+                .color(Color::Named(NamedColor::Gray))
+                .italic()
+            };
+            let text = wrap(message);
+            let bedrock_text = bedrock_message.map(|message| {
+                // Bedrock Text parameters cannot carry another translation's arguments.
+                wrap(TextComponent::text(
+                    message.0.to_bedrock_legacy(Locale::EnUs),
+                ))
+            });
             let output_player = match &self.output {
                 CommandSender::Player(sender) => Some(sender),
                 _ => None,
@@ -396,7 +407,11 @@ impl CommandSource {
                 if output_player != Some(&player)
                     && player.permission_lvl.load() >= server.basic_config.op_permission_level
                 {
-                    player.send_system_message(&text);
+                    let message = match player.client.as_ref() {
+                        ClientPlatform::Bedrock(_) => bedrock_text.as_ref().unwrap_or(&text),
+                        ClientPlatform::Java(_) => &text,
+                    };
+                    player.send_system_message(message);
                 }
             }
         }
@@ -404,16 +419,42 @@ impl CommandSource {
 
     /// Sends feedback to this source.
     pub fn send_feedback(&self, message: TextComponent, broadcast_to_ops: bool) {
+        self.send_feedback_inner(message, None, broadcast_to_ops);
+    }
+
+    pub(crate) fn send_feedback_editioned(
+        &self,
+        java: TextComponent,
+        bedrock: TextComponent,
+        broadcast_to_ops: bool,
+    ) {
+        self.send_feedback_inner(java, Some(bedrock), broadcast_to_ops);
+    }
+
+    fn send_feedback_inner(
+        &self,
+        message: TextComponent,
+        bedrock_message: Option<TextComponent>,
+        broadcast_to_ops: bool,
+    ) {
         if !self.silent {
             let should_send_to_output = self.output.should_receive_feedback();
             let should_send_to_ops =
                 broadcast_to_ops && self.output.should_broadcast_console_to_ops();
 
             if should_send_to_output {
-                self.output.send_message(message.clone());
+                let output = match &self.output {
+                    CommandSender::Player(player)
+                        if matches!(player.client.as_ref(), ClientPlatform::Bedrock(_)) =>
+                    {
+                        bedrock_message.as_ref().unwrap_or(&message)
+                    }
+                    _ => &message,
+                };
+                self.output.send_message(output.clone());
             }
             if should_send_to_ops {
-                self.send_to_ops(message);
+                self.send_to_ops(message, bedrock_message);
             }
         }
     }

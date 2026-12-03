@@ -67,41 +67,48 @@ impl CommandExecutor for SpawnpointExecutor {
             target.set_respawn_point_in_world(world, pos, yaw, pitch, true);
         }
 
-        if targets.len() == 1 {
-            context.source.send_feedback(
-                TextComponent::translate_cross(
-                    translation::java::COMMANDS_SPAWNPOINT_SUCCESS_SINGLE,
-                    translation::bedrock::COMMANDS_SPAWNPOINT_SUCCESS_SINGLE,
-                    [
-                        TextComponent::text(pos.0.x.to_string()),
-                        TextComponent::text(pos.0.y.to_string()),
-                        TextComponent::text(pos.0.z.to_string()),
-                        TextComponent::text(yaw.to_string()),
-                        TextComponent::text(pitch.to_string()),
-                        TextComponent::text(dimension_name),
-                        TextComponent::text(targets[0].gameprofile.name.clone()),
-                    ],
-                ),
-                true,
-            );
-        } else {
-            context.source.send_feedback(
-                TextComponent::translate_cross(
-                    translation::java::COMMANDS_SPAWNPOINT_SUCCESS_MULTIPLE,
-                    translation::java::COMMANDS_SPAWNPOINT_SUCCESS_MULTIPLE,
-                    [
-                        TextComponent::text(pos.0.x.to_string()),
-                        TextComponent::text(pos.0.y.to_string()),
-                        TextComponent::text(pos.0.z.to_string()),
-                        TextComponent::text(yaw.to_string()),
-                        TextComponent::text(pitch.to_string()),
-                        TextComponent::text(dimension_name),
-                        TextComponent::text(targets.len().to_string()),
-                    ],
-                ),
-                true,
-            );
-        }
+        let (java_key, bedrock_key, java_targets, bedrock_targets) = match targets.as_slice() {
+            [target] => (
+                translation::java::COMMANDS_SPAWNPOINT_SUCCESS_SINGLE_NEW,
+                translation::bedrock::COMMANDS_SPAWNPOINT_SUCCESS_SINGLE,
+                target.gameprofile.name.clone(),
+                target.gameprofile.name.clone(),
+            ),
+            _ => (
+                translation::java::COMMANDS_SPAWNPOINT_SUCCESS_MULTIPLE_NEW,
+                translation::bedrock::COMMANDS_SPAWNPOINT_SUCCESS_MULTIPLE_SPECIFIC,
+                targets.len().to_string(),
+                targets
+                    .iter()
+                    .map(|target| target.gameprofile.name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ),
+        };
+        let [x, y, z] = [pos.0.x, pos.0.y, pos.0.z]
+            .map(|coordinate| TextComponent::text(coordinate.to_string()));
+        let java_message = sculith_macros::translate_cross!(
+            java_key,
+            java_key,
+            x.clone(),
+            y.clone(),
+            z.clone(),
+            TextComponent::text(yaw.to_string()),
+            TextComponent::text(pitch.to_string()),
+            TextComponent::text(dimension_name),
+            TextComponent::text(java_targets),
+        );
+        let bedrock_message = sculith_macros::translate_cross!(
+            bedrock_key,
+            bedrock_key,
+            TextComponent::text(bedrock_targets),
+            x,
+            y,
+            z,
+        );
+        context
+            .source
+            .send_feedback_editioned(java_message, bedrock_message, true);
 
         Ok(targets.len() as i32)
     }
