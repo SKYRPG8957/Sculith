@@ -48,7 +48,8 @@ pub fn points_to_level(level: i32) -> i32 {
             (2.5f64.mul_add(f64::from(level * level), -(40.5 * f64::from(level))) + 360.0) as i32
         }
         _ => {
-            (4.5f64.mul_add(f64::from(level * level), -(162.5 * f64::from(level))) + 2220.0) as i32
+            let level = f64::from(level);
+            (4.5f64.mul_add(level * level, -(162.5 * level)) + 2220.0) as i32
         }
     }
 }

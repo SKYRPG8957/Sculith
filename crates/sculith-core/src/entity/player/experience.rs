@@ -272,7 +272,7 @@ impl Player {
             &CSetExperience::new(
                 experience.progress.clamp(0.0, 1.0),
                 experience.level.into(),
-                experience.points.into(),
+                experience.total_points().into(),
             ),
             &experience.bedrock_packet(self.entity_id()),
         );
@@ -333,5 +333,6 @@ mod tests {
         assert!((after.progress - 2.0 / 9.0).abs() < f32::EPSILON);
         assert_eq!(after.total_points(), 9);
         assert_eq!(Experience::from_total(i32::MAX).total_points(), i32::MAX);
+        assert_eq!(after.with_levels(50_000, true).total_points(), i32::MAX);
     }
 }
