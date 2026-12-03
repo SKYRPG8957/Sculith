@@ -16,6 +16,7 @@ use uuid::Uuid;
 use super::{
     PlayerCommands, Server, WorldStep,
     region_scheduler::{RegionSchedule, TickDeadline, next_deadline},
+    tick_observation::WorldTickRates,
 };
 
 struct WorldClock {
@@ -52,6 +53,7 @@ struct RunningJobs {
     pending: AtomicUsize,
     longest_nanos: AtomicI64,
     player_commands: PlayerCommands,
+    tick_rates: Arc<WorldTickRates>,
 }
 
 struct Job(Arc<RunningJobs>);
@@ -71,7 +73,7 @@ pub(super) struct WorldScheduler {
 }
 
 impl WorldScheduler {
-    pub(super) fn new() -> Self {
+    pub(super) fn new(tick_rates: Arc<WorldTickRates>) -> Self {
         Self {
             clocks: FxHashMap::default(),
             deferred_player_saves: FxHashSet::default(),
@@ -81,6 +83,7 @@ impl WorldScheduler {
                 pending: AtomicUsize::new(0),
                 longest_nanos: AtomicI64::new(0),
                 player_commands: PlayerCommands::default(),
+                tick_rates,
             }),
         }
     }
@@ -109,11 +112,15 @@ impl WorldScheduler {
 
     pub(super) fn tick_coordinated(&mut self, server: &Arc<Server>) {
         let deferred = &mut self.deferred_player_saves;
-        server.tick_with_player_commands(&self.jobs.player_commands, |server| {
-            server
-                .player_data_storage
-                .tick_worlds_at_boundary(server, deferred, true);
-        });
+        server.tick_with_player_commands(
+            &self.jobs.player_commands,
+            Some(&self.jobs.tick_rates),
+            |server| {
+                server
+                    .player_data_storage
+                    .tick_worlds_at_boundary(server, deferred, true);
+            },
+        );
     }
 
     pub(super) fn take_longest_tick(&self) -> i64 {
@@ -218,6 +225,7 @@ impl WorldScheduler {
                         mode,
                         sync_time,
                         &jobs.player_commands,
+                        Some(&jobs.tick_rates),
                     );
                 });
             }

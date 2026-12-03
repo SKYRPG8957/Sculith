@@ -1,3 +1,6 @@
+use std::time::Instant;
+
+use rustc_hash::FxHashMap;
 use sculith_util::PermissionLvl;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use sculith_util::text::{TextComponent, color::NamedColor};
@@ -8,17 +11,21 @@ use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
 use crate::entity::player::TitleMode;
 use crate::server::Server;
+use crate::server::tick_observation::WorldTickRates;
 
-const DESCRIPTION: &str = "Displays the server TPS and MSPT.";
+const DESCRIPTION: &str = "Displays the current world's TPS and the server MSPT.";
 const PERMISSION: &str = "pumpkin:command.tps";
 
 struct TpsExecutor;
 
 impl CommandExecutor for TpsExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
-        let (tps, message) = status(context.source.server(), "TPS: ");
-        context.source.send_message(message);
-        Ok(tps as i32)
+        let server = context.source.server();
+        let world = context.source.world();
+        let tps = WorldTickRates::for_server(server)
+            .map_or(0, |rates| rates.tps(world.uuid, Instant::now()));
+        context.source.send_message(status(server, tps));
+        Ok(i32::try_from(tps).unwrap_or(i32::MAX))
     }
 }
 
@@ -40,30 +47,35 @@ impl CommandExecutor for TpsActionBarExecutor {
     }
 }
 
-fn status(server: &Server, label: &'static str) -> (f64, TextComponent) {
-    let max_tps = f64::from(server.basic_config.tps);
-    let tps = server.get_tps().min(max_tps);
+fn status(server: &Server, tps: u64) -> TextComponent {
+    let target_tps = f64::from(server.tick_rate_manager.tickrate());
+    let tps = tps as f64;
     let mspt = server.get_mspt();
-    let tps_color = if tps >= max_tps * 0.9 {
+    let tps_color = if tps >= target_tps * 0.9 {
         NamedColor::Green
-    } else if tps >= max_tps * 0.75 {
+    } else if tps >= target_tps * 0.75 {
         NamedColor::Yellow
     } else {
         NamedColor::Red
     };
 
-    let message = TextComponent::text(label)
+    TextComponent::text("TPS: ")
         .add_child(TextComponent::text(format!("{tps:.1}")).color_named(tps_color))
         .add_child(TextComponent::text(" MSPT: "))
-        .add_child(TextComponent::text(format!("{mspt:.2}ms")).color_named(tps_color));
-    (tps, message)
+        .add_child(TextComponent::text(format!("{mspt:.2}ms")).color_named(tps_color))
 }
 
 pub fn update_action_bars(server: &Server) {
-    let mut message = None;
+    let now = Instant::now();
+    let rates = WorldTickRates::for_server(server);
+    let mut messages = FxHashMap::default();
     server.for_each_player(|player| {
         if player.shows_tps_action_bar() && player.has_permission(server, PERMISSION) {
-            let message = message.get_or_insert_with(|| status(server, "TPS (est.): ").1);
+            let world = player.world().uuid;
+            let message = messages.entry(world).or_insert_with(|| {
+                let tps = rates.as_ref().map_or(0, |rates| rates.tps(world, now));
+                status(server, tps)
+            });
             player.show_title(message, &TitleMode::ActionBar);
         }
     });
@@ -88,6 +100,7 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
+    use std::time::Duration;
 
     use crate::command::CommandSender;
     use crate::command::context::command_source::REQUIRES_PLAYER;
@@ -120,7 +133,17 @@ mod tests {
             );
         }
         server.update_tick_times(80_000_000);
-        assert_eq!(execute("tps", &console)?, 12);
+        assert_eq!(execute("tps", &console)?, 0);
+        let start = Instant::now()
+            .checked_sub(Duration::from_millis(500))
+            .ok_or("could not seed the observed tick rate clock")?;
+        let observed = WorldTickRates::register(&server, start);
+        for tick in 0..16 {
+            observed
+                .rates
+                .record_at(world.uuid, start + Duration::from_millis(250 + tick));
+        }
+        assert_eq!(execute("tps", &console)?, 16);
 
         assert_eq!(execute("execute as @a run tps true", &console)?, 1);
         assert!(player.shows_tps_action_bar());
@@ -132,7 +155,7 @@ mod tests {
         assert!(!player.shows_tps_action_bar());
         assert_eq!(execute("tps true", &source)?, 1);
         assert!(player.shows_tps_action_bar());
-        assert_eq!(execute("tps", &source)?, 12);
+        assert_eq!(execute("tps", &source)?, 16);
 
         world.players.store(Arc::default());
         client.close().await;

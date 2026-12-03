@@ -1,4 +1,5 @@
 use super::server_test_manager::{drain_game_test_queue, has_pending_game_tests};
+use super::tick_observation::WorldTickRates;
 use super::world_scheduler::WorldScheduler;
 
 use crate::{
@@ -100,7 +101,8 @@ impl Ticker {
         let mut schedule = TickSchedule::new();
         let mut next_tps_action_bar_nanos = NANOSECONDS_PER_SECOND;
         let mut game_test_runner = GameTestRunner::new();
-        let mut worlds = WorldScheduler::new();
+        let observed_ticks = WorldTickRates::register(server, base);
+        let mut worlds = WorldScheduler::new(observed_ticks.rates.clone());
 
         let park_thread = std::thread::current();
         let stop = server.stop_token.clone();
@@ -194,7 +196,15 @@ impl Ticker {
                 );
             }
 
-            server.update_tick_times(tick_duration_nanos.max(worlds.take_longest_tick()));
+            let work_nanos = tick_duration_nanos.max(worlds.take_longest_tick());
+            server.update_tick_times(work_nanos);
+            tracing::trace!(
+                target: "sculith::benchmark",
+                "SCULITH_BENCH_SERVER_CADENCE tick={} elapsed_ns={} work_ns={}",
+                tick_number,
+                elapsed_nanos(base),
+                work_nanos,
+            );
 
             if server.stop_token.is_cancelled() {
                 break;
@@ -202,6 +212,7 @@ impl Ticker {
 
             if tick_end_nanos >= next_tps_action_bar_nanos {
                 next_tps_action_bar_nanos = tick_end_nanos + NANOSECONDS_PER_SECOND;
+                observed_ticks.rates.prune(Instant::now());
                 tps::update_action_bars(server);
             }
 

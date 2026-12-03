@@ -81,6 +81,7 @@ pub mod seasonal_events;
 pub mod server_test_manager;
 mod storage_checkpoint;
 pub(crate) mod tag_completions;
+pub(crate) mod tick_observation;
 pub mod tick_rate_manager;
 pub mod ticker;
 mod transfer_checkpoint;
@@ -108,6 +109,7 @@ pub(crate) use player_inventory_edits::PlayerInventoryEdits;
 pub use player_inventory_edits::{PlayerInventoryEditReceipt, PlayerInventoryEditStatus};
 pub use recipe::RecipeManager;
 pub(crate) use region_scheduler::TickDeadline;
+use tick_observation::WorldTickRates;
 pub(crate) use transfer_checkpoint::StorageTransferError;
 use world_membership::WorldOperation;
 
@@ -1775,13 +1777,17 @@ impl Server {
     /// A coordinated tick used by the server-wide step, sprint and legacy tick hooks.
     pub fn tick(self: &Arc<Self>) {
         let commands = PlayerCommands::default();
-        self.tick_with_player_commands(&commands, |server| server.player_data_storage.tick(server));
+        let rates = WorldTickRates::for_server(self);
+        self.tick_with_player_commands(&commands, rates.as_deref(), |server| {
+            server.player_data_storage.tick(server);
+        });
         commands.run_all(self);
     }
 
     fn tick_with_player_commands(
         self: &Arc<Self>,
         commands: &PlayerCommands,
+        rates: Option<&WorldTickRates>,
         autosave: impl FnOnce(&Self) + Send,
     ) {
         self.for_each_ready_world_operation(|change, reservation| {
@@ -1789,7 +1795,7 @@ impl Server {
         });
         self.simulation_pool.install(|| {
             if self.tick_rate_manager.runs_normally() || self.tick_rate_manager.is_sprinting() {
-                self.tick_worlds_with_player_commands(commands);
+                self.tick_worlds_with_player_commands(commands, rates);
                 autosave(self);
             } else {
                 self.sync_game_time();
@@ -1817,6 +1823,7 @@ impl Server {
                     WorldStep::NetworkOnly(None),
                     false,
                     commands,
+                    None,
                 );
             }
         }
@@ -1825,12 +1832,17 @@ impl Server {
     /// Runs the coordinated game tick used by legacy global hooks and operations.
     pub fn tick_worlds(self: &Arc<Self>) {
         let commands = PlayerCommands::default();
-        self.tick_worlds_with_player_commands(&commands);
+        let rates = WorldTickRates::for_server(self);
+        self.tick_worlds_with_player_commands(&commands, rates.as_deref());
         self.player_data_storage.tick(self);
         commands.run_all(self);
     }
 
-    fn tick_worlds_with_player_commands(self: &Arc<Self>, commands: &PlayerCommands) {
+    fn tick_worlds_with_player_commands(
+        self: &Arc<Self>,
+        commands: &PlayerCommands,
+        rates: Option<&WorldTickRates>,
+    ) {
         let source = crate::command::CommandSender::Console
             .into_source(self)
             .with_silent();
@@ -1845,7 +1857,14 @@ impl Server {
         let worlds = self.worlds.load();
         worlds.par_iter().for_each(|world| {
             if let Some(ownership) = world.try_simulation() {
-                self.tick_owned_world(world, ownership, WorldStep::Coordinated, false, commands);
+                self.tick_owned_world(
+                    world,
+                    ownership,
+                    WorldStep::Coordinated,
+                    false,
+                    commands,
+                    rates,
+                );
             }
         });
     }
@@ -1857,11 +1876,12 @@ impl Server {
         mode: WorldStep,
         sync_time: bool,
         commands: &PlayerCommands,
+        rates: Option<&WorldTickRates>,
     ) {
         if self.stop_token.is_cancelled() || !world.is_open() {
             return;
         }
-        let _flushing = SuspendedPlayerFlushes::for_world(world);
+        let flushing = SuspendedPlayerFlushes::for_world(world);
         if sync_time {
             world.synchronize_local_time();
         }
@@ -1888,6 +1908,12 @@ impl Server {
         world.apply_entity_chunk_changes();
         world.flush_regional_entity_updates();
         world.flush_block_updates();
+        drop(flushing);
+        if let Some(rates) = rates
+            && !matches!(mode, WorldStep::NetworkOnly(_))
+        {
+            rates.record_world(world);
+        }
     }
 
     /// Publishes each world's clock before advancing a coordinated tick, including while frozen.
