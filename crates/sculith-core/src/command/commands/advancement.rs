@@ -556,7 +556,7 @@ impl CommandExecutor for AdvancementExecutor {
 }
 
 /// Identifies the advancement criterion argument in client command catalogs.
-pub(crate) struct AdvancementCriterionArgumentType;
+pub struct AdvancementCriterionArgumentType;
 
 impl ArgumentType<CommandSource> for AdvancementCriterionArgumentType {
     type Item = String;
