@@ -46,6 +46,7 @@ use crate::entity::attributes::bedrock_health_update;
 use crate::entity::effect::bedrock_particles::BedrockEffectParticles;
 use crate::entity::living::{RegionalActorDelivery, RegionalEffectData};
 use crate::entity::player::Player;
+use crate::entity::projectile::arrow::ArrowEntity;
 use crate::entity::{Entity, EntityBase, bedrock_actor_spawn_packet, item::ItemEntity};
 use crate::net::ClientPlatform;
 use crate::net::bedrock::BedrockClient;
@@ -779,6 +780,7 @@ impl TrackedEntity {
             entity_pos,
             self.get_effective_range(),
             true,
+            || self.add_pairing(player),
         );
     }
 
@@ -792,6 +794,7 @@ impl TrackedEntity {
         entity_pos: Vector3<f64>,
         effective_range: u32,
         chunk_changed: bool,
+        add_pairing: impl FnOnce(),
     ) {
         if !player.initial_spawn_complete.load(Ordering::Acquire)
             || player.client.closed()
@@ -856,7 +859,7 @@ impl TrackedEntity {
                     inserted
                 };
                 if inserted {
-                    self.add_pairing(player);
+                    add_pairing();
                     self.pending_spawns.fetch_sub(1, Ordering::Release);
                 }
                 return;
@@ -866,6 +869,14 @@ impl TrackedEntity {
     }
 
     pub fn update_players(&self, players: &[Arc<Player>], _world: &World) {
+        self.update_players_with_pairing(players, |player| self.add_pairing(player));
+    }
+
+    fn update_players_with_pairing(
+        &self,
+        players: &[Arc<Player>],
+        mut add_pairing: impl FnMut(&Arc<Player>),
+    ) {
         if players.is_empty() {
             return;
         }
@@ -900,6 +911,7 @@ impl TrackedEntity {
                 entity_pos,
                 effective_range,
                 true,
+                || add_pairing(player),
             );
         }
     }
@@ -951,6 +963,7 @@ impl TrackedEntity {
                 entity_pos,
                 effective_range,
                 chunk_changed,
+                || self.add_pairing(snap.player),
             );
         };
         if let Some(candidates) = candidates {
@@ -1132,11 +1145,14 @@ impl TrackedEntity {
             .map(|data| CSetEntityMetadata::new(base.entity_id.into(), data))
     }
 
-    #[allow(clippy::too_many_lines)]
     pub fn add_pairing(&self, player: &Arc<Player>) {
         player.client.try_enqueue_spawn_packet(&self.entity);
         player.try_restore_vehicle(&self.entity);
+        self.finish_pairing(player);
+    }
 
+    #[allow(clippy::too_many_lines)]
+    fn finish_pairing(&self, player: &Arc<Player>) {
         let target_player = self.entity.get_player();
         if let Some(target_player) = target_player {
             let skin_parts = target_player.config.load().skin_parts;
@@ -1948,10 +1964,20 @@ impl EntityTracker {
     }
 
     pub fn add_entity(&self, entity: &Arc<dyn EntityBase>, world: &World) {
+        self.track_entity(entity, world, false);
+    }
+
+    pub(super) fn track_entity(
+        &self,
+        entity: &Arc<dyn EntityBase>,
+        world: &World,
+        unpublished: bool,
+    ) {
         let base = entity.get_entity();
         if base.entity_type.client_tracking_range == 0 {
             return;
         }
+        let mut new_tracker = false;
         let tracked = self
             .entity_map
             .entry(base.entity_id)
@@ -1960,10 +1986,65 @@ impl EntityTracker {
                     *tracked = Self::new_tracked_entity(entity);
                 }
             })
-            .or_insert_with(|| Self::new_tracked_entity(entity))
+            .or_insert_with(|| {
+                new_tracker = true;
+                Self::new_tracked_entity(entity)
+            })
             .clone();
         let players = world.players.load();
-        tracked.update_players(players.as_ref(), world);
+        if !unpublished
+            || !new_tracker
+            || players.len() < 2
+            || !(entity.as_ref() as &dyn std::any::Any).is::<ArrowEntity>()
+            || !std::ptr::eq(base.world.load().as_ref(), world)
+        {
+            tracked.update_players(players.as_ref(), world);
+            return;
+        }
+
+        // New arrows are still outside the live entity list. Native code may
+        // already hold an actor reference through the tracker, so only reuse
+        // bytes while native code is absent and no pairing can mutate the actor.
+        let server = world.server.upgrade();
+        let mut share_spawn = true;
+        let mut spawn = None;
+        tracked.update_players_with_pairing(players.as_ref(), |player| {
+            let restoring_vehicle = player.waiting_for_vehicle(base.entity_uuid);
+            if share_spawn
+                && let ClientPlatform::Bedrock(client) = player.client.as_ref()
+                && client.is_current_protocol()
+                && !client.observes_play_packets()
+                && !restoring_vehicle
+                && let Some(native_free) = server
+                    .as_ref()
+                    .and_then(|server| server.plugin_manager.try_without_native_code())
+                && (spawn.is_some() || Self::has_no_actor_links(base))
+            {
+                let packet = spawn.get_or_insert_with(|| {
+                    client
+                        .serialize_packet(&bedrock_actor_spawn_packet(entity.as_ref(), true))
+                        .ok()
+                });
+                drop(native_free);
+                if let Some(packet) = packet {
+                    client.try_enqueue_packet(packet.clone());
+                }
+                share_spawn = !player.try_restore_vehicle(&tracked.entity);
+                tracked.finish_pairing(player);
+            } else {
+                spawn = None;
+                tracked.add_pairing(player);
+                share_spawn &= !restoring_vehicle;
+            }
+        });
+    }
+
+    fn has_no_actor_links(base: &Entity) -> bool {
+        base.passengers
+            .try_lock()
+            .is_ok_and(|links| links.is_empty())
+            && base.vehicle.try_lock().is_ok_and(|link| link.is_none())
+            && base.leashed_to.try_lock().is_ok_and(|link| link.is_none())
     }
 
     fn new_tracked_entity(entity: &Arc<dyn EntityBase>) -> Arc<TrackedEntity> {

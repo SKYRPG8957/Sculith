@@ -231,7 +231,7 @@ impl World {
     fn finish_regional_spawn(&self, entity: &Arc<dyn EntityBase>) {
         let base = entity.get_entity();
         if !base.is_removed() && std::ptr::eq(base.world.load().as_ref(), self) {
-            self.track_new_entity(entity);
+            self.track_new_entity(entity, false);
             self.finish_entity_registration(entity);
         }
     }

@@ -5839,7 +5839,7 @@ impl World {
         // The entity stays live-only: it is written to its chunk's saved data on
         // unload (see `save_entities_by_chunk`), never at spawn, so it can't be both live and
         // serialized at once (which would double it on the next reload).
-        self.track_new_entity(&entity);
+        self.track_new_entity(&entity, true);
         self.append_live_entity(&entity);
         self.finish_entity_registration(&entity);
     }
@@ -5859,9 +5859,9 @@ impl World {
         });
     }
 
-    fn track_new_entity(&self, entity: &Arc<dyn EntityBase>) {
+    fn track_new_entity(&self, entity: &Arc<dyn EntityBase>, unpublished: bool) {
         self.spawn_state.load().add_entity(self, entity.as_ref());
-        self.entity_tracker.add_entity(entity, self);
+        self.entity_tracker.track_entity(entity, self, unpublished);
     }
 
     fn finish_entity_registration(&self, entity: &Arc<dyn EntityBase>) {

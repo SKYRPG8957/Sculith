@@ -362,7 +362,7 @@ impl World {
             if entity.get_entity().is_removed() {
                 continue;
             }
-            self.track_new_entity(&entity);
+            self.track_new_entity(&entity, false);
             self.finish_entity_registration(&entity);
             for player in players.iter().filter(|player| {
                 player

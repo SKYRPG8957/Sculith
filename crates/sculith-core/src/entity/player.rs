@@ -1742,7 +1742,7 @@ impl Player {
         self.root_vehicle_uuid.load() == Some(uuid)
     }
 
-    pub(crate) fn try_restore_vehicle(self: &Arc<Self>, vehicle: &Arc<dyn EntityBase>) {
+    pub(crate) fn try_restore_vehicle(self: &Arc<Self>, vehicle: &Arc<dyn EntityBase>) -> bool {
         // Claim the UUID atomically, otherwise blank it
         // between a non-matching swap and restore.
         if self
@@ -1750,12 +1750,13 @@ impl Player {
             .compare_exchange(Some(vehicle.get_entity().entity_uuid), None)
             .is_err()
         {
-            return;
+            return false;
         }
 
         vehicle
             .get_entity()
             .add_passenger(vehicle.clone(), self.clone());
+        true
     }
 
     pub fn clean_up_chunk_tickets(&self, level: &Arc<sculith_world::level::Level>) {
