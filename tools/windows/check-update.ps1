@@ -63,27 +63,38 @@ function Get-OfficialReleases {
 
 function Find-OfficialUpdate([object[]] $Releases, [string] $InstalledRevision) {
     $published = foreach ($release in $Releases) {
-        if ($release.draft -or -not $release.prerelease -or -not $release.published_at -or
+        if ($release.draft -or -not $release.published_at -or $release.prerelease -isnot [bool] -or
             $release.target_commitish -cnotmatch '\A[0-9a-f]{40}\z' -or
-            $release.tag_name -cnotmatch '\Av(\d{1,9})\.(\d{1,9})\.(\d{1,9})-alpha\.([1-9]\d{0,8})\z') {
+            $release.tag_name -cnotmatch '\Av([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})(?:-alpha\.([1-9][0-9]{0,8}))?\z') {
             continue
         }
+        $alpha = $Matches.ContainsKey(4)
+        if ($alpha -ne $release.prerelease) {
+            continue
+        }
+        # A stable tag ranks above every numbered alpha from the same version.
+        $build = if ($alpha) { [int] $Matches[4] } else { [int]::MaxValue }
         [pscustomobject] @{
             Release = $release
-            Version = [Version]::new([int] $Matches[1], [int] $Matches[2], [int] $Matches[3], [int] $Matches[4])
+            Stable = -not $alpha
+            Version = [Version]::new([int] $Matches[1], [int] $Matches[2], [int] $Matches[3], $build)
         }
     }
-    $ordered = @($published | Sort-Object Version -Descending)
-    $installed = $ordered | Where-Object { $_.Release.target_commitish -ceq $InstalledRevision } | Select-Object -First 1
-    if ($null -eq $installed) {
+    $ordered = @($published | Sort-Object Stable, Version -Descending)
+    $installed = @($ordered | Where-Object { $_.Release.target_commitish -ceq $InstalledRevision })
+    if ($installed.Count -eq 0) {
         return
     }
+    # A promoted revision follows the stable channel and keeps the highest version of its aliases.
+    $installedStable = $installed[0].Stable
+    $installedVersion = ($installed | Sort-Object Version -Descending | Select-Object -First 1).Version
 
     foreach ($candidate in $ordered) {
-        if ($candidate.Version -le $installed.Version) {
-            break
-        }
         $release = $candidate.Release
+        if ($release.target_commitish -ceq $InstalledRevision -or $candidate.Version -le $installedVersion -or
+            ($installedStable -and -not $candidate.Stable)) {
+            continue
+        }
         $name = "sculith-windows-x64-$($release.target_commitish.Substring(0, 12)).zip"
         $archive = @($release.assets | Where-Object { $_.name -ceq $name })
         $checksum = @($release.assets | Where-Object { $_.name -ceq "$name.sha256" })

@@ -66,6 +66,78 @@ if ($null -ne (Find-OfficialUpdate $script:releases $old)) {
 }
 $newer.assets[0].browser_download_url = $url
 
+function New-CatalogRelease([string] $Tag, [string] $TargetRevision, [bool] $Prerelease) {
+    $archiveName = "sculith-windows-x64-$($TargetRevision.Substring(0, 12)).zip"
+    $baseUrl = "https://github.com/SKYRPG8957/Sculith/releases/download/$Tag"
+    $records = @(
+        [pscustomobject] @{
+            name = $archiveName
+            state = 'uploaded'
+            size = 2048
+            digest = 'sha256:' + ('1' * 64)
+            browser_download_url = "$baseUrl/$archiveName"
+        }
+        [pscustomobject] @{
+            name = "$archiveName.sha256"
+            state = 'uploaded'
+            size = 66 + $archiveName.Length
+            digest = 'sha256:' + ('2' * 64)
+            browser_download_url = "$baseUrl/$archiveName.sha256"
+        }
+    )
+    [pscustomobject] @{
+        tag_name = $Tag
+        target_commitish = $TargetRevision
+        draft = $false
+        prerelease = $Prerelease
+        published_at = '2026-01-02T00:00:00Z'
+        assets = $records
+    }
+}
+
+function Assert-CatalogSelection([object[]] $Releases, [string] $InstalledRevision, $Expected, [string] $Case) {
+    $actual = Find-OfficialUpdate $Releases $InstalledRevision
+    $actualTag = if ($null -ne $actual) { $actual.Tag } else { '<none>' }
+    $expectedTag = if ($null -ne $Expected) { $Expected.tag_name } else { '<none>' }
+    if ($actualTag -cne $expectedTag) {
+        throw "${Case}: expected $expectedTag, got $actualTag."
+    }
+    if ($null -ne $Expected -and (
+        $actual.Assets.Count -ne 2 -or $actual.Assets[0].name -cne $Expected.assets[0].name -or
+        $actual.Assets[1].name -cne $Expected.assets[1].name)) {
+        throw "${Case}: selected the wrong archive or checksum."
+    }
+}
+
+$sameBaseStable = New-CatalogRelease 'v0.2.2' ('1' * 40) $false
+$newerStable = New-CatalogRelease 'v0.2.3' ('2' * 40) $false
+$futureAlpha = New-CatalogRelease 'v0.3.0-alpha.1' ('3' * 40) $true
+$olderStable = New-CatalogRelease 'v0.2.1' ('4' * 40) $false
+$draftStable = New-CatalogRelease 'v0.2.4' ('5' * 40) $false
+$draftStable.draft = $true
+$wrongStableFlag = New-CatalogRelease 'v0.2.5' ('6' * 40) $true
+$wrongAlphaFlag = New-CatalogRelease 'v0.3.1-alpha.1' ('7' * 40) $false
+$invalidStableAssets = New-CatalogRelease 'v0.2.6' ('8' * 40) $false
+$invalidStableAssets.assets[1].state = 'new'
+
+Assert-CatalogSelection @($older, $futureAlpha, $newer, $sameBaseStable) $old $sameBaseStable 'alpha to same-base stable'
+Assert-CatalogSelection @($newer, $sameBaseStable, $futureAlpha, $older, $newerStable) $old $newerStable 'alpha to newest stable'
+Assert-CatalogSelection @($olderStable, $draftStable, $wrongStableFlag, $wrongAlphaFlag, $invalidStableAssets, $newer, $older) `
+    $old $newer 'alpha fallback after ineligible stable releases'
+Assert-CatalogSelection @($futureAlpha, $sameBaseStable, $olderStable, $newerStable) `
+    $sameBaseStable.target_commitish $newerStable 'stable to newest stable'
+Assert-CatalogSelection @($wrongStableFlag, $draftStable, $futureAlpha, $newer, $newerStable, $sameBaseStable, $olderStable) `
+    $newerStable.target_commitish $null 'stable refuses alpha, older stable, draft and mismatched flags'
+
+$sameBinaryStable = New-CatalogRelease 'v0.2.2' $old $false
+$sameBinaryAlpha = New-CatalogRelease 'v0.3.1-alpha.1' $old $true
+Assert-CatalogSelection @($older, $sameBinaryStable, $newer, $futureAlpha) $old $null 'same-binary stable promotion'
+Assert-CatalogSelection @($older, $sameBinaryAlpha) $old $null 'same-binary alpha retag'
+Assert-CatalogSelection @($newerStable, $sameBinaryStable, $older, $futureAlpha) `
+    $old $newerStable 'installed stable and alpha aliases retain stable channel'
+Assert-CatalogSelection @($sameBinaryStable, $sameBinaryAlpha, $newerStable) `
+    $old $null 'installed aliases retain the highest version'
+
 $script:downloadCount = 0
 $script:response = ''
 function Get-InstalledRevision([string] $ServerDirectory) { $old }
@@ -115,4 +187,4 @@ if ($script:downloadCount -ne 2 -or (Get-UpdateFileHash $exe) -cne $expected -or
     throw 'The confirmed update did not replace only the executable and retain its backup.'
 }
 
-Write-Output 'Windows launch update check passed release selection, decline, checksum rejection and opt-in installation.'
+Write-Output 'Windows launch update check passed stable and alpha selection, decline, checksum rejection and opt-in installation.'

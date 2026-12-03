@@ -1,4 +1,4 @@
-name: Attach Windows Alpha
+name: Attach Windows Release
 
 on:
   workflow_dispatch:
@@ -8,7 +8,7 @@ on:
         required: true
         type: string
       tag:
-        description: Existing alpha prerelease draft tag
+        description: Existing draft tag (vX.Y.Z or vX.Y.Z-alpha.N)
         required: true
         type: string
 
@@ -28,7 +28,7 @@ jobs:
         shell: pwsh
     env:
       PACKAGE_RUN_ID: ${{ inputs.run_id }}
-      ALPHA_TAG: ${{ inputs.tag }}
+      RELEASE_TAG: ${{ inputs.tag }}
       PACKAGE_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
       - name: Verify package run and release draft
@@ -38,9 +38,10 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           if ($env:PACKAGE_RUN_ID -cnotmatch '\A[1-9][0-9]*\z' -or
-              $env:ALPHA_TAG -cnotmatch '\Av[0-9]+\.[0-9]+\.[0-9]+-alpha\.[1-9][0-9]*\z') {
-              throw 'Expected a numeric run ID and a versioned alpha tag.'
+              $env:RELEASE_TAG -cnotmatch '\Av[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(?:-alpha\.[1-9][0-9]{0,8})?\z') {
+              throw 'Expected a numeric run ID and a tag like vX.Y.Z or vX.Y.Z-alpha.N.'
           }
+          $prerelease = $env:RELEASE_TAG.Contains('-alpha.')
 
           $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:PACKAGE_RUN_ID" | ConvertFrom-Json
           if ($run.repository.full_name -cne $env:GITHUB_REPOSITORY -or
@@ -52,17 +53,17 @@ jobs:
               throw 'Expected a successful Package Windows run from this repository.'
           }
 
-          $draft = gh release view $env:ALPHA_TAG --repo $env:GITHUB_REPOSITORY --json apiUrl | ConvertFrom-Json
+          $draft = gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json apiUrl | ConvertFrom-Json
           $releaseId = [long] ([uri] $draft.apiUrl).Segments[-1]
           $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/$releaseId" | ConvertFrom-Json
-          if ($release.tag_name -cne $env:ALPHA_TAG -or -not $release.draft -or
-              -not $release.prerelease -or $release.target_commitish -cne $run.head_sha -or
+          if ($release.tag_name -cne $env:RELEASE_TAG -or -not $release.draft -or
+              $release.prerelease -ne $prerelease -or $release.target_commitish -cne $run.head_sha -or
               @($release.assets).Count -ne 0) {
-              throw 'Expected an empty alpha prerelease draft targeting the package SHA.'
+              throw 'Expected an empty draft targeting the package SHA with prerelease matching the tag.'
           }
-          $refs = gh api "repos/$env:GITHUB_REPOSITORY/git/matching-refs/tags/$env:ALPHA_TAG" | ConvertFrom-Json
-          if ($refs.ref -ccontains "refs/tags/$env:ALPHA_TAG") {
-              $commit = gh api "repos/$env:GITHUB_REPOSITORY/commits/$env:ALPHA_TAG" | ConvertFrom-Json
+          $refs = gh api "repos/$env:GITHUB_REPOSITORY/git/matching-refs/tags/$env:RELEASE_TAG" | ConvertFrom-Json
+          if ($refs.ref -ccontains "refs/tags/$env:RELEASE_TAG") {
+              $commit = gh api "repos/$env:GITHUB_REPOSITORY/commits/$env:RELEASE_TAG" | ConvertFrom-Json
               if ($commit.sha -cne $run.head_sha) {
                   throw 'The existing tag does not resolve to the package SHA.'
               }
@@ -136,20 +137,23 @@ jobs:
           RELEASE_ID: ${{ steps.validate.outputs.release_id }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
+          $prerelease = $env:RELEASE_TAG.Contains('-alpha.')
           $endpoint = "repos/$env:GITHUB_REPOSITORY/releases/$env:RELEASE_ID"
           $release = gh api $endpoint | ConvertFrom-Json
-          if ($release.tag_name -cne $env:ALPHA_TAG -or -not $release.draft -or
-              -not $release.prerelease -or $release.target_commitish -cne $env:PACKAGE_REVISION -or
+          if ($release.tag_name -cne $env:RELEASE_TAG -or -not $release.draft -or
+              $release.prerelease -ne $prerelease -or $release.target_commitish -cne $env:PACKAGE_REVISION -or
               @($release.assets).Count -ne 0) {
-              throw 'Alpha release draft changed during verification.'
+              throw 'Release draft changed during verification.'
           }
 
           $archive = Join-Path $env:RUNNER_TEMP "verified/sculith-windows-x64-$($env:PACKAGE_REVISION.Substring(0, 12)).zip"
-          gh release upload $env:ALPHA_TAG $archive "$archive.sha256" --repo $env:GITHUB_REPOSITORY
+          gh release upload $env:RELEASE_TAG $archive "$archive.sha256" --repo $env:GITHUB_REPOSITORY
 
           $attached = gh api $endpoint | ConvertFrom-Json
-          if (-not $attached.draft -or -not $attached.prerelease -or @($attached.assets).Count -ne 2) {
-              throw 'Expected exactly two assets on the original prerelease draft.'
+          if ($attached.tag_name -cne $env:RELEASE_TAG -or -not $attached.draft -or
+              $attached.prerelease -ne $prerelease -or $attached.target_commitish -cne $env:PACKAGE_REVISION -or
+              @($attached.assets).Count -ne 2) {
+              throw 'Expected exactly two assets on the original release draft.'
           }
           foreach ($path in @($archive, "$archive.sha256")) {
               $file = Get-Item -LiteralPath $path
