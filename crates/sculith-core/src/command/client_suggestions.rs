@@ -24,7 +24,9 @@ use crate::entity::player::Player;
 use crate::net::bedrock::CommandCatalogChoices;
 use crate::server::Server;
 use crate::world::ticking_area_completions;
-use sculith_command::argument_types::sound_event::sound_event_choices;
+use sculith_command::argument_types::{
+    sound_event::sound_event_choices, team_color::TeamColorArgumentType,
+};
 use sculith_protocol::bedrock::client::available_commands::{
     CAvailableCommands, ChainedSubcommandData, ChainedSubcommandRelationship, CommandData,
     EnumData, OverloadData, ParamData, SoftEnumData, arg_flags, arg_types, param_options,
@@ -821,6 +823,8 @@ fn append_attached_bedrock_argument(
         Some(("SoundEvent", sound_event_choices()))
     } else if argument.as_any().is::<TemplateNameArgumentType>() {
         Some(("StructureTemplate", registry::structure_templates()))
+    } else if argument.as_any().is::<TeamColorArgumentType>() {
+        Some(registry::named_colors())
     } else {
         None
     };
@@ -878,7 +882,10 @@ fn append_bedrock_argument(
             )
             || matches!(
                 argument,
-                ArgumentType::Particle | ArgumentType::Dimension | ArgumentType::Swizzle
+                ArgumentType::Particle
+                    | ArgumentType::Dimension
+                    | ArgumentType::Swizzle
+                    | ArgumentType::Color
             )
         {
             ctx.text_registry_symbols.insert(symbol);
@@ -1212,6 +1219,101 @@ mod tests {
         assert_eq!(
             axes_symbols,
             BTreeSet::from([TEXT_PARAMETER, swizzle_symbol])
+        );
+        Ok(())
+    }
+
+    fn assert_named_color_suggestions(stock: &CAvailableCommands) -> io::Result<()> {
+        let mut color_tables = stock
+            .enum_data
+            .iter()
+            .enumerate()
+            .filter(|(_, table)| table.name == "SculithNamedColors");
+        let (index, table) = color_tables
+            .next()
+            .ok_or_else(|| io::Error::other("missing Bedrock named colors"))?;
+        assert!(color_tables.next().is_none());
+        let symbol = arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_ENUM | index as u32;
+        let names = choices(stock, symbol);
+        assert_eq!(names.len(), 16);
+        assert!(
+            table
+                .values
+                .iter()
+                .map(|&value| stock.enum_values[value as usize].as_str())
+                .eq(names.iter().copied())
+        );
+        for name in names {
+            let mut reader = StringReader::new(name);
+            assert!(
+                ServerArgumentType::<CommandSource>::parse(&TeamColorArgumentType, &mut reader)
+                    .is_ok()
+            );
+            assert!(!reader.can_read_char());
+        }
+
+        for (command, target_arg, color_arg) in
+            [("team", "team", "value"), ("waypoint", "waypoint", "color")]
+        {
+            let command = advertised(stock, command)?;
+            let finals: Vec<_> = command
+                .overloads
+                .iter()
+                .filter_map(|overload| {
+                    let [modify, target, color, last] = overload.parameter_data.as_slice() else {
+                        return None;
+                    };
+                    ((
+                        modify.name.as_str(),
+                        target.name.as_str(),
+                        color.name.as_str(),
+                    ) == ("modify", target_arg, "color"))
+                        .then_some(last)
+                })
+                .collect();
+            assert_eq!(finals.len(), 3);
+            assert!(
+                finals
+                    .iter()
+                    .all(|param| !param.is_optional && param.options == 0)
+            );
+            let reset = finals
+                .iter()
+                .find(|param| param.name == "reset")
+                .ok_or_else(|| io::Error::other("missing Bedrock color reset route"))?;
+            assert_eq!(
+                choices(stock, reset.parse_symbol),
+                BTreeSet::from(["reset"])
+            );
+            let color_symbols: BTreeSet<_> = finals
+                .into_iter()
+                .filter(|param| param.name == color_arg)
+                .map(|param| param.parse_symbol)
+                .collect();
+            assert_eq!(color_symbols, BTreeSet::from([TEXT_PARAMETER, symbol]));
+        }
+        let waypoint = advertised(stock, "waypoint")?;
+        assert!(waypoint.overloads.iter().any(|overload| {
+            matches!(overload.parameter_data.as_slice(), [modify, target, color, hex, value]
+                if (modify.name.as_str(), target.name.as_str(), color.name.as_str(), hex.name.as_str(), value.name.as_str())
+                    == ("modify", "waypoint", "color", "hex", "color")
+                    && value.parse_symbol == TEXT_PARAMETER && !value.is_optional && value.options == 0)
+        }));
+        assert_eq!(
+            stock
+                .commands
+                .iter()
+                .filter(|command| {
+                    command.overloads.iter().any(|overload| {
+                        overload
+                            .parameter_data
+                            .iter()
+                            .any(|param| param.parse_symbol == symbol)
+                    })
+                })
+                .map(|command| command.name.as_str())
+                .collect::<BTreeSet<_>>(),
+            BTreeSet::from(["team", "waypoint"])
         );
         Ok(())
     }
@@ -1736,6 +1838,7 @@ mod tests {
             arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_INT
         );
         assert_coordinate_suggestions(stock, execute)?;
+        assert_named_color_suggestions(stock)?;
         assert_time_suggestions(stock)?;
         assert_give_item_suggestions(stock)?;
         assert_registry_suggestions(stock)?;
@@ -1844,6 +1947,7 @@ mod tests {
         assert_tag_suggestions(&legacy, false)?;
         assert_advancement_criteria(&legacy, false)?;
         assert_ticking_area_names(&legacy, false)?;
+        assert_named_color_suggestions(&legacy)?;
         assert!(
             !legacy
                 .soft_enums
@@ -1872,14 +1976,14 @@ mod tests {
         assert!(member_catalog.commands.iter().all(|command| {
             !matches!(
                 command.name.as_str(),
-                "give" | "tag" | "advancement" | "tickingarea"
+                "give" | "tag" | "advancement" | "tickingarea" | "team" | "waypoint"
             )
         }));
         assert!(
             member_catalog
                 .enum_data
                 .iter()
-                .all(|data| data.name != "Item")
+                .all(|data| !matches!(data.name.as_str(), "Item" | "SculithNamedColors"))
         );
         player.permission_lvl.store(PermissionLvl::Four);
         let source = CommandSender::Player(player).into_source(&server);

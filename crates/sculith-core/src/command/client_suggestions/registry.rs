@@ -1,7 +1,11 @@
 use std::sync::{Arc, LazyLock};
 
-use sculith_command::argument_types::registry_choices::{
-    block_identifiers, block_predicate_identifiers, item_identifiers, item_predicate_identifiers,
+use sculith_command::argument_types::{
+    registry_choices::{
+        block_identifiers, block_predicate_identifiers, item_identifiers,
+        item_predicate_identifiers,
+    },
+    team_color::TEAM_COLOR_NAMES,
 };
 use sculith_data::{
     Enchantment,
@@ -91,6 +95,11 @@ static SWIZZLES: LazyLock<Vec<String>> = LazyLock::new(|| {
     .map(str::to_owned)
     .collect()
 });
+static NAMED_COLORS: LazyLock<Vec<String>> = LazyLock::new(|| {
+    let mut names = TEAM_COLOR_NAMES;
+    names.sort_unstable();
+    names.into_iter().map(str::to_owned).collect()
+});
 static ITEM_SLOTS: LazyLock<Vec<String>> = LazyLock::new(|| {
     SLOT_RANGE_SINGLE_SLOT_NAMES
         .into_iter()
@@ -133,6 +142,10 @@ pub(super) fn dimensions(source: &CommandSource) -> Vec<String> {
 
 pub(super) fn structure_templates() -> &'static [String] {
     STRUCTURE_TEMPLATES.as_slice()
+}
+
+pub(super) fn named_colors() -> (&'static str, &'static [String]) {
+    ("SculithNamedColors", NAMED_COLORS.as_slice())
 }
 
 pub(super) fn choices(argument: &ArgumentType) -> Option<(&'static str, &'static [String])> {

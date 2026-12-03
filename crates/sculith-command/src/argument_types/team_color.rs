@@ -11,6 +11,26 @@ use sculith_util::text::color::NamedColor;
 pub const INVALID_VALUE_ERROR_TYPE: CommandErrorType<1> =
     CommandErrorType::new(ARGUMENT_COLOR_INVALID, ARGUMENT_COLOR_INVALID);
 
+/// The canonical names accepted by the team color argument.
+pub const TEAM_COLOR_NAMES: [&str; 16] = [
+    "black",
+    "dark_blue",
+    "dark_green",
+    "dark_aqua",
+    "dark_red",
+    "dark_purple",
+    "gold",
+    "gray",
+    "dark_gray",
+    "blue",
+    "green",
+    "aqua",
+    "red",
+    "light_purple",
+    "yellow",
+    "white",
+];
+
 pub struct TeamColorArgumentType;
 
 impl<S: crate::source::CommandSource> ArgumentType<S> for TeamColorArgumentType {
@@ -34,26 +54,7 @@ impl<S: crate::source::CommandSource> ArgumentType<S> for TeamColorArgumentType 
         _context: &CommandContext<S>,
         builder: SuggestionsBuilder,
     ) -> Suggestions {
-        builder
-            .filter_and_suggest(&[
-                "black",
-                "dark_blue",
-                "dark_green",
-                "dark_aqua",
-                "dark_red",
-                "dark_purple",
-                "gold",
-                "gray",
-                "dark_gray",
-                "blue",
-                "green",
-                "aqua",
-                "red",
-                "light_purple",
-                "yellow",
-                "white",
-            ])
-            .build()
+        builder.filter_and_suggest(&TEAM_COLOR_NAMES).build()
     }
 
     fn examples(&self) -> Vec<String> {
