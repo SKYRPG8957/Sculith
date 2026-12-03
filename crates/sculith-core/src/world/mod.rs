@@ -2651,10 +2651,10 @@ impl World {
                     let pos = scheduled_tick.position;
                     let block = world.get_block(&pos);
                     let scheduled_kind = scheduled_tick.value.id;
-                    if block.id != scheduled_kind
-                        && (CommandBlock::is_kind(block.id)
-                            || CommandBlock::is_kind(scheduled_kind))
-                    {
+                    // Bubble column ticks also reconcile source water.
+                    let reconciles_water =
+                        scheduled_kind == Block::BUBBLE_COLUMN.id && block.id == Block::WATER.id;
+                    if block.id != scheduled_kind && !reconciles_water {
                         continue;
                     }
                     if let Some(sculith_block) = world.block_registry.block_behaviour(block.id) {
@@ -9270,6 +9270,9 @@ fn block_entity_nbt(block_entity: &dyn BlockEntity) -> NbtCompound {
     block_entity.write_internal(&mut nbt);
     nbt
 }
+
+#[cfg(test)]
+mod regional_block_tests;
 
 #[cfg(test)]
 mod regional_fluid_tests;
