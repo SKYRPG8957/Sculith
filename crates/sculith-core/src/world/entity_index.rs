@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
 
 use arc_swap::ArcSwap;
@@ -377,28 +378,60 @@ impl PlayerIndex {
 }
 
 #[derive(Default)]
-pub(super) struct EntityRegistrations {
-    pub(super) pending: FxHashSet<Uuid>,
+struct LiveEntityUuids {
     registry: Weak<Registry>,
-    live_uuids: FxHashSet<Uuid>,
+    ids: FxHashSet<Uuid>,
 }
 
-impl EntityRegistrations {
+impl LiveEntityUuids {
     fn matches(&self, registry: &Arc<Registry>) -> bool {
         self.registry.as_ptr() == Arc::as_ptr(registry)
     }
 
-    pub(super) fn contains_live(&mut self, registry: &Arc<Registry>, uuid: Uuid) -> bool {
+    fn contains(&mut self, registry: &Arc<Registry>, uuid: Uuid) -> bool {
         // Removals, reordering and direct plugin writes can publish a new snapshot.
         if !self.matches(registry) {
-            self.live_uuids = registry
+            self.ids = registry
                 .iter()
                 .map(|actor| actor.get_entity().entity_uuid)
                 .collect();
             self.registry = Arc::downgrade(registry);
         }
-        self.live_uuids.contains(&uuid)
+        self.ids.contains(&uuid)
     }
+}
+
+thread_local! {
+    // A sequence of spawns can reuse the set without changing the world index layout.
+    static LIVE_ENTITY_UUIDS: RefCell<LiveEntityUuids> = RefCell::default();
+}
+
+pub(super) fn contains_live_uuid(registry: &Arc<Registry>, uuid: Uuid) -> bool {
+    LIVE_ENTITY_UUIDS.with(|state| {
+        if let Ok(mut state) = state.try_borrow_mut() {
+            return state.contains(registry, uuid);
+        }
+        registry
+            .iter()
+            .any(|actor| actor.get_entity().entity_uuid == uuid)
+    })
+}
+
+pub(super) fn record_registry_append(
+    previous: &Arc<Registry>,
+    published: Weak<Registry>,
+    entities: &[Arc<dyn EntityBase>],
+) {
+    LIVE_ENTITY_UUIDS.with(|state| {
+        if let Ok(mut state) = state.try_borrow_mut()
+            && state.matches(previous)
+        {
+            state
+                .ids
+                .extend(entities.iter().map(|actor| actor.get_entity().entity_uuid));
+            state.registry = published;
+        }
+    });
 }
 
 /// Live broad phase for the world's non-player entity queries.
@@ -406,28 +439,10 @@ impl EntityRegistrations {
 pub struct EntityIndex {
     inner: RwLock<Index>,
     players: RwLock<PlayerIndex>,
-    pub(super) registering: Mutex<EntityRegistrations>,
+    pub(super) registering: Mutex<FxHashSet<Uuid>>,
 }
 
 impl EntityIndex {
-    pub(super) fn record_registry_append(
-        &self,
-        previous: &Arc<Registry>,
-        published: Weak<Registry>,
-        entities: &[Arc<dyn EntityBase>],
-    ) {
-        // Regional publishers can already hold this lock. A missed update is
-        // caught by the next reservation's snapshot check.
-        if let Ok(mut registrations) = self.registering.try_lock()
-            && registrations.matches(previous)
-        {
-            registrations
-                .live_uuids
-                .extend(entities.iter().map(|actor| actor.get_entity().entity_uuid));
-            registrations.registry = published;
-        }
-    }
-
     /// Regions can publish registry changes while the world is busy. Use the current
     /// generation even when a world query has not refreshed this index yet.
     fn try_read_current<'index, T, R>(
@@ -989,15 +1004,11 @@ mod tests {
 
         world.add_entity_silent(first.clone());
         let appended = world.entities.load_full();
-        {
-            let registrations = world
-                .entity_index
-                .registering
-                .lock()
-                .map_err(|_| "entity registration lock poisoned")?;
-            assert!(registrations.matches(&appended));
-            assert!(registrations.live_uuids.contains(&first_uuid));
-        }
+        LIVE_ENTITY_UUIDS.with(|state| {
+            let state = state.borrow();
+            assert!(state.matches(&appended));
+            assert!(state.ids.contains(&first_uuid));
+        });
         assert!(world.reserve_entity_registration(first_uuid).is_none());
 
         let replacement = create_actor();
@@ -1010,14 +1021,11 @@ mod tests {
                 .is_none()
         );
 
-        {
-            let _regional_registration = world
-                .entity_index
-                .registering
-                .lock()
-                .map_err(|_| "entity registration lock poisoned")?;
+        LIVE_ENTITY_UUIDS.with(|state| {
+            let _borrowed = state.borrow_mut();
             world.append_live_entity(&first);
-        }
+            assert!(world.reserve_entity_registration(first_uuid).is_none());
+        });
         assert!(world.reserve_entity_registration(first_uuid).is_none());
 
         world.entities.store(appended);

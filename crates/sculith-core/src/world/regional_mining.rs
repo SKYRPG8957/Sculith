@@ -236,7 +236,7 @@ impl World {
         let reserve_identity = || {
             let mut uuid = Uuid::new_v4();
             while assigned.contains(&uuid)
-                || registering.pending.contains(&uuid)
+                || registering.contains(&uuid)
                 || live
                     .iter()
                     .any(|entity| entity.get_entity().entity_uuid == uuid)

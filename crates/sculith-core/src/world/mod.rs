@@ -5897,8 +5897,7 @@ impl World {
             published = Arc::downgrade(&new_entities);
             new_entities
         });
-        self.entity_index
-            .record_registry_append(&previous, published, entities);
+        entity_index::record_registry_append(&previous, published, entities);
     }
 
     fn track_new_entity(&self, entity: &Arc<dyn EntityBase>, unpublished: bool) {
