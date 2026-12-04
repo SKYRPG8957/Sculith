@@ -2,6 +2,8 @@
 
 Sculith targets **Bedrock Edition 1.26.63 (protocol 2225)** and unmodified **Java Edition 26.3**. Connected players share one authoritative world, entity set, inventory state, and game rules.
 
+Earlier Java releases can connect through the verified Velocity translation setup. The guide lists the tested protocols and their gameplay coverage. [Java version compatibility](java-version-compatibility.md)
+
 | Area | Bedrock | Java | Current Status |
 | --- | --- | --- | --- |
 | Joining, movement, building | Supported | Supported | Both editions join the same world and synchronize movement and block edits. |
