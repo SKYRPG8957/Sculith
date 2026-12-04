@@ -10190,8 +10190,8 @@ mod tests {
             let mut equipment = equipment.lock().unwrap_or_else(PoisonError::into_inner);
             equipment.put(&EquipmentSlot::MAIN_HAND, selected);
             equipment.put(&EquipmentSlot::HEAD, ItemStack::new(1, &Item::IRON_HELMET));
-            equipment.put(&EquipmentSlot::OFF_HAND, ItemStack::new(1, &Item::SHIELD));
-        }
+            equipment.put(&EquipmentSlot::OFF_HAND, ItemStack::new(1, &Item::SHIELD))
+        };
 
         let drops = inv.take_death_stacks();
         assert_eq!(drops.len(), 3);
