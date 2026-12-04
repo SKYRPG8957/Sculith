@@ -94,16 +94,15 @@ impl RespawnChunkTickets {
         let positions: Vec<_> = (min_x..=max_x)
             .flat_map(|x| (min_z..=max_z).map(move |z| Vector2::new(x, z)))
             .collect();
-        {
-            let mut loading = level
-                .chunk_loading
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            for &position in &positions {
-                loading.add_ticket(position, ChunkLoading::FULL_CHUNK_LEVEL);
-            }
-            loading.send_change()
-        };
+        let mut loading = level
+            .chunk_loading
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        for &position in &positions {
+            loading.add_ticket(position, ChunkLoading::FULL_CHUNK_LEVEL);
+        }
+        loading.send_change();
+        drop(loading);
         Self { level, positions }
     }
 }
@@ -820,7 +819,7 @@ mod tests {
             assert!(
                 arena
                     .get_block_state_if_loaded(&position)
-                    .is_some_and(|state| state.is_air())
+                    .is_some_and(sculith_data::BlockState::is_air)
             );
         }
         let (saved, invalid) = player.load_saved_respawn(&source).await;
