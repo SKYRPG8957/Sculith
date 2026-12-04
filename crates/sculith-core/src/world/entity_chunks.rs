@@ -27,7 +27,9 @@ use crate::{
 };
 
 use super::{
-    RegionId, RegionLayout, World, entity_save_records,
+    RegionId, RegionLayout, World,
+    entity_index::EntityRegistrations,
+    entity_save_records,
     entity_tracker::{EntityTracker, RestoredMobSpawn},
     regional_campfires::RegionalEntityUpdate,
     saved_chunk_pos,
@@ -109,7 +111,7 @@ impl PreparedChunkMobs {
 pub(super) type ChunkActor = (Vector2<i32>, Arc<dyn EntityBase>);
 
 pub(super) struct EntityRegistration<'a> {
-    active: &'a Mutex<FxHashSet<Uuid>>,
+    active: &'a Mutex<EntityRegistrations>,
     uuid: Uuid,
 }
 
@@ -118,6 +120,7 @@ impl Drop for EntityRegistration<'_> {
         self.active
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
+            .pending
             .remove(&self.uuid);
     }
 }
@@ -211,17 +214,13 @@ fn store_entity_records(
 impl World {
     pub(super) fn reserve_entity_registration(&self, uuid: Uuid) -> Option<EntityRegistration<'_>> {
         let active = &self.entity_index.registering;
-        let mut pending = active.lock().unwrap_or_else(PoisonError::into_inner);
-        if pending.contains(&uuid)
-            || self
-                .entities
-                .load()
-                .iter()
-                .any(|entity| entity.get_entity().entity_uuid == uuid)
+        let mut registrations = active.lock().unwrap_or_else(PoisonError::into_inner);
+        if registrations.pending.contains(&uuid)
+            || registrations.contains_live(&self.entities.load(), uuid)
         {
             return None;
         }
-        pending.insert(uuid);
+        registrations.pending.insert(uuid);
         Some(EntityRegistration { active, uuid })
     }
 
@@ -520,10 +519,11 @@ impl World {
         let Ok(registering) = self.entity_index.registering.try_lock() else {
             return false;
         };
-        if actors
-            .iter()
-            .any(|(_, entity)| registering.contains(&entity.get_entity().entity_uuid))
-        {
+        if actors.iter().any(|(_, entity)| {
+            registering
+                .pending
+                .contains(&entity.get_entity().entity_uuid)
+        }) {
             return false;
         }
         let Ok(mut updates) = self.regional_entity_updates.0.try_lock() else {

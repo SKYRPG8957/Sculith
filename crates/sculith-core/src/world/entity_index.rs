@@ -376,15 +376,58 @@ impl PlayerIndex {
     }
 }
 
+#[derive(Default)]
+pub(super) struct EntityRegistrations {
+    pub(super) pending: FxHashSet<Uuid>,
+    registry: Weak<Registry>,
+    live_uuids: FxHashSet<Uuid>,
+}
+
+impl EntityRegistrations {
+    fn matches(&self, registry: &Arc<Registry>) -> bool {
+        self.registry.as_ptr() == Arc::as_ptr(registry)
+    }
+
+    pub(super) fn contains_live(&mut self, registry: &Arc<Registry>, uuid: Uuid) -> bool {
+        // Removals, reordering and direct plugin writes can publish a new snapshot.
+        if !self.matches(registry) {
+            self.live_uuids = registry
+                .iter()
+                .map(|actor| actor.get_entity().entity_uuid)
+                .collect();
+            self.registry = Arc::downgrade(registry);
+        }
+        self.live_uuids.contains(&uuid)
+    }
+}
+
 /// Live broad phase for the world's non-player entity queries.
 #[derive(Default)]
 pub struct EntityIndex {
     inner: RwLock<Index>,
     players: RwLock<PlayerIndex>,
-    pub(super) registering: Mutex<FxHashSet<Uuid>>,
+    pub(super) registering: Mutex<EntityRegistrations>,
 }
 
 impl EntityIndex {
+    pub(super) fn record_registry_append(
+        &self,
+        previous: &Arc<Registry>,
+        published: Weak<Registry>,
+        entities: &[Arc<dyn EntityBase>],
+    ) {
+        // Regional publishers can already hold this lock. A missed update is
+        // caught by the next reservation's snapshot check.
+        if let Ok(mut registrations) = self.registering.try_lock()
+            && registrations.matches(previous)
+        {
+            registrations
+                .live_uuids
+                .extend(entities.iter().map(|actor| actor.get_entity().entity_uuid));
+            registrations.registry = published;
+        }
+    }
+
     /// Regions can publish registry changes while the world is busy. Use the current
     /// generation even when a world query has not refreshed this index yet.
     fn try_read_current<'index, T, R>(
@@ -922,6 +965,66 @@ mod tests {
             .iter()
             .map(|entity| entity.get_entity().entity_id)
             .collect()
+    }
+
+    #[tokio::test]
+    async fn registration_keeps_uuids_in_sync_with_live_snapshots()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let create_actor = || -> Arc<dyn EntityBase> {
+            InteractionEntity::new(Entity::new(
+                world.clone(),
+                Vector3::new(0.5, 64.0, 0.5),
+                &EntityType::INTERACTION,
+            ))
+        };
+        let first = create_actor();
+        let first_uuid = first.get_entity().entity_uuid;
+        let pending = world
+            .reserve_entity_registration(first_uuid)
+            .ok_or("new entity UUID was unavailable")?;
+        assert!(world.reserve_entity_registration(first_uuid).is_none());
+        drop(pending);
+
+        world.add_entity_silent(first.clone());
+        let appended = world.entities.load_full();
+        {
+            let registrations = world
+                .entity_index
+                .registering
+                .lock()
+                .map_err(|_| "entity registration lock poisoned")?;
+            assert!(registrations.matches(&appended));
+            assert!(registrations.live_uuids.contains(&first_uuid));
+        }
+        assert!(world.reserve_entity_registration(first_uuid).is_none());
+
+        let replacement = create_actor();
+        let replacement_uuid = replacement.get_entity().entity_uuid;
+        world.entities.store(Arc::new(vec![replacement]));
+        assert!(world.reserve_entity_registration(first_uuid).is_some());
+        assert!(
+            world
+                .reserve_entity_registration(replacement_uuid)
+                .is_none()
+        );
+
+        {
+            let _regional_registration = world
+                .entity_index
+                .registering
+                .lock()
+                .map_err(|_| "entity registration lock poisoned")?;
+            world.append_live_entity(&first);
+        }
+        assert!(world.reserve_entity_registration(first_uuid).is_none());
+
+        world.entities.store(appended);
+        world.remove_entity(first.as_ref());
+        assert!(world.reserve_entity_registration(first_uuid).is_some());
+        world.level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]
