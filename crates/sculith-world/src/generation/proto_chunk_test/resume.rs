@@ -267,8 +267,13 @@ fn fluid_tick_delays_survive_chunk_data_resume() -> Result<(), &'static str> {
     use sculith_data::fluid::Fluid;
     use sculith_util::math::position::BlockPos;
 
-    let dimension = Dimension::OVERWORLD;
-    let generator = get_world_gen(Seed(42), dimension, true, Vec::new(), String::new());
+    let generator = get_world_gen(
+        Seed(42),
+        Dimension::OVERWORLD,
+        true,
+        Vec::new(),
+        String::new(),
+    );
     let saved = ChunkData::empty(0, 0);
     let position = BlockPos::new(4, 60, 7);
     saved.fluid_ticks.schedule_tick(
@@ -285,7 +290,7 @@ fn fluid_tick_delays_survive_chunk_data_resume() -> Result<(), &'static str> {
     let mut proto = ProtoChunk::from_chunk_data(&saved, &generator);
     proto.stage = StagedChunkEnum::Full;
     let mut restored = Chunk::Proto(Box::new(proto));
-    restored.upgrade_to_level_chunk(&dimension, &LightingEngineConfig::Default);
+    restored.upgrade_to_level_chunk(&Dimension::OVERWORLD, &LightingEngineConfig::Default);
     let Chunk::Level(restored) = restored else {
         return Err("missing restored level chunk");
     };
