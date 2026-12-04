@@ -102,8 +102,8 @@ impl RespawnChunkTickets {
             for &position in &positions {
                 loading.add_ticket(position, ChunkLoading::FULL_CHUNK_LEVEL);
             }
-            loading.send_change();
-        }
+            loading.send_change()
+        };
         Self { level, positions }
     }
 }

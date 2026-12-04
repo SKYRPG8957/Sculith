@@ -2038,8 +2038,8 @@ mod tests {
                 .chunk_loading
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            loading.add_ticket(pos, ChunkLoading::FULL_CHUNK_LEVEL);
-        }
+            loading.add_ticket(pos, ChunkLoading::FULL_CHUNK_LEVEL)
+        };
         // The new request has not been sent to the scheduler yet.
         assert!(!level.try_unpublish_unused_chunk(pos));
         assert!(level.is_chunk_loaded(&pos));
@@ -2048,8 +2048,8 @@ mod tests {
                 .chunk_loading
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            loading.remove_ticket(pos, ChunkLoading::FULL_CHUNK_LEVEL);
-        }
+            loading.remove_ticket(pos, ChunkLoading::FULL_CHUNK_LEVEL)
+        };
         let read = level.loaded_chunks.get(&pos);
         assert!(read.is_some());
         assert!(!level.try_unpublish_unused_chunk(pos));
