@@ -6151,44 +6151,48 @@ impl Player {
     }
 
     pub fn handle_killed(&self, death_msg: &TextComponent) {
+        let world = self.world();
         self.release_shoulders();
         self.trigger_advancement(
             crate::entity::player::advancement::trigger::AdvancementTrigger::PlayerKilled,
         );
-        crate::entity::mob::neutral::tell_neutral_mobs_player_died(self, &self.world());
-        let block_pos = self.position().to_block_pos();
+        crate::entity::mob::neutral::tell_neutral_mobs_player_died(self, &world);
+        let position = self.position();
         // Vanilla `ServerPlayer` records the containing (floored) block
         // position on death for the recovery compass.
         *self
             .last_death_location
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some((
-            ResourceLocation::from(self.world().dimension.minecraft_name),
-            BlockPos::floored_v(self.position()),
+            ResourceLocation::from(world.dimension.minecraft_name),
+            BlockPos::floored_v(position),
         ));
 
-        let keep_inventory = { self.world().level_info.load().game_rules.keep_inventory };
+        let keep_inventory = world.level_info.load().game_rules.keep_inventory;
 
         if !keep_inventory {
-            let mut main_inv = self
-                .inventory()
-                .main_inventory
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            for item in main_inv.iter_mut() {
-                if !item.is_empty() {
-                    let stack = std::mem::replace(item, ItemStack::EMPTY.clone());
-                    self.increment_stat(
-                        statistics::StatisticCategory::Dropped,
-                        stack.item.id as i32,
-                        stack.item_count as i32,
-                    );
-                    self.increment_custom_stat(
-                        statistics::CustomStatistic::Drop,
-                        stack.item_count as i32,
-                    );
-                    self.world().drop_stack(&block_pos, stack);
+            let stacks = self.inventory.take_death_stacks();
+            let experience = self.get_experience_reward(None);
+            self.set_experience(0, 0.0, 0);
+
+            let block_pos = position.to_block_pos();
+            for stack in stacks {
+                if super::living::prevents_equipment_drop(&stack) {
+                    continue;
                 }
+                self.increment_stat(
+                    statistics::StatisticCategory::Dropped,
+                    stack.item.id as i32,
+                    stack.item_count as i32,
+                );
+                self.increment_custom_stat(
+                    statistics::CustomStatistic::Drop,
+                    stack.item_count as i32,
+                );
+                world.drop_stack(&block_pos, stack);
+            }
+            if experience > 0 {
+                super::experience_orb::ExperienceOrbEntity::spawn(&world, position, experience);
             }
         }
 
@@ -9115,8 +9119,7 @@ impl EntityBase for Player {
 
     fn get_experience_reward(&self, _killer: Option<&dyn EntityBase>) -> u32 {
         // vanilla: min(level * 7, 100)
-        let level = self.get_experience_level();
-        (level * 7).min(100) as u32
+        self.get_experience_level().saturating_mul(7).clamp(0, 100) as u32
     }
 
     fn tick_in_void(&self, dyn_self: &dyn EntityBase) {
@@ -10169,6 +10172,46 @@ mod tests {
     use sculith_protocol::bedrock::network_item::ContainerName;
     use sculith_util::math::{position::BlockPos, vector3::Vector3};
     use uuid::Uuid;
+
+    #[test]
+    fn death_drains_carried_and_equipped_items_without_duplicating_the_main_hand() {
+        use sculith_data::data_component_impl::EquipmentSlot;
+        use sculith_inventory::{
+            build_equipment_slots, entity_equipment::EntityEquipment, inventory::Inventory,
+            player::player_inventory::PlayerInventory,
+        };
+        use std::sync::{Arc, Mutex, PoisonError};
+
+        let equipment = Arc::new(Mutex::new(EntityEquipment::new()));
+        let inv = PlayerInventory::new(equipment.clone(), Arc::new(build_equipment_slots()));
+        let selected = ItemStack::new(7, &Item::GOLD_INGOT);
+        inv.set_slot(0, selected.clone());
+        {
+            let mut equipment = equipment.lock().unwrap_or_else(PoisonError::into_inner);
+            equipment.put(&EquipmentSlot::MAIN_HAND, selected);
+            equipment.put(&EquipmentSlot::HEAD, ItemStack::new(1, &Item::IRON_HELMET));
+            equipment.put(&EquipmentSlot::OFF_HAND, ItemStack::new(1, &Item::SHIELD));
+        }
+
+        let drops = inv.take_death_stacks();
+        assert_eq!(drops.len(), 3);
+        for (item, count) in [
+            (&Item::GOLD_INGOT, 7),
+            (&Item::IRON_HELMET, 1),
+            (&Item::SHIELD, 1),
+        ] {
+            assert_eq!(
+                drops
+                    .iter()
+                    .filter(|stack| stack.item == item)
+                    .map(|stack| stack.item_count)
+                    .sum::<u8>(),
+                count
+            );
+        }
+        assert!(inv.is_empty());
+        assert!(inv.take_death_stacks().is_empty());
+    }
 
     #[test]
     fn personal_crafting_checkpoint_preserves_cells_and_reads_old_saves() {

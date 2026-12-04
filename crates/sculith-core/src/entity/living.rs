@@ -3197,13 +3197,16 @@ impl LivingEntity {
                 ..Default::default()
             };
 
-            let should_drop_loot = perished && dyn_self.should_drop_loot();
+            // Player inventory and experience are settled together by the player death handler.
+            let is_player = self.entity.entity_type == &EntityType::PLAYER;
+            let should_drop_loot = perished && !is_player && dyn_self.should_drop_loot();
             if should_drop_loot {
                 self.drop_loot(&*dyn_self, &params);
             }
 
             // Award experience
             if perished
+                && !is_player
                 && params.killed_by_player.unwrap_or(false)
                 && world.level_info.load().game_rules.mob_drops
                 && dyn_self.should_drop_experience()

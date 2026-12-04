@@ -31,6 +31,7 @@ pub struct PlayerInventory {
     /// The 36 main inventory slots (slots 0-35).
     ///
     /// The first 9 slots (0-8) are the hotbar, the remaining 27 (9-35) are the main storage.
+    /// Lock this before equipment when an operation needs both.
     pub main_inventory: RwLock<[ItemStack; Self::MAIN_SIZE]>,
     /// Mapping of slot indices to equipment slot types.
     ///
@@ -109,6 +110,29 @@ impl PlayerInventory {
     pub const HOTBAR_SIZE: usize = 9;
     /// Slot index for the off-hand (40).
     pub const OFF_HAND_SLOT: usize = 40;
+
+    /// Removes carried items and equipment in one pass for the death drop.
+    pub fn take_death_stacks(&self) -> Vec<ItemStack> {
+        let mut main = self
+            .main_inventory
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut equipment = self
+            .entity_equipment
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut stacks = Vec::new();
+        for stack in main.iter_mut().filter(|stack| !stack.is_empty()) {
+            stacks.push(std::mem::replace(stack, ItemStack::EMPTY.clone()));
+        }
+        for (slot, stack) in equipment.equipment.drain() {
+            // The equipped main hand mirrors the selected hotbar slot.
+            if !matches!(slot, EquipmentSlot::MainHand(_)) && !stack.is_empty() {
+                stacks.push(stack);
+            }
+        }
+        stacks
+    }
 
     /// Creates a new player inventory.
     ///
@@ -222,14 +246,14 @@ impl PlayerInventory {
         let Some(slot) = self.equipment_slots.get(&Self::OFF_HAND_SLOT) else {
             return (ItemStack::EMPTY.clone(), ItemStack::EMPTY.clone());
         };
-        let mut equipment = self
-            .entity_equipment
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let selected = self.get_selected_slot() as usize;
         let mut main_inv = self
             .main_inventory
             .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut equipment = self
+            .entity_equipment
+            .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let main_hand_item = main_inv[selected].clone();
         let new_main = equipment.put(slot, main_hand_item.clone());
