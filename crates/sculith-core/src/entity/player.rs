@@ -1760,12 +1760,14 @@ impl Player {
     }
 
     pub(crate) fn try_restore_vehicle(self: &Arc<Self>, vehicle: &Arc<dyn EntityBase>) -> bool {
-        // Claim the UUID atomically, otherwise blank it
-        // between a non-matching swap and restore.
-        if self
-            .root_vehicle_uuid
-            .compare_exchange(Some(vehicle.get_entity().entity_uuid), None)
-            .is_err()
+        let uuid = vehicle.get_entity().entity_uuid;
+        // The cell's compare-exchange takes a write lock even for a mismatch.
+        // Keep the atomic claim so concurrent pairings can restore a match only once.
+        if !self.waiting_for_vehicle(uuid)
+            || self
+                .root_vehicle_uuid
+                .compare_exchange(Some(uuid), None)
+                .is_err()
         {
             return false;
         }
@@ -10457,6 +10459,50 @@ mod tests {
         nbt.put("RootVehicle", NbtTag::Compound(root_vehicle));
 
         assert_eq!(read_root_vehicle(&nbt), Some(expected));
+    }
+
+    #[tokio::test]
+    async fn vehicle_restore_claims_only_the_saved_actor_once()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::{
+            entity::{EntityBase, r#type::from_type},
+            net::bedrock::play_input_session,
+        };
+        use sculith_data::entity::EntityType;
+
+        let directory = tempfile::tempdir()?;
+        let (_server, world, player, _client) = play_input_session(&directory).await;
+        let uuid = Uuid::from_u128(1);
+        let position = Vector3::new(8.0, 64.0, 8.0);
+        let boat = from_type(&EntityType::OAK_BOAT, position, &world, uuid);
+        let arrow = from_type(&EntityType::ARROW, position, &world, Uuid::from_u128(2));
+        let mut saved = NbtCompound::new();
+        write_root_vehicle(&mut saved, uuid);
+        player.read_custom_nbt(&saved);
+
+        assert!(!player.try_restore_vehicle(&arrow));
+        assert!(player.waiting_for_vehicle(uuid));
+        assert!(player.get_entity().get_vehicle().is_none());
+        assert!(player.try_restore_vehicle(&boat));
+        assert!(!player.waiting_for_vehicle(uuid));
+        assert!(!player.try_restore_vehicle(&boat));
+        assert_eq!(
+            player
+                .get_entity()
+                .get_vehicle()
+                .map(|vehicle| vehicle.get_entity().entity_uuid),
+            Some(uuid)
+        );
+        assert_eq!(
+            boat.get_entity()
+                .passengers
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .len(),
+            1
+        );
+        world.level.shutdown().await;
+        Ok(())
     }
 
     #[test]
