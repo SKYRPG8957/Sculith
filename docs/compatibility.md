@@ -44,3 +44,9 @@ Set `RUST_LOG=info,sculith::terrain=trace` to inspect shared chunk loading, gene
 ## Tick Diagnostics
 
 Set `SCULITH_BENCH_TICK_PHASES=1` before starting the server to collect elapsed times for world tick preparation, entity tracking, visibility checks, and packet queuing. Clean shutdown writes the bounded samples to `tick-phases.tsv`. Set `SCULITH_BENCH_TICK_PHASES_OUTPUT` to choose the output path.
+
+Set `SCULITH_BENCH_ENTITY_PHASES_OUTPUT` to a new path to also record detailed
+entity timings. Match the rows by world UUID and tick. The elapsed times are
+in nanoseconds for entity selection, regional assignment, island planning,
+entity execution, rider updates, and spawn ordering. Each row includes the
+number of tickable entities and whether planning and parallel execution ran.

@@ -1,7 +1,7 @@
 use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, BufWriter, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -18,6 +18,19 @@ pub(super) struct TrackerPhases {
     pub packets: Duration,
 }
 
+pub(super) struct EntityPhases {
+    pub start: Instant,
+    pub selection: Duration,
+    pub assignment: Duration,
+    pub planning: Duration,
+    pub execution: Duration,
+    pub riders: Duration,
+    pub spawn_order: Duration,
+    pub tickable: usize,
+    pub plan_attempted: bool,
+    pub used_parallel: bool,
+}
+
 pub(super) struct WorldTick {
     pub world: Uuid,
     pub tick: u64,
@@ -25,6 +38,7 @@ pub(super) struct WorldTick {
     pub end: Instant,
     pub prelude: Duration,
     pub tracker: TrackerPhases,
+    pub entity: Option<EntityPhases>,
     pub players: usize,
     pub entities: usize,
     pub coordinated: bool,
@@ -50,13 +64,14 @@ pub(super) struct Profile {
     anchor: Instant,
     anchor_unix_ns: u128,
     output: PathBuf,
+    entity_output: Option<PathBuf>,
     records: Mutex<Option<Vec<Record>>>,
     ready_batches: AtomicUsize,
     dropped: AtomicUsize,
 }
 
 impl Profile {
-    fn new(output: PathBuf) -> Self {
+    fn new(output: PathBuf, entity_output: Option<PathBuf>) -> Self {
         let anchor = Instant::now();
         let anchor_unix_ns = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -66,6 +81,7 @@ impl Profile {
             anchor,
             anchor_unix_ns,
             output,
+            entity_output,
             records: Mutex::new(Some(Vec::with_capacity(CAPACITY))),
             ready_batches: AtomicUsize::new(0),
             dropped: AtomicUsize::new(0),
@@ -88,6 +104,10 @@ impl Profile {
         self.push(Record::World(sample));
     }
 
+    pub(super) const fn records_entity_phases(&self) -> bool {
+        self.entity_output.is_some()
+    }
+
     pub(super) fn record_ready(&self, sample: ReadyChunks) {
         self.push(Record::Ready(sample));
     }
@@ -101,15 +121,15 @@ impl Profile {
         let Some(records) = records else {
             return Ok(());
         };
+        let dropped = self.dropped.load(Relaxed);
         let mut output = BufWriter::new(File::create(&self.output)?);
         writeln!(
             output,
             "meta\t1\t{}\t{}\t{READY_DIVISOR}",
-            self.anchor_unix_ns,
-            self.dropped.load(Relaxed)
+            self.anchor_unix_ns, dropped
         )?;
         let elapsed = |time: Instant| time.saturating_duration_since(self.anchor).as_nanos();
-        for sample in records {
+        for sample in &records {
             match sample {
                 Record::World(row) => writeln!(
                     output,
@@ -140,6 +160,49 @@ impl Profile {
                 )?,
             }
         }
+        output.flush()?;
+        if let Some(path) = self.entity_output.as_deref()
+            && let Err(error) = self.write_entity_phases(path, &records, dropped)
+        {
+            tracing::warn!(%error, path = %path.display(), "Could not write entity tick phases");
+        }
+        Ok(())
+    }
+
+    fn write_entity_phases(
+        &self,
+        path: &Path,
+        records: &[Record],
+        dropped: usize,
+    ) -> io::Result<()> {
+        // The detail file must not overwrite earlier captures or the world profile.
+        let mut output = BufWriter::new(File::options().write(true).create_new(true).open(path)?);
+        writeln!(output, "meta\t1\t{}\t{}", self.anchor_unix_ns, dropped)?;
+        for sample in records {
+            if let Record::World(row) = sample
+                && let Some(entity) = &row.entity
+            {
+                writeln!(
+                    output,
+                    "entity\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    row.world,
+                    row.tick,
+                    entity
+                        .start
+                        .saturating_duration_since(self.anchor)
+                        .as_nanos(),
+                    entity.selection.as_nanos(),
+                    entity.assignment.as_nanos(),
+                    entity.planning.as_nanos(),
+                    entity.execution.as_nanos(),
+                    entity.riders.as_nanos(),
+                    entity.spawn_order.as_nanos(),
+                    entity.tickable,
+                    u8::from(entity.plan_attempted),
+                    u8::from(entity.used_parallel),
+                )?;
+            }
+        }
         output.flush()
     }
 }
@@ -149,7 +212,9 @@ pub fn enable_from_env() {
         PROFILE.get_or_init(|| {
             let output = std::env::var_os("SCULITH_BENCH_TICK_PHASES_OUTPUT")
                 .map_or_else(|| PathBuf::from("tick-phases.tsv"), PathBuf::from);
-            Profile::new(output)
+            let entity_output =
+                std::env::var_os("SCULITH_BENCH_ENTITY_PHASES_OUTPUT").map(PathBuf::from);
+            Profile::new(output, entity_output)
         });
     }
 }
@@ -181,11 +246,75 @@ pub async fn flush() {
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write as _;
+
     use super::*;
 
     #[test]
+    fn entity_phases_keep_the_world_format_and_report_execution_modes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let world_path = folder.path().join("tick-phases.tsv");
+        let detail_path = folder.path().join("entity-phases.tsv");
+        let profile = Profile::new(world_path.clone(), Some(detail_path.clone()));
+        let world = Uuid::nil();
+        let ns = Duration::from_nanos;
+        let mut expected_world = format!("meta\t1\t{}\t0\t32\n", profile.anchor_unix_ns);
+        let mut expected_detail = format!("meta\t1\t{}\t0\n", profile.anchor_unix_ns);
+        for (tick, plan_attempted, used_parallel) in
+            [(1, false, false), (2, true, false), (3, true, true)]
+        {
+            let start = profile.anchor + ns(tick * 100);
+            profile.record_world(WorldTick {
+                world,
+                tick,
+                start,
+                end: start + ns(50),
+                prelude: ns(2),
+                tracker: TrackerPhases {
+                    snapshot: ns(3),
+                    visibility: ns(4),
+                    packets: ns(5),
+                },
+                entity: Some(EntityPhases {
+                    start: start + ns(10),
+                    selection: ns(1),
+                    assignment: ns(2),
+                    planning: ns(3),
+                    execution: ns(4),
+                    riders: ns(5),
+                    spawn_order: ns(6),
+                    tickable: 10,
+                    plan_attempted,
+                    used_parallel,
+                }),
+                players: 2,
+                entities: 12,
+                coordinated: false,
+            });
+            writeln!(
+                expected_world,
+                "world\t{world}\t{tick}\t{}\t{}\t2\t3\t4\t5\t2\t12\t0",
+                tick * 100,
+                tick * 100 + 50
+            )?;
+            writeln!(
+                expected_detail,
+                "entity\t{world}\t{tick}\t{}\t1\t2\t3\t4\t5\t6\t10\t{}\t{}",
+                tick * 100 + 10,
+                u8::from(plan_attempted),
+                u8::from(used_parallel)
+            )?;
+        }
+        profile.write()?;
+        assert_eq!(std::fs::read_to_string(world_path)?, expected_world);
+        assert_eq!(std::fs::read_to_string(detail_path)?, expected_detail);
+        Ok(())
+    }
+
+    #[test]
     fn busy_and_full_buffers_drop_samples() -> Result<(), &'static str> {
-        let profile = Profile::new(PathBuf::new());
+        let profile = Profile::new(PathBuf::new(), None);
         let row = || ReadyChunks {
             world: Uuid::nil(),
             tick: 0,

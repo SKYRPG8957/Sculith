@@ -2037,6 +2037,7 @@ impl World {
         let coordinated = deadline.is_none();
         let start = std::time::Instant::now();
         let profile = tick_phases::profile();
+        let record_entity_phases = profile.is_some_and(tick_phases::Profile::records_entity_phases);
 
         self.flush_regional_navigation_updates();
         self.flush_block_updates();
@@ -2119,9 +2120,11 @@ impl World {
                 Some((entity, entity_chunk))
             })
             .collect();
+        let selection_done = record_entity_phases.then(std::time::Instant::now);
         let actor_plan =
             self.assign_regional_actors(server, &tickable, !coordinated, &previous_actor_plan);
         drop(previous_actor_plan);
+        let assignment_done = record_entity_phases.then(std::time::Instant::now);
 
         // Entities that can affect each other tick in list order; separate islands run in
         // parallel.
@@ -2183,6 +2186,8 @@ impl World {
         } else {
             None
         };
+        let planning_done = record_entity_phases.then(std::time::Instant::now);
+        let used_parallel = record_entity_phases && islands.is_some();
         let first_order = self.level.reserve_entity_tick_orders(tickable.len());
 
         let server_ref = server.as_ref();
@@ -2243,14 +2248,17 @@ impl World {
             }
             order::set_entity_order(None);
         }
+        let execution_done = record_entity_phases.then(std::time::Instant::now);
         // Vanilla `rideTick`: riders follow their vehicle's seat once it has moved
         tickable.par_iter().for_each(|(entity, _)| {
             if !entity.is_passenger() && entity.get_entity().has_passengers() {
                 crate::entity::ride_tick_riders(entity.as_ref());
             }
         });
+        let riders_done = record_entity_phases.then(std::time::Instant::now);
         self.order_tick_spawns();
-        let entity_elapsed = t_entities.elapsed();
+        let entity_done = std::time::Instant::now();
+        let entity_elapsed = entity_done.duration_since(t_entities);
 
         // Like vanilla `sendChanges`: before the next tick's packets
         for player in players.iter() {
@@ -2310,6 +2318,25 @@ impl World {
 
         let total_elapsed = start.elapsed();
         if let (Some(profile), Some(tracker)) = (profile, tracker_phases) {
+            let entity = (|| {
+                let selection_done = selection_done?;
+                let assignment_done = assignment_done?;
+                let planning_done = planning_done?;
+                let execution_done = execution_done?;
+                let riders_done = riders_done?;
+                Some(tick_phases::EntityPhases {
+                    start: t_entities,
+                    selection: selection_done.duration_since(t_entities),
+                    assignment: assignment_done.duration_since(selection_done),
+                    planning: planning_done.duration_since(assignment_done),
+                    execution: execution_done.duration_since(planning_done),
+                    riders: riders_done.duration_since(execution_done),
+                    spawn_order: entity_done.duration_since(riders_done),
+                    tickable: tickable.len(),
+                    plan_attempted: plan_islands,
+                    used_parallel,
+                })
+            })();
             profile.record_world(tick_phases::WorldTick {
                 world: self.uuid,
                 tick: self.command_block_tick(),
@@ -2317,6 +2344,7 @@ impl World {
                 end: start + total_elapsed,
                 prelude: t_chunks.duration_since(start),
                 tracker,
+                entity,
                 players: player_count,
                 entities: entity_count,
                 coordinated,
@@ -8350,13 +8378,16 @@ impl World {
     pub fn broadcast_to_chunk<P: ClientPacket>(&self, chunk_pos: Vector2<i32>, packet: &P) {
         let players = self.players.load();
 
-        let recipients = players.iter().filter(|p| {
-            p.watched_section
+        let recipients = players.iter().filter_map(|player| {
+            let client = player.client.java()?;
+            player
+                .watched_section
                 .load()
                 .is_within_distance(chunk_pos.x, chunk_pos.y)
+                .then_some(client)
         });
 
-        Self::broadcast_java_players(packet, recipients);
+        Self::broadcast_java_clients(packet, recipients);
     }
 
     pub fn broadcast_to_chunk_bedrock<P: BClientPacket>(
