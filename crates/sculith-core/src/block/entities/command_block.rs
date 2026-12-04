@@ -200,7 +200,7 @@ impl CommandBlockEntity {
         }
     }
 
-    pub(crate) fn record_output(&self, text: &TextComponent) {
+    pub(crate) fn record_output(&self, text: TextComponent) {
         if !self.track_output.load(Ordering::Relaxed) {
             return;
         }
@@ -416,11 +416,11 @@ mod tests {
     fn command_block_records_output_only_while_tracking() -> Result<(), std::io::Error> {
         let block = CommandBlockEntity::new(BlockPos::new(6, 64, 6), true, false);
         block.success_count.store(3, Ordering::Relaxed);
-        block.record_output(&TextComponent::text("tracked feedback"));
+        block.record_output(TextComponent::text("tracked feedback"));
         assert!(block.output_snapshot().1.ends_with(" tracked feedback"));
 
         block.set_track_output(false);
-        block.record_output(&TextComponent::text("discarded feedback"));
+        block.record_output(TextComponent::text("discarded feedback"));
         let mut save = NbtCompound::new();
         block.write_nbt(&mut save);
         assert_eq!(save.get_bool("TrackOutput"), Some(false));
@@ -435,7 +435,7 @@ mod tests {
 
         block.set_track_output(true);
         assert!(block.output_snapshot().1.is_empty());
-        block.record_output(&TextComponent::text("tracking resumed"));
+        block.record_output(TextComponent::text("tracking resumed"));
         assert!(block.output_snapshot().1.ends_with(" tracking resumed"));
         Ok(())
     }

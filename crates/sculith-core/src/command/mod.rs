@@ -148,7 +148,7 @@ impl CommandSender {
             #[allow(clippy::print_stdout)]
             Self::Console => println!("{}", text.to_pretty_console()),
             Self::Player(c) => c.send_system_message(&text),
-            Self::CommandBlock(block_entity, _) => block_entity.record_output(&text),
+            Self::CommandBlock(block_entity, _) => block_entity.record_output(text),
             Self::Dummy => {}
         }
     }
