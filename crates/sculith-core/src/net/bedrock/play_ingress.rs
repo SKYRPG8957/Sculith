@@ -3505,7 +3505,7 @@ pub(super) mod tests {
             let entity = player.get_entity();
             entity.set_pos(Vector3::new(x, y - entity.get_eye_height(), 8.5));
         };
-        let actor_eye_y = (bounds.min.y + bounds.max.y) / 2.0;
+        let actor_eye_y = f64::midpoint(bounds.min.y, bounds.max.y);
 
         for player in [&bedrock, &java] {
             assert_eq!(player.block_interaction_range(), 4.5);
@@ -3534,17 +3534,16 @@ pub(super) mod tests {
                 }
             }
         }
-        {
-            let _attributes = bedrock
-                .living_entity
-                .attributes
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            assert_eq!(
-                bedrock.try_bedrock_block_reach(&block, GameMode::Survival, 1.0),
-                None
-            );
-        }
+        let attributes = bedrock
+            .living_entity
+            .attributes
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(
+            bedrock.try_bedrock_block_reach(&block, GameMode::Survival, 1.0),
+            None
+        );
+        drop(attributes);
 
         let java_client = java.client.java().ok_or("missing test Java connection")?;
         for player in [&bedrock, &java] {
