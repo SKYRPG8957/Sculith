@@ -77,6 +77,8 @@ world's default game mode inherit its saved `GameType`.
 
 - Mapped blocks and biomes across Overworld, Nether, and End
 - World seed, spawn position, time of day, ticking areas, and supported game rules
+- Saved world difficulty (Peaceful, Easy, Normal, or Hard)
+- Health, hunger, saturation, and exhaustion for selected player records
 - Supported chest and barrel inventories (slots, counts, potion variants, enchantments)
 - Supported livestock (dimension, position, age, health, appearance)
 

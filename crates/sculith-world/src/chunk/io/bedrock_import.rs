@@ -27,6 +27,7 @@ use sculith_nbt::{
     tag::NbtTag,
 };
 use sculith_util::{
+    Difficulty,
     math::{position::BlockPos, vector2::Vector2},
     world_seed::Seed,
 };
@@ -1038,6 +1039,13 @@ fn read_level(
             && !(OVERWORLD.min_y..OVERWORLD.min_y + OVERWORLD.height).contains(&info.spawn_y))
     {
         return Err(invalid("Bedrock spawn is out of world bounds"));
+    }
+    if let Some(saved) = data.get("Difficulty") {
+        info.difficulty = saved
+            .extract_int()
+            .and_then(|value| u8::try_from(value).ok())
+            .and_then(|value| Difficulty::try_from(value).ok())
+            .ok_or_else(|| invalid("invalid Bedrock world Difficulty"))?;
     }
     import_game_rules(&data, &mut info.game_rules)?;
     import_weather(&data, &mut info)?;

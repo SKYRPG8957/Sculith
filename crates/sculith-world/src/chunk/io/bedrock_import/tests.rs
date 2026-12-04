@@ -2055,15 +2055,69 @@ fn imports_players_with_separate_saved_and_respawn_dimensions() {
     assert_eq!(respawn.get("pos"), Some(&NbtTag::IntArray(vec![-3, 65, 3])));
 }
 
-fn set_world_game_type(source: &Path, game_type: NbtTag) -> Result<(), Box<dyn std::error::Error>> {
+fn set_level_tag(
+    source: &Path,
+    name: &str,
+    value: NbtTag,
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut level = read_level_nbt(source)?;
-    level.root_tag.put("GameType", game_type);
+    level.root_tag.put(name, value);
     let mut payload = Vec::new();
     level.write_to_writer_bedrock_disk(&mut payload)?;
     let mut bytes = STORAGE_VERSION.to_le_bytes().to_vec();
     bytes.extend_from_slice(&u32::try_from(payload.len())?.to_le_bytes());
     bytes.extend_from_slice(&payload);
     fs::write(source.join("level.dat"), bytes)?;
+    Ok(())
+}
+
+#[test]
+fn preserves_bedrock_world_difficulty_and_rejects_invalid_metadata()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let source = directory.path().join("bedrock");
+    write_world(&source, false, FLAT_LAYERS);
+    let registry = terrain::TerrainRegistry::load()?;
+    let policy = GeneratorPolicy::RequireSource;
+    assert_eq!(
+        read_level(&source, &registry, policy)?.info.difficulty,
+        Difficulty::Normal,
+    );
+    for (id, difficulty) in [
+        (0, Difficulty::Peaceful),
+        (1, Difficulty::Easy),
+        (2, Difficulty::Normal),
+        (3, Difficulty::Hard),
+    ] {
+        set_level_tag(&source, "Difficulty", NbtTag::Int(id))?;
+        assert_eq!(
+            read_level(&source, &registry, policy)?.info.difficulty,
+            difficulty
+        );
+    }
+
+    set_level_tag(&source, "Difficulty", NbtTag::Int(1))?;
+    let untouched = snapshot(&source);
+    let imported = directory.path().join("imported");
+    import_terrain(&source, &imported)?;
+    assert_eq!(
+        AnvilLevelInfo.read_world_info(&imported)?.difficulty,
+        Difficulty::Easy
+    );
+    assert_eq!(snapshot(&source), untouched);
+
+    let rejected = directory.path().join("rejected");
+    for value in [NbtTag::Int(-1), NbtTag::Int(4), NbtTag::Byte(1)] {
+        set_level_tag(&source, "Difficulty", value)?;
+        let untouched = snapshot(&source);
+        let result = import_terrain(&source, &rejected);
+        assert!(
+            matches!(&result, Err(error) if error.to_string().contains("invalid Bedrock world Difficulty")),
+            "{result:?}"
+        );
+        assert!(!rejected.exists());
+        assert_eq!(snapshot(&source), untouched);
+    }
     Ok(())
 }
 
@@ -2076,7 +2130,7 @@ fn resolves_selected_players_default_game_mode_from_the_source_world()
     let temp = tempfile::tempdir()?;
     let source = temp.path().join("bedrock");
     write_world(&source, false, FLAT_LAYERS);
-    set_world_game_type(&source, NbtTag::Int(1))?;
+    set_level_tag(&source, "GameType", NbtTag::Int(1))?;
     let default_key = "player_0123456";
     let explicit_key = "player_0123457";
     write_player_fixture(&source, default_key, "player_server_a1", [0, 0], 5);
@@ -2121,7 +2175,7 @@ fn rejects_selected_player_with_missing_or_invalid_world_game_type()
         let source = temp.path().join("bedrock");
         write_world(&source, false, FLAT_LAYERS);
         if let Some(game_type) = game_type {
-            set_world_game_type(&source, game_type)?;
+            set_level_tag(&source, "GameType", game_type)?;
         }
         let key = "player_0123456";
         write_player_fixture(&source, key, "player_server_a1", [0, 0], 5);

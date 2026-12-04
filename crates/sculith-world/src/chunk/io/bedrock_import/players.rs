@@ -260,8 +260,14 @@ fn copy_vitals(saved: &NbtCompound, record: &mut NbtCompound) -> Result<(), Stri
             "minecraft:player.exhaustion" => ("foodExhaustionLevel", 0.0..=20.0),
             _ => continue,
         };
+        // BDS omits Current when the value equals its base attribute.
+        let field = if entry.has("Current") {
+            "Current"
+        } else {
+            "Base"
+        };
         let value = entry
-            .get_float("Base")
+            .get_float(field)
             .filter(|value| range.contains(value))
             .ok_or_else(|| format!("unsupported value for attribute {name:?}"))?;
         if record.has(destination) {
@@ -406,4 +412,68 @@ fn encode_stacks(items: BTreeMap<i8, ItemStack>) -> Vec<NbtTag> {
             NbtTag::Compound(record)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{NbtCompound, NbtTag, copy_vitals};
+
+    fn vital(name: &str, base: f32, current: Option<NbtTag>) -> NbtTag {
+        let mut entry = NbtCompound::new();
+        entry.put_string("Name", name.to_owned());
+        entry.put_float("Base", base);
+        if let Some(current) = current {
+            entry.put("Current", current);
+        }
+        NbtTag::Compound(entry)
+    }
+
+    #[test]
+    fn selected_player_vitals_restore_saved_current_values() -> Result<(), String> {
+        let mut saved = NbtCompound::new();
+        saved.put_list(
+            "Attributes",
+            vec![
+                vital("minecraft:health", 20.0, Some(NbtTag::Float(13.0))),
+                vital("minecraft:player.hunger", 20.0, Some(NbtTag::Float(14.0))),
+                vital("minecraft:player.saturation", 5.0, Some(NbtTag::Float(2.0))),
+                vital(
+                    "minecraft:player.exhaustion",
+                    0.0,
+                    Some(NbtTag::Float(1.75)),
+                ),
+            ],
+        );
+        let mut record = NbtCompound::new();
+        copy_vitals(&saved, &mut record)?;
+        assert_eq!(record.get_float("Health"), Some(13.0));
+        assert_eq!(record.get_int("foodLevel"), Some(14));
+        assert_eq!(record.get_float("foodSaturationLevel"), Some(2.0));
+        assert_eq!(record.get_float("foodExhaustionLevel"), Some(1.75));
+        Ok(())
+    }
+
+    #[test]
+    fn selected_player_vitals_fall_back_only_when_current_is_absent() -> Result<(), String> {
+        let mut saved = NbtCompound::new();
+        saved.put_list("Attributes", vec![vital("minecraft:health", 20.0, None)]);
+        let mut record = NbtCompound::new();
+        copy_vitals(&saved, &mut record)?;
+        assert_eq!(record.get_float("Health"), Some(20.0));
+
+        for current in [
+            NbtTag::Int(13),
+            NbtTag::Float(21.0),
+            NbtTag::Float(f32::NAN),
+        ] {
+            saved.put_list(
+                "Attributes",
+                vec![vital("minecraft:health", 20.0, Some(current))],
+            );
+            let mut record = NbtCompound::new();
+            assert!(copy_vitals(&saved, &mut record).is_err());
+            assert!(!record.has("Health"));
+        }
+        Ok(())
+    }
 }
