@@ -227,7 +227,7 @@ impl JavaClient {
         }
     }
 
-    /// Drops the player again when joining failed.
+    /// Detaches the player after a rejected join or completed disconnect.
     pub fn clear_player(&self) {
         self.player.store(Arc::new(None));
     }

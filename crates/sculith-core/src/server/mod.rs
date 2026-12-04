@@ -1229,6 +1229,7 @@ impl Server {
 
         // Wrap in Arc after data is loaded
         let player = Arc::new(player);
+        let cleanup = player_session::PlayerConnectionCleanup::new(&player);
         if has_saved_data && !self.basic_config.hardcore {
             crate::net::bedrock::rejoin_respawn::arm(&player);
         }
@@ -1261,7 +1262,6 @@ impl Server {
                 if let Err(rejection) = self.request_player_admission(&world, &player, initial_position).await {
                     let (reason, message) = rejection.disconnect();
                     player.kick(reason, &message);
-                    player.client.clear_player();
                     player.forget_respawn_pitch();
                     return None;
                 }
@@ -1295,13 +1295,13 @@ impl Server {
                         self.telemetry_sessions.record_join(player.gameprofile.id);
                     }
 
+                    cleanup.keep_attached();
                     (player, world)
                 })
             }
 
             'cancelled: {
                 player.kick(DisconnectReason::Kicked, &event.kick_message);
-                player.client.clear_player();
                 player.forget_respawn_pitch();
                 None
             }

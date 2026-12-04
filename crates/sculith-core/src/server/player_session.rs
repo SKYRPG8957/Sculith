@@ -13,6 +13,9 @@ use crate::world::World;
 use super::Server;
 use super::world_membership::{JoinRejection, WorldOperation};
 
+#[cfg(test)]
+mod tests;
+
 /// Keeps the same account from loading data while its previous connection is saving.
 pub struct NetworkPlayerSession {
     uuid: Uuid,
@@ -25,6 +28,28 @@ impl Drop for NetworkPlayerSession {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&self.uuid);
+    }
+}
+
+/// Releases the connection and inventory attachments after save or failed admission.
+pub(super) struct PlayerConnectionCleanup<'a>(Option<&'a Player>);
+
+impl<'a> PlayerConnectionCleanup<'a> {
+    pub(super) const fn new(player: &'a Player) -> Self {
+        Self(Some(player))
+    }
+
+    pub(super) fn keep_attached(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for PlayerConnectionCleanup<'_> {
+    fn drop(&mut self) {
+        if let Some(player) = self.0 {
+            player.client.clear_player();
+            player.screen_handler_sync_handler.clear_player();
+        }
     }
 }
 
@@ -70,6 +95,7 @@ impl Server {
     }
 
     pub(crate) async fn finish_player_connection(self: &Arc<Self>, player: &Arc<Player>) {
+        let _cleanup = PlayerConnectionCleanup::new(player);
         let departure = loop {
             let world = player.world();
             let session = player.clone();

@@ -73,6 +73,16 @@ impl SyncHandler {
             .replace(player);
     }
 
+    /// Releases the player after their connection ends.
+    pub fn clear_player(&self) {
+        let player = self
+            .player
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        drop(player);
+    }
+
     /// Sends a full container content update.
     ///
     /// This sends all slots, the cursor item, and properties to the client.
