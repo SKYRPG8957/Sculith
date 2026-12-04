@@ -60,7 +60,7 @@ use crate::world::World;
 use crate::world::chunker::get_view_distance;
 
 use super::tick_phases::{self, Profile, ReadyChunks, TrackerPhases, TrackerVisibilityPhases};
-use visibility::{ChunkView, ChunkViewCache, ChunkViews, ViewBounds};
+use visibility::{ChunkView, ChunkViews, ViewBounds};
 
 mod visibility;
 
@@ -960,12 +960,7 @@ impl TrackedEntity {
         }
     }
 
-    fn update_players_from_snapshots(
-        &self,
-        snapshots: &PlayerViews<'_>,
-        chunk_changed: bool,
-        chunk_views: &mut ChunkViewCache<'_>,
-    ) {
+    fn update_players_from_snapshots(&self, snapshots: &PlayerViews<'_>, chunk_changed: bool) {
         if snapshots.players.is_empty() {
             return;
         }
@@ -990,7 +985,6 @@ impl TrackedEntity {
                     position,
                     range,
                     chunk_changed,
-                    chunk_views,
                 );
                 return;
             }
@@ -1050,15 +1044,16 @@ impl TrackedEntity {
         position: Vector3<f64>,
         range: u32,
         chunk_changed: bool,
-        chunk_views: &mut ChunkViewCache<'_>,
     ) {
-        let coverage =
-            chunk_views.for_chunk(chunk, snapshots.players.iter().map(|view| view.watched));
+        let coverage = snapshots
+            .chunks
+            .get_or_init(ChunkViews::default)
+            .for_chunk(chunk, snapshots.players.iter().map(|view| view.watched));
         let first = if chunk_changed {
             // A paired viewer can require removal if the destination terrain is pending.
             0
         } else {
-            let Some(first) = self.first_visibility_change(snapshots, coverage, position, range)
+            let Some(first) = self.first_visibility_change(snapshots, &coverage, position, range)
             else {
                 return;
             };
@@ -3034,32 +3029,23 @@ impl EntityTracker {
         let moved_player_ids: FxHashSet<i32> = tracked_entities
             .par_iter()
             .zip(entity_moved.par_iter_mut())
-            .map_init(
-                || ChunkViewCache::new(&all_snapshots.chunks),
-                |chunk_views, (tracked, moved_slot)| {
-                    let new_pos =
-                        chunk_section_from_pos(&tracked.entity.get_entity().block_pos.load());
-                    let old_pos = tracked.last_section_pos.load();
-                    let section_changed = old_pos != new_pos;
-                    let sub_section_moved = tracked.pos_dirty.swap(false, Relaxed);
-                    if !section_changed && !sub_section_moved {
-                        return None;
-                    }
-
+            .filter_map(|(tracked, moved_slot)| {
+                let new_pos = chunk_section_from_pos(&tracked.entity.get_entity().block_pos.load());
+                let old_pos = tracked.last_section_pos.load();
+                let section_changed = old_pos != new_pos;
+                let sub_section_moved = tracked.pos_dirty.swap(false, Relaxed);
+                if !section_changed && !sub_section_moved {
+                    None
+                } else {
                     *moved_slot = true;
                     let chunk_changed = old_pos.x != new_pos.x || old_pos.z != new_pos.z;
-                    tracked.update_players_from_snapshots(
-                        &all_snapshots,
-                        chunk_changed,
-                        chunk_views,
-                    );
+                    tracked.update_players_from_snapshots(&all_snapshots, chunk_changed);
                     if section_changed {
                         tracked.last_section_pos.store(new_pos);
                     }
                     tracked.entity.get_player().map(|_| tracked.entity_id)
-                },
-            )
-            .flatten_iter()
+                }
+            })
             .collect();
         let moved_entities_done = profile
             .is_some_and(Profile::records_tracker_phases)
@@ -3073,18 +3059,11 @@ impl EntityTracker {
             tracked_entities
                 .par_iter()
                 .zip(entity_moved.par_iter())
-                .for_each_init(
-                    || ChunkViewCache::new(&moved_snapshots.chunks),
-                    |chunk_views, (tracked, &moved)| {
-                        if !moved {
-                            tracked.update_players_from_snapshots(
-                                moved_snapshots,
-                                false,
-                                chunk_views,
-                            );
-                        }
-                    },
-                );
+                .for_each(|(tracked, &moved)| {
+                    if !moved {
+                        tracked.update_players_from_snapshots(moved_snapshots, false);
+                    }
+                });
             (moved_snapshots.players.len(), subset.is_none())
         };
 
