@@ -8899,6 +8899,11 @@ impl EntityBase for Player {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .as_ref()
         {
+            let yaw = if respawn.yaw.is_finite() {
+                respawn.yaw
+            } else {
+                0.0
+            };
             nbt.put_int("SpawnX", respawn.position.0.x);
             nbt.put_int("SpawnY", respawn.position.0.y);
             nbt.put_int("SpawnZ", respawn.position.0.z);
@@ -8907,6 +8912,7 @@ impl EntityBase for Player {
                 respawn.dimension.minecraft_name.to_owned(),
             );
             nbt.put_bool("SpawnForced", respawn.force);
+            nbt.put_float("SpawnAngle", yaw);
 
             let mut respawn_compound = NbtCompound::new();
             respawn_compound.put_string("dimension", respawn.dimension.minecraft_name.to_string());
@@ -8925,7 +8931,10 @@ impl EntityBase for Player {
                     respawn.position.0.z,
                 ]),
             );
-            respawn_compound.put_float("angle", respawn.yaw);
+            respawn_compound.put_float("yaw", sculith_util::math::wrap_degrees(yaw));
+            // Java 26.3 requires both rotation fields in the saved respawn record.
+            respawn_compound.put_float("pitch", 0.0);
+            respawn_compound.put_float("angle", yaw);
             respawn_compound.put_bool("forced", respawn.force);
             nbt.put_compound("respawn", respawn_compound);
         }
@@ -9105,7 +9114,14 @@ impl EntityBase for Player {
             } else {
                 BlockPos(Vector3::new(0, 0, 0))
             };
-            let yaw = respawn_compound.get_float("angle").unwrap_or(0.0);
+            let yaw = ["yaw", "angle"]
+                .into_iter()
+                .find_map(|key| {
+                    respawn_compound
+                        .get_numeric_float(key)
+                        .filter(|yaw| yaw.is_finite())
+                })
+                .unwrap_or_default();
             let force = respawn_compound.get_bool("forced").unwrap_or(false);
             let world_root = respawn_compound
                 .get_string(crate::data::player_server::SAVED_WORLD_ROOT)
@@ -9137,7 +9153,10 @@ impl EntityBase for Player {
                 dimension: dim,
                 world_root: None,
                 position: BlockPos(Vector3::new(x, y, z)),
-                yaw: 0.0,
+                yaw: nbt
+                    .get_numeric_float("SpawnAngle")
+                    .filter(|yaw| yaw.is_finite())
+                    .unwrap_or_default(),
                 force,
             });
         }
@@ -10208,6 +10227,64 @@ mod tests {
     use sculith_protocol::bedrock::network_item::ContainerName;
     use sculith_util::math::{position::BlockPos, vector3::Vector3};
     use uuid::Uuid;
+
+    #[tokio::test]
+    async fn personal_spawn_facing_reads_modern_and_legacy_saves()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::{entity::EntityBase, net::bedrock::play_input_session};
+
+        let directory = tempfile::tempdir()?;
+        let (_server, world, player, _client) = play_input_session(&directory).await;
+        for (modern_yaw, legacy_angle, yaw, normalized_yaw) in [
+            (Some(-146.5), None, -146.5, -146.5),
+            (Some(81.5), Some(-73.5), 81.5, 81.5),
+            (None, Some(-73.5), -73.5, -73.5),
+            (Some(f32::NAN), Some(45.5), 45.5, 45.5),
+            (None, Some(225.0), 225.0, -135.0),
+            (None, None, 0.0, 0.0),
+        ] {
+            let mut point = NbtCompound::new();
+            point.put_string("dimension", "minecraft:overworld".to_owned());
+            point.put("pos", NbtTag::IntArray(vec![6, -60, 6]));
+            point.put_bool("forced", true);
+            if let Some(value) = modern_yaw {
+                point.put_float("yaw", value);
+            }
+            if let Some(value) = legacy_angle {
+                point.put_float("angle", value);
+            }
+            let mut nbt = NbtCompound::new();
+            nbt.put_compound("respawn", point);
+            player.read_custom_nbt(&nbt);
+
+            let mut saved = NbtCompound::new();
+            player.write_custom_nbt(&mut saved);
+            let respawn = saved
+                .get_compound("respawn")
+                .ok_or_else(|| std::io::Error::other("missing saved personal spawn"))?;
+            assert_eq!(respawn.get_float("yaw"), Some(normalized_yaw));
+            assert_eq!(respawn.get_float("pitch"), Some(0.0));
+            assert_eq!(respawn.get_float("angle"), Some(yaw));
+            assert_eq!(saved.get_float("SpawnAngle"), Some(yaw));
+        }
+
+        let mut legacy = NbtCompound::new();
+        legacy.put_int("SpawnX", 6);
+        legacy.put_int("SpawnY", -60);
+        legacy.put_int("SpawnZ", 6);
+        legacy.put_float("SpawnAngle", -62.0);
+        player.read_custom_nbt(&legacy);
+        let mut saved = NbtCompound::new();
+        player.write_custom_nbt(&mut saved);
+        assert_eq!(
+            saved
+                .get_compound("respawn")
+                .and_then(|point| point.get_float("yaw")),
+            Some(-62.0)
+        );
+        world.level.shutdown().await;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn plugin_respawn_location_uses_the_saved_personal_spawn()
