@@ -2264,9 +2264,7 @@ impl World {
         for player in players.iter() {
             player.send_velocity_changes();
         }
-        let tracker_phases = self
-            .entity_tracker
-            .update_all_profiled(self, profile.is_some());
+        let tracker_phases = self.entity_tracker.update_all_profiled(self, profile);
 
         let mut block_entities: Vec<Arc<dyn BlockEntity>> = Vec::new();
         if self.block_entities.len() < active_chunks.len() {

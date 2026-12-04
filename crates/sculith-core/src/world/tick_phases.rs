@@ -16,6 +16,15 @@ pub(super) struct TrackerPhases {
     pub snapshot: Duration,
     pub visibility: Duration,
     pub packets: Duration,
+    pub visibility_detail: Option<TrackerVisibilityPhases>,
+}
+
+pub(super) struct TrackerVisibilityPhases {
+    pub moved_entities: Duration,
+    pub moved_viewers: Duration,
+    pub viewers: usize,
+    pub moved_viewer_count: usize,
+    pub reused_views: bool,
 }
 
 pub(super) struct EntityPhases {
@@ -55,6 +64,10 @@ pub(super) struct ReadyChunks {
     pub matched: usize,
 }
 
+#[allow(
+    clippy::large_enum_variant,
+    reason = "The bounded buffer stores tick samples without allocating on the tick path."
+)]
 enum Record {
     World(WorldTick),
     Ready(ReadyChunks),
@@ -65,13 +78,18 @@ pub(super) struct Profile {
     anchor_unix_ns: u128,
     output: PathBuf,
     entity_output: Option<PathBuf>,
+    tracker_output: Option<PathBuf>,
     records: Mutex<Option<Vec<Record>>>,
     ready_batches: AtomicUsize,
     dropped: AtomicUsize,
 }
 
 impl Profile {
-    fn new(output: PathBuf, entity_output: Option<PathBuf>) -> Self {
+    fn new(
+        output: PathBuf,
+        entity_output: Option<PathBuf>,
+        tracker_output: Option<PathBuf>,
+    ) -> Self {
         let anchor = Instant::now();
         let anchor_unix_ns = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -82,6 +100,7 @@ impl Profile {
             anchor_unix_ns,
             output,
             entity_output,
+            tracker_output,
             records: Mutex::new(Some(Vec::with_capacity(CAPACITY))),
             ready_batches: AtomicUsize::new(0),
             dropped: AtomicUsize::new(0),
@@ -106,6 +125,10 @@ impl Profile {
 
     pub(super) const fn records_entity_phases(&self) -> bool {
         self.entity_output.is_some()
+    }
+
+    pub(super) const fn records_tracker_phases(&self) -> bool {
+        self.tracker_output.is_some()
     }
 
     pub(super) fn record_ready(&self, sample: ReadyChunks) {
@@ -166,6 +189,11 @@ impl Profile {
         {
             tracing::warn!(%error, path = %path.display(), "Could not write entity tick phases");
         }
+        if let Some(path) = self.tracker_output.as_deref()
+            && let Err(error) = self.write_tracker_phases(path, &records, dropped)
+        {
+            tracing::warn!(%error, path = %path.display(), "Could not write tracker visibility phases");
+        }
         Ok(())
     }
 
@@ -205,6 +233,34 @@ impl Profile {
         }
         output.flush()
     }
+
+    fn write_tracker_phases(
+        &self,
+        path: &Path,
+        records: &[Record],
+        dropped: usize,
+    ) -> io::Result<()> {
+        let mut output = BufWriter::new(File::options().write(true).create_new(true).open(path)?);
+        writeln!(output, "meta\t1\t{}\t{}", self.anchor_unix_ns, dropped)?;
+        for sample in records {
+            if let Record::World(row) = sample
+                && let Some(visibility) = &row.tracker.visibility_detail
+            {
+                writeln!(
+                    output,
+                    "tracker\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    row.world,
+                    row.tick,
+                    visibility.moved_entities.as_nanos(),
+                    visibility.moved_viewers.as_nanos(),
+                    visibility.viewers,
+                    visibility.moved_viewer_count,
+                    u8::from(visibility.reused_views),
+                )?;
+            }
+        }
+        output.flush()
+    }
 }
 
 pub fn enable_from_env() {
@@ -214,7 +270,9 @@ pub fn enable_from_env() {
                 .map_or_else(|| PathBuf::from("tick-phases.tsv"), PathBuf::from);
             let entity_output =
                 std::env::var_os("SCULITH_BENCH_ENTITY_PHASES_OUTPUT").map(PathBuf::from);
-            Profile::new(output, entity_output)
+            let tracker_output =
+                std::env::var_os("SCULITH_BENCH_TRACKER_PHASES_OUTPUT").map(PathBuf::from);
+            Profile::new(output, entity_output, tracker_output)
         });
     }
 }
@@ -251,20 +309,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn entity_phases_keep_the_world_format_and_report_execution_modes()
+    fn details_keep_the_world_format_and_report_execution_modes()
     -> Result<(), Box<dyn std::error::Error>> {
         let folder = tempfile::tempdir()?;
         let world_path = folder.path().join("tick-phases.tsv");
-        let detail_path = folder.path().join("entity-phases.tsv");
-        let profile = Profile::new(world_path.clone(), Some(detail_path.clone()));
+        let entity_path = folder.path().join("entity-phases.tsv");
+        let tracker_path = folder.path().join("tracker-phases.tsv");
+        let profile = Profile::new(
+            world_path.clone(),
+            Some(entity_path.clone()),
+            Some(tracker_path.clone()),
+        );
         let world = Uuid::nil();
         let ns = Duration::from_nanos;
         let mut expected_world = format!("meta\t1\t{}\t0\t32\n", profile.anchor_unix_ns);
-        let mut expected_detail = format!("meta\t1\t{}\t0\n", profile.anchor_unix_ns);
+        let mut expected_entity = format!("meta\t1\t{}\t0\n", profile.anchor_unix_ns);
+        let mut expected_tracker = expected_entity.clone();
         for (tick, plan_attempted, used_parallel) in
             [(1, false, false), (2, true, false), (3, true, true)]
         {
             let start = profile.anchor + ns(tick * 100);
+            let moved_viewer_count = usize::from(plan_attempted) + usize::from(used_parallel);
             profile.record_world(WorldTick {
                 world,
                 tick,
@@ -275,6 +340,13 @@ mod tests {
                     snapshot: ns(3),
                     visibility: ns(4),
                     packets: ns(5),
+                    visibility_detail: Some(TrackerVisibilityPhases {
+                        moved_entities: ns(1),
+                        moved_viewers: ns(3),
+                        viewers: 2,
+                        moved_viewer_count,
+                        reused_views: moved_viewer_count == 2,
+                    }),
                 },
                 entity: Some(EntityPhases {
                     start: start + ns(10),
@@ -299,22 +371,28 @@ mod tests {
                 tick * 100 + 50
             )?;
             writeln!(
-                expected_detail,
+                expected_entity,
                 "entity\t{world}\t{tick}\t{}\t1\t2\t3\t4\t5\t6\t10\t{}\t{}",
                 tick * 100 + 10,
                 u8::from(plan_attempted),
                 u8::from(used_parallel)
             )?;
+            writeln!(
+                expected_tracker,
+                "tracker\t{world}\t{tick}\t1\t3\t2\t{moved_viewer_count}\t{}",
+                u8::from(moved_viewer_count == 2)
+            )?;
         }
         profile.write()?;
         assert_eq!(std::fs::read_to_string(world_path)?, expected_world);
-        assert_eq!(std::fs::read_to_string(detail_path)?, expected_detail);
+        assert_eq!(std::fs::read_to_string(entity_path)?, expected_entity);
+        assert_eq!(std::fs::read_to_string(tracker_path)?, expected_tracker);
         Ok(())
     }
 
     #[test]
     fn busy_and_full_buffers_drop_samples() -> Result<(), &'static str> {
-        let profile = Profile::new(PathBuf::new(), None);
+        let profile = Profile::new(PathBuf::new(), None, None);
         let row = || ReadyChunks {
             world: Uuid::nil(),
             tick: 0,

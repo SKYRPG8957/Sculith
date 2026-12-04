@@ -50,3 +50,9 @@ entity timings. Match the rows by world UUID and tick. The elapsed times are
 in nanoseconds for entity selection, regional assignment, island planning,
 entity execution, rider updates, and spawn ordering. Each row includes the
 number of tickable entities and whether planning and parallel execution ran.
+
+Set `SCULITH_BENCH_TRACKER_PHASES_OUTPUT` to a new path to split the visibility
+time between tracking moved entities and checking moved viewers. Match the rows
+by world UUID and tick. The fields after the tick are the two elapsed times in
+nanoseconds, the captured viewer count, the moved viewer count in that roster,
+and a flag indicating that the second pass reused the full viewer snapshot.

@@ -59,7 +59,7 @@ use crate::server::Server;
 use crate::world::World;
 use crate::world::chunker::get_view_distance;
 
-use super::tick_phases::{self, ReadyChunks, TrackerPhases};
+use super::tick_phases::{self, Profile, ReadyChunks, TrackerPhases, TrackerVisibilityPhases};
 use visibility::{ChunkView, ChunkViews, ViewBounds};
 
 mod visibility;
@@ -120,6 +120,39 @@ impl<'a> PlayerViews<'a> {
             chunks: OnceLock::new(),
             bounds: OnceLock::new(),
         }
+    }
+
+    fn capture(players: &'a [Arc<Player>]) -> Self {
+        Self::new(
+            players
+                .iter()
+                .map(|player| {
+                    let entity = player.get_entity();
+                    PlayerViewSnapshot {
+                        player,
+                        entity_id: entity.entity_id,
+                        pos: entity.pos.load(),
+                        watched: player.watched_section.load(),
+                        view_distance: get_view_distance(player).get() as i32,
+                    }
+                })
+                .collect(),
+        )
+    }
+
+    /// A full match reuses the original roster and its cached visibility data.
+    fn moved_subset(&self, moved_ids: &FxHashSet<i32>) -> Option<Self> {
+        let moved = |view: &PlayerViewSnapshot<'_>| moved_ids.contains(&view.entity_id);
+        // A moved tracker may no longer be present in this roster.
+        if !self.players.is_empty()
+            && moved_ids.len() >= self.players.len()
+            && self.players.iter().all(moved)
+        {
+            return None;
+        }
+        Some(Self::new(
+            self.players.iter().copied().filter(moved).collect(),
+        ))
     }
 
     fn index(&self) -> Option<&PlayerViewIndex> {
@@ -2959,31 +2992,18 @@ impl EntityTracker {
     }
 
     pub fn update_all(&self, world: &World) {
-        let _ = self.update_all_profiled(world, false);
+        let _ = self.update_all_profiled(world, None);
     }
 
     pub(super) fn update_all_profiled(
         &self,
         world: &World,
-        measure: bool,
+        profile: Option<&Profile>,
     ) -> Option<TrackerPhases> {
+        let measure = profile.is_some();
         let start = measure.then(Instant::now);
         let players = world.players.load();
-        let all_snapshots = PlayerViews::new(
-            players
-                .iter()
-                .map(|player| {
-                    let entity = player.get_entity();
-                    PlayerViewSnapshot {
-                        player,
-                        entity_id: entity.entity_id,
-                        pos: entity.pos.load(),
-                        watched: player.watched_section.load(),
-                        view_distance: get_view_distance(player).get() as i32,
-                    }
-                })
-                .collect(),
-        );
+        let all_snapshots = PlayerViews::capture(&players);
 
         let tracked_entities = self.tracked_entities();
         let snapshots_done = measure.then(Instant::now);
@@ -3010,25 +3030,25 @@ impl EntityTracker {
                 }
             })
             .collect();
+        let moved_entities_done = profile
+            .is_some_and(Profile::records_tracker_phases)
+            .then(Instant::now);
 
-        if !moved_player_ids.is_empty() {
-            let moved_snapshots = PlayerViews::new(
-                all_snapshots
-                    .players
-                    .iter()
-                    .copied()
-                    .filter(|snap| moved_player_ids.contains(&snap.entity_id))
-                    .collect(),
-            );
+        let (moved_viewer_count, reused_views) = if moved_player_ids.is_empty() {
+            (0, false)
+        } else {
+            let subset = all_snapshots.moved_subset(&moved_player_ids);
+            let moved_snapshots = subset.as_ref().unwrap_or(&all_snapshots);
             tracked_entities
                 .par_iter()
                 .zip(entity_moved.par_iter())
                 .for_each(|(tracked, &moved)| {
                     if !moved {
-                        tracked.update_players_from_snapshots(&moved_snapshots, false);
+                        tracked.update_players_from_snapshots(moved_snapshots, false);
                     }
                 });
-        }
+            (moved_snapshots.players.len(), subset.is_none())
+        };
 
         let visibility_done = measure.then(Instant::now);
         tracked_entities.par_iter().for_each(|tracked| {
@@ -3047,6 +3067,13 @@ impl EntityTracker {
             snapshot: snapshots_done.duration_since(start?),
             visibility: visibility_done.duration_since(snapshots_done),
             packets: visibility_done.elapsed(),
+            visibility_detail: moved_entities_done.map(|split| TrackerVisibilityPhases {
+                moved_entities: split.duration_since(snapshots_done),
+                moved_viewers: visibility_done.duration_since(split),
+                viewers: all_snapshots.players.len(),
+                moved_viewer_count,
+                reused_views,
+            }),
         })
     }
 }
@@ -3084,6 +3111,66 @@ mod tests {
         }))
         .unwrap();
         assert!(index.nearby(Vector3::new(10.0, 64.0, 0.0), 8).is_none());
+    }
+
+    #[tokio::test]
+    async fn moved_viewers_reuse_the_complete_roster_and_keep_subset_order()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::net::{PlayerConfig, bedrock::play_input_session};
+        use std::io::Error;
+
+        let folder = tempfile::tempdir()?;
+        let (_server, world, first, client) = play_input_session(&folder).await;
+        let viewer = |name: &str| {
+            let mut profile = first.gameprofile.clone();
+            profile.id = Uuid::new_v4();
+            profile.name = name.into();
+            Arc::new(Player::new(
+                first.client.clone(),
+                profile,
+                PlayerConfig::default(),
+                &world,
+                GameMode::Survival,
+            ))
+        };
+        let players = [viewer("ThirdViewer"), first.clone(), viewer("SecondViewer")];
+        let all = PlayerViews::capture(&players);
+        let index = all
+            .index()
+            .ok_or_else(|| Error::other("invalid test roster"))?;
+        let [third_id, first_id, second_id] = players.each_ref().map(|player| player.entity_id());
+        let stale = i32::MIN;
+
+        let moved = FxHashSet::from_iter([first_id, second_id, third_id, stale]);
+        let subset = all.moved_subset(&moved);
+        let selected = subset.as_ref().unwrap_or(&all);
+        assert!(std::ptr::eq(selected, &all));
+        assert!(
+            selected
+                .index()
+                .is_some_and(|other| std::ptr::eq(index, other))
+        );
+
+        let moved = FxHashSet::from_iter([first_id, stale, third_id]);
+        assert_eq!(moved.len(), players.len());
+        let selected = all
+            .moved_subset(&moved)
+            .ok_or_else(|| Error::other("stale viewer must not replace a live one"))?;
+        let recipients: Vec<_> = selected.players.iter().map(|view| view.entity_id).collect();
+        assert_eq!(recipients, [third_id, first_id]);
+
+        let moved = FxHashSet::from_iter([stale]);
+        assert!(
+            all.moved_subset(&moved)
+                .is_some_and(|views| views.players.is_empty())
+        );
+        let empty = PlayerViews::capture(&[]);
+        assert!(empty.moved_subset(&moved).is_some());
+
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]
