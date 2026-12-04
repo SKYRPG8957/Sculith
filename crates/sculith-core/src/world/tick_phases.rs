@@ -422,6 +422,66 @@ mod tests {
 
     use super::*;
 
+    fn measured_world_tick(
+        start: Instant,
+        tick: u64,
+        plan_attempted: bool,
+        used_parallel: bool,
+    ) -> WorldTick {
+        let ns = Duration::from_nanos;
+        let moved_viewer_count = usize::from(plan_attempted) + usize::from(used_parallel);
+        WorldTick {
+            world: Uuid::nil(),
+            tick,
+            start,
+            end: start + ns(50),
+            prelude: ns(28),
+            prelude_phases: Some(PreludePhases {
+                regional_navigation: ns(1),
+                block_updates: ns(2),
+                synced_block_events: ns(3),
+                active_chunks: ns(4),
+                poi_chunks: ns(5),
+                environment: ns(6),
+                raids: ns(7),
+            }),
+            tracker: TrackerPhases {
+                snapshot: ns(3),
+                visibility: ns(4),
+                packets: ns(5),
+                visibility_detail: Some(TrackerVisibilityPhases {
+                    moved_entities: ns(1),
+                    moved_viewers: ns(3),
+                    viewers: 2,
+                    moved_viewer_count,
+                    reused_views: moved_viewer_count == 2,
+                }),
+            },
+            player: Some(PlayerPhases {
+                input: ns(5),
+                simulation: ns(4),
+                cache_clear: ns(3),
+                push: ns(2),
+                touch: ns(1),
+            }),
+            entity: Some(EntityPhases {
+                start: start + ns(10),
+                selection: ns(1),
+                assignment: ns(2),
+                planning: ns(3),
+                execution: ns(4),
+                riders: ns(5),
+                spawn_order: ns(6),
+                tickable: 10,
+                plan_attempted,
+                used_parallel,
+            }),
+            players: 2,
+            entities: 12,
+            coordinated: false,
+        }
+    }
+
     #[test]
     fn details_keep_the_world_format_and_report_execution_modes()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -450,56 +510,12 @@ mod tests {
         {
             let start = profile.anchor + ns(tick * 100);
             let moved_viewer_count = usize::from(plan_attempted) + usize::from(used_parallel);
-            profile.record_world(WorldTick {
-                world,
-                tick,
+            profile.record_world(measured_world_tick(
                 start,
-                end: start + ns(50),
-                prelude: ns(28),
-                prelude_phases: Some(PreludePhases {
-                    regional_navigation: ns(1),
-                    block_updates: ns(2),
-                    synced_block_events: ns(3),
-                    active_chunks: ns(4),
-                    poi_chunks: ns(5),
-                    environment: ns(6),
-                    raids: ns(7),
-                }),
-                tracker: TrackerPhases {
-                    snapshot: ns(3),
-                    visibility: ns(4),
-                    packets: ns(5),
-                    visibility_detail: Some(TrackerVisibilityPhases {
-                        moved_entities: ns(1),
-                        moved_viewers: ns(3),
-                        viewers: 2,
-                        moved_viewer_count,
-                        reused_views: moved_viewer_count == 2,
-                    }),
-                },
-                player: Some(PlayerPhases {
-                    input: ns(5),
-                    simulation: ns(4),
-                    cache_clear: ns(3),
-                    push: ns(2),
-                    touch: ns(1),
-                }),
-                entity: Some(EntityPhases {
-                    start: start + ns(10),
-                    selection: ns(1),
-                    assignment: ns(2),
-                    planning: ns(3),
-                    execution: ns(4),
-                    riders: ns(5),
-                    spawn_order: ns(6),
-                    tickable: 10,
-                    plan_attempted,
-                    used_parallel,
-                }),
-                players: 2,
-                entities: 12,
-                coordinated: false,
-            });
+                tick,
+                plan_attempted,
+                used_parallel,
+            ));
             writeln!(
                 expected_world,
                 "world\t{world}\t{tick}\t{}\t{}\t28\t3\t4\t5\t2\t12\t0",
