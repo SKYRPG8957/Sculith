@@ -1957,7 +1957,7 @@ fn write_player_fixture(
 
 #[test]
 fn imports_a_selected_player_and_rejects_duplicate_player_links() {
-    use crate::data::player_data::PlayerDataStorage;
+    use crate::data::player_data::{PlayerDataStorage, SAVED_WORLD_ROOT};
     use uuid::Uuid;
 
     let temp = tempfile::tempdir().unwrap();
@@ -1997,6 +1997,9 @@ fn imports_a_selected_player_and_rejects_duplicate_player_links() {
     assert_eq!(potion.get_byte("Slot"), Some(12));
     assert_eq!(potion.get_string("id"), Some("minecraft:potion"));
     let respawn = record.get_compound("respawn").unwrap();
+    assert_eq!(respawn.get_string(SAVED_WORLD_ROOT), Some(""));
+    assert_eq!(respawn.get_float("yaw"), Some(0.0));
+    assert_eq!(respawn.get_float("pitch"), Some(0.0));
     assert_eq!(
         respawn.get("pos"),
         Some(&NbtTag::IntArray(vec![-3, -59, 3]))
@@ -2019,7 +2022,7 @@ fn imports_a_selected_player_and_rejects_duplicate_player_links() {
 
 #[test]
 fn imports_players_with_separate_saved_and_respawn_dimensions() {
-    use crate::data::player_data::PlayerDataStorage;
+    use crate::data::player_data::{PlayerDataStorage, SAVED_WORLD_ROOT};
     use uuid::Uuid;
 
     let temp = tempfile::tempdir().unwrap();
@@ -2048,6 +2051,7 @@ fn imports_players_with_separate_saved_and_respawn_dimensions() {
     assert!(found);
     assert_eq!(record.get_string("Dimension"), Some("minecraft:the_end"));
     let respawn = record.get_compound("respawn").unwrap();
+    assert_eq!(respawn.get_string(SAVED_WORLD_ROOT), Some(""));
     assert_eq!(
         respawn.get_string("dimension"),
         Some("minecraft:the_nether")

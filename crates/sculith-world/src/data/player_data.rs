@@ -19,6 +19,9 @@ const JOURNAL_MAGIC: &[u8; 8] = b"SCPDATA\x01";
 const RECORD_HEADER_SIZE: usize = size_of::<u128>() + size_of::<u32>();
 const CHECKSUM_SIZE: usize = size_of::<u64>();
 
+/// Storage-relative world root in player data. An empty value selects the primary world.
+pub const SAVED_WORLD_ROOT: &str = "sculith:world";
+
 /// Stores gzip-compressed NBT files with one journal for the current player save.
 pub struct PlayerDataStorage {
     data_path: PathBuf,

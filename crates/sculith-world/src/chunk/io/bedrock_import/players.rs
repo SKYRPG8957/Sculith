@@ -19,7 +19,8 @@ use super::{
     terrain::TerrainRegistry,
 };
 use crate::{
-    data::player_data::PlayerDataStorage, world_info::MAXIMUM_SUPPORTED_WORLD_DATA_VERSION,
+    data::player_data::{PlayerDataStorage, SAVED_WORLD_ROOT},
+    world_info::MAXIMUM_SUPPORTED_WORLD_DATA_VERSION,
 };
 
 const SERVER_PREFIX: &str = "player_server_";
@@ -235,7 +236,10 @@ fn copy_respawn(saved: &NbtCompound, record: &mut NbtCompound) -> Result<(), Str
                 .ok_or("unsupported player respawn dimension")?;
             let mut respawn = NbtCompound::new();
             respawn.put_string("dimension", dimension.target().minecraft_name.to_owned());
+            respawn.put_string(SAVED_WORLD_ROOT, String::new());
             respawn.put("pos", NbtTag::IntArray(vec![x, y, z]));
+            respawn.put_float("yaw", 0.0);
+            respawn.put_float("pitch", 0.0);
             let from_command = saved.get_int("SpawnBlockPositionX") == Some(i32::MIN);
             respawn.put_bool("forced", from_command);
             record.put_compound("respawn", respawn);

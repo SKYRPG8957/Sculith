@@ -23,7 +23,7 @@ use tokio::{
 use tracing::{debug, error};
 use uuid::Uuid;
 
-pub(crate) const SAVED_WORLD_ROOT: &str = "sculith:world";
+pub(crate) use sculith_world::data::player_data::SAVED_WORLD_ROOT;
 
 /// Helper for managing player data in the server context.
 ///
