@@ -934,6 +934,16 @@ impl GenerationSchedule {
                 self.unload_chunks.insert(pos);
                 continue;
             }
+            if holder.public {
+                if level.shut_down_chunk_system.load(Relaxed) {
+                    self.unpublish_chunk(pos);
+                } else if !level.try_unpublish_unused_chunk(pos) {
+                    self.chunk_map.insert(pos, holder);
+                    self.unload_chunks.insert(pos);
+                    continue;
+                }
+                holder.public = false;
+            }
 
             for task in holder.tasks {
                 if !task.is_null() {
@@ -947,11 +957,6 @@ impl GenerationSchedule {
 
             self.graph.drop_edge_chain(holder.occupied_by);
             holder.occupied_by = EdgeKey::null();
-
-            if holder.public {
-                self.unpublish_chunk(pos);
-                holder.public = false;
-            }
 
             if let Some(tmp) = holder.chunk {
                 match tmp {

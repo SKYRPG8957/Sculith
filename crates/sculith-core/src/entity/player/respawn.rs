@@ -13,7 +13,7 @@ use sculith_protocol::java::client::play::{
     CGameEvent, CPlayerSpawnPosition, CRespawn, GameEvent, PlayerSpawnData,
 };
 use sculith_util::math::{position::BlockPos, vector2::Vector2, vector3::Vector3};
-use sculith_world::world::BlockFlags;
+use sculith_world::{chunk_system::ChunkLoading, level::Level, world::BlockFlags};
 use tokio::task::JoinHandle;
 
 use crate::entity::EntityBase;
@@ -77,6 +77,49 @@ impl RespawnAnchor {
 struct SavedRespawn {
     point: RespawnPoint,
     location: WorldPosition,
+    chunks: Arc<RespawnChunkTickets>,
+}
+
+struct RespawnChunkTickets {
+    level: Arc<Level>,
+    positions: Vec<Vector2<i32>>,
+}
+
+impl RespawnChunkTickets {
+    fn new(level: Arc<Level>, point: BlockPos) -> Self {
+        let min_x = point.0.x.saturating_sub(2) >> 4;
+        let max_x = point.0.x.saturating_add(2) >> 4;
+        let min_z = point.0.z.saturating_sub(2) >> 4;
+        let max_z = point.0.z.saturating_add(2) >> 4;
+        let positions: Vec<_> = (min_x..=max_x)
+            .flat_map(|x| (min_z..=max_z).map(move |z| Vector2::new(x, z)))
+            .collect();
+        {
+            let mut loading = level
+                .chunk_loading
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            for &position in &positions {
+                loading.add_ticket(position, ChunkLoading::FULL_CHUNK_LEVEL);
+            }
+            loading.send_change();
+        }
+        Self { level, positions }
+    }
+}
+
+impl Drop for RespawnChunkTickets {
+    fn drop(&mut self) {
+        let mut loading = self
+            .level
+            .chunk_loading
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        for &position in &self.positions {
+            loading.remove_ticket(position, ChunkLoading::FULL_CHUNK_LEVEL);
+        }
+        loading.send_change();
+    }
 }
 
 impl SavedRespawn {
@@ -97,27 +140,38 @@ impl SavedRespawn {
     }
 
     async fn load(world: &Arc<World>, point: RespawnPoint, pitch: f32) -> Option<Self> {
-        let min_chunk_x = point.position.0.x.saturating_sub(2) >> 4;
-        let max_chunk_x = point.position.0.x.saturating_add(2) >> 4;
-        let min_chunk_z = point.position.0.z.saturating_sub(2) >> 4;
-        let max_chunk_z = point.position.0.z.saturating_add(2) >> 4;
-        for x in min_chunk_x..=max_chunk_x {
-            for z in min_chunk_z..=max_chunk_z {
-                world
-                    .level
-                    .get_or_fetch_chunk(Vector2::new(x, z), |_| ())
-                    .await;
+        let chunks = Arc::new(RespawnChunkTickets::new(
+            world.level.clone(),
+            point.position,
+        ));
+        for &position in &chunks.positions {
+            tokio::select! {
+                biased;
+                () = world.level.cancel_token.cancelled() => return None,
+                () = world.level.get_or_fetch_chunk(position, |_| ()) => {}
             }
         }
 
-        let (position, _) = Self::resolve(world, &point)?;
+        let Some((position, _)) = Self::resolve(world, &point) else {
+            tracing::trace!(
+                target: "sculith::respawn",
+                world = %world.uuid,
+                point = ?point.position,
+                "Saved respawn failed preparation validation"
+            );
+            return None;
+        };
         let location = WorldPosition {
             world: world.clone(),
             position,
             yaw: point.yaw,
             pitch,
         };
-        Some(Self { point, location })
+        Some(Self {
+            point,
+            location,
+            chunks,
+        })
     }
 
     fn resolve(
@@ -186,7 +240,15 @@ impl RespawnCommit {
         {
             return Err(());
         }
-        let (position, anchor) = SavedRespawn::resolve(destination, &saved.point).ok_or(())?;
+        let Some((position, anchor)) = SavedRespawn::resolve(destination, &saved.point) else {
+            tracing::trace!(
+                target: "sculith::respawn",
+                world = %destination.uuid,
+                point = ?saved.point.position,
+                "Saved respawn failed commit validation"
+            );
+            return Err(());
+        };
         if position != saved.location.position {
             return Err(());
         }
@@ -332,6 +394,15 @@ impl Player {
             (Some((point, pitch)), Some(owner)) => {
                 SavedRespawn::load(owner, point.clone(), *pitch).await
             }
+            (Some((point, _)), None) => {
+                tracing::trace!(
+                    target: "sculith::respawn",
+                    world = %source.uuid,
+                    point = ?point.position,
+                    "Saved respawn world is unavailable"
+                );
+                None
+            }
             _ => None,
         };
         let invalid = stored.map(|(point, _)| point).filter(|point| {
@@ -465,6 +536,8 @@ impl Player {
         }
 
         let mut notify_invalid = invalid.is_some();
+        // The transfer owns the prepared point, while arrival still needs its terrain.
+        let _arrival_chunks = saved.as_ref().map(|spawn| spawn.chunks.clone());
         let respawn = RespawnCommit {
             request,
             saved,
@@ -478,6 +551,12 @@ impl Player {
             {
                 return false;
             }
+            tracing::trace!(
+                target: "sculith::respawn",
+                source = %source.uuid,
+                destination = %destination.world.uuid,
+                "Using source spawn after rejected respawn transfer"
+            );
             destination = world_spawn(source).await;
             let fallback = RespawnCommit {
                 request,
@@ -673,5 +752,104 @@ impl Player {
                 sculith_data::attributes::Attributes::ATTACK_DAMAGE,
             ],
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use crate::net::bedrock::play_input_session;
+
+    use super::*;
+
+    async fn wait_for_unload(
+        level: &Level,
+        pos: Vector2<i32>,
+    ) -> Result<(), tokio::time::error::Elapsed> {
+        level.should_unload.store(true, Ordering::Relaxed);
+        level.level_channel.notify();
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while level.is_chunk_loaded(&pos) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+    }
+
+    #[tokio::test]
+    async fn named_respawn_retains_terrain_through_arrival()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (server, source, player, _) = play_input_session(&folder).await;
+        let arena = server.try_create_world("arena".into(), Dimension::OVERWORLD)?;
+        let level = &arena.level;
+        let point = BlockPos::new(6, -60, 6);
+        let target_chunk = point.chunk_position();
+        let unrelated_chunk = Vector2::new(32, 0);
+        let fixtures = [target_chunk, unrelated_chunk];
+        player.store_saved_respawn(
+            RespawnPoint::new(&arena, Dimension::OVERWORLD, point, 0.0, true),
+            0.0,
+        );
+
+        let fixture_tickets = |add| {
+            let mut loading = level
+                .chunk_loading
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            for chunk in fixtures {
+                if add {
+                    loading.add_ticket(chunk, ChunkLoading::FULL_CHUNK_LEVEL);
+                } else {
+                    loading.remove_ticket(chunk, ChunkLoading::FULL_CHUNK_LEVEL);
+                }
+            }
+            loading.send_change();
+        };
+        fixture_tickets(true);
+        for chunk in fixtures {
+            tokio::time::timeout(
+                Duration::from_secs(10),
+                level.get_or_fetch_chunk(chunk, |_| ()),
+            )
+            .await?;
+        }
+        for position in [point, point.up()] {
+            arena.write_block_state_if(&position, Block::AIR.default_state.id, |_, _| true);
+            assert!(
+                arena
+                    .get_block_state_if_loaded(&position)
+                    .is_some_and(|state| state.is_air())
+            );
+        }
+        let (saved, invalid) = player.load_saved_respawn(&source).await;
+        let saved = saved.ok_or("named respawn should resolve to its loaded terrain")?;
+        assert!(invalid.is_none());
+        assert!(Arc::ptr_eq(&saved.location.world, &arena));
+        let arrival_chunks = saved.chunks.clone();
+        let commit = RespawnCommit {
+            request: RespawnRequest::Manual { alive: false },
+            saved: Some(saved),
+            invalid: None,
+        };
+        fixture_tickets(false);
+
+        wait_for_unload(level, unrelated_chunk).await?;
+        assert!(level.is_chunk_loaded(&target_chunk));
+        assert!(commit.check(&player, &arena).is_ok());
+        drop(commit);
+        assert!(
+            level
+                .chunk_loading
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .ticket
+                .contains_key(&target_chunk)
+        );
+        drop(arrival_chunks);
+        wait_for_unload(level, target_chunk).await?;
+        server.shutdown().await;
+        Ok(())
     }
 }

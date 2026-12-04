@@ -26,7 +26,7 @@ use sculith_data::{Block, BlockStateId, block_properties::has_random_ticks, flui
 use sculith_util::math::{position::BlockPos, vector2::Vector2};
 use sculith_util::world_seed::Seed;
 use std::collections::hash_map::Entry as HashEntry;
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock, TryLockError, Weak};
 use std::time::Duration;
 use std::{
     path::PathBuf,
@@ -234,6 +234,38 @@ pub struct TickData {
     pub block_ticks: Vec<OrderedTick<&'static Block>>,
     pub fluid_ticks: Vec<OrderedTick<&'static Fluid>>,
     pub random_ticks: Vec<RandomTickSample>,
+}
+
+struct ForceChunkTicket<'a> {
+    level: &'a Level,
+    pos: Vector2<i32>,
+}
+
+impl<'a> ForceChunkTicket<'a> {
+    fn new(level: &'a Level, pos: Vector2<i32>) -> Self {
+        let mut loading = level
+            .chunk_loading
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        loading.add_force_ticket(pos);
+        loading.send_change();
+        Self { level, pos }
+    }
+}
+
+impl Drop for ForceChunkTicket<'_> {
+    fn drop(&mut self) {
+        self.level
+            .chunk_listener
+            .remove_closed_chunk_listeners(self.pos);
+        let mut loading = self
+            .level
+            .chunk_loading
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        loading.remove_force_ticket(self.pos);
+        loading.send_change();
+    }
 }
 
 pub struct ScheduledTickGroup {
@@ -1047,11 +1079,28 @@ impl Level {
         if let Some(res) = self.read_chunk_sync(&pos, &f) {
             return res;
         }
-        let chunk = self.fetch_chunk(pos).await;
-        if self.loaded_chunks.insert(pos, chunk.clone()).is_none() {
-            self.loaded_chunk_changes
-                .push(LoadedChunkChange::Loaded(pos));
+        let _ticket = ForceChunkTicket::new(self, pos);
+        let recv = self.chunk_listener.add_single_chunk_listener(pos);
+        // The scheduler may have published between the first cache read and subscription.
+        if let Some(res) = self.read_chunk_sync(&pos, &f) {
+            return res;
         }
+        if let Ok(chunk) = recv.await {
+            // The scheduler installs the chunk before notifying its listeners.
+            let current = self.read_chunk_sync(&pos, Arc::clone).unwrap_or(chunk);
+            return f(&current);
+        }
+
+        let chunk = match self.loaded_chunks.entry(pos) {
+            Entry::Occupied(entry) => entry.get().clone(),
+            Entry::Vacant(entry) => {
+                let chunk = ChunkData::empty_sync(pos.x, pos.y);
+                drop(entry.insert(chunk.clone()));
+                self.loaded_chunk_changes
+                    .push(LoadedChunkChange::Loaded(pos));
+                chunk
+            }
+        };
         f(&chunk)
     }
 
@@ -1088,34 +1137,6 @@ impl Level {
 
     pub fn loaded_chunk_changes(&self) -> impl Iterator<Item = LoadedChunkChange> + '_ {
         std::iter::from_fn(|| self.loaded_chunk_changes.pop())
-    }
-
-    async fn fetch_chunk(self: &Arc<Self>, pos: Vector2<i32>) -> SyncChunk {
-        let recv = self.chunk_listener.add_single_chunk_listener(pos);
-
-        {
-            let mut lock = self
-                .chunk_loading
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            lock.add_force_ticket(pos);
-            lock.send_change();
-        };
-
-        let chunk = recv
-            .await
-            .unwrap_or_else(|_| ChunkData::empty_sync(pos.x, pos.y));
-
-        {
-            let mut lock = self
-                .chunk_loading
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            lock.remove_force_ticket(pos);
-            lock.send_change();
-        };
-
-        chunk
     }
 
     /// Shares one disk request per position across entity chunk readers. The same
@@ -1330,6 +1351,28 @@ impl Level {
 
     pub fn is_chunk_loaded(&self, coordinates: &Vector2<i32>) -> bool {
         self.loaded_chunks.contains_key(coordinates)
+    }
+
+    pub(crate) fn try_unpublish_unused_chunk(&self, pos: Vector2<i32>) -> bool {
+        // A ticket can arrive while this chunk is already in an eviction batch.
+        // Check the current request and remove the public entry under the same lock.
+        let loading = match self.chunk_loading.try_lock() {
+            Ok(loading) => loading,
+            Err(TryLockError::Poisoned(error)) => error.into_inner(),
+            Err(TryLockError::WouldBlock) => return false,
+        };
+        if loading.pos_level.contains_key(&pos) {
+            return false;
+        }
+        let Some(chunk) = self.loaded_chunks.try_entry(pos) else {
+            return false;
+        };
+        if let Entry::Occupied(chunk) = chunk {
+            chunk.remove();
+            self.loaded_chunk_changes
+                .push(LoadedChunkChange::Unloaded(pos));
+        }
+        true
     }
 
     pub fn read_chunk_sync<R, F: Fn(&SyncChunk) -> R>(
@@ -1976,6 +2019,50 @@ mod tests {
     use sculith_data::structures::{StructureKeys, StructureSet};
     use std::cell::Cell;
     use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn queued_eviction_checks_new_tickets_and_busy_chunk() -> Result<(), std::io::Error> {
+        let folder = TempDir::new()?;
+        let level = Level::from_root_folder(
+            &LevelConfig::default(),
+            folder.path().to_path_buf(),
+            0,
+            Dimension::OVERWORLD,
+        );
+        let pos = Vector2::new(4, 5);
+        level
+            .loaded_chunks
+            .insert(pos, ChunkData::empty_sync(pos.x, pos.y));
+        {
+            let mut loading = level
+                .chunk_loading
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            loading.add_ticket(pos, ChunkLoading::FULL_CHUNK_LEVEL);
+        }
+        // The new request has not been sent to the scheduler yet.
+        assert!(!level.try_unpublish_unused_chunk(pos));
+        assert!(level.is_chunk_loaded(&pos));
+        {
+            let mut loading = level
+                .chunk_loading
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            loading.remove_ticket(pos, ChunkLoading::FULL_CHUNK_LEVEL);
+        }
+        let read = level.loaded_chunks.get(&pos);
+        assert!(read.is_some());
+        assert!(!level.try_unpublish_unused_chunk(pos));
+        drop(read);
+        assert!(level.try_unpublish_unused_chunk(pos));
+        assert!(!level.is_chunk_loaded(&pos));
+        assert!(
+            matches!(level.loaded_chunk_changes().next(), Some(LoadedChunkChange::Unloaded(removed)) if removed == pos)
+        );
+        assert!(level.loaded_chunk_changes().next().is_none());
+        level.shutdown().await;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn terrain_dispatch_requires_current_loaded_palettes() {
