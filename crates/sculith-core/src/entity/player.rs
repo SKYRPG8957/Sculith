@@ -2586,6 +2586,7 @@ impl Player {
             }
         }
 
+        let pitch = Self::clamp_respawn_pitch(pitch);
         let java_spawn = CPlayerSpawnPosition::new(
             point.position,
             point.yaw,
@@ -2599,10 +2600,7 @@ impl Player {
             dimension_type: respawn::bedrock_dimension_id(&point.dimension).into(),
             spawn_block_pos: point.position,
         };
-        *self
-            .respawn_point
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(point);
+        self.store_saved_respawn(point, pitch);
         self.client
             .try_enqueue_packet_editioned(&java_spawn, &bedrock_spawn);
         true
@@ -4947,6 +4945,7 @@ impl Player {
             .respawn_point
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.forget_respawn_pitch();
         *saved = Some(point);
         self.respawn_location.store(Some(pos));
     }
@@ -8893,12 +8892,7 @@ impl EntityBase for Player {
             nbt.child_tags.remove(world_root_tag);
         }
 
-        if let Some(respawn) = self
-            .respawn_point
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .as_ref()
-        {
+        if let Some((respawn, pitch)) = self.saved_respawn() {
             let yaw = if respawn.yaw.is_finite() {
                 respawn.yaw
             } else {
@@ -8932,8 +8926,7 @@ impl EntityBase for Player {
                 ]),
             );
             respawn_compound.put_float("yaw", sculith_util::math::wrap_degrees(yaw));
-            // Java 26.3 requires both rotation fields in the saved respawn record.
-            respawn_compound.put_float("pitch", 0.0);
+            respawn_compound.put_float("pitch", pitch);
             respawn_compound.put_float("angle", yaw);
             respawn_compound.put_bool("forced", respawn.force);
             nbt.put_compound("respawn", respawn_compound);
@@ -9122,20 +9115,25 @@ impl EntityBase for Player {
                         .filter(|yaw| yaw.is_finite())
                 })
                 .unwrap_or_default();
+            let pitch = Self::clamp_respawn_pitch(
+                respawn_compound
+                    .get_numeric_float("pitch")
+                    .unwrap_or_default(),
+            );
             let force = respawn_compound.get_bool("forced").unwrap_or(false);
             let world_root = respawn_compound
                 .get_string(crate::data::player_server::SAVED_WORLD_ROOT)
                 .map(PathBuf::from);
-            *self
-                .respawn_point
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(RespawnPoint {
-                dimension: dim,
-                world_root,
-                position: pos,
-                yaw,
-                force,
-            });
+            self.store_saved_respawn(
+                RespawnPoint {
+                    dimension: dim,
+                    world_root,
+                    position: pos,
+                    yaw,
+                    force,
+                },
+                pitch,
+            );
         } else if let (Some(x), Some(y), Some(z)) = (
             nbt.get_int("SpawnX"),
             nbt.get_int("SpawnY"),
@@ -9146,19 +9144,19 @@ impl EntityBase for Player {
                 .and_then(|s| Dimension::from_name(s).cloned())
                 .unwrap_or_else(|| self.world().dimension.clone());
             let force = nbt.get_bool("SpawnForced").unwrap_or(false);
-            *self
-                .respawn_point
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(RespawnPoint {
-                dimension: dim,
-                world_root: None,
-                position: BlockPos(Vector3::new(x, y, z)),
-                yaw: nbt
-                    .get_numeric_float("SpawnAngle")
-                    .filter(|yaw| yaw.is_finite())
-                    .unwrap_or_default(),
-                force,
-            });
+            self.store_saved_respawn(
+                RespawnPoint {
+                    dimension: dim,
+                    world_root: None,
+                    position: BlockPos(Vector3::new(x, y, z)),
+                    yaw: nbt
+                        .get_numeric_float("SpawnAngle")
+                        .filter(|yaw| yaw.is_finite())
+                        .unwrap_or_default(),
+                    force,
+                },
+                0.0,
+            );
         }
         // Vanilla `LastDeathLocation` is `{dimension: string, pos: [i32; 3]}`.
         *self
@@ -10235,13 +10233,16 @@ mod tests {
 
         let directory = tempfile::tempdir()?;
         let (_server, world, player, _client) = play_input_session(&directory).await;
-        for (modern_yaw, legacy_angle, yaw, normalized_yaw) in [
-            (Some(-146.5), None, -146.5, -146.5),
-            (Some(81.5), Some(-73.5), 81.5, 81.5),
-            (None, Some(-73.5), -73.5, -73.5),
-            (Some(f32::NAN), Some(45.5), 45.5, 45.5),
-            (None, Some(225.0), 225.0, -135.0),
-            (None, None, 0.0, 0.0),
+        for ((modern_yaw, legacy_angle, input_pitch), (yaw, normalized_yaw, pitch)) in [
+            ((Some(-146.5), None, Some(-22.5)), (-146.5, -146.5, -22.5)),
+            ((Some(81.5), Some(-73.5), Some(325.0)), (81.5, 81.5, 90.0)),
+            ((None, Some(-73.5), None), (-73.5, -73.5, 0.0)),
+            (
+                (Some(f32::NAN), Some(45.5), Some(f32::NAN)),
+                (45.5, 45.5, 0.0),
+            ),
+            ((None, None, None), (0.0, 0.0, 0.0)),
+            ((None, Some(225.0), Some(-395.0)), (225.0, -135.0, -90.0)),
         ] {
             let mut point = NbtCompound::new();
             point.put_string("dimension", "minecraft:overworld".to_owned());
@@ -10253,6 +10254,9 @@ mod tests {
             if let Some(value) = legacy_angle {
                 point.put_float("angle", value);
             }
+            if let Some(value) = input_pitch {
+                point.put_float("pitch", value);
+            }
             let mut nbt = NbtCompound::new();
             nbt.put_compound("respawn", point);
             player.read_custom_nbt(&nbt);
@@ -10263,7 +10267,7 @@ mod tests {
                 .get_compound("respawn")
                 .ok_or_else(|| std::io::Error::other("missing saved personal spawn"))?;
             assert_eq!(respawn.get_float("yaw"), Some(normalized_yaw));
-            assert_eq!(respawn.get_float("pitch"), Some(0.0));
+            assert_eq!(respawn.get_float("pitch"), Some(pitch));
             assert_eq!(respawn.get_float("angle"), Some(yaw));
             assert_eq!(saved.get_float("SpawnAngle"), Some(yaw));
         }
@@ -10279,8 +10283,8 @@ mod tests {
         assert_eq!(
             saved
                 .get_compound("respawn")
-                .and_then(|point| point.get_float("yaw")),
-            Some(-62.0)
+                .map(|point| (point.get_float("yaw"), point.get_float("pitch"))),
+            Some((Some(-62.0), Some(0.0)))
         );
         world.level.shutdown().await;
         Ok(())
@@ -10300,6 +10304,8 @@ mod tests {
         assert!(player.set_respawn_point_in_world(&world, command_spawn, 0.0, 0.0, true));
         assert_eq!(player.get_respawn_location(), Some(command_spawn));
 
+        assert!(player.set_respawn_point_in_world(&world, plugin_spawn, 0.0, -35.0, true));
+        assert_eq!(player.saved_respawn().map(|(_, pitch)| pitch), Some(-35.0));
         player.set_respawn_location(plugin_spawn);
         player.set_respawn_location(BlockPos::new(30_000_000, -59, 6));
         player.set_respawn_location(BlockPos::new(-6, world.get_top_y(), 6));
@@ -10312,6 +10318,7 @@ mod tests {
             .ok_or_else(|| std::io::Error::other("missing saved personal spawn"))?;
         assert_eq!(saved.get_int_array("pos"), Some([-6, -59, 6].as_slice()));
         assert_eq!(saved.get_bool("forced"), Some(true));
+        assert_eq!(saved.get_float("pitch"), Some(0.0));
         assert_eq!(
             saved.get_string("dimension"),
             Some(world.dimension.minecraft_name)
@@ -10320,6 +10327,21 @@ mod tests {
         player.set_respawn_location(command_spawn);
         player.read_custom_nbt(&nbt);
         assert_eq!(player.get_respawn_location(), Some(plugin_spawn));
+
+        assert!(player.set_respawn_point_in_world(&world, plugin_spawn, 10.0, 25.0, true));
+        let previous = {
+            let mut raw = player
+                .respawn_point
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            raw.take()
+        };
+        assert!(player.saved_respawn().is_none());
+        *player
+            .respawn_point
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = previous;
+        assert_eq!(player.saved_respawn().map(|(_, pitch)| pitch), Some(0.0));
         world.level.shutdown().await;
         Ok(())
     }

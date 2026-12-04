@@ -66,6 +66,7 @@ impl CommandExecutor for SpawnpointExecutor {
 
         let world = context.source.world();
         let dimension_name = world.dimension.minecraft_name.to_string();
+        let pitch = Player::clamp_respawn_pitch(pitch);
 
         for target in &targets {
             target.set_respawn_point_in_world(world, pos, yaw, pitch, true);

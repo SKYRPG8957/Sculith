@@ -1,11 +1,13 @@
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 
+use rustc_hash::FxHashMap;
 use sculith_data::block_properties::{RespawnAnchorLikeProperties, WhiteBedLikeProperties};
 use sculith_data::dimension::Dimension;
 use sculith_data::tag::Taggable;
 use sculith_data::{Block, BlockStateId, tag};
 use sculith_inventory::Clearable;
+use sculith_inventory::player::player_inventory::PlayerInventory;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_protocol::java::client::play::{
     CGameEvent, CPlayerSpawnPosition, CRespawn, GameEvent, PlayerSpawnData,
@@ -27,6 +29,17 @@ use super::world_transfer::{
     ArrivalPhase, PendingWorldChange, WorldPosition, can_wait_for_world_change,
 };
 use super::{CalculatedRespawnPoint, GameMode, Player, RespawnPoint};
+
+struct RespawnPitch {
+    inventory: Weak<PlayerInventory>,
+    point: RespawnPoint,
+    pitch: f32,
+}
+
+// Existing Rust plugins can read and write the public respawn point directly.
+// Keep pitch outside its layout and use it only with the matching point.
+static RESPAWN_PITCHES: LazyLock<Mutex<FxHashMap<(usize, i32), RespawnPitch>>> =
+    LazyLock::new(Mutex::default);
 
 pub fn bedrock_dimension_id(dimension: &Dimension) -> i32 {
     match dimension.minecraft_name {
@@ -83,7 +96,7 @@ impl SavedRespawn {
         }
     }
 
-    async fn load(world: &Arc<World>, point: RespawnPoint) -> Option<Self> {
+    async fn load(world: &Arc<World>, point: RespawnPoint, pitch: f32) -> Option<Self> {
         let min_chunk_x = point.position.0.x.saturating_sub(2) >> 4;
         let max_chunk_x = point.position.0.x.saturating_add(2) >> 4;
         let min_chunk_z = point.position.0.z.saturating_sub(2) >> 4;
@@ -102,7 +115,7 @@ impl SavedRespawn {
             world: world.clone(),
             position,
             yaw: point.yaw,
-            pitch: 0.0,
+            pitch,
         };
         Some(Self { point, location })
     }
@@ -167,6 +180,7 @@ impl RespawnCommit {
             .respawn_point
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        // A pitch-only edit affects the next respawn without invalidating this location.
         if current.as_ref() != Some(&saved.point)
             || !Arc::ptr_eq(destination, &saved.location.world)
         {
@@ -189,6 +203,7 @@ impl RespawnCommit {
                 .unwrap_or_else(PoisonError::into_inner);
             if current.as_ref() == Some(point) {
                 *current = None;
+                player.forget_respawn_pitch();
             }
         }
     }
@@ -241,23 +256,85 @@ async fn world_spawn(world: &Arc<World>) -> WorldPosition {
 }
 
 impl Player {
+    pub(crate) const fn clamp_respawn_pitch(pitch: f32) -> f32 {
+        if pitch.is_finite() {
+            pitch.clamp(-90.0, 90.0)
+        } else {
+            0.0
+        }
+    }
+
+    fn respawn_pitch_key(&self) -> (usize, i32) {
+        (Arc::as_ptr(&self.inventory).addr(), self.entity_id())
+    }
+
+    pub(crate) fn forget_respawn_pitch(&self) {
+        RESPAWN_PITCHES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.respawn_pitch_key());
+    }
+
+    pub(super) fn store_saved_respawn(&self, point: RespawnPoint, pitch: f32) {
+        let mut saved = self
+            .respawn_point
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut pitches = RESPAWN_PITCHES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let key = self.respawn_pitch_key();
+        if pitch == 0.0 {
+            pitches.remove(&key);
+        } else {
+            // Reclaim entries from players dropped before they reached final save.
+            pitches.retain(|_, entry| entry.inventory.strong_count() != 0);
+            pitches.insert(
+                key,
+                RespawnPitch {
+                    inventory: Arc::downgrade(&self.inventory),
+                    point: point.clone(),
+                    pitch,
+                },
+            );
+        }
+        *saved = Some(point);
+    }
+
+    pub(super) fn saved_respawn(&self) -> Option<(RespawnPoint, f32)> {
+        let saved = self
+            .respawn_point
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut pitches = RESPAWN_PITCHES
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let key = self.respawn_pitch_key();
+        let pitch = match pitches.get(&key) {
+            Some(entry) if saved.as_ref() == Some(&entry.point) => entry.pitch,
+            _ => {
+                pitches.remove(&key);
+                0.0
+            }
+        };
+        saved.clone().map(|point| (point, pitch))
+    }
+
     async fn load_saved_respawn(
         &self,
         source: &Arc<World>,
     ) -> (Option<SavedRespawn>, Option<RespawnPoint>) {
-        let stored = self
-            .respawn_point
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let stored = self.saved_respawn();
         let owner = stored
             .as_ref()
-            .and_then(|point| SavedRespawn::owner(source, point));
+            .and_then(|(point, _)| SavedRespawn::owner(source, point));
         let saved = match (stored.as_ref(), owner.as_ref()) {
-            (Some(point), Some(owner)) => SavedRespawn::load(owner, point.clone()).await,
+            (Some((point, pitch)), Some(owner)) => {
+                SavedRespawn::load(owner, point.clone(), *pitch).await
+            }
             _ => None,
         };
-        let invalid = stored.filter(|point| {
+        let invalid = stored.map(|(point, _)| point).filter(|point| {
             saved.is_none()
                 && (point.world_root.is_none()
                     || owner.as_ref().is_some_and(|world| world.is_open()))

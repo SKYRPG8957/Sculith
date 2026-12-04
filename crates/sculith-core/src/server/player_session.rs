@@ -136,6 +136,7 @@ impl Server {
         if let Err(error) = self.save_advancements(Some(player)).await {
             tracing::error!("Failed to save player advancement on disconnect: {error}");
         }
+        player.forget_respawn_pitch();
     }
 
     async fn run_departure_phase<T: Send + 'static>(
