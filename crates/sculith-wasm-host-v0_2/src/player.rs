@@ -2019,6 +2019,9 @@ impl sculith::plugin::player::HostPlayer for PluginHostState {
     ) -> wasmtime::Result<()> {
         let player = self.get(&player)?;
         let pos_vec = from_wasm_position(pos);
+        if !pos_vec.x.is_finite() || !pos_vec.y.is_finite() || !pos_vec.z.is_finite() {
+            return Ok(());
+        }
         let block_pos = sculith_util::math::position::BlockPos::new(
             pos_vec.x as i32,
             pos_vec.y as i32,

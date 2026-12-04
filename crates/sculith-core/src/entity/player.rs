@@ -893,6 +893,7 @@ pub struct Player {
     pub per_player_weather: AtomicCell<Option<PlayerWeather>>,
     pub custom_scoreboard: std::sync::Mutex<Option<CustomScoreboard>>,
     pub compass_target: AtomicCell<Option<sculith_util::math::position::BlockPos>>,
+    /// Legacy coordinate slot retained for native plugin ABI compatibility.
     pub respawn_location: AtomicCell<Option<sculith_util::math::position::BlockPos>>,
     pub hidden_players: Mutex<std::collections::HashSet<uuid::Uuid>>,
     pub advancements: Arc<Mutex<PlayerAdvancement>>,
@@ -4927,12 +4928,31 @@ impl Player {
         self.compass_target.load()
     }
 
-    pub fn set_respawn_location(&self, pos: sculith_util::math::position::BlockPos) {
+    /// Sets a forced personal spawn in the player's current world.
+    pub fn set_respawn_location(&self, pos: BlockPos) {
+        let world = self.world();
+        if !world.is_in_build_limit(pos) || pos.0.y >= world.get_top_y() {
+            return;
+        }
+
+        let point = RespawnPoint::new(&world, world.dimension.clone(), pos, 0.0, true);
+        // A Wasm guest can call this while it owns the plugin store. Spawn and packet
+        // hooks could synchronously call back into that same store.
+        let mut saved = self
+            .respawn_point
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *saved = Some(point);
         self.respawn_location.store(Some(pos));
     }
 
-    pub fn get_respawn_location(&self) -> Option<sculith_util::math::position::BlockPos> {
-        self.respawn_location.load()
+    /// Returns the block of the saved personal spawn.
+    pub fn get_respawn_location(&self) -> Option<BlockPos> {
+        self.respawn_point
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .as_ref()
+            .map(|point| point.position)
     }
 
     pub fn hide_player(&self, other_id: uuid::Uuid) {
@@ -10172,6 +10192,44 @@ mod tests {
     use sculith_protocol::bedrock::network_item::ContainerName;
     use sculith_util::math::{position::BlockPos, vector3::Vector3};
     use uuid::Uuid;
+
+    #[tokio::test]
+    async fn plugin_respawn_location_uses_the_saved_personal_spawn()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::{entity::EntityBase, net::bedrock::play_input_session};
+
+        let directory = tempfile::tempdir()?;
+        let (_server, world, player, _client) = play_input_session(&directory).await;
+        let command_spawn = BlockPos::new(1, -60, 2);
+        let plugin_spawn = BlockPos::new(-6, -59, 6);
+
+        assert_eq!(player.get_respawn_location(), None);
+        assert!(player.set_respawn_point_in_world(&world, command_spawn, 0.0, 0.0, true));
+        assert_eq!(player.get_respawn_location(), Some(command_spawn));
+
+        player.set_respawn_location(plugin_spawn);
+        player.set_respawn_location(BlockPos::new(30_000_000, -59, 6));
+        player.set_respawn_location(BlockPos::new(-6, world.get_top_y(), 6));
+        assert_eq!(player.get_respawn_location(), Some(plugin_spawn));
+
+        let mut nbt = NbtCompound::new();
+        player.write_custom_nbt(&mut nbt);
+        let saved = nbt
+            .get_compound("respawn")
+            .ok_or_else(|| std::io::Error::other("missing saved personal spawn"))?;
+        assert_eq!(saved.get_int_array("pos"), Some([-6, -59, 6].as_slice()));
+        assert_eq!(saved.get_bool("forced"), Some(true));
+        assert_eq!(
+            saved.get_string("dimension"),
+            Some(world.dimension.minecraft_name)
+        );
+
+        player.set_respawn_location(command_spawn);
+        player.read_custom_nbt(&nbt);
+        assert_eq!(player.get_respawn_location(), Some(plugin_spawn));
+        world.level.shutdown().await;
+        Ok(())
+    }
 
     #[test]
     fn death_drains_carried_and_equipped_items_without_duplicating_the_main_hand() {
