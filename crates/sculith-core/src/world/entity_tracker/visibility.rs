@@ -183,7 +183,7 @@ mod tests {
         assert_eq!(cache.last.as_ref().map(|(chunk, _)| *chunk), Some(origin));
         assert!(
             !other_roster
-                .for_chunk(origin, [distant_view].into_iter())
+                .for_chunk(origin, std::iter::once(distant_view))
                 .watches(0)
         );
     }
