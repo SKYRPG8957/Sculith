@@ -1262,6 +1262,7 @@ impl Server {
                     let (reason, message) = rejection.disconnect();
                     player.kick(reason, &message);
                     player.client.clear_player();
+                    player.forget_respawn_pitch();
                     return None;
                 }
                 Some({
@@ -1301,6 +1302,7 @@ impl Server {
             'cancelled: {
                 player.kick(DisconnectReason::Kicked, &event.kick_message);
                 player.client.clear_player();
+                player.forget_respawn_pitch();
                 None
             }
         }}
