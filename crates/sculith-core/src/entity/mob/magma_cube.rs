@@ -1,7 +1,7 @@
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 
-use sculith_data::{attributes::Attributes, sound::Sound};
+use sculith_data::sound::Sound;
+use sculith_nbt::compound::NbtCompound;
 
 use crate::entity::{
     Entity, EntityBase,
@@ -15,29 +15,9 @@ pub struct MagmaCubeEntity {
 
 impl MagmaCubeEntity {
     pub fn new(entity: Entity) -> Arc<Self> {
-        let slime = SlimeEntity::new(entity);
-        let size = slime.get_size();
-        {
-            let mut attributes = slime
-                .get_mob_entity()
-                .living_entity
-                .attributes
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(speed) = attributes.get_mut(&Attributes::MOVEMENT_SPEED.id) {
-                speed.base_value = 0.2;
-                speed.dirty.store(true, Ordering::Relaxed);
-            }
-            if let Some(damage) = attributes.get_mut(&Attributes::ATTACK_DAMAGE.id) {
-                damage.base_value = (size + 2) as f64;
-                damage.dirty.store(true, Ordering::Relaxed);
-            }
-            if let Some(armor) = attributes.get_mut(&Attributes::ARMOR.id) {
-                armor.base_value = (size * 3) as f64;
-                armor.dirty.store(true, Ordering::Relaxed);
-            }
-        }
-        Arc::new(Self { slime })
+        Arc::new(Self {
+            slime: SlimeEntity::new(entity),
+        })
     }
 }
 
@@ -69,6 +49,14 @@ impl Mob for MagmaCubeEntity {
         self.slime.get_mob_entity()
     }
 
+    fn mob_write_nbt(&self, nbt: &mut NbtCompound) {
+        self.slime.mob_write_nbt(nbt);
+    }
+
+    fn mob_read_nbt(&self, nbt: &NbtCompound) {
+        self.slime.mob_read_nbt(nbt);
+    }
+
     fn mob_passenger_attachment_point(
         &self,
         passenger: &dyn crate::entity::EntityBase,
@@ -95,5 +83,62 @@ impl Mob for MagmaCubeEntity {
 
     fn mob_player_collision(&self, player: &Arc<crate::entity::player::Player>) {
         self.slime.deal_damage(player);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::Ordering::Relaxed;
+
+    use sculith_data::{attributes::Attributes, entity::EntityType};
+    use sculith_util::math::vector3::Vector3;
+
+    use crate::entity::ai::test_support::world;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn magma_cube_size_survives_save_and_split() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let create = || {
+            MagmaCubeEntity::new(Entity::new(
+                world.clone(),
+                Vector3::new(0.0, 64.0, 0.0),
+                &EntityType::MAGMA_CUBE,
+            ))
+        };
+        let original = create();
+        original.slime.set_size(4, true);
+        let mut nbt = NbtCompound::new();
+        original.mob_write_nbt(&mut nbt);
+        assert_eq!(nbt.get_int("Size"), Some(3));
+
+        let loaded = create();
+        loaded.slime.set_size(1, true);
+        loaded.mob_read_nbt(&NbtCompound::new());
+        assert_eq!(loaded.slime.get_size(), 1);
+        loaded.mob_read_nbt(&nbt);
+        assert_eq!(loaded.slime.get_size(), 4);
+        assert!((loaded.get_entity().entity_dimension.load().width - 2.08).abs() < 0.001);
+        let living = &loaded.get_mob_entity().living_entity;
+        assert!((living.get_attribute_value(&Attributes::ATTACK_DAMAGE) - 6.0).abs() < 0.001);
+        assert!((living.get_attribute_value(&Attributes::ARMOR) - 12.0).abs() < 0.001);
+
+        living.dead.store(true, Relaxed);
+        loaded.post_tick();
+        let children = world.entities.load();
+        assert!((2..=4).contains(&children.len()));
+        for child in children.iter() {
+            let child = (child.as_ref() as &dyn std::any::Any)
+                .downcast_ref::<MagmaCubeEntity>()
+                .ok_or("a magma cube split into a different actor implementation")?;
+            assert_eq!(child.slime.get_size(), 2);
+            let living = &child.get_mob_entity().living_entity;
+            assert!((living.get_attribute_value(&Attributes::ATTACK_DAMAGE) - 4.0).abs() < 0.001);
+            assert!((living.get_attribute_value(&Attributes::ARMOR) - 6.0).abs() < 0.001);
+        }
+        world.level.shutdown().await;
+        Ok(())
     }
 }

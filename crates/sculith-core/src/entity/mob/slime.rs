@@ -22,6 +22,7 @@ use crate::entity::{
             CubeMob, CubeMobData, CubeMobFloatGoal, CubeMobKeepOnJumpingGoal, CubeMobMoveControl,
             CubeMobRandomDirectionGoal,
         },
+        magma_cube::MagmaCubeEntity,
         spawn::EntitySpawnReason,
     },
 };
@@ -94,6 +95,7 @@ impl SlimeEntity {
         let _effect_edit = self.entity.living_entity.hold_living_effect_edit();
         let actual_size = size.clamp(1, 127);
         let entity = &self.entity.living_entity.entity;
+        let magma = entity.entity_type == &EntityType::MAGMA_CUBE;
         entity.data.store(actual_size, Ordering::Relaxed);
 
         // Update attributes
@@ -109,12 +111,20 @@ impl SlimeEntity {
                 health.dirty.store(true, Ordering::Relaxed);
             }
             if let Some(speed) = attributes.get_mut(&Attributes::MOVEMENT_SPEED.id) {
-                speed.base_value = (0.2 + 0.1 * actual_size as f32) as f64;
+                speed.base_value = if magma {
+                    0.2
+                } else {
+                    f64::from(0.2 + 0.1 * actual_size as f32)
+                };
                 speed.dirty.store(true, Ordering::Relaxed);
             }
             if let Some(damage) = attributes.get_mut(&Attributes::ATTACK_DAMAGE.id) {
-                damage.base_value = actual_size as f64;
+                damage.base_value = f64::from(actual_size + if magma { 2 } else { 0 });
                 damage.dirty.store(true, Ordering::Relaxed);
+            }
+            if magma && let Some(armor) = attributes.get_mut(&Attributes::ARMOR.id) {
+                armor.base_value = f64::from(actual_size * 3);
+                armor.dirty.store(true, Ordering::Relaxed);
             }
         }
 
@@ -144,12 +154,18 @@ impl SlimeEntity {
     /// melee range and in sight. Sight is checked fresh, not through the sensing cache, which
     /// `NoAI` cubes never clear.
     pub fn deal_damage(&self, player: &crate::entity::player::Player) {
-        if self.entity.is_in_attack_range(player)
+        if self.contact_damage_allowed(player)
+            && self.entity.is_in_attack_range(player)
             && self.get_entity().has_line_of_sight(player.get_entity())
             && self.entity.try_attack(self, player)
         {
             self.on_attack(player);
         }
+    }
+
+    fn contact_damage_allowed(&self, target: &dyn EntityBase) -> bool {
+        self.entity.living_entity.is_alive()
+            && (self as &dyn EntityBase).do_teams_allow_damage(target)
     }
 
     pub fn get_size(&self) -> i32 {
@@ -280,7 +296,12 @@ impl Mob for SlimeEntity {
     }
 
     fn mob_read_nbt(&self, nbt: &NbtCompound) {
-        self.set_size(nbt.get_int("Size").unwrap_or(0) + 1, false);
+        if let Some(size) = nbt.get_int("Size") {
+            self.set_size(size.saturating_add(1), false);
+        } else if self.get_entity().entity_type != &EntityType::MAGMA_CUBE {
+            // Older magma cube saves lack Size, so keep the initialized size.
+            self.set_size(1, false);
+        }
         self.cube.was_on_ground.store(
             nbt.get_bool("wasOnGround").unwrap_or(false),
             Ordering::Relaxed,
@@ -369,7 +390,13 @@ impl Mob for SlimeEntity {
                     .entity
                     .yaw
                     .store(rand::random_range(0.0..360.0));
-                world.spawn_entity_non_save(slime_like as Arc<dyn EntityBase>);
+                let child: Arc<dyn EntityBase> =
+                    if slime_like.get_entity().entity_type == &EntityType::MAGMA_CUBE {
+                        Arc::new(MagmaCubeEntity { slime: slime_like })
+                    } else {
+                        slime_like
+                    };
+                world.spawn_entity_non_save(child);
             }
         }
     }
@@ -413,7 +440,7 @@ impl Goal for SlimeAttackGoal {
             let my_pos = slime.entity.living_entity.entity.pos.load();
             let dx = pos.x - my_pos.x;
             let dz = pos.z - my_pos.z;
-            let yaw = dx.atan2(dz).to_degrees() as f32;
+            let yaw = -dx.atan2(dz).to_degrees() as f32;
             slime.cube_data().target_yaw.store(yaw);
         }
         slime
@@ -435,6 +462,115 @@ impl Goal for SlimeAttackGoal {
 mod tests {
     use super::*;
     use crate::entity::ai::test_support::world;
+
+    #[tokio::test]
+    async fn cube_contact_damage_respects_liveness_and_friendly_fire()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_util::text::{TextComponent, color::NamedColor};
+
+        use crate::world::scoreboard::{CollisionRule, NameTagVisibility, Team};
+
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let cube = SlimeEntity::new(Entity::new(
+            world.clone(),
+            Vector3::new(0.0, 64.0, 0.0),
+            &EntityType::MAGMA_CUBE,
+        ));
+        let target = SlimeEntity::new(Entity::new(
+            world.clone(),
+            Vector3::new(1.0, 64.0, 0.0),
+            &EntityType::SLIME,
+        ));
+        assert!(cube.contact_damage_allowed(target.as_ref()));
+
+        let mut team = Team {
+            name: "cubes".into(),
+            display_name: TextComponent::text("Cubes"),
+            options: 0,
+            nametag_visibility: NameTagVisibility::Always,
+            collision_rule: CollisionRule::Always,
+            color: NamedColor::White,
+            player_prefix: TextComponent::text(""),
+            player_suffix: TextComponent::text(""),
+            players: vec![cube.get_scoreboard_name(), target.get_scoreboard_name()],
+        };
+        world
+            .scoreboard
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .add_team(world.as_ref(), team.clone());
+        assert!(!cube.contact_damage_allowed(target.as_ref()));
+        team.options = Team::ALLOW_FRIENDLY_FIRE;
+        world
+            .scoreboard
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .update_team(world.as_ref(), team);
+        assert!(cube.contact_damage_allowed(target.as_ref()));
+        cube.get_mob_entity().living_entity.health.store(0.0);
+        assert!(!cube.contact_damage_allowed(target.as_ref()));
+        world.level.shutdown().await;
+        Ok(())
+    }
+    use crate::entity::{mob::magma_cube::MagmaCubeEntity, passive::cow::CowEntity};
+
+    #[tokio::test]
+    async fn attacking_cubes_turn_and_move_toward_the_target()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let origin = Vector3::new(0.0, 64.0, 0.0);
+        let slime = SlimeEntity::new(Entity::new(world.clone(), origin, &EntityType::SLIME));
+        let magma =
+            MagmaCubeEntity::new(Entity::new(world.clone(), origin, &EntityType::MAGMA_CUBE));
+
+        for (mob, slime) in [(&*slime as &dyn Mob, &slime), (&*magma, &magma.slime)] {
+            let living = &slime.entity.living_entity;
+            let base = &living.entity;
+            let steered = slime.entity.steered();
+            base.on_ground.store(false, Ordering::Relaxed);
+            let mut attack = SlimeAttackGoal::new(Arc::downgrade(slime));
+            attack.start(mob);
+
+            for (dx, dz, expected_yaw) in [
+                (1.0, 0.0, 270.0),
+                (-1.0, 0.0, 90.0),
+                (0.0, 1.0, 0.0),
+                (0.0, -1.0, 180.0),
+            ] {
+                let direction = Vector3::new(dx, 0.0, dz);
+                let target_position = origin + direction;
+                let target: Arc<dyn EntityBase> = CowEntity::new(Entity::new(
+                    world.clone(),
+                    target_position,
+                    &EntityType::COW,
+                ));
+                slime.entity.set_target(Some(target.clone()));
+                base.yaw.store(0.0);
+                for _ in 0..2 {
+                    attack.tick(mob);
+                    let mut control = steered.move_control();
+                    control.set_wanted_position(
+                        target_position.x,
+                        target_position.y,
+                        target_position.z,
+                        1.0,
+                    );
+                    control.tick(mob);
+                }
+
+                assert_eq!(base.yaw.load(), expected_yaw);
+                assert_eq!(base.head_yaw.load(), expected_yaw);
+                assert_eq!(base.body_yaw.load(), expected_yaw);
+                let forward = base.movement_input_to_velocity(living.movement_input.load(), 1.0);
+                assert!(forward.dot(&direction) > 0.0);
+            }
+        }
+
+        world.level.shutdown().await;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn zero_speed_requests_are_consumed_as_movement_operations()

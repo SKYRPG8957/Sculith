@@ -45,6 +45,7 @@ use crate::entity::mob::cube_mob::{
     CubeMob, CubeMobData, CubeMobFloatGoal, CubeMobKeepOnJumpingGoal, CubeMobMoveControl,
     CubeMobRandomDirectionGoal, tick_cube_mob,
 };
+use crate::entity::mob::metadata::JavaMetadataEntry;
 use crate::entity::mob::spawn::{EntitySpawnReason, SpawnGroupData};
 use crate::entity::mob::{Mob, MobEntity, conversion};
 use crate::entity::player::advancement::trigger::AdvancementTrigger;
@@ -1232,7 +1233,15 @@ impl Mob for SulfurCubeEntity {
     }
 
     fn mob_metadata(&self) -> Option<crate::entity::mob::MobMetadata> {
-        Some(crate::entity::mob::MobMetadata::new().slime_size(CubeMob::get_size(self)))
+        let size = CubeMob::get_size(self);
+        Some(
+            crate::entity::mob::MobMetadata::new()
+                .scale(size as f32)
+                .with_java_entry(JavaMetadataEntry::Int(
+                    tracked_data::sulfur_cube::ID_SIZE,
+                    size,
+                )),
+        )
     }
 
     fn mob_write_nbt(&self, nbt: &mut NbtCompound) {

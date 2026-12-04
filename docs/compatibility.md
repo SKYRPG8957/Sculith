@@ -26,6 +26,15 @@ Earlier Java releases can connect through the verified Velocity translation setu
 | Bedrock world import | Shared | Shared | Imports Bedrock 1.26.63 LevelDB world folders or `.mcworld` files into Anvil storage with terrain, ticking areas, supported containers, entities, and player data. |
 | Bedrock world export | Limited | Limited | Applies selected inventories, including idle furnaces, blast furnaces, and smokers in newly imported worlds. Supports dry block edits, same-geometry source-water toggles, world state, and ticking-area updates to a Bedrock template. |
 
+## Slime and magma cube combat
+
+Both editions use Java 26.3 cube collision dimensions of 0.52 blocks times the
+cube size. For a medium magma cube, the shared box is 1.04 blocks wide and
+high. Bedrock Dedicated Server 1.26.63.1 uses a 1.02-block height at that
+size. Sculith sends the cube size as the Bedrock variant for model scaling.
+Cube contact damage uses the shared melee range, line of sight, and friendly
+fire rules. [Bedrock behavior reference](https://github.com/Mojang/bedrock-samples/blob/v1.26.60.5/behavior_pack/entities/magma_cube.json)
+
 ## Interface support
 
 Bedrock 1.26.63 is the native UI release target. The protocol 2225 test submits a custom form and checks that the authored `ui/server_form.json` arrives byte-for-byte in the required pack. Bedrock 1.26.60–1.26.62 share that wire protocol. Validate form rendering and the authored layout in the game app before qualifying another patch release for UI support.

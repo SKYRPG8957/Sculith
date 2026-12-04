@@ -220,11 +220,11 @@ impl MobMetadata {
         self
     }
 
-    /// Sets slime / magma cube size.
+    /// Sets slime and magma cube size. Their Bedrock models use the variant to size each axis.
     #[must_use]
     pub fn slime_size(mut self, size: i32) -> Self {
         self.bedrock_data
-            .set(entity_data_key::SCALE, MetadataValue::Float(size as f32));
+            .set(entity_data_key::VARIANT, MetadataValue::Int(size));
         self.java_entries
             .push(JavaMetadataEntry::Int(tracked_data::slime::ID_SIZE, size));
         self
@@ -445,6 +445,19 @@ impl MobMetadata {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::entity::{
+        ai::test_support::world,
+        bedrock_actor_spawn_packet,
+        mob::{Mob, magma_cube::MagmaCubeEntity, slime::SlimeEntity},
+    };
+    use sculith_data::entity::EntityType;
+    use sculith_protocol::bedrock::client::{
+        add_actor::CAddActor,
+        set_actor_data::{CSetActorData, PropertySyncData},
+    };
+    use sculith_protocol::codec::var_ulong::VarULong;
+    use sculith_protocol::serial::{PacketRead, PacketWrite};
+    use sculith_util::math::vector3::Vector3;
 
     #[test]
     fn baby_metadata_generation() {
@@ -525,16 +538,74 @@ mod tests {
         );
     }
 
-    #[test]
-    fn slime_size_metadata_generation() {
-        let meta = MobMetadata::new().slime_size(4);
-        let bedrock = meta.to_bedrock_actor_data();
-        assert_eq!(
-            bedrock.0.get(&entity_data_key::SCALE).map(|v| match v {
-                MetadataValue::Float(f) => *f,
-                _ => 0.0,
-            }),
-            Some(4.0)
-        );
+    #[tokio::test]
+    async fn slime_and_magma_cube_spawn_and_resize_use_bedrock_variant()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let pos = Vector3::new(0.0, 64.0, 0.0);
+        let slime = SlimeEntity::new(Entity::new(world.clone(), pos, &EntityType::SLIME));
+        let magma = MagmaCubeEntity::new(Entity::new(world.clone(), pos, &EntityType::MAGMA_CUBE));
+
+        for (mob, size_logic, identifier) in [
+            (slime.as_ref() as &dyn Mob, slime.as_ref(), "slime"),
+            (
+                magma.as_ref() as &dyn Mob,
+                magma.slime.as_ref(),
+                "magma_cube",
+            ),
+        ] {
+            size_logic.set_size(4, true);
+            let mut bytes = Vec::new();
+            bedrock_actor_spawn_packet(mob, true).write(&mut bytes)?;
+            let mut body = bytes.as_slice();
+            let spawn = CAddActor::read(&mut body)?;
+            assert!(body.is_empty());
+            assert_eq!(spawn.actor_type, identifier);
+            let actor_data = &spawn.actor_data.0;
+            assert!(matches!(
+                actor_data.get(&entity_data_key::VARIANT),
+                Some(MetadataValue::Int(4))
+            ));
+            assert!(matches!(
+                actor_data.get(&entity_data_key::SCALE),
+                Some(MetadataValue::Float(1.0))
+            ));
+            for key in [entity_data_key::WIDTH, entity_data_key::HEIGHT] {
+                assert!(matches!(
+                    actor_data.get(&key),
+                    Some(MetadataValue::Float(2.08))
+                ));
+            }
+
+            for size in [2, 1] {
+                size_logic.set_size(size, true);
+                let metadata = mob.mob_metadata().ok_or("missing cube metadata")?;
+                assert!(matches!(
+                    metadata.java_entries.as_slice(),
+                    [JavaMetadataEntry::Int(tracked, value)]
+                        if *tracked == tracked_data::slime::ID_SIZE && *value == size
+                ));
+                let update = CSetActorData {
+                    target_runtime_id: spawn.target_runtime_id,
+                    actor_data: metadata.to_bedrock_actor_data(),
+                    synced_properties: PropertySyncData::default(),
+                    tick: VarULong(0),
+                };
+                bytes.clear();
+                update.write(&mut bytes)?;
+                let mut body = bytes.as_slice();
+                let update = CSetActorData::read(&mut body)?;
+                assert!(body.is_empty());
+                assert_eq!(update.target_runtime_id, spawn.target_runtime_id);
+                assert_eq!(update.actor_data.0.len(), 1);
+                assert!(matches!(
+                    update.actor_data.0.get(&entity_data_key::VARIANT),
+                    Some(MetadataValue::Int(value)) if *value == size
+                ));
+            }
+        }
+        world.level.shutdown().await;
+        Ok(())
     }
 }
