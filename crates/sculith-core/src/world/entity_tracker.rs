@@ -279,12 +279,10 @@ impl Viewers {
         false
     }
 
-    fn remove(&mut self, id: &Uuid) -> bool {
-        if self.players.remove(id).is_some() {
-            self.invalidate_snapshots();
-            return true;
-        }
-        false
+    fn remove(&mut self, id: &Uuid) -> Option<Arc<Player>> {
+        let player = self.players.remove(id)?;
+        self.invalidate_snapshots();
+        Some(player)
     }
 
     fn snapshot(&self) -> Arc<[Arc<Player>]> {
@@ -438,7 +436,7 @@ pub struct TrackedEntity {
     pub track_deltas: bool,
     seen_by: RwLock<Viewers>,
     pending_spawns: AtomicU32,
-    /// Bedrock players in `seen_by`.
+    /// Bedrock players in `seen_by`. Updates hold its write lock.
     bedrock_watchers: AtomicU32,
     pub last_section_pos: AtomicCell<Vector3<i32>>,
     pos_dirty: AtomicBool,
@@ -1882,11 +1880,13 @@ impl TrackedEntity {
             .seen_by
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let removed = viewers.remove(&player.gameprofile.id);
-        if removed && matches!(player.client.as_ref(), ClientPlatform::Bedrock(_)) {
+        let Some(removed) = viewers.remove(&player.gameprofile.id) else {
+            return false;
+        };
+        if matches!(removed.client.as_ref(), ClientPlatform::Bedrock(_)) {
             self.bedrock_watchers.fetch_sub(1, Relaxed);
         }
-        removed
+        true
     }
 
     fn viewers(&self) -> Arc<[Arc<Player>]> {
@@ -1894,6 +1894,10 @@ impl TrackedEntity {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .snapshot()
+    }
+
+    fn has_java_viewers(&self, viewers: &RwLockReadGuard<'_, Viewers>) -> bool {
+        viewers.players.len() != self.bedrock_watchers.load(Relaxed) as usize
     }
 
     fn send_pending_bedrock_mob_particles(&self, world: &World) {
@@ -1917,10 +1921,15 @@ impl TrackedEntity {
     }
 
     pub fn send_to_tracking_players<P: ClientPacket + Sync>(&self, packet: &P, _world: &World) {
-        let seen_by = self.viewers();
-        if seen_by.is_empty() {
+        let viewers = self
+            .seen_by
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !self.has_java_viewers(&viewers) {
             return;
         }
+        let seen_by = viewers.snapshot();
+        drop(viewers);
         World::broadcast_java_players(packet, seen_by.iter());
     }
 
@@ -1948,11 +1957,19 @@ impl TrackedEntity {
         be_packet: &B,
         _world: &World,
     ) {
-        let seen_by = self.viewers();
-        if seen_by.is_empty() {
+        let viewers = self
+            .seen_by
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if viewers.players.is_empty() {
             return;
         }
-        World::broadcast_java_players(je_packet, seen_by.iter());
+        let send_java = self.has_java_viewers(&viewers);
+        let seen_by = viewers.snapshot();
+        drop(viewers);
+        if send_java {
+            World::broadcast_java_players(je_packet, seen_by.iter());
+        }
         if self.has_bedrock_watchers() {
             World::broadcast_bedrock_grouped(
                 be_packet,
@@ -3169,6 +3186,72 @@ mod tests {
 
         world.players.store(Arc::default());
         client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn java_motion_uses_the_current_viewer_editions() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use crate::net::{PlayerConfig, bedrock::mixed_block_session};
+        use std::num::NonZeroU8;
+
+        let folder = tempfile::tempdir()?;
+        let (_server, world, [bedrock, java], bedrock_client) = mixed_block_session(&folder).await;
+        let chunk = Vector2::new(0, 0);
+        for viewer in [&bedrock, &java] {
+            viewer
+                .watched_section
+                .store(Cylindrical::new(chunk, NonZeroU8::MIN));
+            viewer
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .mark_sent_out_of_band(chunk);
+        }
+        let actor = crate::entity::r#type::from_type(
+            &EntityType::ARROW,
+            Vector3::new(10.5, 100.0, 10.5),
+            &world,
+            Uuid::new_v4(),
+        );
+        let tracked = EntityTracker::new_tracked_entity(&actor);
+        let packet = CHeadRot::new(tracked.entity_id.into(), 1);
+        tracked.update_player(&bedrock, &world);
+        assert!(tracked.has_bedrock_watchers());
+        tracked.send_to_tracking_players(&packet, &world);
+        assert!(
+            tracked
+                .seen_by
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .snapshot
+                .get()
+                .is_none()
+        );
+
+        tracked.update_player(&java, &world);
+        let java_client = java.client.java().ok_or("expected a Java viewer")?;
+        let queued = java_client.pending_bytes.load(Relaxed);
+        tracked.send_to_tracking_players(&packet, &world);
+        assert!(java_client.pending_bytes.load(Relaxed) > queued);
+
+        let stale_bedrock = Player::new(
+            bedrock.client.clone(),
+            java.gameprofile.clone(),
+            PlayerConfig::default(),
+            &world,
+            GameMode::Survival,
+        );
+        tracked.forget_player(&stale_bedrock);
+        assert!(tracked.has_bedrock_watchers());
+        assert!(!tracked.is_seen_by(&java.gameprofile.id));
+        let queued = java_client.pending_bytes.load(Relaxed);
+        tracked.send_to_tracking_players(&packet, &world);
+        assert_eq!(java_client.pending_bytes.load(Relaxed), queued);
+
+        world.players.store(Arc::default());
+        bedrock_client.close().await;
         world.level.shutdown().await;
         Ok(())
     }
