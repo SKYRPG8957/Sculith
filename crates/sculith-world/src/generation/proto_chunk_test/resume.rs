@@ -257,6 +257,47 @@ fn block_entities_survive_chunk_data_resume() {
     assert_eq!(chunk_again.pending_block_entities.lock().unwrap().len(), 1);
 }
 
+#[test]
+fn fluid_tick_delays_survive_chunk_data_resume() -> Result<(), &'static str> {
+    use crate::{
+        chunk::ChunkData,
+        tick::{ScheduledTick, TickPriority},
+    };
+    use sculith_config::lighting::LightingEngineConfig;
+    use sculith_data::fluid::Fluid;
+    use sculith_util::math::position::BlockPos;
+
+    let dimension = Dimension::OVERWORLD;
+    let generator = get_world_gen(Seed(42), dimension, true, Vec::new(), String::new());
+    let saved = ChunkData::empty(0, 0);
+    let position = BlockPos::new(4, 60, 7);
+    saved.fluid_ticks.schedule_tick(
+        &ScheduledTick {
+            delay: 2,
+            priority: TickPriority::High,
+            position,
+            value: &Fluid::FLOWING_WATER,
+        },
+        0,
+    );
+    assert!(saved.fluid_ticks.step_tick().is_empty());
+
+    let mut proto = ProtoChunk::from_chunk_data(&saved, &generator);
+    proto.stage = StagedChunkEnum::Full;
+    let mut restored = Chunk::Proto(Box::new(proto));
+    restored.upgrade_to_level_chunk(&dimension, &LightingEngineConfig::Default);
+    let Chunk::Level(restored) = restored else {
+        return Err("missing restored level chunk");
+    };
+    assert!(restored.fluid_ticks.step_tick().is_empty());
+    let due = restored.fluid_ticks.step_tick();
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].position, position);
+    assert_eq!(due[0].priority, TickPriority::High);
+    assert_eq!(due[0].value.id, Fluid::FLOWING_WATER.id);
+    Ok(())
+}
+
 // Regression test for transposed heightmaps during Noise-stage chunk resume.
 // Flat terrain cannot expose this bug, so use a sloped chunk.
 #[test]

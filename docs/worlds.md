@@ -78,6 +78,7 @@ world's default game mode inherit its saved `GameType`.
 - Mapped blocks and biomes across Overworld, Nether, and End
 - World seed, spawn position, time of day, ticking areas, and supported game rules
 - Saved world difficulty (Peaceful, Easy, Normal, or Hard)
+- Pending standalone water and lava updates due within 256 ticks. Sculith keeps the earliest eligible update per block and reports skipped or merged entries.
 - Health, hunger, saturation, and exhaustion for selected player records
 - Personal spawn locations for selected players, anchored to the imported world and their saved respawn dimension
 - Supported chest and barrel inventories (slots, counts, potion variants, enchantments)

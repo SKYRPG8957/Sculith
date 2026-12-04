@@ -1385,6 +1385,193 @@ fn single_block_layer(entry: &[u8], cells: &[LocalBlock]) -> Vec<u8> {
     layer
 }
 
+fn pending_fluid_record(ticks: &[(&str, Option<i32>, BlockPos, i64)]) -> Result<Vec<u8>, Error> {
+    let current_tick = 2414;
+    let entries = ticks
+        .iter()
+        .map(|&(name, depth, BlockPos(pos), remaining)| {
+            let mut states = NbtCompound::new();
+            if let Some(depth) = depth {
+                states.put_int("liquid_depth", depth);
+            }
+            let mut block = NbtCompound::new();
+            block.put_string("name", name.to_owned());
+            block.put_compound("states", states);
+            block.put_int("version", 18_168_865);
+
+            let mut tick = NbtCompound::new();
+            tick.put_compound("blockState", block);
+            tick.put_long("time", i64::from(current_tick) + remaining);
+            tick.put_int("x", pos.x);
+            tick.put_int("y", pos.y);
+            tick.put_int("z", pos.z);
+            NbtTag::Compound(tick)
+        })
+        .collect();
+    let mut record = NbtCompound::new();
+    record.put_int("currentTick", current_tick);
+    record.put_list("tickList", entries);
+    let mut raw = Vec::new();
+    Nbt::from(record).write_to_writer_bedrock_disk(&mut raw)?;
+    Ok(raw)
+}
+
+fn assert_pending_fluid_ticks(
+    chunk: &ChunkData,
+    water: BlockPos,
+    lava: BlockPos,
+    late_lava: BlockPos,
+) {
+    use crate::tick::TickPriority;
+    use sculith_data::fluid::Fluid;
+
+    assert!(!chunk.block_ticks.has_ticks());
+    for step in 1..=256 {
+        let expected = match step {
+            1 => Some((water, &Fluid::WATER)),
+            3 => Some((lava, &Fluid::LAVA)),
+            256 => Some((late_lava, &Fluid::LAVA)),
+            _ => None,
+        };
+        let due = chunk.fluid_ticks.step_tick();
+        assert_eq!(due.len(), usize::from(expected.is_some()));
+        if let Some((tick, (position, fluid))) = due.first().zip(expected) {
+            assert_eq!(tick.position, position);
+            assert!(tick.value.matches_type(fluid));
+            assert_eq!(tick.priority, TickPriority::Normal);
+        }
+    }
+    assert!(!chunk.fluid_ticks.has_ticks());
+}
+
+#[test]
+fn imports_native_pending_fluid_ticks_and_preserves_export_guard()
+-> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let template = directory.path().join("bedrock");
+    let shared = directory.path().join("sculith");
+    let output = directory.path().join("exported");
+    let pos = Vector2::new(-1, 0);
+    let water = BlockPos::new(-3, -59, 3);
+    let lava = BlockPos::new(-12, -44, 5);
+    let late_lava = BlockPos::new(-11, -44, 5);
+    write_world(&template, false, FLAT_LAYERS);
+
+    let db = DB::open(template.join("db"), bedrock_db_options())?;
+    let mut key = [0; 14];
+    let tag = SavedDimension::Overworld.write_column_prefix(pos, &mut key);
+    key[tag] = SUBCHUNK;
+    key[tag + 1] = (-3i8).cast_unsigned();
+    let mut lava_block = Vec::new();
+    let mut states = Vec::new();
+    named_tag(&mut states, sculith_nbt::INT_ID, "liquid_depth", &[0; 4]);
+    states.push(0);
+    block_entry(&mut lava_block, "minecraft:lava", &states);
+    let mut section = vec![9, 1, key[tag + 1]];
+    section.extend(single_block_layer(&lava_block, &[(4, -44, 5), (5, -44, 5)]));
+    db.put(&key[..tag + 2], &section)?;
+
+    key[tag] = PENDING_TICKS;
+    let pending_key = &key[..=tag];
+    let pending = pending_fluid_record(&[
+        ("minecraft:water", Some(0), water, 7),
+        ("minecraft:lava", Some(0), water, 1),
+        ("minecraft:water", Some(0), BlockPos::new(-6, -59, 3), 1),
+        (
+            "minecraft:diamond_block",
+            None,
+            BlockPos::new(-3, -60, 3),
+            1,
+        ),
+        ("minecraft:lava", Some(0), lava, 3),
+        ("minecraft:flowing_water", Some(9), water, 1),
+        ("minecraft:lava", Some(0), late_lava, 256),
+        ("minecraft:lava", Some(0), late_lava, 257),
+        ("minecraft:lava", Some(0), BlockPos::new(4, -44, 5), 1),
+        (
+            "minecraft:lava",
+            Some(0),
+            BlockPos::new(-12, i32::MIN, 5),
+            1,
+        ),
+    ])?;
+    db.put(pending_key, &pending)?;
+    db.close()?;
+    let template_before = snapshot(&template);
+
+    let inspection = inspect_terrain(&template, GeneratorPolicy::RequireSource)?;
+    assert_eq!(inspection.blockers, 0);
+    let stats = import_terrain(&template, &shared)?;
+    for stats in [&inspection.stats, &stats] {
+        assert_eq!(stats.pending_fluid_ticks_imported, 3);
+        assert_eq!(stats.pending_tick_entries_skipped, 7);
+    }
+    let region_pos = region_of(pos);
+    let index = region_chunk_index(pos);
+    let path = shared
+        .join("region")
+        .join(AnvilRegion::file_name(region_pos));
+    let mut region = AnvilRegion::open(&path, region_pos)?;
+    let raw = region.read_chunk(index)?.ok_or("missing imported chunk")?;
+    let chunk = ChunkData::internal_from_bytes(&AnvilRegion::decode_chunk(raw)?, pos)?;
+    assert_pending_fluid_ticks(&chunk, water, lava, late_lava);
+
+    let shared_before = snapshot(&shared);
+    assert_eq!(
+        export_world_edits(&template, &shared, &output)?.block_columns_updated,
+        0
+    );
+    let db = DB::open(output.join("db"), bedrock_db_options())?;
+    assert_eq!(
+        db.try_get(pending_key)?.as_deref(),
+        Some(pending.as_slice())
+    );
+    db.close()?;
+    assert_eq!(snapshot(&shared), shared_before);
+
+    chunk
+        .section
+        .set_block_absolute_y(10, -60, 8, Block::STONE.default_state.id);
+    let edited =
+        AnvilRegion::encode_chunk(chunk.internal_to_bytes(), &AnvilChunkConfig::default())?;
+    region.stage_chunk(index, edited);
+    region.flush(true)?;
+    let rejected = directory.path().join("rejected");
+    let result = export_world_edits(&template, &shared, &rejected);
+    assert!(
+        matches!(&result, Err(error) if error.to_string().contains("pending block or fluid ticks")),
+        "{result:?}"
+    );
+    assert!(!rejected.exists());
+    assert_eq!(snapshot(&template), template_before);
+    Ok(())
+}
+
+#[test]
+fn excludes_an_unreadable_optional_pending_tick_record() -> Result<(), Box<dyn std::error::Error>> {
+    let directory = tempfile::tempdir()?;
+    let source = directory.path().join("bedrock");
+    let output = directory.path().join("sculith");
+    write_world(&source, false, FLAT_LAYERS);
+
+    let db = DB::open(source.join("db"), bedrock_db_options())?;
+    let mut key = [0; 9];
+    let tag = SavedDimension::Overworld.write_column_prefix(Vector2::new(-1, 0), &mut key);
+    key[tag] = PENDING_TICKS;
+    db.put(&key, &[sculith_nbt::COMPOUND_ID])?;
+    db.close()?;
+
+    let inspection = inspect_terrain(&source, GeneratorPolicy::RequireSource)?;
+    assert_eq!(inspection.blockers, 0);
+    let imported = import_terrain(&source, &output)?;
+    for stats in [&inspection.stats, &imported] {
+        assert_eq!(stats.chunks, 1);
+        assert_eq!(stats.pending_fluid_ticks_imported, 0);
+        assert_eq!(stats.other_records_excluded, 1);
+    }
+    Ok(())
+}
+
 struct WaterloggingFixture {
     primary: [Vec<u8>; 2],
     source_water: Vec<u8>,

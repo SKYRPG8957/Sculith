@@ -9,13 +9,12 @@ use sculith_util::math::vector2::Vector2;
 
 use crate::chunk::{ChunkData, palette::BlockPalette};
 
-use super::super::{BIOMES, DB, Error, SUBCHUNK, SavedDimension, invalid};
+use super::super::{BIOMES, DB, Error, PENDING_TICKS, SUBCHUNK, SavedDimension, invalid};
 use super::{
     TerrainRegistry, bedrock_index,
     disk_write::{BlockEdit, DiskBlockStates, rewrite_subchunk},
 };
 
-const PENDING_TICKS: u8 = 0x33;
 type SectionChanges = Vec<(usize, BlockEdit)>;
 
 struct ColumnChanges {

@@ -51,6 +51,7 @@ use super::{RegionFile, region_chunk_index, region_of};
 
 mod actors;
 mod archive;
+mod pending_ticks;
 mod players;
 mod storage;
 mod storage_export;
@@ -79,6 +80,7 @@ const VERSION: u8 = 0x2c;
 const SUBCHUNK: u8 = 0x2f;
 const BLOCK_ENTITY: u8 = 0x31;
 const ENTITY: u8 = 0x32;
+const PENDING_TICKS: u8 = 0x33;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -144,6 +146,8 @@ pub struct ImportStats {
     pub entities_imported: usize,
     pub players_imported: usize,
     pub ticking_areas_imported: usize,
+    pub pending_fluid_ticks_imported: usize,
+    pub pending_tick_entries_skipped: usize,
     pub player_source_examples: Vec<String>,
     pub entity_records_excluded: usize,
     pub skipped_actor_examples: Vec<SkippedActor>,
@@ -268,7 +272,7 @@ pub fn inspect_world(source: &Path, options: ImportOptions<'_>) -> Result<Inspec
         let before = stats.chunks;
         for ((x, z), sections) in columns {
             let pos = Vector2::new(x, z);
-            match source.read_chunk(dimension, pos, sections, &mut stats) {
+            match source.read_import_chunk(dimension, pos, sections, &mut stats) {
                 Ok(_) => {
                     stats.chunks += 1;
                     if let Err(error) =
@@ -380,7 +384,7 @@ pub fn import_world(
         for ((x, z), sections) in columns {
             let pos = Vector2::new(x, z);
             let chunk = source
-                .read_chunk(dimension, pos, sections, &mut stats)
+                .read_import_chunk(dimension, pos, sections, &mut stats)
                 .map_err(|error| dimension.chunk_error(pos, error))?;
             if dimension == SavedDimension::Overworld {
                 update_spawn_height(&mut level.info, &chunk);
@@ -960,6 +964,23 @@ impl<'a> TerrainSource<'a> {
                 stats.block_entity_records_excluded -= 1;
             }
             stats.add_storage_results(parsed);
+        }
+        Ok(chunk)
+    }
+
+    fn read_import_chunk(
+        &self,
+        dimension: SavedDimension,
+        pos: Vector2<i32>,
+        sections: u32,
+        stats: &mut ImportStats,
+    ) -> Result<ChunkData, Error> {
+        let mut chunk = self.read_chunk(dimension, pos, sections, stats)?;
+        let mut key = [0; 13];
+        let tag = dimension.write_column_prefix(pos, &mut key);
+        key[tag] = PENDING_TICKS;
+        if let Some(record) = self.get(&key[..=tag])? {
+            pending_ticks::import_record(&record, dimension, &mut chunk, self.registry, stats);
         }
         Ok(chunk)
     }

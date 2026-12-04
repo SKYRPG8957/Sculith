@@ -694,6 +694,16 @@ fn print_bedrock_import_stats(stats: &ImportStats, verb: &str) {
     if stats.ticking_areas_imported > 0 {
         println!("{verb} {} ticking areas.", stats.ticking_areas_imported);
     }
+    if stats.pending_fluid_ticks_imported > 0 || stats.pending_tick_entries_skipped > 0 {
+        println!(
+            "{verb} {} pending fluid updates.",
+            stats.pending_fluid_ticks_imported
+        );
+        println!(
+            "Skipped or merged {} pending tick entries.",
+            stats.pending_tick_entries_skipped
+        );
+    }
     if !stats.player_source_examples.is_empty() {
         println!(
             "Available Bedrock player keys include {}.",
