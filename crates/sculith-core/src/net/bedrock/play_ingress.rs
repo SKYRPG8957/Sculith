@@ -3423,7 +3423,7 @@ pub(super) mod tests {
         }
     }
 
-    pub(crate) async fn mixed_block_session(
+    pub async fn mixed_block_session(
         directory: &tempfile::TempDir,
     ) -> (
         Arc<Server>,
