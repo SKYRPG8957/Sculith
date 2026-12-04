@@ -56,3 +56,8 @@ time between tracking moved entities and checking moved viewers. Match the rows
 by world UUID and tick. The fields after the tick are the two elapsed times in
 nanoseconds, the captured viewer count, the moved viewer count in that roster,
 and a flag indicating that the second pass reused the full viewer snapshot.
+
+Set `SCULITH_BENCH_PLAYER_PHASES_OUTPUT` to a new path to record the player
+phase by world UUID and tick. The elapsed times in nanoseconds are packet
+processing, player simulation, encoded chunk cache clearing, entity pushing,
+and entity touch and pickup. These times cover the work in the world tick.

@@ -2038,6 +2038,7 @@ impl World {
         let start = std::time::Instant::now();
         let profile = tick_phases::profile();
         let record_entity_phases = profile.is_some_and(tick_phases::Profile::records_entity_phases);
+        let record_player_phases = profile.is_some_and(tick_phases::Profile::records_player_phases);
 
         self.flush_regional_navigation_updates();
         self.flush_block_updates();
@@ -2072,24 +2073,30 @@ impl World {
         let players = self.players.load();
         let player_count = players.len();
 
+        let sample_player_phase = || record_player_phases.then(std::time::Instant::now);
         let t_players = std::time::Instant::now();
         // Vanilla handles all packets before any player ticks
         self.process_player_packets(&players, commands, !coordinated);
+        let input_done = sample_player_phase();
         players
             .par_iter()
             .filter(|player| player.can_simulate_in(self))
             .for_each(|player| player.tick_with_deadline(server, deadline));
+        let simulation_done = sample_player_phase();
         self.encoded_chunk_cache.clear();
+        let cache_clear_done = sample_player_phase();
         // The networking-only tick never enters world simulation.
         for player in players.iter().filter(|player| player.can_simulate_in(self)) {
             player.push_entities();
         }
+        let push_done = sample_player_phase();
         // One player after another, before entities move, like vanilla `doTick` after the
         // level tick
         for player in players.iter().filter(|player| player.can_simulate_in(self)) {
             touch_entities(self, player);
         }
-        let player_elapsed = t_players.elapsed();
+        let player_done = std::time::Instant::now();
+        let player_elapsed = player_done.duration_since(t_players);
 
         // A scan based on an earlier entity list must keep newly registered work.
         let previous_actor_plan = self
@@ -2316,6 +2323,19 @@ impl World {
 
         let total_elapsed = start.elapsed();
         if let (Some(profile), Some(tracker)) = (profile, tracker_phases) {
+            let player = (|| {
+                let input_done = input_done?;
+                let simulation_done = simulation_done?;
+                let cache_clear_done = cache_clear_done?;
+                let push_done = push_done?;
+                Some(tick_phases::PlayerPhases {
+                    input: input_done.duration_since(t_players),
+                    simulation: simulation_done.duration_since(input_done),
+                    cache_clear: cache_clear_done.duration_since(simulation_done),
+                    push: push_done.duration_since(cache_clear_done),
+                    touch: player_done.duration_since(push_done),
+                })
+            })();
             let entity = (|| {
                 let selection_done = selection_done?;
                 let assignment_done = assignment_done?;
@@ -2342,6 +2362,7 @@ impl World {
                 end: start + total_elapsed,
                 prelude: t_chunks.duration_since(start),
                 tracker,
+                player,
                 entity,
                 players: player_count,
                 entities: entity_count,
@@ -5101,6 +5122,11 @@ impl World {
                     .map(|player| player as Arc<dyn EntityBase>),
             )
             .inspect(|entity| entity_islands::check_reached(entity.get_entity().entity_id))
+    }
+
+    /// The concrete arrow and trident implementations are never pushable.
+    pub(crate) fn push_targets_at_box(&self, aabb: &BoundingBox) -> Vec<Arc<dyn EntityBase>> {
+        self.projectile_targets_at_box(aabb).collect()
     }
 
     /// Non-player entities at a box whose type passes `matches`, in list order.

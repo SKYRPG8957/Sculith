@@ -176,8 +176,8 @@ impl Index {
             // The first in list order wins, like a linear search.
             self.uuids.entry(entity.entity_uuid).or_insert(slot);
             self.types.push(entity.entity_type);
-            // These concrete projectiles inherit can_hit = false. An entity with
-            // the same type ID can still be a target if it has a different implementation.
+            // These concrete projectiles inherit can_hit and is_pushable = false.
+            // An entity with the same type ID can still be hit or pushed.
             let concrete = registered.as_ref() as &dyn std::any::Any;
             self.excluded_projectiles
                 .push(concrete.is::<ArrowEntity>() || concrete.is::<TridentEntity>());
@@ -1494,10 +1494,14 @@ mod tests {
     #[tokio::test]
     async fn arrow_queries_skip_concrete_projectiles_and_keep_hit_order()
     -> Result<(), Box<dyn std::error::Error>> {
-        struct HittableArrowType(Entity);
+        struct CustomArrowType(Entity);
 
-        impl EntityBase for HittableArrowType {
+        impl EntityBase for CustomArrowType {
             fn can_hit(&self) -> bool {
+                true
+            }
+
+            fn is_pushable(&self) -> bool {
                 true
             }
 
@@ -1524,7 +1528,12 @@ mod tests {
         let arrow = make_projectile(&EntityType::ARROW, at(0.5));
         let spectral = make_projectile(&EntityType::SPECTRAL_ARROW, at(1.0));
         let trident = make_projectile(&EntityType::TRIDENT, at(1.5));
-        let custom = Arc::new(HittableArrowType(Entity::new(
+        assert!(
+            [&arrow, &spectral, &trident]
+                .into_iter()
+                .all(|entity| entity.receives_player_touch() && !entity.is_pushable())
+        );
+        let custom = Arc::new(CustomArrowType(Entity::new(
             world.clone(),
             at(2.0),
             &EntityType::ARROW,
@@ -1555,6 +1564,14 @@ mod tests {
         let cow_id = cow.get_entity().entity_id;
         let custom_id = custom.get_entity().entity_id;
         assert_eq!(targets(), [cow_id, custom_id]);
+        let push_targets = || {
+            world
+                .push_targets_at_box(&area)
+                .into_iter()
+                .map(|entity| entity.get_entity().entity_id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(push_targets(), [cow_id, custom_id]);
 
         let flying = shooter.get_entity();
         flying
@@ -1574,6 +1591,7 @@ mod tests {
 
         custom.get_entity().set_pos(at(8.0));
         assert_eq!(targets(), [cow_id]);
+        assert_eq!(push_targets(), [cow_id]);
         world.level.shutdown().await;
         Ok(())
     }

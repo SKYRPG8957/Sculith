@@ -27,6 +27,14 @@ pub(super) struct TrackerVisibilityPhases {
     pub reused_views: bool,
 }
 
+pub(super) struct PlayerPhases {
+    pub input: Duration,
+    pub simulation: Duration,
+    pub cache_clear: Duration,
+    pub push: Duration,
+    pub touch: Duration,
+}
+
 pub(super) struct EntityPhases {
     pub start: Instant,
     pub selection: Duration,
@@ -47,6 +55,7 @@ pub(super) struct WorldTick {
     pub end: Instant,
     pub prelude: Duration,
     pub tracker: TrackerPhases,
+    pub player: Option<PlayerPhases>,
     pub entity: Option<EntityPhases>,
     pub players: usize,
     pub entities: usize,
@@ -79,6 +88,7 @@ pub(super) struct Profile {
     output: PathBuf,
     entity_output: Option<PathBuf>,
     tracker_output: Option<PathBuf>,
+    player_output: Option<PathBuf>,
     records: Mutex<Option<Vec<Record>>>,
     ready_batches: AtomicUsize,
     dropped: AtomicUsize,
@@ -89,6 +99,7 @@ impl Profile {
         output: PathBuf,
         entity_output: Option<PathBuf>,
         tracker_output: Option<PathBuf>,
+        player_output: Option<PathBuf>,
     ) -> Self {
         let anchor = Instant::now();
         let anchor_unix_ns = SystemTime::now()
@@ -101,6 +112,7 @@ impl Profile {
             output,
             entity_output,
             tracker_output,
+            player_output,
             records: Mutex::new(Some(Vec::with_capacity(CAPACITY))),
             ready_batches: AtomicUsize::new(0),
             dropped: AtomicUsize::new(0),
@@ -129,6 +141,10 @@ impl Profile {
 
     pub(super) const fn records_tracker_phases(&self) -> bool {
         self.tracker_output.is_some()
+    }
+
+    pub(super) const fn records_player_phases(&self) -> bool {
+        self.player_output.is_some()
     }
 
     pub(super) fn record_ready(&self, sample: ReadyChunks) {
@@ -194,7 +210,19 @@ impl Profile {
         {
             tracing::warn!(%error, path = %path.display(), "Could not write tracker visibility phases");
         }
+        if let Some(path) = self.player_output.as_deref()
+            && let Err(error) = self.write_player_phases(path, &records, dropped)
+        {
+            tracing::warn!(%error, path = %path.display(), "Could not write player tick phases");
+        }
         Ok(())
+    }
+
+    fn open_detail(&self, path: &Path, dropped: usize) -> io::Result<BufWriter<File>> {
+        // A sidecar must not overwrite earlier captures or another profile.
+        let mut output = BufWriter::new(File::options().write(true).create_new(true).open(path)?);
+        writeln!(output, "meta\t1\t{}\t{}", self.anchor_unix_ns, dropped)?;
+        Ok(output)
     }
 
     fn write_entity_phases(
@@ -203,9 +231,7 @@ impl Profile {
         records: &[Record],
         dropped: usize,
     ) -> io::Result<()> {
-        // The detail file must not overwrite earlier captures or the world profile.
-        let mut output = BufWriter::new(File::options().write(true).create_new(true).open(path)?);
-        writeln!(output, "meta\t1\t{}\t{}", self.anchor_unix_ns, dropped)?;
+        let mut output = self.open_detail(path, dropped)?;
         for sample in records {
             if let Record::World(row) = sample
                 && let Some(entity) = &row.entity
@@ -240,8 +266,7 @@ impl Profile {
         records: &[Record],
         dropped: usize,
     ) -> io::Result<()> {
-        let mut output = BufWriter::new(File::options().write(true).create_new(true).open(path)?);
-        writeln!(output, "meta\t1\t{}\t{}", self.anchor_unix_ns, dropped)?;
+        let mut output = self.open_detail(path, dropped)?;
         for sample in records {
             if let Record::World(row) = sample
                 && let Some(visibility) = &row.tracker.visibility_detail
@@ -261,6 +286,33 @@ impl Profile {
         }
         output.flush()
     }
+
+    fn write_player_phases(
+        &self,
+        path: &Path,
+        records: &[Record],
+        dropped: usize,
+    ) -> io::Result<()> {
+        let mut output = self.open_detail(path, dropped)?;
+        for sample in records {
+            if let Record::World(row) = sample
+                && let Some(player) = &row.player
+            {
+                writeln!(
+                    output,
+                    "player\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    row.world,
+                    row.tick,
+                    player.input.as_nanos(),
+                    player.simulation.as_nanos(),
+                    player.cache_clear.as_nanos(),
+                    player.push.as_nanos(),
+                    player.touch.as_nanos(),
+                )?;
+            }
+        }
+        output.flush()
+    }
 }
 
 pub fn enable_from_env() {
@@ -272,7 +324,9 @@ pub fn enable_from_env() {
                 std::env::var_os("SCULITH_BENCH_ENTITY_PHASES_OUTPUT").map(PathBuf::from);
             let tracker_output =
                 std::env::var_os("SCULITH_BENCH_TRACKER_PHASES_OUTPUT").map(PathBuf::from);
-            Profile::new(output, entity_output, tracker_output)
+            let player_output =
+                std::env::var_os("SCULITH_BENCH_PLAYER_PHASES_OUTPUT").map(PathBuf::from);
+            Profile::new(output, entity_output, tracker_output, player_output)
         });
     }
 }
@@ -315,16 +369,19 @@ mod tests {
         let world_path = folder.path().join("tick-phases.tsv");
         let entity_path = folder.path().join("entity-phases.tsv");
         let tracker_path = folder.path().join("tracker-phases.tsv");
+        let player_path = folder.path().join("player-phases.tsv");
         let profile = Profile::new(
             world_path.clone(),
             Some(entity_path.clone()),
             Some(tracker_path.clone()),
+            Some(player_path.clone()),
         );
         let world = Uuid::nil();
         let ns = Duration::from_nanos;
         let mut expected_world = format!("meta\t1\t{}\t0\t32\n", profile.anchor_unix_ns);
         let mut expected_entity = format!("meta\t1\t{}\t0\n", profile.anchor_unix_ns);
         let mut expected_tracker = expected_entity.clone();
+        let mut expected_player = expected_entity.clone();
         for (tick, plan_attempted, used_parallel) in
             [(1, false, false), (2, true, false), (3, true, true)]
         {
@@ -348,6 +405,13 @@ mod tests {
                         reused_views: moved_viewer_count == 2,
                     }),
                 },
+                player: Some(PlayerPhases {
+                    input: ns(5),
+                    simulation: ns(4),
+                    cache_clear: ns(3),
+                    push: ns(2),
+                    touch: ns(1),
+                }),
                 entity: Some(EntityPhases {
                     start: start + ns(10),
                     selection: ns(1),
@@ -382,17 +446,19 @@ mod tests {
                 "tracker\t{world}\t{tick}\t1\t3\t2\t{moved_viewer_count}\t{}",
                 u8::from(moved_viewer_count == 2)
             )?;
+            writeln!(expected_player, "player\t{world}\t{tick}\t5\t4\t3\t2\t1")?;
         }
         profile.write()?;
         assert_eq!(std::fs::read_to_string(world_path)?, expected_world);
         assert_eq!(std::fs::read_to_string(entity_path)?, expected_entity);
         assert_eq!(std::fs::read_to_string(tracker_path)?, expected_tracker);
+        assert_eq!(std::fs::read_to_string(player_path)?, expected_player);
         Ok(())
     }
 
     #[test]
     fn busy_and_full_buffers_drop_samples() -> Result<(), &'static str> {
-        let profile = Profile::new(PathBuf::new(), None, None);
+        let profile = Profile::new(PathBuf::new(), None, None, None);
         let row = || ReadyChunks {
             world: Uuid::nil(),
             tick: 0,

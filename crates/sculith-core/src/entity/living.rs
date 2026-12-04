@@ -2344,7 +2344,7 @@ impl LivingEntity {
         let mut own_team: Option<Option<crate::world::scoreboard::Team>> = None;
 
         let pushable: Vec<Arc<dyn EntityBase>> = world
-            .get_all_at_box(&entity_bb)
+            .push_targets_at_box(&entity_bb)
             .into_iter()
             .filter(|entity| {
                 let entity_ref = entity.get_entity();
