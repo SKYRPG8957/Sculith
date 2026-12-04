@@ -116,11 +116,10 @@ async fn abandoned_admission_releases_player() -> Result<(), Box<dyn std::error:
     let sync_handler = player.screen_handler_sync_handler.clone();
     let player_ref = Arc::downgrade(&player);
 
-    {
-        let _pending = PlayerConnectionCleanup::new(&player);
-        client.set_player(player.clone());
-        sync_handler.store_player(player.clone());
-    }
+    let pending = PlayerConnectionCleanup::new(&player);
+    client.set_player(player.clone());
+    sync_handler.store_player(player.clone());
+    drop(pending);
 
     drop(player);
     let released = player_ref.upgrade().is_none();
