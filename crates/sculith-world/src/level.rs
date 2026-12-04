@@ -2029,6 +2029,12 @@ mod tests {
             0,
             Dimension::OVERWORLD,
         );
+        assert_eviction_rechecks_current_state(&level);
+        level.shutdown().await;
+        Ok(())
+    }
+
+    fn assert_eviction_rechecks_current_state(level: &Level) {
         let pos = Vector2::new(4, 5);
         level
             .loaded_chunks
@@ -2058,8 +2064,6 @@ mod tests {
             matches!(level.loaded_chunk_changes().next(), Some(LoadedChunkChange::Unloaded(removed)) if removed == pos)
         );
         assert!(level.loaded_chunk_changes().next().is_none());
-        level.shutdown().await;
-        Ok(())
     }
 
     #[tokio::test]
