@@ -5,6 +5,7 @@ use std::sync::{
 
 use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
+use sculith_util::text::TextComponent;
 
 use super::BlockEntity;
 
@@ -188,6 +189,51 @@ impl CommandBlockEntity {
         command.push_str(text);
     }
 
+    pub(crate) fn set_track_output(&self, track_output: bool) {
+        let mut output = self
+            .last_output
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.track_output.store(track_output, Ordering::Relaxed);
+        if !track_output {
+            output.clear();
+        }
+    }
+
+    pub(crate) fn record_output(&self, text: &TextComponent) {
+        if !self.track_output.load(Ordering::Relaxed) {
+            return;
+        }
+        let mut output = self
+            .last_output
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // An editor can turn tracking off while an execution is delivering feedback.
+        if !self.track_output.load(Ordering::Relaxed) {
+            return;
+        }
+        let now = time::OffsetDateTime::now_utc();
+        let format = time::macros::format_description!("[hour]:[minute]:[second]");
+        let timestamp = now
+            .format(&format)
+            .unwrap_or_else(|_| "00:00:00".to_string());
+        *output = format!("[{timestamp}] {}", text.get_text());
+    }
+
+    pub(crate) fn output_snapshot(&self) -> (bool, String) {
+        let output = self
+            .last_output
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let tracking = self.track_output.load(Ordering::Relaxed);
+        let output = if tracking {
+            output.clone()
+        } else {
+            String::new()
+        };
+        (tracking, output)
+    }
+
     pub(crate) fn write_timers(&self, nbt: &mut NbtCompound) {
         if self.timing.has_delay() {
             self.write_countdown(nbt);
@@ -206,15 +252,10 @@ impl CommandBlockEntity {
                 .to_string(),
         );
         nbt.put_bool("conditionMet", self.condition_met.load(Ordering::SeqCst));
-        nbt.put_string(
-            "LastOutput",
-            self.last_output
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .to_string(),
-        );
+        let (track_output, last_output) = self.output_snapshot();
+        nbt.put_string("LastOutput", last_output);
         nbt.put_bool("powered", self.powered.load(Ordering::SeqCst));
-        nbt.put_bool("TrackOutput", self.track_output.load(Ordering::SeqCst));
+        nbt.put_bool("TrackOutput", track_output);
         nbt.put_bool("UpdateLastExecution", false);
         nbt.put_int(
             "SuccessCount",
@@ -298,11 +339,7 @@ impl BlockEntity for CommandBlockEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        let last_output = self
-            .last_output
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let (track_output, last_output) = self.output_snapshot();
         let mut actor = build_command_block_actor(
             self.position,
             &command,
@@ -312,7 +349,7 @@ impl BlockEntity for CommandBlockEntity {
             conditional,
             self.powered.load(Ordering::Relaxed),
             self.success_count.load(Ordering::Relaxed),
-            self.track_output.load(Ordering::Relaxed),
+            track_output,
             &last_output,
         );
         self.timing.write(&mut actor);
@@ -374,6 +411,34 @@ pub fn build_command_block_actor(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_block_records_output_only_while_tracking() -> Result<(), std::io::Error> {
+        let block = CommandBlockEntity::new(BlockPos::new(6, 64, 6), true, false);
+        block.success_count.store(3, Ordering::Relaxed);
+        block.record_output(&TextComponent::text("tracked feedback"));
+        assert!(block.output_snapshot().1.ends_with(" tracked feedback"));
+
+        block.set_track_output(false);
+        block.record_output(&TextComponent::text("discarded feedback"));
+        let mut save = NbtCompound::new();
+        block.write_nbt(&mut save);
+        assert_eq!(save.get_bool("TrackOutput"), Some(false));
+        assert_eq!(save.get_string("LastOutput"), Some(""));
+        assert_eq!(save.get_int("SuccessCount"), Some(3));
+        let actor = block
+            .bedrock_block_actor_data(sculith_data::Block::COMMAND_BLOCK.default_state.id)
+            .ok_or_else(|| std::io::Error::other("missing command block actor"))?;
+        assert_eq!(actor.get_bool("TrackOutput"), Some(false));
+        assert_eq!(actor.get_string("LastOutput"), Some(""));
+        assert_eq!(actor.get_int("SuccessCount"), Some(3));
+
+        block.set_track_output(true);
+        assert!(block.output_snapshot().1.is_empty());
+        block.record_output(&TextComponent::text("tracking resumed"));
+        assert!(block.output_snapshot().1.ends_with(" tracking resumed"));
+        Ok(())
+    }
 
     #[test]
     fn repeating_countdown_preserves_first_execution_and_period() {

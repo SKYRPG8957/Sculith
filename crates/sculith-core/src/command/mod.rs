@@ -148,20 +148,7 @@ impl CommandSender {
             #[allow(clippy::print_stdout)]
             Self::Console => println!("{}", text.to_pretty_console()),
             Self::Player(c) => c.send_system_message(&text),
-            Self::CommandBlock(block_entity, _) => {
-                let mut last_output = block_entity
-                    .last_output
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-
-                let now = time::OffsetDateTime::now_utc();
-                let format = time::macros::format_description!("[hour]:[minute]:[second]");
-                let timestamp = now
-                    .format(&format)
-                    .unwrap_or_else(|_| "00:00:00".to_string());
-
-                *last_output = format!("[{}] {}", timestamp, text.get_text());
-            }
+            Self::CommandBlock(block_entity, _) => block_entity.record_output(&text),
             Self::Dummy => {}
         }
     }
@@ -298,8 +285,11 @@ impl CommandSender {
     #[must_use]
     pub fn should_receive_feedback(&self) -> bool {
         match self {
-            Self::CommandBlock(_, world) => {
-                world.level_info.load().game_rules.send_command_feedback
+            Self::CommandBlock(block_entity, world) => {
+                block_entity
+                    .track_output
+                    .load(std::sync::atomic::Ordering::Relaxed)
+                    && world.level_info.load().game_rules.send_command_feedback
             }
             Self::Player(player) => {
                 player

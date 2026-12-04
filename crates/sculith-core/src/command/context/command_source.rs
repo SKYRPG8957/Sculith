@@ -22,7 +22,9 @@ use sculith_util::resource::ResourceKey;
 use sculith_util::text::TextComponent;
 use sculith_util::text::color::{Color, NamedColor};
 use sculith_util::translation::Locale;
+use std::cell::LazyCell;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 pub const REQUIRES_PLAYER: CommandErrorType<0> = CommandErrorType::new(
     translation::java::PERMISSIONS_REQUIRES_PLAYER,
@@ -383,6 +385,10 @@ impl CommandSource {
             return;
         };
         if server.level_info.load().game_rules.send_command_feedback {
+            let bedrock_only = matches!(
+                &self.output,
+                CommandSender::CommandBlock(block, _) if !block.track_output.load(Ordering::Relaxed)
+            );
             let wrap = |message| {
                 TextComponent::translate_cross(
                     "chat.type.admin",
@@ -392,27 +398,41 @@ impl CommandSource {
                 .color(Color::Named(NamedColor::Gray))
                 .italic()
             };
-            let text = wrap(message);
-            let bedrock_text = bedrock_message.map(|message| {
-                // Bedrock Text parameters cannot carry another translation's arguments.
-                wrap(TextComponent::text(
-                    message.0.to_bedrock_legacy(Locale::EnUs),
-                ))
+            let text = LazyCell::new(|| wrap(message));
+            let bedrock_text = LazyCell::new(|| {
+                bedrock_message.map(|message| {
+                    // Bedrock Text parameters cannot carry another translation's arguments.
+                    wrap(TextComponent::text(
+                        message.0.to_bedrock_legacy(Locale::EnUs),
+                    ))
+                })
             });
             let output_player = match &self.output {
                 CommandSender::Player(sender) => Some(sender),
                 _ => None,
             };
-            for player in server.get_all_players() {
-                if output_player != Some(&player)
-                    && player.permission_lvl.load() >= server.basic_config.op_permission_level
+            // Capture every roster before sending, since a packet listener can move a player.
+            let rosters: Vec<_> = server
+                .worlds
+                .load()
+                .iter()
+                .map(|world| world.players.load_full())
+                .collect();
+            for player in rosters.iter().flat_map(|players| players.iter()) {
+                if output_player == Some(player)
+                    || player.permission_lvl.load() < server.basic_config.op_permission_level
                 {
-                    let message = match player.client.as_ref() {
-                        ClientPlatform::Bedrock(_) => bedrock_text.as_ref().unwrap_or(&text),
-                        ClientPlatform::Java(_) => &text,
-                    };
-                    player.send_system_message(message);
+                    continue;
                 }
+                // Bedrock still informs operators when a block doesn't record its own output.
+                let message = match player.client.as_ref() {
+                    ClientPlatform::Bedrock(_) => bedrock_text
+                        .as_ref()
+                        .unwrap_or_else(|| LazyCell::force(&text)),
+                    ClientPlatform::Java(_) if bedrock_only => continue,
+                    ClientPlatform::Java(_) => LazyCell::force(&text),
+                };
+                player.send_system_message(message);
             }
         }
     }

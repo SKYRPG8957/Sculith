@@ -98,9 +98,7 @@ impl CommandBlock {
             && edit.automatic == old_entity.auto.load(Ordering::Relaxed)
         {
             old_entity.set_command_text(command);
-            old_entity
-                .track_output
-                .store(edit.track_output, Ordering::Relaxed);
+            old_entity.set_track_output(edit.track_output);
             old_entity.success_count.store(0, Ordering::Release);
             world.update_block_entity(&old_actor);
             return true;
@@ -127,13 +125,11 @@ impl CommandBlock {
             auto: edit.automatic.into(),
             dirty: old_entity.dirty.load(Ordering::Relaxed).into(),
             command: Mutex::new(command.to_owned()),
-            last_output: Mutex::new(
-                old_entity
-                    .last_output
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .clone(),
-            ),
+            last_output: Mutex::new(if edit.track_output {
+                old_entity.output_snapshot().1
+            } else {
+                String::new()
+            }),
             track_output: edit.track_output.into(),
             success_count: 0u32.into(),
             timing,
@@ -831,9 +827,7 @@ impl BlockBehaviour for CommandBlock {
         let command_entity = if let Some(block_entity) = args.world.get_block_entity(args.position)
             && let Ok(existing) = Arc::downcast::<CommandBlockEntity>(block_entity)
         {
-            existing
-                .track_output
-                .store(send_command_feedback, Ordering::Relaxed);
+            existing.set_track_output(send_command_feedback);
             if args.block.id == Block::CHAIN_COMMAND_BLOCK.id {
                 existing.auto.store(true, Ordering::Relaxed);
             }
