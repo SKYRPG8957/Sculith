@@ -427,6 +427,32 @@ impl Player {
         .await
     }
 
+    async fn send_java_respawn(&self, world: &World, keep_attributes: bool) {
+        if self.client.java().is_none() {
+            return;
+        }
+        let last_death = self
+            .last_death_location
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        self.send_client_packet(&CRespawn::new(
+            PlayerSpawnData::new(
+                world.dimension.clone(),
+                sculith_world::biome::hash_seed(world.level.seed.0),
+                self.gamemode.load() as u8,
+                self.gamemode.load() as i8,
+                false,
+                world.is_flat(),
+                last_death,
+                VarInt(self.get_entity().portal_cooldown.load(Ordering::Relaxed) as i32),
+                world.sea_level.into(),
+            ),
+            u8::from(keep_attributes),
+        ))
+        .await;
+    }
+
     async fn finish_respawn(
         self: &Arc<Self>,
         server: &Arc<Server>,
@@ -458,26 +484,7 @@ impl Player {
             self.send_client_packet(&CGameEvent::new(GameEvent::NoRespawnBlockAvailable, 0.0))
                 .await;
         }
-        let last_death = self
-            .last_death_location
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        self.send_client_packet(&CRespawn::new(
-            PlayerSpawnData::new(
-                world.dimension.clone(),
-                sculith_world::biome::hash_seed(world.level.seed.0),
-                self.gamemode.load() as u8,
-                self.gamemode.load() as i8,
-                false,
-                world.is_flat(),
-                last_death,
-                VarInt(self.get_entity().portal_cooldown.load(Ordering::Relaxed) as i32),
-                world.sea_level.into(),
-            ),
-            u8::from(request.keeps_data()),
-        ))
-        .await;
+        self.send_java_respawn(world, request.keeps_data()).await;
         if !Arc::ptr_eq(source, world) {
             self.send_bedrock_dimension_change(source, world, position, true)
                 .await;

@@ -13,7 +13,7 @@ use super::BedrockClient;
 static PENDING: LazyLock<Mutex<FxHashMap<usize, PendingRejoin>>> = LazyLock::new(Mutex::default);
 
 #[derive(Clone, Copy)]
-pub(crate) enum RejoinPhase {
+pub enum RejoinPhase {
     Initialized = 1,
     SearchingQueued = 2,
     Joined = 4,
@@ -112,14 +112,14 @@ fn remove_if(
     matches(entry.get()).then(|| entry.remove())
 }
 
-pub(crate) fn arm(client: &BedrockClient, player: &Arc<Player>) {
-    if !player
+pub fn arm(player: &Arc<Player>) {
+    let Some(client) = player
         .client
         .bedrock()
-        .is_some_and(|owner| std::ptr::eq(owner.as_ref(), client))
-    {
+        .filter(|client| client.is_current_protocol() && player.living_entity.is_dead_or_dying())
+    else {
         return;
-    }
+    };
     let mut entries = pending();
     let client_key = key(client);
     if client.is_closed()
@@ -140,7 +140,7 @@ pub(crate) fn arm(client: &BedrockClient, player: &Arc<Player>) {
     );
 }
 
-pub(crate) fn forget(client: &BedrockClient) {
+pub fn forget(client: &BedrockClient) {
     pending().remove(&key(client));
 }
 
@@ -161,7 +161,7 @@ fn claim(
     ))
 }
 
-pub(crate) fn note(client: &BedrockClient, player: &Player, phase: RejoinPhase) {
+pub fn note(client: &BedrockClient, player: &Player, phase: RejoinPhase) {
     if let Some((player, attempt)) = claim(client, player, phase) {
         player.request_bedrock_rejoin_respawn(attempt);
     }
@@ -202,15 +202,15 @@ fn defer(
     true
 }
 
-pub(crate) fn defer_ready(client: &BedrockClient, player: &Arc<Player>) -> bool {
+pub fn defer_ready(client: &BedrockClient, player: &Arc<Player>) -> bool {
     defer(client, player, |manual| manual.ready = true)
 }
 
-pub(crate) fn defer_action(client: &BedrockClient, player: &Arc<Player>) -> bool {
+pub fn defer_action(client: &BedrockClient, player: &Arc<Player>) -> bool {
     defer(client, player, |manual| manual.action = true)
 }
 
-pub(crate) fn abort(client: &BedrockClient, player: &Player) {
+pub fn abort(client: &BedrockClient, player: &Player) {
     // A claimed entry belongs to the task until its world-change reservation is released.
     if let Some(entry) = remove_if(key(client), |entry| {
         entry.matches_player(player) && !entry.claimed()
@@ -238,14 +238,14 @@ impl Attempt {
     }
 }
 
-pub(crate) struct RejoinRespawn(Option<Attempt>);
+pub struct RejoinRespawn(Option<Attempt>);
 
 impl RejoinRespawn {
     fn remove(&mut self) -> Option<PendingRejoin> {
         self.0.take()?.remove_if(|_| true)
     }
 
-    pub(crate) fn finish(mut self, complete: bool) {
+    pub fn finish(mut self, complete: bool) {
         if let Some(entry) = self.remove()
             && !complete
         {
@@ -309,6 +309,7 @@ mod tests {
         let directory = tempfile::tempdir()?;
         let (_server, world, player, client) = play_input_session(&directory).await;
         client.set_player(player.clone());
+        player.living_entity.health.store(0.0);
         let claim_all = || {
             assert!(claim(&client, &player, RejoinPhase::Initialized).is_none());
             assert!(claim(&client, &player, RejoinPhase::SearchingQueued).is_none());
@@ -316,7 +317,7 @@ mod tests {
         };
 
         assert!(!defer_ready(&client, &player));
-        arm(&client, &player);
+        arm(&player);
         assert!(defer_ready(&client, &player));
         let client_key = key(&client);
         let old_timer = pending()
@@ -331,7 +332,7 @@ mod tests {
         client.clear_player();
         assert!(!defer_action(&client, &player));
         client.set_player(player.clone());
-        arm(&client, &player);
+        arm(&player);
         old_timer.expire();
         let current = claim_all().ok_or("replacement attempt was not claimed")?;
         drop(stale);
@@ -360,10 +361,10 @@ mod tests {
             .take()
             .ok_or("outgoing packet queue was already taken")?;
 
-        arm(&client, &player);
+        arm(&player);
         assert!(defer_ready(&client, &player));
         let interval = Duration::from_millis(50);
-        tokio::time::sleep(MANUAL_FALLBACK_DELAY - interval).await;
+        tokio::time::sleep(MANUAL_FALLBACK_DELAY.saturating_sub(interval)).await;
         assert!(outgoing.try_recv().is_err());
         assert!(defer_ready(&client, &player));
 
