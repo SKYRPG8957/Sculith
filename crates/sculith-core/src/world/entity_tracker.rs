@@ -3199,10 +3199,11 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let (_server, world, [bedrock, java], bedrock_client) = mixed_block_session(&folder).await;
         let chunk = Vector2::new(0, 0);
+        let radius = NonZeroU8::new(4).ok_or("invalid fixture view radius")?;
         for viewer in [&bedrock, &java] {
             viewer
                 .watched_section
-                .store(Cylindrical::new(chunk, NonZeroU8::MIN));
+                .store(Cylindrical::new(chunk, radius));
             viewer
                 .chunk_sender
                 .lock()
