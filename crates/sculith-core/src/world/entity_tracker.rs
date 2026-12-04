@@ -3143,8 +3143,8 @@ mod tests {
 
         let moved = FxHashSet::from_iter([first_id, second_id, third_id, stale]);
         let subset = all.moved_subset(&moved);
+        assert!(subset.is_none());
         let selected = subset.as_ref().unwrap_or(&all);
-        assert!(std::ptr::eq(selected, &all));
         assert!(
             selected
                 .index()
