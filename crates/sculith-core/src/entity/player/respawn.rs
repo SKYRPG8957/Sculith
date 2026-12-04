@@ -77,7 +77,6 @@ impl RespawnAnchor {
 struct SavedRespawn {
     point: RespawnPoint,
     location: WorldPosition,
-    chunks: Arc<RespawnChunkTickets>,
 }
 
 struct RespawnChunkTickets {
@@ -138,11 +137,12 @@ impl SavedRespawn {
         }
     }
 
-    async fn load(world: &Arc<World>, point: RespawnPoint, pitch: f32) -> Option<Self> {
-        let chunks = Arc::new(RespawnChunkTickets::new(
-            world.level.clone(),
-            point.position,
-        ));
+    async fn load(
+        world: &Arc<World>,
+        point: RespawnPoint,
+        pitch: f32,
+    ) -> Option<(Self, RespawnChunkTickets)> {
+        let chunks = RespawnChunkTickets::new(world.level.clone(), point.position);
         for &position in &chunks.positions {
             tokio::select! {
                 biased;
@@ -166,11 +166,7 @@ impl SavedRespawn {
             yaw: point.yaw,
             pitch,
         };
-        Some(Self {
-            point,
-            location,
-            chunks,
-        })
+        Some((Self { point, location }, chunks))
     }
 
     fn resolve(
@@ -384,7 +380,10 @@ impl Player {
     async fn load_saved_respawn(
         &self,
         source: &Arc<World>,
-    ) -> (Option<SavedRespawn>, Option<RespawnPoint>) {
+    ) -> (
+        Option<(SavedRespawn, RespawnChunkTickets)>,
+        Option<RespawnPoint>,
+    ) {
         let stored = self.saved_respawn();
         let owner = stored
             .as_ref()
@@ -414,7 +413,7 @@ impl Player {
 
     /// Calculates the saved spawn without consuming an anchor charge.
     pub async fn calculate_respawn_point(&self) -> Option<CalculatedRespawnPoint> {
-        let saved = self.load_saved_respawn(&self.world()).await.0?;
+        let (saved, _chunks) = self.load_saved_respawn(&self.world()).await.0?;
         Some(CalculatedRespawnPoint {
             position: saved.location.position,
             yaw: saved.location.yaw,
@@ -491,7 +490,10 @@ impl Player {
             .find_sibling_dimension(source, &Dimension::OVERWORLD)
             .unwrap_or_else(|| source.clone());
         let keep_inventory = source.level_info.load().game_rules.keep_inventory;
-        let (mut saved, invalid) = self.load_saved_respawn(source).await;
+        let (prepared, invalid) = self.load_saved_respawn(source).await;
+        // The queued transfer layout is shared with native plugins. Keep the tickets
+        // in this task through arrival.
+        let (mut saved, _arrival_chunks) = prepared.unzip();
         let mut destination = match &saved {
             Some(saved) => saved.location.clone(),
             None => world_spawn(&default_world).await,
@@ -535,8 +537,6 @@ impl Player {
         }
 
         let mut notify_invalid = invalid.is_some();
-        // The transfer owns the prepared point, while arrival still needs its terrain.
-        let _arrival_chunks = saved.as_ref().map(|spawn| spawn.chunks.clone());
         let respawn = RespawnCommit {
             request,
             saved,
@@ -823,10 +823,10 @@ mod tests {
             );
         }
         let (saved, invalid) = player.load_saved_respawn(&source).await;
-        let saved = saved.ok_or("named respawn should resolve to its loaded terrain")?;
+        let (saved, arrival_chunks) =
+            saved.ok_or("named respawn should resolve to its loaded terrain")?;
         assert!(invalid.is_none());
         assert!(Arc::ptr_eq(&saved.location.world, &arena));
-        let arrival_chunks = saved.chunks.clone();
         let commit = RespawnCommit {
             request: RespawnRequest::Manual { alive: false },
             saved: Some(saved),
