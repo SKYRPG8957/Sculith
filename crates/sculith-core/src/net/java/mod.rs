@@ -1309,7 +1309,8 @@ impl JavaClient {
                         player.fire_form_response(server, id, data);
                         return Ok(());
                     }
-                    crate::entity::player::forms::FormReply::Invalid => return Ok(()),
+                    crate::entity::player::forms::FormReply::Invalid
+                    | crate::entity::player::forms::FormReply::RetryBedrock { .. } => return Ok(()),
                     crate::entity::player::forms::FormReply::Unhandled => {}
                 }
                 let mut event = crate::plugin::api::events::dialog::dialog_click_action::DialogClickActionEvent::new(

@@ -34,6 +34,8 @@ use super::Player;
 pub(crate) const SHARED_FORM_BIT: u32 = 1 << 31;
 const ACTION_PREFIX: &str = "sculith:ui/";
 const FORM_LIFETIME: Duration = Duration::from_secs(300);
+const BEDROCK_BUSY_RETRY_DELAY: Duration = Duration::from_millis(500);
+const BEDROCK_BUSY_RETRY_LIMIT: usize = 5;
 const MAX_FORM_BYTES: usize = 32_768;
 const MAX_ELEMENTS: usize = 64;
 const MAX_TEXT_LENGTH: usize = 4096;
@@ -657,7 +659,31 @@ struct PendingForm {
     prefix: String,
     expires: Instant,
     form: Form,
-    deferred_bedrock: Option<String>,
+    bedrock: Option<PendingBedrockForm>,
+}
+
+struct PendingBedrockForm {
+    packet: Box<CModalFormRequest>,
+    phase: BedrockFormPhase,
+    retries: usize,
+}
+
+// This state replaces an optional String inside Player's native ABI layout.
+const _: () = {
+    assert!(
+        std::mem::size_of::<Option<PendingBedrockForm>>() == std::mem::size_of::<Option<String>>()
+    );
+    assert!(
+        std::mem::align_of::<Option<PendingBedrockForm>>()
+            == std::mem::align_of::<Option<String>>()
+    );
+};
+
+#[derive(PartialEq, Eq)]
+enum BedrockFormPhase {
+    Loading,
+    Open,
+    Retrying,
 }
 
 pub(super) struct FormSession {
@@ -681,9 +707,16 @@ pub(crate) enum FormReply {
     Unhandled,
     Invalid,
     Valid { id: u32, data: Option<String> },
+    RetryBedrock { wire_id: u32, delay: Duration },
 }
 
 impl FormSession {
+    fn allocate_id(next_id: &mut u32) -> Option<u32> {
+        let id = *next_id;
+        *next_id = id.checked_add(1)?;
+        Some(id)
+    }
+
     fn open(
         &mut self,
         form: Form,
@@ -699,9 +732,7 @@ impl FormSession {
         {
             return Err(invalid("A shared form is already open"));
         }
-        let id = self.next_id;
-        self.next_id = id
-            .checked_add(1)
+        let id = Self::allocate_id(&mut self.next_id)
             .ok_or_else(|| invalid("Form IDs exhausted for this connection"))?;
         let prefix = format!("{ACTION_PREFIX}{id}/{:032x}", Uuid::new_v4().as_u128());
         let dialog = java.then(|| form.java_dialog(&prefix, images, fonts));
@@ -710,30 +741,59 @@ impl FormSession {
             prefix,
             expires: now + FORM_LIFETIME,
             form,
-            deferred_bedrock: None,
+            bedrock: None,
         });
         Ok((id, dialog))
     }
 
-    fn hold_bedrock_until_loaded(&mut self, json: String) -> Option<String> {
-        if !self.bedrock_initialized
-            && let Some(pending) = &mut self.pending
-        {
-            pending.deferred_bedrock = Some(json);
-            return None;
-        }
-        Some(json)
+    fn prepare_bedrock(&mut self, json: String, wait_for_initialization: bool) -> Option<String> {
+        let pending = self.pending.as_mut()?;
+        let loading = wait_for_initialization && !self.bedrock_initialized;
+        let outgoing = (!loading).then(|| json.clone());
+        pending.bedrock = Some(PendingBedrockForm {
+            packet: Box::new(CModalFormRequest {
+                form_id: VarUInt(pending.id),
+                form_ui_json: json,
+            }),
+            phase: if loading {
+                BedrockFormPhase::Loading
+            } else {
+                BedrockFormPhase::Open
+            },
+            retries: 0,
+        });
+        outgoing
     }
 
     fn take_ready_bedrock(&mut self, now: Instant) -> Option<(u32, String)> {
         self.bedrock_initialized = true;
         let pending = self.pending.as_mut()?;
-        let json = pending.deferred_bedrock.take()?;
+        let bedrock = pending
+            .bedrock
+            .as_mut()
+            .filter(|bedrock| bedrock.phase == BedrockFormPhase::Loading)?;
         if pending.expires <= now {
             self.pending = None;
             return None;
         }
-        Some((pending.id, json))
+        bedrock.phase = BedrockFormPhase::Open;
+        Some((
+            bedrock.packet.form_id.0,
+            bedrock.packet.form_ui_json.clone(),
+        ))
+    }
+
+    fn take_bedrock_retry(&mut self, wire_id: u32, now: Instant) -> Option<(u32, String)> {
+        let pending = self.pending.as_mut()?;
+        let bedrock = pending.bedrock.as_mut().filter(|bedrock| {
+            bedrock.packet.form_id.0 == wire_id && bedrock.phase == BedrockFormPhase::Retrying
+        })?;
+        if pending.expires <= now {
+            self.pending = None;
+            return None;
+        }
+        bedrock.phase = BedrockFormPhase::Open;
+        Some((pending.id, bedrock.packet.form_ui_json.clone()))
     }
 
     fn abort(&mut self, id: u32) {
@@ -771,19 +831,38 @@ impl FormSession {
         reply
     }
 
-    fn bedrock_response(&mut self, id: u32, data: Option<&str>, now: Instant) -> FormReply {
-        if id & SHARED_FORM_BIT == 0 {
+    fn bedrock_response(
+        &mut self,
+        wire_id: u32,
+        data: Option<&str>,
+        busy: bool,
+        now: Instant,
+    ) -> FormReply {
+        if wire_id & SHARED_FORM_BIT == 0 {
             return FormReply::Unhandled;
         }
-        let Some(form) = self.pending.as_ref().filter(|form| form.id == id) else {
+        let Some(form) = self.pending.as_mut() else {
+            return FormReply::Invalid;
+        };
+        let Some(bedrock) = form.bedrock.as_mut().filter(|bedrock| {
+            bedrock.packet.form_id.0 == wire_id && bedrock.phase == BedrockFormPhase::Open
+        }) else {
             return FormReply::Invalid;
         };
         if form.expires <= now {
             self.pending = None;
             return FormReply::Invalid;
         }
-        if form.deferred_bedrock.is_some() {
-            return FormReply::Invalid;
+        if busy
+            && bedrock.retries < BEDROCK_BUSY_RETRY_LIMIT
+            && let Some(wire_id) = Self::allocate_id(&mut self.next_id)
+        {
+            let delay = BEDROCK_BUSY_RETRY_DELAY * (1 << bedrock.retries);
+            bedrock.retries += 1;
+            // Retain the ID returned to the plugin, but invalidate replies to the previous packet.
+            bedrock.packet.form_id = VarUInt(wire_id);
+            bedrock.phase = BedrockFormPhase::Retrying;
+            return FormReply::RetryBedrock { wire_id, delay };
         }
         let value = match data {
             Some(data) if data.len() <= MAX_FORM_BYTES => match serde_json::from_str::<Value>(data)
@@ -798,7 +877,7 @@ impl FormSession {
             return FormReply::Invalid;
         }
         let reply = FormReply::Valid {
-            id,
+            id: form.id,
             data: (!value.is_null()).then(|| value.to_string()),
         };
         self.pending = None;
@@ -861,12 +940,9 @@ impl Player {
                 java_images,
                 fonts,
             )?;
-            let native_json = match self.client.bedrock() {
-                Some(client) if client.is_current_protocol() => {
-                    session.hold_bedrock_until_loaded(native_json)
-                }
-                _ => Some(native_json),
-            };
+            let native_json = self.client.bedrock().and_then(|client| {
+                session.prepare_bedrock(native_json, client.is_current_protocol())
+            });
             (id, dialog, native_json)
         };
         // Packet observers can call back into the plugin and open another form.
@@ -923,11 +999,35 @@ impl Player {
             .java_response(action, payload, Instant::now())
     }
 
-    pub(crate) fn bedrock_form_response(&self, id: u32, data: Option<&str>) -> FormReply {
+    pub(crate) fn bedrock_form_response(
+        &self,
+        wire_id: u32,
+        data: Option<&str>,
+        busy: bool,
+    ) -> FormReply {
         self.forms
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .bedrock_response(id, data, Instant::now())
+            .bedrock_response(wire_id, data, busy, Instant::now())
+    }
+
+    pub(crate) fn deliver_bedrock_form_retry(&self, client: &BedrockClient, wire_id: u32) {
+        if client.is_closed() {
+            return;
+        }
+        let retry = self
+            .forms
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take_bedrock_retry(wire_id, Instant::now());
+        if let Some((id, json)) = retry
+            && !Self::queue_bedrock_form(client, wire_id, json)
+        {
+            self.forms
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .abort(id);
+        }
     }
 
     pub(crate) fn fire_form_response(
@@ -948,6 +1048,32 @@ mod tests {
 
     fn simple() -> Form {
         Form::from_json(json!({"type":"form", "title":"Title", "content":"Choose", "buttons":[{"text":"First"},{"text":"Second"}]})).unwrap()
+    }
+
+    #[test]
+    fn preserves_shared_form_state_layout_in_native_players() {
+        struct PreviousPendingForm {
+            _id: u32,
+            _prefix: String,
+            _expires: Instant,
+            _form: Form,
+            _deferred_bedrock: Option<String>,
+        }
+
+        struct PreviousFormSession {
+            _next_id: u32,
+            _pending: Option<PreviousPendingForm>,
+            _bedrock_initialized: bool,
+        }
+
+        assert_eq!(
+            std::mem::size_of::<FormSession>(),
+            std::mem::size_of::<PreviousFormSession>()
+        );
+        assert_eq!(
+            std::mem::align_of::<FormSession>(),
+            std::mem::align_of::<PreviousFormSession>()
+        );
     }
 
     fn custom() -> Form {
@@ -1087,8 +1213,9 @@ mod tests {
             .open(simple(), false, now, &[], &JavaFormFonts::default())
             .unwrap();
         assert!(dialog.is_none());
+        session.prepare_bedrock("dialog".into(), false);
         assert_eq!(
-            session.bedrock_response(1, Some("0"), now),
+            session.bedrock_response(1, Some("0"), false, now),
             FormReply::Unhandled
         );
         for (reply_id, data) in [
@@ -1100,19 +1227,19 @@ mod tests {
             (id, "{invalid"),
         ] {
             assert_eq!(
-                session.bedrock_response(reply_id, Some(data), now),
+                session.bedrock_response(reply_id, Some(data), false, now),
                 FormReply::Invalid
             );
         }
         assert_eq!(
-            session.bedrock_response(id, Some(" 1\n"), now),
+            session.bedrock_response(id, Some(" 1\n"), false, now),
             FormReply::Valid {
                 id,
                 data: Some("1".into())
             }
         );
         assert_eq!(
-            session.bedrock_response(id, Some("1"), now),
+            session.bedrock_response(id, Some("1"), false, now),
             FormReply::Invalid
         );
     }
@@ -1132,10 +1259,11 @@ mod tests {
         let (next, _) = session
             .open(simple(), false, now, &[], &JavaFormFonts::default())
             .unwrap();
+        session.prepare_bedrock("next".into(), false);
         session.abort(id);
         assert!(session.pending.is_some());
         assert_eq!(
-            session.bedrock_response(next, None, now + FORM_LIFETIME),
+            session.bedrock_response(next, None, false, now + FORM_LIFETIME),
             FormReply::Invalid
         );
         assert!(session.pending.is_none());
@@ -1149,8 +1277,9 @@ mod tests {
             )
             .unwrap();
         assert!(last > next);
+        session.prepare_bedrock("last".into(), false);
         assert_eq!(
-            session.bedrock_response(last, Some("null\n"), now + FORM_LIFETIME),
+            session.bedrock_response(last, Some("null\n"), false, now + FORM_LIFETIME),
             FormReply::Valid {
                 id: last,
                 data: None
@@ -1179,20 +1308,20 @@ mod tests {
         let (id, _) = session
             .open(simple(), false, now, &[], &JavaFormFonts::default())
             .unwrap();
-        assert_eq!(session.hold_bedrock_until_loaded("join".into()), None);
+        assert_eq!(session.prepare_bedrock("join".into(), true), None);
         assert!(
             session
                 .open(simple(), false, now, &[], &JavaFormFonts::default())
                 .is_err()
         );
         assert_eq!(
-            session.bedrock_response(id, Some("0"), now),
+            session.bedrock_response(id, Some("0"), false, now),
             FormReply::Invalid
         );
         assert_eq!(session.take_ready_bedrock(now), Some((id, "join".into())));
         assert_eq!(session.take_ready_bedrock(now), None);
         assert_eq!(
-            session.bedrock_response(id, Some("0"), now),
+            session.bedrock_response(id, Some("0"), false, now),
             FormReply::Valid {
                 id,
                 data: Some("0".into())
@@ -1202,7 +1331,7 @@ mod tests {
             .open(simple(), false, now, &[], &JavaFormFonts::default())
             .unwrap();
         assert_eq!(
-            session.hold_bedrock_until_loaded("later".into()),
+            session.prepare_bedrock("later".into(), true),
             Some("later".into())
         );
     }
@@ -1214,16 +1343,106 @@ mod tests {
         session
             .open(simple(), false, now, &[], &JavaFormFonts::default())
             .unwrap();
-        assert_eq!(session.hold_bedrock_until_loaded("old".into()), None);
+        assert_eq!(session.prepare_bedrock("old".into(), true), None);
         let later = now + FORM_LIFETIME;
         assert_eq!(session.take_ready_bedrock(later), None);
         session
             .open(simple(), false, later, &[], &JavaFormFonts::default())
             .unwrap();
         assert_eq!(
-            session.hold_bedrock_until_loaded("fresh".into()),
+            session.prepare_bedrock("fresh".into(), true),
             Some("fresh".into())
         );
+    }
+
+    #[test]
+    fn bedrock_reopens_busy_form_and_keeps_its_logical_id() -> Result<(), String> {
+        let now = Instant::now();
+        let mut session = FormSession::default();
+        let (id, _) = session.open(simple(), false, now, &[], &JavaFormFonts::default())?;
+        assert_eq!(session.prepare_bedrock("join".into(), true), None);
+        assert_eq!(
+            session.bedrock_response(id, None, true, now),
+            FormReply::Invalid
+        );
+        assert_eq!(session.take_ready_bedrock(now), Some((id, "join".into())));
+
+        let wire_id = id + 1;
+        assert_eq!(
+            session.bedrock_response(id, None, true, now),
+            FormReply::RetryBedrock {
+                wire_id,
+                delay: BEDROCK_BUSY_RETRY_DELAY,
+            }
+        );
+        assert_eq!(
+            session.bedrock_response(id, None, true, now),
+            FormReply::Invalid
+        );
+        assert_eq!(
+            session.bedrock_response(wire_id, Some("0"), false, now),
+            FormReply::Invalid
+        );
+        assert_eq!(
+            session.take_bedrock_retry(wire_id, now),
+            Some((id, "join".into()))
+        );
+        assert_eq!(
+            session.bedrock_response(id, Some("0"), false, now),
+            FormReply::Invalid
+        );
+        assert_eq!(
+            session.bedrock_response(wire_id, Some("1"), false, now),
+            FormReply::Valid {
+                id,
+                data: Some("1".into()),
+            }
+        );
+        assert_eq!(
+            session.bedrock_response(wire_id, None, false, now),
+            FormReply::Invalid
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn bedrock_bounds_busy_retries_and_expires_delayed_forms() -> Result<(), String> {
+        let now = Instant::now();
+        let mut session = FormSession::default();
+        let (id, _) = session.open(simple(), false, now, &[], &JavaFormFonts::default())?;
+        session.prepare_bedrock("simple".into(), false);
+        let mut wire_id = id;
+        for retry in 0..BEDROCK_BUSY_RETRY_LIMIT {
+            assert_eq!(
+                session.bedrock_response(wire_id, None, true, now),
+                FormReply::RetryBedrock {
+                    wire_id: wire_id + 1,
+                    delay: BEDROCK_BUSY_RETRY_DELAY * (1 << retry),
+                }
+            );
+            wire_id += 1;
+            assert_eq!(
+                session.take_bedrock_retry(wire_id, now),
+                Some((id, "simple".into()))
+            );
+        }
+        assert_eq!(
+            session.bedrock_response(wire_id, None, true, now),
+            FormReply::Valid { id, data: None }
+        );
+
+        let (id, _) = session.open(simple(), false, now, &[], &JavaFormFonts::default())?;
+        session.prepare_bedrock("later".into(), false);
+        assert!(matches!(
+            session.bedrock_response(id, None, true, now),
+            FormReply::RetryBedrock { .. }
+        ));
+        assert_eq!(
+            session.take_bedrock_retry(id + 1, now + FORM_LIFETIME),
+            None
+        );
+        assert!(session.pending.is_none());
+        Ok(())
     }
 
     #[test]
