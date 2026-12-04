@@ -82,6 +82,22 @@ impl CellRange {
             .flatten()
             .copied()
     }
+
+    fn any_bucket<T>(
+        self,
+        cells: &FxHashMap<Cell, T>,
+        mut matches: impl FnMut(&T) -> bool,
+    ) -> bool {
+        if self.count() <= cells.len() as u64 {
+            self.cells()
+                .filter_map(|cell| cells.get(&cell))
+                .any(matches)
+        } else {
+            cells
+                .iter()
+                .any(|(&cell, members)| self.contains(cell) && matches(members))
+        }
+    }
 }
 
 #[derive(Default)]
@@ -236,6 +252,15 @@ impl Index {
             .flat_map(|members| members.slots(false))
     }
 
+    fn any_intersects(&self, area: &BoundingBox, ignored: Option<usize>) -> bool {
+        let overlaps = |slot| Some(slot) != ignored && self.intersects(slot, area);
+        let Some(range) = CellRange::of(area) else {
+            return (0..self.bounds.len()).any(overlaps);
+        };
+        self.oversized.slots(false).any(overlaps)
+            || range.any_bucket(&self.cells, |members| members.slots(false).any(overlaps))
+    }
+
     /// Slots in registry order whose type passes `matches` and whose cells touch `area`.
     fn candidates(
         &self,
@@ -351,6 +376,15 @@ impl PlayerIndex {
 
     fn intersects(&self, slot: usize, area: &BoundingBox) -> bool {
         area.intersects(&self.bounds[slot].load())
+    }
+
+    fn any_intersects(&self, area: &BoundingBox, ignored: Option<usize>) -> bool {
+        let overlaps = |slot| Some(slot) != ignored && self.intersects(slot, area);
+        let Some(range) = CellRange::of(area) else {
+            return (0..self.bounds.len()).any(overlaps);
+        };
+        self.oversized.iter().copied().any(overlaps)
+            || range.any_bucket(&self.cells, |members| members.iter().copied().any(overlaps))
     }
 
     fn candidates(&self, area: &BoundingBox) -> Vec<usize> {
@@ -765,14 +799,8 @@ impl EntityIndex {
         let Some(&own_slot) = index.slots.get(&entity_id) else {
             return;
         };
-        if index
-            .candidates(&swept, false, |_| true)
-            .into_iter()
-            .any(|slot| slot != own_slot && index.intersects(slot, &swept))
-            || player_index
-                .candidates(&player_clearance)
-                .into_iter()
-                .any(|slot| player_index.intersects(slot, &player_clearance))
+        if index.any_intersects(&swept, Some(own_slot))
+            || player_index.any_intersects(&player_clearance, None)
             || listener_clearance.is_some_and(|area| {
                 index
                     .listeners
@@ -808,15 +836,7 @@ impl EntityIndex {
             if !actors.matches(&entities) {
                 actors.rebuild(&entities);
             }
-            if actors
-                .candidates(&area, false, |_| true)
-                .into_iter()
-                .any(|candidate| actors.intersects(candidate, &area))
-                || index
-                    .candidates(&area)
-                    .into_iter()
-                    .any(|candidate| candidate != slot && index.intersects(candidate, &area))
-            {
+            if actors.any_intersects(&area, None) || index.any_intersects(&area, Some(slot)) {
                 return None;
             }
             Some((entities, actors))
@@ -1414,6 +1434,61 @@ mod tests {
         );
         world.level.shutdown().await;
         Ok(())
+    }
+
+    #[test]
+    fn collision_probes_match_full_bounds_scan() {
+        let bounds_at = |left, right| {
+            BoundingBox::new(
+                Vector3::new(left, 64.1, 0.2),
+                Vector3::new(right, 65.5, 0.8),
+            )
+        };
+        let bounds = [
+            bounds_at(0.5, 1.5),
+            bounds_at(3.5, 4.5),
+            bounds_at(12.1, 12.4),
+            bounds_at(128.0, 1024.0),
+        ];
+        let mut actors = Index {
+            types: vec![
+                &EntityType::PIG,
+                &EntityType::PIG,
+                &EntityType::ARROW,
+                &EntityType::PIG,
+            ],
+            bounds: bounds.into_iter().map(AtomicCell::new).collect(),
+            excluded_projectiles: vec![false, false, true, false],
+            ..Index::default()
+        };
+        let mut players = PlayerIndex {
+            bounds: bounds.into_iter().map(AtomicCell::new).collect(),
+            ..PlayerIndex::default()
+        };
+        for (slot, area) in bounds.iter().enumerate() {
+            let range = Index::entity_range(area);
+            actors.insert(slot, range);
+            players.insert(slot, range);
+        }
+
+        for probe in [
+            bounds_at(0.7, 1.1),
+            bounds_at(1.5, 1.8),
+            bounds_at(3.0, 5.0),
+            bounds_at(12.0, 12.5),
+            bounds_at(200.0, 201.0),
+            bounds_at(-100.0, 2000.0),
+            bounds_at(f64::NEG_INFINITY, f64::INFINITY),
+        ] {
+            for ignored in [None, Some(0), Some(1), Some(2), Some(3)] {
+                let expected = bounds
+                    .iter()
+                    .enumerate()
+                    .any(|(slot, area)| Some(slot) != ignored && probe.intersects(area));
+                assert_eq!(actors.any_intersects(&probe, ignored), expected);
+                assert_eq!(players.any_intersects(&probe, ignored), expected);
+            }
+        }
     }
 
     #[tokio::test]
