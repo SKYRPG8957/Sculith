@@ -2039,13 +2039,22 @@ impl World {
         let profile = tick_phases::profile();
         let record_entity_phases = profile.is_some_and(tick_phases::Profile::records_entity_phases);
         let record_player_phases = profile.is_some_and(tick_phases::Profile::records_player_phases);
+        let record_prelude_phases =
+            profile.is_some_and(tick_phases::Profile::records_prelude_phases);
+        let sample_prelude_phase = || record_prelude_phases.then(std::time::Instant::now);
 
         self.flush_regional_navigation_updates();
+        let navigation_done = sample_prelude_phase();
         self.flush_block_updates();
+        let block_updates_done = sample_prelude_phase();
         self.flush_synced_block_events();
+        let synced_events_done = sample_prelude_phase();
         self.update_active_chunks();
+        let active_chunks_done = sample_prelude_phase();
         self.process_poi_chunks();
+        let poi_chunks_done = sample_prelude_phase();
         self.tick_environment();
+        let environment_done = sample_prelude_phase();
         let mut raids = {
             let mut guard = self
                 .raids
@@ -2323,6 +2332,23 @@ impl World {
 
         let total_elapsed = start.elapsed();
         if let (Some(profile), Some(tracker)) = (profile, tracker_phases) {
+            let prelude_phases = (|| {
+                let navigation_done = navigation_done?;
+                let block_updates_done = block_updates_done?;
+                let synced_events_done = synced_events_done?;
+                let active_chunks_done = active_chunks_done?;
+                let poi_chunks_done = poi_chunks_done?;
+                let environment_done = environment_done?;
+                Some(tick_phases::PreludePhases {
+                    regional_navigation: navigation_done.duration_since(start),
+                    block_updates: block_updates_done.duration_since(navigation_done),
+                    synced_block_events: synced_events_done.duration_since(block_updates_done),
+                    active_chunks: active_chunks_done.duration_since(synced_events_done),
+                    poi_chunks: poi_chunks_done.duration_since(active_chunks_done),
+                    environment: environment_done.duration_since(poi_chunks_done),
+                    raids: t_chunks.duration_since(environment_done),
+                })
+            })();
             let player = (|| {
                 let input_done = input_done?;
                 let simulation_done = simulation_done?;
@@ -2361,6 +2387,7 @@ impl World {
                 start,
                 end: start + total_elapsed,
                 prelude: t_chunks.duration_since(start),
+                prelude_phases,
                 tracker,
                 player,
                 entity,
@@ -2625,7 +2652,7 @@ impl World {
             ((weather.raining || weather.thundering, cycle_active), delta)
         });
 
-        if self.should_skip_night() && is_night {
+        if is_night && self.should_skip_night() {
             let level_time = {
                 let mut guard = self
                     .level_time

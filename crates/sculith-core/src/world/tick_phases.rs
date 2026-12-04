@@ -35,6 +35,16 @@ pub(super) struct PlayerPhases {
     pub touch: Duration,
 }
 
+pub(super) struct PreludePhases {
+    pub regional_navigation: Duration,
+    pub block_updates: Duration,
+    pub synced_block_events: Duration,
+    pub active_chunks: Duration,
+    pub poi_chunks: Duration,
+    pub environment: Duration,
+    pub raids: Duration,
+}
+
 pub(super) struct EntityPhases {
     pub start: Instant,
     pub selection: Duration,
@@ -54,6 +64,7 @@ pub(super) struct WorldTick {
     pub start: Instant,
     pub end: Instant,
     pub prelude: Duration,
+    pub prelude_phases: Option<PreludePhases>,
     pub tracker: TrackerPhases,
     pub player: Option<PlayerPhases>,
     pub entity: Option<EntityPhases>,
@@ -89,6 +100,7 @@ pub(super) struct Profile {
     entity_output: Option<PathBuf>,
     tracker_output: Option<PathBuf>,
     player_output: Option<PathBuf>,
+    prelude_output: Option<PathBuf>,
     records: Mutex<Option<Vec<Record>>>,
     ready_batches: AtomicUsize,
     dropped: AtomicUsize,
@@ -100,6 +112,7 @@ impl Profile {
         entity_output: Option<PathBuf>,
         tracker_output: Option<PathBuf>,
         player_output: Option<PathBuf>,
+        prelude_output: Option<PathBuf>,
     ) -> Self {
         let anchor = Instant::now();
         let anchor_unix_ns = SystemTime::now()
@@ -113,6 +126,7 @@ impl Profile {
             entity_output,
             tracker_output,
             player_output,
+            prelude_output,
             records: Mutex::new(Some(Vec::with_capacity(CAPACITY))),
             ready_batches: AtomicUsize::new(0),
             dropped: AtomicUsize::new(0),
@@ -145,6 +159,10 @@ impl Profile {
 
     pub(super) const fn records_player_phases(&self) -> bool {
         self.player_output.is_some()
+    }
+
+    pub(super) const fn records_prelude_phases(&self) -> bool {
+        self.prelude_output.is_some()
     }
 
     pub(super) fn record_ready(&self, sample: ReadyChunks) {
@@ -214,6 +232,11 @@ impl Profile {
             && let Err(error) = self.write_player_phases(path, &records, dropped)
         {
             tracing::warn!(%error, path = %path.display(), "Could not write player tick phases");
+        }
+        if let Some(path) = self.prelude_output.as_deref()
+            && let Err(error) = self.write_prelude_phases(path, &records, dropped)
+        {
+            tracing::warn!(%error, path = %path.display(), "Could not write world preparation phases");
         }
         Ok(())
     }
@@ -313,6 +336,35 @@ impl Profile {
         }
         output.flush()
     }
+
+    fn write_prelude_phases(
+        &self,
+        path: &Path,
+        records: &[Record],
+        dropped: usize,
+    ) -> io::Result<()> {
+        let mut output = self.open_detail(path, dropped)?;
+        for sample in records {
+            if let Record::World(row) = sample
+                && let Some(prelude) = &row.prelude_phases
+            {
+                writeln!(
+                    output,
+                    "prelude\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                    row.world,
+                    row.tick,
+                    prelude.regional_navigation.as_nanos(),
+                    prelude.block_updates.as_nanos(),
+                    prelude.synced_block_events.as_nanos(),
+                    prelude.active_chunks.as_nanos(),
+                    prelude.poi_chunks.as_nanos(),
+                    prelude.environment.as_nanos(),
+                    prelude.raids.as_nanos(),
+                )?;
+            }
+        }
+        output.flush()
+    }
 }
 
 pub fn enable_from_env() {
@@ -326,7 +378,15 @@ pub fn enable_from_env() {
                 std::env::var_os("SCULITH_BENCH_TRACKER_PHASES_OUTPUT").map(PathBuf::from);
             let player_output =
                 std::env::var_os("SCULITH_BENCH_PLAYER_PHASES_OUTPUT").map(PathBuf::from);
-            Profile::new(output, entity_output, tracker_output, player_output)
+            let prelude_output =
+                std::env::var_os("SCULITH_BENCH_PRELUDE_PHASES_OUTPUT").map(PathBuf::from);
+            Profile::new(
+                output,
+                entity_output,
+                tracker_output,
+                player_output,
+                prelude_output,
+            )
         });
     }
 }
@@ -370,11 +430,13 @@ mod tests {
         let entity_path = folder.path().join("entity-phases.tsv");
         let tracker_path = folder.path().join("tracker-phases.tsv");
         let player_path = folder.path().join("player-phases.tsv");
+        let prelude_path = folder.path().join("prelude-phases.tsv");
         let profile = Profile::new(
             world_path.clone(),
             Some(entity_path.clone()),
             Some(tracker_path.clone()),
             Some(player_path.clone()),
+            Some(prelude_path.clone()),
         );
         let world = Uuid::nil();
         let ns = Duration::from_nanos;
@@ -382,6 +444,7 @@ mod tests {
         let mut expected_entity = format!("meta\t1\t{}\t0\n", profile.anchor_unix_ns);
         let mut expected_tracker = expected_entity.clone();
         let mut expected_player = expected_entity.clone();
+        let mut expected_prelude = expected_entity.clone();
         for (tick, plan_attempted, used_parallel) in
             [(1, false, false), (2, true, false), (3, true, true)]
         {
@@ -392,7 +455,16 @@ mod tests {
                 tick,
                 start,
                 end: start + ns(50),
-                prelude: ns(2),
+                prelude: ns(28),
+                prelude_phases: Some(PreludePhases {
+                    regional_navigation: ns(1),
+                    block_updates: ns(2),
+                    synced_block_events: ns(3),
+                    active_chunks: ns(4),
+                    poi_chunks: ns(5),
+                    environment: ns(6),
+                    raids: ns(7),
+                }),
                 tracker: TrackerPhases {
                     snapshot: ns(3),
                     visibility: ns(4),
@@ -430,7 +502,7 @@ mod tests {
             });
             writeln!(
                 expected_world,
-                "world\t{world}\t{tick}\t{}\t{}\t2\t3\t4\t5\t2\t12\t0",
+                "world\t{world}\t{tick}\t{}\t{}\t28\t3\t4\t5\t2\t12\t0",
                 tick * 100,
                 tick * 100 + 50
             )?;
@@ -447,18 +519,23 @@ mod tests {
                 u8::from(moved_viewer_count == 2)
             )?;
             writeln!(expected_player, "player\t{world}\t{tick}\t5\t4\t3\t2\t1")?;
+            writeln!(
+                expected_prelude,
+                "prelude\t{world}\t{tick}\t1\t2\t3\t4\t5\t6\t7"
+            )?;
         }
         profile.write()?;
         assert_eq!(std::fs::read_to_string(world_path)?, expected_world);
         assert_eq!(std::fs::read_to_string(entity_path)?, expected_entity);
         assert_eq!(std::fs::read_to_string(tracker_path)?, expected_tracker);
         assert_eq!(std::fs::read_to_string(player_path)?, expected_player);
+        assert_eq!(std::fs::read_to_string(prelude_path)?, expected_prelude);
         Ok(())
     }
 
     #[test]
     fn busy_and_full_buffers_drop_samples() -> Result<(), &'static str> {
-        let profile = Profile::new(PathBuf::new(), None, None, None);
+        let profile = Profile::new(PathBuf::new(), None, None, None, None);
         let row = || ReadyChunks {
             world: Uuid::nil(),
             tick: 0,

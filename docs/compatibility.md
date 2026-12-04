@@ -70,3 +70,9 @@ Set `SCULITH_BENCH_PLAYER_PHASES_OUTPUT` to a new path to record the player
 phase by world UUID and tick. The elapsed times in nanoseconds are packet
 processing, player simulation, encoded chunk cache clearing, entity pushing,
 and entity touch and pickup. These times cover the work in the world tick.
+
+Set `SCULITH_BENCH_PRELUDE_PHASES_OUTPUT` to a new path to record world
+preparation by world UUID and tick. The seven elapsed times in nanoseconds
+cover regional navigation updates, block updates, synchronized block events,
+active chunks, POI chunks, environment, and raids. Their sum is the
+preparation time in the matching row of `tick-phases.tsv`.
