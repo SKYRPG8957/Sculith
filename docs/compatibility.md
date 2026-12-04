@@ -20,11 +20,17 @@ Earlier Java releases can connect through the verified Velocity translation setu
 | Placed command blocks | Shared | Shared | Creative operators can edit the command, mode, conditions, redstone requirement, and output tracking. Bedrock editors can set the delay for impulse, repeating, and chain blocks. Repeating blocks also support execution on the first active tick. Java edits retain timing settings. Active repeating blocks run once per game tick at the default timing. |
 | Cow appearance | Projected | Native | The shared cow climate maps to the corresponding Bedrock temperate, warm, or cold model. |
 | Shared resource packs | Native | Projected | Mapped PNG textures, bitmap fonts, Ogg sounds, and static cuboid models compile from one Bedrock pack for both editions. |
-| Shared forms | Native | Projected | Simple, modal, and custom forms dispatch natively on Bedrock and project to vanilla Java dialogs. |
-| Raw Bedrock UI JSON | Native | Unavailable | Custom Bedrock UI files travel in the Bedrock pack; use the shared form API for cross-edition UI. |
+| Shared forms | Native in 1.26.63 | Native dialogs from 1.21.6 | Simple, modal, and custom forms share response types. Java uses the dialog controls supported by its client version. |
+| Raw Bedrock UI JSON | Native in 1.26.63 | Unavailable | Authored JSON UI files travel in the Bedrock pack. Cross-edition forms use the shared form API. |
 | Distant terrain | Limited | Unavailable | Optional pack renders 8-, 16-, and 32-block terrain summaries beyond sent chunk view on Bedrock. |
 | Bedrock world import | Shared | Shared | Imports Bedrock 1.26.63 LevelDB world folders or `.mcworld` files into Anvil storage with terrain, ticking areas, supported containers, entities, and player data. |
 | Bedrock world export | Limited | Limited | Applies selected inventories, including idle furnaces, blast furnaces, and smokers in newly imported worlds. Supports dry block edits, same-geometry source-water toggles, world state, and ticking-area updates to a Bedrock template. |
+
+## Interface support
+
+Bedrock 1.26.63 is the native UI release target. The protocol 2225 test submits a custom form and checks that the authored `ui/server_form.json` arrives byte-for-byte in the required pack. Bedrock 1.26.60–1.26.62 share that wire protocol. Validate form rendering and the authored layout in the game app before qualifying another patch release for UI support.
+
+Java 1.21.6 is the floor for native shared dialogs. The Velocity check exercises custom input, submission, and cancellation on every protocol from 771 through 777. Java 26.3 is the target for mapped dialog button sprites. [Shared forms and UI assets](resources.md#shared-forms) · [Java version compatibility](java-version-compatibility.md#shared-form-version-floor)
 
 ## Plugin & Protocol Support
 

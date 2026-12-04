@@ -41,6 +41,16 @@ velocity-servers:
 
 Start Sculith with `start.bat` or `sculith run`, and start Velocity with `java -jar velocity.jar`. Java connects to Velocity on port 25565. Bedrock uses the address and port in Sculith's Bedrock settings. [Velocity forwarding](https://docs.papermc.io/velocity/player-information-forwarding/)
 
+## Shared form version floor
+
+Use Java 1.21.6 or newer for native shared dialogs. To enforce that floor on a Velocity listener, add the following to `plugins/viaversion/config.yml`.
+
+```yaml
+block-versions: ["<1.21.6"]
+```
+
+Java 26.3 receives mapped dialog button sprites. The Bedrock client receives its authored UI layout through its own resource pack. [Shared forms and UI assets](resources.md#shared-forms)
+
 ## Java 1.7 connection settings
 
 With ViaRewind 4.2.0, set `compression-threshold = -1` in the `[advanced]` section of `velocity.toml` for Java 1.7 clients. This disables packet compression on the Velocity listener. The ViaRewind development build `4.2.1-SNAPSHOT+395` includes a framing fix. Both 1.7 protocols also decoded spawn, terrain, and inventory with that build and Velocity's default compression settings. [ViaRewind framing issue](https://github.com/ViaVersion/ViaRewind/issues/616) · [Development build](https://hangar.papermc.io/ViaVersion/ViaRewind/versions/4.2.1-SNAPSHOT%2B395)
