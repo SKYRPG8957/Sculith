@@ -267,8 +267,8 @@ impl BedrockClient {
                 player.wake_up();
             }
             PlayerAction::Respawn
-                if player.living_entity.dead.load(Ordering::Relaxed)
-                    || player.living_entity.health.load() <= 0.0 =>
+                if player.living_entity.is_dead_or_dying()
+                    && !crate::net::bedrock::rejoin_respawn::defer_action(self, player) =>
             {
                 player.request_client_respawn();
             }

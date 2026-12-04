@@ -1210,6 +1210,7 @@ impl Server {
             gamemode,
         );
 
+        let has_saved_data = nbt.is_some();
         let initial_position = if let Some(mut saved) = nbt {
             player.read_nbt(&mut saved.data);
             // The data file itself proves this is a returning player. Older Bedrock
@@ -1228,6 +1229,14 @@ impl Server {
 
         // Wrap in Arc after data is loaded
         let player = Arc::new(player);
+        if has_saved_data
+            && player.living_entity.is_dead_or_dying()
+            && !self.basic_config.hardcore
+            && let Some(client) = player.client.bedrock()
+            && client.is_current_protocol()
+        {
+            crate::net::bedrock::rejoin_respawn::arm(client, &player);
+        }
         // Joining already sends play packets, which must reach `PacketSentEvent` for translation.
         player.client.set_player(player.clone());
         let player_clone = player.clone();

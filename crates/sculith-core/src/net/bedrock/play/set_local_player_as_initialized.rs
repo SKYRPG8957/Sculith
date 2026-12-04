@@ -1,5 +1,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
+use crate::net::bedrock::rejoin_respawn::{self, RejoinPhase};
 use sculith_protocol::bedrock::client::modal_form_request::CModalFormRequest;
 
 const MAX_JOIN_FORMS: usize = 10;
@@ -70,6 +71,7 @@ impl BedrockClient {
             self.try_enqueue_client_packet(&packet);
         }
         player.deliver_initial_bedrock_form(self);
+        rejoin_respawn::note(self, player, RejoinPhase::Initialized);
     }
 }
 

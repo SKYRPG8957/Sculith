@@ -79,6 +79,7 @@ pub mod login;
 mod mining;
 mod packet_observers;
 mod play_ingress;
+pub(crate) mod rejoin_respawn;
 #[cfg(test)]
 pub(crate) use play_ingress::tests::play_input_session;
 pub mod versions;
@@ -1348,6 +1349,7 @@ impl BedrockClient {
 
     pub fn clear_player(&self) {
         self.player.store(Arc::new(None));
+        rejoin_respawn::forget(self);
         holder_completions::unsubscribe(self);
         ticking_area_completions::unsubscribe(self);
     }
@@ -1918,6 +1920,7 @@ impl BedrockClient {
     }
 
     async fn finish_close(&self) {
+        rejoin_respawn::forget(self);
         bedrock_hud::forget(self);
         holder_completions::unsubscribe(self);
         ticking_area_completions::unsubscribe(self);

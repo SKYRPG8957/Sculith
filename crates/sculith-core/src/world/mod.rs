@@ -4738,6 +4738,10 @@ impl World {
             info!("{}", event.join_message.to_pretty_console());
         }
         server.notify_update_if_op(player);
+        if let Some(client) = player.client.bedrock() {
+            use crate::net::bedrock::rejoin_respawn::{self, RejoinPhase};
+            rejoin_respawn::note(client, player, RejoinPhase::Joined);
+        }
     }
 
     fn send_player_equipment(&self, from: &Player) {

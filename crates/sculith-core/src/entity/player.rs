@@ -31,6 +31,7 @@ use std::time::{Duration, Instant};
 use crate::entity::attributes::{Modifier, ModifierOperation};
 use crate::entity::particles::bedrock_point_particle;
 use crate::entity::passive::abstract_horse::player_jump_pending_scale;
+use crate::net::bedrock::rejoin_respawn::{self, RejoinPhase};
 use crate::plugin::api::events::enchantment::{EnchantItemEvent, PrepareItemEnchantEvent};
 use crate::world::scoreboard::{BedrockScoreboard, Scoreboard, bedrock_hud};
 use advancement::PlayerAdvancement;
@@ -4183,8 +4184,12 @@ impl Player {
             .send_command_completions(&world, bedrock_client);
         self.send_scoreboard();
         self.send_health();
-        if self.living_entity.health.load() <= 0.0 {
-            self.send_bedrock_respawn_state(RespawnState::SearchingForSpawn);
+        if self.living_entity.health.load() <= 0.0
+            && self.send_bedrock_respawn_state(RespawnState::SearchingForSpawn)
+        {
+            rejoin_respawn::note(bedrock_client, self, RejoinPhase::SearchingQueued);
+        } else {
+            rejoin_respawn::abort(bedrock_client, self);
         }
     }
 
@@ -5807,13 +5812,24 @@ impl Player {
         }
     }
 
-    fn send_bedrock_respawn_state(&self, state: RespawnState) {
-        if let ClientPlatform::Bedrock(client) = self.client.as_ref() {
-            client.try_enqueue_client_packet(&SBedrockRespawn {
-                position: self.bedrock_pos().to_f32_lossy(),
-                state,
-                player_runtime_id: VarULong(self.entity_id() as u64),
-            });
+    pub(crate) fn bedrock_respawn_packet(&self, state: RespawnState) -> SBedrockRespawn {
+        SBedrockRespawn {
+            position: self.bedrock_pos().to_f32_lossy(),
+            state,
+            player_runtime_id: VarULong(self.entity_id() as u64),
+        }
+    }
+
+    fn send_bedrock_respawn_state(&self, state: RespawnState) -> bool {
+        let Some(client) = self.client.bedrock() else {
+            return false;
+        };
+        match client.serialize_packet(&self.bedrock_respawn_packet(state)) {
+            Ok(data) => client.try_enqueue_packet_data(data),
+            Err(error) => {
+                tracing::error!(%error, "Failed to serialize Bedrock respawn packet");
+                false
+            }
         }
     }
 

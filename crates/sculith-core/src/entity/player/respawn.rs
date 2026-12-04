@@ -15,6 +15,7 @@ use sculith_world::world::BlockFlags;
 use tokio::task::JoinHandle;
 
 use crate::entity::EntityBase;
+use crate::net::bedrock::rejoin_respawn::RejoinRespawn;
 use crate::plugin::player::{
     player_change_world::PlayerChangeWorldEvent, player_respawn::PlayerRespawnEvent,
     player_spawn_location::PlayerSpawnLocationEvent,
@@ -196,14 +197,13 @@ impl RespawnCommit {
 #[derive(Clone, Copy)]
 enum RespawnRequest {
     Death,
+    BedrockRejoin,
     Manual { alive: bool },
 }
 
 impl RespawnRequest {
     fn applies_to(self, player: &Player) -> bool {
-        matches!(self, Self::Manual { .. })
-            || player.living_entity.dead.load(Ordering::Relaxed)
-            || player.living_entity.health.load() <= 0.0
+        matches!(self, Self::Manual { .. }) || player.living_entity.is_dead_or_dying()
     }
 
     const fn keeps_data(self) -> bool {
@@ -277,12 +277,16 @@ impl Player {
     }
 
     pub(crate) fn request_client_respawn(self: &Arc<Self>) {
-        self.start_respawn(&self.world(), RespawnRequest::Death);
+        self.start_respawn(&self.world(), RespawnRequest::Death, None);
+    }
+
+    pub(crate) fn request_bedrock_rejoin_respawn(self: &Arc<Self>, rejoin: RejoinRespawn) {
+        self.start_respawn(&self.world(), RespawnRequest::BedrockRejoin, Some(rejoin));
     }
 
     /// Schedules a respawn. Blocking tick hooks can return before the state is applied.
     pub fn request_respawn(self: &Arc<Self>) {
-        self.start_respawn(&self.world(), RespawnRequest::Manual { alive: false });
+        self.start_respawn(&self.world(), RespawnRequest::Manual { alive: false }, None);
     }
 
     pub async fn respawn(self: &Arc<Self>) {
@@ -295,7 +299,7 @@ impl Player {
             .upgrade()
             .as_deref()
             .is_some_and(can_wait_for_world_change);
-        if let Some(task) = self.start_respawn(source, RespawnRequest::Manual { alive })
+        if let Some(task) = self.start_respawn(source, RespawnRequest::Manual { alive }, None)
             && wait
         {
             let _ = task.await;
@@ -306,15 +310,26 @@ impl Player {
         self: &Arc<Self>,
         source: &Arc<World>,
         request: RespawnRequest,
+        rejoin: Option<RejoinRespawn>,
     ) -> Option<JoinHandle<()>> {
-        if !request.applies_to(self) {
+        let server = source.server.upgrade().filter(|_| request.applies_to(self));
+        let Some((server, change)) = server.and_then(|server| {
+            self.reserve_world_change(source)
+                .map(|change| (server, change))
+        }) else {
+            if let Some(rejoin) = rejoin {
+                rejoin.finish(false);
+            }
             return None;
-        }
-        let server = source.server.upgrade()?;
-        let change = self.reserve_world_change(source)?;
+        };
         let player = self.clone();
         self.spawn_task(async move {
-            player.run_respawn(&server, &change, request).await;
+            let prepared = player.run_respawn(&server, &change, request).await;
+            // Release the world change before resuming an early manual request.
+            drop(change);
+            if let Some(rejoin) = rejoin {
+                rejoin.finish(prepared);
+            }
         })
     }
 
@@ -323,7 +338,7 @@ impl Player {
         server: &Arc<Server>,
         change: &PendingWorldChange,
         request: RespawnRequest,
-    ) {
+    ) -> bool {
         let source = &change.source;
         let default_world = server
             .find_sibling_dimension(source, &Dimension::OVERWORLD)
@@ -384,7 +399,7 @@ impl Player {
         {
             if self.client.closed() || server.stop_token.is_cancelled() || !request.applies_to(self)
             {
-                return;
+                return false;
             }
             destination = world_spawn(source).await;
             let fallback = RespawnCommit {
@@ -396,7 +411,7 @@ impl Player {
                 .apply_world_change(server, source, &destination, Some(fallback))
                 .await
             {
-                return;
+                return false;
             }
             notify_invalid = true;
         }
@@ -409,7 +424,7 @@ impl Player {
             keep_inventory,
             notify_invalid,
         )
-        .await;
+        .await
     }
 
     async fn finish_respawn(
@@ -420,7 +435,7 @@ impl Player {
         request: RespawnRequest,
         keep_inventory: bool,
         notify_invalid: bool,
-    ) {
+    ) -> bool {
         let world = &destination.world;
         let position = destination.position;
         let yaw = destination.yaw;
@@ -436,7 +451,7 @@ impl Player {
         );
         server.plugin_manager.fire(server, &mut event).await;
         if self.client.closed() {
-            return;
+            return false;
         }
 
         if notify_invalid {
@@ -500,7 +515,15 @@ impl Player {
             )
             .await
         {
-            return;
+            return false;
+        }
+        if matches!(request, RespawnRequest::BedrockRejoin)
+            && let Some(client) = self.client.bedrock()
+        {
+            let ready = self.bedrock_respawn_packet(
+                sculith_protocol::bedrock::server::RespawnState::ReadyToSpawn,
+            );
+            client.send_packet(&ready).await;
         }
         world.send_center_chunk(self).await;
         server
@@ -508,10 +531,14 @@ impl Player {
                 world,
                 self,
                 ArrivalPhase::FinishRespawn {
-                    death: matches!(request, RespawnRequest::Death),
+                    death: matches!(
+                        request,
+                        RespawnRequest::Death | RespawnRequest::BedrockRejoin
+                    ),
                 },
             )
             .await;
+        true
     }
 
     pub(super) fn prepare_respawn_in_world(
