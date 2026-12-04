@@ -72,7 +72,7 @@ pub struct SharedResources {
 /// Prepare Bedrock offers and compile shared packs before listeners or worlds are opened.
 ///
 /// # Errors
-/// Returns an error for conflicting edition settings, unsupported proxy delivery,
+/// Returns an error for conflicting edition settings, an invalid proxy pack origin,
 /// invalid source assets, or a failed compiler task.
 pub async fn prepare(
     config: &mut AdvancedConfiguration,
@@ -115,11 +115,8 @@ pub async fn prepare(
             "shared resource packs cannot be combined with edition-specific packs",
         ));
     }
-    if config.networking.proxy.enabled {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "shared resource delivery currently requires a direct Java listener",
-        ));
+    if config.networking.proxy.enabled && config.networking.java.enabled {
+        proxy_java_pack_origin(&config.resource_pack.java.url)?;
     }
     let required = shared.required;
     let (source, bundle) = tokio::task::spawn_blocking(move || {
@@ -225,6 +222,33 @@ fn invalid_pack(error: impl std::fmt::Display) -> io::Error {
         io::ErrorKind::InvalidData,
         format!("shared resource pack: {error:#}"),
     )
+}
+
+fn proxy_java_pack_origin(value: &str) -> io::Result<reqwest::Url> {
+    let invalid = || {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "shared packs with a Java proxy require engine.resource_pack.java.url \
+             to be an HTTP(S) origin such as https://packs.example.org",
+        )
+    };
+    let (_, authority) = value.split_once("://").ok_or_else(invalid)?;
+    let authority = authority.strip_suffix('/').unwrap_or(authority);
+    if authority.contains(['/', '\\', '@', '?', '#'])
+        || value
+            .chars()
+            .any(|character| character.is_control() || character.is_whitespace())
+    {
+        return Err(invalid());
+    }
+    let url = reqwest::Url::parse(value).map_err(|_| invalid())?;
+    if !matches!(url.scheme(), "http" | "https")
+        || url.host_str().is_none()
+        || url.port() == Some(0)
+    {
+        return Err(invalid());
+    }
+    Ok(url)
 }
 
 fn actor_identifiers(models: &[sculith_packs::ModelMapping]) -> io::Result<Bytes> {
@@ -512,6 +536,13 @@ impl SharedPack {
         }
         Ok(url.to_string())
     }
+
+    /// Route the current archive through the configured public HTTP origin.
+    pub(crate) fn java_proxy_url(&self, origin: &str) -> io::Result<String> {
+        let mut url = proxy_java_pack_origin(origin)?;
+        url.set_path(&self.java_path);
+        Ok(url.to_string())
+    }
 }
 
 impl SharedResources {
@@ -682,7 +713,7 @@ mod tests {
         Ok(())
     }
 
-    async fn resources() -> Arc<SharedResources> {
+    fn fixture_config() -> AdvancedConfiguration {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../sculith-packs/tests/fixtures");
         let mut config = AdvancedConfiguration::default();
         config.resource_pack.shared =
@@ -691,6 +722,11 @@ mod tests {
                 mapping: root.join("textures.json"),
                 required: true,
             });
+        config
+    }
+
+    async fn resources() -> Arc<SharedResources> {
+        let mut config = fixture_config();
         let prepared = prepare(&mut config).await.unwrap().unwrap();
         let pack = prepared.snapshot();
         assert!(config.resource_pack.java.force);
@@ -704,6 +740,67 @@ mod tests {
             pack.bundle.bedrock.bytes.len() as u64
         );
         prepared
+    }
+
+    #[test]
+    fn proxy_origins_allow_only_http_authorities() -> io::Result<()> {
+        for value in ["https://packs.example.org", "http://[::1]:25567/"] {
+            assert_eq!(proxy_java_pack_origin(value)?.path(), "/");
+        }
+        for value in [
+            "",
+            "ftp://packs.example.org",
+            "https:packs.example.org",
+            "https:///packs.example.org",
+            "https://user:secret@packs.example.org",
+            "https://@packs.example.org",
+            "https://packs.example.org:0",
+            "https://packs.example.org/custom/..",
+            "https://packs.example.org?query",
+            "https://packs.example.org/#fragment",
+            "https://packs.example.org\\",
+            "https://packs.example.org\r\n",
+        ] {
+            assert!(
+                matches!(proxy_java_pack_origin(value), Err(error) if error.kind() == io::ErrorKind::InvalidInput),
+                "{value:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn proxied_shared_packs_require_an_origin_only_for_java() -> io::Result<()> {
+        let mut config = fixture_config();
+        config.networking.proxy.enabled = true;
+        config.networking.java.enabled = true;
+        assert!(matches!(
+            prepare(&mut config).await,
+            Err(error) if error.kind() == io::ErrorKind::InvalidInput
+                && error.to_string().contains("engine.resource_pack.java.url")
+        ));
+
+        config.resource_pack.java.url = "https://packs.example.org:8443/".into();
+        let resources = prepare(&mut config)
+            .await?
+            .ok_or_else(|| io::Error::other("missing shared resources"))?;
+        let pack = resources.snapshot();
+        assert_eq!(
+            pack.java_proxy_url(&config.resource_pack.java.url)?,
+            format!("https://packs.example.org:8443{}", pack.java_path)
+        );
+        assert_eq!(config.resource_pack.java.sha1, pack.bundle.java.sha1);
+        assert_eq!(
+            config.resource_pack.bedrock.packs[0].uuid,
+            pack.bundle.bedrock_id
+        );
+        assert!(config.resource_pack.java.force && config.resource_pack.bedrock.force);
+
+        let mut bedrock_only = fixture_config();
+        bedrock_only.networking.proxy.enabled = true;
+        bedrock_only.networking.java.enabled = false;
+        assert!(prepare(&mut bedrock_only).await?.is_some());
+        Ok(())
     }
 
     async fn request(resources: Arc<SharedResources>, bytes: &[u8]) -> Vec<u8> {

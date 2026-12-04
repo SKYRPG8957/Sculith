@@ -88,7 +88,12 @@ impl PendingConnection {
         if resource_config.enabled {
             let (uuid, url, sha1) = if let Some(shared) = &server.shared_resources {
                 let pack = shared.snapshot();
-                let url = match pack.java_url(&self.server_address, self.server_port) {
+                let url = if server.advanced_config.networking.proxy.enabled {
+                    pack.java_proxy_url(&resource_config.url)
+                } else {
+                    pack.java_url(&self.server_address, self.server_port)
+                };
+                let url = match url {
                     Ok(url) => url,
                     Err(error) => {
                         tracing::warn!("Cannot construct shared resource URL: {error}");

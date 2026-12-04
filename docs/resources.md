@@ -15,8 +15,9 @@ Use a Bedrock `.mcpack` as the source with the same mapping file. A ZIP that
 contains `bedrock/manifest.json` and `mapping.json` can carry the mapping.
 Set `source` to that ZIP and omit `mapping` to use its embedded copy.
 
-Paths are relative to the server's working directory. Disable edition-specific
-pack settings when using `shared`. Source validation finishes before worlds are
+Paths are relative to the server's working directory. Keep
+`engine.resource_pack.java.enabled` and `engine.resource_pack.bedrock.enabled`
+set to `false` when using `shared`. Source validation finishes before worlds are
 opened. Run `reload resourcepack` from the console to reread the configured
 files and publish both archives for future joins. A successful reload replaces
 in-memory edits with the disk snapshot. Invalid files leave the current pack
@@ -54,15 +55,33 @@ The mapping names the resources to expose to vanilla Java. For example:
 }
 ```
 
-Java clients join with the normal server address and receive a download offer.
-The first connection still shows Minecraft's standard resource-pack consent
-screen. Java downloads use the Java TCP port, with no additional web server or
-client mod. Bedrock receives chunks from the same immutable source snapshot.
-Content IDs and hashes change when the corresponding archive changes.
+Java clients receive Minecraft's standard resource-pack download offer. With a
+direct connection, downloads use the Java TCP port. The join host and port must
+be reachable and any Java SRV record must resolve to that listener. Bedrock
+receives chunks from the same immutable source snapshot. Content IDs and hashes
+change when the corresponding archive changes.
 
-The direct listener currently requires a reachable join host and port. Java SRV
-records must resolve to that listener. Proxy mode is rejected for shared delivery;
-separate external pack URLs remain available through the edition-specific config.
+## Shared resources with Velocity
+
+For a proxied Java listener, set the public HTTP(S) origin used for pack
+downloads in `server.properties`. An origin contains the scheme, host, and
+optional port.
+
+```properties
+engine.resource_pack.java.url="https://packs.example.org"
+```
+
+Configure a reverse proxy on that origin to forward GET and HEAD requests for
+`/sculith/packs/` to the Sculith Java backend, for example
+`http://127.0.0.1:25566`. Preserve the complete request path and use plain HTTP
+on the backend hop, without a PROXY protocol header. Java gameplay uses
+Velocity's address. Bedrock downloads still use Sculith's Bedrock listener.
+
+The generated Java archive uses pack format 97.1 for Java 26.3. If older Java
+clients need to join with text dialogs, set `engine.resource_pack.shared.required=false`
+so they can decline the pack. [Velocity and client versions](java-version-compatibility.md)
+
+## Pack conversion
 
 The supported conversion is explicit PNG texture overrides, Ogg Vorbis sound
 events and static cuboid entity geometry with a direct texture and render

@@ -59,4 +59,4 @@ With ViaRewind 4.2.0, set `compression-threshold = -1` in the `[advanced]` secti
 
 The signed forwarding checks on `0927c4fa6` decoded spawn, chunk data, and inventory on Java protocols 4 and 5 (1.7.2–1.7.10), 47 (1.8–1.8.9), 765 (1.20.3–1.20.4), 774 (1.21.11), 775 (26.1), 776 (26.2), and 777 (26.3). The tests also reached the world join packet on protocols 340 (1.12.2) and 393 (1.13). A direct Bedrock 2225 connection played alongside each Java version. The 1.7 and 1.8 checks used a platform at Y=65. Older clients with a fixed world height display terrain within their supported height range. [Sculith revision](https://github.com/SKYRPG8957/Sculith/tree/0927c4fa6ffead3244f7013ac41260fda86607fa)
 
-Shared resource packs in proxy mode use an externally served Java pack and a separately configured Bedrock pack. Shared Java dialogs require 1.21.6 or newer. [Resource packs and forms](resources.md)
+Shared packs use a separate HTTP(S) origin for Java downloads through Velocity. Bedrock receives the native archive from Sculith. The generated Java archive targets 26.3. [Configure shared pack delivery](resources.md#shared-resources-with-velocity)
