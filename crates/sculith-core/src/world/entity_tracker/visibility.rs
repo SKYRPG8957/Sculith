@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use dashmap::DashMap;
 use sculith_util::math::{vector2::Vector2, vector3::Vector3};
@@ -12,8 +12,35 @@ pub(super) struct ChunkViews {
     chunks: DashMap<Vector2<i32>, Arc<ChunkView>>,
 }
 
-impl ChunkViews {
+/// Reuse the last chunk's coverage within a Rayon job for this roster.
+pub(super) struct ChunkViewCache<'a> {
+    shared: &'a OnceLock<ChunkViews>,
+    last: Option<(Vector2<i32>, Arc<ChunkView>)>,
+}
+
+impl<'a> ChunkViewCache<'a> {
+    pub(super) const fn new(shared: &'a OnceLock<ChunkViews>) -> Self {
+        Self { shared, last: None }
+    }
+
     pub(super) fn for_chunk(
+        &mut self,
+        chunk: Vector2<i32>,
+        watches: impl ExactSizeIterator<Item = Cylindrical>,
+    ) -> &ChunkView {
+        if self.last.as_ref().is_some_and(|(last, _)| *last != chunk) {
+            self.last = None;
+        }
+        let (_, view) = self.last.get_or_insert_with(|| {
+            let shared = self.shared.get_or_init(ChunkViews::default);
+            (chunk, shared.for_chunk(chunk, watches))
+        });
+        view
+    }
+}
+
+impl ChunkViews {
+    fn for_chunk(
         &self,
         chunk: Vector2<i32>,
         watches: impl ExactSizeIterator<Item = Cylindrical>,
@@ -129,6 +156,36 @@ mod tests {
         assert!(!mask.watches(130));
         assert!(!mask.watches(192));
         assert!(Arc::ptr_eq(&mask, &views.for_chunk(origin, roster)));
+    }
+
+    #[test]
+    fn reuses_chunk_coverage_within_the_same_roster() {
+        let all = OnceLock::new();
+        let subset = OnceLock::new();
+        let origin = Vector2::new(0, 0);
+        let distant = Vector2::new(32, 0);
+        let distance = NonZeroU8::MIN.saturating_add(1);
+        let origin_view = Cylindrical::new(origin, distance);
+        let distant_view = Cylindrical::new(distant, distance);
+
+        let mut cache = ChunkViewCache::new(&all);
+        let mut same_roster = ChunkViewCache::new(&all);
+        let mut other_roster = ChunkViewCache::new(&subset);
+        let all_views = || [origin_view, distant_view].into_iter();
+        assert!(std::ptr::eq(
+            cache.for_chunk(origin, all_views()),
+            same_roster.for_chunk(origin, all_views())
+        ));
+        assert!(cache.for_chunk(origin, all_views()).watches(0));
+        assert!(!cache.for_chunk(distant, all_views()).watches(0));
+        assert!(cache.for_chunk(distant, all_views()).watches(1));
+        assert!(cache.for_chunk(origin, all_views()).watches(0));
+        assert_eq!(cache.last.as_ref().map(|(chunk, _)| *chunk), Some(origin));
+        assert!(
+            !other_roster
+                .for_chunk(origin, [distant_view].into_iter())
+                .watches(0)
+        );
     }
 
     #[test]
