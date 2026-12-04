@@ -38,6 +38,7 @@ jobs:
           $name = "sculith-windows-x64-$($env:GITHUB_SHA.Substring(0, 12)).zip"
           $archive = Join-Path "$env:RUNNER_TEMP/sculith-package" $name
           $extracted = Join-Path $env:RUNNER_TEMP "sculith-native-test-$([guid]::NewGuid())"
+          $validationFailed = $false
           try {
             Expand-Archive -LiteralPath $archive -DestinationPath $extracted
             $server = Join-Path $extracted 'sculith.exe'
@@ -50,9 +51,30 @@ jobs:
               throw "Native plugin smoke test failed with exit code $LASTEXITCODE"
             }
           }
+          catch {
+            $validationFailed = $true
+            throw
+          }
           finally {
-            if (Test-Path -LiteralPath $extracted) {
-              Remove-Item -LiteralPath $extracted -Recurse -Force
+            $cleanupAttempts = 6
+            for ($attempt = 1; $attempt -le $cleanupAttempts; $attempt++) {
+              try {
+                if (Test-Path -LiteralPath $extracted -ErrorAction Stop) {
+                  Remove-Item -LiteralPath $extracted -Recurse -Force -ErrorAction Stop
+                }
+                break
+              }
+              catch {
+                if ($_.Exception -is [System.IO.IOException] -and $attempt -lt $cleanupAttempts) {
+                  Start-Sleep -Milliseconds 500
+                  continue
+                }
+                if ($validationFailed) {
+                  Write-Warning "Could not clean up the extracted native test package at '$extracted'. $($_.Exception.Message)"
+                  break
+                }
+                throw
+              }
             }
           }
       - uses: actions/upload-artifact@v7.0.2
