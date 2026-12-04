@@ -31,7 +31,7 @@ impl BedrockClient {
         let Some(target) = player.world().get_entity_by_id(id) else {
             return;
         };
-        if !player.can_interact_with_entity(target.as_ref(), 1.0) {
+        if !player.can_pick_entity(target.as_ref()) {
             return;
         }
 

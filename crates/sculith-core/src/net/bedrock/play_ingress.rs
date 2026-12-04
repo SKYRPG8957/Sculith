@@ -3479,6 +3479,186 @@ pub(super) mod tests {
         (server, world, [bedrock, java], bedrock_client)
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mixed_players_share_java_reach_and_actor_picking()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_data::attributes::Attributes;
+        use sculith_protocol::{
+            bedrock::server::actor_pick_request::SActorPickRequest,
+            java::server::play::SPickItemFromEntity,
+        };
+
+        let directory = tempfile::tempdir()?;
+        let (_server, world, [bedrock, java], bedrock_client) =
+            mixed_block_session(&directory).await;
+        let block = BlockPos::new(14, 101, 8);
+        let pig = crate::entity::r#type::from_type(
+            &EntityType::PIG,
+            Vector3::new(14.0, 100.0, 8.5),
+            &world,
+            uuid::Uuid::new_v4(),
+        );
+        world.add_entity_silent(pig.clone());
+        let bounds = pig.get_entity().bounding_box.load();
+        let entity_id = pig.get_entity().entity_id;
+        let set_eye = |player: &Player, x, y| {
+            let entity = player.get_entity();
+            entity.set_pos(Vector3::new(x, y - entity.get_eye_height(), 8.5));
+        };
+        let actor_eye_y = (bounds.min.y + bounds.max.y) / 2.0;
+
+        for player in [&bedrock, &java] {
+            assert_eq!(player.block_interaction_range(), 4.5);
+            assert_eq!(player.entity_interaction_range(), 3.0);
+            for (block_range, entity_range) in [(2.0, 1.0), (6.0, 7.0), (4.5, 3.0)] {
+                let living = &player.living_entity;
+                living.set_attribute_base(&Attributes::BLOCK_INTERACTION_RANGE, block_range);
+                living.set_attribute_base(&Attributes::ENTITY_INTERACTION_RANGE, entity_range);
+                assert_eq!(player.block_interaction_range(), block_range);
+                assert_eq!(player.entity_interaction_range(), entity_range);
+                for (offset, accepted) in [(0.0, false), (0.125, true)] {
+                    set_eye(player, 14.0 - (block_range + 1.0) + offset, 101.5);
+                    assert_eq!(player.can_interact_with_block_at(&block, 1.0), accepted);
+                    if player.client.bedrock().is_some() {
+                        assert_eq!(
+                            player.try_bedrock_block_reach(&block, GameMode::Survival, 1.0),
+                            Some(accepted)
+                        );
+                    }
+                    set_eye(
+                        player,
+                        bounds.min.x - (entity_range + 1.0) + offset,
+                        actor_eye_y,
+                    );
+                    assert_eq!(player.can_interact_with_entity(pig.as_ref(), 1.0), accepted);
+                }
+            }
+        }
+        {
+            let _attributes = bedrock
+                .living_entity
+                .attributes
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            assert_eq!(
+                bedrock.try_bedrock_block_reach(&block, GameMode::Survival, 1.0),
+                None
+            );
+        }
+
+        let java_client = java.client.java().ok_or("missing test Java connection")?;
+        for player in [&bedrock, &java] {
+            assert!(player.set_gamemode(GameMode::Creative));
+            assert_eq!(player.block_interaction_range(), 5.0);
+            assert_eq!(player.entity_interaction_range(), 5.0);
+            let pick = || {
+                if let Some(client) = player.client.bedrock() {
+                    client.handle_actor_pick_request(
+                        player,
+                        &SActorPickRequest {
+                            entity_unique_id: i64::from(entity_id),
+                            max_slots: 9,
+                            with_data: false,
+                        },
+                    );
+                } else {
+                    java_client.handle_pick_item_from_entity(
+                        player,
+                        &SPickItemFromEntity {
+                            id: VarInt(entity_id),
+                            include_data: false,
+                        },
+                    );
+                }
+            };
+            set_eye(player, bounds.min.x - 8.0, actor_eye_y);
+            pick();
+            assert!(player.inventory.held_item().is_empty());
+            set_eye(player, bounds.min.x - 7.875, actor_eye_y);
+            pick();
+            assert_eq!(player.inventory.held_item().item.id, Item::PIG_SPAWN_EGG.id);
+        }
+        world.remove_entity(pig.as_ref());
+        world.players.store(Arc::default());
+        java_client.close();
+        bedrock_client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mixed_placement_enforces_shared_survival_reach()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::net::java::play::BlockPlacingError;
+        use sculith_protocol::java::server::play::SUseItemOn;
+
+        let directory = tempfile::tempdir()?;
+        let (server, world, [bedrock, java], bedrock_client) =
+            mixed_block_session(&directory).await;
+        let java_client = java.client.java().ok_or("missing test Java connection")?;
+        for (player, z) in [(&bedrock, 8), (&java, 11)] {
+            let support = BlockPos::new(14, 101, z);
+            let target = BlockPos::new(14, 102, z);
+            world.set_block_state(
+                &support,
+                Block::STONE.default_state.id,
+                BlockFlags::NOTIFY_ALL,
+            );
+            player
+                .inventory
+                .set_held_item(ItemStack::new(2, &Item::GLASS));
+
+            for (x, accepted) in [(8.25, false), (8.625, true)] {
+                player
+                    .get_entity()
+                    .set_pos(Vector3::new(x, 100.0, f64::from(z) + 0.5));
+                if player.client.bedrock().is_some() {
+                    queue_block_placement(
+                        player,
+                        &bedrock_client,
+                        support,
+                        &player.inventory.held_item(),
+                    );
+                    bedrock_client.drain_world_input(player, None, Some(&world), 1);
+                } else {
+                    let result = java_client.handle_use_item_on(
+                        player,
+                        &SUseItemOn {
+                            hand: VarInt(0),
+                            position: support,
+                            face: VarInt(1),
+                            cursor_pos: Vector3::new(0.5, 1.0, 0.5),
+                            inside_block: false,
+                            is_against_world_border: false,
+                            sequence: VarInt(i32::from(accepted)),
+                        },
+                        &server,
+                    );
+                    if accepted {
+                        assert!(result.is_ok(), "{result:?}");
+                    } else {
+                        assert!(matches!(result, Err(BlockPlacingError::BlockOutOfReach)));
+                    }
+                }
+                assert_eq!(
+                    world.get_block_state_id(&target),
+                    if accepted { Block::GLASS } else { Block::AIR }
+                        .default_state
+                        .id
+                );
+                assert_eq!(
+                    player.inventory.held_item().item_count,
+                    if accepted { 1 } else { 2 }
+                );
+            }
+        }
+        world.players.store(Arc::default());
+        java_client.close();
+        bedrock_client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn chunk_delivery_pairs_only_actors_in_ready_batch_chunks()
     -> Result<(), Box<dyn std::error::Error>> {

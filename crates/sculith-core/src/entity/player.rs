@@ -4272,12 +4272,7 @@ impl Player {
     }
 
     pub fn eye_position(&self) -> Vector3<f64> {
-        let eye_height = self.living_entity.entity.get_eye_height();
-        Vector3::new(
-            self.living_entity.entity.pos.load().x,
-            self.living_entity.entity.pos.load().y + eye_height,
-            self.living_entity.entity.pos.load().z,
-        )
+        self.living_entity.entity.get_eye_pos()
     }
 
     /// Returns the player's rotation.
@@ -5398,14 +5393,8 @@ impl Player {
     }
 
     pub fn block_interaction_range(&self) -> f64 {
-        let is_bedrock = matches!(self.client.as_ref(), ClientPlatform::Bedrock(_));
         if self.gamemode.load() == GameMode::Creative {
             5.0
-        } else if is_bedrock {
-            let attr = self
-                .living_entity
-                .get_attribute_value(&Attributes::BLOCK_INTERACTION_RANGE);
-            attr.max(5.0)
         } else {
             self.living_entity
                 .get_attribute_value(&Attributes::BLOCK_INTERACTION_RANGE)
@@ -5413,15 +5402,8 @@ impl Player {
     }
 
     pub fn entity_interaction_range(&self) -> f64 {
-        let is_bedrock = matches!(self.client.as_ref(), ClientPlatform::Bedrock(_));
         if self.gamemode.load() == GameMode::Creative {
             5.0
-        } else if is_bedrock {
-            let attr = self
-                .living_entity
-                .get_attribute_value(&Attributes::ENTITY_INTERACTION_RANGE);
-            // Bedrock players have a slightly longer interaction/attack reach (~3.0 in Java vs ~3.5 in Bedrock)
-            attr.max(3.5)
         } else {
             self.living_entity
                 .get_attribute_value(&Attributes::ENTITY_INTERACTION_RANGE)
@@ -5436,6 +5418,10 @@ impl Player {
             .load()
             .squared_magnitude(self.eye_position())
             < d * d
+    }
+
+    pub(crate) fn can_pick_entity(&self, target: &dyn EntityBase) -> bool {
+        self.can_interact_with_entity(target, 3.0)
     }
 
     pub fn update_bedrock_shield_sneaking(&self) {
@@ -5514,20 +5500,13 @@ impl Player {
         } else {
             let attributes = self.living_entity.attributes.try_read().ok()?;
             LivingEntity::attribute_value_from(&attributes, &Attributes::BLOCK_INTERACTION_RANGE)
-                .max(5.0)
         };
         Some(self.is_within_block_range(position, reach + additional_range))
     }
 
     fn is_within_block_range(&self, position: &BlockPos, distance: f64) -> bool {
-        let box_pos = BoundingBox::from_block(position);
-        let entity_pos = self.living_entity.entity.pos.load();
-        let eye_height = self.living_entity.entity.get_eye_height();
-        box_pos.squared_magnitude(Vector3 {
-            x: entity_pos.x,
-            y: entity_pos.y + eye_height,
-            z: entity_pos.z,
-        }) < distance * distance
+        BoundingBox::from_block(position).squared_magnitude(self.eye_position())
+            < distance * distance
     }
 
     #[must_use]
@@ -6530,7 +6509,7 @@ impl Player {
         let attributes = self.living_entity.attributes.try_read().ok()?;
         let reach =
             LivingEntity::attribute_value_from(&attributes, &Attributes::BLOCK_INTERACTION_RANGE);
-        if !self.is_within_block_range(position, reach.max(5.0) + 1.0) || state.hardness <= 0.0 {
+        if !self.is_within_block_range(position, reach + 1.0) || state.hardness <= 0.0 {
             return None;
         }
         let effects = self.living_entity.active_effects.try_lock().ok()?;
@@ -10516,19 +10495,6 @@ mod tests {
             });
         }
         assert_eq!(counter.load(Ordering::SeqCst), 0);
-    }
-
-    #[test]
-    fn reach_distances_adhere_to_platform_defaults() {
-        // Standard entity interaction range: ~3.0 for Java, ~3.5 for Bedrock
-        let java_default = 3.0f64;
-        let bedrock_default = 3.5f64;
-        assert!(bedrock_default > java_default);
-
-        // Standard block interaction range: 4.5 for Java, 5.0 for Bedrock
-        let java_block = 4.5f64;
-        let bedrock_block = 5.0f64;
-        assert!(bedrock_block > java_block);
     }
 
     #[test]
