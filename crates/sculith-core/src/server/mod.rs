@@ -451,6 +451,12 @@ impl Server {
             )))
         })?;
 
+        let legacy_game_time = if saved_dimensions.iter().any(|(clock, _)| clock.is_none()) {
+            AnvilLevelInfo::read_game_time(&world_path)?
+        } else {
+            0
+        };
+
         let mut level_info = level_info;
         if basic_config.hardcore {
             level_info.difficulty = Difficulty::Hard;
@@ -643,6 +649,7 @@ impl Server {
                 );
                 WorldClockSnapshot {
                     time_of_day,
+                    world_age: legacy_game_time,
                     ..WorldClockSnapshot::default()
                 }
             });
@@ -810,7 +817,9 @@ impl Server {
                 ticking_areas,
             )
         };
-        let clock = saved_clock.unwrap_or_else(|| {
+        let clock = if let Some(clock) = saved_clock {
+            clock
+        } else {
             let legacy = read_world_clocks(&world_path);
             let time_of_day = legacy.clocks.get(dimension.minecraft_name).map_or_else(
                 || {
@@ -824,9 +833,10 @@ impl Server {
             );
             WorldClockSnapshot {
                 time_of_day,
+                world_age: AnvilLevelInfo::read_game_time(&world_path)?,
                 ..WorldClockSnapshot::default()
             }
-        });
+        };
         let world = self.open_world(
             world_path.clone(),
             level_info,

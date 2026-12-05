@@ -378,6 +378,18 @@ fn existing_level_dat_root(path: &Path) -> Result<NbtCompound, WorldInfoError> {
     }
 }
 
+impl AnvilLevelInfo {
+    /// Reads Java's elapsed game time when no Sculith dimension clock exists.
+    pub fn read_game_time(level_folder: &Path) -> Result<i64, WorldInfoError> {
+        let root = existing_level_dat_root(&level_folder.join(LEVEL_DAT_FILE_NAME))?;
+        Ok(root
+            .get_compound(LEVEL_DATA_TAG)
+            .and_then(|data| data.get_long("Time"))
+            .unwrap_or_default()
+            .max(0))
+    }
+}
+
 impl WorldInfoReader for AnvilLevelInfo {
     fn read_world_info(&self, level_folder: &Path) -> Result<LevelData, WorldInfoError> {
         let path = level_folder.join(LEVEL_DAT_FILE_NAME);

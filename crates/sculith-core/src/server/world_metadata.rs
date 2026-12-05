@@ -257,7 +257,7 @@ mod tests {
     use std::time::Duration;
 
     #[tokio::test]
-    async fn named_overworld_restores_legacy_day_time_before_writing_its_clock()
+    async fn named_world_restores_java_game_time_before_writing_its_clock()
     -> Result<(), Box<dyn std::error::Error>> {
         let folder = tempfile::tempdir()?;
         let main = folder.path().join("world");
@@ -267,15 +267,18 @@ mod tests {
         AnvilLevelInfo.write_world_info(&info, &main)?;
         AnvilLevelInfo.write_world_info(&info, &arena)?;
 
-        let legacy_file = arena.join(LEVEL_DAT_FILE_NAME);
-        let mut root = read_gzip_compound_tag(File::open(&legacy_file)?)?;
-        let mut data = root
-            .get_compound("Data")
-            .cloned()
-            .ok_or_else(|| io::Error::other("Missing Data in test level.dat"))?;
-        data.put_long("DayTime", 16_300);
-        root.put_compound("Data", data);
-        write_gzip_compound_tag(root, File::create(legacy_file)?)?;
+        for (path, world_age, day_time) in [(&main, 73_200, 4_250), (&arena, 92_700, 16_300)] {
+            let legacy_file = path.join(LEVEL_DAT_FILE_NAME);
+            let mut root = read_gzip_compound_tag(File::open(&legacy_file)?)?;
+            let mut data = root
+                .get_compound("Data")
+                .cloned()
+                .ok_or_else(|| io::Error::other("Missing Data in test level.dat"))?;
+            data.put_long("Time", world_age);
+            data.put_long("DayTime", day_time);
+            root.put_compound("Data", data);
+            write_gzip_compound_tag(root, File::create(legacy_file)?)?;
+        }
         fs::remove_file(minecraft_data_dir(&arena).join("world_clocks.dat"))?;
 
         let basic = BasicConfiguration {
@@ -298,23 +301,38 @@ mod tests {
         let primary = server.get_world_from_dimension(&Dimension::OVERWORLD);
         let world = server.try_create_world("arena".into(), Dimension::OVERWORLD)?;
         assert_eq!(primary.get_time_of_day(), 4_250);
+        assert_eq!(primary.get_world_age(), 73_200);
         assert_eq!(world.get_time_of_day(), 16_300);
+        assert_eq!(world.get_world_age(), 92_700);
         server
             .unload_world("arena")
             .await
             .map_err(io::Error::other)?;
 
         let clock = WorldClockSnapshot::read(&world.level.level_folder.dim_folder)?;
-        assert_eq!(clock.map(|clock| clock.time_of_day), Some(16_300));
+        assert_eq!(
+            clock,
+            Some(WorldClockSnapshot {
+                time_of_day: 16_300,
+                world_age: 92_700,
+                ..WorldClockSnapshot::default()
+            })
+        );
         WorldClockSnapshot {
             time_of_day: 18_500,
+            world_age: 105_000,
             ..WorldClockSnapshot::default()
         }
         .write(&world.level.level_folder.dim_folder)?;
 
         let world = server.try_create_world("arena".into(), Dimension::OVERWORLD)?;
+        let nether = server.try_create_world("arena".into(), Dimension::THE_NETHER)?;
         assert_eq!(world.get_time_of_day(), 18_500);
+        assert_eq!(world.get_world_age(), 105_000);
+        assert_eq!(nether.get_time_of_day(), 0);
+        assert_eq!(nether.get_world_age(), 92_700);
         assert_eq!(primary.get_time_of_day(), 4_250);
+        assert_eq!(primary.get_world_age(), 73_200);
         server.shutdown().await;
         Ok(())
     }
