@@ -2,8 +2,8 @@ use crate::command::argument_builder::{ArgumentBuilder, argument, command, liter
 use crate::command::argument_types::entity::EntityArgumentType;
 use crate::command::context::command_context::CommandContext;
 use crate::command::errors::error_types::LiteralCommandErrorType;
-use crate::command::node::CommandExecutorResult;
 use crate::command::node::dispatcher::CommandDispatcher;
+use crate::command::node::{CommandExecutor, CommandExecutorResult};
 use crate::entity::player::Player;
 use sculith_util::PermissionLvl;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};
@@ -77,29 +77,35 @@ fn change_cameras(
     Ok(affected)
 }
 
-fn attach_camera(context: &CommandContext<'_>) -> CommandExecutorResult {
-    let target = EntityArgumentType::get_entity(context, ENTITY)?;
-    change_cameras(context, "Attached", &CANNOT_ATTACH, |player| {
-        player.attach_bedrock_camera(target.get_entity())
-    })
+enum CameraAction {
+    Attach,
+    Detach,
+    Clear,
 }
 
-fn detach_camera(context: &CommandContext<'_>) -> CommandExecutorResult {
-    change_cameras(
-        context,
-        "Detached",
-        &CANNOT_DETACH,
-        Player::detach_bedrock_camera,
-    )
-}
-
-fn clear_camera(context: &CommandContext<'_>) -> CommandExecutorResult {
-    change_cameras(
-        context,
-        "Cleared",
-        &CANNOT_CLEAR,
-        Player::clear_bedrock_camera,
-    )
+impl CommandExecutor for CameraAction {
+    fn execute(&self, context: &CommandContext<'_>) -> CommandExecutorResult {
+        match self {
+            Self::Attach => {
+                let target = EntityArgumentType::get_entity(context, ENTITY)?;
+                change_cameras(context, "Attached", &CANNOT_ATTACH, |player| {
+                    player.attach_bedrock_camera(target.get_entity())
+                })
+            }
+            Self::Detach => change_cameras(
+                context,
+                "Detached",
+                &CANNOT_DETACH,
+                Player::detach_bedrock_camera,
+            ),
+            Self::Clear => change_cameras(
+                context,
+                "Cleared",
+                &CANNOT_CLEAR,
+                Player::clear_bedrock_camera,
+            ),
+        }
+    }
 }
 
 pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistry) {
@@ -112,12 +118,11 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
     dispatcher.register(
         command("camera", DESCRIPTION).requires(PERMISSION).then(
             argument(PLAYERS, EntityArgumentType::Players)
-                .then(
-                    literal("attach_to_entity")
-                        .then(argument(ENTITY, EntityArgumentType::Entity).executes(attach_camera)),
-                )
-                .then(literal("detach_from_entity").executes(detach_camera))
-                .then(literal("clear").executes(clear_camera)),
+                .then(literal("attach_to_entity").then(
+                    argument(ENTITY, EntityArgumentType::Entity).executes(CameraAction::Attach),
+                ))
+                .then(literal("detach_from_entity").executes(CameraAction::Detach))
+                .then(literal("clear").executes(CameraAction::Clear)),
         ),
     );
 }
