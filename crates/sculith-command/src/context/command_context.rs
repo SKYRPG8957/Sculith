@@ -773,7 +773,7 @@ mod test {
         dispatcher.register(
             CommandArgumentBuilder::new("split", "Expand distinct sources").redirect_with_modifier(
                 Redirection::Root,
-                RedirectModifier::Custom(Arc::new(|context| {
+                RedirectModifier::Custom(Arc::new(|context: &CommandContext| {
                     Ok([1.0, 2.0, 3.0, 4.0]
                         .into_iter()
                         .map(|x| {
@@ -793,7 +793,7 @@ mod test {
         dispatcher.register(
             CommandArgumentBuilder::new("filter", "Reject one source").redirect_with_modifier(
                 Redirection::Root,
-                RedirectModifier::Custom(Arc::new(|context| {
+                RedirectModifier::Custom(Arc::new(|context: &CommandContext| {
                     if context.source.position == Vector3::new(2.0, 0.0, 0.0) {
                         return Err(DISPATCHER_PARSE_EXCEPTION.create_without_context(
                             TextComponent::text("Modifier rejected source"),
@@ -815,7 +815,7 @@ mod test {
                                 TextComponent::text("Command rejected source"),
                             ));
                         }
-                        Ok(*context.get_argument::<i32>("value")?)
+                        context.get_argument::<i32>("value").copied()
                     },
                 ),
             ),
