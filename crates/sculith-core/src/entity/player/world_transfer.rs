@@ -467,3 +467,108 @@ impl Player {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use sculith_data::{dimension::Dimension, entity::EntityType};
+    use sculith_util::Difficulty;
+
+    use super::*;
+    use crate::entity::Entity;
+    use crate::entity::ai::goal::{
+        Goal, melee_attack::MeleeAttackGoal, track_target::TrackTargetGoal,
+    };
+    use crate::entity::mob::{Mob, zombie::zombie::ZombieEntity};
+    use crate::net::bedrock::mixed_block_session;
+
+    type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+    fn transfer_loaded_player(
+        server: &Server,
+        player: &Arc<Player>,
+        world: &Arc<World>,
+    ) -> TestResult {
+        let source = player.world();
+        let _change = player
+            .reserve_world_change(&source)
+            .ok_or("player should be able to change worlds")?;
+        let (completion, mut applied) = oneshot::channel();
+        let transfer = WorldTransfer {
+            player: player.clone(),
+            source,
+            destination: WorldPosition {
+                world: world.clone(),
+                position: player.position(),
+                yaw: 0.0,
+                pitch: 0.0,
+            },
+            respawn: None,
+            completion,
+        };
+        let reservation = transfer
+            .try_reserve_worlds()
+            .ok_or("worlds should be idle")?;
+        transfer.apply(server, reservation);
+        assert!(matches!(
+            applied.try_recv()?,
+            Some(AppliedWorldChange::Moved(_))
+        ));
+        // The test exercises target validity after the destination client finishes loading.
+        player.set_client_loaded(true);
+        player.bedrock_spawned.store(true, Ordering::Relaxed);
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn zombie_drops_a_player_who_moves_to_a_different_overworld() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let (server, source, players, bedrock_client) = mixed_block_session(&folder).await;
+        let arena = server.try_create_world("arena".into(), Dimension::OVERWORLD)?;
+        assert_eq!(source.dimension, arena.dimension);
+        assert_ne!(source.uuid, arena.uuid);
+        source.set_difficulty(Difficulty::Normal);
+        arena.set_difficulty(Difficulty::Normal);
+
+        for player in &players {
+            player.bedrock_spawned.store(true, Ordering::Relaxed);
+            let position = player.position();
+            let zombie = ZombieEntity::new(Entity::new(
+                source.clone(),
+                position - Vector3::new(1.0, 0.0, 0.0),
+                &EntityType::ZOMBIE,
+            ));
+            let mob = zombie.get_mob_entity();
+            let target: Arc<dyn EntityBase> = player.clone();
+            mob.set_target(Some(target.clone()));
+            let mut tracking = TrackTargetGoal::with_default(true);
+            tracking.set_target_mob(Some(&target));
+            assert!(zombie.is_in_attack_range(player.as_ref()));
+            assert!(tracking.should_continue(zombie.as_ref()));
+            let health = player.living_entity.health.load();
+
+            transfer_loaded_player(&server, player, &arena)?;
+            assert!(Arc::ptr_eq(&player.world(), &arena));
+            assert_eq!(player.position(), position);
+            assert!(!source.players.load().iter().any(|p| Arc::ptr_eq(p, player)));
+            assert!(arena.players.load().iter().any(|p| Arc::ptr_eq(p, player)));
+            MeleeAttackGoal::new(1.0, false).tick(zombie.as_ref());
+            assert_eq!(player.living_entity.health.load(), health);
+            assert!(mob.get_target().is_none());
+            assert!(!tracking.should_continue(zombie.as_ref()));
+            tracking.stop(zombie.as_ref());
+
+            transfer_loaded_player(&server, player, &source)?;
+            assert!(Arc::ptr_eq(&player.world(), &source));
+            assert!(mob.get_target().is_none());
+            mob.set_target(Some(target));
+            MeleeAttackGoal::new(1.0, false).tick(zombie.as_ref());
+            assert!(player.living_entity.health.load() < health);
+        }
+
+        source.players.store(Arc::default());
+        bedrock_client.close().await;
+        arena.level.shutdown().await;
+        source.level.shutdown().await;
+        Ok(())
+    }
+}

@@ -4206,8 +4206,11 @@ impl LivingEntity {
     }
 
     pub fn can_attack(&self, target: &dyn EntityBase) -> bool {
-        if target.get_player().is_some()
-            && self.entity.world.load().level_info.load().difficulty == Difficulty::Peaceful
+        // A player can keep the same entity while transferring to a different world.
+        let world = self.entity.world.load();
+        if !Arc::ptr_eq(&world, &target.get_entity().world.load())
+            || target.get_player().is_some()
+                && world.level_info.load().difficulty == Difficulty::Peaceful
         {
             return false;
         }
