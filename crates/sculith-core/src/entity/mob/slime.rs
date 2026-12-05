@@ -150,16 +150,36 @@ impl SlimeEntity {
         }
     }
 
-    /// Vanilla `AbstractCubeMob.dealDamage`: touching isn't enough, the player must be in
-    /// melee range and in sight. Sight is checked fresh, not through the sensing cache, which
-    /// `NoAI` cubes never clear.
     pub fn deal_damage(&self, player: &crate::entity::player::Player) {
-        if self.contact_damage_allowed(player)
-            && self.entity.is_in_attack_range(player)
-            && self.get_entity().has_line_of_sight(player.get_entity())
-            && self.entity.try_attack(self, player)
+        self.deal_contact_damage(player);
+    }
+
+    pub(crate) fn damage_golem_on_push(pushed: &dyn EntityBase, golem: &dyn EntityBase) {
+        let pushed = pushed.cast_any();
+        let cube = pushed
+            .downcast_ref::<Self>()
+            .filter(|slime| !slime.is_tiny())
+            .or_else(|| {
+                pushed
+                    .downcast_ref::<MagmaCubeEntity>()
+                    .map(|magma| magma.slime.as_ref())
+            });
+        if let Some(cube) = cube
+            && cube.is_effective_ai()
+            && cube.entity.living_entity.can_attack(golem)
         {
-            self.on_attack(player);
+            cube.deal_contact_damage(golem);
+        }
+    }
+
+    fn deal_contact_damage(&self, target: &dyn EntityBase) {
+        // Contact uses current line of sight even if the AI has cached a sight check.
+        if self.contact_damage_allowed(target)
+            && self.entity.is_in_attack_range(target)
+            && self.get_entity().has_line_of_sight(target.get_entity())
+            && self.entity.try_attack(self, target)
+        {
+            self.on_attack(target);
         }
     }
 
@@ -513,6 +533,110 @@ mod tests {
         world.level.shutdown().await;
         Ok(())
     }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn iron_golem_push_triggers_cube_contact_damage() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use sculith_data::Block;
+        use sculith_util::math::vector2::Vector2;
+        use sculith_world::{chunk::ChunkData, world::BlockFlags};
+
+        use crate::entity::passive::iron_golem::IronGolemEntity;
+        use crate::net::bedrock::play_input_session;
+
+        let folder = tempfile::tempdir()?;
+        let (_server, world, _, client) = play_input_session(&folder).await;
+        world
+            .level
+            .loaded_chunks
+            .entry(Vector2::new(0, 0))
+            .or_insert_with(|| ChunkData::empty_sync(0, 0));
+
+        let cases = [
+            (&EntityType::SLIME, 2, false, false, 2.0),
+            (&EntityType::SLIME, 1, false, false, 0.0),
+            (&EntityType::MAGMA_CUBE, 1, false, false, 3.0),
+            (&EntityType::MAGMA_CUBE, 1, true, false, 0.0),
+            (&EntityType::SLIME, 2, false, true, 0.0),
+        ];
+        for (index, (kind, size, no_ai, blocked, expected_damage)) in cases.into_iter().enumerate()
+        {
+            let z = 2 + 2 * i32::try_from(index)?;
+            let position = Vector3::new(4.3, 64.0, f64::from(z) + 0.5);
+            let golem = IronGolemEntity::new(Entity::new(
+                world.clone(),
+                position,
+                &EntityType::IRON_GOLEM,
+            ));
+            golem.mob_entity.set_no_ai(true);
+
+            let offset = if blocked { 1.1 } else { 0.35 };
+            let base = Entity::new(
+                world.clone(),
+                position - Vector3::new(offset, 0.0, 0.0),
+                kind,
+            );
+            let cube: Arc<dyn EntityBase> = if kind == &EntityType::SLIME {
+                let slime = SlimeEntity::new(base);
+                slime.set_size(size, true);
+                slime
+            } else {
+                let magma = MagmaCubeEntity::new(base);
+                magma.slime.set_size(size, true);
+                magma
+            };
+            let cube_mob = cube
+                .get_mob()
+                .ok_or("the cube should be a mob")?
+                .get_mob_entity();
+            cube_mob.set_no_ai(no_ai);
+            world.add_entity_silent(golem.clone());
+            world.add_entity_silent(cube.clone());
+
+            if blocked {
+                world.set_block_state(
+                    &BlockPos::new(4, 65, z),
+                    Block::STONE.default_state.id,
+                    BlockFlags::empty(),
+                );
+            }
+            assert!(
+                world
+                    .push_targets_at_box(&golem.get_entity().bounding_box.load())
+                    .iter()
+                    .any(|actor| Arc::ptr_eq(actor, &cube))
+            );
+            assert!(cube_mob.is_in_attack_range(golem.as_ref()));
+            assert_eq!(
+                cube.get_entity().has_line_of_sight(golem.get_entity()),
+                !blocked
+            );
+
+            let golem_living = &golem.mob_entity.living_entity;
+            let initial_health = golem_living.health.load();
+            cube_mob.living_entity.push_entities(cube.as_ref());
+            assert_eq!(golem_living.health.load(), initial_health);
+
+            golem_living.push_entities(golem.as_ref());
+            assert_eq!(golem_living.health.load(), initial_health - expected_damage);
+
+            if blocked {
+                world.set_block_state(
+                    &BlockPos::new(4, 65, z),
+                    Block::AIR.default_state.id,
+                    BlockFlags::empty(),
+                );
+                golem_living.push_entities(golem.as_ref());
+                assert_eq!(golem_living.health.load(), initial_health - 2.0);
+            }
+        }
+
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
     use crate::entity::{mob::magma_cube::MagmaCubeEntity, passive::cow::CowEntity};
 
     #[tokio::test]

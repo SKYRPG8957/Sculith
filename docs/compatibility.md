@@ -34,7 +34,9 @@ cube size. For a medium magma cube, the shared box is 1.04 blocks wide and
 high. Bedrock Dedicated Server 1.26.63.1 uses a 1.02-block height at that
 size. Sculith sends the cube size as the Bedrock variant for model scaling.
 Cube contact damage uses the shared melee range, line of sight, and friendly
-fire rules. [Bedrock behavior reference](https://github.com/Mojang/bedrock-samples/blob/v1.26.60.5/behavior_pack/entities/magma_cube.json)
+fire rules. When an iron golem overlaps an active cube, its collision pass can
+trigger damage from slimes of size two or larger and magma cubes of any size.
+[Bedrock behavior reference](https://github.com/Mojang/bedrock-samples/blob/v1.26.60.5/behavior_pack/entities/magma_cube.json)
 
 ## Interface support
 

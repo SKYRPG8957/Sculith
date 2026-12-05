@@ -2381,6 +2381,7 @@ impl LivingEntity {
             }
         }
 
+        let pushing_iron_golem = self.entity.entity_type == &EntityType::IRON_GOLEM;
         for entity in pushable {
             let mob = dyn_self.get_mob();
             if let Some(mob) = mob {
@@ -2388,6 +2389,13 @@ impl LivingEntity {
             }
             if mob.is_none_or(|mob| mob.can_push_entity(entity.as_ref())) {
                 entity.push(dyn_self);
+                // Vanilla gives the hit to the cube receiving the golem's push.
+                if pushing_iron_golem {
+                    crate::entity::mob::slime::SlimeEntity::damage_golem_on_push(
+                        entity.as_ref(),
+                        dyn_self,
+                    );
+                }
             }
         }
     }
