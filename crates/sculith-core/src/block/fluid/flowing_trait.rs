@@ -369,7 +369,8 @@ pub trait FlowingFluid: Send + Sync {
         new_props: FlowingFluidProperties,
     ) {
         let current_state_id = world.get_block_state_id(pos);
-        if let Some(current_props) = self.get_effective_props(fluid, current_state_id) {
+        let target_fluid = self.get_effective_props(fluid, current_state_id);
+        if let Some(current_props) = target_fluid {
             let current_level = i32::from(current_props.level.to_index()) + 1;
             let new_level = i32::from(new_props.level.to_index()) + 1;
             let current_is_source =
@@ -404,12 +405,6 @@ pub trait FlowingFluid: Send + Sync {
                     return;
                 }
             }
-        } else {
-            // Replace non-fluid blocks
-            let block = world.get_block(pos);
-            if block.id != Block::AIR.id {
-                world.break_block(pos, None, BlockFlags::NOTIFY_ALL);
-            }
         }
 
         let mut event = BlockFromToEvent::new(*pos, *pos, state_id.to_block());
@@ -420,7 +415,26 @@ pub trait FlowingFluid: Send + Sync {
             return;
         }
 
-        world.set_block_state(pos, state_id, BlockFlags::NOTIFY_ALL);
+        let expected = if target_fluid.is_none() && !current_state_id.to_state().is_air() {
+            // The flow and the break must both be approved before replacing the block.
+            if world
+                .break_block_if_current(pos, None, BlockFlags::NOTIFY_ALL, Some(current_state_id))
+                .is_none()
+            {
+                return;
+            }
+            BlockStateId::AIR
+        } else {
+            current_state_id
+        };
+        if world
+            .set_block_state_if(pos, state_id, BlockFlags::NOTIFY_ALL, |current| {
+                current == expected
+            })
+            .is_none()
+        {
+            return;
+        }
 
         // Check for infinite source formation after placing new fluid
         if self.can_convert_to_source(world) {
