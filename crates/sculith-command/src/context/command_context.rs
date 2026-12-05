@@ -240,10 +240,18 @@ impl<'a, S: CommandSource> ContextChain<'a, S> {
         }
 
         let context_to_use = modifier.with_source(source.clone());
-        let mut result = source_modifier.sources(&context_to_use);
+        Self::run_prepared_modifier(&context_to_use, result_consumer, forked_mode)
+    }
+
+    fn run_prepared_modifier(
+        context: &CommandContext<'a, S>,
+        result_consumer: &dyn ResultConsumer<S>,
+        forked_mode: bool,
+    ) -> Result<Vec<Arc<S>>, CommandSyntaxError> {
+        let mut result = context.modifier.sources(context);
 
         if result.is_err() {
-            result_consumer.on_command_completion(&context_to_use, ReturnValue::Failure);
+            result_consumer.on_command_completion(context, ReturnValue::Failure);
             if forked_mode {
                 result = Ok(vec![]);
             }
@@ -264,17 +272,24 @@ impl<'a, S: CommandSource> ContextChain<'a, S> {
         forked_mode: bool,
     ) -> Result<i32, CommandSyntaxError> {
         let context_to_use = executable.with_source(source.clone());
+        Self::run_prepared_executable(&context_to_use, result_consumer, forked_mode)
+    }
 
-        let mut result = executable.command.as_ref().map_or_else(
+    fn run_prepared_executable(
+        context: &CommandContext<'a, S>,
+        result_consumer: &dyn ResultConsumer<S>,
+        forked_mode: bool,
+    ) -> Result<i32, CommandSyntaxError> {
+        let mut result = context.command.as_ref().map_or_else(
             || panic!("Expected `executable` to be executable"),
-            |command| command.execute(&context_to_use),
+            |command| command.execute(context),
         );
 
         if let Ok(result) = result {
-            result_consumer.on_command_completion(&context_to_use, ReturnValue::Success(result));
+            result_consumer.on_command_completion(context, ReturnValue::Success(result));
             Ok(if forked_mode { 1 } else { result })
         } else {
-            result_consumer.on_command_completion(&context_to_use, ReturnValue::Failure);
+            result_consumer.on_command_completion(context, ReturnValue::Failure);
             if forked_mode {
                 result = Ok(0);
             }
@@ -297,11 +312,18 @@ impl<'a, S: CommandSource> ContextChain<'a, S> {
 
         for modifier in &self.modifiers {
             forked_mode |= modifier.forks;
+            if matches!(modifier.modifier, RedirectModifier::KeepSource) {
+                continue;
+            }
 
+            // Callbacks borrow the context only for the current source. The
+            // parsed input and arguments are the same across this stage.
+            let mut context = modifier.as_ref().clone();
             let mut next_sources = Vec::new();
             for source in current_sources {
+                context.source = source;
                 let mut to_add =
-                    Self::run_modifier(modifier, &source, result_consumer, forked_mode)?;
+                    Self::run_prepared_modifier(&context, result_consumer, forked_mode)?;
                 next_sources.append(&mut to_add);
             }
             if next_sources.is_empty() {
@@ -310,14 +332,11 @@ impl<'a, S: CommandSource> ContextChain<'a, S> {
             current_sources = next_sources;
         }
 
+        let mut context = self.execute.as_ref().clone();
         let mut result = 0;
         for execution_source in current_sources {
-            result += Self::run_executable(
-                &self.execute,
-                &execution_source,
-                result_consumer,
-                forked_mode,
-            )?;
+            context.source = execution_source;
+            result += Self::run_prepared_executable(&context, result_consumer, forked_mode)?;
         }
 
         Ok(result)
@@ -535,18 +554,21 @@ impl<'a, S: CommandSource> CommandContextBuilder<'a, S> {
 
 #[cfg(test)]
 mod test {
-    use crate::argument_builder::{ArgumentBuilder, CommandArgumentBuilder};
+    use crate::argument_builder::{ArgumentBuilder, CommandArgumentBuilder, argument};
+    use crate::argument_types::core::integer::IntegerArgumentType;
     use crate::context::command_context::{
         CommandContext, CommandContextBuilder, ContextChain, ParsedArgument, Stage,
     };
     use crate::context::string_range::StringRange;
     use crate::errors::command_syntax_error::CommandSyntaxError;
-    use crate::node::dispatcher::{CommandDispatcher, EmptyResultConsumer};
+    use crate::errors::error_types::DISPATCHER_PARSE_EXCEPTION;
+    use crate::node::dispatcher::{CommandDispatcher, EmptyResultConsumer, ResultConsumer};
     use crate::node::tree::ROOT_NODE_ID;
     use crate::node::{CommandExecutor, CommandExecutorResult, RedirectModifier, Redirection};
-    use crate::source::DummySource;
+    use crate::source::{DummySource, ReturnValue};
     use sculith_util::math::vector3::Vector3;
-    use std::sync::Arc;
+    use sculith_util::text::TextComponent;
+    use std::sync::{Arc, Mutex, PoisonError};
 
     struct TenExecutor;
     impl CommandExecutor for TenExecutor {
@@ -726,5 +748,89 @@ mod test {
         assert!(chain2.next_stage().is_none());
         let res = chain.execute_all(&source, dispatcher.consumer.as_ref());
         assert!(res.is_ok_and(|val| val == 1));
+    }
+
+    #[test]
+    fn forked_chain_preserves_source_arguments_and_completion_order()
+    -> Result<(), CommandSyntaxError> {
+        const INPUT: &str = "split keep filter finish 7";
+
+        #[derive(Default)]
+        struct Completions(Mutex<Vec<(f64, ReturnValue)>>);
+
+        impl ResultConsumer for Completions {
+            fn on_command_completion(&self, context: &CommandContext, result: ReturnValue) {
+                self.0
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((context.source.position.x, result));
+            }
+        }
+
+        let completions = Arc::new(Completions::default());
+        let mut dispatcher = CommandDispatcher::new();
+        dispatcher.consumer = completions.clone();
+        dispatcher.register(
+            CommandArgumentBuilder::new("split", "Expand distinct sources").redirect_with_modifier(
+                Redirection::Root,
+                RedirectModifier::Custom(Arc::new(|context| {
+                    Ok([1.0, 2.0, 3.0, 4.0]
+                        .into_iter()
+                        .map(|x| {
+                            Arc::new(DummySource {
+                                position: Vector3::new(x, 0.0, 0.0),
+                                ..context.source.as_ref().clone()
+                            })
+                        })
+                        .collect())
+                })),
+            ),
+        );
+        dispatcher.register(
+            CommandArgumentBuilder::new("keep", "Fork without a modifier")
+                .fork(Redirection::Root, RedirectModifier::KeepSource),
+        );
+        dispatcher.register(
+            CommandArgumentBuilder::new("filter", "Reject one source").redirect_with_modifier(
+                Redirection::Root,
+                RedirectModifier::Custom(Arc::new(|context| {
+                    if context.source.position == Vector3::new(2.0, 0.0, 0.0) {
+                        return Err(DISPATCHER_PARSE_EXCEPTION.create_without_context(
+                            TextComponent::text("Modifier rejected source"),
+                        ));
+                    }
+                    Ok(vec![context.source.clone()])
+                })),
+            ),
+        );
+        dispatcher.register(
+            CommandArgumentBuilder::new("finish", "Run a parsed command").then(
+                argument("value", IntegerArgumentType::any()).executes(
+                    |context: &CommandContext| {
+                        assert_eq!(context.input, INPUT);
+                        // This stage consumes the source instead of cloning its Arc again.
+                        assert_eq!(Arc::strong_count(&context.source), 1);
+                        if context.source.position == Vector3::new(3.0, 0.0, 0.0) {
+                            return Err(DISPATCHER_PARSE_EXCEPTION.create_without_context(
+                                TextComponent::text("Command rejected source"),
+                            ));
+                        }
+                        Ok(*context.get_argument::<i32>("value")?)
+                    },
+                ),
+            ),
+        );
+
+        assert_eq!(dispatcher.execute_input(INPUT, &DummySource::dummy())?, 2);
+        assert_eq!(
+            *completions.0.lock().unwrap_or_else(PoisonError::into_inner),
+            [
+                (2.0, ReturnValue::Failure),
+                (1.0, ReturnValue::Success(7)),
+                (3.0, ReturnValue::Failure),
+                (4.0, ReturnValue::Success(7)),
+            ]
+        );
+        Ok(())
     }
 }
