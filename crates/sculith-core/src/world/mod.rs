@@ -4075,10 +4075,7 @@ impl World {
             platform_broadcast_setting: GamePublishSetting::Public,
             commands_enabled: level_info.allow_commands,
             is_texture_packs_required: false,
-            rule_data: Self::bedrock_game_rules(
-                &level_info.game_rules,
-                &server.advanced_config.pvp,
-            ),
+            rule_data: self.bedrock_game_rules(&level_info.game_rules, &server.advanced_config.pvp),
             experiments: Experiments {
                 toggles: Vec::new(),
                 experiments_ever_toggled: false,

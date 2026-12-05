@@ -153,7 +153,7 @@ impl LevelTime {
 
         world.broadcast_editioned(
             &CUpdateTime::new_clock(self.world_age, 0, total_ticks, partial_tick, rate),
-            &CSetTime::new(self.time_of_day as _), // TODO do we need to tell bedrock that time is frozen?
+            &CSetTime::new(self.time_of_day as _),
         );
     }
 
@@ -229,6 +229,25 @@ impl LevelTime {
     #[must_use]
     pub const fn is_night(&self) -> bool {
         (self.time_of_day % 24000) >= 12000 && (self.time_of_day % 24000) <= 23999
+    }
+}
+
+impl World {
+    pub(crate) fn set_clock_paused(&self, paused: bool) {
+        let (time, changed) = {
+            let mut time = self
+                .level_time
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let changed = time.paused != paused;
+            time.set_paused(paused);
+            (time.clone(), changed)
+        };
+        time.send_time(self);
+        if changed {
+            // Bedrock SetTime carries only the day time. Its daylight rule controls advancement.
+            self.publish_bedrock_daylight_cycle();
+        }
     }
 }
 

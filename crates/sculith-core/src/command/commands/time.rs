@@ -204,15 +204,7 @@ impl CommandExecutor for ActionExecutor {
                 Ok(wrap_time(total_ticks))
             }
             Action::Pause => {
-                let level_time = {
-                    let mut guard = world
-                        .level_time
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    guard.set_paused(true);
-                    guard.clone()
-                };
-                level_time.send_time(world);
+                world.set_clock_paused(true);
                 context.source.send_feedback(
                     sculith_macros::translate_cross!(
                         translation::java::COMMANDS_TIME_PAUSE,
@@ -224,15 +216,7 @@ impl CommandExecutor for ActionExecutor {
                 Ok(1)
             }
             Action::Resume => {
-                let level_time = {
-                    let mut guard = world
-                        .level_time
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    guard.set_paused(false);
-                    guard.clone()
-                };
-                level_time.send_time(world);
+                world.set_clock_paused(false);
                 context.source.send_feedback(
                     sculith_macros::translate_cross!(
                         translation::java::COMMANDS_TIME_RESUME,

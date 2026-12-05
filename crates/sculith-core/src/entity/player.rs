@@ -4177,6 +4177,7 @@ impl Player {
         let world = self.world();
         world.sync_bedrock_game_rules(bedrock_client);
         world.sync_bedrock_weather(bedrock_client);
+        self.send_time(&world);
         world
             .scoreboard
             .lock()
