@@ -25,7 +25,7 @@ Earlier Java releases can connect through the verified Velocity translation setu
 | Raw Bedrock UI JSON | Native in 1.26.63 | Unavailable | Authored JSON UI files travel in the Bedrock pack. Cross-edition forms use the shared form API. |
 | Distant terrain | Limited | Unavailable | Optional pack renders 8-, 16-, and 32-block terrain summaries beyond sent chunk view on Bedrock. |
 | Bedrock world import | Shared | Shared | Imports Bedrock 1.26.63 LevelDB world folders or `.mcworld` files into Anvil storage with terrain, ticking areas, supported containers, entities, and player data. |
-| Bedrock world export | Limited | Limited | Applies supported container inventories, block edits, world state, and ticking areas to a Bedrock template. A player map selects dimension, position, facing, vitals, and experience. `--include-player-inventory` also applies the 36 carried slots and hotbar selection. |
+| Bedrock world export | Limited | Limited | Applies supported container inventories, block edits, world state, and ticking areas to a Bedrock template. A player map selects dimension, position, facing, vitals, and experience. The carried inventory option also copies the 36 carried slots and hotbar selection. The full inventory option adds equipped armor, the off-hand item, and the 27 ender chest slots. |
 
 ## Slime and magma cube combat
 

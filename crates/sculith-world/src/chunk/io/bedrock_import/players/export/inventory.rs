@@ -20,20 +20,51 @@ use crate::chunk::io::bedrock_import::{
 
 const INVENTORY_SLOTS: i8 = 36;
 
+mod full;
+
+#[derive(Clone, Copy)]
+pub(super) struct InventoryProjection<'a> {
+    pub(super) saved: &'a NbtCompound,
+    pub(super) terrain: &'a TerrainRegistry,
+    pub(super) items: &'a StorageItemRegistry,
+    pub(super) blocks: &'a DiskBlockStates,
+    pub(super) full: bool,
+}
+
 pub(super) fn update_inventory(
     fields: &Fields,
     raw: &[u8],
-    saved: &NbtCompound,
-    terrain: &TerrainRegistry,
-    items: &StorageItemRegistry,
-    blocks: &DiskBlockStates,
+    projection: InventoryProjection<'_>,
     patches: &mut Patches,
 ) -> Result<(), Error> {
+    let InventoryProjection {
+        saved,
+        terrain,
+        items,
+        blocks,
+        full,
+    } = projection;
     let codec = ItemCodec {
         terrain,
         items,
         blocks,
     };
+    let (desired, legacy_equipment) = read_sculith_slots(saved, items, full)?;
+    update_carried(fields, raw, saved, &codec, &desired, patches)?;
+    if full {
+        full::update(fields, raw, saved, &codec, legacy_equipment, patches)?;
+    }
+    Ok(())
+}
+
+fn update_carried(
+    fields: &Fields,
+    raw: &[u8],
+    saved: &NbtCompound,
+    codec: &ItemCodec<'_>,
+    desired: &BTreeMap<i8, ItemStack>,
+    patches: &mut Patches,
+) -> Result<(), Error> {
     let old_selected = field(fields, "SelectedInventorySlot", INT_ID)?;
     let previous = selected_slot(old_selected.reader(raw).get_i32()?)?;
     let selected = saved
@@ -41,9 +72,8 @@ pub(super) fn update_inventory(
         .map_or(Some(0), NbtTag::extract_int)
         .ok_or_else(|| invalid("invalid Sculith SelectedItemSlot"))?;
     let selected = selected_slot(selected)?;
-    let desired = read_sculith_slots(saved, items)?;
     let inventory = field(fields, "Inventory", LIST_ID)?;
-    let original = codec.read_rows(raw, inventory, INVENTORY_SLOTS as usize, true)?;
+    let original = codec.read_rows(raw, inventory, INVENTORY_SLOTS, true)?;
     let previous_held = original
         .iter()
         .find(|entry| entry.slot == Some(previous))
@@ -66,25 +96,7 @@ pub(super) fn update_inventory(
         }
     }
 
-    let mut projected = Vec::with_capacity(INVENTORY_SLOTS as usize);
-    let mut seen = [false; INVENTORY_SLOTS as usize];
-    for entry in &original {
-        let slot = entry
-            .slot
-            .ok_or_else(|| invalid("missing Bedrock inventory slot"))?;
-        seen[slot as usize] = true;
-        let wanted = desired.get(&slot);
-        let bytes = match entry.keep_with_count(wanted)? {
-            Some(bytes) => bytes,
-            None => Cow::Owned(codec.write_row(wanted, Some(slot))?),
-        };
-        projected.push((slot, bytes));
-    }
-    for (&slot, item) in &desired {
-        if !seen[slot as usize] {
-            projected.push((slot, Cow::Owned(codec.write_row(Some(item), Some(slot))?)));
-        }
-    }
+    let projected = codec.render_indexed(&original, desired)?;
     if !projected.is_empty() {
         let payload = list_bytes(projected.iter().map(|(_, bytes)| bytes.as_ref()))?;
         patch(patches, raw, inventory.payload.clone(), payload);
@@ -117,17 +129,7 @@ pub(super) fn update_inventory(
             _ => return Err(invalid("missing projected Bedrock hotbar item")),
         };
         let payload = list_bytes(std::iter::once(mirror.as_ref()))?;
-        if let Some(field) = mainhand {
-            patch(patches, raw, field.payload.clone(), payload);
-        } else {
-            let mut tagged = Vec::new();
-            let mut writer = NbtWriteHelperBedrockDisk::new(&mut tagged);
-            writer.write_u8(LIST_ID)?;
-            writer.write_string("Mainhand")?;
-            writer.write_slice(&payload)?;
-            let end = raw.len() - 1;
-            patch(patches, raw, end..end, tagged);
-        }
+        patch_list(patches, raw, mainhand, "Mainhand", payload)?;
     }
     Ok(())
 }
@@ -139,14 +141,16 @@ fn selected_slot(value: i32) -> Result<i8, Error> {
         .ok_or_else(|| invalid("selected hotbar slot must be between 0 and 8"))
 }
 
-fn read_sculith_slots(
-    saved: &NbtCompound,
+fn read_sculith_slots<'a>(
+    saved: &'a NbtCompound,
     items: &StorageItemRegistry,
-) -> Result<BTreeMap<i8, ItemStack>, Error> {
+    full: bool,
+) -> Result<(BTreeMap<i8, ItemStack>, full::LegacyEquipment<'a>), Error> {
     let inventory = saved
         .get_list("Inventory")
         .ok_or_else(|| invalid("missing or invalid Sculith Inventory list"))?;
     let mut slots = BTreeMap::new();
+    let mut legacy_equipment = [[None; 2]; full::EQUIPMENT_SLOTS];
     for entry in inventory {
         let entry = entry
             .extract_compound()
@@ -154,7 +158,10 @@ fn read_sculith_slots(
         let slot = entry
             .get_byte("Slot")
             .ok_or_else(|| invalid("invalid Sculith inventory Slot"))?;
-        if matches!(slot, 36..=40 | 100..=103 | -106) {
+        if let Some((index, alias)) = full::legacy_equipment_index(slot) {
+            if full && legacy_equipment[index][alias].replace(entry).is_some() {
+                return Err(invalid(format!("duplicate Sculith equipment slot {slot}")));
+            }
             continue;
         }
         if !(0..INVENTORY_SLOTS).contains(&slot) {
@@ -162,18 +169,21 @@ fn read_sculith_slots(
                 "unsupported Sculith inventory slot {slot}"
             )));
         }
-        let item = read_sculith_stack(entry, items)
+        let item = read_saved_stack(entry, items)
             .map_err(|reason| invalid(format!("Sculith inventory slot {slot}: {reason}")))?;
-        if item.item_count > item.get_max_stack_size() {
-            return Err(invalid(format!(
-                "Sculith inventory slot {slot} exceeds its stack limit"
-            )));
-        }
         if slots.insert(slot, item).is_some() {
             return Err(invalid(format!("duplicate Sculith inventory slot {slot}")));
         }
     }
-    Ok(slots)
+    Ok((slots, legacy_equipment))
+}
+
+fn read_saved_stack(entry: &NbtCompound, items: &StorageItemRegistry) -> Result<ItemStack, String> {
+    let item = read_sculith_stack(entry, items)?;
+    if item.item_count > item.get_max_stack_size() {
+        return Err("item count exceeds its stack limit".into());
+    }
+    Ok(item)
 }
 
 fn equal(first: Option<&ItemStack>, second: Option<&ItemStack>) -> bool {
@@ -216,12 +226,53 @@ struct ItemCodec<'a> {
     blocks: &'a DiskBlockStates,
 }
 
+type IndexedRows<'a> = Vec<(i8, Cow<'a, [u8]>)>;
+
 impl ItemCodec<'_> {
+    fn render_indexed<'a>(
+        &self,
+        original: &[NativeRow<'a>],
+        desired: &BTreeMap<i8, ItemStack>,
+    ) -> Result<IndexedRows<'a>, Error> {
+        let mut projected = Vec::with_capacity(original.len().max(desired.len()));
+        let mut seen = [false; INVENTORY_SLOTS as usize];
+        for entry in original {
+            let slot = entry
+                .slot
+                .ok_or_else(|| invalid("missing Bedrock inventory slot"))?;
+            seen[slot as usize] = true;
+            projected.push((
+                slot,
+                self.render_row(Some(entry), desired.get(&slot), Some(slot))?,
+            ));
+        }
+        for (&slot, item) in desired {
+            if !seen[slot as usize] {
+                projected.push((slot, self.render_row(None, Some(item), Some(slot))?));
+            }
+        }
+        Ok(projected)
+    }
+
+    fn render_row<'a>(
+        &self,
+        original: Option<&NativeRow<'a>>,
+        item: Option<&ItemStack>,
+        slot: Option<i8>,
+    ) -> Result<Cow<'a, [u8]>, Error> {
+        if let Some(entry) = original
+            && let Some(bytes) = entry.keep_with_count(item)?
+        {
+            return Ok(bytes);
+        }
+        Ok(Cow::Owned(self.write_row(item, slot)?))
+    }
+
     fn read_rows<'a>(
         &self,
         raw: &'a [u8],
         list: &Field,
-        limit: usize,
+        limit: i8,
         indexed: bool,
     ) -> Result<Vec<NativeRow<'a>>, Error> {
         let mut reader = NbtReadHelperBedrockDisk::new(Cursor::new(raw));
@@ -229,7 +280,7 @@ impl ItemCodec<'_> {
         let item_tag = reader.get_u8()?;
         let count = usize::try_from(reader.get_i32()?)
             .ok()
-            .filter(|&count| count <= limit)
+            .filter(|&count| count <= limit as usize)
             .ok_or_else(|| invalid("invalid Bedrock inventory list length"))?;
         if item_tag != COMPOUND_ID && (item_tag != END_ID || count != 0) {
             return Err(invalid("expected Bedrock inventory item compounds"));
@@ -237,7 +288,7 @@ impl ItemCodec<'_> {
         let mut rows = Vec::with_capacity(count);
         let mut slots = [false; INVENTORY_SLOTS as usize];
         for _ in 0..count {
-            let row = self.read_row(&mut reader, raw, indexed)?;
+            let row = self.read_row(&mut reader, raw, indexed.then_some(limit))?;
             if let Some(slot) = row.slot
                 && std::mem::replace(&mut slots[slot as usize], true)
             {
@@ -255,20 +306,20 @@ impl ItemCodec<'_> {
         &self,
         reader: &mut DiskReader<'a>,
         raw: &'a [u8],
-        indexed: bool,
+        slot_limit: Option<i8>,
     ) -> Result<NativeRow<'a>, Error> {
         let start = reader.reader().position() as usize;
         let (fields, end) = read_fields(reader)?;
         let bytes = &raw[start..=end];
-        let slot = if indexed {
+        let slot = if let Some(limit) = slot_limit {
             let slot = field(&fields, "Slot", BYTE_ID)?.reader(raw).get_i8()?;
-            if !(0..INVENTORY_SLOTS).contains(&slot) {
+            if !(0..limit).contains(&slot) {
                 return Err(invalid(format!("invalid Bedrock inventory slot {slot}")));
             }
             Some(slot)
         } else {
             if fields.contains_key("Slot") {
-                return Err(invalid("Bedrock Mainhand item must omit Slot"));
+                return Err(invalid("positional Bedrock inventory item must omit Slot"));
             }
             None
         };
@@ -362,6 +413,27 @@ fn list_bytes<'a>(rows: impl ExactSizeIterator<Item = &'a [u8]>) -> Result<Vec<u
         writer.write_slice(row)?;
     }
     Ok(bytes)
+}
+
+fn patch_list(
+    patches: &mut Patches,
+    raw: &[u8],
+    field: Option<&Field>,
+    name: &str,
+    payload: Vec<u8>,
+) -> Result<(), Error> {
+    if let Some(field) = field {
+        patch(patches, raw, field.payload.clone(), payload);
+    } else {
+        let mut tagged = Vec::new();
+        let mut writer = NbtWriteHelperBedrockDisk::new(&mut tagged);
+        writer.write_u8(LIST_ID)?;
+        writer.write_string(name)?;
+        writer.write_slice(&payload)?;
+        let end = raw.len() - 1;
+        patch(patches, raw, end..end, tagged);
+    }
+    Ok(())
 }
 
 fn without_slot(row: &[u8]) -> Result<Vec<u8>, Error> {

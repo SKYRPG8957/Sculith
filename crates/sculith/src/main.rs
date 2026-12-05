@@ -10,8 +10,9 @@ use sculith_data::packet::CURRENT_MC_VERSION;
 use sculith_world::{
     CURRENT_BEDROCK_MC_PROTOCOL, CURRENT_BEDROCK_MC_VERSION,
     chunk::io::bedrock_import::{
-        GeneratorPolicy, ImportOptions, ImportStats, PlayerExportOptions, StorageExportOptions,
-        export_world, export_world_with_player_options, import_world, inspect_world,
+        GeneratorPolicy, ImportOptions, ImportStats, PlayerInventoryScope, StorageExportOptions,
+        export_world, export_world_with_player_inventory, export_world_with_players, import_world,
+        inspect_world,
     },
 };
 use std::{
@@ -623,7 +624,7 @@ fn export_bedrock_command(mut args: impl Iterator<Item = OsString>) -> i32 {
         eprintln!(
             "Run sculith --export-bedrock-storage BEDROCK_TEMPLATE SCULITH_WORLD DESTINATION \
              [--include-block-edits] [--include-world-state] [--include-ticking-areas] \
-             [--player-map FILE [--include-player-inventory]]"
+             [--player-map FILE [--include-player-inventory | --include-full-player-inventory]]"
         );
         return 2;
     };
@@ -633,16 +634,34 @@ fn export_bedrock_command(mut args: impl Iterator<Item = OsString>) -> i32 {
     let BedrockExportFlags {
         storage: options,
         player_map,
-        include_player_inventory,
+        inventory,
     } = flags;
     let result = player_map.map_or_else(
         || export_world(template, shared, destination, options).map(|report| (report, None)),
         |map| {
-            let players = PlayerExportOptions {
-                player_map: Path::new(&map),
-                include_inventory: include_player_inventory,
-            };
-            export_world_with_player_options(template, shared, destination, options, players)
+            let player_map = Path::new(&map);
+            inventory
+                .map_or_else(
+                    || {
+                        export_world_with_players(
+                            template,
+                            shared,
+                            destination,
+                            options,
+                            player_map,
+                        )
+                    },
+                    |scope| {
+                        export_world_with_player_inventory(
+                            template,
+                            shared,
+                            destination,
+                            options,
+                            player_map,
+                            scope,
+                        )
+                    },
+                )
                 .map(|(report, players)| (report, Some(players)))
         },
     );
@@ -684,7 +703,7 @@ fn export_bedrock_command(mut args: impl Iterator<Item = OsString>) -> i32 {
 struct BedrockExportFlags {
     storage: StorageExportOptions,
     player_map: Option<OsString>,
-    include_player_inventory: bool,
+    inventory: Option<PlayerInventoryScope>,
 }
 
 fn parse_bedrock_export_options(
@@ -705,13 +724,16 @@ fn parse_bedrock_export_options(
             Some("--player-map") if flags.player_map.is_none() => {
                 flags.player_map = Some(args.next()?);
             }
-            Some("--include-player-inventory") if !flags.include_player_inventory => {
-                flags.include_player_inventory = true;
+            Some("--include-player-inventory") if flags.inventory.is_none() => {
+                flags.inventory = Some(PlayerInventoryScope::Carried);
+            }
+            Some("--include-full-player-inventory") if flags.inventory.is_none() => {
+                flags.inventory = Some(PlayerInventoryScope::Full);
             }
             _ => return None,
         }
     }
-    (!flags.include_player_inventory || flags.player_map.is_some()).then_some(flags)
+    (flags.inventory.is_none() || flags.player_map.is_some()).then_some(flags)
 }
 
 #[expect(

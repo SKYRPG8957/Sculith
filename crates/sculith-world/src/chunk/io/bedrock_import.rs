@@ -62,8 +62,9 @@ mod ticking_areas;
 mod world_state;
 
 pub use storage_export::{
-    PlayerExportOptions, StorageExportOptions, StorageExportStats, WorldEditsExportStats,
-    export_storage, export_world, export_world_edits, export_world_with_player_options,
+    PlayerExportOptions, PlayerInventoryScope, StorageExportOptions, StorageExportStats,
+    WorldEditsExportStats, export_storage, export_world, export_world_edits,
+    export_world_with_player_inventory, export_world_with_player_options,
     export_world_with_players,
 };
 

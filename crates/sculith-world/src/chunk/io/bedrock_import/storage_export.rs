@@ -48,6 +48,19 @@ pub struct PlayerExportOptions<'a> {
     pub include_inventory: bool,
 }
 
+/// Groups the item slots that a mapped player export writes together.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayerInventoryScope {
+    Carried,
+    Full,
+}
+
+#[derive(Clone, Copy)]
+struct MappedPlayerExport<'a> {
+    player_map: &'a Path,
+    inventory: Option<PlayerInventoryScope>,
+}
+
 #[derive(Debug)]
 pub struct StorageExportStats {
     pub containers_checked: usize,
@@ -140,7 +153,33 @@ pub fn export_world_with_player_options(
         sculith_source,
         destination,
         options,
-        Some(players),
+        Some(MappedPlayerExport {
+            player_map: players.player_map,
+            inventory: players
+                .include_inventory
+                .then_some(PlayerInventoryScope::Carried),
+        }),
+    )
+}
+
+/// Copies mapped player state and the requested groups of item slots.
+pub fn export_world_with_player_inventory(
+    bedrock_source: &Path,
+    sculith_source: &Path,
+    destination: &Path,
+    options: StorageExportOptions,
+    player_map: &Path,
+    scope: PlayerInventoryScope,
+) -> Result<(WorldEditsExportStats, usize), Error> {
+    export_world_copy(
+        bedrock_source,
+        sculith_source,
+        destination,
+        options,
+        Some(MappedPlayerExport {
+            player_map,
+            inventory: Some(scope),
+        }),
     )
 }
 
@@ -149,7 +188,7 @@ fn export_world_copy(
     sculith_source: &Path,
     destination: &Path,
     options: StorageExportOptions,
-    player_options: Option<PlayerExportOptions<'_>>,
+    player_options: Option<MappedPlayerExport<'_>>,
 ) -> Result<(WorldEditsExportStats, usize), Error> {
     let template = bedrock_source.canonicalize()?;
     let sculith = sculith_source.canonicalize()?;
@@ -160,7 +199,7 @@ fn export_world_copy(
     }
     let terrain = TerrainRegistry::load()?;
     let wants_block_states = options.include_block_edits
-        || player_options.is_some_and(|players| players.include_inventory);
+        || player_options.is_some_and(|players| players.inventory.is_some());
     let block_states = wants_block_states
         .then(|| DiskBlockStates::load(&terrain))
         .transpose()?;
@@ -196,8 +235,8 @@ fn export_world_copy(
     let players_selected = player_options.map_or(Ok(0), |options| {
         let inventory = block_states
             .as_ref()
-            .filter(|_| options.include_inventory)
-            .map(|blocks| (&terrain, &items, blocks));
+            .zip(options.inventory)
+            .map(|(blocks, scope)| (&terrain, &items, blocks, scope));
         players::export_selected(&db, &sculith, options.player_map, inventory)
     })?;
     let mut report = export_columns(

@@ -133,3 +133,13 @@ slot before publishing the destination.
 ```sh
 sculith --export-bedrock-storage bedrock-copy world bedrock-export --player-map players.json --include-player-inventory
 ```
+
+Use `--include-full-player-inventory` to copy the carried slots, equipped
+armor, off-hand item, and all 27 ender chest slots from the same player save.
+The export applies the groups together so that moving an item between them
+also clears its former slot. Equipped items follow Bedrock's slot rules.
+Both inventory options require `--player-map`.
+
+```sh
+sculith --export-bedrock-storage bedrock-copy world bedrock-export --player-map players.json --include-full-player-inventory
+```

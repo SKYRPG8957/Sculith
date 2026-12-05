@@ -16,7 +16,7 @@ use super::{
     SavedDimension, StorageItemRegistry, TerrainRegistry, checked_experience, finite_floats,
     invalid, load_bytes, position_as_feet, resolve_links,
 };
-use crate::chunk::io::bedrock_import::terrain::DiskBlockStates;
+use crate::chunk::io::bedrock_import::{PlayerInventoryScope, terrain::DiskBlockStates};
 
 mod inventory;
 
@@ -34,7 +34,12 @@ pub(in crate::chunk::io::bedrock_import) fn export_selected(
     db: &DB,
     sculith: &Path,
     map: &Path,
-    inventory_registries: Option<(&TerrainRegistry, &StorageItemRegistry, &DiskBlockStates)>,
+    inventory_registries: Option<(
+        &TerrainRegistry,
+        &StorageItemRegistry,
+        &DiskBlockStates,
+        PlayerInventoryScope,
+    )>,
 ) -> Result<usize, Error> {
     let (links, _) = resolve_links(db, map)?;
     let selected = links.len();
@@ -54,8 +59,15 @@ pub(in crate::chunk::io::bedrock_import) fn export_selected(
         let profile = Profile::read(&saved, uuid)
             .map_err(|reason| invalid(format!("Sculith player {uuid}: {reason}")))?;
         let raw = load_bytes(db, &record_key)?;
-        let inventory =
-            inventory_registries.map(|(terrain, items, blocks)| (&saved, terrain, items, blocks));
+        let inventory = inventory_registries.map(|(terrain, items, blocks, scope)| {
+            inventory::InventoryProjection {
+                saved: &saved,
+                terrain,
+                items,
+                blocks,
+                full: scope == PlayerInventoryScope::Full,
+            }
+        });
         if let Some(record) = update_record(&raw, &profile, inventory)
             .map_err(|reason| invalid(format!("Bedrock player {source:?}: {reason}")))?
         {
@@ -231,12 +243,7 @@ fn read_native_fields(raw: &[u8]) -> Result<Fields, Error> {
 fn update_record(
     raw: &[u8],
     profile: &Profile,
-    inventory: Option<(
-        &NbtCompound,
-        &TerrainRegistry,
-        &StorageItemRegistry,
-        &DiskBlockStates,
-    )>,
+    inventory: Option<inventory::InventoryProjection<'_>>,
 ) -> Result<Option<Vec<u8>>, Error> {
     let fields = read_native_fields(raw)?;
     if field(&fields, "identifier", STRING_ID)?
@@ -300,9 +307,9 @@ fn update_record(
         profile,
         &mut patches,
     )?;
-    if let Some((saved, terrain, items, blocks)) = inventory {
+    if let Some(inventory) = inventory {
         require_empty_list(&fields, raw, "PlayerUIItems")?;
-        inventory::update_inventory(&fields, raw, saved, terrain, items, blocks, &mut patches)?;
+        inventory::update_inventory(&fields, raw, inventory, &mut patches)?;
     }
     apply_patches(raw, patches)
 }
