@@ -1079,12 +1079,11 @@ mod tests {
                 })
                 .flatten()
         };
-        {
-            let _players = index.players.read().map_err(|_| "player index lock")?;
-            let _actors = index.inner.read().map_err(|_| "actor index lock")?;
-            assert_eq!(commit(bounds, Some(clearance)), Some(()));
-            assert!(commit(bounds_at(Vector3::new(5.0, 100.0, 2.0)), None).is_none());
-        }
+        let players_read = index.players.read().map_err(|_| "player index lock")?;
+        let actors_read = index.inner.read().map_err(|_| "actor index lock")?;
+        assert_eq!(commit(bounds, Some(clearance)), Some(()));
+        assert!(commit(bounds_at(Vector3::new(5.0, 100.0, 2.0)), None).is_none());
+        drop((players_read, actors_read));
         let indexed = index
             .query_players(world.players.load_full(), arrival)
             .next()
@@ -1103,10 +1102,9 @@ mod tests {
         world.entities.store(Arc::new(vec![neighbor]));
         index.with_index(&world.entities.load(), |_| ());
 
-        {
-            let _actors = index.inner.read().map_err(|_| "actor index lock")?;
-            assert!(commit(bounds, Some(clearance)).is_none());
-        }
+        let actors_read = index.inner.read().map_err(|_| "actor index lock")?;
+        assert!(commit(bounds, Some(clearance)).is_none());
+        drop(actors_read);
         assert_eq!(commit(bounds, Some(clearance)), Some(()));
 
         world.entities.store(Arc::default());
