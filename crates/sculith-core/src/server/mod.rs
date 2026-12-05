@@ -458,7 +458,7 @@ impl Server {
                     AnvilLevelInfo::read_game_time(&world_path)?,
                 )
             } else {
-                (Default::default(), 0)
+                (std::collections::HashMap::new(), 0)
             };
 
         let mut level_info = level_info;
