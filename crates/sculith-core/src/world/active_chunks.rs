@@ -1,6 +1,9 @@
 use std::sync::Arc;
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use sculith_data::chunk_view_lut::{
+    MAX_CHEBYSHEV_RADIUS, get_chebyshev_ring, get_chebyshev_square,
+};
 use sculith_util::math::vector2::Vector2;
 use uuid::Uuid;
 
@@ -63,18 +66,14 @@ impl ActiveChunkTracker {
     }
 
     fn add_area(&mut self, area: ActivePlayerArea, newly_active: &mut Vec<Vector2<i32>>) {
-        let offsets = sculith_data::chunk_view_lut::get_chebyshev_square(
-            area.simulation_distance.max(0) as u8,
-        );
+        let offsets = get_chebyshev_square(area.simulation_distance.max(0) as u8);
         for &(dx, dz) in offsets {
             self.add_chunk(area.center.add_raw(dx as i32, dz as i32), newly_active);
         }
     }
 
     fn remove_area(&mut self, area: ActivePlayerArea) {
-        let offsets = sculith_data::chunk_view_lut::get_chebyshev_square(
-            area.simulation_distance.max(0) as u8,
-        );
+        let offsets = get_chebyshev_square(area.simulation_distance.max(0) as u8);
         for &(dx, dz) in offsets {
             self.remove_chunk(area.center.add_raw(dx as i32, dz as i32));
         }
@@ -93,9 +92,22 @@ impl ActiveChunkTracker {
         match previous {
             None => self.add_area(area, newly_active),
             Some(previous) if previous != area => {
-                let prev_offsets = sculith_data::chunk_view_lut::get_chebyshev_square(
-                    previous.simulation_distance.max(0) as u8,
-                );
+                let radius = area.simulation_distance;
+                let (prev_offsets, curr_offsets) = if previous.simulation_distance == radius
+                    && (0..=i32::from(MAX_CHEBYSHEV_RADIUS)).contains(&radius)
+                    && previous.center.x.abs_diff(area.center.x) <= 1
+                    && previous.center.y.abs_diff(area.center.y) <= 1
+                {
+                    // The interior stays covered during a one-chunk move. The last ring
+                    // of the same lookup table keeps the order of the changed columns.
+                    let ring = get_chebyshev_ring(radius as u8);
+                    (ring, ring)
+                } else {
+                    (
+                        get_chebyshev_square(previous.simulation_distance.max(0) as u8),
+                        get_chebyshev_square(radius.max(0) as u8),
+                    )
+                };
                 for &(dx, dz) in prev_offsets {
                     let pos = previous.center.add_raw(dx as i32, dz as i32);
                     if (pos.x - area.center.x).abs() > area.simulation_distance
@@ -104,9 +116,6 @@ impl ActiveChunkTracker {
                         self.remove_chunk(pos);
                     }
                 }
-                let curr_offsets = sculith_data::chunk_view_lut::get_chebyshev_square(
-                    area.simulation_distance.max(0) as u8,
-                );
                 for &(dx, dz) in curr_offsets {
                     let pos = area.center.add_raw(dx as i32, dz as i32);
                     if (pos.x - previous.center.x).abs() > previous.simulation_distance
@@ -192,6 +201,72 @@ mod tests {
         assert!(active.contains(&Vector2::new(2, 0)));
         assert!(before.contains(&Vector2::new(-1, 0)));
         assert!(!before.contains(&Vector2::new(2, 0)));
+    }
+
+    #[test]
+    fn player_moves_preserve_full_square_change_order() {
+        let moving = Uuid::from_u128(1);
+        let stationary = Uuid::from_u128(2);
+        let square = |area: ActivePlayerArea| {
+            get_chebyshev_square(area.simulation_distance as u8)
+                .iter()
+                .map(move |&(dx, dz)| area.center.add_raw(i32::from(dx), i32::from(dz)))
+        };
+        let stationary_area = area(4, 4, 1);
+        let stationary_chunks: FxHashSet<_> = square(stationary_area).collect();
+        let forced = FxHashSet::from_iter([Vector2::new(4, 0), Vector2::new(-5, 0)]);
+        let retained: FxHashSet<_> = stationary_chunks.union(&forced).copied().collect();
+
+        let mut tracker = ActiveChunkTracker::default();
+        let mut active = Arc::default();
+        let mut added = Vec::new();
+        let mut previous = area(0, 0, 4);
+        tracker.update_player(moving, previous, &mut active, &mut added);
+        tracker.update_player(stationary, stationary_area, &mut active, &mut added);
+        tracker.sync_forced_chunks(&forced, &mut active, &mut added);
+
+        for next in [
+            area(-1, 0, 4),
+            area(0, -1, 4),
+            area(1, -1, 4),
+            area(4, 2, 4),
+            area(4, 2, 2),
+            area(4, 2, 0),
+            area(3, 1, 0),
+        ] {
+            let old_chunks: FxHashSet<_> = square(previous).collect();
+            let new_chunks: FxHashSet<_> = square(next).collect();
+            let expected_removed: Vec<_> = square(previous)
+                .filter(|pos| !new_chunks.contains(pos) && !retained.contains(pos))
+                .collect();
+            let expected_added: Vec<_> = square(next)
+                .filter(|pos| !old_chunks.contains(pos) && !retained.contains(pos))
+                .collect();
+            let expected_active: FxHashSet<_> = retained.union(&new_chunks).copied().collect();
+            let expected_snapshot: FxHashSet<_> = retained.union(&old_chunks).copied().collect();
+            let snapshot = Arc::clone(&active);
+            let expected_loaded: FxHashSet<_> =
+                snapshot.intersection(&expected_active).copied().collect();
+            tracker.loaded_active_chunks = snapshot.as_ref().clone();
+            added.clear();
+            tracker.newly_inactive.clear();
+
+            tracker.update_player(moving, next, &mut active, &mut added);
+
+            assert_eq!(added, expected_added);
+            assert_eq!(tracker.newly_inactive, expected_removed);
+            assert_eq!(active.as_ref(), &expected_active);
+            assert_eq!(*snapshot, expected_snapshot);
+            assert_eq!(tracker.loaded_active_chunks, expected_loaded);
+            assert_eq!(tracker.watcher_counts.len(), expected_active.len());
+            for pos in expected_active {
+                let references = u32::from(new_chunks.contains(&pos))
+                    + u32::from(stationary_chunks.contains(&pos))
+                    + u32::from(forced.contains(&pos));
+                assert_eq!(tracker.watcher_counts.get(&pos), Some(&references));
+            }
+            previous = next;
+        }
     }
 
     #[test]

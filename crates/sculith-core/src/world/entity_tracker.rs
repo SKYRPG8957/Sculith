@@ -969,12 +969,18 @@ impl TrackedEntity {
         let entity_chunk = base.chunk_pos.load();
         let mut lazy_state: Option<(Vector3<f64>, u32)> = None;
         let candidates = if snapshots.players.len() >= MIN_INDEXED_PLAYER_VIEWS
-            && let Some(index) = snapshots.index()
+            && let Some(bounds) = snapshots.bounds()
         {
             let position = base.pos.load();
             let range = self.get_effective_range();
             lazy_state = Some((position, range));
-            if let Some(nearby) = index.nearby(position, range) {
+            // A roster inside the tightest circular range also fits both
+            // conservative search windows. It can reconcile without an index.
+            let all_in_range = bounds.includes_all(position, range);
+            if !all_in_range
+                && let Some(index) = snapshots.index()
+                && let Some(nearby) = index.nearby(position, range)
+            {
                 Some(index.ordered_candidates(
                     nearby,
                     self.viewers().iter().map(|viewer| viewer.gameprofile.id),
@@ -986,6 +992,7 @@ impl TrackedEntity {
                     position,
                     range,
                     chunk_changed,
+                    all_in_range,
                 );
                 return;
             }
@@ -1045,6 +1052,7 @@ impl TrackedEntity {
         position: Vector3<f64>,
         range: u32,
         chunk_changed: bool,
+        all_in_range: bool,
     ) {
         let coverage = snapshots
             .chunks
@@ -1054,7 +1062,8 @@ impl TrackedEntity {
             // A paired viewer can require removal if the destination terrain is pending.
             0
         } else {
-            let Some(first) = self.first_visibility_change(snapshots, &coverage, position, range)
+            let Some(first) =
+                self.first_visibility_change(snapshots, &coverage, position, range, all_in_range)
             else {
                 return;
             };
@@ -1090,12 +1099,10 @@ impl TrackedEntity {
         coverage: &ChunkView,
         position: Vector3<f64>,
         range: u32,
+        all_in_range: bool,
     ) -> Option<usize> {
         let renderable = self.can_render();
         let spectator = self.is_spectator();
-        let all_in_range = snapshots
-            .bounds()
-            .is_some_and(|bounds| bounds.includes_all(position, range));
         let viewers = self
             .seen_by
             .read()
@@ -3127,6 +3134,72 @@ mod tests {
         }))
         .unwrap();
         assert!(index.nearby(Vector3::new(10.0, 64.0, 0.0), 8).is_none());
+    }
+
+    #[tokio::test]
+    async fn dense_tracking_skips_the_index_and_waits_for_viewer_terrain()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::net::{PlayerConfig, bedrock::mixed_block_session};
+        use std::num::NonZeroU8;
+
+        let folder = tempfile::tempdir()?;
+        let (_server, world, [bedrock, java], client) = mixed_block_session(&folder).await;
+        let chunk = Vector2::new(0, 0);
+        let radius = NonZeroU8::new(4).ok_or("invalid fixture view radius")?;
+        let position = Vector3::new(10.5, 100.0, 10.5);
+        let mut players = vec![bedrock.clone(), java.clone()];
+        for index in players.len()..MIN_INDEXED_PLAYER_VIEWS {
+            let mut profile = bedrock.gameprofile.clone();
+            profile.id = Uuid::new_v4();
+            profile.name = format!("DenseViewer{index}");
+            let player = Arc::new(Player::new(
+                bedrock.client.clone(),
+                profile,
+                PlayerConfig::default(),
+                &world,
+                GameMode::Survival,
+            ));
+            player.get_entity().set_pos(position);
+            player.initial_spawn_complete.store(true, Relaxed);
+            players.push(player);
+        }
+        for viewer in &players {
+            viewer
+                .watched_section
+                .store(Cylindrical::new(chunk, radius));
+        }
+        let mark_ready = |player: &Player| {
+            player
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .mark_sent_out_of_band(chunk);
+        };
+        mark_ready(&bedrock);
+        let snapshots = PlayerViews::capture(&players);
+        let actor =
+            crate::entity::r#type::from_type(&EntityType::ARROW, position, &world, Uuid::new_v4());
+        let tracked = EntityTracker::new_tracked_entity(&actor);
+
+        tracked.update_players_from_snapshots(&snapshots, false);
+        assert!(snapshots.index.get().is_none());
+        assert_eq!(tracked.viewers().len(), 1);
+        assert!(tracked.is_seen_by(&bedrock.gameprofile.id));
+        assert!(!tracked.is_seen_by(&java.gameprofile.id));
+
+        let java_client = java.client.java().ok_or("expected a Java viewer")?;
+        let queued_bytes = java_client.pending_bytes.load(Relaxed);
+        mark_ready(&java);
+        tracked.update_players_from_snapshots(&snapshots, false);
+        assert!(snapshots.index.get().is_none());
+        assert_eq!(tracked.viewers().len(), 2);
+        assert!(tracked.is_seen_by(&java.gameprofile.id));
+        assert!(java_client.pending_bytes.load(Relaxed) > queued_bytes);
+
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]
