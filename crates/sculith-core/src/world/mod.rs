@@ -5969,14 +5969,15 @@ impl World {
         }
         let mut published = Weak::new();
         let previous = self.entities.rcu(|current_entities| {
-            let mut new_entities = Vec::with_capacity(current_entities.len() + entities.len());
+            let mut new_entities =
+                entity_index::append_registry_buffer(current_entities.len() + entities.len());
             new_entities.extend_from_slice(current_entities);
             new_entities.extend_from_slice(entities);
             let new_entities = Arc::new(new_entities);
             published = Arc::downgrade(&new_entities);
             new_entities
         });
-        entity_index::record_registry_append(&previous, published, entities);
+        entity_index::finish_registry_append(previous, published, entities);
     }
 
     fn track_new_entity(&self, entity: &Arc<dyn EntityBase>, unpublished: bool) {

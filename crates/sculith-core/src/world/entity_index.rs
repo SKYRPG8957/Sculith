@@ -22,6 +22,7 @@ type Cell = [i32; 3];
 const CELL_SIZE: f64 = 4.0;
 // This limits index allocation, not entity size or query coverage.
 const MAX_ENTITY_CELLS: u64 = 64;
+const MAX_SPARE_REGISTRY_CAPACITY: usize = 4096;
 
 pub struct IsolatedMovement {
     pub swept: BoundingBox,
@@ -438,6 +439,7 @@ impl LiveEntityUuids {
 thread_local! {
     // A sequence of spawns can reuse the set without changing the world index layout.
     static LIVE_ENTITY_UUIDS: RefCell<LiveEntityUuids> = RefCell::default();
+    static SPARE_REGISTRY: std::cell::Cell<Registry> = const { std::cell::Cell::new(Vec::new()) };
 }
 
 pub(super) fn contains_live_uuid(registry: &Arc<Registry>, uuid: Uuid) -> bool {
@@ -451,14 +453,33 @@ pub(super) fn contains_live_uuid(registry: &Arc<Registry>, uuid: Uuid) -> bool {
     })
 }
 
-pub(super) fn record_registry_append(
-    previous: &Arc<Registry>,
+pub(super) fn append_registry_buffer(len: usize) -> Registry {
+    let mut buffer = if len <= MAX_SPARE_REGISTRY_CAPACITY {
+        SPARE_REGISTRY
+            .try_with(std::cell::Cell::take)
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    if buffer.capacity() < len {
+        let capacity = if buffer.capacity() == 0 {
+            len
+        } else {
+            len.next_power_of_two()
+        };
+        buffer.reserve_exact(capacity);
+    }
+    buffer
+}
+
+pub(super) fn finish_registry_append(
+    previous: Arc<Registry>,
     published: Weak<Registry>,
     entities: &[Arc<dyn EntityBase>],
 ) {
     LIVE_ENTITY_UUIDS.with(|state| {
         if let Ok(mut state) = state.try_borrow_mut()
-            && state.matches(previous)
+            && state.matches(&previous)
         {
             state
                 .ids
@@ -466,6 +487,15 @@ pub(super) fn record_registry_append(
             state.registry = published;
         }
     });
+
+    // Old snapshots stay immutable. Clear the retired references outside the
+    // thread-local access so entity drops can reenter registration.
+    if (1..=MAX_SPARE_REGISTRY_CAPACITY).contains(&previous.capacity())
+        && let Some(mut buffer) = Arc::into_inner(previous)
+    {
+        buffer.clear();
+        let _ = SPARE_REGISTRY.try_with(|spare| spare.replace(buffer));
+    }
 }
 
 /// Live broad phase for the world's non-player entity queries.
@@ -1163,6 +1193,58 @@ mod tests {
         world.entities.store(appended);
         world.remove_entity(first.as_ref());
         assert!(world.reserve_entity_registration(first_uuid).is_some());
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn registration_reuses_only_unshared_registry_buffers()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let actor = || -> Arc<dyn EntityBase> {
+            InteractionEntity::new(Entity::new(
+                world.clone(),
+                Vector3::new(0.5, 64.0, 0.5),
+                &EntityType::INTERACTION,
+            ))
+        };
+        let first = actor();
+        let second = actor();
+        let third = actor();
+
+        SPARE_REGISTRY.with(|spare| spare.set(Vec::new()));
+        let mut initial = Vec::with_capacity(8);
+        initial.push(first.clone());
+        let reused_address = initial.as_ptr();
+        world.entities.store(Arc::new(initial));
+
+        world.add_entity_silent(second.clone());
+        SPARE_REGISTRY.with(|spare| {
+            let buffer = spare.take();
+            assert!(buffer.is_empty());
+            assert_eq!(buffer.as_ptr(), reused_address);
+            spare.set(buffer);
+        });
+
+        let retained = world.entities.load_full();
+        world.add_entity_silent(third.clone());
+        let published = world.entities.load_full();
+        assert_eq!(published.as_ptr(), reused_address);
+        assert_eq!(published.len(), 3);
+        assert!(Arc::ptr_eq(&published[0], &first));
+        assert!(Arc::ptr_eq(&published[1], &second));
+        assert!(Arc::ptr_eq(&published[2], &third));
+        assert_eq!(retained.len(), 2);
+        assert!(Arc::ptr_eq(&retained[0], &first));
+        assert!(Arc::ptr_eq(&retained[1], &second));
+        assert_eq!(SPARE_REGISTRY.with(|spare| spare.take().capacity()), 0);
+
+        assert!(
+            world
+                .reserve_entity_registration(third.get_entity().entity_uuid)
+                .is_none()
+        );
         world.level.shutdown().await;
         Ok(())
     }
