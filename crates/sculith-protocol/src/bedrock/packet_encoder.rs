@@ -973,6 +973,39 @@ mod batch_tests {
     }
 
     #[test]
+    fn single_shared_actor_frame_matches_regular_wire_bytes() -> std::io::Result<()> {
+        use sculith_data::bedrock_packet::ADD_ACTOR;
+
+        for payload_len in [2, 124, 125, 126, 253, 254, 255] {
+            let mut frame = vec![ADD_ACTOR as u8];
+            frame.extend((0..payload_len).map(|index| index as u8));
+            let packets = [(ADD_ACTOR as u16, &frame[1..])];
+            let frame_bytes = frame.len() + VarUInt(frame.len() as u32).written_size();
+            for prefixed in [false, true] {
+                for threshold in [0, frame_bytes, frame_bytes + 1] {
+                    let mut encoder = BedrockBatchEncoder::new();
+                    encoder.set_prefixed_compression(prefixed);
+                    encoder.set_compression((threshold, 4));
+                    let mut expected = Vec::new();
+                    encoder.write_game_packets(
+                        &packets,
+                        SubClient::Main,
+                        SubClient::Main,
+                        &mut expected,
+                    )?;
+                    let mut actual = Vec::new();
+                    assert!(encoder.try_write_framed_game_packets(
+                        std::iter::once(frame.as_slice()),
+                        &mut actual,
+                    )?);
+                    assert_eq!(actual, expected);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn shared_frames_request_fallback_before_writing_any_bytes() {
         for invalid_header in [&[][..], &[0x80], &[0x81, 0], &[0x80, 0x80, 1]] {
             let mut output = vec![0xaa];

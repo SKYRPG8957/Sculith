@@ -77,6 +77,7 @@ mod item_use;
 pub mod level_chunk;
 pub mod login;
 mod mining;
+mod outgoing_timing;
 mod packet_observers;
 mod play_ingress;
 pub(crate) mod rejoin_respawn;
@@ -185,6 +186,12 @@ fn is_level_chunk(packet: &OutgoingPacket) -> bool {
         .data
         .first()
         .is_some_and(|&id| i32::from(id) == sculith_data::bedrock_packet::LEVEL_CHUNK)
+}
+
+fn is_actor_spawn(frame: &[u8]) -> bool {
+    frame
+        .first()
+        .is_some_and(|&id| i32::from(id) == sculith_data::bedrock_packet::ADD_ACTOR)
 }
 
 fn outgoing_frame_len(packets: &[OutgoingPacket]) -> usize {
@@ -665,7 +672,7 @@ impl BedrockClient {
                 while !remaining.is_empty() {
                     let (group, rest) = remaining.split_at_mut(outgoing_frame_len(remaining));
                     let queued = group.iter().map(|p| p.data.len()).sum();
-                    let sent = client.send_batch(group, &mut frames, &mut encoded).await;
+                    let sent = client.send_batch(group, own_id, &mut frames, &mut encoded).await;
                     decrement_pending_bytes(&client.pending_bytes, queued);
                     match sent {
                         Ok(true) => for packet in group {
@@ -696,9 +703,11 @@ impl BedrockClient {
     async fn send_batch(
         &self,
         group: &[OutgoingPacket],
+        viewer_runtime_id: Option<u64>,
         frames: &mut Vec<(u16, Bytes)>,
         encoded: &mut Vec<u8>,
     ) -> Result<bool, String> {
+        let timing = outgoing_timing::BatchTiming::sample(self.id, viewer_runtime_id, group);
         frames.clear();
         let writer = *self.network_writer.read().await;
         if let [packet] = group
@@ -712,8 +721,9 @@ impl BedrockClient {
         encoded.clear();
         // Broadcasts already share the complete header and payload across viewers.
         // A single pack chunk can reuse its separately cached compressed frame below.
-        let single_chunk = matches!(group, [packet] if is_level_chunk(packet));
-        if (group.len() < 2 && !single_chunk)
+        let single_framed = matches!(group, [packet] if is_level_chunk(packet)
+            || is_actor_spawn(&packet.data));
+        if (group.len() < 2 && !single_framed)
             || !writer
                 .try_write_framed_game_packets(
                     group.iter().map(|packet| packet.data.as_ref()),
@@ -750,7 +760,12 @@ impl BedrockClient {
                 .write_game_packets(frames, SubClient::Main, SubClient::Main, &mut *encoded)
                 .map_err(|e| e.to_string())?;
         }
-        self.session.send(&encoded[1..]).await?;
+        let payload = &encoded[1..];
+        let prepared_ns = timing.as_ref().map(|_| outgoing_timing::unix_ns());
+        self.session.send(payload).await?;
+        if let Some((timing, prepared_ns)) = timing.zip(prepared_ns) {
+            timing.record_accepted(prepared_ns, payload.len());
+        }
         if encoded.capacity() > RETAINED_BATCH_CAPACITY {
             *encoded = Vec::new();
         }
@@ -1586,12 +1601,16 @@ impl BedrockClient {
     }
 
     fn queue_outgoing(&self, packet: OutgoingPacket, packet_len: usize) -> bool {
+        let timing = outgoing_timing::QueuedSpawn::sample(self.id, &packet.data);
         if let Err(err) = self.outgoing_packet_queue_send.send(packet) {
             decrement_pending_bytes(&self.pending_bytes, packet_len);
             if !self.is_closed() {
                 error!("Failed to add packet to the outgoing packet queue for client: {err}");
             }
             return false;
+        }
+        if let Some(timing) = timing {
+            timing.record_queued(self.id);
         }
         true
     }
