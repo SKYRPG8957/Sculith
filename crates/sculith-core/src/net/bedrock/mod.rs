@@ -68,6 +68,7 @@ use tokio::{
 use tokio_util::task::TaskTracker;
 
 pub mod blob_cache;
+mod camera;
 mod chunk_delivery;
 mod close_signal;
 pub mod distant_terrain;
@@ -426,6 +427,7 @@ struct ClientActivity {
     // `None` after the client acknowledges its initial spawn.
     join_forms: std::sync::Mutex<Option<Vec<CModalFormRequest>>>,
     dimension_ack_pending: AtomicBool,
+    camera_attachment: std::sync::OnceLock<std::sync::Mutex<Option<i32>>>,
     horse_jump: std::sync::Mutex<horse_jump::HorseJumpInput>,
     packet_observers: std::sync::OnceLock<packet_observers::PacketObservers>,
     pack_stack_sent: Mutex<bool>,
@@ -586,6 +588,7 @@ impl BedrockClient {
                 last_seen: AtomicCell::new(Instant::now()),
                 join_forms: std::sync::Mutex::new(Some(Vec::new())),
                 dimension_ack_pending: AtomicBool::new(false),
+                camera_attachment: std::sync::OnceLock::new(),
                 horse_jump: std::sync::Mutex::default(),
                 packet_observers: std::sync::OnceLock::new(),
                 pack_stack_sent: Mutex::new(false),
@@ -1364,6 +1367,7 @@ impl BedrockClient {
 
     pub fn clear_player(&self) {
         self.player.store(Arc::new(None));
+        self.forget_camera_attachment();
         rejoin_respawn::forget(self);
         holder_completions::unsubscribe(self);
         ticking_area_completions::unsubscribe(self);

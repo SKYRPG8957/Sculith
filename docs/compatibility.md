@@ -23,6 +23,7 @@ Earlier Java releases can connect through the verified Velocity translation setu
 | Shared resource packs | Native | Projected | Mapped PNG textures, bitmap fonts, Ogg sounds, and static cuboid models compile from one Bedrock pack for both editions. |
 | Shared forms | Native in 1.26.63 | Native dialogs from 1.21.6 | Simple, modal, and custom forms share response types. Java uses the dialog controls supported by its client version. |
 | Raw Bedrock UI JSON | Native in 1.26.63 | Unavailable | Authored JSON UI files travel in the Bedrock pack. Cross-edition forms use the shared form API. |
+| Camera attachment | Available in 1.26.63 | Spectator camera | Bedrock operators can attach a camera to a visible entity and reset it with `/camera`. The server detaches it on world transfer, respawn, or loss of entity tracking. |
 | Distant terrain | Limited | Unavailable | Optional pack renders 8-, 16-, and 32-block terrain summaries beyond sent chunk view on Bedrock. |
 | Bedrock world import | Shared | Shared | Imports Bedrock 1.26.63 LevelDB world folders or `.mcworld` files into Anvil storage with terrain, ticking areas, supported containers, entities, and player data. |
 | Bedrock world export | Limited | Limited | Applies supported container inventories, block edits, world state, and ticking areas to a Bedrock template. A player map selects dimension, position, facing, vitals, and experience. The carried inventory option also copies the 36 carried slots and hotbar selection. The full inventory option adds equipped armor, the off-hand item, and the 27 ender chest slots. |
@@ -43,6 +44,20 @@ trigger damage from slimes of size two or larger and magma cubes of any size.
 Bedrock 1.26.63 is the native UI release target. The protocol 2225 test submits a custom form and checks that the authored `ui/server_form.json` arrives byte-for-byte in the required pack. Bedrock 1.26.60–1.26.62 share that wire protocol. Validate form rendering and the authored layout in the game app before qualifying another patch release for UI support.
 
 Java 1.21.6 is the floor for native shared dialogs. The Velocity check exercises custom input, submission, and cancellation on every protocol from 771 through 777. Java 26.3 is the target for mapped dialog button sprites. [Shared forms and UI assets](resources.md#shared-forms) · [Java version compatibility](java-version-compatibility.md#shared-form-version-floor)
+
+### Bedrock camera commands
+
+An operator with permission level 2 can attach a Bedrock player's camera to
+their own player or a live entity the client is tracking in the same world.
+
+```text
+/camera @s attach_to_entity @e[type=minecraft:pig,limit=1]
+/camera @s detach_from_entity
+/camera @s clear
+```
+
+The server releases each attachment when the player changes worlds, respawns,
+or stops tracking the entity. [Bedrock camera command reference](https://learn.microsoft.com/en-us/minecraft/creator/commands/commands/camera?view=minecraft-bedrock-stable)
 
 ## Plugin & Protocol Support
 

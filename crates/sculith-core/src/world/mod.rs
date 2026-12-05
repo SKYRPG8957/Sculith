@@ -5010,6 +5010,9 @@ impl World {
             return;
         };
         if matches!(player.client.as_ref(), ClientPlatform::Java(_)) {
+            if let Some(tracked) = self.entity_tracker.get_tracked_entity(subject.entity_id) {
+                tracked.retire_bedrock_camera_viewers();
+            }
             self.broadcast_to_chunk_bedrock(
                 subject.chunk_pos.load(),
                 &CRemoveActor::new(VarLong(subject.entity_id.into())),
@@ -5031,6 +5034,7 @@ impl World {
             if tracked.is_seen_by(&recipient.gameprofile.id)
                 && let ClientPlatform::Bedrock(client) = recipient.client.as_ref()
             {
+                client.retire_camera_attachment(Some(subject.entity_id()));
                 client.try_enqueue_client_packet(&remove);
                 subject.send_bedrock_spawn_packet(client);
             }

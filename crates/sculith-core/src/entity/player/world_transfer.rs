@@ -250,7 +250,11 @@ impl WorldTransfer {
         player.world_change.store(WorldChange::Arriving);
         if let Some(client) = player.client.bedrock() {
             client.begin_world_input_epoch();
-            if !Arc::ptr_eq(&self.source, destination) {
+            let changed_world = !Arc::ptr_eq(&self.source, destination);
+            if changed_world || self.respawn.is_some() {
+                client.retire_camera_attachment(None);
+            }
+            if changed_world {
                 crate::world::scoreboard::bedrock_hud::retire_world(player, self.source.uuid);
             }
         }

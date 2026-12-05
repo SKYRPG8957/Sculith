@@ -13,6 +13,7 @@ mod ban;
 mod banip;
 mod banlist;
 mod bossbar;
+mod camera;
 mod clear;
 mod clone;
 mod compute;
@@ -177,6 +178,7 @@ pub fn default_dispatcher(
     teleport::register(&mut dispatcher, registry);
     setworldspawn::register(&mut dispatcher, registry);
     spawnpoint::register(&mut dispatcher, registry);
+    camera::register(&mut dispatcher, registry);
     spectate::register(&mut dispatcher, registry);
     setblock::register(&mut dispatcher, registry);
     give::register(&mut dispatcher, registry);

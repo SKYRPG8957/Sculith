@@ -4258,6 +4258,24 @@ impl Player {
         self.try_send_client_packet(&CSetCamera::new(self.entity_id().into()));
     }
 
+    pub(crate) fn attach_bedrock_camera(&self, target: &Entity) -> bool {
+        self.client
+            .bedrock()
+            .is_some_and(|client| client.attach_camera(self, target))
+    }
+
+    pub(crate) fn detach_bedrock_camera(&self) -> bool {
+        self.client
+            .bedrock()
+            .is_some_and(|client| client.detach_camera(self))
+    }
+
+    pub(crate) fn clear_bedrock_camera(&self) -> bool {
+        self.client
+            .bedrock()
+            .is_some_and(|client| client.clear_camera(self))
+    }
+
     /// Gets the entity ID of the entity that the player's camera is currently attached to,
     /// or the player's own entity ID if not overridden.
     pub fn get_camera_entity_id(&self) -> i32 {

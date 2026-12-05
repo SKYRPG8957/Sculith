@@ -1616,6 +1616,7 @@ impl TrackedEntity {
                 }
             }
             ClientPlatform::Bedrock(client) => {
+                client.retire_camera_attachment(Some(self.entity_id));
                 let packet = CRemoveActor::new(VarLong(i64::from(self.entity_id)));
                 if let Ok(data) = client.serialize_packet(&packet) {
                     client.try_enqueue_packet(data);
@@ -1642,9 +1643,11 @@ impl TrackedEntity {
             let be_packet = CRemoveActor::new(VarLong(i64::from(self.entity_id)));
             World::broadcast_bedrock_grouped(
                 &be_packet,
-                seen_by
-                    .values()
-                    .filter_map(|player| player.client.bedrock()),
+                seen_by.values().filter_map(|player| {
+                    let client = player.client.bedrock()?;
+                    client.retire_camera_attachment(Some(self.entity_id));
+                    Some(client)
+                }),
             );
         }
     }
@@ -1665,6 +1668,53 @@ impl TrackedEntity {
         // outside this lock because their callbacks can themselves change viewers.
         let viewers = self.seen_by.try_read().ok()?;
         (self.pending_spawns.load(Ordering::Acquire) == 0).then_some(viewers)
+    }
+
+    pub(crate) fn with_bedrock_camera_viewer(
+        &self,
+        player: &Player,
+        actor: &Entity,
+        queue: impl FnOnce() -> bool,
+    ) -> bool {
+        let Some(viewers) = self.try_regional_pairings() else {
+            return false;
+        };
+        if !std::ptr::eq(self.entity.get_entity(), actor)
+            || self.entity.get_player().is_some_and(|target| {
+                !target.has_stable_world_membership() || target.client.closed()
+            })
+            || self
+                .entity
+                .get_living_entity()
+                .is_some_and(|living| living.is_dead_or_dying())
+        {
+            return false;
+        }
+        viewers
+            .players
+            .get(&player.gameprofile.id)
+            .is_some_and(|viewer| std::ptr::eq(viewer.as_ref(), player))
+            && queue()
+    }
+
+    #[allow(
+        clippy::readonly_write_lock,
+        reason = "Serialize actor retirement with camera pairing"
+    )]
+    pub(super) fn retire_bedrock_camera_viewers(&self) {
+        // Explicit Bedrock respawn projection can remove a Java actor without removing its
+        // pairing. Exclude concurrent camera attachments until the old cameras are detached.
+        let viewers = self
+            .seen_by
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for client in viewers
+            .players
+            .values()
+            .filter_map(|viewer| viewer.client.bedrock())
+        {
+            client.retire_camera_attachment(Some(self.entity_id));
+        }
     }
 
     /// The region holds the actor motion guard and its current chunk assignment.
@@ -1831,6 +1881,7 @@ impl TrackedEntity {
                     queued
                 }
                 ClientPlatform::Bedrock(client) if client.is_current_protocol() => {
+                    client.retire_camera_attachment(Some(self.entity_id));
                     let data = bedrock.get_or_insert_with(|| {
                         client.serialize_packet(&CRemoveActor::new(VarLong(i64::from(
                             self.entity_id,
