@@ -91,6 +91,14 @@ impl DiskBlockStates {
                 ))
             })
     }
+
+    pub(in crate::chunk::io::bedrock_import) fn compound(
+        &self,
+        state: BlockStateId,
+    ) -> Result<NbtCompound, Error> {
+        let mut reader = NbtReadHelperBedrockDisk::new(Cursor::new(self.get(state)?));
+        Ok(Nbt::read(&mut reader)?.root_tag)
+    }
 }
 
 struct NativeLayer<'a> {

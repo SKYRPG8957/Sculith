@@ -122,3 +122,14 @@ exhaustion, and experience level and progress. Bedrock position precision and
 attribute limits apply. The export keeps the template's player identities,
 inventories, game modes, and respawn points. A missing player record or an
 unsupported value leaves the destination unpublished.
+
+Add `--include-player-inventory` to copy the selected player's 36 carried
+slots and selected hotbar slot. The export derives the Bedrock main-hand item
+from that slot. The template supplies equipped armor, the off-hand item, and
+the ender chest. The inventory copy requires item stacks that can round-trip
+through both formats. The export reports an unsupported stack or an invalid
+slot before publishing the destination.
+
+```sh
+sculith --export-bedrock-storage bedrock-copy world bedrock-export --player-map players.json --include-player-inventory
+```

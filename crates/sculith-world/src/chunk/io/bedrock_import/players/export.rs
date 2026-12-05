@@ -13,9 +13,12 @@ use uuid::Uuid;
 
 use super::{
     Error, MAX_PLAYER_BYTES, PlayerDataStorage, ResolvedPlayerLink, SAVED_WORLD_ROOT,
-    SavedDimension, checked_experience, finite_floats, invalid, load_bytes, position_as_feet,
-    resolve_links,
+    SavedDimension, StorageItemRegistry, TerrainRegistry, checked_experience, finite_floats,
+    invalid, load_bytes, position_as_feet, resolve_links,
 };
+use crate::chunk::io::bedrock_import::terrain::DiskBlockStates;
+
+mod inventory;
 
 const ATTRIBUTES: [(&str, f32); 6] = [
     ("minecraft:player.level", 24_791.0),
@@ -31,6 +34,7 @@ pub(in crate::chunk::io::bedrock_import) fn export_selected(
     db: &DB,
     sculith: &Path,
     map: &Path,
+    inventory_registries: Option<(&TerrainRegistry, &StorageItemRegistry, &DiskBlockStates)>,
 ) -> Result<usize, Error> {
     let (links, _) = resolve_links(db, map)?;
     let selected = links.len();
@@ -50,7 +54,9 @@ pub(in crate::chunk::io::bedrock_import) fn export_selected(
         let profile = Profile::read(&saved, uuid)
             .map_err(|reason| invalid(format!("Sculith player {uuid}: {reason}")))?;
         let raw = load_bytes(db, &record_key)?;
-        if let Some(record) = update_record(&raw, &profile)
+        let inventory =
+            inventory_registries.map(|(terrain, items, blocks)| (&saved, terrain, items, blocks));
+        if let Some(record) = update_record(&raw, &profile, inventory)
             .map_err(|reason| invalid(format!("Bedrock player {source:?}: {reason}")))?
         {
             db.put(record_key.as_bytes(), &record)?;
@@ -222,7 +228,16 @@ fn read_native_fields(raw: &[u8]) -> Result<Fields, Error> {
     Ok(fields)
 }
 
-fn update_record(raw: &[u8], profile: &Profile) -> Result<Option<Vec<u8>>, Error> {
+fn update_record(
+    raw: &[u8],
+    profile: &Profile,
+    inventory: Option<(
+        &NbtCompound,
+        &TerrainRegistry,
+        &StorageItemRegistry,
+        &DiskBlockStates,
+    )>,
+) -> Result<Option<Vec<u8>>, Error> {
     let fields = read_native_fields(raw)?;
     if field(&fields, "identifier", STRING_ID)?
         .reader(raw)
@@ -285,6 +300,10 @@ fn update_record(raw: &[u8], profile: &Profile) -> Result<Option<Vec<u8>>, Error
         profile,
         &mut patches,
     )?;
+    if let Some((saved, terrain, items, blocks)) = inventory {
+        require_empty_list(&fields, raw, "PlayerUIItems")?;
+        inventory::update_inventory(&fields, raw, saved, terrain, items, blocks, &mut patches)?;
+    }
     apply_patches(raw, patches)
 }
 

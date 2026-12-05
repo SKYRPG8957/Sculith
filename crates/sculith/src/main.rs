@@ -10,8 +10,8 @@ use sculith_data::packet::CURRENT_MC_VERSION;
 use sculith_world::{
     CURRENT_BEDROCK_MC_PROTOCOL, CURRENT_BEDROCK_MC_VERSION,
     chunk::io::bedrock_import::{
-        GeneratorPolicy, ImportOptions, ImportStats, StorageExportOptions, export_world,
-        export_world_with_players, import_world, inspect_world,
+        GeneratorPolicy, ImportOptions, ImportStats, PlayerExportOptions, StorageExportOptions,
+        export_world, export_world_with_player_options, import_world, inspect_world,
     },
 };
 use std::{
@@ -617,23 +617,32 @@ fn export_bedrock_command(mut args: impl Iterator<Item = OsString>) -> i32 {
     let shared = args.next();
     let destination = args.next();
     let options = parse_bedrock_export_options(args);
-    let (Some(template), Some(shared), Some(destination), Some((options, player_map))) =
+    let (Some(template), Some(shared), Some(destination), Some(flags)) =
         (template, shared, destination, options)
     else {
         eprintln!(
             "Run sculith --export-bedrock-storage BEDROCK_TEMPLATE SCULITH_WORLD DESTINATION \
              [--include-block-edits] [--include-world-state] [--include-ticking-areas] \
-             [--player-map FILE]"
+             [--player-map FILE [--include-player-inventory]]"
         );
         return 2;
     };
     let destination = Path::new(&destination);
     let template = Path::new(&template);
     let shared = Path::new(&shared);
+    let BedrockExportFlags {
+        storage: options,
+        player_map,
+        include_player_inventory,
+    } = flags;
     let result = player_map.map_or_else(
         || export_world(template, shared, destination, options).map(|report| (report, None)),
         |map| {
-            export_world_with_players(template, shared, destination, options, Path::new(&map))
+            let players = PlayerExportOptions {
+                player_map: Path::new(&map),
+                include_inventory: include_player_inventory,
+            };
+            export_world_with_player_options(template, shared, destination, options, players)
                 .map(|(report, players)| (report, Some(players)))
         },
     );
@@ -671,29 +680,38 @@ fn export_bedrock_command(mut args: impl Iterator<Item = OsString>) -> i32 {
     }
 }
 
+#[derive(Default)]
+struct BedrockExportFlags {
+    storage: StorageExportOptions,
+    player_map: Option<OsString>,
+    include_player_inventory: bool,
+}
+
 fn parse_bedrock_export_options(
     mut args: impl Iterator<Item = OsString>,
-) -> Option<(StorageExportOptions, Option<OsString>)> {
-    let mut options = StorageExportOptions::default();
-    let mut player_map = None;
+) -> Option<BedrockExportFlags> {
+    let mut flags = BedrockExportFlags::default();
     while let Some(flag) = args.next() {
         match flag.to_str() {
-            Some("--include-block-edits") if !options.include_block_edits => {
-                options.include_block_edits = true;
+            Some("--include-block-edits") if !flags.storage.include_block_edits => {
+                flags.storage.include_block_edits = true;
             }
-            Some("--include-world-state") if !options.include_world_state => {
-                options.include_world_state = true;
+            Some("--include-world-state") if !flags.storage.include_world_state => {
+                flags.storage.include_world_state = true;
             }
-            Some("--include-ticking-areas") if !options.include_ticking_areas => {
-                options.include_ticking_areas = true;
+            Some("--include-ticking-areas") if !flags.storage.include_ticking_areas => {
+                flags.storage.include_ticking_areas = true;
             }
-            Some("--player-map") if player_map.is_none() => {
-                player_map = Some(args.next()?);
+            Some("--player-map") if flags.player_map.is_none() => {
+                flags.player_map = Some(args.next()?);
+            }
+            Some("--include-player-inventory") if !flags.include_player_inventory => {
+                flags.include_player_inventory = true;
             }
             _ => return None,
         }
     }
-    Some((options, player_map))
+    (!flags.include_player_inventory || flags.player_map.is_some()).then_some(flags)
 }
 
 #[expect(

@@ -104,11 +104,11 @@ fn projects_pose_xp_and_vitals_only_into_the_selected_native_body()
         &map,
         serde_json::to_vec(&json!([{"source":"player_1", "uuid":uuid}]))?,
     )?;
-    assert_eq!(export_selected(&db, &world, &map)?, 1);
+    assert_eq!(export_selected(&db, &world, &map, None)?, 1);
     let first_update = db
         .try_get(b"player_server_1")?
         .ok_or("missing exported player")?;
-    assert_eq!(export_selected(&db, &world, &map)?, 1);
+    assert_eq!(export_selected(&db, &world, &map, None)?, 1);
     assert_eq!(fs::read(&save_path)?, saved);
     assert_eq!(db.try_get(b"player_1")?.as_deref(), Some(alias.as_slice()));
     assert_eq!(
@@ -190,11 +190,11 @@ fn rejects_named_or_malformed_native_records() -> Result<(), Box<dyn std::error:
     let profile = Profile::read(&saved_profile(uuid), uuid)?;
     let named = native_player("named root")?;
     assert!(
-        matches!(update_record(&named, &profile), Err(error) if error.to_string().contains("unnamed"))
+        matches!(update_record(&named, &profile, None), Err(error) if error.to_string().contains("unnamed"))
     );
     let mut player = native_player("")?;
     player.pop();
-    assert!(update_record(&player, &profile).is_err());
+    assert!(update_record(&player, &profile, None).is_err());
     Ok(())
 }
 
@@ -216,14 +216,14 @@ fn requires_saved_identity_and_unique_mapped_bodies() -> Result<(), Box<dyn std:
         serde_json::to_vec(&json!([{"source":"player_1", "uuid":first}]))?,
     )?;
     assert!(
-        matches!(export_selected(&db, &world, &map), Err(error) if error.to_string().contains("missing Sculith player"))
+        matches!(export_selected(&db, &world, &map, None), Err(error) if error.to_string().contains("missing Sculith player"))
     );
     assert!(!world.exists());
     let mut saved = saved_profile(first);
     saved.put_string("UUID", "invalid".into());
     PlayerDataStorage::new(world.join("players/data"), true).save_player_data(&first, saved)?;
     assert!(
-        matches!(export_selected(&db, &world, &map), Err(error) if error.to_string().contains("invalid or mismatched saved UUID"))
+        matches!(export_selected(&db, &world, &map, None), Err(error) if error.to_string().contains("invalid or mismatched saved UUID"))
     );
     fs::write(
         &map,
@@ -233,7 +233,7 @@ fn requires_saved_identity_and_unique_mapped_bodies() -> Result<(), Box<dyn std:
         ]))?,
     )?;
     assert!(
-        matches!(export_selected(&db, &world, &map), Err(error) if error.to_string().contains("repeated Bedrock player record"))
+        matches!(export_selected(&db, &world, &map, None), Err(error) if error.to_string().contains("repeated Bedrock player record"))
     );
     assert_eq!(
         db.try_get(b"player_server_1")?.as_deref(),

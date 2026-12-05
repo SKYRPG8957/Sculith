@@ -41,6 +41,13 @@ pub struct StorageExportOptions {
     pub include_ticking_areas: bool,
 }
 
+/// Selects the player records and optionally their 36 inventory slots and hotbar selection.
+#[derive(Clone, Copy, Debug)]
+pub struct PlayerExportOptions<'a> {
+    pub player_map: &'a Path,
+    pub include_inventory: bool,
+}
+
 #[derive(Debug)]
 pub struct StorageExportStats {
     pub containers_checked: usize,
@@ -108,12 +115,32 @@ pub fn export_world_with_players(
     options: StorageExportOptions,
     player_map: &Path,
 ) -> Result<(WorldEditsExportStats, usize), Error> {
+    export_world_with_player_options(
+        bedrock_source,
+        sculith_source,
+        destination,
+        options,
+        PlayerExportOptions {
+            player_map,
+            include_inventory: false,
+        },
+    )
+}
+
+/// Applies the selected player export options and reports the number of mapped players.
+pub fn export_world_with_player_options(
+    bedrock_source: &Path,
+    sculith_source: &Path,
+    destination: &Path,
+    options: StorageExportOptions,
+    players: PlayerExportOptions<'_>,
+) -> Result<(WorldEditsExportStats, usize), Error> {
     export_world_copy(
         bedrock_source,
         sculith_source,
         destination,
         options,
-        Some(player_map),
+        Some(players),
     )
 }
 
@@ -122,7 +149,7 @@ fn export_world_copy(
     sculith_source: &Path,
     destination: &Path,
     options: StorageExportOptions,
-    player_map: Option<&Path>,
+    player_options: Option<PlayerExportOptions<'_>>,
 ) -> Result<(WorldEditsExportStats, usize), Error> {
     let template = bedrock_source.canonicalize()?;
     let sculith = sculith_source.canonicalize()?;
@@ -132,8 +159,9 @@ fn export_world_copy(
         return Err(invalid("destination must be outside the Sculith world"));
     }
     let terrain = TerrainRegistry::load()?;
-    let block_states = options
-        .include_block_edits
+    let wants_block_states = options.include_block_edits
+        || player_options.is_some_and(|players| players.include_inventory);
+    let block_states = wants_block_states
         .then(|| DiskBlockStates::load(&terrain))
         .transpose()?;
     let items = storage::read_import_registry(&sculith)?;
@@ -165,17 +193,21 @@ fn export_world_copy(
     let database = output.join("db");
     copy_database(&template.join("db"), &database)?;
     let db = DB::open(database, bedrock_db_options())?;
-    let players_selected = if let Some(map) = player_map {
-        players::export_selected(&db, &sculith, map)?
-    } else {
-        0
-    };
+    let players_selected = player_options.map_or(Ok(0), |options| {
+        let inventory = block_states
+            .as_ref()
+            .filter(|_| options.include_inventory)
+            .map(|blocks| (&terrain, &items, blocks));
+        players::export_selected(&db, &sculith, options.player_map, inventory)
+    })?;
     let mut report = export_columns(
         &db,
         &sculith,
         &terrain,
         &items,
-        block_states.as_ref(),
+        block_states
+            .as_ref()
+            .filter(|_| options.include_block_edits),
         resolve_spawn.then_some(&mut template_info),
     )?;
     if options.include_world_state {

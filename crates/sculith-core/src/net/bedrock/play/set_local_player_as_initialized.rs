@@ -2,6 +2,7 @@
 use super::*;
 use crate::net::bedrock::rejoin_respawn::{self, RejoinPhase};
 use sculith_protocol::bedrock::client::modal_form_request::CModalFormRequest;
+use sculith_protocol::java::client::play::CSetSelectedSlot;
 
 const MAX_JOIN_FORMS: usize = 10;
 const MAX_JOIN_FORM_BYTES: usize = 32_768;
@@ -62,6 +63,9 @@ impl BedrockClient {
         );
         // This is sent when the client has finished loading and rendering the world.
         player.set_client_loaded(true);
+        player.enqueue_set_held_item_packet(&CSetSelectedSlot::new(
+            player.inventory.get_selected_slot() as i8,
+        ));
         // Resend persisted vitals after the client is ready, even if an earlier
         // pre-spawn update already populated the server's change-tracking cache.
         player.send_health();
@@ -79,11 +83,11 @@ impl BedrockClient {
 mod tests {
     use super::*;
     use crate::net::bedrock::{play_input_session, split_raw_packet};
-    use sculith_protocol::{Packet, serial::PacketRead};
+    use sculith_protocol::{Packet, bedrock::client::CPlayerHotbar, serial::PacketRead};
     use serde_json::json;
 
     #[tokio::test]
-    async fn plugin_forms_wait_for_the_correct_spawn_confirmation() {
+    async fn hotbar_and_plugin_forms_wait_for_the_correct_spawn_confirmation() {
         let directory = tempfile::tempdir().unwrap();
         let (_server, world, player, client) = play_input_session(&directory).await;
         let mut outgoing = client
@@ -95,6 +99,7 @@ mod tests {
         let form = |title| json!({"type": "form", "title": title, "buttons": [{"text": "OK"}]});
         let first = client.send_plugin_form(form("첫 화면")).await.unwrap();
         let second = client.send_plugin_form(form("두 번째")).await.unwrap();
+        player.inventory.set_selected_slot(4);
         assert_eq!([first, second], [0, 1]);
         assert!(outgoing.try_recv().is_err());
 
@@ -119,6 +124,7 @@ mod tests {
         client.handle_set_local_player_as_initialized(&player, &initialized);
         assert!(player.has_client_loaded());
         let mut received = Vec::new();
+        let mut hotbar_packets = 0;
         while let Ok(packet) = outgoing.try_recv() {
             let (id, body) = split_raw_packet(&packet.data).unwrap();
             if i32::from(id) == CModalFormRequest::PACKET_ID {
@@ -126,8 +132,12 @@ mod tests {
                 let json: serde_json::Value = serde_json::from_str(&form.form_ui_json).unwrap();
                 assert_eq!(json["elements"][0]["text"], "OK");
                 received.push((form.form_id.0, json["title"].as_str().unwrap().to_owned()));
+            } else if i32::from(id) == CPlayerHotbar::PACKET_ID {
+                assert_eq!(body.as_ref(), [4, 0, 1]);
+                hotbar_packets += 1;
             }
         }
+        assert_eq!(hotbar_packets, 1);
         assert_eq!(
             received,
             [
