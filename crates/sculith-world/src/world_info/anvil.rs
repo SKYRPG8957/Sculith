@@ -18,11 +18,12 @@ use crate::world_info::{
     DataPacks, MAXIMUM_SUPPORTED_LEVEL_VERSION, MAXIMUM_SUPPORTED_WORLD_DATA_VERSION,
     MINIMUM_SUPPORTED_LEVEL_VERSION, MINIMUM_SUPPORTED_WORLD_DATA_VERSION, WorldVersion,
     data_files::{
-        WeatherData, minecraft_data_dir, read_game_rules, read_wandering_trader, read_weather,
-        read_world_clocks, read_world_gen_settings, write_custom_boss_events_stub,
+        WORLD_CLOCKS_FILE, WeatherData, minecraft_data_dir, prepare_overworld_clock_update,
+        read_game_rules, read_wandering_trader, read_weather, read_world_clocks,
+        read_world_gen_settings, replace_metadata_file, write_custom_boss_events_stub,
         write_game_rules, write_random_sequences_stub, write_scheduled_events_stub,
         write_scoreboard_stub, write_stopwatches_stub, write_wandering_trader, write_weather,
-        write_world_clocks, write_world_gen_settings,
+        write_world_gen_settings,
     },
     default_data_packs,
 };
@@ -440,7 +441,7 @@ impl WorldInfoReader for AnvilLevelInfo {
         }
 
         if minecraft_data_dir(level_folder)
-            .join("world_clocks.dat")
+            .join(WORLD_CLOCKS_FILE)
             .exists()
         {
             let clocks = read_world_clocks(level_folder);
@@ -485,6 +486,8 @@ impl WorldInfoWriter for AnvilLevelInfo {
         let mut level_data = info.clone();
         level_data.last_played = since_the_epoch.as_millis() as i64;
         stamp_current_version(&mut level_data);
+        let data_version = level_data.data_version;
+        let clocks = prepare_overworld_clock_update(level_folder, info.day_time, data_version)?;
 
         // ── Write level.dat ───────────────────────────────────────────────────
         let path = level_folder.join(LEVEL_DAT_FILE_NAME);
@@ -507,25 +510,12 @@ impl WorldInfoWriter for AnvilLevelInfo {
         }
         fs::rename(&path_new, &path)?;
 
-        let data_version = level_data.data_version;
-
         // ── Write data/minecraft/*.dat files ─────────────────────────────────
 
         write_game_rules(level_folder, &info.game_rules, data_version)?;
         write_world_gen_settings(level_folder, &info.world_gen_settings, data_version)?;
 
-        // world_clocks.dat – persist the overworld day_time; preserve other
-        let mut clocks = read_world_clocks(level_folder);
-        clocks.data_version = data_version;
-        clocks
-            .clocks
-            .entry("minecraft:overworld".to_string())
-            .and_modify(|c| c.total_ticks = info.day_time)
-            .or_insert(crate::world_info::data_files::DimensionClock {
-                total_ticks: info.day_time,
-            });
-
-        write_world_clocks(level_folder, &clocks)?;
+        replace_metadata_file(level_folder, WORLD_CLOCKS_FILE, clocks)?;
 
         // weather.dat
         let mut weather = info
@@ -1247,5 +1237,69 @@ mod test {
         let loaded_wt = crate::world_info::data_files::read_wandering_trader(temp_dir.path());
         assert_eq!(loaded_wt.spawn_delay, 24000);
         assert_eq!(loaded_wt.spawn_chance, 25);
+    }
+
+    #[test]
+    fn anvil_save_preserves_full_java_clock_records() -> Result<(), Box<dyn std::error::Error>> {
+        use crate::world_info::{clock::WorldClockSnapshot, data_files::read_java_clock_snapshots};
+
+        let folder = tempfile::tempdir()?;
+        let level = folder.path();
+        let mut info = LevelData::default_with_preset(Seed(100), "flat");
+        AnvilLevelInfo.write_world_info(&info, level)?;
+        let clock_path = minecraft_data_dir(level).join(WORLD_CLOCKS_FILE);
+
+        let mut overworld = NbtCompound::new();
+        overworld.put_long("total_ticks", 4_150);
+        overworld.put_float("partial_tick", 0.25);
+        overworld.put_float("rate", 2.5);
+        overworld.put_bool("paused", true);
+        overworld.put_string("profile_note", "kept");
+        let mut end = NbtCompound::new();
+        end.put_long("total_ticks", 63_500);
+        end.put_float("partial_tick", 0.75);
+        end.put_float("rate", 0.5);
+        let mut data = NbtCompound::new();
+        data.put_compound("minecraft:overworld", overworld.clone());
+        data.put_compound("minecraft:the_end", end.clone());
+        data.put_compound("custom:dawn", end.clone());
+        let mut clocks = NbtCompound::new();
+        clocks.put_compound("data", data);
+        clocks.put_string("clock_metadata", "kept");
+        write_gzip_compound_tag(clocks, File::create(&clock_path)?)?;
+
+        info.day_time = 8_221;
+        AnvilLevelInfo.write_world_info(&info, level)?;
+        let saved = read_gzip_compound_tag(File::open(&clock_path)?)?;
+        assert_eq!(saved.get_string("clock_metadata"), Some("kept"));
+        let data = saved
+            .get_compound("data")
+            .ok_or_else(|| std::io::Error::other("Missing saved Java clock map"))?;
+        overworld.put_long("total_ticks", info.day_time);
+        assert_eq!(data.get_compound("minecraft:overworld"), Some(&overworld));
+        assert_eq!(data.get_compound("minecraft:the_end"), Some(&end));
+        assert_eq!(data.get_compound("custom:dawn"), Some(&end));
+        assert_eq!(
+            read_java_clock_snapshots(level).get("minecraft:overworld"),
+            Some(&WorldClockSnapshot {
+                time_of_day: info.day_time,
+                partial_tick: 0.25,
+                rate: 2.5,
+                paused: true,
+                ..WorldClockSnapshot::default()
+            })
+        );
+
+        let mut unrecognized = NbtCompound::new();
+        unrecognized.put_string("data", "unknown clock format");
+        write_gzip_compound_tag(unrecognized, File::create(&clock_path)?)?;
+        let unsupported_bytes = fs::read(&clock_path)?;
+        let level_dat = level.join(LEVEL_DAT_FILE_NAME);
+        let level_bytes = fs::read(&level_dat)?;
+        info.day_time = 9_150;
+        assert!(AnvilLevelInfo.write_world_info(&info, level).is_err());
+        assert_eq!(fs::read(&clock_path)?, unsupported_bytes);
+        assert_eq!(fs::read(&level_dat)?, level_bytes);
+        Ok(())
     }
 }

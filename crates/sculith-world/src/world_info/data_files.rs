@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     fs::{self, File},
     io::{self, BufWriter},
     path::{Path, PathBuf},
@@ -10,6 +11,10 @@ use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 use crate::world_info::{WorldGenSettings, WorldInfoError};
+
+use super::clock::WorldClockSnapshot;
+
+pub(super) const WORLD_CLOCKS_FILE: &str = "world_clocks.dat";
 
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
 pub struct DataFileRoot<T> {
@@ -128,7 +133,7 @@ pub fn ensure_minecraft_data_dir(level_folder: &Path) -> Result<PathBuf, WorldIn
     Ok(dir)
 }
 
-fn replace_metadata_file(
+pub(super) fn replace_metadata_file(
     level_folder: &Path,
     name: &str,
     root: NbtCompound,
@@ -506,52 +511,112 @@ pub fn write_game_rules(
     )
 }
 
-pub fn read_world_clocks(level_folder: &Path) -> WorldClocksData {
-    let path = minecraft_data_dir(level_folder).join("world_clocks.dat");
-    if !path.exists() {
-        return WorldClocksData::default();
-    }
-
+fn read_world_clocks_nbt(level_folder: &Path) -> Result<NbtCompound, WorldInfoError> {
+    let path = minecraft_data_dir(level_folder).join(WORLD_CLOCKS_FILE);
     match File::open(&path) {
-        Ok(f) => match read_gzip_compound_tag(f) {
-            Ok(compound) => world_clocks_from_nbt(&compound),
-            Err(e) => {
-                warn!("Failed to parse world_clocks.dat: {e}");
-                WorldClocksData::default()
-            }
-        },
-        Err(e) => {
-            warn!("Failed to open world_clocks.dat: {e}");
-            WorldClocksData::default()
-        }
+        Ok(file) => read_gzip_compound_tag(file).map_err(|error| {
+            WorldInfoError::DeserializationError(format!("{}: {error}", path.display()))
+        }),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(NbtCompound::new()),
+        Err(error) => Err(error.into()),
     }
 }
 
-fn world_clocks_from_nbt(root: &NbtCompound) -> WorldClocksData {
-    let mut result = WorldClocksData::default();
+fn load_world_clocks_nbt(level_folder: &Path) -> NbtCompound {
+    read_world_clocks_nbt(level_folder).unwrap_or_else(|error| {
+        warn!(world = %level_folder.display(), "Failed to read {WORLD_CLOCKS_FILE}: {error}");
+        NbtCompound::new()
+    })
+}
 
-    let Some(inner) = root.get_compound("data") else {
-        return result;
+fn clock_records(root: &NbtCompound) -> impl Iterator<Item = (&str, &NbtCompound)> {
+    root.get_compound("data")
+        .into_iter()
+        .flat_map(|data| &data.child_tags)
+        .filter_map(|(name, tag)| match tag {
+            NbtTag::Compound(clock) if name.as_ref() != "DataVersion" => {
+                Some((name.as_ref(), clock))
+            }
+            _ => None,
+        })
+}
+
+pub fn read_world_clocks(level_folder: &Path) -> WorldClocksData {
+    let root = load_world_clocks_nbt(level_folder);
+    let Some(data) = root.get_compound("data") else {
+        return WorldClocksData::default();
     };
-
-    result.data_version = root
-        .get_int("DataVersion")
-        .or_else(|| inner.get_int("DataVersion"))
-        .unwrap_or(0);
-
-    for (key, tag) in &inner.child_tags {
-        if key.as_ref() == "DataVersion" {
-            continue;
-        }
-        if let NbtTag::Compound(dim_compound) = tag {
-            let total_ticks = dim_compound.get_long("total_ticks").unwrap_or(0);
-            result
-                .clocks
-                .insert(key.to_string(), DimensionClock { total_ticks });
-        }
+    WorldClocksData {
+        clocks: clock_records(&root)
+            .map(|(name, clock)| {
+                let total_ticks = clock.get_long("total_ticks").unwrap_or_default();
+                (name.to_owned(), DimensionClock { total_ticks })
+            })
+            .collect(),
+        data_version: root
+            .get_int("DataVersion")
+            .or_else(|| data.get_int("DataVersion"))
+            .unwrap_or_default(),
     }
+}
 
-    result
+/// Read a Java save's clock profiles. The elapsed game time comes from level.dat.
+pub fn read_java_clock_snapshots(level_folder: &Path) -> HashMap<String, WorldClockSnapshot> {
+    let root = load_world_clocks_nbt(level_folder);
+    clock_records(&root)
+        .map(|(name, clock)| {
+            let partial_tick = clock
+                .get_float("partial_tick")
+                .filter(|phase| (0.0..1.0).contains(phase))
+                .unwrap_or_default();
+            // Larger rates cannot keep a normalized phase in the tick accumulator.
+            let rate = clock
+                .get_float("rate")
+                .filter(|rate| *rate > 0.0 && *rate < i32::MAX as f32)
+                .unwrap_or(1.0);
+            (
+                name.to_owned(),
+                WorldClockSnapshot {
+                    time_of_day: clock.get_long("total_ticks").unwrap_or_default(),
+                    partial_tick,
+                    rate,
+                    paused: clock.get_bool("paused").unwrap_or(false),
+                    ..WorldClockSnapshot::default()
+                },
+            )
+        })
+        .collect()
+}
+
+pub(super) fn prepare_overworld_clock_update(
+    level_folder: &Path,
+    total_ticks: i64,
+    data_version: i32,
+) -> Result<NbtCompound, WorldInfoError> {
+    let mut root = read_world_clocks_nbt(level_folder)?;
+    let data = root
+        .child_tags
+        .entry("data".into())
+        .or_insert_with(|| NbtTag::Compound(NbtCompound::new()));
+    let NbtTag::Compound(data) = data else {
+        return Err(WorldInfoError::DeserializationError(format!(
+            "{WORLD_CLOCKS_FILE} does not contain a clock map in {}",
+            level_folder.display()
+        )));
+    };
+    let clock = data
+        .child_tags
+        .entry("minecraft:overworld".into())
+        .or_insert_with(|| NbtTag::Compound(NbtCompound::new()));
+    let NbtTag::Compound(clock) = clock else {
+        return Err(WorldInfoError::DeserializationError(format!(
+            "{WORLD_CLOCKS_FILE} has an invalid Overworld clock in {}",
+            level_folder.display()
+        )));
+    };
+    clock.put_long("total_ticks", total_ticks);
+    root.put_int("DataVersion", data_version);
+    Ok(root)
 }
 
 pub fn write_world_clocks(
@@ -568,7 +633,7 @@ pub fn write_world_clocks(
     root.put_int("DataVersion", clocks.data_version);
     root.put_compound("data", inner);
 
-    replace_metadata_file(level_folder, "world_clocks.dat", root)
+    replace_metadata_file(level_folder, WORLD_CLOCKS_FILE, root)
 }
 
 pub fn read_wandering_trader(level_folder: &Path) -> WanderingTraderData {

@@ -50,7 +50,7 @@ use sculith_world::world_info::anvil::{
     AnvilLevelInfo, LEVEL_DAT_BACKUP_FILE_NAME, LEVEL_DAT_FILE_NAME,
 };
 use sculith_world::world_info::clock::WorldClockSnapshot;
-use sculith_world::world_info::data_files::read_world_clocks;
+use sculith_world::world_info::data_files::read_java_clock_snapshots;
 use sculith_world::world_info::{
     GeneratorSettings, LevelData, WorldInfoError, WorldInfoReader, WorldInfoWriter,
 };
@@ -451,11 +451,15 @@ impl Server {
             )))
         })?;
 
-        let legacy_game_time = if saved_dimensions.iter().any(|(clock, _)| clock.is_none()) {
-            AnvilLevelInfo::read_game_time(&world_path)?
-        } else {
-            0
-        };
+        let (java_clocks, legacy_game_time) =
+            if saved_dimensions.iter().any(|(clock, _)| clock.is_none()) {
+                (
+                    read_java_clock_snapshots(&world_path),
+                    AnvilLevelInfo::read_game_time(&world_path)?,
+                )
+            } else {
+                (Default::default(), 0)
+            };
 
         let mut level_info = level_info;
         if basic_config.hardcore {
@@ -627,7 +631,6 @@ impl Server {
             });
         }
 
-        let legacy_clocks = read_world_clocks(&world_path);
         let mut worlds_vec = Vec::new();
         for (dim, (clock, scoreboard)) in server.dimensions.iter().zip(saved_dimensions) {
             info!(
@@ -637,21 +640,12 @@ impl Server {
                     .to_pretty_console()
             );
             let clock = clock.unwrap_or_else(|| {
-                let time_of_day = legacy_clocks.clocks.get(dim.minecraft_name).map_or_else(
-                    || {
-                        if dim.minecraft_name == Dimension::OVERWORLD.minecraft_name {
-                            server.level_info.load().day_time
-                        } else {
-                            0
-                        }
-                    },
-                    |clock| clock.total_ticks,
-                );
-                WorldClockSnapshot {
-                    time_of_day,
-                    world_age: legacy_game_time,
-                    ..WorldClockSnapshot::default()
-                }
+                world_metadata::java_clock_fallback(
+                    &java_clocks,
+                    dim,
+                    server.level_info.load().day_time,
+                    legacy_game_time,
+                )
             });
             worlds_vec.push(server.open_world(
                 world_path.clone(),
@@ -820,22 +814,12 @@ impl Server {
         let clock = if let Some(clock) = saved_clock {
             clock
         } else {
-            let legacy = read_world_clocks(&world_path);
-            let time_of_day = legacy.clocks.get(dimension.minecraft_name).map_or_else(
-                || {
-                    if dimension.minecraft_name == Dimension::OVERWORLD.minecraft_name {
-                        level_info.load().day_time
-                    } else {
-                        0
-                    }
-                },
-                |clock| clock.total_ticks,
-            );
-            WorldClockSnapshot {
-                time_of_day,
-                world_age: AnvilLevelInfo::read_game_time(&world_path)?,
-                ..WorldClockSnapshot::default()
-            }
+            world_metadata::java_clock_fallback(
+                &read_java_clock_snapshots(&world_path),
+                &dimension,
+                level_info.load().day_time,
+                AnvilLevelInfo::read_game_time(&world_path)?,
+            )
         };
         let world = self.open_world(
             world_path.clone(),
