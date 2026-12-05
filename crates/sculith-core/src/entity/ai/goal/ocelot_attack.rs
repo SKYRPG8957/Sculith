@@ -139,22 +139,23 @@ impl Goal for OcelotAttackGoal {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
+    use sculith_data::dimension::Dimension;
     use sculith_data::entity::EntityType;
     use sculith_util::math::vector3::Vector3;
 
     use super::OcelotAttackGoal;
-    use crate::entity::ai::{
-        goal::goal_selector::GoalSelector, pathfinder::NavigatorGoal, test_support::world,
-    };
+    use crate::entity::ai::{goal::goal_selector::GoalSelector, pathfinder::NavigatorGoal};
     use crate::entity::r#type::from_type;
+    use crate::net::bedrock::play_input_session;
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn feline_pursuit_stops_when_prey_moves_to_another_world()
     -> Result<(), Box<dyn std::error::Error>> {
-        let source_folder = tempfile::tempdir()?;
-        let destination_folder = tempfile::tempdir()?;
-        let source = world(&source_folder);
-        let destination = world(&destination_folder);
+        let folder = tempfile::tempdir()?;
+        let (server, source, _, client) = play_input_session(&folder).await;
+        let destination = server.try_create_world("arena".into(), Dimension::OVERWORLD)?;
         assert_eq!(source.dimension, destination.dimension);
         assert_ne!(source.uuid, destination.uuid);
 
@@ -212,8 +213,10 @@ mod tests {
             assert!(health.load() < original_health);
         }
 
-        source.level.shutdown().await;
+        source.players.store(Arc::default());
+        client.close().await;
         destination.level.shutdown().await;
+        source.level.shutdown().await;
         Ok(())
     }
 }
