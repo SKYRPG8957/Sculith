@@ -50,9 +50,14 @@ impl PlayerDataStorage {
             );
         }
 
+        Self::without_creating_directory(path, enabled)
+    }
+
+    /// Opens a player store without creating its directory for offline reads.
+    pub(crate) const fn without_creating_directory(data_path: PathBuf, save_enabled: bool) -> Self {
         Self {
-            data_path: path,
-            save_enabled: enabled,
+            data_path,
+            save_enabled,
             access: Mutex::new(()),
         }
     }

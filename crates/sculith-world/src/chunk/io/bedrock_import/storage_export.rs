@@ -18,7 +18,7 @@ use super::{
     AnvilLevelInfo, AnvilRegion, BLOCK_ENTITY, ChunkData, DB, Error, GeneratorPolicy, ImportStats,
     MAX_TABLE_BLOCK_BYTES, RegionFile, SavedDimension, TerrainSource, automatic_spawn_column,
     bedrock_db_options, copy_database, ensure_absent, index_chunks, invalid, new_destination,
-    read_level, region_chunk_index,
+    players, read_level, region_chunk_index,
     storage::{self, SLOTS, StorageItemRegistry},
     terrain::{DiskBlockStates, TerrainRegistry, export_column_blocks},
     ticking_areas, update_spawn_height, use_default_spawn_height, world_state,
@@ -96,6 +96,34 @@ pub fn export_world(
     destination: &Path,
     options: StorageExportOptions,
 ) -> Result<WorldEditsExportStats, Error> {
+    export_world_copy(bedrock_source, sculith_source, destination, options, None)
+        .map(|(report, _)| report)
+}
+
+/// Updates explicitly mapped player state in the template copy and reports the number of players.
+pub fn export_world_with_players(
+    bedrock_source: &Path,
+    sculith_source: &Path,
+    destination: &Path,
+    options: StorageExportOptions,
+    player_map: &Path,
+) -> Result<(WorldEditsExportStats, usize), Error> {
+    export_world_copy(
+        bedrock_source,
+        sculith_source,
+        destination,
+        options,
+        Some(player_map),
+    )
+}
+
+fn export_world_copy(
+    bedrock_source: &Path,
+    sculith_source: &Path,
+    destination: &Path,
+    options: StorageExportOptions,
+    player_map: Option<&Path>,
+) -> Result<(WorldEditsExportStats, usize), Error> {
     let template = bedrock_source.canonicalize()?;
     let sculith = sculith_source.canonicalize()?;
     crate::data::checkpoint::SaveCheckpoint::require_materialized(&sculith)?;
@@ -137,6 +165,11 @@ pub fn export_world(
     let database = output.join("db");
     copy_database(&template.join("db"), &database)?;
     let db = DB::open(database, bedrock_db_options())?;
+    let players_selected = if let Some(map) = player_map {
+        players::export_selected(&db, &sculith, map)?
+    } else {
+        0
+    };
     let mut report = export_columns(
         &db,
         &sculith,
@@ -158,6 +191,7 @@ pub fn export_world(
         && !options.include_world_state
         && !options.include_ticking_areas
         && report.storage.containers_checked == 0
+        && players_selected == 0
     {
         return Err(invalid(
             "the Bedrock world contains no supported storage containers",
@@ -166,7 +200,7 @@ pub fn export_world(
     db.close()?;
     ensure_absent(&destination)?;
     fs::rename(output, destination)?;
-    Ok(report)
+    Ok((report, players_selected))
 }
 
 fn export_columns(

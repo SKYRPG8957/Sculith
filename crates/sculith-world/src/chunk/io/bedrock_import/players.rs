@@ -23,6 +23,9 @@ use crate::{
     world_info::MAXIMUM_SUPPORTED_WORLD_DATA_VERSION,
 };
 
+mod export;
+pub(super) use export::export_selected;
+
 const SERVER_PREFIX: &str = "player_server_";
 const MAX_MAP_BYTES: u64 = 1024 * 1024;
 const MAX_PLAYER_BYTES: usize = 256 * 1024;
@@ -33,6 +36,12 @@ const INHERIT_WORLD_GAME_MODE: i32 = 5;
 struct PlayerLink {
     source: String,
     uuid: Uuid,
+}
+
+struct ResolvedPlayerLink {
+    source: String,
+    uuid: Uuid,
+    record_key: String,
 }
 
 pub(super) fn source_key(key: &[u8]) -> Option<&str> {
@@ -59,6 +68,25 @@ pub(super) fn read_selected(
     let Some(map) = map else {
         return Ok(BTreeMap::new());
     };
+    let (links, native_records) = resolve_links(db, map)?;
+    let mut imported = BTreeMap::new();
+    for ResolvedPlayerLink {
+        source,
+        uuid,
+        record_key,
+    } in links
+    {
+        let saved = load(db, &record_key, |field| field != "internalComponents")?;
+        let record = convert(&saved, uuid, default_game_type, terrain, items)
+            .map_err(|reason| invalid(format!("player {source:?}: {reason}")))?;
+        imported.insert(uuid, record);
+    }
+    stats.players_imported = imported.len();
+    stats.other_records_excluded = stats.other_records_excluded.saturating_sub(native_records);
+    Ok(imported)
+}
+
+fn resolve_links(db: &DB, map: &Path) -> Result<(Vec<ResolvedPlayerLink>, usize), Error> {
     let mut bytes = Vec::new();
     File::open(map)?
         .take(MAX_MAP_BYTES + 1)
@@ -68,7 +96,8 @@ pub(super) fn read_selected(
     }
     let links: Vec<PlayerLink> = serde_json::from_slice(&bytes)
         .map_err(|error| invalid(format!("invalid Bedrock player map: {error}")))?;
-    let mut imported = BTreeMap::new();
+    let mut resolved = Vec::with_capacity(links.len());
+    let mut uuids = BTreeSet::new();
     let mut visited = BTreeSet::new();
     for PlayerLink { source, uuid } in links {
         if source_key(source.as_bytes()).is_none() {
@@ -76,7 +105,7 @@ pub(super) fn read_selected(
                 "invalid Bedrock player record key {source:?}"
             )));
         }
-        if uuid.is_nil() || imported.contains_key(&uuid) {
+        if uuid.is_nil() || !uuids.insert(uuid) {
             return Err(invalid(format!(
                 "invalid or repeated destination player UUID {uuid}"
             )));
@@ -98,14 +127,13 @@ pub(super) fn read_selected(
             )));
         }
         visited.insert(source.clone());
-        let saved = load(db, &record_key, |field| field != "internalComponents")?;
-        let record = convert(&saved, uuid, default_game_type, terrain, items)
-            .map_err(|reason| invalid(format!("player {source:?}: {reason}")))?;
-        imported.insert(uuid, record);
+        resolved.push(ResolvedPlayerLink {
+            source,
+            uuid,
+            record_key,
+        });
     }
-    stats.players_imported = imported.len();
-    stats.other_records_excluded = stats.other_records_excluded.saturating_sub(visited.len());
-    Ok(imported)
+    Ok((resolved, visited.len()))
 }
 
 pub(super) fn write_selected(
@@ -121,10 +149,13 @@ pub(super) fn write_selected(
 }
 
 fn load(db: &DB, key: &str, include: impl Fn(&str) -> bool) -> Result<NbtCompound, Error> {
-    let bytes = db
-        .try_get(key.as_bytes())?
-        .ok_or_else(|| invalid(format!("missing Bedrock player record {key:?}")))?;
+    let bytes = load_bytes(db, key)?;
     read_record(&bytes, MAX_PLAYER_BYTES, "player", include)
+}
+
+fn load_bytes(db: &DB, key: &str) -> Result<Vec<u8>, Error> {
+    db.try_get(key.as_bytes())?
+        .ok_or_else(|| invalid(format!("missing Bedrock player record {key:?}")))
 }
 
 fn convert(
@@ -149,12 +180,7 @@ fn convert(
     if saved.get_bool("Sleeping") == Some(true) || saved.get_bool("Sitting") == Some(true) {
         return Err("sleeping or seated players are unsupported".into());
     }
-    let [x, eye, z] = finite_floats(saved, "Pos").ok_or("invalid player position")?;
-    let y = f64::from(eye) - f64::from(EntityType::PLAYER.eye_height);
-    let limit = (CHUNK_COORDINATE_LIMIT * 16) as f32;
-    if x.abs() >= limit || z.abs() >= limit || y < f64::from(i32::MIN) || y > f64::from(i32::MAX) {
-        return Err("player position is outside the supported coordinate range".into());
-    }
+    let position = position_as_feet(finite_floats(saved, "Pos").ok_or("invalid player position")?)?;
     let yaw_pitch = finite_floats::<2>(saved, "Rotation").ok_or("invalid player rotation")?;
     let (game_type, mode_error) = match saved.get_int("PlayerGameMode") {
         Some(INHERIT_WORLD_GAME_MODE) => (
@@ -176,10 +202,7 @@ fn convert(
     record.put_bool("HasPlayedBefore", true);
     record.put_string("Dimension", dimension.target().minecraft_name.to_owned());
     record.put_int("playerGameType", mode as i32);
-    record.put_list(
-        "Pos",
-        [f64::from(x), y, f64::from(z)].map(NbtTag::Double).into(),
-    );
+    record.put_list("Pos", position.map(NbtTag::Double).into());
     record.put_list("Rotation", yaw_pitch.map(NbtTag::Float).into());
     if saved.has("Motion") {
         let motion = finite_floats::<3>(saved, "Motion").ok_or("invalid player motion")?;
@@ -195,20 +218,25 @@ fn convert(
     Ok(record)
 }
 
+fn position_as_feet([x, eye, z]: [f32; 3]) -> Result<[f64; 3], String> {
+    let y = f64::from(eye) - f64::from(EntityType::PLAYER.eye_height);
+    let limit = (CHUNK_COORDINATE_LIMIT * 16) as f32;
+    if !x.is_finite()
+        || !z.is_finite()
+        || x.abs() >= limit
+        || z.abs() >= limit
+        || !(f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&y)
+    {
+        return Err("player position is outside the supported coordinate range".into());
+    }
+    Ok([f64::from(x), y, f64::from(z)])
+}
+
 fn copy_experience(saved: &NbtCompound, record: &mut NbtCompound) -> Result<(), String> {
-    let level = saved
-        .get_int("PlayerLevel")
-        .filter(|level| (0..=i32::MAX.isqrt()).contains(level))
-        .ok_or("invalid experience level")?;
-    let progress = saved
-        .get_float("PlayerLevelProgress")
-        .filter(|progress| (0.0..1.0).contains(progress))
-        .ok_or("invalid experience progress")?;
-    let points = (progress * experience::points_in_level(level) as f32).round() as i32;
-    let total = experience::points_to_level(level)
-        .checked_add(points)
-        .filter(|total| *total < i32::MAX)
-        .ok_or("experience total exceeds the supported range")?;
+    let (level, progress, total) = checked_experience(
+        saved.get_int("PlayerLevel"),
+        saved.get_float("PlayerLevelProgress"),
+    )?;
     record.put_int("XpLevel", level);
     record.put_float("XpP", progress);
     record.put_int("XpTotal", total);
@@ -216,6 +244,24 @@ fn copy_experience(saved: &NbtCompound, record: &mut NbtCompound) -> Result<(), 
         record.put_int("XpSeed", seed);
     }
     Ok(())
+}
+
+fn checked_experience(
+    level: Option<i32>,
+    progress: Option<f32>,
+) -> Result<(i32, f32, i32), String> {
+    let level = level
+        .filter(|level| (0..=i32::MAX.isqrt()).contains(level))
+        .ok_or("invalid experience level")?;
+    let progress = progress
+        .filter(|progress| (0.0..1.0).contains(progress))
+        .ok_or("invalid experience progress")?;
+    let points = (progress * experience::points_in_level(level) as f32).round() as i32;
+    let total = experience::points_to_level(level)
+        .checked_add(points)
+        .filter(|total| *total < i32::MAX)
+        .ok_or("experience total exceeds the supported range")?;
+    Ok((level, progress, total))
 }
 
 fn copy_respawn(saved: &NbtCompound, record: &mut NbtCompound) -> Result<(), String> {

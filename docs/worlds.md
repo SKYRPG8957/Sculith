@@ -107,3 +107,18 @@ Add `--include-world-state` to copy the saved difficulty, time of day, weather,
 supported game rules, and changed Overworld spawn coordinates to the exported
 world. The template keeps automatic spawn height when the saved spawn position
 still matches the imported position.
+
+Reuse the import player map to copy selected player state into the template.
+Each `source` identifies an existing Bedrock player record and `uuid` selects
+the saved Sculith player.
+
+```sh
+sculith --export-bedrock-storage bedrock-copy world bedrock-export --player-map players.json
+```
+
+This copies the dimension, position, and facing of living players in the primary
+world's Overworld, Nether, or End, along with health, hunger, saturation,
+exhaustion, and experience level and progress. Bedrock position precision and
+attribute limits apply. The export keeps the template's player identities,
+inventories, game modes, and respawn points. A missing player record or an
+unsupported value leaves the destination unpublished.

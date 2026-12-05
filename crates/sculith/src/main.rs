@@ -11,7 +11,7 @@ use sculith_world::{
     CURRENT_BEDROCK_MC_PROTOCOL, CURRENT_BEDROCK_MC_VERSION,
     chunk::io::bedrock_import::{
         GeneratorPolicy, ImportOptions, ImportStats, StorageExportOptions, export_world,
-        import_world, inspect_world,
+        export_world_with_players, import_world, inspect_world,
     },
 };
 use std::{
@@ -617,20 +617,27 @@ fn export_bedrock_command(mut args: impl Iterator<Item = OsString>) -> i32 {
     let shared = args.next();
     let destination = args.next();
     let options = parse_bedrock_export_options(args);
-    let (Some(template), Some(shared), Some(destination), Some(options)) =
+    let (Some(template), Some(shared), Some(destination), Some((options, player_map))) =
         (template, shared, destination, options)
     else {
         eprintln!(
             "Run sculith --export-bedrock-storage BEDROCK_TEMPLATE SCULITH_WORLD DESTINATION \
-             [--include-block-edits] [--include-world-state] [--include-ticking-areas]"
+             [--include-block-edits] [--include-world-state] [--include-ticking-areas] \
+             [--player-map FILE]"
         );
         return 2;
     };
     let destination = Path::new(&destination);
     let template = Path::new(&template);
     let shared = Path::new(&shared);
-    match export_world(template, shared, destination, options) {
-        Ok(report) => {
+    let result = if let Some(map) = player_map {
+        export_world_with_players(template, shared, destination, options, Path::new(&map))
+            .map(|(report, players)| (report, Some(players)))
+    } else {
+        export_world(template, shared, destination, options).map(|report| (report, None))
+    };
+    match result {
+        Ok((report, players)) => {
             let stats = report.storage;
             println!(
                 "Updated {} of {} supported storage inventories in {}.",
@@ -650,6 +657,9 @@ fn export_bedrock_command(mut args: impl Iterator<Item = OsString>) -> i32 {
             if let Some(areas) = report.ticking_areas_written {
                 println!("Wrote {areas} ticking areas.");
             }
+            if let Some(players) = players {
+                println!("Updated {players} selected players.");
+            }
             print_block_entity_examples(&stats.preserved, "Preserved");
             0
         }
@@ -661,10 +671,11 @@ fn export_bedrock_command(mut args: impl Iterator<Item = OsString>) -> i32 {
 }
 
 fn parse_bedrock_export_options(
-    args: impl Iterator<Item = OsString>,
-) -> Option<StorageExportOptions> {
+    mut args: impl Iterator<Item = OsString>,
+) -> Option<(StorageExportOptions, Option<OsString>)> {
     let mut options = StorageExportOptions::default();
-    for flag in args {
+    let mut player_map = None;
+    while let Some(flag) = args.next() {
         match flag.to_str() {
             Some("--include-block-edits") if !options.include_block_edits => {
                 options.include_block_edits = true;
@@ -675,10 +686,13 @@ fn parse_bedrock_export_options(
             Some("--include-ticking-areas") if !options.include_ticking_areas => {
                 options.include_ticking_areas = true;
             }
+            Some("--player-map") if player_map.is_none() => {
+                player_map = Some(args.next()?);
+            }
             _ => return None,
         }
     }
-    Some(options)
+    Some((options, player_map))
 }
 
 #[expect(

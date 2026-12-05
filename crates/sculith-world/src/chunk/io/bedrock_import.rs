@@ -63,7 +63,7 @@ mod world_state;
 
 pub use storage_export::{
     StorageExportOptions, StorageExportStats, WorldEditsExportStats, export_storage, export_world,
-    export_world_edits,
+    export_world_edits, export_world_with_players,
 };
 
 const OVERWORLD: Dimension = Dimension::OVERWORLD;
