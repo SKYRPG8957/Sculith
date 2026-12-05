@@ -630,12 +630,13 @@ fn export_bedrock_command(mut args: impl Iterator<Item = OsString>) -> i32 {
     let destination = Path::new(&destination);
     let template = Path::new(&template);
     let shared = Path::new(&shared);
-    let result = if let Some(map) = player_map {
-        export_world_with_players(template, shared, destination, options, Path::new(&map))
-            .map(|(report, players)| (report, Some(players)))
-    } else {
-        export_world(template, shared, destination, options).map(|report| (report, None))
-    };
+    let result = player_map.map_or_else(
+        || export_world(template, shared, destination, options).map(|report| (report, None)),
+        |map| {
+            export_world_with_players(template, shared, destination, options, Path::new(&map))
+                .map(|(report, players)| (report, Some(players)))
+        },
+    );
     match result {
         Ok((report, players)) => {
             let stats = report.storage;
