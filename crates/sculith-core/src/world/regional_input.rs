@@ -41,17 +41,23 @@ bitflags::bitflags! {
 
 type ReadyConnections = FxHashMap<u64, (Weak<Player>, RegionalWork)>;
 
+#[derive(Default)]
+struct ReadyLists {
+    waiting: ReadyConnections,
+    spare: ReadyConnections,
+}
+
 /// Ready connections for an active extent; the ordered packets stay with the player.
-pub(super) struct RegionalInput(Mutex<Option<ReadyConnections>>);
+pub(super) struct RegionalInput(Mutex<Option<ReadyLists>>);
 
 impl Default for RegionalInput {
     fn default() -> Self {
-        Self(Mutex::new(Some(FxHashMap::default())))
+        Self(Mutex::new(Some(ReadyLists::default())))
     }
 }
 
 impl RegionalInput {
-    fn ready(&self) -> MutexGuard<'_, Option<ReadyConnections>> {
+    fn ready(&self) -> MutexGuard<'_, Option<ReadyLists>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -61,6 +67,7 @@ impl RegionalInput {
             return false;
         };
         ready
+            .waiting
             .entry(id)
             .and_modify(|(_, waiting)| *waiting |= work)
             .or_insert_with(|| (Arc::downgrade(player), work));
@@ -68,7 +75,9 @@ impl RegionalInput {
     }
 
     fn retire(&self) -> ReadyConnections {
-        self.ready().take().unwrap_or_default()
+        self.ready()
+            .take()
+            .map_or_else(ReadyConnections::default, |ready| ready.waiting)
     }
 
     pub(super) fn is_retired(&self) -> bool {
@@ -77,15 +86,26 @@ impl RegionalInput {
 
     fn remove(&self, id: u64) {
         if let Some(ready) = self.ready().as_mut() {
-            ready.remove(&id);
+            ready.waiting.remove(&id);
         }
     }
 
-    fn take_ready(&self) -> ReadyConnections {
-        self.ready()
-            .as_mut()
-            .map(std::mem::take)
-            .unwrap_or_default()
+    fn take_ready(&self) -> Option<ReadyConnections> {
+        let mut queue = self.ready();
+        let ready = queue.as_mut()?;
+        if ready.waiting.is_empty() {
+            return None;
+        }
+        // Offers arriving during this drain go into the other map.
+        let spare = std::mem::take(&mut ready.spare);
+        Some(std::mem::replace(&mut ready.waiting, spare))
+    }
+
+    fn recycle_ready(&self, mut drained: ReadyConnections) {
+        drained.clear();
+        if let Some(ready) = self.ready().as_mut() {
+            ready.spare = drained;
+        }
     }
 
     #[expect(
@@ -100,16 +120,16 @@ impl RegionalInput {
         deadline: TickDeadline,
         owns: &impl Fn(Vector2<i32>) -> bool,
     ) -> Vec<Arc<Player>> {
-        let ready = self.take_ready();
-        if ready.is_empty() {
+        let Some(mut ready) = self.take_ready() else {
             return Vec::new();
-        }
+        };
         let Some(_native) = server.plugin_manager.try_without_native_code() else {
+            self.recycle_ready(ready);
             return Vec::new();
         };
         let mut moved = Vec::new();
         let mut java_recipients = FxHashMap::default();
-        for (id, (player, work)) in ready {
+        for (id, (player, work)) in ready.drain() {
             let Some(player) = player.upgrade() else {
                 continue;
             };
@@ -236,6 +256,7 @@ impl RegionalInput {
                 player.world().offer_regional_work(id, &player, pending);
             }
         }
+        self.recycle_ready(ready);
         EntityTracker::flush_regional_java_packets(java_recipients);
         moved
     }
@@ -756,6 +777,49 @@ mod tests {
     use crate::net::bedrock::play_input_session;
     use sculith_util::math::vector3::Vector3;
     use std::time::{Duration, Instant};
+
+    #[tokio::test]
+    async fn regional_ready_map_reuses_capacity_and_preserves_new_offers() {
+        let directory = tempfile::tempdir().unwrap();
+        let (_server, world, player, client) = play_input_session(&directory).await;
+        let input = RegionalInput::default();
+        for id in 0..24 {
+            assert!(input.offer(id, &player, RegionalWork::INPUT));
+        }
+        let first = input.take_ready().unwrap();
+        let capacity = first.capacity();
+        assert_eq!(first.len(), 24);
+        assert!(input.take_ready().is_none());
+
+        assert!(input.offer(0, &player, RegionalWork::MINING));
+        assert!(input.offer(0, &player, RegionalWork::TERRAIN));
+        input.recycle_ready(first);
+        let second = input.take_ready().unwrap();
+        assert_eq!(second.len(), 1);
+        assert_eq!(
+            second[&0].1.bits(),
+            (RegionalWork::MINING | RegionalWork::TERRAIN).bits()
+        );
+        input.recycle_ready(second);
+
+        assert!(input.offer(0, &player, RegionalWork::FOOD_DRAIN));
+        let third = input.take_ready().unwrap();
+        assert_eq!(third.capacity(), capacity);
+        assert_eq!(third.len(), 1);
+        assert_eq!(third[&0].1.bits(), RegionalWork::FOOD_DRAIN.bits());
+
+        assert!(input.offer(1, &player, RegionalWork::BREATH));
+        let pending = input.retire();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[&1].1.bits(), RegionalWork::BREATH.bits());
+        input.recycle_ready(third);
+        assert!(input.is_retired());
+        assert!(!input.offer(0, &player, RegionalWork::INPUT));
+
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+    }
 
     #[tokio::test]
     async fn busy_player_area_refresh_retries_at_the_current_chunk() {
