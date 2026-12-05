@@ -102,3 +102,6 @@ Water changes retain the original
 Bedrock foreground block and update its second storage layer. Reimport the
 export to check the result. Columns with pending block or fluid ticks are
 rejected when exporting block edits.
+
+Add `--include-world-state` to copy the saved difficulty, time of day, weather,
+and supported game rules to the exported world.

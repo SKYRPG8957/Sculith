@@ -2288,14 +2288,55 @@ fn preserves_bedrock_world_difficulty_and_rejects_invalid_metadata()
     }
 
     set_level_tag(&source, "Difficulty", NbtTag::Int(1))?;
+    set_level_tag(
+        &source,
+        "LevelName",
+        NbtTag::String("Bedrock template".into()),
+    )?;
+    let db = DB::open(source.join("db"), bedrock_db_options())?;
+    write_storage_column(&db, BlockPos::new(16, 0, 0), 0, 2);
+    db.close()?;
     let untouched = snapshot(&source);
     let imported = directory.path().join("imported");
     import_terrain(&source, &imported)?;
+    let mut world = AnvilLevelInfo.read_world_info(&imported)?;
+    assert_eq!(world.difficulty, Difficulty::Easy);
+    world.difficulty = Difficulty::Hard;
+    "Sculith world".clone_into(&mut world.level_name);
+    AnvilLevelInfo.write_world_info(&world, &imported)?;
+    let imported_before_export = snapshot(&imported);
+
+    let storage_only = directory.path().join("storage-only");
+    export_storage(&source, &imported, &storage_only)?;
     assert_eq!(
-        AnvilLevelInfo.read_world_info(&imported)?.difficulty,
-        Difficulty::Easy
+        fs::read(storage_only.join("level.dat"))?,
+        fs::read(source.join("level.dat"))?
+    );
+
+    let exported = directory.path().join("exported");
+    export_world(
+        &source,
+        &imported,
+        &exported,
+        StorageExportOptions {
+            include_world_state: true,
+            ..StorageExportOptions::default()
+        },
+    )?;
+    let exported_level = read_level_nbt(&exported)?.root_tag;
+    assert_eq!(exported_level.get("Difficulty"), Some(&NbtTag::Int(3)));
+    assert_eq!(
+        exported_level.get_string("LevelName"),
+        Some("Bedrock template")
+    );
+    let reimported = directory.path().join("reimported");
+    import_terrain(&exported, &reimported)?;
+    assert_eq!(
+        AnvilLevelInfo.read_world_info(&reimported)?.difficulty,
+        Difficulty::Hard
     );
     assert_eq!(snapshot(&source), untouched);
+    assert_eq!(snapshot(&imported), imported_before_export);
 
     let rejected = directory.path().join("rejected");
     for value in [NbtTag::Int(-1), NbtTag::Int(4), NbtTag::Byte(1)] {

@@ -36,6 +36,7 @@ fn update(native: &mut NbtCompound, world: &LevelData) -> Result<(), Error> {
         }
     }
     native.put_long("Time", world.day_time);
+    native.put_int("Difficulty", i32::from(u8::from(world.difficulty)));
 
     let clear = world.clear_weather_time;
     let (raining, thundering, rain_time, thunder_time) =
