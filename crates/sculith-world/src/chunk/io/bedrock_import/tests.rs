@@ -2354,6 +2354,90 @@ fn preserves_bedrock_world_difficulty_and_rejects_invalid_metadata()
 }
 
 #[test]
+fn exports_changed_overworld_spawn_and_preserves_automatic_height()
+-> Result<(), Box<dyn std::error::Error>> {
+    use sculith_nbt::nbt_compress::{read_gzip_compound_tag, write_gzip_compound_tag};
+
+    let directory = tempfile::tempdir()?;
+    let source = directory.path().join("bedrock");
+    let shared = directory.path().join("sculith");
+    write_world(&source, false, FLAT_LAYERS);
+    set_level_tag(&source, "SpawnY", NbtTag::Int(AUTOMATIC_SPAWN_Y))?;
+    set_level_tag(&source, "SpawnAngle", NbtTag::Float(10.0))?;
+    set_level_tag(&source, "currentTick", NbtTag::Long(2488))?;
+    let db = DB::open(source.join("db"), bedrock_db_options())?;
+    write_storage_column(&db, BlockPos::new(16, 0, 0), 0, 2);
+    db.close()?;
+    let source_before = snapshot(&source);
+    import_terrain(&source, &shared)?;
+
+    let mut saved = AnvilLevelInfo.read_world_info(&shared)?;
+    assert_eq!((saved.spawn_x, saved.spawn_y, saved.spawn_z), (-3, -58, 3));
+    saved.game_rules.advance_weather = false;
+    saved.spawn_yaw = 30.0;
+    saved.spawn_pitch = 15.0;
+    let options = StorageExportOptions {
+        include_world_state: true,
+        ..StorageExportOptions::default()
+    };
+    for (name, y, native_y) in [("automatic", -58, AUTOMATIC_SPAWN_Y), ("changed", -51, -51)] {
+        saved.spawn_y = y;
+        AnvilLevelInfo.write_world_info(&saved, &shared)?;
+        let shared_before = snapshot(&shared);
+        let exported = directory.path().join(name);
+        export_world(&source, &shared, &exported, options)?;
+        let native = read_level_nbt(&exported)?.root_tag;
+        assert_eq!(native.get("SpawnX"), Some(&NbtTag::Int(-3)));
+        assert_eq!(native.get("SpawnY"), Some(&NbtTag::Int(native_y)));
+        assert_eq!(native.get("SpawnZ"), Some(&NbtTag::Int(3)));
+        assert_eq!(native.get("SpawnAngle"), Some(&NbtTag::Float(10.0)));
+        assert_eq!(native.get_long("currentTick"), Some(2488));
+        assert_eq!(native.get_byte("doweathercycle"), Some(0));
+        let reimported = directory.path().join(format!("{name}-reimported"));
+        import_terrain(&exported, &reimported)?;
+        let level = AnvilLevelInfo.read_world_info(&reimported)?;
+        assert_eq!((level.spawn_x, level.spawn_y, level.spawn_z), (-3, y, 3));
+        assert_eq!(snapshot(&shared), shared_before);
+    }
+
+    let storage_only = directory.path().join("storage-only");
+    export_storage(&source, &shared, &storage_only)?;
+    assert_eq!(
+        fs::read(storage_only.join("level.dat"))?,
+        fs::read(source.join("level.dat"))?
+    );
+
+    let rejected = directory.path().join("rejected");
+    saved.spawn_y = AUTOMATIC_SPAWN_Y;
+    AnvilLevelInfo.write_world_info(&saved, &shared)?;
+    let result = export_world(&source, &shared, &rejected, options);
+    assert!(
+        matches!(&result, Err(error) if error.to_string().contains("Sculith spawn is out of Bedrock world bounds"))
+    );
+    assert!(!rejected.exists());
+
+    saved.spawn_y = -51;
+    AnvilLevelInfo.write_world_info(&saved, &shared)?;
+    let metadata = shared.join("level.dat");
+    let mut root = read_gzip_compound_tag(File::open(&metadata)?)?;
+    let Some(NbtTag::Compound(data)) = root.child_tags.get_mut("Data") else {
+        return Err("missing Anvil level data".into());
+    };
+    let Some(NbtTag::Compound(spawn)) = data.child_tags.get_mut("spawn") else {
+        return Err("missing saved spawn".into());
+    };
+    spawn.put_string("dimension", "minecraft:the_nether".to_owned());
+    write_gzip_compound_tag(root, File::create(metadata)?)?;
+    let result = export_world(&source, &shared, &rejected, options);
+    assert!(
+        matches!(&result, Err(error) if error.to_string().contains("Bedrock export requires an Overworld spawn"))
+    );
+    assert!(!rejected.exists());
+    assert_eq!(snapshot(&source), source_before);
+    Ok(())
+}
+
+#[test]
 fn resolves_selected_players_default_game_mode_from_the_source_world()
 -> Result<(), Box<dyn std::error::Error>> {
     use crate::data::player_data::PlayerDataStorage;

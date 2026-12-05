@@ -16,11 +16,12 @@ use sculith_util::math::{position::BlockPos, vector2::Vector2};
 
 use super::{
     AnvilLevelInfo, AnvilRegion, BLOCK_ENTITY, ChunkData, DB, Error, GeneratorPolicy, ImportStats,
-    MAX_TABLE_BLOCK_BYTES, RegionFile, TerrainSource, bedrock_db_options, copy_database,
-    ensure_absent, index_chunks, invalid, new_destination, read_level, region_chunk_index,
+    MAX_TABLE_BLOCK_BYTES, RegionFile, SavedDimension, TerrainSource, automatic_spawn_column,
+    bedrock_db_options, copy_database, ensure_absent, index_chunks, invalid, new_destination,
+    read_level, region_chunk_index,
     storage::{self, SLOTS, StorageItemRegistry},
     terrain::{DiskBlockStates, TerrainRegistry, export_column_blocks},
-    ticking_areas, world_state,
+    ticking_areas, update_spawn_height, use_default_spawn_height, world_state,
 };
 use crate::{
     chunk::{
@@ -29,7 +30,7 @@ use crate::{
         io::converter::RegionFormat,
     },
     level::LevelFolder,
-    world_info::WorldInfoReader,
+    world_info::{LevelData, WorldInfoReader},
 };
 
 /// Selects additional shared world state to write into the new Bedrock copy.
@@ -108,7 +109,8 @@ pub fn export_world(
         .then(|| DiskBlockStates::load(&terrain))
         .transpose()?;
     let items = storage::read_import_registry(&sculith)?;
-    let template_info = read_level(&template, &terrain, GeneratorPolicy::NormalIfUnspecified)?.info;
+    let mut template_info =
+        read_level(&template, &terrain, GeneratorPolicy::NormalIfUnspecified)?.info;
     let sculith_info = AnvilLevelInfo.read_world_info(&sculith)?;
     if template_info.world_gen_settings.seed != sculith_info.world_gen_settings.seed {
         return Err(invalid("the Bedrock and Sculith world seeds differ"));
@@ -127,13 +129,28 @@ pub fn export_world(
             copy_world_entry(&entry, &output)?;
         }
     }
-    if options.include_world_state {
-        world_state::export(&output, &sculith_info)?;
-    }
+    // Compare automatic Y to the height the original Bedrock terrain would have imported.
+    let resolve_spawn = options.include_world_state
+        && automatic_spawn_column(&template_info).is_some()
+        && (template_info.spawn_x, template_info.spawn_z)
+            == (sculith_info.spawn_x, sculith_info.spawn_z);
     let database = output.join("db");
     copy_database(&template.join("db"), &database)?;
     let db = DB::open(database, bedrock_db_options())?;
-    let mut report = export_columns(&db, &sculith, &terrain, &items, block_states.as_ref())?;
+    let mut report = export_columns(
+        &db,
+        &sculith,
+        &terrain,
+        &items,
+        block_states.as_ref(),
+        resolve_spawn.then_some(&mut template_info),
+    )?;
+    if options.include_world_state {
+        if resolve_spawn {
+            use_default_spawn_height(&mut template_info);
+        }
+        world_state::export(&output, &sculith, &template_info, &sculith_info)?;
+    }
     if options.include_ticking_areas {
         report.ticking_areas_written = Some(ticking_areas::export(&db, &sculith)?);
     }
@@ -158,6 +175,7 @@ fn export_columns(
     terrain: &TerrainRegistry,
     items: &StorageItemRegistry,
     block_states: Option<&DiskBlockStates>,
+    mut template_spawn: Option<&mut LevelData>,
 ) -> Result<WorldEditsExportStats, Error> {
     let mut preserved = ImportStats::default();
     let regions = index_chunks(db, &mut preserved, None, None, Err)?;
@@ -175,12 +193,18 @@ fn export_columns(
             key[tag] = BLOCK_ENTITY;
             let key = &key[..=tag];
             let record = source.get(key)?;
-            if record.is_none() && block_states.is_none() {
+            let spawn = template_spawn.as_deref_mut().filter(|info| {
+                dimension == SavedDimension::Overworld && automatic_spawn_column(info) == Some(pos)
+            });
+            if record.is_none() && block_states.is_none() && spawn.is_none() {
                 continue;
             }
             let original = source
                 .read_chunk(dimension, pos, sections, &mut preserved)
                 .map_err(|error| dimension.chunk_error(pos, error))?;
+            if let Some(info) = spawn {
+                update_spawn_height(info, &original);
+            }
             let has_storage = !original
                 .pending_block_entities
                 .lock()

@@ -104,4 +104,6 @@ export to check the result. Columns with pending block or fluid ticks are
 rejected when exporting block edits.
 
 Add `--include-world-state` to copy the saved difficulty, time of day, weather,
-and supported game rules to the exported world.
+supported game rules, and changed Overworld spawn coordinates to the exported
+world. The template keeps automatic spawn height when the saved spawn position
+still matches the imported position.

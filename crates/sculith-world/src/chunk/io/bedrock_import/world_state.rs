@@ -1,14 +1,23 @@
 use std::{fs, path::Path};
 
 use sculith_data::{bedrock_game_rules::BEDROCK_RULES, game_rules::GameRuleValue};
-use sculith_nbt::compound::NbtCompound;
+use sculith_nbt::{compound::NbtCompound, nbt_compress::read_gzip_compound_tag};
 
-use crate::world_info::LevelData;
+use crate::world_info::{LevelData, anvil::LEVEL_DAT_FILE_NAME};
 
-use super::{Error, MAX_LEVEL_DAT_BYTES, STORAGE_VERSION, invalid, read_level_nbt};
+use super::{
+    Error, MAX_LEVEL_DAT_BYTES, OVERWORLD, STORAGE_VERSION, invalid, read_level_nbt,
+    valid_overworld_spawn,
+};
 
-pub(super) fn export(output: &Path, world: &LevelData) -> Result<(), Error> {
+pub(super) fn export(
+    output: &Path,
+    sculith: &Path,
+    template: &LevelData,
+    world: &LevelData,
+) -> Result<(), Error> {
     let mut native = read_level_nbt(output)?;
+    update_spawn(&mut native.root_tag, sculith, template, world)?;
     update(&mut native.root_tag, world)?;
     let mut bytes = vec![0; 8];
     native.write_to_writer_bedrock_disk(&mut bytes)?;
@@ -19,6 +28,34 @@ pub(super) fn export(output: &Path, world: &LevelData) -> Result<(), Error> {
     bytes[..4].copy_from_slice(&STORAGE_VERSION.to_le_bytes());
     bytes[4..8].copy_from_slice(&(length as u32).to_le_bytes());
     fs::write(output.join("level.dat"), bytes)?;
+    Ok(())
+}
+
+fn update_spawn(
+    native: &mut NbtCompound,
+    sculith: &Path,
+    template: &LevelData,
+    world: &LevelData,
+) -> Result<(), Error> {
+    let spawn = (world.spawn_x, world.spawn_y, world.spawn_z);
+    if spawn == (template.spawn_x, template.spawn_y, template.spawn_z) {
+        return Ok(());
+    }
+    if !valid_overworld_spawn(world, false) {
+        return Err(invalid("Sculith spawn is out of Bedrock world bounds"));
+    }
+    let saved = read_gzip_compound_tag(fs::File::open(sculith.join(LEVEL_DAT_FILE_NAME))?)?;
+    if saved
+        .get_compound("Data")
+        .and_then(|data| data.get_compound("spawn"))
+        .and_then(|spawn| spawn.get("dimension"))
+        .is_some_and(|dimension| dimension.extract_string() != Some(OVERWORLD.minecraft_name))
+    {
+        return Err(invalid("Bedrock export requires an Overworld spawn"));
+    }
+    native.put_int("SpawnX", spawn.0);
+    native.put_int("SpawnY", spawn.1);
+    native.put_int("SpawnZ", spawn.2);
     Ok(())
 }
 

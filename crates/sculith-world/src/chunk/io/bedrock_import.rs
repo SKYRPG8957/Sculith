@@ -434,9 +434,7 @@ fn write_import_metadata(
     info: &mut LevelData,
     ticking_areas: &TickingAreaDimensions,
 ) -> Result<(), Error> {
-    if info.spawn_y == AUTOMATIC_SPAWN_Y {
-        info.spawn_y = LevelData::default(Seed(0)).spawn_y;
-    }
+    use_default_spawn_height(info);
     AnvilLevelInfo.write_world_info(info, output)?;
     storage::write_item_version(output)?;
     if !ticking_areas.is_empty() {
@@ -1054,11 +1052,7 @@ fn read_level(
     info.spawn_z = data
         .get_int("SpawnZ")
         .ok_or_else(|| invalid("missing SpawnZ"))?;
-    if info.spawn_x.unsigned_abs() >= CHUNK_COORDINATE_LIMIT * 16
-        || info.spawn_z.unsigned_abs() >= CHUNK_COORDINATE_LIMIT * 16
-        || (info.spawn_y != AUTOMATIC_SPAWN_Y
-            && !(OVERWORLD.min_y..OVERWORLD.min_y + OVERWORLD.height).contains(&info.spawn_y))
-    {
+    if !valid_overworld_spawn(&info, true) {
         return Err(invalid("Bedrock spawn is out of world bounds"));
     }
     if let Some(saved) = data.get("Difficulty") {
@@ -1186,10 +1180,26 @@ fn flat_level(
     Ok(info)
 }
 
+fn valid_overworld_spawn(info: &LevelData, allow_automatic_y: bool) -> bool {
+    info.spawn_x.unsigned_abs() < CHUNK_COORDINATE_LIMIT * 16
+        && info.spawn_z.unsigned_abs() < CHUNK_COORDINATE_LIMIT * 16
+        && ((allow_automatic_y && info.spawn_y == AUTOMATIC_SPAWN_Y)
+            || (OVERWORLD.min_y..OVERWORLD.min_y + OVERWORLD.height).contains(&info.spawn_y))
+}
+
+fn automatic_spawn_column(info: &LevelData) -> Option<Vector2<i32>> {
+    (info.spawn_y == AUTOMATIC_SPAWN_Y)
+        .then(|| Vector2::new(info.spawn_x.div_euclid(16), info.spawn_z.div_euclid(16)))
+}
+
+fn use_default_spawn_height(info: &mut LevelData) {
+    if info.spawn_y == AUTOMATIC_SPAWN_Y {
+        info.spawn_y = LevelData::default(Seed(0)).spawn_y;
+    }
+}
+
 fn update_spawn_height(info: &mut LevelData, chunk: &ChunkData) {
-    if info.spawn_y == AUTOMATIC_SPAWN_Y
-        && (chunk.x, chunk.z) == (info.spawn_x.div_euclid(16), info.spawn_z.div_euclid(16))
-    {
+    if automatic_spawn_column(info) == Some(Vector2::new(chunk.x, chunk.z)) {
         let heightmap = chunk
             .heightmap
             .lock()
