@@ -139,8 +139,7 @@ impl AsyncUdpSocket for DirectSocket {
     }
     fn max_gso_segments(&self) -> usize {
         // A transmit may still need the relay socket, which must accept the same batch.
-        // WebRTC uses this limit in its minimum run for batching. Four datagrams fit common
-        // NetherNet terrain messages, whose application fragments are at most 10,000 bytes.
+        // Bound the number of datagrams a single send can process on the shared reactor.
         self.router
             .public
             .max_gso_segments()
@@ -154,9 +153,13 @@ impl AsyncUdpSocket for DirectSocket {
     fn poll_send(&self, cx: &mut Context<'_>, transmit: &Transmit<'_>) -> Poll<io::Result<usize>> {
         if transmit.destination == self.router.relay
             && let Some(target) = self.router.target(self.local)
-            && let Ok(len) = self.router.public.try_send_transmit(transmit, target)
         {
-            return Poll::Ready(Ok(len));
+            // The public socket's try-send path bypasses Tokio's task budget.
+            let budget = std::task::ready!(tokio::task::coop::poll_proceed(cx));
+            if let Ok(len) = self.router.public.try_send_transmit(transmit, target) {
+                budget.made_progress();
+                return Poll::Ready(Ok(len));
+            }
         }
         self.socket.poll_send(cx, transmit)
     }
@@ -202,5 +205,69 @@ impl AsyncUdpSocket for DirectSocket {
         }
         drop(rx);
         self.socket.poll_recv(cx, bufs, meta)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{future::poll_fn, net::Ipv4Addr};
+
+    #[tokio::test]
+    async fn direct_send_defers_until_the_task_budget_resets() -> io::Result<()> {
+        let listen = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        let public = IceSocket::bind(listen).await?;
+        let public_addr = public.local_addr()?;
+        let client = tokio::net::UdpSocket::bind(listen).await?;
+        let client_addr = client.local_addr()?;
+        let relay = UdpSocket::bind(listen)?;
+        let relay_addr = relay.local_addr()?;
+        let peer_socket = UdpSocket::bind(listen)?;
+        peer_socket.set_nonblocking(true)?;
+
+        // Establish writable readiness on the exact public socket used by the fast path.
+        public.send_to(b"ready", client_addr).await?;
+        let mut buffer = [0; 32];
+        let limit = Duration::from_secs(2);
+        let (len, source) = tokio::time::timeout(limit, client.recv_from(&mut buffer))
+            .await
+            .map_err(io::Error::other)??;
+        assert_eq!((source, &buffer[..len]), (public_addr, &b"ready"[..]));
+
+        let router = DirectUdp::new(public, relay_addr);
+        let socket = router.wrap_udp_socket(peer_socket)?;
+        router.set_target(socket.local_addr()?, Some(client_addr));
+        let send = tokio::spawn(async move {
+            let transmit = Transmit {
+                destination: relay_addr,
+                contents: b"game packet",
+                ecn: None,
+                segment_size: None,
+                src_ip: None,
+            };
+            let deferred = poll_fn(|cx| {
+                for _ in 0..256 {
+                    let Poll::Ready(budget) = tokio::task::coop::poll_proceed(cx) else {
+                        break;
+                    };
+                    budget.made_progress();
+                }
+                assert!(!tokio::task::coop::has_budget_remaining());
+                Poll::Ready(socket.poll_send(cx, &transmit).is_pending())
+            })
+            .await;
+            assert!(deferred);
+            poll_fn(|cx| socket.poll_send(cx, &transmit)).await
+        });
+        let sent = tokio::time::timeout(limit, send)
+            .await
+            .map_err(io::Error::other)?
+            .map_err(io::Error::other)??;
+        let (len, source) = tokio::time::timeout(limit, client.recv_from(&mut buffer))
+            .await
+            .map_err(io::Error::other)??;
+        assert_eq!(sent, len);
+        assert_eq!((source, &buffer[..len]), (public_addr, &b"game packet"[..]));
+        Ok(())
     }
 }
