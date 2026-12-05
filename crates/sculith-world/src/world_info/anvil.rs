@@ -1241,7 +1241,10 @@ mod test {
 
     #[test]
     fn anvil_save_preserves_full_java_clock_records() -> Result<(), Box<dyn std::error::Error>> {
-        use crate::world_info::{clock::WorldClockSnapshot, data_files::read_java_clock_snapshots};
+        use crate::world_info::{
+            clock::WorldClockSnapshot,
+            data_files::{WORLD_CLOCKS_FILE, read_java_clock_snapshots},
+        };
 
         let folder = tempfile::tempdir()?;
         let level = folder.path();
@@ -1254,7 +1257,7 @@ mod test {
         overworld.put_float("partial_tick", 0.25);
         overworld.put_float("rate", 2.5);
         overworld.put_bool("paused", true);
-        overworld.put_string("profile_note", "kept");
+        overworld.put_string("profile_note", "kept".to_owned());
         let mut end = NbtCompound::new();
         end.put_long("total_ticks", 63_500);
         end.put_float("partial_tick", 0.75);
@@ -1265,7 +1268,7 @@ mod test {
         data.put_compound("custom:dawn", end.clone());
         let mut clocks = NbtCompound::new();
         clocks.put_compound("data", data);
-        clocks.put_string("clock_metadata", "kept");
+        clocks.put_string("clock_metadata", "kept".to_owned());
         write_gzip_compound_tag(clocks, File::create(&clock_path)?)?;
 
         info.day_time = 8_221;
@@ -1291,7 +1294,7 @@ mod test {
         );
 
         let mut unrecognized = NbtCompound::new();
-        unrecognized.put_string("data", "unknown clock format");
+        unrecognized.put_string("data", "unknown clock format".to_owned());
         write_gzip_compound_tag(unrecognized, File::create(&clock_path)?)?;
         let unsupported_bytes = fs::read(&clock_path)?;
         let level_dat = level.join(LEVEL_DAT_FILE_NAME);

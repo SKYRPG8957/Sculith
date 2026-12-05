@@ -294,6 +294,26 @@ mod tests {
     use std::sync::{Mutex, PoisonError, mpsc};
     use std::time::Duration;
 
+    fn write_java_clock_profile(
+        root: &Path,
+        profile: WorldClockSnapshot,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut clock = NbtCompound::new();
+        clock.put_long("total_ticks", profile.time_of_day);
+        clock.put_float("partial_tick", profile.partial_tick);
+        clock.put_float("rate", profile.rate);
+        clock.put_bool("paused", profile.paused);
+        let mut data = NbtCompound::new();
+        data.put_compound("minecraft:overworld", clock);
+        let mut clocks = NbtCompound::new();
+        clocks.put_compound("data", data);
+        write_gzip_compound_tag(
+            clocks,
+            File::create(minecraft_data_dir(root).join("world_clocks.dat"))?,
+        )?;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn named_world_restores_java_game_time_before_writing_its_clock()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -319,23 +339,6 @@ mod tests {
         }
         fs::remove_file(minecraft_data_dir(&arena).join("world_clocks.dat"))?;
 
-        let write_profile =
-            |root: &Path, profile: WorldClockSnapshot| -> Result<(), Box<dyn std::error::Error>> {
-                let mut clock = NbtCompound::new();
-                clock.put_long("total_ticks", profile.time_of_day);
-                clock.put_float("partial_tick", profile.partial_tick);
-                clock.put_float("rate", profile.rate);
-                clock.put_bool("paused", profile.paused);
-                let mut data = NbtCompound::new();
-                data.put_compound("minecraft:overworld", clock);
-                let mut clocks = NbtCompound::new();
-                clocks.put_compound("data", data);
-                write_gzip_compound_tag(
-                    clocks,
-                    File::create(minecraft_data_dir(root).join("world_clocks.dat"))?,
-                )?;
-                Ok(())
-            };
         let primary_profile = WorldClockSnapshot {
             time_of_day: 4_250,
             world_age: 73_200,
@@ -343,7 +346,7 @@ mod tests {
             rate: 1.25,
             paused: true,
         };
-        write_profile(&main, primary_profile)?;
+        write_java_clock_profile(&main, primary_profile)?;
 
         let basic = BasicConfiguration {
             default_level_name: main.to_string_lossy().into_owned(),
@@ -389,7 +392,7 @@ mod tests {
             rate: 2.5,
             paused: true,
         };
-        write_profile(&arena, java_profile)?;
+        write_java_clock_profile(&arena, java_profile)?;
         let native_profile = WorldClockSnapshot {
             time_of_day: 18_500,
             world_age: 105_000,

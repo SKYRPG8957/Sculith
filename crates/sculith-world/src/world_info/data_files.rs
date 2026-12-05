@@ -541,13 +541,17 @@ fn clock_records(root: &NbtCompound) -> impl Iterator<Item = (&str, &NbtCompound
         })
 }
 
+#[must_use]
 pub fn read_world_clocks(level_folder: &Path) -> WorldClocksData {
-    let root = load_world_clocks_nbt(level_folder);
+    world_clocks_from_nbt(&load_world_clocks_nbt(level_folder))
+}
+
+fn world_clocks_from_nbt(root: &NbtCompound) -> WorldClocksData {
     let Some(data) = root.get_compound("data") else {
         return WorldClocksData::default();
     };
     WorldClocksData {
-        clocks: clock_records(&root)
+        clocks: clock_records(root)
             .map(|(name, clock)| {
                 let total_ticks = clock.get_long("total_ticks").unwrap_or_default();
                 (name.to_owned(), DimensionClock { total_ticks })
@@ -561,6 +565,7 @@ pub fn read_world_clocks(level_folder: &Path) -> WorldClocksData {
 }
 
 /// Read a Java save's clock profiles. The elapsed game time comes from level.dat.
+#[must_use]
 pub fn read_java_clock_snapshots(level_folder: &Path) -> HashMap<String, WorldClockSnapshot> {
     let root = load_world_clocks_nbt(level_folder);
     clock_records(&root)
