@@ -1550,7 +1550,7 @@ fn imports_native_pending_fluid_ticks_and_preserves_export_guard()
 #[test]
 fn rejects_edited_bedrock_column_with_deferred_fluid_work() -> Result<(), Box<dyn std::error::Error>>
 {
-    use sculith_data::BlockDirection;
+    use sculith_data::{BlockDirection, fluid::Fluid};
 
     let directory = tempfile::tempdir()?;
     let template = directory.path().join("bedrock");
