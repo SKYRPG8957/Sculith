@@ -756,16 +756,17 @@ impl Player {
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::{io, time::Duration};
+
+    use sculith_world::{
+        CURRENT_MC_DATA_VERSION, world_info::data_files::write_world_gen_settings,
+    };
 
     use crate::net::bedrock::play_input_session;
 
     use super::*;
 
-    async fn wait_for_unload(
-        level: &Level,
-        pos: Vector2<i32>,
-    ) -> Result<(), tokio::time::error::Elapsed> {
+    async fn wait_for_unload(level: &Level, pos: Vector2<i32>) -> io::Result<()> {
         level.should_unload.store(true, Ordering::Relaxed);
         level.level_channel.notify();
         tokio::time::timeout(Duration::from_secs(5), async {
@@ -774,6 +775,12 @@ mod tests {
             }
         })
         .await
+        .map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::TimedOut,
+                format!("Unloading arena chunk {pos:?}: {error}"),
+            )
+        })
     }
 
     #[tokio::test]
@@ -781,7 +788,14 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let folder = tempfile::tempdir()?;
         let (server, source, player, _) = play_input_session(&folder).await;
+        // A newly named world picks its own generator from its saved metadata.
+        write_world_gen_settings(
+            &source.level.level_folder.root_folder.join("arena"),
+            &source.level_info.load().world_gen_settings,
+            CURRENT_MC_DATA_VERSION,
+        )?;
         let arena = server.try_create_world("arena".into(), Dimension::OVERWORLD)?;
+        assert!(arena.is_flat());
         let level = &arena.level;
         let point = BlockPos::new(6, -60, 6);
         let target_chunk = point.chunk_position();
@@ -812,7 +826,13 @@ mod tests {
                 Duration::from_secs(10),
                 level.get_or_fetch_chunk(chunk, |_| ()),
             )
-            .await?;
+            .await
+            .map_err(|error| {
+                io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    format!("Loading arena chunk {chunk:?}: {error}"),
+                )
+            })?;
         }
         for position in [point, point.up()] {
             arena.write_block_state_if(&position, Block::AIR.default_state.id, |_, _| true);
