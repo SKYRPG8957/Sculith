@@ -188,6 +188,26 @@ impl<'a, T: std::hash::Hash + Eq> ChunkTickScheduler<&'a T> {
         Self::schedule_locked(&mut inner_guard, tick, sub_tick_order, offset);
     }
 
+    pub(crate) fn schedule_tick_if_no_equivalent(
+        &self,
+        tick: &ScheduledTick<&'a T>,
+        equivalent: &'a T,
+        sub_tick_order: u64,
+    ) {
+        let mut inner = self
+            .inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if inner
+            .as_ref()
+            .is_some_and(|inner| inner.queued_ticks.contains(&(tick.position, equivalent)))
+        {
+            return;
+        }
+        let offset = self.offset.load(Ordering::Relaxed);
+        Self::schedule_locked(&mut inner, tick, sub_tick_order, offset);
+    }
+
     /// Queues a callback for the next ready drain without advancing the timer ring.
     pub(crate) fn schedule_ready_tick(&self, tick: OrderedTick<&'a T>) {
         let mut inner_guard = self

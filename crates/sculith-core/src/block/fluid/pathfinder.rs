@@ -3,7 +3,7 @@ use crate::block::fluid::flowing_trait::FlowingFluid;
 use crate::world::World;
 use sculith_data::BlockStateId;
 use sculith_data::{
-    Block, BlockDirection,
+    BlockDirection,
     fluid::{EnumVariants, Falling, Fluid, FluidProperties, Level},
 };
 use sculith_util::math::position::BlockPos;
@@ -21,10 +21,9 @@ pub struct PathNode {
 
 /// Checks if a position has a hole (downward flow opportunity) below it.
 fn is_hole(world: &Arc<World>, fluid: &Fluid, pos: &BlockPos) -> bool {
-    let below_pos = pos.down();
-    let below_state = world.get_block_state(&below_pos);
-    let below_block = Block::from_state_id(below_state.id);
-    physics::can_be_replaced(below_state, below_block, fluid)
+    world
+        .get_block_state_if_loaded(&pos.down())
+        .is_some_and(|state| physics::can_be_replaced(state, state.id.to_block(), fluid))
 }
 
 /// Determines valid spread directions for fluid flow using hole-first priority.
@@ -38,20 +37,56 @@ pub fn get_spread<T: FlowingFluid + Sync + ?Sized>(
     fluid: &Fluid,
     block_pos: &BlockPos,
 ) -> ([(BlockDirection, BlockStateId); 4], usize) {
+    let plan = plan_spread(fluid_impl, world, fluid, block_pos);
+    (plan.spread, plan.count)
+}
+
+pub(super) struct SpreadPlan {
+    pub(super) spread: [(BlockDirection, BlockStateId); 4],
+    pub(super) count: usize,
+    pub(super) unavailable: [Option<BlockDirection>; 4],
+}
+
+pub(super) fn plan_spread<T: FlowingFluid + Sync + ?Sized>(
+    fluid_impl: &T,
+    world: &Arc<World>,
+    fluid: &Fluid,
+    block_pos: &BlockPos,
+) -> SpreadPlan {
     let mut min_dist = NO_REACHABLE_HOLE;
     let mut result = [(BlockDirection::North, BlockStateId::default()); 4];
     let mut result_count = 0;
+    let mut unavailable = [None; 4];
 
-    for direction in [
+    for (index, direction) in [
         BlockDirection::North,
         BlockDirection::South,
         BlockDirection::West,
         BlockDirection::East,
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let side_pos = block_pos.offset(direction.to_offset());
-        let side_state = world.get_block_state(&side_pos);
-        let side_state_id = side_state.id;
-        let side_block = Block::from_state_id(side_state.id);
+        if !world.is_in_build_limit(side_pos) {
+            continue;
+        }
+        let (column, local) = side_pos.chunk_and_chunk_relative_position();
+        // A missing column can publish later. A loaded column without this Y is closed.
+        let side_state_id = match world.level.read_chunk_sync(&column, |chunk| {
+            chunk
+                .section
+                .get_block_absolute_y(local.x as usize, local.y, local.z as usize)
+        }) {
+            Some(Some(state)) => state,
+            Some(None) => continue,
+            None => {
+                unavailable[index] = Some(direction);
+                continue;
+            }
+        };
+        let side_state = side_state_id.to_state();
+        let side_block = side_state_id.to_block();
 
         let side_fluid_props = fluid_impl.get_effective_props(fluid, side_state_id);
 
@@ -107,7 +142,11 @@ pub fn get_spread<T: FlowingFluid + Sync + ?Sized>(
             min_dist = slope_dist;
         }
     }
-    (result, result_count)
+    SpreadPlan {
+        spread: result,
+        count: result_count,
+        unavailable,
+    }
 }
 
 /// Performs iterative BFS search to find the shortest distance to a downward flow opportunity.
@@ -130,16 +169,14 @@ pub fn get_in_flow_down_distance_iterative<T: FlowingFluid + Sync + ?Sized>(
         initial_exclude_dir,
         |position| Some(is_hole(world, fluid, &position)),
         |position| {
-            let state = world.get_block_state(&position);
-            if !physics::can_be_replaced(state, Block::from_state_id(state.id), fluid) {
-                return Some(false);
-            }
-            let id = world.get_block_state_id(&position);
             Some(
-                !fluid_impl
-                    .get_effective_props(fluid, id)
-                    .is_some_and(|props| {
-                        props.level == Level::L8 && props.falling == Falling::False
+                world
+                    .get_block_state_if_loaded(&position)
+                    .is_some_and(|state| {
+                        physics::can_be_replaced(state, state.id.to_block(), fluid)
+                            && !fluid_impl.get_effective_props(fluid, state.id).is_some_and(
+                                |props| props.level == Level::L8 && props.falling == Falling::False,
+                            )
                     }),
             )
         },

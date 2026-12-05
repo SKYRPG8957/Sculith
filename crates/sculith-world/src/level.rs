@@ -22,7 +22,9 @@ use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use sculith_config::{lighting::LightingEngineConfig, world::LevelConfig};
 use sculith_data::biome::Biome;
 use sculith_data::dimension::Dimension;
-use sculith_data::{Block, BlockStateId, block_properties::has_random_ticks, fluid::Fluid};
+use sculith_data::{
+    Block, BlockDirection, BlockStateId, block_properties::has_random_ticks, fluid::Fluid,
+};
 use sculith_util::math::{position::BlockPos, vector2::Vector2};
 use sculith_util::world_seed::Seed;
 use std::collections::hash_map::Entry as HashEntry;
@@ -1978,6 +1980,48 @@ impl Level {
         });
     }
 
+    /// Remembers a due fluid tick whose neighboring column was unavailable.
+    pub fn defer_fluid_edge(&self, source: BlockPos, side: BlockDirection, fluid: &'static Fluid) {
+        let chunk_pos = source.chunk_position();
+        let recorded = self
+            .read_chunk_sync(&chunk_pos, |chunk| {
+                chunk.defer_fluid_edge(source, side, fluid)
+            })
+            .unwrap_or(false);
+        let offset = side.to_offset();
+        // Publication may have been handled between the unavailable read and recording the edge.
+        if recorded && self.is_chunk_loaded(&chunk_pos.add_raw(offset.x, offset.z)) {
+            self.resume_fluid_edges_on_side(chunk_pos, side);
+        }
+    }
+
+    /// Resumes deferred fluid work along either face of a newly available column.
+    pub fn wake_deferred_fluid_edges(&self, published: Vector2<i32>) {
+        if !self.is_chunk_loaded(&published) {
+            return;
+        }
+        for facing in BlockDirection::horizontal() {
+            let side = BlockDirection::from_cardinal_direction(facing);
+            let offset = side.to_offset();
+            let neighbor = published.add_raw(offset.x, offset.z);
+            if self.is_chunk_loaded(&neighbor) {
+                self.resume_fluid_edges_on_side(published, side);
+                self.resume_fluid_edges_on_side(neighbor, side.opposite());
+            }
+        }
+    }
+
+    fn resume_fluid_edges_on_side(&self, source: Vector2<i32>, side: BlockDirection) {
+        let resumed = self
+            .read_chunk_sync(&source, |chunk| {
+                chunk.resume_fluid_edges(side, || self.next_scheduled_tick_order())
+            })
+            .unwrap_or(false);
+        if resumed {
+            self.chunks_with_scheduled_ticks.insert(source);
+        }
+    }
+
     fn schedule_chunk_tick(&self, block_pos: BlockPos, schedule: impl Fn(&SyncChunk)) {
         let chunk_pos = block_pos.chunk_position();
         if self
@@ -2019,6 +2063,68 @@ mod tests {
     use sculith_data::structures::{StructureKeys, StructureSet};
     use std::cell::Cell;
     use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn deferred_fluid_edges_wake_once_and_keep_existing_family_timer() -> std::io::Result<()>
+    {
+        let folder = TempDir::new()?;
+        let level = Level::from_root_folder(
+            &LevelConfig::default(),
+            folder.path().to_path_buf(),
+            0,
+            Dimension::OVERWORLD,
+        );
+        let source = Vector2::new(-1, 0);
+        let east = source.add_raw(1, 0);
+        let south = source.add_raw(0, 1);
+        let unrelated = source.add_raw(-1, 0);
+        let chunk = ChunkData::empty_sync(source.x, source.y);
+        level.loaded_chunks.insert(source, chunk.clone());
+        let east_source = BlockPos::new(-1, 64, 8);
+        let south_source = BlockPos::new(-4, 64, 15);
+        level.defer_fluid_edge(east_source, BlockDirection::East, &Fluid::FLOWING_WATER);
+        level.defer_fluid_edge(east_source, BlockDirection::East, &Fluid::WATER);
+        level.defer_fluid_edge(south_source, BlockDirection::South, &Fluid::FLOWING_LAVA);
+        level.wake_deferred_fluid_edges(east);
+        level
+            .loaded_chunks
+            .insert(unrelated, ChunkData::empty_sync(unrelated.x, unrelated.y));
+        level.wake_deferred_fluid_edges(unrelated);
+        assert!(chunk.has_deferred_fluid_edges());
+        assert!(!level.chunks_with_scheduled_ticks.contains(&source));
+
+        level.schedule_fluid_tick(&Fluid::WATER, east_source, 2, TickPriority::High);
+        level
+            .loaded_chunks
+            .insert(east, ChunkData::empty_sync(east.x, east.y));
+        level.wake_deferred_fluid_edges(east);
+        level.wake_deferred_fluid_edges(east);
+        assert!(chunk.has_deferred_fluid_edges());
+        let ticks = chunk.fluid_ticks.to_vec();
+        assert_eq!(ticks.len(), 1);
+        assert_eq!(ticks[0].value.id, Fluid::WATER.id);
+        assert_eq!(ticks[0].delay, 2);
+        assert_eq!(ticks[0].priority, TickPriority::High);
+        assert!(chunk.fluid_ticks.step_tick().is_empty());
+
+        level
+            .loaded_chunks
+            .insert(south, ChunkData::empty_sync(south.x, south.y));
+        // A source published after its destination uses the same path.
+        level.wake_deferred_fluid_edges(source);
+        assert!(!chunk.has_deferred_fluid_edges());
+        assert!(level.chunks_with_scheduled_ticks.contains(&source));
+        let due = chunk.fluid_ticks.step_tick();
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].position, south_source);
+        assert_eq!(due[0].value.id, Fluid::FLOWING_LAVA.id);
+        let due = chunk.fluid_ticks.step_tick();
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].position, east_source);
+        assert!(!chunk.fluid_ticks.has_ticks());
+        level.shutdown().await;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn queued_eviction_checks_new_tickets_and_busy_chunk() -> Result<(), std::io::Error> {

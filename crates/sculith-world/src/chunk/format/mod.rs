@@ -28,6 +28,7 @@ use sculith_util::math::vector2::Vector2;
 
 use super::{
     ChunkData, ChunkHeightmaps, ChunkLight, ChunkParsingError, ChunkSections,
+    deferred_fluid::DATA_KEY as DEFERRED_FLUID_DATA_KEY,
     palette::{BiomePalette, BlockPalette},
 };
 pub mod anvil;
@@ -36,6 +37,7 @@ pub mod linear;
 pub mod pump;
 
 const CUSTOM_DATA_TAG: &str = "SculithCustomData";
+pub(super) const MAX_PUMP_SECTIONS: usize = 256;
 
 impl SingleChunkDataSerializer for ChunkData {
     #[inline]
@@ -496,6 +498,16 @@ impl ChunkData {
         })
     }
 
+    fn snapshot_fluid_ticks_and_custom_data(
+        &self,
+    ) -> (Vec<ScheduledTick<&'static Fluid>>, NbtCompound) {
+        let data = self
+            .custom_data
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        (self.fluid_ticks.to_vec(), data.clone())
+    }
+
     #[allow(clippy::too_many_lines)]
     pub fn internal_to_bytes(&self) -> Bytes {
         use sculith_nbt::tag::NbtTag;
@@ -664,8 +676,9 @@ impl ChunkData {
         }
         root_compound.put_list("block_ticks", block_ticks_list);
 
+        let (fluid_ticks, custom_data) = self.snapshot_fluid_ticks_and_custom_data();
         let mut fluid_ticks_list = Vec::new();
-        for tick in self.fluid_ticks.to_vec() {
+        for tick in fluid_ticks {
             let mut tick_comp = NbtCompound::new();
             tick_comp.put_int("x", tick.position.0.x);
             tick_comp.put_int("y", tick.position.0.y);
@@ -689,12 +702,8 @@ impl ChunkData {
             self.inhabited_time.load(Ordering::Relaxed) as i64,
         );
 
-        let custom_data = self
-            .custom_data
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if !custom_data.is_empty() {
-            root_compound.put_compound(CUSTOM_DATA_TAG, custom_data.clone());
+            root_compound.put_compound(CUSTOM_DATA_TAG, custom_data);
         }
 
         let nbt = sculith_nbt::Nbt::from(root_compound);
@@ -732,10 +741,7 @@ impl ChunkData {
             .biome_sections
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let custom_data = self
-            .custom_data
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (fluid_ticks, custom_data) = self.snapshot_fluid_ticks_and_custom_data();
 
         let ws = heightmap_lock
             .world_surface
@@ -839,7 +845,6 @@ impl ChunkData {
             out.put_u16(tick.value.id.as_u16());
         }
 
-        let fluid_ticks = self.fluid_ticks.to_vec();
         out.put_u32(fluid_ticks.len() as u32);
         for tick in fluid_ticks {
             out.put_i32(tick.position.0.x);
@@ -858,7 +863,7 @@ impl ChunkData {
         }
 
         if has_custom {
-            let bytes = sculith_nbt::Nbt::new(String::new(), custom_data.clone()).write_unnamed();
+            let bytes = sculith_nbt::Nbt::new(String::new(), custom_data).write_unnamed();
             out.put_u32(bytes.len() as u32);
             out.extend_from_slice(&bytes);
         }
@@ -872,7 +877,6 @@ impl ChunkData {
         position: Vector2<i32>,
     ) -> Result<Self, ChunkParsingError> {
         const HEADER_MIN_LEN: usize = 4 + 1 + 4 + 4 + 4 + 4 + 1 + 1 + 8;
-        const MAX_SECTIONS: usize = 256;
         const MAX_TICKS: usize = 65_536;
         const MAX_BLOCK_ENTITIES: usize = 65_536;
 
@@ -948,9 +952,9 @@ impl ChunkData {
             ));
         }
         let section_count = buf.get_u16() as usize;
-        if section_count > MAX_SECTIONS {
+        if section_count > MAX_PUMP_SECTIONS {
             return Err(ChunkParsingError::ErrorDeserializingChunk(format!(
-                "Section count {section_count} exceeds maximum {MAX_SECTIONS}"
+                "Section count {section_count} exceeds maximum {MAX_PUMP_SECTIONS}"
             )));
         }
 
@@ -1159,6 +1163,14 @@ impl ChunkData {
             .custom_data
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if namespace == DEFERRED_FLUID_DATA_KEY
+            && matches!(
+                custom_data.get(namespace),
+                Some(sculith_nbt::tag::NbtTag::IntArray(_))
+            )
+        {
+            return;
+        }
 
         let mut namespace_data = custom_data
             .child_tags
@@ -1194,6 +1206,14 @@ impl ChunkData {
             .custom_data
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if namespace == DEFERRED_FLUID_DATA_KEY
+            && matches!(
+                custom_data.get(namespace),
+                Some(sculith_nbt::tag::NbtTag::IntArray(_))
+            )
+        {
+            return;
+        }
 
         let Some(sculith_nbt::tag::NbtTag::Compound(mut namespace_data)) =
             custom_data.child_tags.remove(namespace)

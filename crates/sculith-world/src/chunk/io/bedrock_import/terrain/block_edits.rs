@@ -199,6 +199,7 @@ pub(in crate::chunk::io::bedrock_import) fn export_column_blocks(
     if native_has_pending_ticks(db, &key[..=tag])?
         || shared.block_ticks.has_ticks()
         || shared.fluid_ticks.has_ticks()
+        || shared.has_deferred_fluid_edges()
     {
         return Err(invalid(
             "edited column contains pending block or fluid ticks",

@@ -543,9 +543,14 @@ pub trait FlowingFluid: Send + Sync {
             return;
         }
 
-        let (spread_dirs, count) = pathfinder::get_spread(self, world, fluid, block_pos);
+        let plan = pathfinder::plan_spread(self, world, fluid, block_pos);
+        for direction in plan.unavailable.into_iter().flatten() {
+            world
+                .level
+                .defer_fluid_edge(*block_pos, direction, fluid.to_flowing());
+        }
 
-        for &(direction, state_id) in spread_dirs.iter().take(count) {
+        for (direction, state_id) in plan.spread.into_iter().take(plan.count) {
             let side_pos = block_pos.offset(direction.to_offset());
 
             self.spread_to(world, fluid, &side_pos, state_id);

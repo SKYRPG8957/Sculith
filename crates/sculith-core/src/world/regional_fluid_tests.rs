@@ -136,14 +136,13 @@ impl EventHandler<BlockBreakEvent> for WaterFlowObserver {
     }
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn fluid_and_break_callbacks_can_protect_a_torch_across_the_region_edge()
--> Result<(), Box<dyn std::error::Error>> {
-    let folder = tempfile::tempdir()?;
+async fn flat_test_server(
+    folder: &tempfile::TempDir,
+) -> Result<Arc<Server>, sculith_world::world_info::WorldInfoError> {
     let mut advanced = AdvancedConfiguration::default();
     advanced.world.generator = WorldPreset::Flat;
     advanced.networking.bedrock.online_mode = false;
-    let server = Server::new(
+    Server::new(
         BasicConfiguration {
             default_level_name: folder.path().join("world").to_string_lossy().into_owned(),
             allow_nether: false,
@@ -155,7 +154,14 @@ async fn fluid_and_break_callbacks_can_protect_a_torch_across_the_region_edge()
         VanillaData::default(),
         Vec::new(),
     )
-    .await?;
+    .await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn fluid_and_break_callbacks_can_protect_a_torch_across_the_region_edge()
+-> Result<(), Box<dyn std::error::Error>> {
+    let folder = tempfile::tempdir()?;
+    let server = flat_test_server(&folder).await?;
     let world = server.worlds.load()[0].clone();
     let source = BlockPos::new(15, 64, 8);
     let destination = BlockPos::new(16, 64, 8);
@@ -233,6 +239,83 @@ async fn fluid_and_break_callbacks_can_protect_a_torch_across_the_region_edge()
             assert_eq!(ticks[0].delay, 4);
         }
     }
+    world.level.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn present_outlets_flow_and_missing_outlets_resume_when_terrain_is_loaded()
+-> Result<(), Box<dyn std::error::Error>> {
+    let folder = tempfile::tempdir()?;
+    let server = flat_test_server(&folder).await?;
+    let world = server.worlds.load()[0].clone();
+    let known = BlockPos::new(15, 64, 4);
+    let waiting = BlockPos::new(15, 64, 8);
+    let stale = BlockPos::new(15, 64, 12);
+    let west = known.chunk_position();
+    let east = known.east().chunk_position();
+    let water = &Fluid::FLOWING_WATER;
+    let load = |pos| {
+        tokio::time::timeout(
+            Duration::from_secs(30),
+            world.level.get_or_fetch_chunk(pos, |_| ()),
+        )
+    };
+    world.set_force_loaded_chunks([west], true);
+    load(west).await?;
+    assert!(!world.level.is_chunk_loaded(&east));
+
+    let stone = Block::STONE.default_state.id;
+    for source in [known, waiting, stale] {
+        for wall in [source.down(), source.north(), source.south()] {
+            world.level.set_block_state(&wall, stone);
+        }
+        world
+            .level
+            .set_block_state(&source, Block::WATER.default_state.id);
+        world.schedule_fluid_tick(water, source, 0, TickPriority::Normal);
+    }
+    // The open western route has a hole beyond its first block. A fake hole
+    // in the unloaded eastern column would win over it in the slope search.
+    for wall in [known.west().down(), waiting.west(), stale.west()] {
+        world.level.set_block_state(&wall, stone);
+    }
+
+    world.tick_chunks_inner(false);
+    let mut at = Instant::now();
+    let period = Duration::from_millis(50);
+    let mut advance = || {
+        let layout = world.region_layout.load_full();
+        let missing_region = || std::io::Error::other("missing western region");
+        let owner = layout.active_owner(west).ok_or_else(missing_region)?;
+        let extent = layout.chunks(owner).ok_or_else(missing_region)?;
+        assert_eq!(layout.active_owner(east), None);
+        world.advance_region_time(owner, extent, TickDeadline { at, period });
+        at += period;
+        world.tick_chunks_inner(false);
+        Ok::<_, std::io::Error>(())
+    };
+    advance()?;
+    assert!(world.get_fluid(&known.west()).matches_type(water));
+    assert_eq!(world.get_block_state_id_if_loaded(&waiting.east()), None);
+    assert!(!world.is_fluid_tick_scheduled(&waiting, water));
+    advance()?;
+    assert_eq!(world.get_block_state_id_if_loaded(&waiting.east()), None);
+    assert!(!world.is_fluid_tick_scheduled(&waiting, water));
+    world.level.set_block_state(&stale, BlockStateId::AIR);
+
+    // Keep the destination resident without activating its own region.
+    world.update_force_loaded_tickets([east], true);
+    load(east).await?;
+    assert_eq!(world.get_block_state_id(&waiting.east()), BlockStateId::AIR);
+    world.update_active_chunks();
+    advance()?;
+    assert!(world.get_fluid(&waiting.east()).matches_type(water));
+    assert!(world.is_fluid_tick_scheduled(&waiting.east(), water));
+    assert_eq!(world.get_block_state_id(&stale.east()), BlockStateId::AIR);
+    assert!(!world.is_fluid_tick_scheduled(&stale.east(), water));
+
+    world.update_force_loaded_tickets([east], false);
     world.level.shutdown().await;
     Ok(())
 }

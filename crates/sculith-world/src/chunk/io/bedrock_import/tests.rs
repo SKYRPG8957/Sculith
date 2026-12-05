@@ -1548,6 +1548,61 @@ fn imports_native_pending_fluid_ticks_and_preserves_export_guard()
 }
 
 #[test]
+fn rejects_edited_bedrock_column_with_deferred_fluid_work() -> Result<(), Box<dyn std::error::Error>>
+{
+    use sculith_data::BlockDirection;
+
+    let directory = tempfile::tempdir()?;
+    let template = directory.path().join("bedrock");
+    let shared = directory.path().join("sculith");
+    let control = directory.path().join("control");
+    let rejected = directory.path().join("rejected");
+    let pos = Vector2::new(-1, 0);
+    let source = BlockPos::new(-1, -59, 8);
+    write_world(&template, false, FLAT_LAYERS);
+    let template_before = snapshot(&template);
+    import_terrain(&template, &shared)?;
+
+    let region_pos = region_of(pos);
+    let index = region_chunk_index(pos);
+    let path = shared
+        .join("region")
+        .join(AnvilRegion::file_name(region_pos));
+    let mut region = AnvilRegion::open(&path, region_pos)?;
+    let bytes = region.read_chunk(index)?.ok_or("missing imported chunk")?;
+    let chunk = ChunkData::internal_from_bytes(&AnvilRegion::decode_chunk(bytes)?, pos)?;
+    chunk
+        .section
+        .set_block_absolute_y(15, -59, 8, Block::WATER.default_state.id);
+    let save_chunk = |region: &mut AnvilRegion| -> Result<(), Box<dyn std::error::Error>> {
+        let encoded =
+            AnvilRegion::encode_chunk(chunk.internal_to_bytes(), &AnvilChunkConfig::default())?;
+        region.stage_chunk(index, encoded);
+        region.flush(true)?;
+        Ok(())
+    };
+    save_chunk(&mut region)?;
+    assert_eq!(
+        export_world_edits(&template, &shared, &control)?.block_columns_updated,
+        1
+    );
+
+    assert!(chunk.defer_fluid_edge(source, BlockDirection::East, &Fluid::FLOWING_WATER));
+    assert!(!chunk.block_ticks.has_ticks() && !chunk.fluid_ticks.has_ticks());
+    save_chunk(&mut region)?;
+    let shared_before = snapshot(&shared);
+    let result = export_world_edits(&template, &shared, &rejected);
+    assert!(
+        matches!(&result, Err(error) if error.to_string().contains("pending block or fluid ticks")),
+        "{result:?}"
+    );
+    assert!(!rejected.exists());
+    assert_eq!(snapshot(&template), template_before);
+    assert_eq!(snapshot(&shared), shared_before);
+    Ok(())
+}
+
+#[test]
 fn excludes_an_unreadable_optional_pending_tick_record() -> Result<(), Box<dyn std::error::Error>> {
     let directory = tempfile::tempdir()?;
     let source = directory.path().join("bedrock");

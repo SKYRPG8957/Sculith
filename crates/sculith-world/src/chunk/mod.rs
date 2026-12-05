@@ -16,6 +16,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError};
 use thiserror::Error;
 
+mod deferred_fluid;
 pub mod format;
 pub mod io;
 pub mod palette;

@@ -709,6 +709,7 @@ impl World {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut newly_active = Vec::new();
         let mut migrations = Vec::new();
+        let mut published_chunks = Vec::new();
         let mut current_players = FxHashSet::default();
 
         let spectators_generate_chunks =
@@ -751,6 +752,7 @@ impl World {
         for change in self.level.loaded_chunk_changes() {
             match change {
                 sculith_world::level::LoadedChunkChange::Loaded(pos) => {
+                    published_chunks.push(pos);
                     if active_chunks.contains(&pos) && self.level.is_chunk_loaded(&pos) {
                         self.level.track_scheduled_chunk(&pos);
                         if tracker.loaded_active_chunks.insert(pos) {
@@ -777,6 +779,9 @@ impl World {
         let newly_inactive = std::mem::take(&mut tracker.newly_inactive);
         drop(active_chunks);
         drop(tracker);
+        for pos in published_chunks {
+            self.level.wake_deferred_fluid_edges(pos);
+        }
         if !newly_inactive.is_empty() {
             self.queue_entity_chunk_changes(newly_inactive);
         }
