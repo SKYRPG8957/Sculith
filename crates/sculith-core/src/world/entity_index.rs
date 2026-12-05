@@ -815,6 +815,7 @@ impl EntityIndex {
         }
     }
 
+    /// The caller owns the player's bounds guard through the indexed commit.
     pub(crate) fn try_move_regional_player<T>(
         &self,
         world: &World,
@@ -823,12 +824,49 @@ impl EntityIndex {
         clear_area: Option<BoundingBox>,
         apply: impl FnOnce() -> Option<T>,
     ) -> Option<T> {
+        let entity_id = player.get_entity().entity_id;
+        if let Ok(index) = self.players.try_read() {
+            let players = world.players.load();
+            if index.matches(&players)
+                && let Some(&slot) = index.slots.get(&entity_id)
+                && std::ptr::eq(players[slot].as_ref(), player)
+                && Index::entity_range(&bounds).is_some_and(|next| index.ranges[slot] == Some(next))
+            {
+                let active_actors = clear_area.and_then(|area| {
+                    let range = Index::entity_range(&area)?;
+                    // Bounds may move under a reader, but cell membership cannot.
+                    if !index.oversized.is_empty()
+                        || range
+                            .indexed_members(&index.cells)
+                            .any(|other| other != slot)
+                    {
+                        return None;
+                    }
+                    let actors = self.inner.try_read().ok()?;
+                    let entities = world.entities.load();
+                    let isolated = actors.matches(&entities)
+                        && actors.oversized.is_empty()
+                        && actors.indexed_members(range).next().is_none();
+                    isolated.then_some((entities, actors))
+                });
+                if (clear_area.is_none() || active_actors.is_some())
+                    && Arc::ptr_eq(&players, &world.players.load())
+                    && active_actors
+                        .as_ref()
+                        .is_none_or(|(entities, _)| Arc::ptr_eq(entities, &world.entities.load()))
+                {
+                    let result = apply()?;
+                    index.bounds[slot].store(bounds);
+                    return Some(result);
+                }
+            }
+        }
+
         let mut index = self.players.try_write().ok()?;
         let players = world.players.load_full();
         if !index.matches(&players) {
             index.rebuild(&players);
         }
-        let entity_id = player.get_entity().entity_id;
         let &slot = index.slots.get(&entity_id)?;
         let active_actors = if let Some(area) = clear_area {
             let mut actors = self.inner.try_write().ok()?;
@@ -1000,6 +1038,82 @@ mod tests {
             .iter()
             .map(|entity| entity.get_entity().entity_id)
             .collect()
+    }
+
+    #[tokio::test]
+    async fn isolated_regional_player_moves_share_index_readers()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::net::bedrock::play_input_session;
+
+        let folder = tempfile::tempdir()?;
+        let (_server, world, player, client) = play_input_session(&folder).await;
+        let entity = player.get_entity();
+        let position = Vector3::new(2.0, 100.0, 2.0);
+        let destination = Vector3::new(2.125, 100.0, 2.0);
+        entity.set_pos(position);
+
+        let bounds_at = |pos| {
+            Entity::make_bounding_box(entity.entity_type, pos, &entity.entity_dimension.load())
+        };
+        let bounds = bounds_at(destination);
+        let clearance = entity
+            .bounding_box
+            .load()
+            .minmax(&bounds)
+            .expand(1.0, 0.5, 1.0);
+        let arrival = BoundingBox::new_array([2.35, 100.1, 1.9], [2.4, 100.3, 2.1]);
+        let index = &world.entity_index;
+        assert!(
+            index
+                .query_players(world.players.load_full(), arrival)
+                .next()
+                .is_none()
+        );
+        index.with_index(&world.entities.load(), |_| ());
+
+        let commit = |bounds, clearance| {
+            entity
+                .bounding_box
+                .try_with_current_world(&world, || {
+                    index.try_move_regional_player(&world, &player, bounds, clearance, || Some(()))
+                })
+                .flatten()
+        };
+        {
+            let _players = index.players.read().map_err(|_| "player index lock")?;
+            let _actors = index.inner.read().map_err(|_| "actor index lock")?;
+            assert_eq!(commit(bounds, Some(clearance)), Some(()));
+            assert!(commit(bounds_at(Vector3::new(5.0, 100.0, 2.0)), None).is_none());
+        }
+        let indexed = index
+            .query_players(world.players.load_full(), arrival)
+            .next()
+            .ok_or("player bounds did not reach the arrival area")?;
+        assert!(Arc::ptr_eq(&indexed, &player));
+        entity.set_pos(destination);
+
+        let neighbor = InteractionEntity::new(Entity::new(
+            world.clone(),
+            Vector3::new(3.75, 100.0, 3.75),
+            &EntityType::INTERACTION,
+        ));
+        let neighbor_bounds = BoundingBox::new_array([3.6, 100.0, 3.6], [3.9, 101.0, 3.9]);
+        assert!(!neighbor_bounds.intersects(&clearance));
+        neighbor.get_entity().bounding_box.store(neighbor_bounds);
+        world.entities.store(Arc::new(vec![neighbor]));
+        index.with_index(&world.entities.load(), |_| ());
+
+        {
+            let _actors = index.inner.read().map_err(|_| "actor index lock")?;
+            assert!(commit(bounds, Some(clearance)).is_none());
+        }
+        assert_eq!(commit(bounds, Some(clearance)), Some(()));
+
+        world.entities.store(Arc::default());
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]
