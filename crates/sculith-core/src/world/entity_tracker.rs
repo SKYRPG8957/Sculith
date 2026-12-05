@@ -45,7 +45,7 @@ use uuid::Uuid;
 
 use crate::entity::attributes::bedrock_health_update;
 use crate::entity::effect::bedrock_particles::BedrockEffectParticles;
-use crate::entity::living::{RegionalActorDelivery, RegionalEffectData};
+use crate::entity::living::{LivingEntity, RegionalActorDelivery, RegionalEffectData};
 use crate::entity::player::Player;
 use crate::entity::projectile::arrow::ArrowEntity;
 use crate::entity::{Entity, EntityBase, bedrock_actor_spawn_packet, item::ItemEntity};
@@ -1686,7 +1686,7 @@ impl TrackedEntity {
             || self
                 .entity
                 .get_living_entity()
-                .is_some_and(|living| living.is_dead_or_dying())
+                .is_some_and(LivingEntity::is_dead_or_dying)
         {
             return false;
         }
