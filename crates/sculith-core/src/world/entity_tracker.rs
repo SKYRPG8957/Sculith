@@ -1618,28 +1618,26 @@ impl TrackedEntity {
     }
 
     pub fn broadcast_removed(&self, _world: &World) {
-        let (seen_by, had_bedrock) = {
+        let (seen_by, bedrock_count) = {
             let mut guard = self
                 .seen_by
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let had_bedrock = self.bedrock_watchers.swap(0, Relaxed) > 0;
-            (std::mem::take(&mut *guard).players, had_bedrock)
+            let bedrock_count = self.bedrock_watchers.swap(0, Relaxed);
+            (std::mem::take(&mut *guard).players, bedrock_count)
         };
-        if seen_by.is_empty() {
-            return;
+        if seen_by.len() != bedrock_count as usize {
+            let entity_ids = [self.entity_id.into()];
+            let je_packet = CRemoveEntities::new(&entity_ids);
+            World::broadcast_java_players(&je_packet, seen_by.values());
         }
-        let entity_ids = [self.entity_id.into()];
-        let je_packet = CRemoveEntities::new(&entity_ids);
-        World::broadcast_java_players(&je_packet, seen_by.values());
-        if had_bedrock {
+        if bedrock_count != 0 {
             let be_packet = CRemoveActor::new(VarLong(i64::from(self.entity_id)));
             World::broadcast_bedrock_grouped(
                 &be_packet,
-                seen_by.values().filter_map(|p| match p.client.as_ref() {
-                    ClientPlatform::Bedrock(be_client) => Some(be_client),
-                    ClientPlatform::Java(_) => None,
-                }),
+                seen_by
+                    .values()
+                    .filter_map(|player| player.client.bedrock()),
             );
         }
     }
@@ -3251,6 +3249,74 @@ mod tests {
         let queued = java_client.pending_bytes.load(Relaxed);
         tracked.send_to_tracking_players(&packet, &world);
         assert_eq!(java_client.pending_bytes.load(Relaxed), queued);
+
+        world.players.store(Arc::default());
+        bedrock_client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn removed_actor_notifies_each_paired_edition_once()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::net::bedrock::mixed_block_session;
+        use std::num::NonZeroU8;
+
+        let folder = tempfile::tempdir()?;
+        let (_server, world, viewers, bedrock_client) = mixed_block_session(&folder).await;
+        let java_client = viewers[1].client.java().ok_or("expected a Java viewer")?;
+        let chunk = Vector2::new(0, 0);
+        let radius = NonZeroU8::new(4).ok_or("invalid fixture view radius")?;
+        for viewer in &viewers {
+            viewer
+                .watched_section
+                .store(Cylindrical::new(chunk, radius));
+            viewer
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .mark_sent_out_of_band(chunk);
+        }
+
+        let queued_bytes = || {
+            [
+                bedrock_client.pending_bytes.load(Relaxed),
+                java_client.pending_bytes.load(Relaxed),
+            ]
+        };
+        for paired in [[false, false], [true, false], [false, true], [true, true]] {
+            let actor = crate::entity::r#type::from_type(
+                &EntityType::ARROW,
+                Vector3::new(10.5, 100.0, 10.5),
+                &world,
+                Uuid::new_v4(),
+            );
+            let tracked = EntityTracker::new_tracked_entity(&actor);
+            for (paired, viewer) in paired.into_iter().zip(&viewers) {
+                if paired {
+                    tracked.update_player(viewer, &world);
+                }
+                assert_eq!(tracked.is_seen_by(&viewer.gameprofile.id), paired);
+            }
+
+            let bedrock_remove = CRemoveActor::new(VarLong(i64::from(tracked.entity_id)));
+            let java_ids = [tracked.entity_id.into()];
+            let java_remove = CRemoveEntities::new(&java_ids);
+            let packet_bytes = [
+                bedrock_client.serialize_packet(&bedrock_remove)?.len(),
+                JavaClient::serialize_packet_for_version(&java_remove, CURRENT_MC_VERSION)?.len(),
+            ];
+            let mut expected = queued_bytes();
+            for ((total, paired), packet) in expected.iter_mut().zip(paired).zip(packet_bytes) {
+                *total += usize::from(paired) * packet;
+            }
+            tracked.broadcast_removed(&world);
+            assert_eq!(queued_bytes(), expected);
+            assert!(!tracked.has_viewers());
+            assert!(!tracked.has_bedrock_watchers());
+            tracked.broadcast_removed(&world);
+            assert_eq!(queued_bytes(), expected);
+        }
 
         world.players.store(Arc::default());
         bedrock_client.close().await;
