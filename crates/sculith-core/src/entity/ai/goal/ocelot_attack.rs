@@ -25,6 +25,13 @@ impl OcelotAttackGoal {
             attack_time: 0,
         }
     }
+
+    fn shares_world(mob: &dyn Mob, target: &dyn EntityBase) -> bool {
+        Arc::ptr_eq(
+            &mob.get_entity().world.load(),
+            &target.get_entity().world.load(),
+        )
+    }
 }
 
 impl Goal for OcelotAttackGoal {
@@ -47,7 +54,7 @@ impl Goal for OcelotAttackGoal {
             return false;
         };
 
-        if !target.get_entity().is_alive() {
+        if !target.get_entity().is_alive() || !Self::shares_world(mob, target.as_ref()) {
             return false;
         }
 
@@ -65,7 +72,10 @@ impl Goal for OcelotAttackGoal {
     }
 
     fn stop(&mut self, mob: &dyn Mob) {
-        self.target = None;
+        // A light tick can stop pursuit before the selector releases its controls.
+        if self.target.take().is_none() {
+            return;
+        }
         let steered = mob.get_mob_entity().steered();
         let mut navigator = steered.navigator();
         navigator.stop();
@@ -79,6 +89,10 @@ impl Goal for OcelotAttackGoal {
         let Some(target) = self.target.as_ref().and_then(Weak::upgrade) else {
             return;
         };
+        if !Self::shares_world(mob, target.as_ref()) {
+            self.stop(mob);
+            return;
+        }
 
         let mob_entity = mob.get_mob_entity();
         mob_entity
@@ -120,5 +134,86 @@ impl Goal for OcelotAttackGoal {
 
     fn controls(&self) -> Controls {
         self.goal_control
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sculith_data::entity::EntityType;
+    use sculith_util::math::vector3::Vector3;
+
+    use super::OcelotAttackGoal;
+    use crate::entity::ai::{
+        goal::goal_selector::GoalSelector, pathfinder::NavigatorGoal, test_support::world,
+    };
+    use crate::entity::r#type::from_type;
+
+    #[tokio::test]
+    async fn feline_pursuit_stops_when_prey_moves_to_another_world()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let source_folder = tempfile::tempdir()?;
+        let destination_folder = tempfile::tempdir()?;
+        let source = world(&source_folder);
+        let destination = world(&destination_folder);
+        assert_eq!(source.dimension, destination.dimension);
+        assert_ne!(source.uuid, destination.uuid);
+
+        let origin = Vector3::new(2.5, 64.0, 2.5);
+        let near = origin + Vector3::new(0.5, 0.0, 0.0);
+        for (hunter_type, prey_type, run_light_tick_first) in [
+            (&EntityType::OCELOT, &EntityType::CHICKEN, true),
+            (&EntityType::CAT, &EntityType::RABBIT, false),
+        ] {
+            let hunter = from_type(hunter_type, origin, &source, uuid::Uuid::new_v4());
+            let prey = from_type(
+                prey_type,
+                origin + Vector3::new(3.0, 0.0, 0.0),
+                &source,
+                uuid::Uuid::new_v4(),
+            );
+            let mob = hunter.get_mob().ok_or("the hunter should be a mob")?;
+            let health = &prey
+                .get_living_entity()
+                .ok_or("the prey should be alive")?
+                .health;
+            let original_health = health.load();
+            mob.get_mob_entity().set_target(Some(prey.clone()));
+            let selector = GoalSelector::default();
+            selector.add_goal(0, Box::new(OcelotAttackGoal::new()));
+            GoalSelector::tick(&selector, mob);
+            assert!(selector.is_running::<OcelotAttackGoal>());
+            assert!(!mob.is_navigator_idle());
+            assert_eq!(health.load(), original_health);
+
+            prey.get_entity().set_world(destination.clone());
+            prey.get_entity().set_pos(near);
+            if run_light_tick_first {
+                GoalSelector::tick_goals(&selector, mob, false);
+                assert!(mob.is_navigator_idle());
+                assert!(selector.is_running::<OcelotAttackGoal>());
+                mob.get_mob_entity()
+                    .steered()
+                    .navigator()
+                    .set_progress(NavigatorGoal::new(
+                        origin,
+                        origin + Vector3::new(0.0, 0.0, 4.0),
+                        0.8,
+                    ));
+            }
+            GoalSelector::tick(&selector, mob);
+            assert!(!selector.is_running::<OcelotAttackGoal>());
+            assert_eq!(mob.is_navigator_idle(), !run_light_tick_first);
+            assert_eq!(health.load(), original_health);
+
+            prey.get_entity().set_world(source.clone());
+            mob.get_mob_entity().set_target(Some(prey.clone()));
+            GoalSelector::tick(&selector, mob);
+            assert!(selector.is_running::<OcelotAttackGoal>());
+            assert!(health.load() < original_health);
+        }
+
+        source.level.shutdown().await;
+        destination.level.shutdown().await;
+        Ok(())
     }
 }
