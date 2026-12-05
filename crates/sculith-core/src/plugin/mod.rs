@@ -1327,6 +1327,23 @@ impl PluginManager {
         self.fire_blocking_dyn(server, E::get_name_static(), event);
     }
 
+    /// Construct and synchronously dispatch an event only if it has listeners.
+    pub(crate) fn fire_blocking_lazy<E: Payload + Send + Sync + 'static>(
+        &self,
+        server: &Arc<Server>,
+        create: impl FnOnce() -> E,
+    ) -> Option<E> {
+        let event_name = E::get_name_static();
+        let handlers_map = self.handlers.load();
+        if handlers_map.get(event_name).is_none_or(Vec::is_empty) {
+            return None;
+        }
+
+        let mut event = create();
+        Self::wait_for_handlers(server, self.fire_dyn(server, event_name, &mut event));
+        Some(event)
+    }
+
     fn fire_blocking_dyn(
         &self,
         server: &Arc<Server>,

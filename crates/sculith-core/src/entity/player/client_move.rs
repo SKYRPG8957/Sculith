@@ -139,11 +139,10 @@ impl Player {
         let Some(player) = self.world().get_player_by_uuid(self.gameprofile.id) else {
             return;
         };
-        let mut input_event = PlayerInputEvent::new(player.clone(), format!("{:b}", input.bits()));
-        server
-            .plugin_manager
-            .fire_blocking(server, &mut input_event);
-        if input_event.cancelled {
+        let input_event = server.plugin_manager.fire_blocking_lazy(server, || {
+            PlayerInputEvent::new(player.clone(), format!("{:b}", input.bits()))
+        });
+        if input_event.as_ref().is_some_and(|event| event.cancelled) {
             return;
         }
 
@@ -1270,5 +1269,115 @@ fn packed_delta(last_pos: Vector3<f64>, pos: Vector3<f64>) -> Vector3<i16> {
 fn dismount_if_riding(entity: &crate::entity::Entity) {
     if let Some(vehicle) = entity.get_vehicle() {
         vehicle.get_entity().remove_passenger(entity.entity_id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, mpsc};
+
+    use super::{Player, PlayerInput, PlayerInputEvent, PlayerToggleSneakEvent, Server};
+    use crate::entity::EntityBase;
+    use crate::net::bedrock::play_input_session;
+    use crate::plugin::{BoxFuture, EventHandler, EventPriority};
+
+    struct InputObserver(mpsc::Sender<(Arc<Player>, String, bool)>);
+
+    impl EventHandler<PlayerInputEvent> for InputObserver {
+        fn handle<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a PlayerInputEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                assert!(
+                    self.0
+                        .send((event.player.clone(), event.input.clone(), event.cancelled))
+                        .is_ok()
+                );
+            })
+        }
+    }
+
+    impl EventHandler<PlayerToggleSneakEvent> for InputObserver {}
+
+    struct CancelPlayerInput;
+
+    impl EventHandler<PlayerInputEvent> for CancelPlayerInput {
+        fn handle_blocking<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut PlayerInputEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                event.input.push('!');
+                event.cancelled = true;
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn player_input_event_respects_listener_presence_and_cancellation()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&directory).await;
+        let manager = &server.plugin_manager;
+
+        let mut created = false;
+        let mut create_event = || {
+            created = true;
+            PlayerInputEvent::new(player.clone(), "0".into())
+        };
+        assert!(
+            manager
+                .fire_blocking_lazy(&server, &mut create_event)
+                .is_none()
+        );
+
+        let (sender, observed) = mpsc::channel();
+        let observer = Arc::new(InputObserver(sender));
+        manager.register::<PlayerToggleSneakEvent, _>(
+            observer.clone(),
+            EventPriority::Normal,
+            false,
+        );
+        assert!(
+            manager
+                .fire_blocking_lazy(&server, &mut create_event)
+                .is_none()
+        );
+        assert!(!created);
+
+        player.apply_client_input(&server, PlayerInput::SNEAK.bits());
+        assert_eq!(player.player_input().bits(), PlayerInput::SNEAK.bits());
+        assert!(player.get_entity().is_sneaking());
+
+        manager.register::<PlayerInputEvent, _>(observer, EventPriority::Normal, false);
+        player.apply_client_input(&server, PlayerInput::FORWARD.bits());
+        let (actor, descriptor, cancelled) = observed.try_recv()?;
+        assert!(Arc::ptr_eq(&actor, &player));
+        assert_eq!(descriptor, "1");
+        assert!(!cancelled);
+        assert_eq!(player.player_input().bits(), PlayerInput::FORWARD.bits());
+        assert!(!player.get_entity().is_sneaking());
+
+        manager.register::<PlayerInputEvent, _>(
+            Arc::new(CancelPlayerInput),
+            EventPriority::Normal,
+            true,
+        );
+        player.apply_client_input(&server, PlayerInput::SNEAK.bits());
+        let (actor, descriptor, cancelled) = observed.try_recv()?;
+        assert!(Arc::ptr_eq(&actor, &player));
+        assert_eq!(descriptor, "100000!");
+        assert!(cancelled);
+        assert!(observed.try_recv().is_err());
+        assert_eq!(player.player_input().bits(), PlayerInput::FORWARD.bits());
+        assert!(!player.get_entity().is_sneaking());
+
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
     }
 }
