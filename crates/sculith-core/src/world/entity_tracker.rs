@@ -57,7 +57,7 @@ use crate::plugin::api::events::entity::entity_regain_health::EntityRegainHealth
 use crate::plugin::server::packet::{BedrockConnectionPacketSentEvent, PacketSentEvent};
 use crate::server::Server;
 use crate::world::World;
-use crate::world::chunker::get_view_distance;
+use crate::world::chunker::{get_view_distance, view_distance_with_server};
 
 use super::tick_phases::{self, Profile, ReadyChunks, TrackerPhases, TrackerVisibilityPhases};
 use visibility::{ChunkView, ChunkViews, ViewBounds};
@@ -913,12 +913,13 @@ impl TrackedEntity {
     }
 
     pub fn update_players(&self, players: &[Arc<Player>], _world: &World) {
-        self.update_players_with_pairing(players, |player| self.add_pairing(player));
+        self.update_players_with_pairing(players, None, |player| self.add_pairing(player));
     }
 
     fn update_players_with_pairing(
         &self,
         players: &[Arc<Player>],
+        server: Option<&Server>,
         mut add_pairing: impl FnMut(&Arc<Player>),
     ) {
         if players.is_empty() {
@@ -946,7 +947,7 @@ impl TrackedEntity {
                 )
             });
             let player_pos = player_entity.pos.load();
-            let player_vd = get_view_distance(player).get() as i32;
+            let player_vd = view_distance_with_server(player, server).get() as i32;
             self.update_player_in_view(
                 player,
                 player_pos,
@@ -2159,18 +2160,18 @@ impl EntityTracker {
         // already hold an actor reference through the tracker, so only reuse
         // bytes while native code is absent and no pairing can mutate the actor.
         let server = world.server.upgrade();
+        let server = server.as_deref();
         let mut share_spawn = true;
         let mut spawn = None;
-        tracked.update_players_with_pairing(players.as_ref(), |player| {
+        tracked.update_players_with_pairing(players.as_ref(), server, |player| {
             let restoring_vehicle = player.waiting_for_vehicle(base.entity_uuid);
             if share_spawn
                 && let ClientPlatform::Bedrock(client) = player.client.as_ref()
                 && client.is_current_protocol()
-                && !client.observes_play_packets()
+                && !client.observes_play_packets_with_server(server)
                 && !restoring_vehicle
-                && let Some(native_free) = server
-                    .as_ref()
-                    .and_then(|server| server.plugin_manager.try_without_native_code())
+                && let Some(native_free) =
+                    server.and_then(|server| server.plugin_manager.try_without_native_code())
                 && (spawn.is_some() || Self::has_no_actor_links(base))
             {
                 let packet = spawn.get_or_insert_with(|| {

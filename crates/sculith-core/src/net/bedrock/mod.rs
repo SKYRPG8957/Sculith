@@ -1474,11 +1474,10 @@ impl BedrockClient {
         }
         let player_guard = self.player.load();
         let player = (**player_guard).as_ref()?;
-        let server = player
-            .world()
-            .server
-            .upgrade()
-            .or_else(|| self.server.upgrade())?;
+        let server = {
+            let world = player.living_entity.entity.world.load();
+            world.server.upgrade().or_else(|| self.server.upgrade())
+        }?;
         if !server.plugin_manager.has_handlers::<PacketSentEvent>() {
             return None;
         }
@@ -1641,6 +1640,15 @@ impl BedrockClient {
     }
 
     pub(crate) fn observes_play_packets(&self) -> bool {
+        self.observes_play_packets_with_server(None)
+    }
+
+    pub(crate) fn observes_play_packets_with_server(&self, server: Option<&Server>) -> bool {
+        if let Some(server) = server
+            && std::ptr::eq(self.server.as_ptr(), server)
+        {
+            return server.plugin_manager.has_handlers::<PacketSentEvent>();
+        }
         self.server
             .upgrade()
             .is_none_or(|server| server.plugin_manager.has_handlers::<PacketSentEvent>())
@@ -2402,6 +2410,38 @@ impl BedrockClient {
 mod tests {
     use super::*;
     use sculith_protocol::bedrock::client::biome_definition_list::CBiomeDefinitionList;
+
+    #[tokio::test]
+    async fn spawn_observer_lookup_checks_server_identity_and_current_handlers()
+    -> std::io::Result<()> {
+        use crate::plugin::{EventHandler, EventPriority};
+
+        struct Observer;
+        impl EventHandler<PacketSentEvent> for Observer {}
+
+        let directory = tempfile::tempdir()?;
+        let (server, _, _, client) = play_input_session(&directory).await;
+        assert!(!client.observes_play_packets_with_server(Some(&server)));
+
+        let address = SocketAddr::from((std::net::Ipv4Addr::LOCALHOST, 0));
+        let detached = BedrockClient::new(
+            2,
+            NetherNetSession::test_session(address).await,
+            address,
+            Arc::default(),
+            PacketRateLimiter::new(false, 0.0, 0.0),
+            Weak::new(),
+        );
+        assert!(detached.observes_play_packets_with_server(Some(&server)));
+        server
+            .plugin_manager
+            .register(Arc::new(Observer), EventPriority::Normal, false);
+        assert!(client.observes_play_packets_with_server(Some(&server)));
+
+        detached.close().await;
+        server.shutdown().await;
+        Ok(())
+    }
 
     #[test]
     fn last_queued_catalog_controls_score_holder_updates() -> std::io::Result<()> {

@@ -243,9 +243,11 @@ impl ResourceArgument {
         name: &str,
         registry_key: &Identifier,
     ) -> Result<&'static T, CommandSyntaxError> {
-        let missing_argument = DISPATCHER_PARSE_EXCEPTION.create_without_context(
-            TextComponent::text(format!("Could not find argument with name '{name}'")),
-        );
+        let missing_argument = || {
+            DISPATCHER_PARSE_EXCEPTION.create_without_context(TextComponent::text(format!(
+                "Could not find argument with name '{name}'"
+            )))
+        };
         let node = context
             .nodes
             .iter()
@@ -270,37 +272,37 @@ impl ResourceArgument {
                     }
                 })
             })
-            .ok_or(missing_argument.clone())?;
-        let invalid_argument =
-            DISPATCHER_PARSE_EXCEPTION.create_without_context(TextComponent::text(format!(
-                "argument with name '{name}' isn't a ResourceArgument"
-            )));
+            .ok_or_else(missing_argument)?;
         let result_argument = node
             .meta
             .argument_type
             .as_any()
             .downcast_ref::<Self>()
-            .ok_or(invalid_argument)?;
+            .ok_or_else(|| {
+                DISPATCHER_PARSE_EXCEPTION.create_without_context(TextComponent::text(format!(
+                    "argument with name '{name}' isn't a ResourceArgument"
+                )))
+            })?;
         let registry_name = result_argument.0;
-        let identifier = context
-            .arguments
-            .get(name)
-            .ok_or(missing_argument)?
-            .range
-            .substring_slice(context.input.as_str())
-            .to_string();
-        let err = ERROR_INVALID_RESOURCE_TYPE.create_without_context(
-            TextComponent::text(identifier),
-            TextComponent::text(registry_name.to_string()),
-            TextComponent::text(registry_key.to_string()),
-        );
+        let argument = context.arguments.get(name).ok_or_else(missing_argument)?;
+        let invalid_resource = || {
+            let identifier = argument
+                .range
+                .substring_slice(context.input.as_str())
+                .to_owned();
+            ERROR_INVALID_RESOURCE_TYPE.create_without_context(
+                TextComponent::text(identifier),
+                TextComponent::text(registry_name.to_string()),
+                TextComponent::text(registry_key.to_string()),
+            )
+        };
         if registry_name == registry_key {
             context
                 .get_argument::<&'static (dyn Any + Send + Sync)>(name)?
                 .downcast_ref::<T>()
-                .ok_or(err)
+                .ok_or_else(invalid_resource)
         } else {
-            Err(err)
+            Err(invalid_resource())
         }
     }
 

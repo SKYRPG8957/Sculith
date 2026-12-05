@@ -14,14 +14,31 @@ use crate::{
         player::{HeldChunkTickets, Player},
     },
     net::{ClientPlatform, bedrock::BedrockClient},
+    server::Server,
     world::World,
 };
 
+const MIN_VIEW_DISTANCE: NonZero<u8> = NonZero::<u8>::MIN.saturating_add(1);
+
 pub fn get_view_distance(player: &Player) -> NonZero<u8> {
-    let fallback = NonZero::new(2).unwrap_or(NonZero::<u8>::MIN);
-    let Some(server) = player.world().server.upgrade() else {
-        return fallback;
+    view_distance_with_server(player, None)
+}
+
+pub(super) fn view_distance_with_server(player: &Player, server: Option<&Server>) -> NonZero<u8> {
+    let world = player.get_entity().world.load();
+    // A viewer can change worlds while the tracker walks the roster.
+    if let Some(server) = server
+        && std::ptr::eq(world.server.as_ptr(), server)
+    {
+        return capped_view_distance(player, server);
+    }
+    let Some(server) = world.server.upgrade() else {
+        return MIN_VIEW_DISTANCE;
     };
+    capped_view_distance(player, &server)
+}
+
+fn capped_view_distance(player: &Player, server: &Server) -> NonZero<u8> {
     let max_view_distance = match player.client.as_ref() {
         ClientPlatform::Java(_) => server.advanced_config.networking.java.view_distance,
         ClientPlatform::Bedrock(_) => server.advanced_config.networking.bedrock.view_distance,
@@ -30,7 +47,7 @@ pub fn get_view_distance(player: &Player) -> NonZero<u8> {
         .config
         .load()
         .view_distance
-        .clamp(fallback, max_view_distance)
+        .clamp(MIN_VIEW_DISTANCE, max_view_distance)
 }
 
 pub(super) fn simulation_distance(

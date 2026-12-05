@@ -79,12 +79,12 @@ const ERROR_CONDITIONAL_FAILED_COUNT: CommandErrorType<1> = CommandErrorType::ne
 
 fn execute_as_modifier(context: &CommandContext) -> crate::command::node::RedirectModifierResult {
     let targets = EntityArgumentType::get_optional_entities(context, "targets")?;
-    let mut sources = Vec::new();
+    let mut sources = Vec::with_capacity(targets.len());
     for target in targets {
         let mut source = context.source.as_ref().clone();
         let display_name = target.get_display_name();
         let name = target.get_name().get_text();
-        source.entity = Some(target.clone());
+        source.entity = Some(target);
         source.name = name;
         source.display_name = display_name;
         sources.push(Arc::new(source));
