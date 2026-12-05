@@ -359,6 +359,7 @@ impl BedrockClient {
                                     continue;
                                 }
 
+                                let remaining_count = source_stack.item_count - count;
                                 if let Some(out_slot) =
                                     get_output_screen_slot(&*screen_handler, &source)
                                     && !crafting_inputs_consumed
@@ -369,6 +370,8 @@ impl BedrockClient {
                                         result = 1;
                                         break;
                                     }
+                                    // Result callbacks account for the items actually taken.
+                                    source_stack.set_count(count);
                                     slot.on_take_item(player.as_ref(), &source_stack);
                                     record_specialized_container_input_updates(
                                         &*screen_handler,
@@ -376,7 +379,7 @@ impl BedrockClient {
                                     );
                                 }
 
-                                source_stack.decrement(count);
+                                source_stack.set_count(remaining_count);
                                 if source.container_name.container_name
                                     == ContainerName::CreatedOutput
                                     && let Some(ref mut stack) = created_item
