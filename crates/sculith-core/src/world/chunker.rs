@@ -1,9 +1,14 @@
 use sculith_util::math::{position::BlockPos, vector2::Vector2};
-use std::{num::NonZero, sync::Arc};
+use std::{
+    num::NonZero,
+    sync::{Arc, atomic::Ordering::Relaxed},
+};
 
 use sculith_protocol::{
     bedrock::client::network_chunk_publisher_update::CNetworkChunkPublisherUpdate,
-    java::client::play::CCenterChunk, packet::Packet, serial::PacketWrite,
+    java::client::play::{CCenterChunk, CUnloadChunk},
+    packet::Packet,
+    serial::PacketWrite,
 };
 use sculith_world::chunk_system::ChunkLoading;
 use sculith_world::cylindrical_chunk_iterator::Cylindrical;
@@ -322,7 +327,7 @@ pub fn update_position(player: &Arc<Player>) {
         .client
         .bedrock()
         .map(|client| (client, client.begin_chunk_view()));
-    let (loading_chunks, unloading_chunks) = registered.map_or_else(
+    let (loading_chunks, mut unloading_chunks) = registered.map_or_else(
         || (new_cylindrical.all_chunks_within().collect(), Vec::new()),
         |old| {
             let (loading, unloading) = Cylindrical::changed_chunks(old, new_cylindrical);
@@ -358,29 +363,75 @@ pub fn update_position(player: &Arc<Player>) {
             queue_bedrock_view(client, new_cylindrical, pos, distance)
         }
     };
-    {
+    let java_unloads = {
         let mut sender = player
             .chunk_sender
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if publication.is_none() && !unloading_chunks.is_empty() {
+        let java_unloads = if publication.is_none() && !unloading_chunks.is_empty() {
             // A previous Java batch or cancellation may finish after the same
             // position has been queued again. Retire it before changing demand.
-            player
+            let epoch = player
                 .chunk_send_epoch
-                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            for pos in unloading_chunks {
-                sender.unload_chunk(&player.client, pos);
-            }
-        }
+                .fetch_add(1, Relaxed)
+                .wrapping_add(1);
+            unloading_chunks.retain(|&pos| sender.retire_chunk(pos));
+            Some((epoch, unloading_chunks))
+        } else {
+            None
+        };
         for pos in &loading_chunks {
             sender.enqueue_chunk(*pos);
         }
         if publisher_queued && let Some((client, revision)) = publication {
             client.publish_chunk_view(revision);
         }
+        java_unloads
+    };
+    if let Some((epoch, unloading)) = java_unloads {
+        queue_java_chunk_unloads(player, &world, new_cylindrical, epoch, &unloading);
     }
     changes.dispatch(&world);
+}
+
+fn queue_java_chunk_unloads(
+    player: &Player,
+    world: &World,
+    view: Cylindrical,
+    epoch: u32,
+    unloading: &[Vector2<i32>],
+) {
+    let Some(client) = player.client.java() else {
+        return;
+    };
+    let current = || {
+        player.chunk_send_epoch.load(Relaxed) == epoch
+            && player.watched_section.load() == view
+            && std::ptr::eq(player.world().as_ref(), world)
+            && !client.is_closed()
+    };
+    for pos in unloading {
+        if !current() {
+            break;
+        }
+        let Some(packet) = client
+            .serialize_packet(&CUnloadChunk::new(pos.x, pos.y))
+            .ok()
+            .and_then(|data| client.prepare_outgoing_packet(data, true))
+        else {
+            continue;
+        };
+        let sender = player
+            .chunk_sender
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !current() {
+            break;
+        }
+        if !sender.is_chunk_sent(pos) {
+            client.try_enqueue_prepared_packet(packet);
+        }
+    }
 }
 
 fn queue_bedrock_view(

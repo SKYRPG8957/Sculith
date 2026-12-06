@@ -4037,6 +4037,245 @@ pub(super) mod tests {
         Ok(())
     }
 
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    enum JavaTerrainPacket {
+        Start,
+        Chunk(Vector2<i32>),
+        End(i32),
+        Spawn,
+        Forget(Vector2<i32>),
+    }
+
+    struct JavaTerrainObserver {
+        accepted: Vector2<i32>,
+        vetoed: Vector2<i32>,
+        actor: Arc<dyn EntityBase>,
+        packets: mpsc::Sender<(JavaTerrainPacket, Option<bool>)>,
+    }
+
+    impl EventHandler<PacketSentEvent> for JavaTerrainObserver {
+        fn handle_blocking<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut PacketSentEvent,
+        ) -> BoxFuture<'a, ()> {
+            use crate::net::java::CChunkData;
+            use sculith_data::packet::CURRENT_MC_VERSION;
+            use sculith_protocol::{
+                MultiVersionJavaPacket, ServerPacket,
+                java::client::play::{
+                    CChunkBatchEnd, CChunkBatchStart, CSpawnEntity, CUnloadChunk,
+                },
+                ser::NetworkReadExt,
+            };
+
+            Box::pin(async move {
+                if event.player.client.java().is_none() {
+                    return;
+                }
+                let id = event.packet_id;
+                let mut data = event.payload.as_ref();
+                let packet = if id == CChunkBatchStart::to_id(CURRENT_MC_VERSION) {
+                    JavaTerrainPacket::Start
+                } else if id == CChunkData::to_id(CURRENT_MC_VERSION) {
+                    let (Ok(x), Ok(z)) = (data.get_i32_be(), data.get_i32_be()) else {
+                        return;
+                    };
+                    let position = Vector2::new(x, z);
+                    event.cancelled = position == self.vetoed;
+                    JavaTerrainPacket::Chunk(position)
+                } else if id == CChunkBatchEnd::to_id(CURRENT_MC_VERSION) {
+                    let Ok(count) = data.get_var_int() else {
+                        return;
+                    };
+                    JavaTerrainPacket::End(count.0)
+                } else if id == CUnloadChunk::to_id(CURRENT_MC_VERSION) {
+                    let Ok(CUnloadChunk { x, z }) =
+                        CUnloadChunk::read(&mut data, &CURRENT_MC_VERSION)
+                    else {
+                        return;
+                    };
+                    JavaTerrainPacket::Forget(Vector2::new(x, z))
+                } else if id == CSpawnEntity::to_id(CURRENT_MC_VERSION)
+                    && data
+                        .get_var_int()
+                        .is_ok_and(|id| id.0 == self.actor.get_entity().entity_id)
+                {
+                    JavaTerrainPacket::Spawn
+                } else {
+                    return;
+                };
+                let position = match packet {
+                    JavaTerrainPacket::Chunk(position) | JavaTerrainPacket::Forget(position) => {
+                        position
+                    }
+                    _ => self.accepted,
+                };
+                let ready = event
+                    .player
+                    .chunk_sender
+                    .try_lock()
+                    .ok()
+                    .map(|sender| sender.is_chunk_ready(&position));
+                let _ = self.packets.send((packet, ready));
+
+                // Record the old locking bug without waiting on the held mutex.
+                if packet == JavaTerrainPacket::Chunk(self.accepted) && ready.is_some() {
+                    assert!(event.player.world().spawn_entity(self.actor.clone()));
+                }
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "checks the same chunk stream through pairing, ACK, retry, and unload"
+    )]
+    async fn java_terrain_packet_callbacks_can_reenter_chunk_readiness()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_data::packet::CURRENT_MC_VERSION;
+        use sculith_protocol::{ConnectionState, java::server::play::SChunkBatch};
+        use sculith_world::{chunk::ChunkData, cylindrical_chunk_iterator::Cylindrical};
+        use std::{io::Error, num::NonZero, sync::PoisonError};
+
+        let directory = tempfile::tempdir()?;
+        let (server, world, [_bedrock, java], bedrock_client) =
+            mixed_block_session(&directory).await;
+        let client = java.client.java().ok_or("missing Java viewer")?;
+        let accepted = Vector2::new(0, 0);
+        let vetoed = Vector2::new(1, 0);
+        let view = Cylindrical::new(accepted, NonZero::new(4).ok_or("invalid view radius")?);
+        java.watched_section.store(view);
+        world
+            .level
+            .loaded_chunks
+            .entry(vetoed)
+            .or_insert_with(|| ChunkData::empty_sync(vetoed.x, vetoed.y));
+        {
+            let mut sender = java
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            sender.enqueue_chunk(accepted);
+            sender.enqueue_chunk(vetoed);
+        }
+        let actor = crate::entity::r#type::from_type(
+            &EntityType::PIG,
+            Vector3::new(10.5, 100.0, 10.5),
+            &world,
+            uuid::Uuid::new_v4(),
+        );
+        let actor_id = actor.get_entity().entity_id;
+        let (packets, observed) = mpsc::channel();
+        server.plugin_manager.register::<PacketSentEvent, _>(
+            Arc::new(JavaTerrainObserver {
+                accepted,
+                vetoed,
+                actor,
+                packets,
+            }),
+            EventPriority::Normal,
+            true,
+        );
+        client.version.store(CURRENT_MC_VERSION);
+        client.connection_state.store(ConnectionState::Play);
+        client.set_player(java.clone());
+
+        java.tick(&server);
+
+        let paired = world
+            .entity_tracker
+            .get_tracked_entity(actor_id)
+            .is_some_and(|tracked| tracked.is_seen_by(&java.gameprofile.id));
+        let before_ack = {
+            let sender = java
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            (
+                sender.is_chunk_ready(&accepted),
+                sender.is_chunk_ready(&vetoed),
+                sender.pending_chunks.contains(&vetoed),
+                sender.in_flight_batches,
+            )
+        };
+        client.handle_chunk_batch(
+            &java,
+            &SChunkBatch {
+                chunks_per_tick: 2.0,
+            },
+        );
+        let epoch = java.chunk_send_epoch.load(Relaxed);
+        let (acknowledged, retried_before_due, retry_positions) = {
+            let mut sender = java
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            let acknowledged = sender.in_flight_batches == 0 && sender.desired_rate == 2.0;
+            let mut next_batch = || {
+                sender.prepare_visible_batch(
+                    &world.level,
+                    accepted,
+                    view,
+                    epoch,
+                    CURRENT_MC_VERSION,
+                    2,
+                )
+            };
+            let retried_before_due = (0..19).any(|_| next_batch().is_some());
+            let retry_positions = next_batch().map(|batch| {
+                batch
+                    .chunks
+                    .into_iter()
+                    .map(|chunk| chunk.position)
+                    .collect::<Vec<_>>()
+            });
+            (acknowledged, retried_before_due, retry_positions)
+        };
+
+        // The fixture assigned its initial view without requesting extra terrain.
+        *java
+            .registered_chunk_view
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(view);
+        java.get_entity().set_pos(Vector3::new(1024.5, 100.0, 10.5));
+        crate::world::chunker::update_position(&java);
+        let retired = !java
+            .chunk_sender
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_chunk_ready(&accepted);
+        java.clean_up_chunk_tickets(&world.level);
+
+        client.clear_player();
+        client.close();
+        bedrock_client.close().await;
+        world.level.shutdown().await;
+
+        assert_eq!(
+            observed.try_iter().collect::<Vec<_>>(),
+            [
+                (JavaTerrainPacket::Start, Some(false)),
+                (JavaTerrainPacket::Chunk(accepted), Some(false)),
+                (JavaTerrainPacket::Chunk(vetoed), Some(false)),
+                (JavaTerrainPacket::End(1), Some(true)),
+                (JavaTerrainPacket::Spawn, Some(true)),
+                (JavaTerrainPacket::Forget(accepted), Some(false)),
+            ]
+        );
+        assert!(paired);
+        assert!(retired);
+        assert_eq!(before_ack, (true, false, false, 1));
+        assert!(acknowledged);
+        assert!(!retried_before_due);
+        assert_eq!(
+            retry_positions.ok_or_else(|| Error::other("vetoed chunk not offered again"))?,
+            [vetoed]
+        );
+        Ok(())
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn mixed_world_spawn_respects_plugin_veto_before_registration()
     -> Result<(), Box<dyn std::error::Error>> {

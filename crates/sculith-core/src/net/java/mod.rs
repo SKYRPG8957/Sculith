@@ -99,6 +99,11 @@ fn frame_packet(packet_id: i32, payload: &[u8]) -> Option<Bytes> {
     Some(framed.into())
 }
 
+pub(crate) struct PreparedOutgoingPacket {
+    packet: Option<Bytes>,
+    extras: Vec<Bytes>,
+}
+
 #[repr(C)]
 pub struct JavaClient {
     pub id: u64,
@@ -457,17 +462,33 @@ impl JavaClient {
         packet_data: Bytes,
         observe: bool,
     ) -> Option<(Bytes, usize, Vec<Bytes>)> {
+        self.reserve_prepared_bytes(self.prepare_outgoing_packet(packet_data, observe)?)
+    }
+
+    /// Runs the packet callbacks and version translation before the caller locks game state.
+    pub(crate) fn prepare_outgoing_packet(
+        &self,
+        packet_data: Bytes,
+        observe: bool,
+    ) -> Option<PreparedOutgoingPacket> {
         if self.close_token.is_cancelled() {
             return None;
         }
-        let (packet_data, extras) = self.translate_outgoing(packet_data, observe);
-        let Some(packet_data) = packet_data else {
+        let (packet, extras) = self.translate_outgoing(packet_data, observe);
+        Some(PreparedOutgoingPacket { packet, extras })
+    }
+
+    fn reserve_prepared_bytes(
+        &self,
+        PreparedOutgoingPacket { packet, extras }: PreparedOutgoingPacket,
+    ) -> Option<(Bytes, usize, Vec<Bytes>)> {
+        let Some(packet) = packet else {
             // Extra packets still go out when the packet itself was cancelled.
             self.queue_extra_packets(extras);
             return None;
         };
-        let packet_len = self.reserve_bytes(packet_data.len())?;
-        Some((packet_data, packet_len, extras))
+        let packet_len = self.reserve_bytes(packet.len())?;
+        Some((packet, packet_len, extras))
     }
 
     /// Adds `packet_len` to the pending bytes. `None` (and the connection closed) on overflow.
@@ -554,26 +575,23 @@ impl JavaClient {
 
     /// `false` when the packet was dropped instead (cancelled, closed, buffer full).
     pub fn try_enqueue_packet_data(&self, packet_data: Bytes) -> bool {
-        let Some((packet_data, packet_len, extras)) = self.reserve_pending_bytes(packet_data, true)
-        else {
-            return false;
-        };
-        let queued = self.queue_outgoing(OutgoingPacket::normal(packet_data), packet_len);
-        if queued {
-            self.queue_extra_packets(extras);
-        }
-        queued
+        self.prepare_outgoing_packet(packet_data, true)
+            .is_some_and(|packet| self.try_enqueue_prepared_packet(packet))
     }
 
     /// Like [`Self::try_enqueue_packet_data`] but does not fire `PacketSentEvent` for
     /// current-version clients. For packets that a plugin already observed itself.
     pub fn try_enqueue_packet_data_unobserved(&self, packet_data: Bytes) -> bool {
-        let Some((packet_data, packet_len, extras)) =
-            self.reserve_pending_bytes(packet_data, false)
-        else {
+        self.prepare_outgoing_packet(packet_data, false)
+            .is_some_and(|packet| self.try_enqueue_prepared_packet(packet))
+    }
+
+    /// Enqueues an already observed packet and its extras without invoking the plugin again.
+    pub(crate) fn try_enqueue_prepared_packet(&self, packet: PreparedOutgoingPacket) -> bool {
+        let Some((packet, packet_len, extras)) = self.reserve_prepared_bytes(packet) else {
             return false;
         };
-        let queued = self.queue_outgoing(OutgoingPacket::normal(packet_data), packet_len);
+        let queued = self.queue_outgoing(OutgoingPacket::normal(packet), packet_len);
         if queued {
             self.queue_extra_packets(extras);
         }

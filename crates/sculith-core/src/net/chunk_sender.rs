@@ -4,7 +4,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
 use std::num::NonZero;
 use std::sync::{
-    Arc, Weak,
+    Arc, Mutex, PoisonError, Weak,
     atomic::{AtomicUsize, Ordering::Relaxed},
 };
 use std::time::Instant;
@@ -16,7 +16,9 @@ use sculith_data::packet::CURRENT_MC_VERSION;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_protocol::java::client::play::{CChunkBatchEnd, CChunkBatchStart, CUnloadChunk};
 use sculith_protocol::ser::NetworkWriteExt;
-use sculith_protocol::{ClientPacket, MAX_PACKET_DATA_SIZE, MultiVersionJavaPacket};
+use sculith_protocol::{
+    ClientPacket, ConnectionState, MAX_PACKET_DATA_SIZE, MultiVersionJavaPacket,
+};
 use sculith_util::math::vector2::Vector2;
 use sculith_util::version::JavaMinecraftVersion;
 use sculith_world::chunk::ChunkData;
@@ -404,12 +406,17 @@ impl ChunkSender {
         self.pending_chunks.insert(pos);
     }
 
-    pub fn unload_chunk(&mut self, client: &ClientPlatform, pos: Vector2<i32>) {
+    /// Retires the demand and reports whether the client held the chunk.
+    pub(crate) fn retire_chunk(&mut self, pos: Vector2<i32>) -> bool {
         self.pending_chunks.remove(&pos);
         self.awaiting_delivery.remove(&pos);
         self.encode_failures.remove(&pos);
         self.parked_chunks.remove(&pos);
-        if self.sent_chunks.remove(&pos)
+        self.sent_chunks.remove(&pos)
+    }
+
+    pub fn unload_chunk(&mut self, client: &ClientPlatform, pos: Vector2<i32>) {
+        if self.retire_chunk(pos)
             && let ClientPlatform::Java(java_client) = client
             && !java_client.is_closed()
         {
@@ -784,7 +791,100 @@ impl ChunkSender {
         sent
     }
 
-    /// Translated and observed batches preserve the per-packet send path.
+    /// Queues Java terrain that can run a synchronous packet callback. The world
+    /// tick owns the batch, while its demand and ACKs share the sender lock.
+    pub(crate) fn commit_observed_java_batch(
+        sender: &Mutex<Self>,
+        batch: &PreparedBatch,
+        encoded_chunks: &[EncodedChunk],
+        client: &JavaClient,
+        current_view: impl Fn() -> bool,
+        current_world: impl Fn() -> bool,
+    ) -> Vec<Vector2<i32>> {
+        let lock = || sender.lock().unwrap_or_else(PoisonError::into_inner);
+        let current_stream = || {
+            !client.is_closed()
+                && client.version.load() == batch.target_version
+                && matches!(client.connection_state.load(), ConnectionState::Play)
+        };
+        let current = || current_stream() && current_world() && current_view();
+        {
+            let mut state = lock();
+            if !current() {
+                return Vec::new();
+            }
+            state.settle_unencoded(batch, encoded_chunks);
+        }
+        if encoded_chunks.is_empty() {
+            return Vec::new();
+        }
+
+        let batched = batch.target_version >= JavaMinecraftVersion::V_1_20_2;
+        if batched {
+            let Some(start) = client
+                .serialize_packet(&CChunkBatchStart)
+                .ok()
+                .and_then(|data| client.prepare_outgoing_packet(data, true))
+            else {
+                return Vec::new();
+            };
+            let _state = lock();
+            if !current() || !client.try_enqueue_prepared_packet(start) {
+                return Vec::new();
+            }
+        }
+
+        let mut sent = Vec::with_capacity(encoded_chunks.len());
+        for chunk in encoded_chunks {
+            if !current() {
+                break;
+            }
+            if !chunk.has_current_terrain() || !lock().pending_chunks.contains(&chunk.position) {
+                continue;
+            }
+            let Some(packet) = client.prepare_outgoing_packet(chunk.payload.clone(), true) else {
+                break;
+            };
+
+            // A callback can move the player or modify the column before it is queued.
+            let mut state = lock();
+            if !current() {
+                break;
+            }
+            if !chunk.has_current_terrain() || !state.pending_chunks.contains(&chunk.position) {
+                continue;
+            }
+            if client.try_enqueue_prepared_packet(packet) {
+                state.mark_sent_out_of_band(chunk.position);
+                sent.push(chunk.position);
+            } else {
+                state.park(chunk.position);
+            }
+        }
+
+        // Close an opened batch on the same play stream even if movement stopped it early.
+        let end = if batched && current_stream() {
+            client
+                .serialize_packet(&CChunkBatchEnd::new(sent.len() as u16))
+                .ok()
+                .and_then(|data| client.prepare_outgoing_packet(data, true))
+        } else {
+            None
+        };
+        let mut state = lock();
+        // The ACK handler also locks the sender, so count the end before it can be acknowledged.
+        let ended = current_stream()
+            && end.is_some_and(|packet| client.try_enqueue_prepared_packet(packet));
+        if current_world() {
+            if ended {
+                state.in_flight_batches = state.in_flight_batches.saturating_add(1);
+            }
+            state.send_quota -= sent.len() as f32;
+        }
+        sent
+    }
+
+    /// Sends translated and observed packets for callers that own an unshared sender.
     pub fn commit_batch(
         &mut self,
         batch: &PreparedBatch,

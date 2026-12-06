@@ -1565,7 +1565,10 @@ impl Player {
         if chunks.is_empty() {
             return;
         }
-        if let Some(player) = world.get_player_by_uuid(self.gameprofile.id) {
+        if let Some(player) = world.get_player_by_uuid(self.gameprofile.id)
+            && std::ptr::eq(player.as_ref(), self)
+            && std::ptr::eq(self.world().as_ref(), world)
+        {
             world
                 .entity_tracker
                 .update_player_chunks(&player, world, chunks);

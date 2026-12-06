@@ -103,24 +103,33 @@ impl Player {
         else {
             return;
         };
-        let sent = self.chunk_sender.try_lock().map_or_else(
-            |_| Vec::new(),
-            |mut sender| {
-                if !current() {
-                    return Vec::new();
-                }
-                let current_epoch = self.chunk_send_epoch.load(Relaxed);
-                sender.cancel_pending(&batch, current_epoch, &cancelled);
-                if budgeted
-                    && !server.plugin_manager.has_handlers::<ChunkSend>()
-                    && !server.plugin_manager.has_handlers::<PacketSentEvent>()
-                {
-                    sender.commit_current_java_batch(&batch, &encoded, client, current_epoch)
-                } else {
-                    sender.commit_batch(&batch, &encoded, &self.client, current_epoch)
-                }
-            },
-        );
+        let current_world = || Arc::ptr_eq(&self.world(), world);
+        let sent = {
+            let Ok(mut sender) = self.chunk_sender.try_lock() else {
+                return;
+            };
+            if !current() || !current_world() || client.version.load() != version {
+                return;
+            }
+            let current_epoch = self.chunk_send_epoch.load(Relaxed);
+            sender.cancel_pending(&batch, current_epoch, &cancelled);
+            if budgeted
+                && !server.plugin_manager.has_handlers::<ChunkSend>()
+                && !server.plugin_manager.has_handlers::<PacketSentEvent>()
+            {
+                sender.commit_current_java_batch(&batch, &encoded, client, current_epoch)
+            } else {
+                drop(sender);
+                ChunkSender::commit_observed_java_batch(
+                    &self.chunk_sender,
+                    &batch,
+                    &encoded,
+                    client,
+                    current,
+                    current_world,
+                )
+            }
+        };
         self.pair_entities_in_chunks(world, &sent);
     }
 
