@@ -371,12 +371,9 @@ pub fn update_position(player: &Arc<Player>) {
         let java_unloads = (publication.is_none() && !unloading_chunks.is_empty()).then(|| {
             // A previous Java batch or cancellation may finish after the same
             // position has been queued again. Retire it before changing demand.
-            let epoch = player
-                .chunk_send_epoch
-                .fetch_add(1, Relaxed)
-                .wrapping_add(1);
+            player.chunk_send_epoch.fetch_add(1, Relaxed);
             unloading_chunks.retain(|&pos| sender.retire_chunk(pos));
-            (epoch, unloading_chunks)
+            unloading_chunks
         });
         for pos in &loading_chunks {
             sender.enqueue_chunk(*pos);
@@ -386,28 +383,17 @@ pub fn update_position(player: &Arc<Player>) {
         }
         java_unloads
     };
-    if let Some((epoch, unloading)) = java_unloads {
-        queue_java_chunk_unloads(player, &world, new_cylindrical, epoch, &unloading);
+    if let Some(unloading) = java_unloads {
+        queue_java_chunk_unloads(player, &world, &unloading);
     }
     changes.dispatch(&world);
 }
 
-fn queue_java_chunk_unloads(
-    player: &Player,
-    world: &World,
-    view: Cylindrical,
-    epoch: u32,
-    unloading: &[Vector2<i32>],
-) {
+fn queue_java_chunk_unloads(player: &Player, world: &World, unloading: &[Vector2<i32>]) {
     let Some(client) = player.client.java() else {
         return;
     };
-    let current = || {
-        player.chunk_send_epoch.load(Relaxed) == epoch
-            && player.watched_section.load() == view
-            && std::ptr::eq(player.world().as_ref(), world)
-            && !client.is_closed()
-    };
+    let current = || !client.is_closed() && std::ptr::eq(player.world().as_ref(), world);
     for pos in unloading {
         if !current() {
             break;
@@ -426,6 +412,8 @@ fn queue_java_chunk_unloads(
         if !current() {
             break;
         }
+        // A same-world teleport can change the view during the callback. A column
+        // already sent again must stay, while a replacement queued later follows this unload.
         if !sender.is_chunk_sent(pos) {
             client.try_enqueue_prepared_packet(packet);
         }
