@@ -13,7 +13,7 @@ use crate::{
     },
 };
 use arc_swap::ArcSwap;
-use bytes::BufMut;
+use bytes::{BufMut, Bytes};
 use crossbeam::atomic::AtomicCell;
 use living::LivingEntity;
 use player::Player;
@@ -974,16 +974,10 @@ pub trait EntityBase: Send + Sync + std::any::Any {
             return;
         }
         let entity = self.get_entity();
-        let metadata = self.java_spawn_metadata(CURRENT_MC_VERSION);
-        let spawn_packet = entity.create_spawn_packet();
-        if let Ok(data) = client.serialize_packet(&spawn_packet) {
+        let packets =
+            entity.java_initial_spawn_packets(self.java_spawn_metadata(CURRENT_MC_VERSION));
+        for data in packets.into_iter().flatten() {
             client.try_enqueue_packet(data);
-        }
-        if let Some(meta) = metadata {
-            let meta_packet = CSetEntityMetadata::new(entity.entity_id.into(), meta);
-            if let Ok(meta_data) = client.serialize_packet(&meta_packet) {
-                client.try_enqueue_packet(meta_data);
-            }
         }
         let holder = entity
             .get_leash_holder()
@@ -4397,6 +4391,24 @@ impl Entity {
             self.data.load(Relaxed).into(),
             spawn.velocity,
         )
+    }
+
+    pub(crate) fn java_initial_spawn_packets(
+        &self,
+        metadata: Option<Box<[u8]>>,
+    ) -> [Option<Bytes>; 2] {
+        let spawn = JavaClient::serialize_packet_for_version(
+            &self.create_spawn_packet(),
+            CURRENT_MC_VERSION,
+        );
+        let metadata = metadata.and_then(|data| {
+            JavaClient::serialize_packet_for_version(
+                &CSetEntityMetadata::new(self.entity_id.into(), data),
+                CURRENT_MC_VERSION,
+            )
+            .ok()
+        });
+        [spawn.ok(), metadata]
     }
 
     pub fn width(&self) -> f32 {

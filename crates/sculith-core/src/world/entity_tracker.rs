@@ -2218,31 +2218,62 @@ impl EntityTracker {
         let server = world.server.upgrade();
         let server = server.as_deref();
         let mut share_spawn = true;
-        let mut spawn = None;
+        let mut bedrock_spawn = None;
+        let mut java_spawn = None;
         tracked.update_players_with_pairing(players.as_ref(), server, |player| {
             let restoring_vehicle = player.waiting_for_vehicle(base.entity_uuid);
-            if share_spawn
-                && let ClientPlatform::Bedrock(client) = player.client.as_ref()
-                && client.is_current_protocol()
-                && !client.observes_play_packets_with_server(server)
+            let shared = if share_spawn
                 && !restoring_vehicle
-                && let Some(native_free) =
-                    server.and_then(|server| server.plugin_manager.try_without_native_code())
-                && (spawn.is_some() || Self::has_no_actor_links(base))
+                && let Some(server) = server
+                && let Some(native_free) = server.plugin_manager.try_without_native_code()
             {
-                let packet = spawn.get_or_insert_with(|| {
-                    client
-                        .serialize_packet(&bedrock_actor_spawn_packet(entity.as_ref(), true))
-                        .ok()
-                });
-                drop(native_free);
-                if let Some(packet) = packet {
-                    client.try_enqueue_packet(packet.clone());
+                match player.client.as_ref() {
+                    ClientPlatform::Bedrock(client)
+                        if client.is_current_protocol()
+                            && !client.observes_play_packets_with_server(Some(server))
+                            && (bedrock_spawn.is_some() || Self::has_no_actor_links(base)) =>
+                    {
+                        let packet = bedrock_spawn.get_or_insert_with(|| {
+                            client
+                                .serialize_packet(&bedrock_actor_spawn_packet(
+                                    entity.as_ref(),
+                                    true,
+                                ))
+                                .ok()
+                        });
+                        drop(native_free);
+                        if let Some(packet) = packet {
+                            client.try_enqueue_packet(packet.clone());
+                        }
+                        true
+                    }
+                    ClientPlatform::Java(client)
+                        if client.version.load() == CURRENT_MC_VERSION
+                            && !server.plugin_manager.has_handlers::<PacketSentEvent>()
+                            && (java_spawn.is_some() || Self::has_no_actor_links(base)) =>
+                    {
+                        let packets = java_spawn.get_or_insert_with(|| {
+                            base.java_initial_spawn_packets(
+                                entity.java_spawn_metadata(CURRENT_MC_VERSION),
+                            )
+                        });
+                        drop(native_free);
+                        for packet in packets.iter().flatten() {
+                            client.try_enqueue_packet(packet.clone());
+                        }
+                        true
+                    }
+                    _ => false,
                 }
+            } else {
+                false
+            };
+            if shared {
                 share_spawn = !player.try_restore_vehicle(&tracked.entity);
                 tracked.finish_pairing(player);
             } else {
-                spawn = None;
+                bedrock_spawn = None;
+                java_spawn = None;
                 tracked.add_pairing(player);
                 share_spawn &= !restoring_vehicle;
             }
