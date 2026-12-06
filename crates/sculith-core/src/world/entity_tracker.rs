@@ -108,6 +108,7 @@ struct PlayerViewSnapshot<'a> {
 
 struct PlayerViews<'a> {
     players: Vec<PlayerViewSnapshot<'a>>,
+    // A capture or an order-preserving subset of this exact allocation.
     #[expect(
         clippy::rc_buffer,
         reason = "The cache identifies the existing world roster allocation."
@@ -163,9 +164,9 @@ impl<'a> PlayerViews<'a> {
         {
             return None;
         }
-        Some(Self::new(
-            self.players.iter().copied().filter(moved).collect(),
-        ))
+        let mut subset = Self::new(self.players.iter().copied().filter(moved).collect());
+        subset.roster = self.roster;
+        Some(subset)
     }
 
     fn index(&self) -> Option<&PlayerViewIndex> {
@@ -1178,8 +1179,9 @@ impl TrackedEntity {
             && all_paired
             && !roster_paired
             && let Some(roster) = snapshots.roster
+            && snapshots.players.len() == roster.len()
         {
-            // The roster allocation and this unchanged watcher map identify the proof.
+            // Only a complete scan can establish membership for the roster.
             viewers
                 .cache()
                 .paired_roster
@@ -3337,7 +3339,7 @@ mod tests {
         let radius = NonZeroU8::new(4).ok_or("invalid fixture view radius")?;
         let position = Vector3::new(10.5, 100.0, 10.5);
         let mut players = vec![bedrock.clone(), java.clone()];
-        for index in players.len()..MIN_INDEXED_PLAYER_VIEWS {
+        for index in players.len()..=MIN_INDEXED_PLAYER_VIEWS {
             let mut profile = bedrock.gameprofile.clone();
             profile.id = Uuid::new_v4();
             profile.name = format!("DenseViewer{index}");
@@ -3386,11 +3388,22 @@ mod tests {
         assert!(tracked.is_seen_by(&java.gameprofile.id));
         assert!(java_client.pending_bytes.load(Relaxed) > queued_bytes);
 
-        for viewer in players.iter() {
-            mark_ready(viewer);
+        let stationary = players.last().ok_or("missing stationary viewer")?;
+        let moved = players[..MIN_INDEXED_PLAYER_VIEWS]
+            .iter()
+            .map(|viewer| viewer.entity_id())
+            .collect();
+        let moved_views = snapshots
+            .moved_subset(&moved)
+            .ok_or("missing moved subset")?;
+        assert!(
+            moved_views
+                .roster
+                .is_some_and(|roster| Arc::ptr_eq(roster, &players))
+        );
+        for view in &moved_views.players {
+            mark_ready(view.player);
         }
-        tracked.update_players_from_snapshots(&snapshots, false);
-        tracked.update_players_from_snapshots(&snapshots, false);
         let roster_is_paired = |roster: &Arc<Vec<Arc<Player>>>| {
             tracked
                 .seen_by
@@ -3398,20 +3411,31 @@ mod tests {
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .is_roster_paired(roster)
         };
+        tracked.update_players_from_snapshots(&moved_views, false);
+        tracked.update_players_from_snapshots(&moved_views, false);
+        assert_eq!(tracked.viewers().len(), MIN_INDEXED_PLAYER_VIEWS);
+        assert!(!roster_is_paired(&players));
+
+        mark_ready(stationary);
+        tracked.update_players_from_snapshots(&snapshots, false);
+        tracked.update_players_from_snapshots(&snapshots, false);
         assert_eq!(tracked.viewers().len(), players.len());
         assert!(roster_is_paired(&players));
         let rebuilt_roster = Arc::new(players.as_ref().clone());
         assert!(!roster_is_paired(&rebuilt_roster));
 
         java.initial_spawn_complete.store(false, Ordering::Release);
-        tracked.update_players_from_snapshots(&snapshots, false);
+        tracked.update_players_from_snapshots(&moved_views, false);
         assert!(!tracked.is_seen_by(&java.gameprofile.id));
+        assert!(tracked.is_seen_by(&stationary.gameprofile.id));
         assert!(!roster_is_paired(&players));
 
         java.initial_spawn_complete.store(true, Ordering::Release);
-        tracked.update_players_from_snapshots(&snapshots, false);
-        tracked.update_players_from_snapshots(&snapshots, false);
+        tracked.update_players_from_snapshots(&moved_views, false);
+        tracked.update_players_from_snapshots(&moved_views, false);
         assert!(tracked.is_seen_by(&java.gameprofile.id));
+        assert!(!roster_is_paired(&players));
+        tracked.update_players_from_snapshots(&snapshots, false);
         assert!(roster_is_paired(&players));
 
         world.players.store(Arc::default());
