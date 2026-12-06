@@ -1573,7 +1573,7 @@ fn rejects_edited_bedrock_column_with_deferred_fluid_work() -> Result<(), Box<dy
     let chunk = ChunkData::internal_from_bytes(&AnvilRegion::decode_chunk(bytes)?, pos)?;
     chunk
         .section
-        .set_block_absolute_y(15, -59, 8, Block::WATER.default_state.id);
+        .set_block_absolute_y(10, -60, 8, Block::STONE.default_state.id);
     let save_chunk = |region: &mut AnvilRegion| -> Result<(), Box<dyn std::error::Error>> {
         let encoded =
             AnvilRegion::encode_chunk(chunk.internal_to_bytes(), &AnvilChunkConfig::default())?;
