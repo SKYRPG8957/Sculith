@@ -240,6 +240,28 @@ pub(super) fn restore_chunk_custom_data(chunk: &ChunkData, custom_data: NbtCompo
     }
 }
 
+fn prepare_chunk_writes(
+    chunks: Vec<(ChunkPos, Chunk)>,
+    mut custom_data: HashMapType<ChunkPos, Box<NbtCompound>>,
+    level: &Level,
+) -> Result<Vec<(ChunkPos, Arc<ChunkData>)>, String> {
+    let mut prepared = Vec::with_capacity(chunks.len());
+    for (pos, mut chunk) in chunks {
+        if matches!(&chunk, Chunk::Proto(_)) {
+            chunk
+                .upgrade_to_level_chunk(level.world_gen.load().dimension(), &level.lighting_config);
+        }
+        let Chunk::Level(chunk) = chunk else {
+            return Err(format!("Failed to prepare chunk {pos:?} for saving"));
+        };
+        if let Some(data) = custom_data.remove(&pos) {
+            restore_chunk_custom_data(&chunk, *data);
+        }
+        prepared.push((pos, chunk));
+    }
+    Ok(prepared)
+}
+
 pub(crate) async fn io_write_work(
     mut recv: tokio::sync::mpsc::Receiver<ChunkWriteBatch>,
     level: Arc<Level>,
@@ -258,7 +280,7 @@ pub(crate) async fn io_write_work(
         }
         let ChunkWriteBatch {
             chunks: data,
-            mut custom_data,
+            custom_data,
             completions,
             clock,
         } = match received {
@@ -266,31 +288,13 @@ pub(crate) async fn io_write_work(
             Ok(None) => break,
             Err(_) => continue,
         };
-        // debug!("io write thread receive chunks size {}", data.len());
         let positions = data.iter().map(|(pos, _)| *pos).collect::<Vec<_>>();
         let level_for_upgrade = level.clone();
-        let upgrade_result = run_blocking(move || {
-            let mut vec = Vec::with_capacity(data.len());
-            for (pos, chunk) in data {
-                match chunk {
-                    Chunk::Level(chunk) => vec.push((pos, chunk)),
-                    Chunk::Proto(chunk) => {
-                        let mut temp = Chunk::Proto(chunk);
-                        temp.upgrade_to_level_chunk(
-                            level_for_upgrade.world_gen.load().dimension(),
-                            &level_for_upgrade.lighting_config,
-                        );
-                        let Chunk::Level(chunk) = temp else { panic!() };
-                        if let Some(data) = custom_data.remove(&pos) {
-                            restore_chunk_custom_data(&chunk, *data);
-                        }
-                        vec.push((pos, chunk));
-                    }
-                }
-            }
-            vec
-        })
-        .await;
+        let upgrade_result =
+            run_blocking(move || prepare_chunk_writes(data, custom_data, &level_for_upgrade))
+                .await
+                .map_err(|err| format!("Failed to upgrade chunks for saving: {err}"))
+                .flatten();
         let upgrade_failed = upgrade_result.is_err();
         let save_result = match upgrade_result {
             Ok(vec) => level
@@ -298,7 +302,7 @@ pub(crate) async fn io_write_work(
                 .save_chunks(&level.level_folder, vec)
                 .await
                 .map_err(|err| format!("Failed to save terrain chunks: {err}")),
-            Err(_) => Err("Failed to upgrade chunks for saving".to_string()),
+            Err(err) => Err(err),
         };
         if let Err(err) = &save_result {
             error!("{err}");

@@ -520,7 +520,7 @@ mod relighting {
     use std::{io::Error, sync::Arc, sync::atomic::Ordering::Relaxed, time::Duration};
 
     use sculith_config::{
-        chunk::ChunkConfig,
+        chunk::{AnvilChunkConfig, ChunkConfig},
         lighting::LightingEngineConfig,
         world::{LevelConfig, WorldPreset},
     };
@@ -610,8 +610,8 @@ mod relighting {
             lighting.sky_light =
                 vec![LightContainer::new_empty(light); chunk.section.count].into_boxed_slice();
             lighting.block_light =
-                vec![LightContainer::new_empty(light); chunk.section.count].into_boxed_slice();
-        }
+                vec![LightContainer::new_empty(light); chunk.section.count].into_boxed_slice()
+        };
         level
             .chunk_saver
             .save_chunks(&level.level_folder, vec![(CHUNK, chunk)])
@@ -678,7 +678,7 @@ mod relighting {
     async fn saving_interrupted_relighting_keeps_custom_data_for_the_next_load()
     -> Result<(), Box<dyn std::error::Error>> {
         let folder = TempDir::new()?;
-        let level = flat_level(&folder, ChunkConfig::Anvil(Default::default()))?;
+        let level = flat_level(&folder, ChunkConfig::Anvil(AnvilChunkConfig::default()))?;
         save_uniform_full_chunk(&level, 0).await?;
 
         let lock = IOLock::default();
@@ -717,7 +717,7 @@ mod relighting {
         write
             .send(ChunkWriteBatch {
                 chunks: vec![(CHUNK, Chunk::Proto(proto))],
-                custom_data: [(CHUNK, custom_data)].into_iter().collect(),
+                custom_data: std::iter::once((CHUNK, custom_data)).collect(),
                 completions: vec![receipt],
                 clock: None,
             })
@@ -728,7 +728,7 @@ mod relighting {
         done.await?.map_err(Error::other)?;
         level.shutdown().await;
 
-        let reopened = flat_level(&folder, ChunkConfig::Anvil(Default::default()))?;
+        let reopened = flat_level(&folder, ChunkConfig::Anvil(AnvilChunkConfig::default()))?;
         let (send, mut receive) = mpsc::channel(1);
         reopened
             .chunk_saver
