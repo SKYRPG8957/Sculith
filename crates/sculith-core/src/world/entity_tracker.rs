@@ -1,3 +1,4 @@
+use std::cell::OnceCell;
 use std::sync::atomic::{
     AtomicBool, AtomicU32,
     Ordering::{self, Relaxed},
@@ -1287,14 +1288,50 @@ impl TrackedEntity {
             .map(|data| CSetEntityMetadata::new(base.entity_id.into(), data))
     }
 
+    fn encode_pairing_java_metadata(&self) -> Option<Bytes> {
+        let packet = Self::non_default_java_metadata(self.entity.get_entity())?;
+        JavaClient::serialize_packet_for_version(&packet, CURRENT_MC_VERSION).ok()
+    }
+
+    fn pairing_java_metadata(
+        &self,
+        player: &Player,
+        client: &JavaClient,
+        shared: Option<(&Server, &mut OnceCell<Option<Bytes>>)>,
+    ) -> Option<Bytes> {
+        let Some((server, cached)) = shared else {
+            return self.encode_pairing_java_metadata();
+        };
+        if client.version.load() == CURRENT_MC_VERSION
+            && client
+                .player
+                .load()
+                .as_deref()
+                .is_some_and(|attached| std::ptr::eq(attached, player))
+            && std::ptr::eq(player.get_entity().world.load().server.as_ptr(), server)
+            && let Some(_native_free) = server.plugin_manager.try_without_native_code()
+            && !server.plugin_manager.has_handlers::<PacketSentEvent>()
+        {
+            return cached
+                .get_or_init(|| self.encode_pairing_java_metadata())
+                .clone();
+        }
+        cached.take();
+        self.encode_pairing_java_metadata()
+    }
+
     pub fn add_pairing(&self, player: &Arc<Player>) {
         player.client.try_enqueue_spawn_packet(&self.entity);
         player.try_restore_vehicle(&self.entity);
-        self.finish_pairing(player);
+        self.finish_pairing(player, None);
     }
 
     #[allow(clippy::too_many_lines)]
-    fn finish_pairing(&self, player: &Arc<Player>) {
+    fn finish_pairing(
+        &self,
+        player: &Arc<Player>,
+        java_metadata: Option<(&Server, &mut OnceCell<Option<Bytes>>)>,
+    ) {
         let target_player = self.entity.get_player();
         if let Some(target_player) = target_player {
             let skin_parts = target_player.config.load().skin_parts;
@@ -1367,8 +1404,7 @@ impl TrackedEntity {
         }
 
         if let ClientPlatform::Java(client) = player.client.as_ref()
-            && let Some(packet) = Self::non_default_java_metadata(self.entity.get_entity())
-            && let Ok(data) = JavaClient::serialize_packet_for_version(&packet, CURRENT_MC_VERSION)
+            && let Some(data) = self.pairing_java_metadata(player, client, java_metadata)
         {
             client.try_enqueue_packet(data);
         }
@@ -2220,6 +2256,7 @@ impl EntityTracker {
         let mut share_spawn = true;
         let mut bedrock_spawn = None;
         let mut java_spawn = None;
+        let mut java_metadata = OnceCell::new();
         tracked.update_players_with_pairing(players.as_ref(), server, |player| {
             let restoring_vehicle = player.waiting_for_vehicle(base.entity_uuid);
             let shared = if share_spawn
@@ -2270,10 +2307,19 @@ impl EntityTracker {
             };
             if shared {
                 share_spawn = !player.try_restore_vehicle(&tracked.entity);
-                tracked.finish_pairing(player);
+                if !share_spawn {
+                    java_metadata.take();
+                }
+                // Keep this separate from the spawn frames: velocity and ride restoration
+                // can change the metadata or call a newly registered packet observer.
+                let metadata = server
+                    .filter(|_| share_spawn)
+                    .map(|server| (server, &mut java_metadata));
+                tracked.finish_pairing(player, metadata);
             } else {
                 bedrock_spawn = None;
                 java_spawn = None;
+                java_metadata.take();
                 tracked.add_pairing(player);
                 share_spawn &= !restoring_vehicle;
             }
@@ -3340,6 +3386,61 @@ mod tests {
 
         world.players.store(Arc::default());
         client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn late_packet_observers_invalidate_shared_arrow_metadata()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::net::bedrock::mixed_block_session;
+        use crate::plugin::{EventHandler, EventPriority};
+
+        struct Observer;
+        impl EventHandler<PacketSentEvent> for Observer {}
+
+        let folder = tempfile::tempdir()?;
+        let (server, world, [_bedrock, java], bedrock_client) = mixed_block_session(&folder).await;
+        let client = java.client.java().ok_or("expected a Java viewer")?;
+        client.set_player(java.clone());
+        client.version.store(CURRENT_MC_VERSION);
+        let actor = crate::entity::r#type::from_type(
+            &EntityType::ARROW,
+            Vector3::new(10.5, 100.0, 10.5),
+            &world,
+            Uuid::new_v4(),
+        );
+        let base = actor.get_entity();
+        base.set_has_no_gravity(true);
+        world.entity_tracker.add_entity(&actor, &world);
+        let tracked = world
+            .entity_tracker
+            .get_tracked_entity(base.entity_id)
+            .ok_or("missing unpublished arrow tracker")?;
+        assert!(world.get_entity_by_id(base.entity_id).is_none());
+        let mut cached = OnceCell::new();
+        let first = tracked
+            .pairing_java_metadata(&java, client, Some((&server, &mut cached)))
+            .ok_or("missing first metadata")?;
+        let second = tracked
+            .pairing_java_metadata(&java, client, Some((&server, &mut cached)))
+            .ok_or("missing reused metadata")?;
+        assert_eq!(first.as_ptr(), second.as_ptr());
+
+        server
+            .plugin_manager
+            .register(Arc::new(Observer), EventPriority::Normal, false);
+        base.set_has_no_gravity(false);
+        let observed = tracked
+            .pairing_java_metadata(&java, client, Some((&server, &mut cached)))
+            .ok_or("missing observer-path metadata")?;
+        assert_ne!(first, observed);
+        assert_eq!(Some(observed), tracked.encode_pairing_java_metadata());
+        assert!(cached.get().is_none());
+
+        client.clear_player();
+        world.players.store(Arc::default());
+        bedrock_client.close().await;
         world.level.shutdown().await;
         Ok(())
     }
