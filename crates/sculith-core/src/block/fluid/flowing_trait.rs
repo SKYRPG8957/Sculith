@@ -169,7 +169,7 @@ pub trait FlowingFluid: Send + Sync {
             world,
             fluid,
             block_pos,
-            props,
+            *props,
             |target, state| self.spread_to(world, fluid, target, state),
             || self.flow_to_sides(world, fluid, block_pos, props),
         );
@@ -383,7 +383,7 @@ pub trait FlowingFluid: Send + Sync {
         block_pos: &BlockPos,
         props: &FlowingFluidProperties,
     ) {
-        flow_to_sides_with(self, world, fluid, block_pos, props, |target, state| {
+        flow_to_sides_with(self, world, fluid, block_pos, *props, |target, state| {
             self.spread_to(world, fluid, target, state);
         });
     }
@@ -425,7 +425,7 @@ fn try_flow_with(
     world: &Arc<World>,
     fluid: &Fluid,
     pos: &BlockPos,
-    props: &FlowingFluidProperties,
+    props: FlowingFluidProperties,
     spread_down: impl FnOnce(&BlockPos, BlockStateId),
     spread_sides: impl FnOnce(),
 ) {
@@ -452,7 +452,7 @@ fn flow_to_sides_with(
     world: &Arc<World>,
     fluid: &Fluid,
     block_pos: &BlockPos,
-    props: &FlowingFluidProperties,
+    props: FlowingFluidProperties,
     spread: impl Fn(&BlockPos, BlockStateId),
 ) {
     let drop_off = behavior.get_level_decrease_per_block(world);
@@ -490,8 +490,8 @@ pub(super) fn tick_builtin_fluid(
     spread: impl Fn(&BlockPos, BlockStateId),
 ) {
     if let Some(props) = prepare_scheduled_fluid(behavior, world, fluid, pos) {
-        try_flow_with(behavior, world, fluid, pos, &props, &spread, || {
-            flow_to_sides_with(behavior, world, fluid, pos, &props, &spread);
+        try_flow_with(behavior, world, fluid, pos, props, &spread, || {
+            flow_to_sides_with(behavior, world, fluid, pos, props, &spread);
         });
     }
 }
