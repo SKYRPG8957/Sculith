@@ -1746,6 +1746,9 @@ impl Player {
         self.clean_up_chunk_tickets(&world.level);
         if let Ok(mut sender) = self.chunk_sender.lock() {
             sender.reset();
+            if let Some(client) = self.client.bedrock() {
+                client.clear_terrain_loads();
+            }
         }
         world.queue_entity_chunk_changes(unwatched);
         let level = &world.level;
@@ -1824,6 +1827,9 @@ impl Player {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         sender.reset();
+        if let Some(client) = self.client.bedrock() {
+            client.clear_terrain_loads();
+        }
         // A Bedrock spawn of the old world may have marked the player loaded meanwhile
         self.set_client_loaded(false);
     }
@@ -3574,28 +3580,7 @@ impl Player {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .tick();
-        if let Ok(listener) = self.chunk_listener.try_lock()
-            && let Ok(mut sender) = self.chunk_sender.try_lock()
-        {
-            let watched = self.watched_section.load();
-            let mut exact_view = None;
-            while let Ok((pos, _)) = listener.try_recv() {
-                let exact_view = exact_view.get_or_insert_with(|| {
-                    self.client.bedrock().is_some_and(|client| {
-                        crate::world::chunker::uses_exact_bedrock_view(client, server)
-                    })
-                });
-                let visible = if *exact_view {
-                    crate::world::chunker::bedrock_column_in_view(watched, pos)
-                } else {
-                    watched.is_within_distance(pos.x, pos.y)
-                };
-                if visible {
-                    sender.enqueue_chunk(pos);
-                }
-            }
-        }
-
+        self.enqueue_loaded_chunks(server);
         self.tick_chunk_delivery(server, deadline);
         self.try_bedrock_spawn();
         self.tick_counter.fetch_add(1, Ordering::Relaxed);

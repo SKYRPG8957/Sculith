@@ -331,6 +331,7 @@ pub(crate) fn try_advance_bedrock_view(
     for &pos in departed {
         sender.unload_chunk(&player.client, pos);
     }
+    client.forget_terrain_loads(departed);
     for &pos in entered {
         sender.enqueue_chunk(pos);
     }
@@ -466,6 +467,9 @@ fn install_watched_section(
     if let Some((sender, unloading)) = &mut bedrock_sender {
         for &pos in *unloading {
             sender.unload_chunk(&player.client, pos);
+        }
+        if let Some(client) = player.client.bedrock() {
+            client.forget_terrain_loads(unloading);
         }
     }
     player.watched_section.store(view);

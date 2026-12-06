@@ -22,6 +22,35 @@ use crate::{
 use super::Player;
 
 impl Player {
+    pub(super) fn enqueue_loaded_chunks(&self, server: &Server) {
+        let Ok(listener) = self.chunk_listener.try_lock() else {
+            return;
+        };
+        if listener.is_empty() {
+            return;
+        }
+        let Ok(mut sender) = self.chunk_sender.try_lock() else {
+            return;
+        };
+        let watched = self.watched_section.load();
+        let bedrock = self.client.bedrock();
+        let exact = bedrock.is_some_and(|client| chunker::uses_exact_bedrock_view(client, server));
+        let notices = listener.try_iter().filter(|&(pos, _)| {
+            if exact {
+                chunker::bedrock_column_in_view(watched, pos)
+            } else {
+                watched.is_within_distance(pos.x, pos.y)
+            }
+        });
+        if let Some(client) = bedrock.filter(|client| client.is_current_protocol()) {
+            client.enqueue_terrain_loads(&mut sender, notices);
+        } else {
+            for (pos, _) in notices {
+                sender.enqueue_chunk(pos);
+            }
+        }
+    }
+
     pub(super) fn tick_chunk_delivery(&self, server: &Server, deadline: Option<TickDeadline>) {
         let world = self.world();
         match self.client.as_ref() {
@@ -216,6 +245,7 @@ impl Player {
             return true;
         }
         let chunks = sender.commit_bedrock_batch(&batch, self.chunk_send_epoch.load(Relaxed));
+        client.remember_terrain_loads(&chunks);
         let pending = sender.has_bedrock_chunk_work();
         drop(sender);
         if !chunks.is_empty() {
@@ -271,6 +301,7 @@ impl Player {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
                 let mut ready = sender.fail_delivery(&dropped);
+                client.forget_exhausted_terrain_loads(&sender, &dropped);
                 ready.extend(sender.mark_delivered(&deliveries));
                 drop(sender);
                 player.pair_entities_in_chunks(&world, &ready);

@@ -1367,6 +1367,7 @@ impl BedrockClient {
 
     pub fn clear_player(&self) {
         self.player.store(Arc::new(None));
+        self.clear_terrain_loads();
         self.forget_camera_attachment();
         rejoin_respawn::forget(self);
         holder_completions::unsubscribe(self);
@@ -1951,6 +1952,7 @@ impl BedrockClient {
     }
 
     async fn finish_close(&self) {
+        self.clear_terrain_loads();
         rejoin_respawn::forget(self);
         bedrock_hud::forget(self);
         holder_completions::unsubscribe(self);
