@@ -3,7 +3,7 @@ use std::sync::atomic::{
     AtomicBool, AtomicU32,
     Ordering::{self, Relaxed},
 };
-use std::sync::{Arc, MutexGuard, OnceLock, RwLock, RwLockReadGuard};
+use std::sync::{Arc, MutexGuard, OnceLock, RwLock, RwLockReadGuard, Weak};
 use std::time::Instant;
 
 use bytes::{BufMut, Bytes};
@@ -108,6 +108,7 @@ struct PlayerViewSnapshot<'a> {
 
 struct PlayerViews<'a> {
     players: Vec<PlayerViewSnapshot<'a>>,
+    roster: Option<&'a Arc<Vec<Arc<Player>>>>,
     index: OnceLock<Option<PlayerViewIndex>>,
     chunks: OnceLock<ChunkViews>,
     bounds: OnceLock<Option<ViewBounds>>,
@@ -117,14 +118,15 @@ impl<'a> PlayerViews<'a> {
     const fn new(players: Vec<PlayerViewSnapshot<'a>>) -> Self {
         Self {
             players,
+            roster: None,
             index: OnceLock::new(),
             chunks: OnceLock::new(),
             bounds: OnceLock::new(),
         }
     }
 
-    fn capture(players: &'a [Arc<Player>]) -> Self {
-        Self::new(
+    fn capture(players: &'a Arc<Vec<Arc<Player>>>) -> Self {
+        let mut views = Self::new(
             players
                 .iter()
                 .map(|player| {
@@ -138,7 +140,9 @@ impl<'a> PlayerViews<'a> {
                     }
                 })
                 .collect(),
-        )
+        );
+        views.roster = Some(players);
+        views
     }
 
     /// A full match reuses the original roster and its cached visibility data.
@@ -264,11 +268,26 @@ pub(super) enum RegionalPickup {
 }
 
 #[derive(Default)]
+struct ViewerCache {
+    movement_recipients: OnceLock<Arc<FxHashSet<i32>>>,
+    paired_roster: OnceLock<Weak<Vec<Arc<Player>>>>,
+}
+
+#[derive(Default)]
 struct Viewers {
     players: FxHashMap<Uuid, Arc<Player>>,
     snapshot: OnceLock<Arc<[Arc<Player>]>>,
-    movement_recipients: OnceLock<Arc<FxHashSet<i32>>>,
+    // Keep a thin pointer in the existing cache slot of TrackedEntity.
+    cache: OnceLock<Box<ViewerCache>>,
 }
+
+const _: () = {
+    use std::mem::{align_of, size_of};
+    assert!(size_of::<OnceLock<Box<ViewerCache>>>() == size_of::<OnceLock<Arc<FxHashSet<i32>>>>());
+    assert!(
+        align_of::<OnceLock<Box<ViewerCache>>>() == align_of::<OnceLock<Arc<FxHashSet<i32>>>>()
+    );
+};
 
 impl Viewers {
     fn insert(&mut self, id: Uuid, player: Arc<Player>) -> bool {
@@ -294,7 +313,18 @@ impl Viewers {
 
     fn invalidate_snapshots(&mut self) {
         self.snapshot.take();
-        self.movement_recipients.take();
+        self.cache.take();
+    }
+
+    fn cache(&self) -> &ViewerCache {
+        self.cache.get_or_init(Box::default)
+    }
+
+    fn is_roster_paired(&self, roster: &Arc<Vec<Arc<Player>>>) -> bool {
+        self.cache
+            .get()
+            .and_then(|cache| cache.paired_roster.get())
+            .is_some_and(|paired| std::ptr::eq(paired.as_ptr(), Arc::as_ptr(roster)))
     }
 
     fn publish_movement(
@@ -318,7 +348,8 @@ impl Viewers {
         let received = partial.map_or_else(
             || {
                 (!self.players.is_empty()).then(|| {
-                    self.movement_recipients
+                    self.cache()
+                        .movement_recipients
                         .get_or_init(|| {
                             Arc::new(self.players.values().map(|p| p.entity_id()).collect())
                         })
@@ -1108,7 +1139,11 @@ impl TrackedEntity {
             .seen_by
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        snapshots
+        let roster_paired = snapshots
+            .roster
+            .is_some_and(|roster| viewers.is_roster_paired(roster));
+        let mut all_paired = true;
+        let first = snapshots
             .players
             .iter()
             .enumerate()
@@ -1116,7 +1151,9 @@ impl TrackedEntity {
                 if view.entity_id == self.entity_id {
                     return None;
                 }
-                let paired = viewers.players.contains_key(&view.player.gameprofile.id);
+                let paired =
+                    roster_paired || viewers.players.contains_key(&view.player.gameprofile.id);
+                all_paired &= paired;
                 let visible = renderable
                     && coverage.watches(index)
                     && (all_in_range
@@ -1124,7 +1161,19 @@ impl TrackedEntity {
                     && Self::viewer_ready(view.player)
                     && (!spectator || view.player.gamemode.load() == GameMode::Spectator);
                 (paired != visible).then_some(index)
-            })
+            });
+        if first.is_none()
+            && all_paired
+            && !roster_paired
+            && let Some(roster) = snapshots.roster
+        {
+            // The roster allocation and this unchanged watcher map identify the proof.
+            viewers
+                .cache()
+                .paired_roster
+                .get_or_init(|| Arc::downgrade(roster));
+        }
+        first
     }
 
     fn encode_restored_java_actor(
@@ -3296,6 +3345,7 @@ mod tests {
                 .watched_section
                 .store(Cylindrical::new(chunk, radius));
         }
+        let players = Arc::new(players);
         let mark_ready = |player: &Player| {
             player
                 .chunk_sender
@@ -3324,6 +3374,34 @@ mod tests {
         assert!(tracked.is_seen_by(&java.gameprofile.id));
         assert!(java_client.pending_bytes.load(Relaxed) > queued_bytes);
 
+        for viewer in players.iter() {
+            mark_ready(viewer);
+        }
+        tracked.update_players_from_snapshots(&snapshots, false);
+        tracked.update_players_from_snapshots(&snapshots, false);
+        let roster_is_paired = |roster: &Arc<Vec<Arc<Player>>>| {
+            tracked
+                .seen_by
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_roster_paired(roster)
+        };
+        assert_eq!(tracked.viewers().len(), players.len());
+        assert!(roster_is_paired(&players));
+        let rebuilt_roster = Arc::new(players.as_ref().clone());
+        assert!(!roster_is_paired(&rebuilt_roster));
+
+        java.initial_spawn_complete.store(false, Ordering::Release);
+        tracked.update_players_from_snapshots(&snapshots, false);
+        assert!(!tracked.is_seen_by(&java.gameprofile.id));
+        assert!(!roster_is_paired(&players));
+
+        java.initial_spawn_complete.store(true, Ordering::Release);
+        tracked.update_players_from_snapshots(&snapshots, false);
+        tracked.update_players_from_snapshots(&snapshots, false);
+        assert!(tracked.is_seen_by(&java.gameprofile.id));
+        assert!(roster_is_paired(&players));
+
         world.players.store(Arc::default());
         client.close().await;
         world.level.shutdown().await;
@@ -3350,12 +3428,13 @@ mod tests {
                 GameMode::Survival,
             ))
         };
-        let players = [viewer("ThirdViewer"), first.clone(), viewer("SecondViewer")];
+        let roster = [viewer("ThirdViewer"), first.clone(), viewer("SecondViewer")];
+        let [third_id, first_id, second_id] = roster.each_ref().map(|player| player.entity_id());
+        let players = Arc::new(roster.into());
         let all = PlayerViews::capture(&players);
         let index = all
             .index()
             .ok_or_else(|| Error::other("invalid test roster"))?;
-        let [third_id, first_id, second_id] = players.each_ref().map(|player| player.entity_id());
         let stale = i32::MIN;
 
         let moved = FxHashSet::from_iter([first_id, second_id, third_id, stale]);
@@ -3381,7 +3460,8 @@ mod tests {
             all.moved_subset(&moved)
                 .is_some_and(|views| views.players.is_empty())
         );
-        let empty = PlayerViews::capture(&[]);
+        let empty_roster = Arc::default();
+        let empty = PlayerViews::capture(&empty_roster);
         assert!(empty.moved_subset(&moved).is_some());
 
         world.players.store(Arc::default());
