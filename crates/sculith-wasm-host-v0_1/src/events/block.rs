@@ -270,6 +270,15 @@ impl ToFromWasmEvent for BlockDamageEvent {
         })
     }
 
+    fn apply_wasm_event(&mut self, event: Event, state: &mut PluginHostState) {
+        // Consume the returned player resource while retaining the native block.
+        let returned = Self::from_wasm_event(event, state);
+        self.player = returned.player;
+        self.block_pos = returned.block_pos;
+        self.insta_break = returned.insta_break;
+        self.cancelled = returned.cancelled;
+    }
+
     fn from_wasm_event(event: Event, state: &mut PluginHostState) -> Self {
         match event {
             Event::BlockDamageEvent(data) => Self {
@@ -290,6 +299,12 @@ impl ToFromWasmEvent for BlockIgniteEvent {
             block_pos: to_wasm_block_position(self.block_pos),
             cancelled: self.cancelled,
         })
+    }
+
+    fn apply_wasm_event(&mut self, event: Event, state: &mut PluginHostState) {
+        let returned = Self::from_wasm_event(event, state);
+        self.block_pos = returned.block_pos;
+        self.cancelled = returned.cancelled;
     }
 
     fn from_wasm_event(event: Event, _state: &mut PluginHostState) -> Self {
@@ -341,6 +356,12 @@ impl ToFromWasmEvent for BlockFormEvent {
             block_pos: to_wasm_block_position(self.block_pos),
             cancelled: self.cancelled,
         })
+    }
+
+    fn apply_wasm_event(&mut self, event: Event, state: &mut PluginHostState) {
+        let returned = Self::from_wasm_event(event, state);
+        self.block_pos = returned.block_pos;
+        self.cancelled = returned.cancelled;
     }
 
     fn from_wasm_event(event: Event, _state: &mut PluginHostState) -> Self {

@@ -9,7 +9,10 @@ use std::sync::{
 };
 
 use sculith_core::{
-    plugin::block::block_from_to::BlockFromToEvent,
+    plugin::block::{
+        block_damage::BlockDamageEvent, block_form::BlockFormEvent,
+        block_from_to::BlockFromToEvent, block_ignite::BlockIgniteEvent,
+    },
     plugin::inventory::craft_item::CraftItemEvent,
     plugin::inventory::inventory_creative::InventoryCreativeEvent,
     plugin::inventory::inventory_drag::InventoryDragEvent,
@@ -87,15 +90,7 @@ impl Plugin for Connections {
                 return player_reconnect::register(&context, directory.into());
             }
             let observer = Arc::new(Observer(Arc::downgrade(&context)));
-            if std::env::var_os("SCULITH_INTEROP_OBSERVE_FLUID_FROM_TO")
-                .is_some_and(|enabled| enabled == "1")
-            {
-                context.register_event::<BlockFromToEvent, _>(
-                    observer,
-                    EventPriority::Normal,
-                    false,
-                );
-                context.log("INTEROP_FLUID_OBSERVER_READY");
+            if observer.register_block_probe(&context) {
                 return Ok(());
             }
             context.register_event::<BedrockConnectionPacketReceivedEvent, _>(
@@ -270,6 +265,133 @@ impl EventHandler<BlockFromToEvent> for Observer {
                     from.x, from.y, from.z, to.x, to.y, to.z, event.cancelled, event.block.name
                 ));
             }
+        })
+    }
+}
+
+impl Observer {
+    fn register_block_probe(self: &Arc<Self>, context: &Context) -> bool {
+        if std::env::var_os("SCULITH_INTEROP_OBSERVE_FLUID_FROM_TO")
+            .is_some_and(|enabled| enabled == "1")
+        {
+            context.register_event::<BlockFromToEvent, _>(
+                self.clone(),
+                EventPriority::Normal,
+                false,
+            );
+            context.log("INTEROP_FLUID_OBSERVER_READY");
+        } else if std::env::var_os("SCULITH_INTEROP_OBSERVE_BLOCK_EVENTS")
+            .is_some_and(|enabled| enabled == "1")
+        {
+            context.register_event::<BlockDamageEvent, _>(
+                self.clone(),
+                EventPriority::Normal,
+                false,
+            );
+            context.register_event::<BlockIgniteEvent, _>(
+                self.clone(),
+                EventPriority::Normal,
+                false,
+            );
+            context.register_event::<BlockFormEvent, _>(self.clone(), EventPriority::Normal, false);
+            context.log("INTEROP_BLOCK_EVENTS_READY");
+        } else {
+            return false;
+        }
+        true
+    }
+
+    fn log_block_event(
+        &self,
+        kind: &str,
+        position: (i32, i32, i32),
+        block: &Block,
+        player: &str,
+        insta_break: Option<bool>,
+        cancelled: bool,
+    ) {
+        let (x, y, z) = position;
+        if !matches!(
+            (kind, x, y),
+            ("damage", 4, -59) | ("ignite", 8, -60) | ("form", 12, -59)
+        ) || !matches!(z, 4 | 12)
+        {
+            return;
+        }
+        if let Some(context) = self.0.upgrade() {
+            let insta_break = match insta_break {
+                Some(true) => "true",
+                Some(false) => "false",
+                None => "na",
+            };
+            context.log(format!(
+                "INTEROP_BLOCK_EVENT kind={kind} pos=({x},{y},{z}) block=minecraft:{} player={player} insta_break={insta_break} cancelled={cancelled}",
+                block.name
+            ));
+        }
+    }
+}
+
+impl EventHandler<BlockDamageEvent> for Observer {
+    fn handle<'a>(
+        &'a self,
+        _server: &'a Arc<Server>,
+        event: &'a BlockDamageEvent,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let pos = event.block_pos.0;
+            self.log_block_event(
+                "damage",
+                (pos.x, pos.y, pos.z),
+                event.block,
+                event.player.gameprofile.name.as_str(),
+                Some(event.insta_break),
+                event.cancelled,
+            );
+        })
+    }
+}
+
+impl EventHandler<BlockIgniteEvent> for Observer {
+    fn handle<'a>(
+        &'a self,
+        _server: &'a Arc<Server>,
+        event: &'a BlockIgniteEvent,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let pos = event.block_pos.0;
+            let player = event
+                .player
+                .as_ref()
+                .map_or("none", |player| player.gameprofile.name.as_str());
+            self.log_block_event(
+                "ignite",
+                (pos.x, pos.y, pos.z),
+                event.igniting_block,
+                player,
+                None,
+                event.cancelled,
+            );
+        })
+    }
+}
+
+impl EventHandler<BlockFormEvent> for Observer {
+    fn handle<'a>(
+        &'a self,
+        _server: &'a Arc<Server>,
+        event: &'a BlockFormEvent,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let pos = event.block_pos.0;
+            self.log_block_event(
+                "form",
+                (pos.x, pos.y, pos.z),
+                event.block,
+                "none",
+                None,
+                event.cancelled,
+            );
         })
     }
 }

@@ -350,7 +350,22 @@ impl<E: Payload + ToFromWasmEvent + Clone + 'static> EventHandler<E> for WasmPlu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sculith_core::plugin::block::block_from_to::BlockFromToEvent;
+    use std::{net::SocketAddr, path::PathBuf};
+
+    use sculith_config::{
+        AdvancedConfiguration, BasicConfiguration, TelemetryConfig, world::WorldPreset,
+    };
+    use sculith_core::{
+        data::VanillaData,
+        net::{
+            ClientPlatform, GameProfile, PacketRateLimiter, PlayerConfig,
+            java::{JavaClient, pending::PendingConnection},
+        },
+        plugin::block::{
+            block_damage::BlockDamageEvent, block_form::BlockFormEvent,
+            block_from_to::BlockFromToEvent, block_ignite::BlockIgniteEvent,
+        },
+    };
 
     #[test]
     fn blocking_fluid_flow_keeps_native_block_after_guest_edits() -> wasmtime::Result<()> {
@@ -392,6 +407,190 @@ mod tests {
         assert_eq!(updated.to_pos, BlockPos::new(-16, 62, -3));
         assert!(updated.cancelled);
         assert_eq!(updated.block.id, Block::LAVA.id);
+        Ok(())
+    }
+
+    struct TestWorldDirectory(PathBuf);
+
+    impl Drop for TestWorldDirectory {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn test_player(server: &Arc<Server>, world: &Arc<World>, id: u64, name: &str) -> Arc<Player> {
+        let (stream, _peer) = tokio::io::duplex(4096);
+        let (read, write) = tokio::io::split(stream);
+        let pending = PendingConnection::from_transport(
+            Box::new(read),
+            Box::new(write),
+            SocketAddr::from(([127, 0, 0, 1], 0)),
+            id,
+            PacketRateLimiter::new(false, 0.0, 0.0),
+            Arc::downgrade(server),
+        );
+        let profile = GameProfile {
+            id: uuid::Uuid::from_u128(u128::from(id)),
+            name: name.to_owned(),
+            properties: Arc::new(Vec::new()).into(),
+            profile_actions: None,
+        };
+        let config = PlayerConfig::default();
+        let client = JavaClient::from_pending(pending, profile.clone(), config.clone());
+        Arc::new(Player::new(
+            Arc::new(ClientPlatform::Java(client)),
+            profile,
+            config,
+            world,
+            GameMode::Survival,
+        ))
+    }
+
+    #[tokio::test]
+    async fn blocking_player_block_events_merge_guest_edits() -> wasmtime::Result<()> {
+        let path = std::env::temp_dir().join(format!(
+            "sculith-wasm-block-events-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir(&path)?;
+        let directory = TestWorldDirectory(path);
+        let world_name = directory
+            .0
+            .to_str()
+            .ok_or_else(|| wasmtime::Error::msg("Expected a UTF-8 fixture world path"))?;
+        let basic = BasicConfiguration {
+            default_level_name: world_name.to_owned(),
+            allow_chat_reports: false,
+            allow_nether: false,
+            allow_end: false,
+            ..BasicConfiguration::default()
+        };
+        let mut advanced = AdvancedConfiguration::default();
+        advanced.world.generator = WorldPreset::Flat;
+        advanced.networking.bedrock.online_mode = false;
+        advanced.advancement.enabled = false;
+        let server = Server::new(
+            basic,
+            advanced,
+            TelemetryConfig::default(),
+            VanillaData::default(),
+            Vec::new(),
+        )
+        .await?;
+        let world = server
+            .worlds
+            .load()
+            .first()
+            .cloned()
+            .ok_or_else(|| wasmtime::Error::msg("Expected a fixture world"))?;
+        let actor = test_player(&server, &world, 1, "BlockActor");
+        let guest_actor = test_player(&server, &world, 2, "GuestActor");
+        let result = check_block_damage_roundtrip(&actor, &guest_actor)
+            .and_then(|()| check_block_ignite_roundtrip(&actor));
+        server.shutdown().await;
+        result
+    }
+
+    fn check_block_damage_roundtrip(
+        actor: &Arc<Player>,
+        guest_actor: &Arc<Player>,
+    ) -> wasmtime::Result<()> {
+        let mut state = PluginHostState::new();
+        let origin = BlockPos::new(4, -59, 12);
+        let destination = BlockPos::new(16, -40, -3);
+        let original = BlockDamageEvent::new(actor.clone(), &Block::STONE, origin, false);
+        let pending: Box<dyn PendingWasmEvent> = Box::new(BlockingEvent(original));
+        let mut returned = pending.to_wasm(&mut state);
+        let WasmEvent::BlockDamageEvent(data) = &mut returned else {
+            return Err(wasmtime::Error::msg("Expected a Wasm block damage event"));
+        };
+        assert_eq!(from_wasm_block_position(data.block_pos), origin);
+        assert!(!data.insta_break);
+        assert!(!data.cancelled);
+        assert!(data.player.owned());
+        assert!(Arc::ptr_eq(state.get(&data.player)?, actor));
+
+        let guest_handle = state.add(guest_actor.clone())?;
+        let guest_rep = guest_handle.rep();
+        state.drop(std::mem::replace(&mut data.player, guest_handle))?;
+        data.block_pos = to_wasm_block_position(destination);
+        data.insta_break = true;
+        data.cancelled = true;
+
+        let updated = pending
+            .from_wasm(returned, &mut state)
+            .downcast::<BlockDamageEvent>()
+            .map_err(|_| wasmtime::Error::msg("Expected a native block damage event"))?;
+        assert_eq!(updated.block_pos, destination);
+        assert!(updated.insta_break);
+        assert!(updated.cancelled);
+        assert_eq!(updated.block.id, Block::STONE.id);
+        assert!(Arc::ptr_eq(&updated.player, guest_actor));
+        assert!(
+            state
+                .resource_table
+                .get::<Arc<Player>>(&Resource::new_borrow(guest_rep))
+                .is_err()
+        );
+        Ok(())
+    }
+
+    fn check_block_ignite_roundtrip(actor: &Arc<Player>) -> wasmtime::Result<()> {
+        let mut state = PluginHostState::new();
+        let origin = BlockPos::new(8, -60, 12);
+        let destination = BlockPos::new(20, -39, -7);
+        let original = BlockIgniteEvent::new(origin, &Block::LAVA, Some(actor.clone()));
+        let pending: Box<dyn PendingWasmEvent> = Box::new(BlockingEvent(original));
+        let mut returned = pending.to_wasm(&mut state);
+        let WasmEvent::BlockIgniteEvent(data) = &mut returned else {
+            return Err(wasmtime::Error::msg("Expected a Wasm block ignite event"));
+        };
+        assert_eq!(from_wasm_block_position(data.block_pos), origin);
+        assert!(!data.cancelled);
+
+        data.block_pos = to_wasm_block_position(destination);
+        data.cancelled = true;
+
+        let updated = pending
+            .from_wasm(returned, &mut state)
+            .downcast::<BlockIgniteEvent>()
+            .map_err(|_| wasmtime::Error::msg("Expected a native block ignite event"))?;
+        assert_eq!(updated.block_pos, destination);
+        assert!(updated.cancelled);
+        assert_eq!(updated.igniting_block.id, Block::LAVA.id);
+        assert!(
+            updated
+                .player
+                .as_ref()
+                .is_some_and(|player| Arc::ptr_eq(player, actor))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn blocking_block_form_keeps_native_block_after_guest_edits() -> wasmtime::Result<()> {
+        let mut state = PluginHostState::new();
+        let origin = BlockPos::new(12, -59, 4);
+        let destination = BlockPos::new(23, -56, -8);
+        let original = BlockFormEvent::new(origin, &Block::BASALT);
+        let pending: Box<dyn PendingWasmEvent> = Box::new(BlockingEvent(original));
+        let mut returned = pending.to_wasm(&mut state);
+        let WasmEvent::BlockFormEvent(data) = &mut returned else {
+            return Err(wasmtime::Error::msg("Expected a Wasm block form event"));
+        };
+        assert_eq!(from_wasm_block_position(data.block_pos), origin);
+        assert!(!data.cancelled);
+
+        data.block_pos = to_wasm_block_position(destination);
+        data.cancelled = true;
+
+        let updated = pending
+            .from_wasm(returned, &mut state)
+            .downcast::<BlockFormEvent>()
+            .map_err(|_| wasmtime::Error::msg("Expected a native block form event"))?;
+        assert_eq!(updated.block_pos, destination);
+        assert!(updated.cancelled);
+        assert_eq!(updated.block.id, Block::BASALT.id);
         Ok(())
     }
 }
