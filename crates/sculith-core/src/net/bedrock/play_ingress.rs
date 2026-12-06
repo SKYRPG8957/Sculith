@@ -4037,6 +4037,94 @@ pub(super) mod tests {
         Ok(())
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mixed_world_spawn_respects_plugin_veto_before_registration()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::plugin::api::events::entity::EntitySpawnEvent;
+
+        struct SpawnProbe(mpsc::Sender<(i32, bool)>);
+
+        impl EventHandler<EntitySpawnEvent> for SpawnProbe {
+            fn handle_blocking<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a mut EntitySpawnEvent,
+            ) -> BoxFuture<'a, ()> {
+                Box::pin(async move {
+                    event.cancelled = event.position.x < 11.0;
+                })
+            }
+
+            fn handle<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a EntitySpawnEvent,
+            ) -> BoxFuture<'a, ()> {
+                Box::pin(async move {
+                    let (world, id) = (&event.world, event.entity_id);
+                    assert!(world.get_entity_by_id(id).is_none());
+                    assert!(!world.entity_tracker.has_entity_with_id(id));
+                    let receipt = self.0.send((id, event.cancelled));
+                    assert!(receipt.is_ok());
+                })
+            }
+        }
+
+        let directory = tempfile::tempdir()?;
+        let (server, world, viewers, _) = mixed_block_session(&directory).await;
+        let arrow = |x| {
+            crate::entity::r#type::from_type(
+                &EntityType::ARROW,
+                Vector3::new(x, 100.0, 10.5),
+                &world,
+                uuid::Uuid::new_v4(),
+            )
+        };
+        let unrestricted = arrow(9.5);
+        assert!(world.spawn_entity(unrestricted.clone()));
+
+        let (events, observed) = mpsc::channel();
+        let probe = Arc::new(SpawnProbe(events));
+        let plugins = &server.plugin_manager;
+        plugins.register::<EntitySpawnEvent, _>(probe.clone(), EventPriority::Normal, false);
+        let observed_only = arrow(10.0);
+        assert!(world.spawn_entity(observed_only.clone()));
+        plugins.register::<EntitySpawnEvent, _>(probe, EventPriority::Normal, true);
+
+        let vetoed = arrow(10.5);
+        let allowed = arrow(11.5);
+        assert!(!world.spawn_entity(vetoed.clone()));
+        assert!(world.spawn_entity(allowed.clone()));
+
+        let id = |actor: &Arc<dyn EntityBase>| actor.get_entity().entity_id;
+        assert_eq!(
+            observed.try_iter().collect::<Vec<_>>(),
+            [
+                (id(&observed_only), false),
+                (id(&vetoed), true),
+                (id(&allowed), false),
+            ],
+        );
+        let accepted = [&unrestricted, &observed_only, &allowed];
+        for viewer in viewers {
+            let world = viewer.world();
+            assert!(world.get_entity_by_id(id(&vetoed)).is_none());
+            assert!(!world.entity_tracker.has_entity_with_id(id(&vetoed)));
+            for actor in accepted {
+                let actor_id = id(actor);
+                assert!(world.entity_tracker.has_entity_with_id(actor_id));
+                let registered = world.get_entity_by_id(actor_id);
+                assert!(registered.is_some_and(|live| Arc::ptr_eq(&live, actor)));
+            }
+        }
+        for actor in accepted {
+            world.remove_entity(actor.as_ref());
+        }
+        world.players.store(Arc::default());
+        world.level.shutdown().await;
+        Ok(())
+    }
+
     #[tokio::test]
     #[expect(
         clippy::too_many_lines,

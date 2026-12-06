@@ -40,6 +40,7 @@ use crate::command::commands::data::{
     BlockDataAccessor, DataAccessor, EntityDataAccessor, StorageDataAccessor,
 };
 use crate::command::context::command_context::CommandContext;
+use crate::command::context::command_source::CommandSource;
 use crate::command::errors::command_syntax_error::CommandSyntaxError;
 use crate::command::errors::error_types::CommandErrorType;
 use crate::command::node::attached::{CommandNodeId, NodeId};
@@ -79,15 +80,24 @@ const ERROR_CONDITIONAL_FAILED_COUNT: CommandErrorType<1> = CommandErrorType::ne
 
 fn execute_as_modifier(context: &CommandContext) -> crate::command::node::RedirectModifierResult {
     let targets = EntityArgumentType::get_optional_entities(context, "targets")?;
+    let original = context.source.as_ref();
     let mut sources = Vec::with_capacity(targets.len());
     for target in targets {
-        let mut source = context.source.as_ref().clone();
         let display_name = target.get_display_name();
         let name = target.get_name().get_text();
-        source.entity = Some(target);
-        source.name = name;
-        source.display_name = display_name;
-        sources.push(Arc::new(source));
+        sources.push(Arc::new(CommandSource {
+            output: original.output.clone(),
+            world: original.world.clone(),
+            entity: Some(target),
+            position: original.position,
+            rotation: original.rotation,
+            name,
+            display_name,
+            server: original.server.clone(),
+            silent: original.silent,
+            command_result_taker: original.command_result_taker.clone(),
+            entity_anchor: original.entity_anchor,
+        }));
     }
     Ok(sources)
 }
@@ -1691,7 +1701,7 @@ fn set_redirects_to_execute(tree: &mut Tree, parent: NodeId, execute_id: Command
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::command::{CommandSender, CommandSource};
+    use crate::command::CommandSender;
     use crate::data::VanillaData;
     use crate::server::Server;
     use crate::world::scoreboard::{NoTarget, ScoreboardObjective};
