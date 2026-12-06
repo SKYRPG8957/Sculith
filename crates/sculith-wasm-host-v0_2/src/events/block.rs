@@ -314,6 +314,14 @@ impl ToFromWasmEvent for BlockFromToEvent {
         })
     }
 
+    fn apply_wasm_event(&mut self, event: Event, state: &mut PluginHostState) {
+        let returned = Self::from_wasm_event(event, state);
+        // The Wasm payload omits the native block involved in the flow.
+        self.from_pos = returned.from_pos;
+        self.to_pos = returned.to_pos;
+        self.cancelled = returned.cancelled;
+    }
+
     fn from_wasm_event(event: Event, _state: &mut PluginHostState) -> Self {
         match event {
             Event::BlockFromToEvent(data) => Self {

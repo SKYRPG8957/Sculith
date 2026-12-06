@@ -9,6 +9,7 @@ use std::sync::{
 };
 
 use sculith_core::{
+    plugin::block::block_from_to::BlockFromToEvent,
     plugin::inventory::craft_item::CraftItemEvent,
     plugin::inventory::inventory_creative::InventoryCreativeEvent,
     plugin::inventory::inventory_drag::InventoryDragEvent,
@@ -86,6 +87,17 @@ impl Plugin for Connections {
                 return player_reconnect::register(&context, directory.into());
             }
             let observer = Arc::new(Observer(Arc::downgrade(&context)));
+            if std::env::var_os("SCULITH_INTEROP_OBSERVE_FLUID_FROM_TO")
+                .is_some_and(|enabled| enabled == "1")
+            {
+                context.register_event::<BlockFromToEvent, _>(
+                    observer,
+                    EventPriority::Normal,
+                    false,
+                );
+                context.log("INTEROP_FLUID_OBSERVER_READY");
+                return Ok(());
+            }
             context.register_event::<BedrockConnectionPacketReceivedEvent, _>(
                 observer.clone(),
                 EventPriority::Lowest,
@@ -239,6 +251,28 @@ async fn check_native_world(context: &Context, restoring: bool) -> Result<(), St
 }
 
 static CLOSE_MUTATED: AtomicBool = AtomicBool::new(false);
+
+impl EventHandler<BlockFromToEvent> for Observer {
+    fn handle<'a>(
+        &'a self,
+        _server: &'a Arc<Server>,
+        event: &'a BlockFromToEvent,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let to = event.to_pos.0;
+            if to.x != 16 || to.y != -55 || !matches!(to.z, 4 | 12) {
+                return;
+            }
+            if let Some(context) = self.0.upgrade() {
+                let from = event.from_pos.0;
+                context.log(format!(
+                    "INTEROP_FLUID_FROM_TO from=({},{},{}) to=({},{},{}) cancelled={} block=minecraft:{}",
+                    from.x, from.y, from.z, to.x, to.y, to.z, event.cancelled, event.block.name
+                ));
+            }
+        })
+    }
+}
 
 impl EventHandler<CraftItemEvent> for Observer {
     fn handle_blocking<'a>(

@@ -346,3 +346,52 @@ impl<E: Payload + ToFromWasmEvent + Clone + 'static> EventHandler<E> for WasmPlu
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sculith_core::plugin::block::block_from_to::BlockFromToEvent;
+
+    #[test]
+    fn blocking_fluid_flow_keeps_native_block_after_guest_edits() -> wasmtime::Result<()> {
+        let mut state = PluginHostState::new();
+        let original = BlockFromToEvent::new(
+            BlockPos::new(-1, 64, 8),
+            BlockPos::new(0, 64, 8),
+            &Block::LAVA,
+        );
+        let pending: Box<dyn PendingWasmEvent> = Box::new(BlockingEvent(original));
+        let mut returned = pending.to_wasm(&mut state);
+        let WasmEvent::BlockFromToEvent(data) = &mut returned else {
+            return Err(wasmtime::Error::msg("Expected a Wasm fluid flow event"));
+        };
+        assert_eq!(
+            (data.from_pos.x, data.from_pos.y, data.from_pos.z),
+            (-1, 64, 8)
+        );
+        assert_eq!((data.to_pos.x, data.to_pos.y, data.to_pos.z), (0, 64, 8));
+        assert!(!data.cancelled);
+
+        data.from_pos = sculith::plugin::common::BlockPos {
+            x: -17,
+            y: 63,
+            z: -4,
+        };
+        data.to_pos = sculith::plugin::common::BlockPos {
+            x: -16,
+            y: 62,
+            z: -3,
+        };
+        data.cancelled = true;
+
+        let updated = pending
+            .from_wasm(returned, &mut state)
+            .downcast::<BlockFromToEvent>()
+            .map_err(|_| wasmtime::Error::msg("Expected a native fluid flow event"))?;
+        assert_eq!(updated.from_pos, BlockPos::new(-17, 63, -4));
+        assert_eq!(updated.to_pos, BlockPos::new(-16, 62, -3));
+        assert!(updated.cancelled);
+        assert_eq!(updated.block.id, Block::LAVA.id);
+        Ok(())
+    }
+}
