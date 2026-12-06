@@ -2566,6 +2566,10 @@ impl EntityTracker {
         let scanned_count = scanned.len();
         let mut matched = 0;
         // Drop each entry before advancing and leave the thread-local slot free for reentry.
+        #[allow(
+            clippy::iter_with_drain,
+            reason = "The drained vector returns its allocation to the thread-local cache."
+        )]
         for tracked in scanned.drain(..) {
             if tracked.entity_id != entity_id
                 && contains(tracked.entity.get_entity().chunk_pos.load())
