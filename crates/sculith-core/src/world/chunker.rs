@@ -368,7 +368,7 @@ pub fn update_position(player: &Arc<Player>) {
             .chunk_sender
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let java_unloads = if publication.is_none() && !unloading_chunks.is_empty() {
+        let java_unloads = (publication.is_none() && !unloading_chunks.is_empty()).then(|| {
             // A previous Java batch or cancellation may finish after the same
             // position has been queued again. Retire it before changing demand.
             let epoch = player
@@ -376,10 +376,8 @@ pub fn update_position(player: &Arc<Player>) {
                 .fetch_add(1, Relaxed)
                 .wrapping_add(1);
             unloading_chunks.retain(|&pos| sender.retire_chunk(pos));
-            Some((epoch, unloading_chunks))
-        } else {
-            None
-        };
+            (epoch, unloading_chunks)
+        });
         for pos in &loading_chunks {
             sender.enqueue_chunk(*pos);
         }

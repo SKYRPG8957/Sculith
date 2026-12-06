@@ -813,8 +813,8 @@ impl ChunkSender {
             if !current() {
                 return Vec::new();
             }
-            state.settle_unencoded(batch, encoded_chunks);
-        }
+            state.settle_unencoded(batch, encoded_chunks)
+        };
         if encoded_chunks.is_empty() {
             return Vec::new();
         }
@@ -856,6 +856,8 @@ impl ChunkSender {
             }
             if client.try_enqueue_prepared_packet(packet) {
                 state.mark_sent_out_of_band(chunk.position);
+                // An ACK from a previous batch may have reset the quota during the callback.
+                state.send_quota = (state.send_quota - 1.0).max(0.0);
                 sent.push(chunk.position);
             } else {
                 state.park(chunk.position);
@@ -875,11 +877,8 @@ impl ChunkSender {
         // The ACK handler also locks the sender, so count the end before it can be acknowledged.
         let ended = current_stream()
             && end.is_some_and(|packet| client.try_enqueue_prepared_packet(packet));
-        if current_world() {
-            if ended {
-                state.in_flight_batches = state.in_flight_batches.saturating_add(1);
-            }
-            state.send_quota -= sent.len() as f32;
+        if ended && current_world() {
+            state.in_flight_batches = state.in_flight_batches.saturating_add(1);
         }
         sent
     }

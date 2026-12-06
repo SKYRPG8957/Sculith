@@ -4158,8 +4158,8 @@ pub(super) mod tests {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             sender.enqueue_chunk(accepted);
-            sender.enqueue_chunk(vetoed);
-        }
+            sender.enqueue_chunk(vetoed)
+        };
         let actor = crate::entity::r#type::from_type(
             &EntityType::PIG,
             Vector3::new(10.5, 100.0, 10.5),
