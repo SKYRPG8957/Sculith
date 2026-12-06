@@ -1,13 +1,15 @@
 use super::chunk_state::{Chunk, StagedChunkEnum};
 use super::generation_cache::Cache;
-use super::{ChunkPos, IOLock};
+use super::{ChunkPos, HashMapType, IOLock};
 use crate::ProtoChunk;
+use crate::chunk::ChunkData;
 use crate::chunk::format::LightContainer;
 use crate::chunk::io::LoadedData::Loaded;
 use crate::chunk::io::{FileIO, LoadedData, run_blocking};
 use crate::level::{Level, SaveCompletion};
 use sculith_config::lighting::LightingEngineConfig;
 use sculith_data::chunk::ChunkStatus;
+use sculith_nbt::compound::NbtCompound;
 use std::collections::hash_map::Entry;
 use std::sync::Arc;
 use std::sync::atomic::Ordering::Relaxed;
@@ -24,10 +26,16 @@ pub enum RecvChunk {
     },
 }
 
+pub(super) struct ChunkCompletion {
+    pub(super) position: ChunkPos,
+    pub(super) result: RecvChunk,
+    pub(super) custom_data: Option<Box<NbtCompound>>,
+}
+
 /// Checks if a chunk needs relighting based on the current lighting configuration
 /// Returns true if the chunk has uniform lighting (from full/dark mode) but the server
 /// is now running in default mode (which needs proper lighting calculation)
-fn needs_relighting(chunk: &crate::chunk::ChunkData, config: LightingEngineConfig) -> bool {
+fn needs_relighting(chunk: &ChunkData, config: LightingEngineConfig) -> bool {
     if config != LightingEngineConfig::Default {
         return false;
     }
@@ -55,43 +63,60 @@ fn needs_relighting(chunk: &crate::chunk::ChunkData, config: LightingEngineConfi
     !has_complex_light
 }
 
-fn load_proto_chunk(chunk: &crate::chunk::ChunkData, level: &Level) -> ProtoChunk {
-    ProtoChunk::from_chunk_data(chunk, &level.world_gen.load())
-}
+fn process_loaded_chunk(chunk: Arc<ChunkData>, level: &Level) -> ChunkCompletion {
+    let position = ChunkPos::new(chunk.x, chunk.z);
+    let full = chunk.status == ChunkStatus::Full;
+    if full && !needs_relighting(&chunk, level.lighting_config) {
+        return ChunkCompletion {
+            position,
+            result: RecvChunk::IO(Chunk::Level(chunk)),
+            custom_data: None,
+        };
+    }
 
-fn process_loaded_chunk(chunk: Arc<crate::chunk::ChunkData>, level: &Level) -> Chunk {
-    let pos = ChunkPos::new(chunk.x, chunk.z);
-    if chunk.status == ChunkStatus::Full {
-        let needs_relight = needs_relighting(&chunk, level.lighting_config);
-        if needs_relight {
-            debug!(
-                "Chunk {pos:?} has uniform lighting, downgrading to Features stage for relighting"
-            );
+    let (fluid_ticks, custom_data) = chunk.snapshot_fluid_ticks_and_custom_data();
+    let mut proto =
+        ProtoChunk::from_chunk_data_with_fluid_ticks(&chunk, &level.world_gen.load(), fluid_ticks);
 
-            let mut proto = load_proto_chunk(&chunk, level);
+    if full {
+        debug!(
+            "Chunk {position:?} has uniform lighting, downgrading to Features stage for relighting"
+        );
+        let section_count = proto.light.sky_light.len();
+        proto.light.sky_light = (0..section_count)
+            .map(|_| LightContainer::new_empty(15))
+            .collect();
+        proto.light.block_light = (0..section_count)
+            .map(|_| LightContainer::new_empty(0))
+            .collect();
+        proto.stage = StagedChunkEnum::Features;
+    }
 
-            // Clear all lighting data
-            let section_count = proto.light.sky_light.len();
-            proto.light.sky_light = (0..section_count)
-                .map(|_| LightContainer::new_empty(15))
-                .collect();
-            proto.light.block_light = (0..section_count)
-                .map(|_| LightContainer::new_empty(0))
-                .collect();
-            proto.stage = StagedChunkEnum::Features;
-            Chunk::Proto(Box::new(proto))
-        } else {
-            Chunk::Level(chunk)
-        }
-    } else {
-        let proto = load_proto_chunk(&chunk, level);
-        Chunk::Proto(Box::new(proto))
+    ChunkCompletion {
+        position,
+        result: RecvChunk::IO(Chunk::Proto(Box::new(proto))),
+        custom_data: (!custom_data.is_empty()).then(|| Box::new(custom_data)),
     }
 }
 
 pub async fn io_read_work(
     recv: Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<Vec<ChunkPos>>>>,
     send: crossbeam::channel::Sender<(ChunkPos, RecvChunk)>,
+    level: Arc<Level>,
+    lock: IOLock,
+) {
+    read_chunks(
+        recv,
+        move |chunk| send.send((chunk.position, chunk.result)).is_ok(),
+        level,
+        lock,
+    )
+    .await;
+}
+
+pub(super) async fn read_chunks(
+    recv: Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<Vec<ChunkPos>>>>,
+    report: impl Fn(ChunkCompletion) -> bool,
     level: Arc<Level>,
     lock: IOLock,
 ) {
@@ -147,38 +172,36 @@ pub async fn io_read_work(
                 break;
             };
 
-            match data {
+            let completion = match data {
                 Loaded(chunk) => {
                     let pos = ChunkPos::new(chunk.x, chunk.z);
                     let level = level.clone();
                     let result = run_blocking(move || process_loaded_chunk(chunk, &level)).await;
-                    let received = match result {
-                        Ok(processed) => RecvChunk::IO(processed),
-                        Err(err) => RecvChunk::GenerationFailure {
-                            pos,
-                            stage: StagedChunkEnum::Empty,
-                            error: err.to_string(),
+                    match result {
+                        Ok(processed) => processed,
+                        Err(err) => ChunkCompletion {
+                            position: pos,
+                            result: RecvChunk::GenerationFailure {
+                                pos,
+                                stage: StagedChunkEnum::Empty,
+                                error: err.to_string(),
+                            },
+                            custom_data: None,
                         },
-                    };
-                    if send.send((pos, received)).is_err() {
-                        break;
                     }
                 }
-                LoadedData::Missing(pos) | LoadedData::Error((pos, _)) => {
-                    if send
-                        .send((
-                            pos,
-                            RecvChunk::IO(Chunk::Proto(Box::new(ProtoChunk::new(
-                                pos.x,
-                                pos.y,
-                                &level.world_gen.load(),
-                            )))),
-                        ))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
+                LoadedData::Missing(pos) | LoadedData::Error((pos, _)) => ChunkCompletion {
+                    position: pos,
+                    result: RecvChunk::IO(Chunk::Proto(Box::new(ProtoChunk::new(
+                        pos.x,
+                        pos.y,
+                        &level.world_gen.load(),
+                    )))),
+                    custom_data: None,
+                },
+            };
+            if !report(completion) {
+                break;
             }
         }
         let _ = fetch_task.await;
@@ -200,8 +223,21 @@ const REGION_FLUSH_INTERVAL: Duration = Duration::from_secs(1);
 
 pub(crate) struct ChunkWriteBatch {
     pub chunks: Vec<(ChunkPos, Chunk)>,
+    pub custom_data: HashMapType<ChunkPos, Box<NbtCompound>>,
     pub completions: Vec<SaveCompletion>,
     pub clock: Option<crate::world_info::clock::WorldClockSnapshot>,
+}
+
+pub(super) fn restore_chunk_custom_data(chunk: &ChunkData, custom_data: NbtCompound) {
+    let mut data = chunk
+        .custom_data
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if data.is_empty() {
+        *data = custom_data;
+    } else {
+        data.child_tags.extend(custom_data.child_tags);
+    }
 }
 
 pub(crate) async fn io_write_work(
@@ -222,6 +258,7 @@ pub(crate) async fn io_write_work(
         }
         let ChunkWriteBatch {
             chunks: data,
+            mut custom_data,
             completions,
             clock,
         } = match received {
@@ -244,6 +281,9 @@ pub(crate) async fn io_write_work(
                             &level_for_upgrade.lighting_config,
                         );
                         let Chunk::Level(chunk) = temp else { panic!() };
+                        if let Some(data) = custom_data.remove(&pos) {
+                            restore_chunk_custom_data(&chunk, *data);
+                        }
                         vec.push((pos, chunk));
                     }
                 }

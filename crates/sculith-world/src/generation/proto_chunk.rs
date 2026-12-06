@@ -288,10 +288,22 @@ impl ProtoChunk {
     }
 
     #[must_use]
-    #[expect(clippy::too_many_lines)]
     pub fn from_chunk_data(
         chunk_data: &ChunkData,
         generator: &super::generator::WorldGenerator,
+    ) -> Self {
+        Self::from_chunk_data_with_fluid_ticks(
+            chunk_data,
+            generator,
+            chunk_data.fluid_ticks.to_vec(),
+        )
+    }
+
+    #[expect(clippy::too_many_lines)]
+    pub(crate) fn from_chunk_data_with_fluid_ticks(
+        chunk_data: &ChunkData,
+        generator: &super::generator::WorldGenerator,
+        fluid_ticks: Vec<ScheduledTick<&'static Fluid>>,
     ) -> Self {
         let mut proto_chunk = Self::new(chunk_data.x, chunk_data.z, generator);
 
@@ -303,7 +315,7 @@ impl ProtoChunk {
         proto_chunk
             .blending_data
             .clone_from(&chunk_data.blending_data);
-        proto_chunk.fluid_ticks = chunk_data.fluid_ticks.to_vec();
+        proto_chunk.fluid_ticks = fluid_ticks;
 
         // Chunks loaded from disk carry their block entities in the chunk data.
         // Keep them so the world can create the block entities when the chunk

@@ -515,3 +515,237 @@ fn center_chunk_pyramid_prioritized_ahead_of_outer_rings() {
         "Inner ring Full chunks must not be preempted by outer-ring Empty tasks"
     );
 }
+
+mod relighting {
+    use std::{io::Error, sync::Arc, sync::atomic::Ordering::Relaxed, time::Duration};
+
+    use sculith_config::{
+        chunk::ChunkConfig,
+        lighting::LightingEngineConfig,
+        world::{LevelConfig, WorldPreset},
+    };
+    use sculith_data::{
+        Block, BlockDirection, chunk::ChunkStatus, dimension::Dimension, fluid::Fluid,
+    };
+    use sculith_nbt::tag::NbtTag;
+    use sculith_util::{math::position::BlockPos, world_seed::Seed};
+    use tempfile::TempDir;
+    use tokio::{
+        sync::{Mutex, mpsc, oneshot},
+        time::timeout,
+    };
+
+    use crate::{
+        CURRENT_MC_DATA_VERSION,
+        chunk::{
+            ChunkData,
+            format::LightContainer,
+            io::{FileIO, LoadedData},
+        },
+        chunk_system::{
+            Chunk, ChunkPos, IOLock, StagedChunkEnum,
+            worker_logic::{
+                ChunkCompletion, ChunkWriteBatch, RecvChunk, io_write_work, read_chunks,
+            },
+        },
+        generation::{
+            generator::WorldGenerator, proto_chunk_test::stage_parity::TestBlockRegistry,
+        },
+        level::{Level, SyncChunk},
+        tick::{ScheduledTick, TickPriority},
+        world::WorldPortalExt,
+        world_info::{LevelData, WorldInfoError, data_files::write_world_gen_settings},
+    };
+
+    const CHUNK: ChunkPos = ChunkPos::new(0, 0);
+    const EDGE: BlockPos = BlockPos::new(15, 64, 8);
+    const TIMER: BlockPos = BlockPos::new(7, 64, 8);
+
+    fn flat_level(folder: &TempDir, chunk: ChunkConfig) -> Result<Arc<Level>, WorldInfoError> {
+        let settings = LevelData::default_with_preset(Seed(0), "flat").world_gen_settings;
+        write_world_gen_settings(folder.path(), &settings, CURRENT_MC_DATA_VERSION)?;
+        let level = Level::from_root_folder(
+            &LevelConfig {
+                chunk,
+                generator: WorldPreset::Flat,
+                lighting: LightingEngineConfig::Default,
+                generate_structures: Some(false),
+                ..LevelConfig::default()
+            },
+            folder.path().to_path_buf(),
+            0,
+            Dimension::OVERWORLD,
+        );
+        assert!(matches!(
+            level.world_gen.load().as_ref(),
+            WorldGenerator::Flat(_)
+        ));
+        let portal: Arc<dyn WorldPortalExt> = Arc::new(TestBlockRegistry);
+        level.world_portal.store(Arc::new(Some(portal)));
+        Ok(level)
+    }
+
+    async fn save_uniform_full_chunk(
+        level: &Level,
+        light: u8,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let chunk = ChunkData::empty_sync(CHUNK.x, CHUNK.y);
+        chunk.set_block_absolute_y(15, 64, 8, Block::WATER.default_state.id);
+        assert!(chunk.defer_fluid_edge(EDGE, BlockDirection::East, &Fluid::FLOWING_WATER));
+        chunk.set_custom_data("sample_plugin", "marker", NbtTag::Int(42));
+        chunk.fluid_ticks.schedule_tick(
+            &ScheduledTick {
+                delay: 7,
+                position: TIMER,
+                value: &Fluid::FLOWING_WATER,
+                priority: TickPriority::High,
+            },
+            0,
+        );
+        {
+            let mut lighting = chunk
+                .light_engine
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            lighting.sky_light =
+                vec![LightContainer::new_empty(light); chunk.section.count].into_boxed_slice();
+            lighting.block_light =
+                vec![LightContainer::new_empty(light); chunk.section.count].into_boxed_slice();
+        }
+        level
+            .chunk_saver
+            .save_chunks(&level.level_folder, vec![(CHUNK, chunk)])
+            .await?;
+        level.flush_regions().await.map_err(Error::other)?;
+        Ok(())
+    }
+
+    fn assert_preserved(chunk: &ChunkData) {
+        assert_eq!(
+            chunk.section.get_block_absolute_y(15, 64, 8),
+            Some(Block::WATER.default_state.id),
+        );
+        assert!(chunk.has_deferred_fluid_edges());
+        assert_eq!(
+            chunk.get_custom_data("sample_plugin", "marker"),
+            Some(NbtTag::Int(42))
+        );
+        let timers = chunk.fluid_ticks.to_vec();
+        assert_eq!(timers.len(), 1);
+        let timer = &timers[0];
+        assert_eq!(timer.position, TIMER);
+        assert_eq!(timer.value.id, Fluid::FLOWING_WATER.id);
+        assert_eq!(timer.priority, TickPriority::High);
+        assert_eq!(timer.delay, 7);
+    }
+
+    async fn load_relit(level: &Arc<Level>) -> Result<SyncChunk, tokio::time::error::Elapsed> {
+        assert!(!level.is_chunk_loaded(&CHUNK));
+        timeout(
+            Duration::from_secs(30),
+            level.get_or_fetch_chunk(CHUNK, Arc::clone),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn relighting_preserves_custom_data_and_fluid_work()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = TempDir::new()?;
+        let level = flat_level(&folder, ChunkConfig::Pump)?;
+        save_uniform_full_chunk(&level, 15).await?;
+
+        let relit = load_relit(&level).await?;
+        assert_eq!(relit.status, ChunkStatus::Full);
+        assert!(relit.light_populated.load(Relaxed));
+        assert_preserved(&relit);
+        assert!(relit.resume_fluid_edges(BlockDirection::East, || 1));
+        assert!(!relit.has_deferred_fluid_edges());
+        let due = relit.fluid_ticks.step_tick();
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].position, EDGE);
+        assert_eq!(due[0].value.id, Fluid::FLOWING_WATER.id);
+        assert!(relit.fluid_ticks.is_scheduled(TIMER, &Fluid::FLOWING_WATER));
+        assert_eq!(
+            relit.get_custom_data("sample_plugin", "marker"),
+            Some(NbtTag::Int(42))
+        );
+        level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn saving_interrupted_relighting_keeps_custom_data_for_the_next_load()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = TempDir::new()?;
+        let level = flat_level(&folder, ChunkConfig::Anvil(Default::default()))?;
+        save_uniform_full_chunk(&level, 0).await?;
+
+        let lock = IOLock::default();
+        let (request, reader) = mpsc::channel(1);
+        request.send(vec![CHUNK]).await?;
+        drop(request);
+        let (report, completion) = crossbeam::channel::bounded(1);
+        read_chunks(
+            Arc::new(Mutex::new(reader)),
+            |loaded| report.send(loaded).is_ok(),
+            level.clone(),
+            lock.clone(),
+        )
+        .await;
+        let ChunkCompletion {
+            position,
+            result,
+            custom_data,
+        } = completion.try_recv()?;
+        assert_eq!(position, CHUNK);
+        let RecvChunk::IO(Chunk::Proto(proto)) = result else {
+            return Err(
+                Error::other("dark full chunk should resume at the relighting stage").into(),
+            );
+        };
+        assert_eq!(proto.stage, StagedChunkEnum::Features);
+        let custom_data = custom_data.ok_or_else(|| Error::other("missing saved chunk data"))?;
+
+        // Save the loader's intermediate result just as shutdown saves a staged holder.
+        let (write, writer) = mpsc::channel(1);
+        let (receipt, done) = oneshot::channel();
+        lock.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(CHUNK, 1);
+        write
+            .send(ChunkWriteBatch {
+                chunks: vec![(CHUNK, Chunk::Proto(proto))],
+                custom_data: [(CHUNK, custom_data)].into_iter().collect(),
+                completions: vec![receipt],
+                clock: None,
+            })
+            .await
+            .map_err(|_| Error::other("chunk writer stopped"))?;
+        drop(write);
+        io_write_work(writer, level.clone(), lock).await;
+        done.await?.map_err(Error::other)?;
+        level.shutdown().await;
+
+        let reopened = flat_level(&folder, ChunkConfig::Anvil(Default::default()))?;
+        let (send, mut receive) = mpsc::channel(1);
+        reopened
+            .chunk_saver
+            .fetch_chunks(&reopened.level_folder, &[CHUNK], send)
+            .await;
+        let Some(LoadedData::Loaded(interrupted)) = receive.recv().await else {
+            return Err(Error::other("interrupted relighting chunk did not reach disk").into());
+        };
+        assert_eq!(interrupted.status, ChunkStatus::Features);
+        assert!(!interrupted.light_populated.load(Relaxed));
+        assert_preserved(&interrupted);
+
+        let relit = load_relit(&reopened).await?;
+        assert_eq!(relit.status, ChunkStatus::Full);
+        assert!(relit.light_populated.load(Relaxed));
+        assert_preserved(&relit);
+        reopened.shutdown().await;
+        Ok(())
+    }
+}

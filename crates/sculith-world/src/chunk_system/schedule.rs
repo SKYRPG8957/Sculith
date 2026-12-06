@@ -3,7 +3,10 @@ use super::chunk_holder::ChunkHolder;
 use super::chunk_state::{Chunk, StagedChunkEnum};
 use super::dag::{DAG, EdgeKey, Node, NodeKey};
 use super::generation_cache::{Cache, SurfaceBiomeNeighborhood};
-use super::worker_logic::{ChunkWriteBatch, RecvChunk, io_read_work, io_write_work};
+use super::worker_logic::{
+    ChunkCompletion, ChunkWriteBatch, RecvChunk, io_write_work, read_chunks,
+    restore_chunk_custom_data,
+};
 use super::{
     ChunkLevel, ChunkListener, ChunkLoading, ChunkPos, HashMapType, HashSetType, IOLock,
     LevelChannel,
@@ -13,6 +16,7 @@ use crate::level::{Level, LoadedChunkChange, SaveCompletion, SaveRequest, SyncCh
 use dashmap::DashMap;
 use rustc_hash::FxBuildHasher;
 use sculith_config::lighting::LightingEngineConfig;
+use sculith_nbt::NbtCompound;
 use sculith_util::math::vector2::Vector2;
 use slotmap::Key;
 use std::cmp::{Ordering, max};
@@ -67,6 +71,8 @@ pub struct GenerationSchedule {
     public_chunk_map: Arc<DashMap<Vector2<i32>, SyncChunk, FxBuildHasher>>,
     loaded_chunk_changes: Arc<crossbeam::queue::SegQueue<LoadedChunkChange>>,
     chunk_map: HashMap<ChunkPos, ChunkHolder>,
+    /// Saved custom data belongs to the holder even while its terrain is in a generation cache.
+    proto_custom_data: HashMapType<ChunkPos, Box<NbtCompound>>,
     unload_chunks: HashSetType<ChunkPos>,
 
     /// Tasks that are graph-ready (`in_degree` == 0) but cannot yet run because
@@ -79,11 +85,11 @@ pub struct GenerationSchedule {
     running_gen_count: u16,
     max_in_flight: u16,
     queue_dirty: bool,
-    recv_chunk: crossbeam::channel::Receiver<(ChunkPos, RecvChunk)>,
+    recv_chunk: crossbeam::channel::Receiver<ChunkCompletion>,
     io_read: tokio::sync::mpsc::Sender<Vec<ChunkPos>>,
     io_write: tokio::sync::mpsc::Sender<ChunkWriteBatch>,
     manual_saves: tokio::sync::mpsc::UnboundedReceiver<SaveRequest>,
-    send_chunk: crossbeam::channel::Sender<(ChunkPos, RecvChunk)>,
+    send_chunk: crossbeam::channel::Sender<ChunkCompletion>,
     listener: Arc<ChunkListener>,
     lighting_config: LightingEngineConfig,
     last_unload: std::time::Instant,
@@ -130,9 +136,10 @@ impl GenerationSchedule {
         ));
 
         for _ in 0..io_read_thread_count {
-            level.chunk_system_tasks.spawn(io_read_work(
+            let sender = send_chunk.clone();
+            level.chunk_system_tasks.spawn(read_chunks(
                 recv_read_io.clone(),
-                send_chunk.clone(),
+                move |completion| sender.send(completion).is_ok(),
                 level.clone(),
                 io_lock.clone(),
             ));
@@ -182,6 +189,7 @@ impl GenerationSchedule {
                     send_chunk,
                     listener,
                     chunk_map: HashMap::default(),
+                    proto_custom_data: HashMapType::default(),
                     lighting_config,
                     last_unload: std::time::Instant::now(),
                     generation_pool,
@@ -918,6 +926,7 @@ impl GenerationSchedule {
         let mut unload_chunks = HashSetType::default();
         swap(&mut unload_chunks, &mut self.unload_chunks);
         let mut chunks = Vec::with_capacity(unload_chunks.len());
+        let mut custom_data = HashMapType::default();
         let portal = level.world_portal.load_full();
         for pos in unload_chunks {
             let Some(mut holder) = self.chunk_map.remove(&pos) else {
@@ -958,6 +967,7 @@ impl GenerationSchedule {
             self.graph.drop_edge_chain(holder.occupied_by);
             holder.occupied_by = EdgeKey::null();
 
+            let retained = self.proto_custom_data.remove(&pos);
             if let Some(tmp) = holder.chunk {
                 match tmp {
                     Chunk::Level(chunk) => {
@@ -971,17 +981,21 @@ impl GenerationSchedule {
                     }
                     Chunk::Proto(proto) => {
                         if !matches!(proto.stage, StagedChunkEnum::Empty | StagedChunkEnum::None) {
+                            if let Some(retained) = retained {
+                                custom_data.insert(pos, retained);
+                            }
                             chunks.push((pos, Chunk::Proto(proto)));
                         }
                     }
                 }
             }
         }
-        self.queue_chunk_writes(chunks, Vec::new(), None);
+        self.queue_chunk_writes(chunks, custom_data, Vec::new(), None);
     }
 
     fn save_all_chunk(&mut self, save_proto_chunk: bool, requests: Vec<SaveRequest>) {
         let mut chunks = Vec::with_capacity(self.chunk_map.len());
+        let mut custom_data = HashMapType::default();
 
         for (pos, holder) in &mut self.chunk_map {
             if !requests.is_empty()
@@ -1007,7 +1021,12 @@ impl GenerationSchedule {
                 if should_save {
                     let chunk_to_save = match chunk {
                         Chunk::Level(sync_chunk) => Chunk::Level(sync_chunk.clone()),
-                        Chunk::Proto(_) => holder.chunk.take().expect("proto chunk exists"),
+                        Chunk::Proto(_) => {
+                            if let Some(retained) = self.proto_custom_data.remove(pos) {
+                                custom_data.insert(*pos, retained);
+                            }
+                            holder.chunk.take().expect("proto chunk exists")
+                        }
                     };
                     chunks.push((*pos, chunk_to_save));
                 }
@@ -1025,6 +1044,7 @@ impl GenerationSchedule {
         let clock = requests.iter().rev().find_map(|request| request.clock);
         self.queue_chunk_writes(
             chunks,
+            custom_data,
             requests
                 .into_iter()
                 .filter_map(|request| request.completion)
@@ -1036,6 +1056,7 @@ impl GenerationSchedule {
     fn queue_chunk_writes(
         &self,
         chunks: Vec<(ChunkPos, Chunk)>,
+        custom_data: HashMapType<ChunkPos, Box<NbtCompound>>,
         completions: Vec<SaveCompletion>,
         clock: Option<crate::world_info::clock::WorldClockSnapshot>,
     ) {
@@ -1057,6 +1078,7 @@ impl GenerationSchedule {
             .io_write
             .blocking_send(ChunkWriteBatch {
                 chunks,
+                custom_data,
                 completions,
                 clock,
             })
@@ -1107,8 +1129,13 @@ impl GenerationSchedule {
     }
 
     #[expect(clippy::too_many_lines)]
-    fn receive_chunk(&mut self, pos: ChunkPos, data: RecvChunk) {
-        match data {
+    fn receive_chunk(&mut self, completion: ChunkCompletion) {
+        let ChunkCompletion {
+            position: pos,
+            result,
+            custom_data,
+        } = completion;
+        match result {
             RecvChunk::IO(chunk) => {
                 let mut holder = self.chunk_map.remove(&pos).expect("holder exists");
                 if holder.chunk.is_some() {
@@ -1126,6 +1153,11 @@ impl GenerationSchedule {
                 self.drop_node(holder.occupied);
                 holder.occupied = NodeKey::null();
 
+                if let Some(custom_data) = custom_data {
+                    self.proto_custom_data.insert(pos, custom_data);
+                } else {
+                    self.proto_custom_data.remove(&pos);
+                }
                 match &chunk {
                     Chunk::Level(data) => {
                         self.apply_lighting_override(data);
@@ -1169,6 +1201,9 @@ impl GenerationSchedule {
                         Chunk::Level(chunk) => {
                             let mut holder =
                                 self.chunk_map.remove(&new_pos).expect("holder exists");
+                            if let Some(custom_data) = self.proto_custom_data.remove(&new_pos) {
+                                restore_chunk_custom_data(&chunk, *custom_data);
+                            }
                             let stage = StagedChunkEnum::Full;
                             if new_pos == pos {
                                 if holder.current_stage != StagedChunkEnum::Spawn {
@@ -1287,6 +1322,7 @@ impl GenerationSchedule {
                     fail_pos, stage, error
                 );
 
+                self.proto_custom_data.remove(&pos);
                 if let Some(mut holder) = self.chunk_map.remove(&pos) {
                     let target_stage = holder.target_stage;
 
@@ -1391,8 +1427,8 @@ impl GenerationSchedule {
             }
 
             // 2. Process all pending chunk results from workers
-            while let Ok((pos, data)) = self.recv_chunk.try_recv() {
-                self.receive_chunk(pos, data);
+            while let Ok(completion) = self.recv_chunk.try_recv() {
+                self.receive_chunk(completion);
             }
 
             // 3. Re-sort if world state changed or new tasks added
@@ -1406,8 +1442,8 @@ impl GenerationSchedule {
             'out2: loop {
                 // Drain completed tasks before popping so newly unlocked higher-stage tasks
                 // for closer chunks enter the priority queue immediately.
-                while let Ok((pos, data)) = self.recv_chunk.try_recv() {
-                    self.receive_chunk(pos, data);
+                while let Ok(completion) = self.recv_chunk.try_recv() {
+                    self.receive_chunk(completion);
                     if self.resort_work(self.send_level.get()) {
                         self.garbage_collect_dependencies();
                         self.check_waiting_tasks();
@@ -1647,7 +1683,11 @@ impl GenerationSchedule {
                             let result = crate::chunk_system::worker_logic::run_generation(
                                 pos, cache, stage, &level,
                             );
-                            let _ = send_chunk.send((pos, result));
+                            let _ = send_chunk.send(ChunkCompletion {
+                                position: pos,
+                                result,
+                                custom_data: None,
+                            });
                         });
                     }
                 }
@@ -1668,8 +1708,8 @@ impl GenerationSchedule {
             if self.queue.is_empty() {
                 if self.running_task_count > 0 {
                     match self.recv_chunk.recv_timeout(Duration::from_millis(5)) {
-                        Ok((pos, data)) => {
-                            self.receive_chunk(pos, data);
+                        Ok(completion) => {
+                            self.receive_chunk(completion);
                             if self.resort_work(self.send_level.get()) {
                                 self.garbage_collect_dependencies();
                                 self.check_waiting_tasks();
@@ -1728,8 +1768,8 @@ impl GenerationSchedule {
                 // Queue has tasks, but we are at maximum in-flight capacity.
                 // Wait for an in-flight worker to finish instead of busy-spinning.
                 match self.recv_chunk.recv_timeout(Duration::from_millis(5)) {
-                    Ok((pos, data)) => {
-                        self.receive_chunk(pos, data);
+                    Ok(completion) => {
+                        self.receive_chunk(completion);
                         if self.resort_work(self.send_level.get()) {
                             self.garbage_collect_dependencies();
                             self.check_waiting_tasks();
@@ -1756,8 +1796,8 @@ impl GenerationSchedule {
         let mut wait_iterations = 0;
         let max_wait_iterations = 100; // 5 seconds max wait
         while self.running_task_count > 0 && wait_iterations < max_wait_iterations {
-            if let Ok((pos, data)) = self.recv_chunk.try_recv() {
-                self.receive_chunk(pos, data);
+            if let Ok(completion) = self.recv_chunk.try_recv() {
+                self.receive_chunk(completion);
                 wait_iterations = 0;
             } else {
                 wait_iterations += 1;

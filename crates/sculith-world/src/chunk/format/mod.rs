@@ -498,7 +498,7 @@ impl ChunkData {
         })
     }
 
-    fn snapshot_fluid_ticks_and_custom_data(
+    pub(crate) fn snapshot_fluid_ticks_and_custom_data(
         &self,
     ) -> (Vec<ScheduledTick<&'static Fluid>>, NbtCompound) {
         let data = self
