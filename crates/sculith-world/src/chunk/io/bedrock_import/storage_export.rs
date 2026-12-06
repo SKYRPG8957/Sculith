@@ -18,7 +18,7 @@ use super::{
     AnvilLevelInfo, AnvilRegion, BLOCK_ENTITY, ChunkData, DB, Error, GeneratorPolicy, ImportStats,
     MAX_TABLE_BLOCK_BYTES, RegionFile, SavedDimension, TerrainSource, automatic_spawn_column,
     bedrock_db_options, copy_database, ensure_absent, index_chunks, invalid, new_destination,
-    players, read_level, region_chunk_index,
+    players, read_level, region_chunk_index, spawners,
     storage::{self, SLOTS, StorageItemRegistry},
     terrain::{DiskBlockStates, TerrainRegistry, export_column_blocks},
     ticking_areas, update_spawn_height, use_default_spawn_height, world_state,
@@ -34,11 +34,16 @@ use crate::{
 };
 
 /// Selects additional shared world state to write into the new Bedrock copy.
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "each flag selects an independent group of world data"
+)]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StorageExportOptions {
     pub include_block_edits: bool,
     pub include_world_state: bool,
     pub include_ticking_areas: bool,
+    pub include_spawner_state: bool,
 }
 
 /// Selects the player records and optionally their 36 inventory slots and hotbar selection.
@@ -65,6 +70,8 @@ struct MappedPlayerExport<'a> {
 pub struct StorageExportStats {
     pub containers_checked: usize,
     pub inventories_updated: usize,
+    pub spawners_checked: usize,
+    pub spawners_updated: usize,
     pub preserved: ImportStats,
 }
 
@@ -204,6 +211,11 @@ fn export_world_copy(
         .then(|| DiskBlockStates::load(&terrain))
         .transpose()?;
     let items = storage::read_import_registry(&sculith)?;
+    if options.include_spawner_state && !items.supports_spawner_state() {
+        return Err(invalid(
+            "spawner export requires a Sculith world imported with spawner support",
+        ));
+    }
     let mut template_info =
         read_level(&template, &terrain, GeneratorPolicy::NormalIfUnspecified)?.info;
     let sculith_info = AnvilLevelInfo.read_world_info(&sculith)?;
@@ -248,6 +260,7 @@ fn export_world_copy(
             .as_ref()
             .filter(|_| options.include_block_edits),
         resolve_spawn.then_some(&mut template_info),
+        options.include_spawner_state,
     )?;
     if options.include_world_state {
         if resolve_spawn {
@@ -262,11 +275,15 @@ fn export_world_copy(
         && !options.include_world_state
         && !options.include_ticking_areas
         && report.storage.containers_checked == 0
+        && report.storage.spawners_checked == 0
         && players_selected == 0
     {
-        return Err(invalid(
-            "the Bedrock world contains no supported storage containers",
-        ));
+        let message = if options.include_spawner_state {
+            "the Bedrock world contains no supported storage containers or mob spawners"
+        } else {
+            "the Bedrock world contains no supported storage containers"
+        };
+        return Err(invalid(message));
     }
     db.close()?;
     ensure_absent(&destination)?;
@@ -281,11 +298,13 @@ fn export_columns(
     items: &StorageItemRegistry,
     block_states: Option<&DiskBlockStates>,
     mut template_spawn: Option<&mut LevelData>,
+    include_spawner_state: bool,
 ) -> Result<WorldEditsExportStats, Error> {
     let mut preserved = ImportStats::default();
     let regions = index_chunks(db, &mut preserved, None, None, Err)?;
     let source = TerrainSource::new(db, terrain, items);
     let mut inventories_updated = 0;
+    let mut spawners_updated = 0;
     let mut block_columns_updated = 0;
     for ((dimension, rx, rz), columns) in regions {
         let region_pos = Vector2::new(rx, rz);
@@ -304,18 +323,17 @@ fn export_columns(
             if record.is_none() && block_states.is_none() && spawn.is_none() {
                 continue;
             }
+            let containers_before = preserved.containers_imported;
+            let spawners_before = preserved.spawners_imported;
             let original = source
                 .read_chunk(dimension, pos, sections, &mut preserved)
                 .map_err(|error| dimension.chunk_error(pos, error))?;
             if let Some(info) = spawn {
                 update_spawn_height(info, &original);
             }
-            let has_storage = !original
-                .pending_block_entities
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .is_empty();
-            if !has_storage && block_states.is_none() {
+            let has_selected_entities = preserved.containers_imported != containers_before
+                || (include_spawner_state && preserved.spawners_imported != spawners_before);
+            if !has_selected_entities && block_states.is_none() {
                 continue;
             }
             let shared = read_storage_chunk(&mut region, &folders.region_folder, region_pos, pos)
@@ -326,12 +344,20 @@ fn export_columns(
                         .map_err(|error| dimension.chunk_error(pos, error))?;
                 block_columns_updated += usize::from(edited);
             }
-            if has_storage && let Some(record) = record {
-                let (updated, edited) = export_record(&record, &original, &shared, terrain, items)
-                    .map_err(|error| dimension.chunk_error(pos, error))?;
-                if edited != 0 {
+            if has_selected_entities && let Some(record) = record {
+                let (updated, edits) = export_record(
+                    &record,
+                    &original,
+                    &shared,
+                    terrain,
+                    items,
+                    include_spawner_state,
+                )
+                .map_err(|error| dimension.chunk_error(pos, error))?;
+                if edits.inventories != 0 || edits.spawners != 0 {
                     db.put(key, &updated)?;
-                    inventories_updated += edited;
+                    inventories_updated += edits.inventories;
+                    spawners_updated += edits.spawners;
                 }
             }
         }
@@ -342,6 +368,12 @@ fn export_columns(
         storage: StorageExportStats {
             containers_checked: preserved.containers_imported,
             inventories_updated,
+            spawners_checked: if include_spawner_state {
+                preserved.spawners_imported
+            } else {
+                0
+            },
+            spawners_updated,
             preserved,
         },
     })
@@ -429,13 +461,20 @@ fn copy_world_entry(entry: &DirEntry, output: &Path) -> Result<(), Error> {
     Ok(())
 }
 
+#[derive(Debug, Default)]
+pub(super) struct RecordEdits {
+    pub(super) inventories: usize,
+    pub(super) spawners: usize,
+}
+
 pub(super) fn export_record(
     raw: &[u8],
     original: &ChunkData,
     shared: &ChunkData,
     terrain: &TerrainRegistry,
     items: &StorageItemRegistry,
-) -> Result<(Vec<u8>, usize), Error> {
+    include_spawner_state: bool,
+) -> Result<(Vec<u8>, RecordEdits), Error> {
     let baseline = original
         .pending_block_entities
         .lock()
@@ -446,35 +485,48 @@ pub(super) fn export_record(
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut reader = NbtReadHelperBedrockDisk::new(Cursor::new(raw));
     let mut output = Vec::with_capacity(raw.len());
-    let mut edited = 0;
+    let mut edits = RecordEdits::default();
     let mut offset = 0;
     while offset < raw.len() {
         let mut saved = Nbt::read(&mut reader)?;
         let end = reader.reader().position() as usize;
+        let is_spawner = saved.get_string("id") == Some(spawners::BEDROCK_ID);
         let origin = storage::position(&saved)
+            .filter(|_| !is_spawner || include_spawner_state)
             .and_then(|pos| baseline.get(&pos).map(|entity| (pos, entity)));
         if let Some((position, previous)) = origin {
+            let kind = if is_spawner { "spawner" } else { "container" };
             let current = entities
                 .get(&position)
-                .ok_or_else(|| invalid(format!("missing Sculith container at {position}")))?;
-            if storage::has_pair_fields(&saved) {
-                storage::check_paired_chest_state(original, shared, position).map_err(
-                    |reason| invalid(format!("Sculith container at {position} ({reason})")),
-                )?;
-            }
-            let changed = replace_slots(
-                &mut saved.root_tag,
-                previous,
-                current,
-                shared,
-                position,
-                terrain,
-                items,
-            )
-            .map_err(|reason| invalid(format!("Sculith container at {position} ({reason})")))?;
+                .ok_or_else(|| invalid(format!("missing Sculith {kind} at {position}")))?;
+            let invalid_entity =
+                |reason| invalid(format!("Sculith {kind} at {position} ({reason})"));
+            let changed = if is_spawner {
+                storage::check_spawner_block(shared, position).map_err(invalid_entity)?;
+                spawners::update(&mut saved.root_tag, previous, current).map_err(invalid_entity)?
+            } else {
+                if storage::has_pair_fields(&saved) {
+                    storage::check_paired_chest_state(original, shared, position)
+                        .map_err(invalid_entity)?;
+                }
+                replace_slots(
+                    &mut saved.root_tag,
+                    previous,
+                    current,
+                    shared,
+                    position,
+                    terrain,
+                    items,
+                )
+                .map_err(invalid_entity)?
+            };
             if changed {
                 saved.write_to_writer_bedrock_disk(&mut output)?;
-                edited += 1;
+                if is_spawner {
+                    edits.spawners += 1;
+                } else {
+                    edits.inventories += 1;
+                }
                 offset = end;
                 continue;
             }
@@ -486,7 +538,7 @@ pub(super) fn export_record(
     if output.len() > MAX_TABLE_BLOCK_BYTES {
         return Err(invalid("oversized exported Bedrock block-entity record"));
     }
-    Ok((output, edited))
+    Ok((output, edits))
 }
 
 fn replace_slots(

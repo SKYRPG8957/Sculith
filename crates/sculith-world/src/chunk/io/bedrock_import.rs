@@ -1,4 +1,4 @@
-//! Imports saved Bedrock terrain, supported storage and livestock into a new Anvil world.
+//! Imports saved Bedrock terrain and supported world state into a new Anvil world.
 
 use std::{
     collections::BTreeMap,
@@ -53,6 +53,7 @@ mod actors;
 mod archive;
 mod pending_ticks;
 mod players;
+mod spawners;
 mod storage;
 mod storage_export;
 mod terrain;
@@ -142,6 +143,7 @@ pub struct ImportStats {
     pub regions: usize,
     pub chunks: usize,
     pub containers_imported: usize,
+    pub spawners_imported: usize,
     pub block_entity_records_excluded: usize,
     pub block_entities_skipped: usize,
     pub skipped_block_entity_examples: Vec<SkippedBlockEntity>,
@@ -185,6 +187,7 @@ impl ImportStats {
 
     fn add_storage_results(&mut self, parsed: Self) {
         self.containers_imported += parsed.containers_imported;
+        self.spawners_imported += parsed.spawners_imported;
         self.block_entities_skipped += parsed.block_entities_skipped;
         self.skipped_block_entity_examples.extend(
             parsed
@@ -304,7 +307,7 @@ pub fn inspect_world(source: &Path, options: ImportOptions<'_>) -> Result<Inspec
     Ok(inspection)
 }
 
-/// Imports saved terrain, supported storage and livestock into a new directory.
+/// Imports saved terrain and supported world state into a new directory.
 /// The completed world is moved into place after conversion succeeds.
 pub fn import_terrain(source: &Path, destination: &Path) -> Result<ImportStats, Error> {
     import_terrain_with_generator(source, destination, GeneratorPolicy::RequireSource)

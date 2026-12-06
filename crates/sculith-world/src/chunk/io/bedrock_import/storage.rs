@@ -16,7 +16,9 @@ use sculith_nbt::{
 };
 use sculith_util::math::{position::BlockPos, vector2::Vector2};
 
-use super::{Error, ImportStats, MAX_TABLE_BLOCK_BYTES, invalid, terrain::TerrainRegistry};
+use super::{
+    Error, ImportStats, MAX_TABLE_BLOCK_BYTES, invalid, spawners, terrain::TerrainRegistry,
+};
 use crate::chunk::ChunkData;
 
 mod cooking;
@@ -205,7 +207,7 @@ pub(super) fn import_record(
                             pos.z.rem_euclid(16) as usize,
                             half.state,
                         );
-                        insert_container(chunk, half.position, half.entity);
+                        insert_block_entity(chunk, half.position, half.entity);
                         merged.insert(half.position);
                         stats.containers_imported += 1;
                     }
@@ -219,8 +221,12 @@ pub(super) fn import_record(
         }
         match convert_single_record(saved, kind, position, chunk, terrain, items) {
             Ok((position, entity)) => {
-                insert_container(chunk, position, entity);
-                stats.containers_imported += 1;
+                insert_block_entity(chunk, position, entity);
+                if kind == spawners::BEDROCK_ID {
+                    stats.spawners_imported += 1;
+                } else {
+                    stats.containers_imported += 1;
+                }
             }
             Err(reason) => {
                 stats.skip_block_entity(kind, position, reason);
@@ -239,6 +245,12 @@ fn convert_single_record(
     terrain: &TerrainRegistry,
     items: &StorageItemRegistry,
 ) -> Result<(BlockPos, NbtCompound), String> {
+    if kind == spawners::BEDROCK_ID && items.supports_spawner_state() {
+        let position = position.ok_or("invalid spawner coordinates")?;
+        check_spawner_block(chunk, position)?;
+        let entity = spawners::import(saved, position)?;
+        return Ok((position, entity));
+    }
     let container = SavedContainer::from_bedrock_name(kind)
         .filter(|container| container.cooking.is_none() || items.supports_cooking_inventories())
         .ok_or("unsupported block entity type")?;
@@ -247,7 +259,7 @@ fn convert_single_record(
     Ok((position, entity))
 }
 
-fn insert_container(chunk: &mut ChunkData, position: BlockPos, entity: NbtCompound) {
+fn insert_block_entity(chunk: &mut ChunkData, position: BlockPos, entity: NbtCompound) {
     chunk
         .pending_block_entities
         .get_mut()
@@ -274,6 +286,10 @@ pub(super) fn check_paired_chest_state(
         return Err("paired chest state changed".into());
     }
     Ok(())
+}
+
+pub(super) fn check_spawner_block(chunk: &ChunkData, position: BlockPos) -> Result<(), String> {
+    read_container_block(chunk, &Block::SPAWNER, position).map(drop)
 }
 
 fn read_container_block(
@@ -410,4 +426,82 @@ fn convert_contents(
         cooking::write_metadata(saved, &mut entity, kind, cooking_input)?;
     }
     Ok(entity)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn imports_spawner_only_at_its_matching_block() -> Result<(), Error> {
+        let mut chunk = ChunkData::empty(1, -1);
+        let position = BlockPos::new(17, -60, -1);
+        let wrong_block = BlockPos::new(18, -60, -1);
+        let other_column = BlockPos::new(17, -60, 15);
+        chunk
+            .section
+            .set_block_absolute_y(1, -60, 15, Block::SPAWNER.default_state.id);
+        let mut raw = Vec::new();
+        for position in [position, wrong_block, other_column] {
+            let mut native = NbtCompound::new();
+            native.put_string("id", spawners::BEDROCK_ID.into());
+            native.put_string("EntityIdentifier", "minecraft:spider".into());
+            native.put_int("x", position.0.x);
+            native.put_int("y", position.0.y);
+            native.put_int("z", position.0.z);
+            for (field, value) in [
+                ("Delay", 20),
+                ("MinSpawnDelay", 200),
+                ("MaxSpawnDelay", 800),
+                ("SpawnCount", 4),
+                ("SpawnRange", 4),
+                ("MaxNearbyEntities", 6),
+                ("RequiredPlayerRange", 16),
+            ] {
+                native.put_short(field, value);
+            }
+            Nbt::from(native).write_to_writer_bedrock_disk(&mut raw)?;
+        }
+
+        let terrain = TerrainRegistry::load()?;
+        let mut stats = ImportStats::default();
+        assert!(!import_record(
+            &raw,
+            &mut chunk,
+            &terrain,
+            &item_registry(),
+            &mut stats,
+            |_| Ok(None)
+        )?);
+        assert_eq!(stats.spawners_imported, 1);
+        assert_eq!(stats.containers_imported, 0);
+        assert_eq!(stats.block_entities_skipped, 2);
+        assert_eq!(
+            stats
+                .skipped_block_entity_examples
+                .iter()
+                .map(|entry| entry.position)
+                .collect::<Vec<_>>(),
+            [Some(wrong_block), Some(other_column)],
+        );
+
+        let pending = chunk
+            .pending_block_entities
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(
+            pending
+                .get(&position)
+                .and_then(|entity| entity.get_string("id")),
+            Some("minecraft:mob_spawner")
+        );
+        assert_eq!(
+            pending
+                .get(&position)
+                .and_then(|entity| entity.get_short("MinSpawnDelay")),
+            Some(200)
+        );
+        Ok(())
+    }
 }

@@ -25,7 +25,7 @@ use sculith_util::text::TextComponent;
 use super::super::{Error, invalid, terrain::TerrainRegistry};
 
 const VERSION_FILE: &str = ".sculith-bedrock-storage-version";
-const CURRENT_VERSION: &[u8] = b"13\n";
+const CURRENT_VERSION: &[u8] = b"14\n";
 const RGB_MASK: i32 = 0x00ff_ffff;
 const OPAQUE_ALPHA: i32 = -0x0100_0000;
 
@@ -44,6 +44,7 @@ enum StorageVersion {
     CrossChunkChests,
     PairsWithoutLead,
     CookingInventories,
+    SpawnerState,
 }
 
 pub(in crate::chunk::io::bedrock_import) struct StorageItemRegistry {
@@ -66,6 +67,10 @@ impl StorageItemRegistry {
 
     pub(super) fn supports_cooking_inventories(&self) -> bool {
         self.version >= StorageVersion::CookingInventories
+    }
+
+    pub(in crate::chunk::io::bedrock_import) fn supports_spawner_state(&self) -> bool {
+        self.version >= StorageVersion::SpawnerState
     }
 
     pub(in crate::chunk::io::bedrock_import) fn supports_named_containers(&self) -> bool {
@@ -98,7 +103,7 @@ pub(in crate::chunk::io::bedrock_import) fn item_registry() -> StorageItemRegist
             .iter()
             .map(|item| (item.registry_key, item.id))
             .collect(),
-        version: StorageVersion::CookingInventories,
+        version: StorageVersion::SpawnerState,
     }
 }
 
@@ -115,7 +120,8 @@ pub(in crate::chunk::io::bedrock_import) fn read_import_registry(
             let mut version = Vec::new();
             file.take(16).read_to_end(&mut version)?;
             match version.as_slice() {
-                CURRENT_VERSION => StorageVersion::CookingInventories,
+                CURRENT_VERSION => StorageVersion::SpawnerState,
+                b"13\n" => StorageVersion::CookingInventories,
                 b"12\n" => StorageVersion::PairsWithoutLead,
                 b"11\n" => StorageVersion::CrossChunkChests,
                 b"10\n" => StorageVersion::PairedChests,
@@ -563,4 +569,27 @@ pub(in crate::chunk::io::bedrock_import) fn new_bedrock_stack(
         entry.put_compound("tag", tag);
     }
     Ok(entry)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{VERSION_FILE, read_import_registry, write_item_version};
+
+    #[test]
+    fn spawner_state_requires_spawner_import_provenance() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let world = tempfile::tempdir()?;
+        assert!(!read_import_registry(world.path())?.supports_spawner_state());
+
+        std::fs::write(world.path().join(VERSION_FILE), b"13\n")?;
+        let legacy = read_import_registry(world.path())?;
+        assert!(legacy.supports_cooking_inventories());
+        assert!(!legacy.supports_spawner_state());
+
+        write_item_version(world.path())?;
+        let current = read_import_registry(world.path())?;
+        assert!(current.supports_cooking_inventories());
+        assert!(current.supports_spawner_state());
+        Ok(())
+    }
 }

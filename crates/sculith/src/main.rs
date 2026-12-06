@@ -623,7 +623,7 @@ fn export_bedrock_command(mut args: impl Iterator<Item = OsString>) -> i32 {
     else {
         eprintln!(
             "Run sculith --export-bedrock-storage BEDROCK_TEMPLATE SCULITH_WORLD DESTINATION \
-             [--include-block-edits] [--include-world-state] [--include-ticking-areas] \
+             [--include-block-edits] [--include-world-state] [--include-ticking-areas] [--include-spawner-state] \
              [--player-map FILE [--include-player-inventory | --include-full-player-inventory]]"
         );
         return 2;
@@ -674,6 +674,14 @@ fn export_bedrock_command(mut args: impl Iterator<Item = OsString>) -> i32 {
                 stats.containers_checked,
                 destination.display()
             );
+            if options.include_spawner_state {
+                let _ = writeln!(
+                    io::stdout().lock(),
+                    "Updated {} of {} supported mob spawners.",
+                    stats.spawners_updated,
+                    stats.spawners_checked
+                );
+            }
             if options.include_block_edits {
                 println!(
                     "Updated block edits in {} Bedrock columns.",
@@ -721,6 +729,9 @@ fn parse_bedrock_export_options(
             Some("--include-ticking-areas") if !flags.storage.include_ticking_areas => {
                 flags.storage.include_ticking_areas = true;
             }
+            Some("--include-spawner-state") if !flags.storage.include_spawner_state => {
+                flags.storage.include_spawner_state = true;
+            }
             Some("--player-map") if flags.player_map.is_none() => {
                 flags.player_map = Some(args.next()?);
             }
@@ -743,6 +754,13 @@ fn parse_bedrock_export_options(
 fn print_bedrock_import_stats(stats: &ImportStats, verb: &str) {
     println!("{verb} {} storage containers.", stats.containers_imported);
     println!("{verb} {} livestock actors.", stats.entities_imported);
+    if stats.spawners_imported > 0 {
+        let _ = writeln!(
+            io::stdout().lock(),
+            "{verb} {} mob spawners.",
+            stats.spawners_imported
+        );
+    }
     if stats.players_imported > 0 {
         println!("{verb} {} selected players.", stats.players_imported);
     }

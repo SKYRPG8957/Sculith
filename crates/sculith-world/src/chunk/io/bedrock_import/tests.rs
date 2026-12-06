@@ -227,8 +227,8 @@ fn imports_and_exports_bedrock_double_chests_by_physical_half() {
     let copy =
         ChunkData::internal_from_bytes(&original.internal_to_bytes(), Vector2::new(0, 0)).unwrap();
     let (exported, changed) =
-        storage_export::export_record(&raw, &original, &copy, &terrain, &items).unwrap();
-    assert_eq!(changed, 0);
+        storage_export::export_record(&raw, &original, &copy, &terrain, &items, false).unwrap();
+    assert_eq!(changed.inventories, 0);
     assert_eq!(exported, raw);
 
     let mut entities = copy.pending_block_entities.lock().unwrap();
@@ -241,8 +241,8 @@ fn imports_and_exports_bedrock_double_chests_by_physical_half() {
     chest.put_list("Items", vec![NbtTag::Compound(entry)]);
     drop(entities);
     let (exported, changed) =
-        storage_export::export_record(&raw, &original, &copy, &terrain, &items).unwrap();
-    assert_eq!(changed, 1);
+        storage_export::export_record(&raw, &original, &copy, &terrain, &items, false).unwrap();
+    assert_eq!(changed.inventories, 1);
     let (mut exported_chunk, _) = chunk_with_chest_pair_blocks();
     let mut stats = ImportStats::default();
     assert!(
@@ -842,8 +842,8 @@ fn named_storage_preserves_legacy_export_scope_and_checks_java_name_length() {
         );
         assert_eq!(stats.skipped_block_entity_examples[0].reason, expected);
         let (exported, edited) =
-            storage_export::export_record(&raw, &chunk, &shared, &terrain, items).unwrap();
-        assert_eq!((exported, edited), (raw, 0));
+            storage_export::export_record(&raw, &chunk, &shared, &terrain, items, false).unwrap();
+        assert_eq!((exported, edited.inventories), (raw, 0));
     }
 }
 
@@ -891,8 +891,8 @@ fn storage_export_replaces_slots_and_keeps_unsupported_compound_bytes() {
         .insert(pos, entity);
 
     let (exported, edited) =
-        storage_export::export_record(&raw, &original, &shared, &terrain, &items).unwrap();
-    assert_eq!(edited, 1);
+        storage_export::export_record(&raw, &original, &shared, &terrain, &items, false).unwrap();
+    assert_eq!(edited.inventories, 1);
     assert!(exported.ends_with(&raw[boundary..]));
     let mut reader = NbtReadHelperBedrockDisk::new(Cursor::new(exported.as_slice()));
     let chest = Nbt::read(&mut reader).unwrap();
@@ -916,9 +916,78 @@ fn storage_export_replaces_slots_and_keeps_unsupported_compound_bytes() {
         .get_mut(&pos)
         .unwrap()
         .put_string("CustomName", "New name".into());
-    let error =
-        storage_export::export_record(&raw, &original, &shared, &terrain, &items).unwrap_err();
+    let error = storage_export::export_record(&raw, &original, &shared, &terrain, &items, false)
+        .unwrap_err();
     assert!(error.to_string().contains("container name changed"));
+}
+
+#[test]
+fn exports_spawner_settings_only_when_selected() -> Result<(), Box<dyn std::error::Error>> {
+    let terrain = terrain::TerrainRegistry::load()?;
+    let items = storage::item_registry();
+    let position = BlockPos::new(1, -60, 0);
+    let mut native = NbtCompound::new();
+    native.put_string("id", spawners::BEDROCK_ID.into());
+    native.put_string("EntityIdentifier", "minecraft:spider".into());
+    native.put_int("x", position.0.x);
+    native.put_int("y", position.0.y);
+    native.put_int("z", position.0.z);
+    for (field, value) in [
+        ("Delay", -1),
+        ("MinSpawnDelay", 200),
+        ("MaxSpawnDelay", 800),
+        ("SpawnCount", 4),
+        ("SpawnRange", 4),
+        ("MaxNearbyEntities", 6),
+        ("RequiredPlayerRange", 16),
+    ] {
+        native.put_short(field, value);
+    }
+    let mut raw = Vec::new();
+    Nbt::from(native.clone()).write_to_writer_bedrock_disk(&mut raw)?;
+    let boundary = raw.len();
+    container(&mut raw, "Furnace", 2, &[]);
+    let mut original = ChunkData::empty(0, 0);
+    original
+        .section
+        .set_block_absolute_y(1, -60, 0, Block::SPAWNER.default_state.id);
+    original
+        .pending_block_entities
+        .get_mut()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(position, spawners::import(&native, position)?);
+
+    let mut shared =
+        ChunkData::internal_from_bytes(&original.internal_to_bytes(), position.chunk_position())?;
+    shared
+        .pending_block_entities
+        .get_mut()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .get_mut(&position)
+        .ok_or("missing saved spawner")?
+        .put_short("SpawnCount", 2);
+
+    let (untouched, edits) =
+        storage_export::export_record(&raw, &original, &shared, &terrain, &items, false)?;
+    assert_eq!(untouched, raw);
+    assert_eq!((edits.inventories, edits.spawners), (0, 0));
+
+    let (updated, edits) =
+        storage_export::export_record(&raw, &original, &shared, &terrain, &items, true)?;
+    assert_eq!((edits.inventories, edits.spawners), (0, 1));
+    native.put_short("SpawnCount", 2);
+    let mut reader = NbtReadHelperBedrockDisk::new(Cursor::new(updated.as_slice()));
+    assert_eq!(Nbt::read(&mut reader)?.root_tag, native);
+    let suffix = reader.reader().position() as usize;
+    assert_eq!(updated[suffix..], raw[boundary..]);
+
+    shared
+        .section
+        .set_block_absolute_y(1, -60, 0, Block::AIR.default_state.id);
+    let error = storage_export::export_record(&raw, &original, &shared, &terrain, &items, true)
+        .unwrap_err();
+    assert!(error.to_string().contains("Sculith spawner at"));
+    Ok(())
 }
 
 fn write_storage_column(db: &DB, position: BlockPos, id: i32, count: u8) -> Vec<u8> {
@@ -1086,7 +1155,7 @@ fn cooking_inventory_export_requires_a_current_import_and_idle_timers()
         let template_before = snapshot(&template);
         assert_eq!(import_terrain(&template, &shared)?.containers_imported, 1);
         let marker = shared.join(".sculith-bedrock-storage-version");
-        assert_eq!(fs::read(&marker)?, b"13\n");
+        assert_eq!(fs::read(&marker)?, b"14\n");
 
         let region_path = shared
             .join("region")

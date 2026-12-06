@@ -84,6 +84,7 @@ world's default game mode inherit its saved `GameType`.
 - Health, hunger, saturation, and exhaustion for selected player records
 - Personal spawn locations for selected players, anchored to the imported world and their saved respawn dimension
 - Supported chest and barrel inventories (slots, counts, potion variants, enchantments)
+- Ordinary mob spawners with a supported shared mob ID, stock display settings, and the saved delay, count, and range parameters
 - Supported livestock (dimension, position, age, health, appearance)
 
 > [!NOTE]
@@ -109,6 +110,16 @@ Add `--include-world-state` to copy the saved difficulty, time of day, weather,
 supported game rules, and changed Overworld spawn coordinates to the exported
 world. The template keeps automatic spawn height when the saved spawn position
 still matches the imported position.
+
+Add `--include-spawner-state` to copy the seven saved numeric settings of
+ordinary mob spawners at their original positions. The imported world must
+come from a build with spawner import support. Export requires the mob ID to
+match the template. Trial spawners and custom spawn data are outside this
+migration format.
+
+```sh
+sculith --export-bedrock-storage bedrock-copy world bedrock-export --include-spawner-state
+```
 
 Reuse the import player map to copy selected player state into the template.
 Each `source` identifies an existing Bedrock player record and `uuid` selects
