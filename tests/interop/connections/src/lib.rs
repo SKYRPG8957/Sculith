@@ -1,6 +1,7 @@
 //! Native connection-event fixture, installed only into the interop scratch server.
 
 mod player_reconnect;
+mod priority;
 mod storage_contention;
 
 use std::sync::{
@@ -271,7 +272,10 @@ impl EventHandler<BlockFromToEvent> for Observer {
 
 impl Observer {
     fn register_block_probe(self: &Arc<Self>, context: &Context) -> bool {
-        if std::env::var_os("SCULITH_INTEROP_OBSERVE_FLUID_FROM_TO")
+        if std::env::var_os("SCULITH_INTEROP_EVENT_PRIORITY").is_some_and(|enabled| enabled == "1")
+        {
+            priority::register(context, &self.0);
+        } else if std::env::var_os("SCULITH_INTEROP_OBSERVE_FLUID_FROM_TO")
             .is_some_and(|enabled| enabled == "1")
         {
             context.register_event::<BlockFromToEvent, _>(

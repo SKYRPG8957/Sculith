@@ -4278,6 +4278,72 @@ pub(super) mod tests {
         world.level.shutdown().await;
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn incoming_hotbar_filters_can_restore_a_cancelled_packet()
+    -> Result<(), Box<dyn std::error::Error>> {
+        struct Filter {
+            cancelled: bool,
+            prior_cancellations: Arc<Mutex<Vec<bool>>>,
+        }
+
+        impl EventHandler<PacketReceivedEvent> for Filter {
+            fn handle_blocking<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a mut PacketReceivedEvent,
+            ) -> BoxFuture<'a, ()> {
+                Box::pin(async move {
+                    if event.packet_id == SPlayerHotbar::PACKET_ID {
+                        self.prior_cancellations
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .push(event.cancelled);
+                        event.cancelled = self.cancelled;
+                    }
+                })
+            }
+        }
+
+        let directory = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&directory).await;
+        player.set_client_loaded(true);
+        player.inventory.set_selected_slot(0);
+        let prior_cancellations = Arc::new(Mutex::new(Vec::new()));
+        for (priority, cancelled) in [(EventPriority::High, false), (EventPriority::Low, true)] {
+            server.plugin_manager.register(
+                Arc::new(Filter {
+                    cancelled,
+                    prior_cancellations: prior_cancellations.clone(),
+                }),
+                priority,
+                true,
+            );
+        }
+
+        client.enqueue_play_input(
+            &player,
+            RawPacket {
+                id: SPlayerHotbar::PACKET_ID,
+                payload: bytes::Bytes::from_static(&[3, 0, 1]),
+            },
+        );
+        client.drain_world_input(&player, None, Some(&world), 1);
+        let selected = player.inventory.get_selected_slot();
+
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+
+        assert_eq!(
+            *prior_cancellations
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            [false, true]
+        );
+        assert_eq!(selected, 3);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn world_input_epoch_discards_stale_hotbar_selection() {
         let directory = tempfile::tempdir().unwrap();

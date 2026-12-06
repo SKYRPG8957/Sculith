@@ -1284,8 +1284,31 @@ impl PluginManager {
         handlers: &[Arc<dyn DynEventHandler>],
         event: &mut (dyn Payload + Send + Sync),
     ) {
-        for handler in handlers.iter().filter(|handler| handler.is_blocking()) {
-            handler.handle_blocking_dyn(server, event).await;
+        let blocking = handlers.iter().filter(|handler| handler.is_blocking());
+        let mut first_handlers = blocking.clone();
+        let Some(first) = first_handlers.next() else {
+            return;
+        };
+        if first_handlers.next().is_none() {
+            first.handle_blocking_dyn(server, event).await;
+            return;
+        }
+
+        // Existing native plugins can publish registration-ordered snapshots.
+        // Traverse each priority in registration order without copying the snapshot.
+        for priority in [
+            EventPriority::Lowest,
+            EventPriority::Low,
+            EventPriority::Normal,
+            EventPriority::High,
+            EventPriority::Highest,
+        ] {
+            for handler in blocking
+                .clone()
+                .filter(|handler| handler.get_priority() == &priority)
+            {
+                handler.handle_blocking_dyn(server, event).await;
+            }
         }
     }
 
@@ -1407,6 +1430,137 @@ impl PluginManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{data::VanillaData, plugin::server::server_command::ServerCommandEvent};
+    use sculith_config::{
+        AdvancedConfiguration, BasicConfiguration, TelemetryConfig, world::WorldPreset,
+    };
+    use std::sync::mpsc;
+
+    struct CommandEdit {
+        marker: char,
+        cancelled: Option<bool>,
+    }
+
+    impl EventHandler<ServerCommandEvent> for CommandEdit {
+        fn handle_blocking<'a>(
+            &'a self,
+            _server: &'a Arc<Server>,
+            event: &'a mut ServerCommandEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                event.command.push(self.marker);
+                if let Some(cancelled) = self.cancelled {
+                    event.cancelled = cancelled;
+                }
+            })
+        }
+    }
+
+    struct CommandObserver(mpsc::Sender<(String, bool)>);
+
+    impl EventHandler<ServerCommandEvent> for CommandObserver {
+        fn handle<'a>(
+            &'a self,
+            _server: &'a Arc<Server>,
+            event: &'a ServerCommandEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                assert!(
+                    self.0
+                        .send((event.command.clone(), event.cancelled))
+                        .is_ok()
+                );
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn blocking_event_priorities_keep_equal_order_and_notify_after_edits()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let basic = BasicConfiguration {
+            default_level_name: directory
+                .path()
+                .join("world")
+                .to_string_lossy()
+                .into_owned(),
+            allow_chat_reports: false,
+            allow_nether: false,
+            allow_end: false,
+            ..BasicConfiguration::default()
+        };
+        let mut advanced = AdvancedConfiguration::default();
+        advanced.world.generator = WorldPreset::Flat;
+        advanced.networking.bedrock.online_mode = false;
+        advanced.advancement.enabled = false;
+        let server = Server::new(
+            basic,
+            advanced,
+            TelemetryConfig::default(),
+            VanillaData::default(),
+            Vec::new(),
+        )
+        .await?;
+        let manager = &server.plugin_manager;
+        let context = Context::new(
+            PluginMetadata {
+                name: "priority-test".into(),
+                version: "0.1.0".into(),
+                authors: Vec::new(),
+                description: String::new(),
+                dependencies: Vec::new(),
+                permissions: Vec::new(),
+            },
+            server.clone(),
+            manager.handlers.clone(),
+            manager.clone(),
+            LOGGER_IMPL.clone(),
+        );
+
+        let (sender, observed) = mpsc::channel();
+        manager.register(
+            Arc::new(CommandObserver(sender)),
+            EventPriority::Lowest,
+            false,
+        );
+        let blockers = [
+            (EventPriority::Highest, '5', Some(false), None),
+            (EventPriority::Normal, 'a', None, None),
+            (EventPriority::Low, '2', None, Some(&context)),
+            (EventPriority::Lowest, '1', Some(true), None),
+            (EventPriority::Normal, 'b', None, Some(&context)),
+            (EventPriority::High, '4', None, None),
+            (EventPriority::Normal, 'c', None, None),
+        ];
+        for (priority, marker, cancelled, context) in blockers {
+            let edit = Arc::new(CommandEdit { marker, cancelled });
+            if let Some(context) = context {
+                context.register_event(edit, priority, true);
+            } else {
+                manager.register(edit, priority, true);
+            }
+        }
+
+        let mut first = ServerCommandEvent::new("command".into());
+        manager.fire(&server, &mut first).await;
+        manager.unregister_handlers(&context.get_metadata().name);
+        let mut second = ServerCommandEvent::new("command".into());
+        manager.fire(&server, &mut second).await;
+        server.shutdown().await;
+
+        assert_eq!(
+            (first.command.as_str(), first.cancelled),
+            ("command12abc45", false)
+        );
+        assert_eq!(observed.try_recv()?, (first.command, false));
+        assert_eq!(
+            (second.command.as_str(), second.cancelled),
+            ("command1ac45", false)
+        );
+        assert_eq!(observed.try_recv()?, (second.command, false));
+        assert!(observed.try_recv().is_err());
+        Ok(())
+    }
 
     #[tokio::test]
     async fn topological_sort() {
