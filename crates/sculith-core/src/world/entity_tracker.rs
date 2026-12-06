@@ -108,6 +108,10 @@ struct PlayerViewSnapshot<'a> {
 
 struct PlayerViews<'a> {
     players: Vec<PlayerViewSnapshot<'a>>,
+    #[expect(
+        clippy::rc_buffer,
+        reason = "The cache identifies the existing world roster allocation."
+    )]
     roster: Option<&'a Arc<Vec<Arc<Player>>>>,
     index: OnceLock<Option<PlayerViewIndex>>,
     chunks: OnceLock<ChunkViews>,
@@ -125,6 +129,10 @@ impl<'a> PlayerViews<'a> {
         }
     }
 
+    #[expect(
+        clippy::rc_buffer,
+        reason = "Snapshots borrow the growable world roster and its allocation identity."
+    )]
     fn capture(players: &'a Arc<Vec<Arc<Player>>>) -> Self {
         let mut views = Self::new(
             players
@@ -320,6 +328,10 @@ impl Viewers {
         self.cache.get_or_init(Box::default)
     }
 
+    #[expect(
+        clippy::rc_buffer,
+        reason = "The proof must match the allocation of the current world roster."
+    )]
     fn is_roster_paired(&self, roster: &Arc<Vec<Arc<Player>>>) -> bool {
         self.cache
             .get()
