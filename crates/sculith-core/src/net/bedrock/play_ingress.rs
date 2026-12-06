@@ -1705,6 +1705,312 @@ pub(super) mod tests {
         );
     }
 
+    type DamageStart = (uuid::Uuid, BlockPos, sculith_data::BlockId, bool);
+
+    struct MiningDamageProbe {
+        starts: mpsc::Sender<DamageStart>,
+        instant: Vec<BlockPos>,
+        denied: Option<BlockPos>,
+    }
+
+    impl EventHandler<crate::plugin::block::block_damage::BlockDamageEvent> for MiningDamageProbe {
+        fn handle_blocking<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut crate::plugin::block::block_damage::BlockDamageEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                assert!(
+                    self.starts
+                        .send((
+                            event.player.gameprofile.id,
+                            event.block_pos,
+                            event.block.id,
+                            event.insta_break,
+                        ))
+                        .is_ok()
+                );
+                if self.instant.contains(&event.block_pos) {
+                    event.insta_break = true;
+                }
+                if self.denied == Some(event.block_pos) {
+                    event.cancelled = true;
+                }
+            })
+        }
+    }
+
+    struct MiningBreakProbe {
+        breaks: mpsc::Sender<BlockPos>,
+        denied: BlockPos,
+    }
+
+    impl EventHandler<crate::plugin::block::block_break::BlockBreakEvent> for MiningBreakProbe {
+        fn handle_blocking<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut crate::plugin::block::block_break::BlockBreakEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                assert!(self.breaks.send(event.block_position).is_ok());
+                if event.block_position == self.denied {
+                    event.cancelled = true;
+                }
+            })
+        }
+    }
+
+    fn seed_mining_input_region(world: &Arc<World>, player: &Player) -> Vector2<i32> {
+        let chunk = Vector2::new(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .entry(chunk)
+            .or_insert_with(|| sculith_world::chunk::ChunkData::empty_sync(0, 0));
+        world
+            .forced_chunks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(chunk);
+        player.set_client_loaded(true);
+        player
+            .permission_lvl
+            .store(sculith_util::permission::PermissionLvl::Four);
+        let entity = player.get_entity();
+        entity.set_pos(Vector3::new(8.25, 100.0, 8.5));
+        entity.on_ground.store(true, Relaxed);
+        player
+            .inventory
+            .set_held_item(ItemStack::new(1, &Item::IRON_PICKAXE));
+        world.update_active_chunks();
+        world.tick_chunks();
+        chunk
+    }
+
+    fn mining_corrections(
+        client: &BedrockClient,
+    ) -> Result<Vec<(BlockPos, u32)>, Box<dyn std::error::Error>> {
+        use sculith_protocol::bedrock::client::CUpdateBlock;
+
+        let mut queue = client.outgoing_packet_queue_recv.try_lock()?;
+        let queue = queue.as_mut().ok_or("missing test packet receiver")?;
+        let mut updates = Vec::new();
+        while let Ok(packet) = queue.try_recv() {
+            if let Some((id, data)) = super::super::split_raw_packet(&packet.data)
+                && i32::from(id) == CUpdateBlock::PACKET_ID
+            {
+                let mut payload = data.as_ref();
+                updates.push((
+                    BlockPos::read(&mut payload)?,
+                    VarUInt::read(&mut payload)?.0,
+                ));
+            }
+        }
+        Ok(updates)
+    }
+
+    fn assert_single_stone_damage(
+        starts: &mpsc::Receiver<DamageStart>,
+        player: &Player,
+        target: BlockPos,
+    ) -> Result<(), mpsc::TryRecvError> {
+        assert_eq!(
+            starts.try_recv()?,
+            (player.gameprofile.id, target, Block::STONE.id, false)
+        );
+        assert!(starts.try_recv().is_err());
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bedrock_mining_start_respects_shared_damage_and_break_hooks()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use PlayerActionType::{AbortDestroyBlock, ContinueDestroyBlock, StartDestroyBlock};
+        use sculith_data::{BlockState, BlockStateId};
+
+        let directory = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&directory).await;
+        let chunk = seed_mining_input_region(&world, &player);
+        let [normal, instant, break_denied, damage_denied] =
+            [8, 9, 10, 11].map(|z| BlockPos::new(9, 100, z));
+        let stone = Block::STONE.default_state;
+        for target in [normal, instant, break_denied, damage_denied] {
+            world.set_block_state(&target, stone.id, BlockFlags::FORCE_STATE);
+        }
+        let speed = crate::block::calc_block_breaking(&player, stone, &Block::STONE);
+        assert!(speed > 0.0 && speed < 1.0);
+        assert_eq!(player.gamemode.load(), GameMode::Survival);
+        let at = Instant::now() + TICK_PERIOD;
+        let has_pending_input = || {
+            client
+                .activity
+                .inbound_head
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_some()
+        };
+        queue_mining_action(&client, &player, StartDestroyBlock, normal);
+        tick_region(&world, chunk, at);
+        assert!(player.mining.load(Relaxed));
+        assert!(!has_pending_input());
+        queue_mining_action(&client, &player, AbortDestroyBlock, normal);
+        tick_region(&world, chunk, at + TICK_PERIOD);
+        assert!(!player.mining.load(Relaxed));
+
+        let (starts, start_events) = mpsc::channel();
+        let (breaks, break_events) = mpsc::channel();
+        let manager = &server.plugin_manager;
+        manager.register(
+            Arc::new(MiningDamageProbe {
+                starts,
+                instant: vec![instant, break_denied],
+                denied: Some(damage_denied),
+            }),
+            EventPriority::Normal,
+            true,
+        );
+        manager.register(
+            Arc::new(MiningBreakProbe {
+                breaks,
+                denied: break_denied,
+            }),
+            EventPriority::Normal,
+            true,
+        );
+        let drain = || client.drain_world_input(&player, None, Some(&world), 1);
+        let apply = |action, target| {
+            queue_mining_action(&client, &player, action, target);
+            drain();
+        };
+        queue_mining_action(&client, &player, StartDestroyBlock, normal);
+        tick_region(&world, chunk, at + TICK_PERIOD * 2);
+        assert!(has_pending_input());
+        assert!(!player.mining.load(Relaxed));
+        assert!(start_events.try_recv().is_err());
+        drain();
+        assert!(player.mining.load(Relaxed));
+        assert_single_stone_damage(&start_events, &player, normal)?;
+        apply(ContinueDestroyBlock, normal);
+        assert!(player.mining.load(Relaxed));
+        apply(AbortDestroyBlock, normal);
+        apply(ContinueDestroyBlock, normal);
+        assert!(!player.mining.load(Relaxed));
+        assert!(start_events.try_recv().is_err());
+        assert_eq!(world.get_block_state_id(&normal), stone.id);
+
+        drop(mining_corrections(&client)?);
+        for (target, expected) in [
+            (instant, BlockStateId::AIR),
+            (break_denied, stone.id),
+            (damage_denied, stone.id),
+        ] {
+            apply(StartDestroyBlock, target);
+            assert_single_stone_damage(&start_events, &player, target)?;
+            assert!(!player.mining.load(Relaxed));
+            assert_eq!(world.get_block_state_id(&target), expected);
+        }
+        assert_eq!(break_events.try_recv()?, instant);
+        assert_eq!(break_events.try_recv()?, break_denied);
+        assert!(break_events.try_recv().is_err());
+        let updates = mining_corrections(&client)?;
+        let runtime_id = BlockState::to_be_network_id(stone.id);
+        assert!(updates.contains(&(damage_denied, runtime_id)));
+        assert!(updates.contains(&(break_denied, runtime_id)));
+
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn inline_bedrock_mining_start_defers_hooks_without_replaying_movement()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::{entity::player::statistics::CustomStatistic, world::chunker};
+        use sculith_data::BlockStateId;
+
+        let directory = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&directory).await;
+        let chunk = seed_mining_input_region(&world, &player);
+        seed_walk_floor(&world, 7..=9);
+        let entity = player.get_entity();
+        let wire = player.bedrock_pos().to_f32_lossy();
+        entity.set_pos(player.feet_from_bedrock_pos(wire.to_f64()));
+        entity.next_step.store(100.0);
+        client.client_delta.store(Vector3::new(0.0, -0.08, 0.0));
+        world
+            .entity_tracker
+            .add_entity(&(player.clone() as Arc<dyn EntityBase>), &world);
+        chunker::update_position(&player);
+
+        let target = BlockPos::new(9, 100, 10);
+        let stone = Block::STONE.default_state.id;
+        world.set_block_state(&target, stone, BlockFlags::FORCE_STATE);
+        let (starts, start_events) = mpsc::channel();
+        server.plugin_manager.register(
+            Arc::new(MiningDamageProbe {
+                starts,
+                instant: vec![target],
+                denied: None,
+            }),
+            EventPriority::Normal,
+            true,
+        );
+        let moved = wire.x + 0.25;
+        let distance = || player.get_custom_stat(CustomStatistic::WalkOneCm);
+        let previous = distance();
+        client.enqueue_play_input(
+            &player,
+            auth_input_packet(
+                Vector3::new(moved, wire.y, wire.z),
+                client.input_tick.load(Relaxed) + 1,
+                entity.yaw.load(),
+                &[InputData::VerticalCollision, InputData::PerformBlockActions],
+                None,
+                None,
+                &[(PlayerActionType::StartDestroyBlock, target)],
+            ),
+        );
+        tick_region(&world, chunk, Instant::now() + TICK_PERIOD);
+        assert_eq!(entity.pos.load().x, f64::from(moved));
+        assert_eq!(distance() - previous, 25);
+        assert_eq!(world.get_block_state_id(&target), stone);
+        assert!(start_events.try_recv().is_err());
+        assert!(
+            client
+                .activity
+                .inbound_head
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .as_ref()
+                .and_then(|pending| pending.movement.as_ref())
+                .is_some_and(|prepared| matches!(
+                    prepared.continuation,
+                    Some(RegionalInputContinuation::ApplyActions(_))
+                ))
+        );
+
+        client.drain_world_input(&player, None, Some(&world), 1);
+        assert_eq!(entity.pos.load().x, f64::from(moved));
+        assert_eq!(distance() - previous, 25);
+        assert_eq!(world.get_block_state_id(&target), BlockStateId::AIR);
+        assert_single_stone_damage(&start_events, &player, target)?;
+        assert!(
+            client
+                .activity
+                .inbound_head
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_none()
+        );
+
+        world.entity_tracker.remove_entity(player.as_ref(), &world);
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
     fn verify_regional_mining_actions(
         world: &Arc<World>,
         server: &Server,

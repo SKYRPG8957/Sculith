@@ -1,6 +1,7 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
 use crate::net::bedrock::mining::MIN_PREDICTED_BREAK_PROGRESS;
+use crate::plugin::api::events::block::block_damage::BlockDamageEvent;
 use sculith_data::{BlockState, BlockStateId};
 
 impl BedrockClient {
@@ -100,29 +101,63 @@ impl BedrockClient {
                     return;
                 }
 
+                let starts_breaking = !state.is_air()
+                    && (gamemode == GameMode::Creative
+                        || !player.mining.load(Ordering::Relaxed)
+                        || *player
+                            .mining_pos
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            != location);
+                let insta_break = if starts_breaking
+                    && server.plugin_manager.has_handlers::<BlockDamageEvent>()
+                {
+                    // Continuing a hold cannot start a new session after a veto.
+                    let decision = if matches!(action, PlayerAction::ContinueDestroyBlock) {
+                        None
+                    } else {
+                        player
+                            .block_damage_insta_break(server, &world, location, state, gamemode)
+                            .filter(|_| !player.cannot_mine_block(Some(server), block, gamemode))
+                    };
+                    let Some(insta_break) = decision else {
+                        if !player.mining.load(Ordering::Relaxed) {
+                            self.sync_current_mining_block(player, &world, location);
+                        }
+                        return;
+                    };
+                    insta_break
+                } else {
+                    false
+                };
+
                 if gamemode == GameMode::Creative {
                     player.stop_mining();
                     if !player.commit_block_break(&world, &location, state, gamemode) {
                         self.sync_mining_block(location, world.get_block_state_id(&location));
                     }
                 } else if !state.is_air() {
-                    let starts_breaking = !player.mining.load(Ordering::Relaxed)
-                        || *player
-                            .mining_pos
-                            .lock()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner)
-                            != location;
                     if starts_breaking {
                         server
                             .block_registry
                             .attack(&world, block, state, &location, player);
                     }
                     let speed = crate::block::calc_block_breaking(player, state, block);
-                    if speed >= 1.0 {
+                    let forced = insta_break && speed > 0.0;
+                    if forced && !player.is_valid_mining_start(&world, location, state.id, gamemode)
+                    {
+                        self.sync_current_mining_block(player, &world, location);
+                        return;
+                    }
+                    if forced || speed >= 1.0 {
                         player.stop_mining();
-                        let broken_state = world.get_block_state(&location);
+                        let broken_state = if forced {
+                            state
+                        } else {
+                            world.get_block_state(&location)
+                        };
                         if !player.commit_block_break(&world, &location, broken_state, gamemode) {
-                            self.sync_mining_block(location, world.get_block_state_id(&location));
+                            self.sync_current_mining_block(player, &world, location);
                         }
                     } else {
                         let mut mining_pos = player
@@ -282,5 +317,13 @@ impl BedrockClient {
             position,
             BlockState::to_be_network_id(state),
         ));
+    }
+
+    fn sync_current_mining_block(&self, player: &Player, world: &World, position: BlockPos) {
+        if std::ptr::eq(player.get_entity().world.load().as_ref(), world)
+            && let Some(state) = world.get_block_state_if_loaded(&position)
+        {
+            self.sync_mining_block(position, state.id);
+        }
     }
 }

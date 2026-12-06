@@ -27,6 +27,7 @@ use crate::{
         EntityBase,
         player::{BedrockMiningTool, Player},
     },
+    plugin::api::events::block::block_damage::BlockDamageEvent,
     server::{Server, TickDeadline},
     world::{BlockBreakingProgress, World},
 };
@@ -170,7 +171,12 @@ impl BedrockClient {
         action: (PlayerActionType, BlockPos),
         owns: &impl Fn(Vector2<i32>) -> bool,
     ) -> Option<()> {
-        if !player.has_client_loaded() || player.has_delayed_destroy.load(Relaxed) {
+        // World input can call the damage listeners without regional inventory or terrain guards.
+        if !player.has_client_loaded()
+            || player.has_delayed_destroy.load(Relaxed)
+            || matches!(action.0, PlayerActionType::StartDestroyBlock)
+                && server.plugin_manager.has_handlers::<BlockDamageEvent>()
+        {
             return None;
         }
         let world = player.world();

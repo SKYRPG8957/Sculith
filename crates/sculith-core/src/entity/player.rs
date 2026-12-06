@@ -32,6 +32,7 @@ use crate::entity::attributes::{Modifier, ModifierOperation};
 use crate::entity::particles::bedrock_point_particle;
 use crate::entity::passive::abstract_horse::player_jump_pending_scale;
 use crate::net::bedrock::rejoin_respawn::{self, RejoinPhase};
+use crate::plugin::api::events::block::block_damage::BlockDamageEvent;
 use crate::plugin::api::events::enchantment::{EnchantItemEvent, PrepareItemEnchantEvent};
 use crate::world::scoreboard::{BedrockScoreboard, Scoreboard, bedrock_hud};
 use advancement::PlayerAdvancement;
@@ -3753,6 +3754,43 @@ impl Player {
         std::ptr::eq(self.get_entity().world.load().as_ref(), world)
             && self.can_interact_with_block_at(&position, 1.0)
             && world.get_block_state_id(&position) == state
+    }
+
+    pub(crate) fn is_valid_mining_start(
+        &self,
+        world: &World,
+        position: BlockPos,
+        state: BlockStateId,
+        gamemode: GameMode,
+    ) -> bool {
+        self.has_client_loaded()
+            && !self.living_entity.is_dead_or_dying()
+            && self.gamemode.load() == gamemode
+            && self.is_current_mining_target(world, position, state)
+    }
+
+    pub(crate) fn block_damage_insta_break(
+        self: &Arc<Self>,
+        server: &Arc<Server>,
+        world: &World,
+        position: BlockPos,
+        state: &BlockState,
+        gamemode: GameMode,
+    ) -> Option<bool> {
+        let Some(event) = server.plugin_manager.fire_blocking_lazy(server, || {
+            BlockDamageEvent::new(
+                self.clone(),
+                Block::from_state_id(state.id),
+                position,
+                false,
+            )
+        }) else {
+            return Some(false);
+        };
+
+        // A plugin can move the player or replace the target while handling the start.
+        (!event.cancelled && self.is_valid_mining_start(world, position, state.id, gamemode))
+            .then_some(event.insta_break)
     }
 
     fn continue_mining(
