@@ -2,6 +2,7 @@
 use super::*;
 use crate::net::bedrock::mining::MIN_PREDICTED_BREAK_PROGRESS;
 use crate::plugin::api::events::block::block_damage::BlockDamageEvent;
+use crate::world::World;
 use sculith_data::{BlockState, BlockStateId};
 
 impl BedrockClient {
