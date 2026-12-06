@@ -7,7 +7,7 @@ use sculith_core::{
     server::Server,
 };
 
-pub(super) fn register(context: &Context, logger: &Weak<Context>) {
+pub fn register(context: &Context, logger: &Weak<Context>) {
     for (stage, priority, blocking) in [
         ("observe", EventPriority::Lowest, false),
         ("highest", EventPriority::Highest, true),
