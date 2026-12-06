@@ -464,7 +464,7 @@ impl Drop for RegistryAppendScope {
 }
 
 /// Reuses an owned predecessor during synchronous registrations inside one command dispatch.
-pub(crate) fn with_registry_append_scope<T>(run: impl FnOnce() -> T) -> T {
+pub fn with_registry_append_scope<T>(run: impl FnOnce() -> T) -> T {
     if !matches!(
         RETAIN_REGISTRY_PREFIX.try_with(|retain| retain.replace(true)),
         Ok(false)
