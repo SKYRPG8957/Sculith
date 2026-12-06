@@ -19,7 +19,7 @@ use crate::{
         player::{HeldChunkTickets, Player},
     },
     net::{
-        ClientPlatform,
+        ChunkSender, ClientPlatform,
         bedrock::{BedrockClient, distant_terrain::DistantTerrain},
     },
     server::Server,
@@ -395,26 +395,12 @@ pub fn update_position(player: &Arc<Player>) {
         },
     );
     let changes = EntityChunkWatchChanges::register(&world, &loading_chunks, &unloading_chunks);
-    // A Bedrock delivery commits under this lock. Retire the old part of the view
-    // before queueing the publisher packet, whose plugin callbacks run outside it.
-    {
-        let mut sender = publication.is_some().then(|| {
-            player
-                .chunk_sender
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-        });
-        if let Some(sender) = sender.as_mut() {
-            let unloading = demand
-                .as_ref()
-                .map_or(&unloading_chunks, |demand| &demand.unloading);
-            for &pos in unloading {
-                sender.unload_chunk(&player.client, pos);
-            }
-        }
-        // The listener reads the published view under the sender lock.
-        player.watched_section.store(new_cylindrical);
-    }
+    let bedrock_unloading = publication.map(|_| {
+        demand
+            .as_ref()
+            .map_or(unloading_chunks.as_slice(), |demand| &demand.unloading)
+    });
+    install_watched_section(player, new_cylindrical, bedrock_unloading);
     *registered = Some(new_cylindrical);
     drop(registered);
 
@@ -444,16 +430,7 @@ pub fn update_position(player: &Arc<Player>) {
             unloading_chunks
         });
         if let Some(demand) = &demand {
-            // The packet callback can publish another view. Keep only requests
-            // still needed there, including pending columns shared by both views.
-            if Arc::ptr_eq(&world, &player.world()) {
-                let current = player.watched_section.load();
-                for &pos in &demand.loading {
-                    if bedrock_column_in_view(current, pos) && !sender.is_chunk_sent(&pos) {
-                        sender.enqueue_chunk(pos);
-                    }
-                }
-            }
+            enqueue_current_bedrock_columns(player, &world, &mut sender, &demand.loading);
         } else {
             for &pos in &loading_chunks {
                 sender.enqueue_chunk(pos);
@@ -468,6 +445,49 @@ pub fn update_position(player: &Arc<Player>) {
         queue_java_chunk_unloads(player, &world, &unloading);
     }
     changes.dispatch(&world);
+}
+
+fn install_watched_section(
+    player: &Player,
+    view: Cylindrical,
+    bedrock_unloading: Option<&[Vector2<i32>]>,
+) {
+    // Share the sender lock with delivery and listener updates. Packet hooks
+    // run after the old demand has been retired and this lock is released.
+    let mut bedrock_sender = bedrock_unloading.map(|unloading| {
+        (
+            player
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            unloading,
+        )
+    });
+    if let Some((sender, unloading)) = &mut bedrock_sender {
+        for &pos in *unloading {
+            sender.unload_chunk(&player.client, pos);
+        }
+    }
+    player.watched_section.store(view);
+}
+
+fn enqueue_current_bedrock_columns(
+    player: &Player,
+    world: &Arc<World>,
+    sender: &mut ChunkSender,
+    columns: &[Vector2<i32>],
+) {
+    // A packet hook can publish another view. Keep shared requests that
+    // are still needed without re-enqueuing terrain from the obsolete view.
+    if !Arc::ptr_eq(world, &player.world()) {
+        return;
+    }
+    let current = player.watched_section.load();
+    for &pos in columns {
+        if bedrock_column_in_view(current, pos) && !sender.is_chunk_sent(&pos) {
+            sender.enqueue_chunk(pos);
+        }
+    }
 }
 
 fn queue_java_chunk_unloads(player: &Player, world: &World, unloading: &[Vector2<i32>]) {
