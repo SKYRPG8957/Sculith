@@ -1,4 +1,4 @@
-use std::cell::OnceCell;
+use std::cell::{Cell, OnceCell};
 use std::sync::atomic::{
     AtomicBool, AtomicU32,
     Ordering::{self, Relaxed},
@@ -67,11 +67,16 @@ mod visibility;
 
 const MIN_MOVE_DISTANCE_SQUARED: f32 = 7.629_394_5e-6;
 const MIN_INDEXED_PLAYER_VIEWS: usize = 16;
+const MAX_READY_SNAPSHOT_CAPACITY: usize = 4096;
 const BEDROCK_POSITION_FIELDS: u16 =
     MOVE_ACTOR_DELTA_FLAG_HAS_X | MOVE_ACTOR_DELTA_FLAG_HAS_Y | MOVE_ACTOR_DELTA_FLAG_HAS_Z;
 const BEDROCK_ROTATION_FIELDS: u16 = MOVE_ACTOR_DELTA_FLAG_HAS_PITCH
     | MOVE_ACTOR_DELTA_FLAG_HAS_YAW
     | MOVE_ACTOR_DELTA_FLAG_HAS_HEAD_YAW;
+
+thread_local! {
+    static READY_SNAPSHOT: Cell<Vec<Arc<TrackedEntity>>> = const { Cell::new(Vec::new()) };
+}
 
 /// Vanilla `VecDeltaCodec.encode`: Java `Math.round` on the 1/4096
 fn encode_pos(value: f64) -> i64 {
@@ -2243,9 +2248,14 @@ impl EntityTracker {
             .is_some_and(|t| t.has_viewers())
     }
 
-    // Packet callbacks may add or remove tracked entities.
     fn tracked_entities(&self) -> Vec<Arc<TrackedEntity>> {
         let mut tracked = Vec::new();
+        self.collect_tracked_entities(&mut tracked);
+        tracked
+    }
+
+    // Packet callbacks may add or remove tracked entities.
+    fn collect_tracked_entities(&self, tracked: &mut Vec<Arc<TrackedEntity>>) {
         for shard in self.entity_map.shards() {
             let entries = shard.read();
             tracked.reserve(entries.len());
@@ -2255,7 +2265,6 @@ impl EntityTracker {
                 tracked.extend(entries.iter().map(|bucket| bucket.as_ref().1.get().clone()));
             }
         }
-        tracked
     }
 
     pub fn for_each_entity_tracked_by<F: FnMut(&Arc<dyn EntityBase>)>(
@@ -2551,11 +2560,13 @@ impl EntityTracker {
         };
         let entity_id = player.get_entity().entity_id;
         let snapshot_start = timing.map(|_| Instant::now());
-        let scanned = self.tracked_entities();
+        let mut scanned = READY_SNAPSHOT.try_with(Cell::take).unwrap_or_default();
+        self.collect_tracked_entities(&mut scanned);
         let snapshot = snapshot_start.map(|start| start.elapsed());
         let scanned_count = scanned.len();
         let mut matched = 0;
-        for tracked in scanned {
+        // Drop each entry before advancing and leave the thread-local slot free for reentry.
+        for tracked in scanned.drain(..) {
             if tracked.entity_id != entity_id
                 && contains(tracked.entity.get_entity().chunk_pos.load())
             {
@@ -2564,6 +2575,11 @@ impl EntityTracker {
                 }
                 tracked.update_player(player, world);
             }
+        }
+        if scanned.capacity() <= MAX_READY_SNAPSHOT_CAPACITY {
+            let _ = READY_SNAPSHOT.try_with(|scratch| scratch.set(scanned));
+        } else {
+            drop(scanned);
         }
         if let (Some((profile, tick, start)), Some(snapshot)) = (timing, snapshot) {
             profile.record_ready(ReadyChunks {
@@ -3333,6 +3349,53 @@ mod tests {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .mark_sent_out_of_band(chunk);
+    }
+
+    #[tokio::test]
+    async fn ready_chunks_reuse_storage_and_pair_a_tracker_after_it_moves()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (_server, world, [bedrock, _java], _) =
+            crate::net::bedrock::mixed_block_session(&folder).await;
+        let tracker = &world.entity_tracker;
+        let home = Vector2::new(0, 0);
+        let next = Vector2::new(1, 0);
+        let radius = std::num::NonZeroU8::new(4).ok_or("invalid view radius")?;
+        bedrock
+            .watched_section
+            .store(Cylindrical::new(home, radius));
+        mark_viewer_terrain_sent(&bedrock, next);
+
+        let actor = crate::entity::r#type::from_type(
+            &EntityType::PIG,
+            Vector3::new(10.5, 100.0, 10.5),
+            &world,
+            Uuid::new_v4(),
+        );
+        tracker.add_entity(&actor, &world);
+        let tracked = tracker
+            .get_tracked_entity(actor.get_entity().entity_id)
+            .ok_or("pig was not tracked")?;
+        let references = Arc::strong_count(&tracked);
+
+        tracker.update_player_chunks(&bedrock, &world, &[next]);
+        assert!(!tracked.is_seen_by(&bedrock.gameprofile.id));
+        let spare = READY_SNAPSHOT.with(Cell::take);
+        assert!(spare.is_empty());
+        assert!(spare.capacity() > 0);
+        let allocation = spare.as_ptr();
+        assert_eq!(Arc::strong_count(&tracked), references);
+        READY_SNAPSHOT.with(|cache| cache.set(spare));
+
+        actor.get_entity().set_pos(Vector3::new(17.5, 100.0, 10.5));
+        tracker.update_player_chunks(&bedrock, &world, &[next]);
+        assert!(tracked.is_seen_by(&bedrock.gameprofile.id));
+        let spare = READY_SNAPSHOT.with(Cell::take);
+        assert!(spare.is_empty());
+        assert_eq!(spare.as_ptr(), allocation);
+        assert_eq!(Arc::strong_count(&tracked), references);
+        world.level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]
