@@ -4152,14 +4152,12 @@ pub(super) mod tests {
             .loaded_chunks
             .entry(vetoed)
             .or_insert_with(|| ChunkData::empty_sync(vetoed.x, vetoed.y));
-        {
-            let mut sender = java
-                .chunk_sender
+        for position in [accepted, vetoed] {
+            java.chunk_sender
                 .lock()
-                .unwrap_or_else(PoisonError::into_inner);
-            sender.enqueue_chunk(accepted);
-            sender.enqueue_chunk(vetoed)
-        };
+                .unwrap_or_else(PoisonError::into_inner)
+                .enqueue_chunk(position);
+        }
         let actor = crate::entity::r#type::from_type(
             &EntityType::PIG,
             Vector3::new(10.5, 100.0, 10.5),

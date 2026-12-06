@@ -808,13 +808,12 @@ impl ChunkSender {
                 && matches!(client.connection_state.load(), ConnectionState::Play)
         };
         let current = || current_stream() && current_world() && current_view();
-        {
-            let mut state = lock();
-            if !current() {
-                return Vec::new();
-            }
-            state.settle_unencoded(batch, encoded_chunks)
-        };
+        let mut state = lock();
+        if !current() {
+            return Vec::new();
+        }
+        state.settle_unencoded(batch, encoded_chunks);
+        drop(state);
         if encoded_chunks.is_empty() {
             return Vec::new();
         }
