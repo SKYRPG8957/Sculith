@@ -3327,6 +3327,14 @@ mod tests {
         assert!(index.nearby(Vector3::new(10.0, 64.0, 0.0), 8).is_none());
     }
 
+    fn mark_viewer_terrain_sent(player: &Player, chunk: Vector2<i32>) {
+        player
+            .chunk_sender
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .mark_sent_out_of_band(chunk);
+    }
+
     #[tokio::test]
     async fn dense_tracking_skips_the_index_and_waits_for_viewer_terrain()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -3360,14 +3368,7 @@ mod tests {
                 .store(Cylindrical::new(chunk, radius));
         }
         let players = Arc::new(players);
-        let mark_ready = |player: &Player| {
-            player
-                .chunk_sender
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .mark_sent_out_of_band(chunk);
-        };
-        mark_ready(&bedrock);
+        mark_viewer_terrain_sent(&bedrock, chunk);
         let snapshots = PlayerViews::capture(&players);
         let actor =
             crate::entity::r#type::from_type(&EntityType::ARROW, position, &world, Uuid::new_v4());
@@ -3381,7 +3382,7 @@ mod tests {
 
         let java_client = java.client.java().ok_or("expected a Java viewer")?;
         let queued_bytes = java_client.pending_bytes.load(Relaxed);
-        mark_ready(&java);
+        mark_viewer_terrain_sent(&java, chunk);
         tracked.update_players_from_snapshots(&snapshots, false);
         assert!(snapshots.index.get().is_none());
         assert_eq!(tracked.viewers().len(), 2);
@@ -3402,7 +3403,7 @@ mod tests {
                 .is_some_and(|roster| Arc::ptr_eq(roster, &players))
         );
         for view in &moved_views.players {
-            mark_ready(view.player);
+            mark_viewer_terrain_sent(view.player, chunk);
         }
         let roster_is_paired = |roster: &Arc<Vec<Arc<Player>>>| {
             tracked
@@ -3416,7 +3417,7 @@ mod tests {
         assert_eq!(tracked.viewers().len(), MIN_INDEXED_PLAYER_VIEWS);
         assert!(!roster_is_paired(&players));
 
-        mark_ready(stationary);
+        mark_viewer_terrain_sent(stationary, chunk);
         tracked.update_players_from_snapshots(&snapshots, false);
         tracked.update_players_from_snapshots(&snapshots, false);
         assert_eq!(tracked.viewers().len(), players.len());
