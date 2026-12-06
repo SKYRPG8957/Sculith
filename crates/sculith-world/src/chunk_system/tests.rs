@@ -589,7 +589,7 @@ mod relighting {
         level: &Level,
         light: u8,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        let chunk = ChunkData::empty_sync(CHUNK.x, CHUNK.y);
+        let mut chunk = ChunkData::empty(CHUNK.x, CHUNK.y);
         chunk.set_block_absolute_y(15, 64, 8, Block::WATER.default_state.id);
         assert!(chunk.defer_fluid_edge(EDGE, BlockDirection::East, &Fluid::FLOWING_WATER));
         chunk.set_custom_data("sample_plugin", "marker", NbtTag::Int(42));
@@ -602,19 +602,17 @@ mod relighting {
             },
             0,
         );
-        {
-            let mut lighting = chunk
-                .light_engine
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            lighting.sky_light =
-                vec![LightContainer::new_empty(light); chunk.section.count].into_boxed_slice();
-            lighting.block_light =
-                vec![LightContainer::new_empty(light); chunk.section.count].into_boxed_slice()
-        };
+        let lighting = chunk
+            .light_engine
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        lighting.sky_light =
+            vec![LightContainer::new_empty(light); chunk.section.count].into_boxed_slice();
+        lighting.block_light =
+            vec![LightContainer::new_empty(light); chunk.section.count].into_boxed_slice();
         level
             .chunk_saver
-            .save_chunks(&level.level_folder, vec![(CHUNK, chunk)])
+            .save_chunks(&level.level_folder, vec![(CHUNK, Arc::new(chunk))])
             .await?;
         level.flush_regions().await.map_err(Error::other)?;
         Ok(())
