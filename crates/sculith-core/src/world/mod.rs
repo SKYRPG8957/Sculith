@@ -33,7 +33,7 @@ pub mod brightness;
 pub mod chunker;
 mod entity_chunks;
 mod entity_index;
-pub(crate) use entity_index::{EntityIndex, IsolatedMovement};
+pub(crate) use entity_index::{EntityIndex, IsolatedMovement, with_registry_append_scope};
 pub mod cat_spawner;
 mod custom_data;
 pub mod entity_islands;
@@ -5980,14 +5980,13 @@ impl World {
         let mut published = Weak::new();
         let previous = self.entities.rcu(|current_entities| {
             let mut new_entities =
-                entity_index::append_registry_buffer(current_entities.len() + entities.len());
-            new_entities.extend_from_slice(current_entities);
+                entity_index::append_registry_buffer(current_entities, entities.len());
             new_entities.extend_from_slice(entities);
             let new_entities = Arc::new(new_entities);
             published = Arc::downgrade(&new_entities);
             new_entities
         });
-        entity_index::finish_registry_append(previous, published, entities);
+        entity_index::finish_registry_append(self, previous, published, entities);
     }
 
     fn track_new_entity(&self, entity: &Arc<dyn EntityBase>, unpublished: bool) {

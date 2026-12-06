@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell as LocalCell, RefCell};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
 
 use arc_swap::ArcSwap;
@@ -436,10 +436,43 @@ impl LiveEntityUuids {
     }
 }
 
+#[derive(Default)]
+struct SpareRegistry {
+    entries: Registry,
+    successor: Option<Weak<Registry>>,
+}
+
 thread_local! {
     // A sequence of spawns can reuse the set without changing the world index layout.
     static LIVE_ENTITY_UUIDS: RefCell<LiveEntityUuids> = RefCell::default();
-    static SPARE_REGISTRY: std::cell::Cell<Registry> = const { std::cell::Cell::new(Vec::new()) };
+    static SPARE_REGISTRY: LocalCell<SpareRegistry> = const { LocalCell::new(SpareRegistry {
+        entries: Vec::new(),
+        successor: None,
+    }) };
+    static RETAIN_REGISTRY_PREFIX: LocalCell<bool> = const { LocalCell::new(false) };
+}
+
+struct RegistryAppendScope;
+
+impl Drop for RegistryAppendScope {
+    fn drop(&mut self) {
+        let _ = RETAIN_REGISTRY_PREFIX.try_with(|retain| retain.set(false));
+        if let Ok(SpareRegistry { entries, .. }) = SPARE_REGISTRY.try_with(LocalCell::take) {
+            recycle_registry_buffer(entries, None);
+        }
+    }
+}
+
+/// Reuses an owned predecessor during synchronous registrations inside one command dispatch.
+pub(crate) fn with_registry_append_scope<T>(run: impl FnOnce() -> T) -> T {
+    if !matches!(
+        RETAIN_REGISTRY_PREFIX.try_with(|retain| retain.replace(true)),
+        Ok(false)
+    ) {
+        return run();
+    }
+    let _scope = RegistryAppendScope;
+    run()
 }
 
 pub(super) fn contains_live_uuid(registry: &Arc<Registry>, uuid: Uuid) -> bool {
@@ -453,30 +486,48 @@ pub(super) fn contains_live_uuid(registry: &Arc<Registry>, uuid: Uuid) -> bool {
     })
 }
 
-pub(super) fn append_registry_buffer(len: usize) -> Registry {
-    let mut buffer = if len <= MAX_SPARE_REGISTRY_CAPACITY {
-        SPARE_REGISTRY
-            .try_with(std::cell::Cell::take)
-            .unwrap_or_default()
+pub(super) fn append_registry_buffer(current: &Arc<Registry>, additional: usize) -> Registry {
+    let len = current.len() + additional;
+    let SpareRegistry {
+        entries: mut buffer,
+        successor,
+    } = if len <= MAX_SPARE_REGISTRY_CAPACITY {
+        SPARE_REGISTRY.try_with(LocalCell::take).unwrap_or_default()
     } else {
-        Vec::new()
+        SpareRegistry::default()
     };
+    // Only the exact successor contains the retired entries as its prefix.
+    if successor.is_none_or(|successor| successor.as_ptr() != Arc::as_ptr(current)) {
+        buffer.clear();
+    }
     if buffer.capacity() < len {
         let capacity = if buffer.capacity() == 0 {
             len
         } else {
             len.next_power_of_two()
         };
-        buffer.reserve_exact(capacity);
+        buffer.reserve_exact(capacity - buffer.len());
     }
+    buffer.extend_from_slice(&current[buffer.len()..]);
     buffer
 }
 
 pub(super) fn finish_registry_append(
+    world: &World,
     previous: Arc<Registry>,
     published: Weak<Registry>,
     entities: &[Arc<dyn EntityBase>],
 ) {
+    // Native actors can release plugin resources in Drop. Check again before
+    // keeping references because a plugin can load during command dispatch.
+    let retain_prefix = RETAIN_REGISTRY_PREFIX
+        .try_with(LocalCell::get)
+        .unwrap_or_default()
+        && world
+            .server
+            .upgrade()
+            .is_none_or(|server| server.plugin_manager.try_without_native_code().is_some());
+    let successor = retain_prefix.then(|| published.clone());
     LIVE_ENTITY_UUIDS.with(|state| {
         if let Ok(mut state) = state.try_borrow_mut()
             && state.matches(&previous)
@@ -488,14 +539,19 @@ pub(super) fn finish_registry_append(
         }
     });
 
-    // Old snapshots stay immutable. Clear the retired references outside the
-    // thread-local access so entity drops can reenter registration.
     if (1..=MAX_SPARE_REGISTRY_CAPACITY).contains(&previous.capacity())
-        && let Some(mut buffer) = Arc::into_inner(previous)
+        && let Some(buffer) = Arc::into_inner(previous)
     {
-        buffer.clear();
-        let _ = SPARE_REGISTRY.try_with(|spare| spare.replace(buffer));
+        recycle_registry_buffer(buffer, successor);
     }
+}
+
+fn recycle_registry_buffer(mut entries: Registry, successor: Option<Weak<Registry>>) {
+    // Entity destructors can reenter registration, including during scope teardown.
+    if successor.is_none() {
+        entries.clear();
+    }
+    let _ = SPARE_REGISTRY.try_with(|spare| spare.replace(SpareRegistry { entries, successor }));
 }
 
 /// Live broad phase for the world's non-player entity queries.
@@ -1213,7 +1269,7 @@ mod tests {
         let second = actor();
         let third = actor();
 
-        SPARE_REGISTRY.with(|spare| spare.set(Vec::new()));
+        SPARE_REGISTRY.with(|spare| spare.set(SpareRegistry::default()));
         let mut initial = Vec::with_capacity(8);
         initial.push(first.clone());
         let reused_address = initial.as_ptr();
@@ -1222,8 +1278,9 @@ mod tests {
         world.add_entity_silent(second.clone());
         SPARE_REGISTRY.with(|spare| {
             let buffer = spare.take();
-            assert!(buffer.is_empty());
-            assert_eq!(buffer.as_ptr(), reused_address);
+            assert!(buffer.entries.is_empty());
+            assert!(buffer.successor.is_none());
+            assert_eq!(buffer.entries.as_ptr(), reused_address);
             spare.set(buffer);
         });
 
@@ -1238,13 +1295,154 @@ mod tests {
         assert_eq!(retained.len(), 2);
         assert!(Arc::ptr_eq(&retained[0], &first));
         assert!(Arc::ptr_eq(&retained[1], &second));
-        assert_eq!(SPARE_REGISTRY.with(|spare| spare.take().capacity()), 0);
+        assert_eq!(
+            SPARE_REGISTRY.with(|spare| spare.take().entries.capacity()),
+            0
+        );
 
         assert!(
             world
                 .reserve_entity_registration(third.get_entity().entity_uuid)
                 .is_none()
         );
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn scoped_registration_reuses_only_the_matching_prefix()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let [first, second, third, fourth, fifth] = std::array::from_fn(|_| {
+            InteractionEntity::new(Entity::new(
+                world.clone(),
+                Vector3::new(0.5, 64.0, 0.5),
+                &EntityType::INTERACTION,
+            )) as Arc<dyn EntityBase>
+        });
+        SPARE_REGISTRY.with(|spare| spare.set(SpareRegistry::default()));
+        let mut initial = Vec::with_capacity(8);
+        initial.push(first.clone());
+        let initial_address = initial.as_ptr();
+        world.entities.store(Arc::new(initial));
+
+        let check_order = |snapshot: &Registry, actors: &[&Arc<dyn EntityBase>]| {
+            assert_eq!(snapshot.len(), actors.len());
+            assert!(snapshot.iter().zip(actors).all(|(a, b)| Arc::ptr_eq(a, b)));
+        };
+        with_registry_append_scope(|| {
+            world.add_entity_silent(second.clone());
+            let retained = world.entities.load_full();
+            check_order(&retained, &[&first, &second]);
+            assert!(
+                world
+                    .get_entity_by_id(second.get_entity().entity_id)
+                    .is_some()
+            );
+            SPARE_REGISTRY.with(|spare| {
+                let saved = spare.take();
+                check_order(&saved.entries, &[&first]);
+                assert!(
+                    saved
+                        .successor
+                        .as_ref()
+                        .is_some_and(|successor| { successor.as_ptr() == Arc::as_ptr(&retained) })
+                );
+                spare.set(saved);
+            });
+
+            with_registry_append_scope(|| world.add_entity_silent(third.clone()));
+            assert_eq!(world.entities.load().as_ptr(), initial_address);
+            check_order(&world.entities.load(), &[&first, &second, &third]);
+            check_order(&retained, &[&first, &second]);
+
+            world.add_entity_silent(fourth.clone());
+            check_order(&world.entities.load(), &[&first, &second, &third, &fourth]);
+            world
+                .entities
+                .store(Arc::new(vec![third.clone(), first.clone()]));
+            world.add_entity_silent(fifth.clone());
+            check_order(&world.entities.load(), &[&third, &first, &fifth]);
+        });
+        let spare = SPARE_REGISTRY.with(LocalCell::take);
+        assert!(spare.entries.is_empty());
+        assert!(spare.successor.is_none());
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn scoped_registration_releases_prefix_before_reentrant_drop_on_unwind()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+
+        struct RegisterOnDrop {
+            entity: Entity,
+            next: Arc<dyn EntityBase>,
+            scope_was_active: Arc<AtomicBool>,
+        }
+
+        impl EntityBase for RegisterOnDrop {
+            fn get_entity(&self) -> &Entity {
+                &self.entity
+            }
+
+            fn get_living_entity(&self) -> Option<&LivingEntity> {
+                None
+            }
+
+            fn cast_any(&self) -> &dyn std::any::Any {
+                self
+            }
+        }
+
+        impl Drop for RegisterOnDrop {
+            fn drop(&mut self) {
+                let world = self.entity.world.load();
+                self.scope_was_active
+                    .store(RETAIN_REGISTRY_PREFIX.with(LocalCell::get), Relaxed);
+                with_registry_append_scope(|| world.add_entity_silent(self.next.clone()));
+            }
+        }
+
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let make_entity = || {
+            Entity::new(
+                world.clone(),
+                Vector3::new(0.5, 64.0, 0.5),
+                &EntityType::INTERACTION,
+            )
+        };
+        let next: Arc<dyn EntityBase> = InteractionEntity::new(make_entity());
+        let appended: Arc<dyn EntityBase> = InteractionEntity::new(make_entity());
+        let scope_was_active = Arc::new(AtomicBool::new(true));
+        let retiring: Arc<dyn EntityBase> = Arc::new(RegisterOnDrop {
+            entity: make_entity(),
+            next: next.clone(),
+            scope_was_active: scope_was_active.clone(),
+        });
+        SPARE_REGISTRY.with(|spare| spare.set(SpareRegistry::default()));
+        world.entities.store(Arc::new(vec![retiring]));
+
+        let unwind = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            with_registry_append_scope(|| {
+                world.append_live_entity(&appended);
+                world.entities.store(Arc::new(Vec::new()));
+                assert!(world.entities.load().is_empty());
+                std::panic::resume_unwind(Box::new(()));
+            });
+        }));
+        assert!(unwind.is_err());
+        assert!(!scope_was_active.load(Relaxed));
+        assert!(!RETAIN_REGISTRY_PREFIX.with(LocalCell::get));
+        let snapshot = world.entities.load_full();
+        assert_eq!(snapshot.len(), 1);
+        assert!(Arc::ptr_eq(&snapshot[0], &next));
+        let spare = SPARE_REGISTRY.with(LocalCell::take);
+        assert!(spare.entries.is_empty());
+        assert!(spare.successor.is_none());
         world.level.shutdown().await;
         Ok(())
     }

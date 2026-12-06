@@ -17,7 +17,7 @@ use crate::{
         OnPlaceArgs, OnScheduledTickArgs, PlacedArgs, registry::BlockActionResult,
     },
     server::Server,
-    world::World,
+    world::{World, with_registry_append_scope},
 };
 
 use sculith_data::block_properties::{CommandBlockLikeProperties, Facing};
@@ -461,10 +461,17 @@ impl CommandBlock {
         if !command.is_empty() {
             let source = CommandSender::CommandBlock(command_entity, world).into_source(server);
 
-            server
-                .command_dispatcher
-                .load()
-                .handle_command(&source, command);
+            let dispatch = || {
+                server
+                    .command_dispatcher
+                    .load()
+                    .handle_command(&source, command);
+            };
+            if server.plugin_manager.try_without_native_code().is_some() {
+                with_registry_append_scope(dispatch);
+            } else {
+                dispatch();
+            }
         }
     }
 
