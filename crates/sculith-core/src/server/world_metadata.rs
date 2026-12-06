@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     io,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, atomic::Ordering::Relaxed},
 };
 
 use arc_swap::ArcSwap;
@@ -201,13 +201,50 @@ impl Server {
             .map(drop)
     }
 
-    fn world_info_snapshots(&self) -> Vec<(PathBuf, LevelData)> {
-        let worlds = self.worlds.load();
+    pub(crate) async fn autosave_world_info(&self, world: &World) -> Result<(), WorldInfoError> {
+        let save = self.save_metadata_lock.clone().lock_owned().await;
+        let snapshot = {
+            let worlds = self.worlds.load();
+            let primary = Arc::ptr_eq(&world.level_info, &self.level_info);
+            let owner = if primary {
+                worlds.first().map(Arc::as_ref)
+            } else {
+                metadata_owners(&worlds)
+                    .find(|candidate| Arc::ptr_eq(&candidate.level_info, &world.level_info))
+            };
+            owner
+                .filter(|&owner| {
+                    std::ptr::eq(owner, world)
+                        && owner.is_open()
+                        && owner.level.save_enabled.load(Relaxed)
+                })
+                .map(|owner| {
+                    if primary {
+                        self.primary_world_info_snapshot(&worlds)
+                    } else {
+                        metadata_snapshot(owner)
+                    }
+                })
+        };
+        let Some(snapshot) = snapshot else {
+            return Ok(());
+        };
+        save_snapshots(self.world_info_writer.clone(), [snapshot], save)
+            .await
+            .map(drop)
+    }
+
+    fn primary_world_info_snapshot(&self, worlds: &[Arc<World>]) -> (PathBuf, LevelData) {
         let mut main = (**self.level_info.load()).clone();
         if let Some(overworld) = worlds.first() {
             copy_overworld_state(overworld, &mut main);
         }
-        std::iter::once((self.storage_root.clone(), main))
+        (self.storage_root.clone(), main)
+    }
+
+    fn world_info_snapshots(&self) -> Vec<(PathBuf, LevelData)> {
+        let worlds = self.worlds.load();
+        std::iter::once(self.primary_world_info_snapshot(&worlds))
             .chain(
                 metadata_owners(&worlds)
                     .filter(|world| !Arc::ptr_eq(&world.level_info, &self.level_info))
@@ -472,6 +509,73 @@ mod tests {
         assert!(!reopened.level_info.load().game_rules.spawn_monsters);
         assert!(!overworld.level_info.load().game_rules.spawn_mobs);
         server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn autosave_records_rules_and_weather_for_each_world_root()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let main = folder.path().join("world");
+        let basic = BasicConfiguration {
+            default_level_name: main.to_string_lossy().into_owned(),
+            allow_nether: true,
+            allow_end: false,
+            ..Default::default()
+        };
+        let mut config = AdvancedConfiguration::default();
+        config.networking.bedrock.enabled = false;
+        config.world.generator = sculith_config::world::WorldPreset::Flat;
+        config.world.autosave_ticks = 1;
+        let server = Server::new(
+            basic,
+            config,
+            TelemetryConfig::default(),
+            VanillaData::default(),
+            Vec::new(),
+        )
+        .await?;
+        let overworld = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let nether = server.get_world_from_dimension(&Dimension::THE_NETHER);
+        let arena = server.try_create_world("arena".into(), Dimension::OVERWORLD)?;
+        for world in [&overworld, &arena] {
+            world.set_game_rule(&GameRule::AdvanceTime, GameRuleValue::Bool(false));
+            world.set_game_rule(&GameRule::AdvanceWeather, GameRuleValue::Bool(false));
+        }
+        overworld.set_time_of_day(4_250);
+        overworld.set_weather_parameters(800, 0, false, false);
+        nether.set_time_of_day(9_500);
+        arena.set_time_of_day(7_500);
+        arena.set_game_rule(&GameRule::KeepInventory, GameRuleValue::Bool(true));
+        arena.set_weather_parameters(0, 1_200, true, true);
+
+        // Independent roots can reach their autosave interval while the metadata writer is busy.
+        let save = server.save_metadata_lock.lock().await;
+        for world in [&nether, &arena, &overworld] {
+            world.tick_environment();
+        }
+        tokio::task::yield_now().await;
+        drop(save);
+        server.tasks.close();
+        tokio::time::timeout(Duration::from_secs(5), server.tasks.wait()).await?;
+
+        // Read before shutdown or an explicit save can write either root.
+        let primary = AnvilLevelInfo.read_world_info(&main);
+        let independent = AnvilLevelInfo.read_world_info(&main.join("arena"));
+        server.shutdown().await;
+        let (primary, independent) = (primary?, independent?);
+        assert_eq!(primary.day_time, 4_250);
+        assert_eq!(primary.clear_weather_time, 800);
+        assert!(!primary.game_rules.advance_weather);
+        assert!(!primary.game_rules.keep_inventory);
+        assert_eq!(independent.day_time, 7_500);
+        assert!(!independent.game_rules.advance_weather);
+        assert!(independent.game_rules.keep_inventory);
+        let weather = independent
+            .weather
+            .ok_or_else(|| io::Error::other("Missing autosaved weather"))?;
+        assert!(weather.raining && weather.thundering);
+        assert_eq!((weather.rain_time, weather.thunder_time), (1_200, 1_200));
         Ok(())
     }
 

@@ -31,6 +31,8 @@ Each setting accepts `true` or `false`. Leaving a key unset uses the world's sav
 
 Run `sculith --check` to see which overrides will be applied. The same check is available with `start.bat --check` on Windows. Advanced options use dotted keys such as `engine.world.autosave_ticks=6000` in `server.properties`.
 
+Autosave writes each named world's game rules and Overworld weather to its own save directory. Dimensions that share a save directory share the same level metadata.
+
 ## Scoreboard Saves
 
 Sculith stores shared objectives, scores, display slots, and teams in

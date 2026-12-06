@@ -8700,9 +8700,13 @@ impl World {
             return;
         };
         let world = self.clone();
+        let autosave = server.clone();
         server.spawn_task(async move {
-            if !world.is_open() {
+            if !world.is_open() || !world.level.save_enabled.load(Relaxed) {
                 return;
+            }
+            if let Err(err) = autosave.autosave_world_info(&world).await {
+                error!(%err, world = %world.level.level_folder.root_folder.display(), "Failed to autosave world metadata");
             }
             if let Err(err) = world.save_ticking_areas().await {
                 error!(%err, world = %world.level.level_folder.root_folder.display(), "Failed to autosave ticking areas");
