@@ -45,9 +45,9 @@ pub struct DistantTerrain {
 }
 
 impl DistantTerrain {
-    pub fn start(server: &Arc<Server>) -> io::Result<Option<Self>> {
+    pub(crate) fn enabled(server: &Server) -> bool {
         let config = &server.advanced_config;
-        let enabled = config.networking.bedrock.enabled
+        config.networking.bedrock.enabled
             && config
                 .resource_pack
                 .shared
@@ -58,8 +58,11 @@ impl DistantTerrain {
                     let id = format!("sculith:lod_{name}");
                     pack.model(&id).is_some_and(|entry| entry.bedrock == id)
                 })
-            });
-        if !enabled {
+            })
+    }
+
+    pub fn start(server: &Arc<Server>) -> io::Result<Option<Self>> {
+        if !Self::enabled(server) {
             return Ok(None);
         }
         let server = Arc::downgrade(server);

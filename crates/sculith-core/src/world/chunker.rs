@@ -18,7 +18,10 @@ use crate::{
         EntityBase,
         player::{HeldChunkTickets, Player},
     },
-    net::{ClientPlatform, bedrock::BedrockClient},
+    net::{
+        ClientPlatform,
+        bedrock::{BedrockClient, distant_terrain::DistantTerrain},
+    },
     server::Server,
     world::World,
 };
@@ -98,6 +101,47 @@ fn bedrock_view(old: Cylindrical, pos: BlockPos, distance: NonZero<u8>) -> Cylin
 pub(crate) fn bedrock_view_is_current(player: &Player, published: Cylindrical) -> bool {
     let pos = player.get_entity().block_pos.load();
     bedrock_view(published, pos, get_view_distance(player)) == published
+}
+
+pub(crate) fn uses_exact_bedrock_view(client: &BedrockClient, server: &Server) -> bool {
+    client.is_current_protocol() && !DistantTerrain::enabled(server)
+}
+
+pub(crate) fn bedrock_column_in_view(view: Cylindrical, pos: Vector2<i32>) -> bool {
+    let radius = view.view_distance.get();
+    // At the two largest published radii a retained and an unpadded view
+    // share the same representation. Keep their existing coverage.
+    if !(6..=sculith_data::chunk_view_lut::MAX_VIEW_DISTANCE - 2).contains(&radius) {
+        return view.is_within_distance(pos.x, pos.y);
+    }
+    // The anchor can retain any of the nine adjacent centers. Their union
+    // increases the cylinder's per-axis padding from two chunks to three.
+    let x = ((i64::from(pos.x) - i64::from(view.center.x)).abs() - 3).max(0);
+    let z = ((i64::from(pos.y) - i64::from(view.center.y)).abs() - 3).max(0);
+    let requested = i64::from(radius - 2);
+    x < requested && z < requested && x * x + z * z < requested * requested
+}
+
+struct TerrainDemand {
+    loading: Vec<Vector2<i32>>,
+    unloading: Vec<Vector2<i32>>,
+}
+
+fn bedrock_terrain_demand(old: Option<Cylindrical>, view: Cylindrical) -> TerrainDemand {
+    TerrainDemand {
+        loading: view
+            .all_chunks_within()
+            .filter(|&pos| {
+                bedrock_column_in_view(view, pos)
+                    && old.is_none_or(|old| !bedrock_column_in_view(old, pos))
+            })
+            .collect(),
+        unloading: old
+            .into_iter()
+            .flat_map(Cylindrical::all_chunks_within)
+            .filter(|&pos| !bedrock_column_in_view(view, pos))
+            .collect(),
+    }
 }
 
 fn desired_chunk_tickets(
@@ -276,10 +320,18 @@ pub(crate) fn try_advance_bedrock_view(
     let entered: Vec<_> = entered.collect();
     let departed: Vec<_> = departed.collect();
     let changes = EntityChunkWatchChanges::register(world, &entered, &departed);
-    for pos in departed {
+    let demand = world
+        .server
+        .upgrade()
+        .filter(|server| uses_exact_bedrock_view(client, server))
+        .map(|_| bedrock_terrain_demand(Some(old), view));
+    let (entered, departed) = demand.as_ref().map_or((&entered, &departed), |demand| {
+        (&demand.loading, &demand.unloading)
+    });
+    for &pos in departed {
         sender.unload_chunk(&player.client, pos);
     }
-    for pos in entered {
+    for &pos in entered {
         sender.enqueue_chunk(pos);
     }
     replace_chunk_tickets(&mut loading, &mut held, next);
@@ -327,6 +379,14 @@ pub fn update_position(player: &Arc<Player>) {
         .client
         .bedrock()
         .map(|client| (client, client.begin_chunk_view()));
+    let demand = publication
+        .filter(|(client, _)| {
+            world
+                .server
+                .upgrade()
+                .is_some_and(|server| uses_exact_bedrock_view(client, &server))
+        })
+        .map(|_| bedrock_terrain_demand(*registered, new_cylindrical));
     let (loading_chunks, mut unloading_chunks) = registered.map_or_else(
         || (new_cylindrical.all_chunks_within().collect(), Vec::new()),
         |old| {
@@ -337,17 +397,25 @@ pub fn update_position(player: &Arc<Player>) {
     let changes = EntityChunkWatchChanges::register(&world, &loading_chunks, &unloading_chunks);
     // A Bedrock delivery commits under this lock. Retire the old part of the view
     // before queueing the publisher packet, whose plugin callbacks run outside it.
-    if publication.is_some() && !unloading_chunks.is_empty() {
-        let mut sender = player
-            .chunk_sender
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for &pos in &unloading_chunks {
-            sender.unload_chunk(&player.client, pos);
+    {
+        let mut sender = publication.is_some().then(|| {
+            player
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        });
+        if let Some(sender) = sender.as_mut() {
+            let unloading = demand
+                .as_ref()
+                .map_or(&unloading_chunks, |demand| &demand.unloading);
+            for &pos in unloading {
+                sender.unload_chunk(&player.client, pos);
+            }
         }
+        // The listener reads the published view under the sender lock.
+        player.watched_section.store(new_cylindrical);
     }
     *registered = Some(new_cylindrical);
-    player.watched_section.store(new_cylindrical);
     drop(registered);
 
     let new_chunk_center = new_cylindrical.center;
@@ -375,8 +443,21 @@ pub fn update_position(player: &Arc<Player>) {
             unloading_chunks.retain(|&pos| sender.retire_chunk(pos));
             unloading_chunks
         });
-        for pos in &loading_chunks {
-            sender.enqueue_chunk(*pos);
+        if let Some(demand) = &demand {
+            // The packet callback can publish another view. Keep only requests
+            // still needed there, including pending columns shared by both views.
+            if Arc::ptr_eq(&world, &player.world()) {
+                let current = player.watched_section.load();
+                for &pos in &demand.loading {
+                    if bedrock_column_in_view(current, pos) && !sender.is_chunk_sent(&pos) {
+                        sender.enqueue_chunk(pos);
+                    }
+                }
+            }
+        } else {
+            for &pos in &loading_chunks {
+                sender.enqueue_chunk(pos);
+            }
         }
         if publisher_queued && let Some((client, revision)) = publication {
             client.publish_chunk_view(revision);
@@ -447,6 +528,65 @@ fn bedrock_view_packet(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn bedrock_full_columns_cover_every_retained_center() {
+        for radius in 4..=sculith_data::chunk_view_lut::MAX_VIEW_DISTANCE - 4 {
+            let requested = NonZero::new(radius).unwrap();
+            let center = Vector2::new(-8, -12);
+            let published = Cylindrical::new(center, requested.saturating_add(2));
+            let mut expected = HashSet::new();
+            for x in -1..=1 {
+                for z in -1..=1 {
+                    expected.extend(
+                        Cylindrical::new(center.add_raw(x, z), requested).all_chunks_within(),
+                    );
+                }
+            }
+            let demand = bedrock_terrain_demand(None, published);
+            assert!(demand.unloading.is_empty());
+            assert_eq!(
+                demand.loading.iter().copied().collect::<HashSet<_>>(),
+                expected
+            );
+            assert_eq!(demand.loading.len(), expected.len());
+            if radius == 16 {
+                assert_eq!(demand.loading.len(), 1_201);
+                assert_eq!(published.all_chunks_within().len(), 1_301);
+            }
+        }
+    }
+
+    #[test]
+    fn bedrock_recentering_retires_full_columns_even_when_the_prefetch_keeps_them() {
+        let published = NonZero::new(18).unwrap();
+        let old = Cylindrical::new(Vector2::new(0, 0), published);
+        let next = Cylindrical::new(Vector2::new(1, 0), published);
+        let edge = Vector2::new(-18, 0);
+        let shared = Vector2::new(0, 0);
+        assert!(next.is_within_distance(edge.x, edge.y));
+        assert!(bedrock_column_in_view(old, edge));
+        assert!(!bedrock_column_in_view(next, edge));
+
+        let east = bedrock_terrain_demand(Some(old), next);
+        assert!(east.unloading.contains(&edge));
+        assert!(!east.unloading.contains(&shared));
+        assert!(!east.loading.contains(&shared));
+        let west = bedrock_terrain_demand(Some(next), old);
+        assert!(west.loading.contains(&edge));
+        assert!(!west.loading.contains(&shared));
+    }
+
+    #[test]
+    fn bedrock_full_columns_keep_small_and_ambiguous_published_distances() {
+        let cap = sculith_data::chunk_view_lut::MAX_VIEW_DISTANCE;
+        for radius in [2, 3, cap - 1, cap] {
+            let view = Cylindrical::new(Vector2::new(0, 0), NonZero::new(radius).unwrap());
+            let demand = bedrock_terrain_demand(None, view);
+            assert!(view.all_chunks_within().eq(demand.loading));
+        }
+    }
 
     #[test]
     fn bedrock_boundary_movement_keeps_the_entire_requested_view() {

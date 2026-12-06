@@ -3578,8 +3578,19 @@ impl Player {
             && let Ok(mut sender) = self.chunk_sender.try_lock()
         {
             let watched = self.watched_section.load();
+            let mut exact_view = None;
             while let Ok((pos, _)) = listener.try_recv() {
-                if watched.is_within_distance(pos.x, pos.y) {
+                let exact_view = exact_view.get_or_insert_with(|| {
+                    self.client.bedrock().is_some_and(|client| {
+                        crate::world::chunker::uses_exact_bedrock_view(client, server)
+                    })
+                });
+                let visible = if *exact_view {
+                    crate::world::chunker::bedrock_column_in_view(watched, pos)
+                } else {
+                    watched.is_within_distance(pos.x, pos.y)
+                };
+                if visible {
                     sender.enqueue_chunk(pos);
                 }
             }
