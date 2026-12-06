@@ -536,11 +536,11 @@ impl JavaClient {
         {
             return (Some(packet_data), Vec::new());
         }
-        let player = self.player.load_full();
-        let Some(player) = player.as_ref() else {
+        let player_guard = self.player.load();
+        let Some(player) = (**player_guard).as_ref() else {
             return (Some(packet_data), Vec::new());
         };
-        let Some(server) = player.world().server.upgrade() else {
+        let Some(server) = player.living_entity.entity.world.load().server.upgrade() else {
             return (Some(packet_data), Vec::new());
         };
         if !server.plugin_manager.has_handlers::<PacketSentEvent>() {
@@ -553,6 +553,7 @@ impl JavaClient {
         };
         let payload = packet_data.slice(packet_data.len() - reader.len()..);
         let mut event = PacketSentEvent::new_raw(player.clone(), packet_id.0, payload.clone());
+        drop(player_guard);
         server.plugin_manager.fire_blocking(&server, &mut event);
 
         let extras = event
