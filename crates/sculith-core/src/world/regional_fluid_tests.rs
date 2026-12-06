@@ -10,7 +10,10 @@ use futures::future::BoxFuture;
 use sculith_config::{
     AdvancedConfiguration, BasicConfiguration, telemetry::TelemetryConfig, world::WorldPreset,
 };
-use sculith_data::{Block, BlockDirection, BlockStateId, fluid::Fluid};
+use sculith_data::{
+    Block, BlockDirection, BlockStateId,
+    fluid::{Falling, FlowingWaterLikeFluidProperties, Fluid, FluidProperties, Level},
+};
 use sculith_util::math::position::BlockPos;
 use sculith_world::{chunk::ChunkData, tick::TickPriority};
 
@@ -98,22 +101,55 @@ async fn a_stale_fluid_tick_cannot_spread_its_replacement_across_the_region_edge
     Ok(())
 }
 
-struct WaterFlowObserver {
+struct FluidFlowObserver {
+    source: BlockPos,
     destination: BlockPos,
+    fluid_block: &'static Block,
     cancel_flow: AtomicBool,
     cancel_break: AtomicBool,
     flows: AtomicUsize,
     breaks: AtomicUsize,
 }
 
-impl EventHandler<BlockFromToEvent> for WaterFlowObserver {
+impl FluidFlowObserver {
+    fn register(
+        server: &Server,
+        source: BlockPos,
+        destination: BlockPos,
+        fluid_block: &'static Block,
+    ) -> Arc<Self> {
+        let observer = Arc::new(Self {
+            source,
+            destination,
+            fluid_block,
+            cancel_flow: AtomicBool::default(),
+            cancel_break: AtomicBool::default(),
+            flows: AtomicUsize::default(),
+            breaks: AtomicUsize::default(),
+        });
+        server.plugin_manager.register::<BlockFromToEvent, _>(
+            observer.clone(),
+            EventPriority::Normal,
+            true,
+        );
+        server.plugin_manager.register::<BlockBreakEvent, _>(
+            observer.clone(),
+            EventPriority::Normal,
+            true,
+        );
+        observer
+    }
+}
+
+impl EventHandler<BlockFromToEvent> for FluidFlowObserver {
     fn handle_blocking<'a>(
         &'a self,
         _: &'a Arc<Server>,
         event: &'a mut BlockFromToEvent,
     ) -> BoxFuture<'a, ()> {
         Box::pin(async {
-            if event.to_pos == self.destination && event.block == &Block::WATER {
+            if event.to_pos == self.destination && event.block == self.fluid_block {
+                assert_eq!(event.from_pos, self.source);
                 self.flows.fetch_add(1, Relaxed);
                 event.cancelled = self.cancel_flow.load(Relaxed);
             }
@@ -121,7 +157,7 @@ impl EventHandler<BlockFromToEvent> for WaterFlowObserver {
     }
 }
 
-impl EventHandler<BlockBreakEvent> for WaterFlowObserver {
+impl EventHandler<BlockBreakEvent> for FluidFlowObserver {
     fn handle_blocking<'a>(
         &'a self,
         _: &'a Arc<Server>,
@@ -183,23 +219,7 @@ async fn fluid_and_break_callbacks_can_protect_a_torch_across_the_region_edge()
     let extent = layout.chunks(owner).ok_or_else(missing_region)?;
     assert_ne!(layout.active_owner(east), Some(owner));
 
-    let observer = Arc::new(WaterFlowObserver {
-        destination,
-        cancel_flow: AtomicBool::default(),
-        cancel_break: AtomicBool::default(),
-        flows: AtomicUsize::default(),
-        breaks: AtomicUsize::default(),
-    });
-    server.plugin_manager.register::<BlockFromToEvent, _>(
-        observer.clone(),
-        EventPriority::Normal,
-        true,
-    );
-    server.plugin_manager.register::<BlockBreakEvent, _>(
-        observer.clone(),
-        EventPriority::Normal,
-        true,
-    );
+    let observer = FluidFlowObserver::register(&server, source, destination, &Block::WATER);
 
     let water = &Fluid::FLOWING_WATER;
     let period = Duration::from_millis(50);
@@ -243,7 +263,76 @@ async fn fluid_and_break_callbacks_can_protect_a_torch_across_the_region_edge()
     Ok(())
 }
 
-#[tokio::test]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn downward_lava_reports_its_source_before_replacing_a_torch()
+-> Result<(), Box<dyn std::error::Error>> {
+    let folder = tempfile::tempdir()?;
+    let server = flat_test_server(&folder).await?;
+    let world = server.worlds.load()[0].clone();
+    let source = BlockPos::new(8, 64, 8);
+    let destination = source.down();
+    let column = source.chunk_position();
+    let lava = &Fluid::FLOWING_LAVA;
+    world
+        .level
+        .loaded_chunks
+        .insert(column, ChunkData::empty_sync(column.x, column.y));
+    world.set_force_loaded_chunks([column], true);
+    world
+        .level
+        .set_block_state(&destination.down(), Block::STONE.default_state.id);
+    let torch = Block::TORCH.default_state.id;
+    world.level.set_block_state(&destination, torch);
+    world
+        .level
+        .set_block_state(&source.up(), Block::LAVA.default_state.id);
+    let falling = FlowingWaterLikeFluidProperties {
+        level: Level::L8,
+        falling: Falling::True,
+    };
+    world
+        .level
+        .set_block_state(&source, falling.to_state_id(lava));
+    let observer = FluidFlowObserver::register(&server, source, destination, &Block::LAVA);
+    world.tick_chunks_inner(false);
+    let layout = world.region_layout.load_full();
+    let missing_region = || std::io::Error::other("missing lava region");
+    let owner = layout.active_owner(column).ok_or_else(missing_region)?;
+    let extent = layout.chunks(owner).ok_or_else(missing_region)?;
+    let period = Duration::from_millis(50);
+    let at = Instant::now();
+
+    observer.cancel_flow.store(true, Relaxed);
+    world.schedule_fluid_tick(lava, source, 0, TickPriority::Normal);
+    world.advance_region_time(owner, extent, TickDeadline { at, period });
+    world.tick_chunks_inner(false);
+    assert_eq!(observer.flows.load(Relaxed), 1);
+    assert_eq!(observer.breaks.load(Relaxed), 0);
+    assert_eq!(world.get_block_state_id(&destination), torch);
+    assert!(world.entities.load().is_empty());
+    assert!(!world.is_fluid_tick_scheduled(&destination, lava));
+
+    observer.cancel_flow.store(false, Relaxed);
+    world.schedule_fluid_tick(lava, source, 0, TickPriority::Normal);
+    world.advance_region_time(
+        owner,
+        extent,
+        TickDeadline {
+            at: at + period,
+            period,
+        },
+    );
+    world.tick_chunks_inner(false);
+    assert_eq!(observer.flows.load(Relaxed), 2);
+    assert_eq!(observer.breaks.load(Relaxed), 1);
+    assert!(world.get_fluid(&destination).matches_type(lava));
+    assert!(world.is_fluid_tick_scheduled(&destination, lava));
+
+    world.level.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn present_outlets_flow_and_missing_outlets_resume_when_terrain_is_loaded()
 -> Result<(), Box<dyn std::error::Error>> {
     let folder = tempfile::tempdir()?;
@@ -255,6 +344,7 @@ async fn present_outlets_flow_and_missing_outlets_resume_when_terrain_is_loaded(
     let west = known.chunk_position();
     let east = known.east().chunk_position();
     let water = &Fluid::FLOWING_WATER;
+    let observer = FluidFlowObserver::register(&server, waiting, waiting.east(), &Block::WATER);
     let load = |pos| {
         tokio::time::timeout(
             Duration::from_secs(30),
@@ -302,6 +392,7 @@ async fn present_outlets_flow_and_missing_outlets_resume_when_terrain_is_loaded(
     advance()?;
     assert_eq!(world.get_block_state_id_if_loaded(&waiting.east()), None);
     assert!(!world.is_fluid_tick_scheduled(&waiting, water));
+    assert_eq!(observer.flows.load(Relaxed), 0);
     world.level.set_block_state(&stale, BlockStateId::AIR);
 
     // Keep the destination resident without activating its own region.
@@ -309,7 +400,9 @@ async fn present_outlets_flow_and_missing_outlets_resume_when_terrain_is_loaded(
     load(east).await?;
     assert_eq!(world.get_block_state_id(&waiting.east()), BlockStateId::AIR);
     world.update_active_chunks();
+    assert_eq!(observer.flows.load(Relaxed), 0);
     advance()?;
+    assert_eq!(observer.flows.load(Relaxed), 1);
     assert!(world.get_fluid(&waiting.east()).matches_type(water));
     assert!(world.is_fluid_tick_scheduled(&waiting.east(), water));
     assert_eq!(world.get_block_state_id(&stale.east()), BlockStateId::AIR);

@@ -145,56 +145,9 @@ pub trait FlowingFluid: Send + Sync {
     ///
     /// Sources (level 8, non-falling) always spread without state changes.
     fn on_scheduled_tick_internal(&self, world: &Arc<World>, fluid: &Fluid, block_pos: &BlockPos) {
-        let current_block_state_id = world.get_block_state_id(block_pos);
-        let block = Block::from_state_id(current_block_state_id);
-
-        if !self.has_fluid_at(fluid, current_block_state_id) {
-            return;
+        if let Some(props) = prepare_scheduled_fluid(self, world, fluid, block_pos) {
+            self.try_flow(world, fluid, block_pos, &props);
         }
-
-        let waterlogged = block.is_waterlogged(current_block_state_id);
-        let Some(current_fluid_state) = self.get_effective_props(fluid, current_block_state_id)
-        else {
-            return;
-        };
-        let is_source =
-            current_fluid_state.level == Level::L8 && current_fluid_state.falling != Falling::True;
-        let state_for_spreading: FlowingFluidProperties;
-
-        // Update state if non-source
-        if !is_source && !waterlogged {
-            let new_fluid_state = self.get_new_liquid(world, fluid, block_pos);
-
-            if let Some(new_state) = new_fluid_state {
-                let new_state_id = new_state.to_state_id(fluid);
-
-                if new_state_id != current_block_state_id {
-                    world.set_block_state(block_pos, new_state_id, BlockFlags::NOTIFY_ALL);
-
-                    // Schedule next tick for this position
-                    let tick_delay = self.get_flow_speed(world);
-                    world.schedule_fluid_tick(fluid, *block_pos, tick_delay, TickPriority::Normal);
-                }
-
-                // Use the new state for spreading
-                state_for_spreading = new_state;
-            } else {
-                if !waterlogged {
-                    world.set_block_state(
-                        block_pos,
-                        Block::AIR.default_state.id,
-                        BlockFlags::NOTIFY_ALL,
-                    );
-                }
-                return; // Don't spread if fluid is gone
-            }
-        } else {
-            // Sources use their current state
-            state_for_spreading = current_fluid_state;
-        }
-
-        // Then, spread using the appropriate state
-        self.try_flow(world, fluid, block_pos, &state_for_spreading);
     }
 
     /// Attempts to flow fluid from a position, prioritizing downward flow.
@@ -211,28 +164,15 @@ pub trait FlowingFluid: Send + Sync {
         block_pos: &BlockPos,
         props: &FlowingFluidProperties,
     ) {
-        let below_pos = block_pos.down();
-        let below_state = world.get_block_state(&below_pos);
-        let below_block = Block::from_state_id(below_state.id);
-        let is_hole = physics::can_be_replaced(below_state, below_block, fluid);
-
-        // Try to flow down first
-        if is_hole {
-            let falling_props = self.get_flowing(fluid, Level::L8, true);
-            self.spread_to(world, fluid, &below_pos, falling_props.to_state_id(fluid));
-
-            // Check if we should also spread to sides
-            if props.level == Level::L8 && props.falling == Falling::False {
-                let source_count = self.count_source_neighbors(world, fluid, block_pos);
-                if source_count >= 3 {
-                    self.flow_to_sides(world, fluid, block_pos, props);
-                }
-            }
-            return;
-        }
-
-        // Check if fluid should flow to the side(s)
-        self.flow_to_sides(world, fluid, block_pos, props);
+        try_flow_with(
+            self,
+            world,
+            fluid,
+            block_pos,
+            props,
+            |target, state| self.spread_to(world, fluid, target, state),
+            || self.flow_to_sides(world, fluid, block_pos, props),
+        );
     }
 
     fn count_source_neighbors(
@@ -368,95 +308,7 @@ pub trait FlowingFluid: Send + Sync {
         state_id: BlockStateId,
         new_props: FlowingFluidProperties,
     ) {
-        let current_state_id = world.get_block_state_id(pos);
-        let target_fluid = self.get_effective_props(fluid, current_state_id);
-        if let Some(current_props) = target_fluid {
-            let current_level = i32::from(current_props.level.to_index()) + 1;
-            let new_level = i32::from(new_props.level.to_index()) + 1;
-            let current_is_source =
-                current_props.level == Level::L8 && current_props.falling == Falling::False;
-            let new_is_source = new_props.level == Level::L8 && new_props.falling == Falling::False;
-
-            // Never overwrite a source with anything
-            if current_is_source {
-                return;
-            }
-
-            // Check for infinite source formation before quiescence checks
-            if !current_is_source && self.can_convert_to_source(world) {
-                let should_convert = self.check_infinite_source_formation(world, fluid, pos);
-
-                if should_convert {
-                    let source_props = self.get_source(fluid, false);
-                    let source_state_id = source_props.to_state_id(fluid);
-                    world.set_block_state(pos, source_state_id, BlockFlags::NOTIFY_ALL);
-
-                    // Sources don't need ticks
-                    return;
-                }
-            }
-
-            // If new is a source, always accept it
-            if new_is_source {
-                // Continue to set state below
-            } else if current_props.falling == new_props.falling {
-                // Same falling state - check level
-                if new_level <= current_level {
-                    return;
-                }
-            }
-        }
-
-        let mut event = BlockFromToEvent::new(*pos, *pos, state_id.to_block());
-        if let Some(server) = world.server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, &mut event);
-        }
-        if event.cancelled {
-            return;
-        }
-
-        let expected = if target_fluid.is_none() && !current_state_id.to_state().is_air() {
-            // The flow and the break must both be approved before replacing the block.
-            if world
-                .break_block_if_current(pos, None, BlockFlags::NOTIFY_ALL, Some(current_state_id))
-                .is_none()
-            {
-                return;
-            }
-            BlockStateId::AIR
-        } else {
-            current_state_id
-        };
-        if world
-            .set_block_state_if(pos, state_id, BlockFlags::NOTIFY_ALL, |current| {
-                current == expected
-            })
-            .is_none()
-        {
-            return;
-        }
-
-        // Check for infinite source formation after placing new fluid
-        if self.can_convert_to_source(world) {
-            let should_convert = self.check_infinite_source_formation(world, fluid, pos);
-
-            if should_convert {
-                let source_props = self.get_source(fluid, false);
-                let source_state_id = source_props.to_state_id(fluid);
-                world.set_block_state(pos, source_state_id, BlockFlags::NOTIFY_ALL);
-
-                // Sources don't need ticks
-                return;
-            }
-        }
-
-        // Only schedule tick if not a source
-        let is_source = new_props.level == Level::L8 && new_props.falling == Falling::False;
-
-        if !is_source {
-            let tick_delay = self.get_flow_speed(world);
-            world.schedule_fluid_tick(fluid, *pos, tick_delay, TickPriority::Normal);
-        }
+        apply_spread_from(self, world, fluid, *pos, pos, state_id, new_props);
     }
 
     /// Checks if infinite source formation conditions are met.
@@ -531,29 +383,215 @@ pub trait FlowingFluid: Send + Sync {
         block_pos: &BlockPos,
         props: &FlowingFluidProperties,
     ) {
-        let drop_off = self.get_level_decrease_per_block(world);
-        let current_level = i32::from(props.level.to_index()) + 1;
-        let effective_level = if props.falling == Falling::True {
-            7
-        } else {
-            current_level - drop_off
-        };
+        flow_to_sides_with(self, world, fluid, block_pos, props, |target, state| {
+            self.spread_to(world, fluid, target, state);
+        });
+    }
+}
 
-        if effective_level <= 0 {
+fn prepare_scheduled_fluid(
+    behavior: &(impl FlowingFluid + ?Sized),
+    world: &Arc<World>,
+    fluid: &Fluid,
+    pos: &BlockPos,
+) -> Option<FlowingFluidProperties> {
+    let state = world.get_block_state_id(pos);
+    if !behavior.has_fluid_at(fluid, state) {
+        return None;
+    }
+
+    let props = behavior.get_effective_props(fluid, state)?;
+    let source = props.level == Level::L8 && props.falling != Falling::True;
+    if source || state.to_block().is_waterlogged(state) {
+        return Some(props);
+    }
+
+    let Some(updated) = behavior.get_new_liquid(world, fluid, pos) else {
+        world.set_block_state(pos, Block::AIR.default_state.id, BlockFlags::NOTIFY_ALL);
+        return None;
+    };
+
+    let next_state = updated.to_state_id(fluid);
+    if next_state != state {
+        world.set_block_state(pos, next_state, BlockFlags::NOTIFY_ALL);
+        let delay = behavior.get_flow_speed(world);
+        world.schedule_fluid_tick(fluid, *pos, delay, TickPriority::Normal);
+    }
+    Some(updated)
+}
+
+fn try_flow_with(
+    behavior: &(impl FlowingFluid + ?Sized),
+    world: &Arc<World>,
+    fluid: &Fluid,
+    pos: &BlockPos,
+    props: &FlowingFluidProperties,
+    spread_down: impl FnOnce(&BlockPos, BlockStateId),
+    spread_sides: impl FnOnce(),
+) {
+    let below = pos.down();
+    let below_state = world.get_block_state(&below);
+    if !physics::can_be_replaced(below_state, below_state.id.to_block(), fluid) {
+        spread_sides();
+        return;
+    }
+
+    let falling = behavior.get_flowing(fluid, Level::L8, true);
+    spread_down(&below, falling.to_state_id(fluid));
+
+    if props.level == Level::L8
+        && props.falling == Falling::False
+        && behavior.count_source_neighbors(world, fluid, pos) >= 3
+    {
+        spread_sides();
+    }
+}
+
+fn flow_to_sides_with(
+    behavior: &(impl FlowingFluid + ?Sized),
+    world: &Arc<World>,
+    fluid: &Fluid,
+    block_pos: &BlockPos,
+    props: &FlowingFluidProperties,
+    spread: impl Fn(&BlockPos, BlockStateId),
+) {
+    let drop_off = behavior.get_level_decrease_per_block(world);
+    let current_level = i32::from(props.level.to_index()) + 1;
+    let effective_level = if props.falling == Falling::True {
+        7
+    } else {
+        current_level - drop_off
+    };
+
+    if effective_level <= 0 {
+        return;
+    }
+
+    let plan = pathfinder::plan_spread(behavior, world, fluid, block_pos);
+    for direction in plan.unavailable.into_iter().flatten() {
+        world
+            .level
+            .defer_fluid_edge(*block_pos, direction, fluid.to_flowing());
+    }
+
+    for (direction, state_id) in plan.spread.into_iter().take(plan.count) {
+        let side_pos = block_pos.offset(direction.to_offset());
+
+        spread(&side_pos, state_id);
+    }
+}
+
+// Keep the public destination-only hooks available to native fluid implementations.
+pub(super) fn tick_builtin_fluid(
+    behavior: &impl FlowingFluid,
+    world: &Arc<World>,
+    fluid: &Fluid,
+    pos: &BlockPos,
+    spread: impl Fn(&BlockPos, BlockStateId),
+) {
+    if let Some(props) = prepare_scheduled_fluid(behavior, world, fluid, pos) {
+        try_flow_with(behavior, world, fluid, pos, &props, &spread, || {
+            flow_to_sides_with(behavior, world, fluid, pos, &props, &spread);
+        });
+    }
+}
+
+pub(super) fn apply_spread_from(
+    behavior: &(impl FlowingFluid + ?Sized),
+    world: &Arc<World>,
+    fluid: &Fluid,
+    source: BlockPos,
+    pos: &BlockPos,
+    state_id: BlockStateId,
+    new_props: FlowingFluidProperties,
+) {
+    let current_state_id = world.get_block_state_id(pos);
+    let target_fluid = behavior.get_effective_props(fluid, current_state_id);
+    if let Some(current_props) = target_fluid {
+        let current_level = i32::from(current_props.level.to_index()) + 1;
+        let new_level = i32::from(new_props.level.to_index()) + 1;
+        let current_is_source =
+            current_props.level == Level::L8 && current_props.falling == Falling::False;
+        let new_is_source = new_props.level == Level::L8 && new_props.falling == Falling::False;
+
+        // Never overwrite a source with anything
+        if current_is_source {
             return;
         }
 
-        let plan = pathfinder::plan_spread(self, world, fluid, block_pos);
-        for direction in plan.unavailable.into_iter().flatten() {
-            world
-                .level
-                .defer_fluid_edge(*block_pos, direction, fluid.to_flowing());
+        // Check for infinite source formation before quiescence checks
+        if !current_is_source && behavior.can_convert_to_source(world) {
+            let should_convert = behavior.check_infinite_source_formation(world, fluid, pos);
+
+            if should_convert {
+                let source_props = behavior.get_source(fluid, false);
+                let source_state_id = source_props.to_state_id(fluid);
+                world.set_block_state(pos, source_state_id, BlockFlags::NOTIFY_ALL);
+
+                // Sources don't need ticks
+                return;
+            }
         }
 
-        for (direction, state_id) in plan.spread.into_iter().take(plan.count) {
-            let side_pos = block_pos.offset(direction.to_offset());
-
-            self.spread_to(world, fluid, &side_pos, state_id);
+        // If new is a source, always accept it
+        if new_is_source {
+            // Continue to set state below
+        } else if current_props.falling == new_props.falling {
+            // Same falling state - check level
+            if new_level <= current_level {
+                return;
+            }
         }
+    }
+
+    let mut event = BlockFromToEvent::new(source, *pos, state_id.to_block());
+    if let Some(server) = world.server.upgrade() {
+        server.plugin_manager.fire_blocking(&server, &mut event);
+    }
+    if event.cancelled {
+        return;
+    }
+
+    let expected = if target_fluid.is_none() && !current_state_id.to_state().is_air() {
+        // The flow and the break must both be approved before replacing the block.
+        if world
+            .break_block_if_current(pos, None, BlockFlags::NOTIFY_ALL, Some(current_state_id))
+            .is_none()
+        {
+            return;
+        }
+        BlockStateId::AIR
+    } else {
+        current_state_id
+    };
+    if world
+        .set_block_state_if(pos, state_id, BlockFlags::NOTIFY_ALL, |current| {
+            current == expected
+        })
+        .is_none()
+    {
+        return;
+    }
+
+    // Check for infinite source formation after placing new fluid
+    if behavior.can_convert_to_source(world) {
+        let should_convert = behavior.check_infinite_source_formation(world, fluid, pos);
+
+        if should_convert {
+            let source_props = behavior.get_source(fluid, false);
+            let source_state_id = source_props.to_state_id(fluid);
+            world.set_block_state(pos, source_state_id, BlockFlags::NOTIFY_ALL);
+
+            // Sources don't need ticks
+            return;
+        }
+    }
+
+    // Only schedule tick if not a source
+    let is_source = new_props.level == Level::L8 && new_props.falling == Falling::False;
+
+    if !is_source {
+        let tick_delay = behavior.get_flow_speed(world);
+        world.schedule_fluid_tick(fluid, *pos, tick_delay, TickPriority::Normal);
     }
 }

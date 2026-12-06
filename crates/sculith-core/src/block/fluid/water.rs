@@ -1,5 +1,8 @@
 use super::{
-    flowing_trait::{FlowingFluid, isolated_falling_plan, regional_fluid_neighbor_is_inert},
+    flowing_trait::{
+        FlowingFluid, FlowingFluidProperties, apply_spread_from, isolated_falling_plan,
+        regional_fluid_neighbor_is_inert, tick_builtin_fluid,
+    },
     pathfinder, physics,
 };
 use crate::{
@@ -138,7 +141,11 @@ impl FluidBehaviour for FlowingWater {
     }
 
     fn on_scheduled_tick(&self, world: &Arc<World>, _fluid: &Fluid, block_pos: &BlockPos) {
-        Self.on_scheduled_tick_internal(world, &Fluid::FLOWING_WATER, block_pos);
+        let fluid = &Fluid::FLOWING_WATER;
+        tick_builtin_fluid(self, world, fluid, block_pos, |target, state| {
+            let props = FlowingFluidProperties::from_state_id(state, fluid);
+            apply_spread_from(self, world, fluid, *block_pos, target, state, props);
+        });
     }
 
     fn on_neighbor_update(

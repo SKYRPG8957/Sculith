@@ -1,4 +1,6 @@
-use super::flowing_trait::{FlowingFluid, isolated_falling_plan};
+use super::flowing_trait::{
+    FlowingFluid, apply_spread_from, isolated_falling_plan, tick_builtin_fluid,
+};
 use crate::{
     block::{
         FluidMetadata,
@@ -30,6 +32,35 @@ impl FluidMetadata for FlowingLava {
 }
 
 impl FlowingLava {
+    fn spread_from(
+        &self,
+        world: &Arc<World>,
+        fluid: &Fluid,
+        source: BlockPos,
+        pos: &BlockPos,
+        state_id: BlockStateId,
+    ) {
+        let new_props = FlowingFluidProperties::from_state_id(state_id, fluid);
+        let current_state_id = world.get_block_state_id(pos);
+        let block = Block::from_state_id(current_state_id);
+
+        if new_props.level == Level::L8 && new_props.falling == Falling::True {
+            // Stone creation when lava meets water
+            if block == &Block::WATER {
+                world.set_block_state(pos, Block::STONE.default_state.id, BlockFlags::NOTIFY_ALL);
+                world.sync_world_event(WorldEvent::LavaFizz, *pos, 0);
+                return;
+            }
+        }
+
+        // Don't flow into waterlogged blocks
+        if block.is_waterlogged(current_state_id) {
+            return;
+        }
+
+        apply_spread_from(self, world, fluid, source, pos, state_id, new_props);
+    }
+
     pub(crate) fn regional_lava_tick(
         world: &World,
         position: BlockPos,
@@ -193,7 +224,10 @@ impl FluidBehaviour for FlowingLava {
     }
 
     fn on_scheduled_tick(&self, world: &Arc<World>, _fluid: &Fluid, block_pos: &BlockPos) {
-        Self.on_scheduled_tick_internal(world, &Fluid::FLOWING_LAVA, block_pos);
+        let fluid = &Fluid::FLOWING_LAVA;
+        tick_builtin_fluid(self, world, fluid, block_pos, |target, state| {
+            self.spread_from(world, fluid, *block_pos, target, state);
+        });
     }
 
     fn on_neighbor_update(
@@ -299,25 +333,6 @@ impl FlowingFluid for FlowingLava {
     }
 
     fn spread_to(&self, world: &Arc<World>, fluid: &Fluid, pos: &BlockPos, state_id: BlockStateId) {
-        let new_props = FlowingFluidProperties::from_state_id(state_id, fluid);
-        let current_state_id = world.get_block_state_id(pos);
-        let block = Block::from_state_id(current_state_id);
-
-        if new_props.level == Level::L8 && new_props.falling == Falling::True {
-            // Stone creation when lava meets water
-            if block == &Block::WATER {
-                world.set_block_state(pos, Block::STONE.default_state.id, BlockFlags::NOTIFY_ALL);
-                world.sync_world_event(WorldEvent::LavaFizz, *pos, 0);
-                return;
-            }
-        }
-
-        // Don't flow into waterlogged blocks
-        if block.is_waterlogged(current_state_id) {
-            return;
-        }
-
-        // Delegate quiescence, replacement and scheduling to the shared helper
-        self.apply_spread(world, fluid, pos, state_id, new_props);
+        self.spread_from(world, fluid, *pos, pos, state_id);
     }
 }
