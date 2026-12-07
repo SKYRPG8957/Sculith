@@ -22,10 +22,41 @@ if ((Test-Path -LiteralPath $finalArchive) -or (Test-Path -LiteralPath $finalChe
     throw "Package already exists at $finalArchive"
 }
 
+function Remove-TemporaryDirectory([string] $Path, [bool] $SuppressError) {
+    $attempts = 12
+    for ($attempt = 1; $attempt -le $attempts; $attempt++) {
+        try {
+            if (Test-Path -LiteralPath $Path -ErrorAction Stop) {
+                Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop
+            }
+            return
+        }
+        catch {
+            $errorException = $_.Exception
+            if ($errorException -is [Management.Automation.ActionPreferenceStopException] -and
+                $null -ne $errorException.ErrorRecord) {
+                $errorException = $errorException.ErrorRecord.Exception
+            }
+            $transient = $errorException -is [IO.IOException] -or
+                $errorException -is [UnauthorizedAccessException]
+            if ($transient -and $attempt -lt $attempts) {
+                Start-Sleep -Milliseconds 500
+                continue
+            }
+            if ($SuppressError) {
+                Write-Warning "Could not clean up temporary directory '$Path'. $($errorException.Message)"
+                return
+            }
+            throw
+        }
+    }
+}
+
 $work = Join-Path ([IO.Path]::GetTempPath()) "sculith-package-$([guid]::NewGuid())"
 $files = Join-Path $work 'files'
 $archive = Join-Path $work $name
 New-Item -ItemType Directory -Path $files -Force | Out-Null
+$failed = $false
 try {
     Copy-Item -LiteralPath $binary.FullName -Destination (Join-Path $files 'sculith.exe')
     foreach ($notice in @('LICENSE', 'UPSTREAM.md', 'assets/NOTICE.md')) {
@@ -59,6 +90,10 @@ Install and update guide https://github.com/SKYRPG8957/Sculith/blob/$Revision/do
     Move-Item -LiteralPath "$archive.sha256" -Destination $finalChecksum
     Write-Output "Verified package $finalArchive"
 }
+catch {
+    $failed = $true
+    throw
+}
 finally {
-    Remove-Item -LiteralPath $work -Recurse -Force
+    Remove-TemporaryDirectory $work $failed
 }

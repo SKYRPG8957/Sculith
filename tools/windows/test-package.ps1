@@ -187,9 +187,40 @@ function Test-ServerSmoke([string] $Executable, [string] $Arguments, [string] $D
     }
 }
 
+function Remove-TemporaryDirectory([string] $Path, [bool] $SuppressError) {
+    $attempts = 12
+    for ($attempt = 1; $attempt -le $attempts; $attempt++) {
+        try {
+            if (Test-Path -LiteralPath $Path -ErrorAction Stop) {
+                Remove-Item -LiteralPath $Path -Recurse -Force -ErrorAction Stop
+            }
+            return
+        }
+        catch {
+            $errorException = $_.Exception
+            if ($errorException -is [Management.Automation.ActionPreferenceStopException] -and
+                $null -ne $errorException.ErrorRecord) {
+                $errorException = $errorException.ErrorRecord.Exception
+            }
+            $transient = $errorException -is [IO.IOException] -or
+                $errorException -is [UnauthorizedAccessException]
+            if ($transient -and $attempt -lt $attempts) {
+                Start-Sleep -Milliseconds 500
+                continue
+            }
+            if ($SuppressError) {
+                Write-Warning "Could not clean up temporary directory '$Path'. $($errorException.Message)"
+                return
+            }
+            throw
+        }
+    }
+}
+
 $archive = (Resolve-Path -LiteralPath $ArchivePath).Path
 $work = Join-Path ([IO.Path]::GetTempPath()) "sculith package smoke $([guid]::NewGuid())"
 New-Item -ItemType Directory -Path $work | Out-Null
+$failed = $false
 try {
     $settings = Join-Path $work 'settings'
     Expand-Archive -LiteralPath $archive -DestinationPath $settings
@@ -299,6 +330,10 @@ update-checks=false
 
     Write-Output "Windows package smoke passed for $Revision. Direct launch, settings, update, listeners, and shutdown verified."
 }
+catch {
+    $failed = $true
+    throw
+}
 finally {
-    Remove-Item -LiteralPath $work -Recurse -Force
+    Remove-TemporaryDirectory $work $failed
 }
