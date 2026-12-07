@@ -1643,6 +1643,7 @@ impl BedrockClient {
         if !self.is_closed() {
             error!("Failed to add packet to the outgoing packet queue for client: {err}");
         }
+        drop(err);
     }
 
     fn queue_extra_packets(&self, extras: Vec<Bytes>) -> bool {
