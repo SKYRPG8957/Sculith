@@ -433,14 +433,13 @@ mod tests {
         let channel = "sculith:compression_fixture";
         let version = JavaMinecraftVersion::V_26_3;
         let prefix_len = serialize_packet(&CCustomPayload::new(channel, &[]), &version)?.len();
+        let sizes_and_seeds: [(usize, u64); 2] =
+            [(4096, 0x243f_6a88_85a3_08d3), (8192, 0x1319_8a2e_0370_7344)];
         for level in [4, 6] {
             let mut encoder = TCPNetworkEncoder::new(tokio::io::sink());
             encoder.set_compression((256, level));
             let mut encoded = Vec::new();
-            for (size, mut seed) in [
-                (4096, 0x243f_6a88_85a3_08d3_u64),
-                (8192, 0x1319_8a2e_0370_7344),
-            ] {
+            for (size, mut seed) in sizes_and_seeds {
                 let payload: Vec<_> = (prefix_len..size)
                     .map(|_| {
                         seed ^= seed << 13;
