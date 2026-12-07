@@ -45,11 +45,12 @@ pub(super) fn next_deadline(deadline: Instant, now: Instant, period: Duration) -
     }
 
     // Skip missed starts while keeping the owner's original cadence.
+    let period_nanos = period.as_nanos();
     let phase = elapsed
         .as_nanos()
-        .checked_rem(period.as_nanos())
+        .checked_rem(period_nanos)
         .unwrap_or_default();
-    now + (period - Duration::from_nanos_u128(phase))
+    now + Duration::from_nanos_u128(period_nanos - phase)
 }
 
 pub(super) struct RegionPermit(Arc<AtomicBool>);
