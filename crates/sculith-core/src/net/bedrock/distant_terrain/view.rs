@@ -79,7 +79,9 @@ impl View {
             let pz = z.div_euclid(2) * 2;
             // A parent and all four children use the same distance at tier boundaries.
             let d = (self.center.0 - px).abs().max((self.center.1 - pz).abs());
-            if d > 4 * radius || near.is_within_distance(x, z) {
+            if d > 4 * radius
+                || crate::world::chunker::bedrock_column_in_view(near, Vector2::new(x, z))
+            {
                 continue;
             }
             if d <= radius * 3 / 2 {

@@ -427,17 +427,14 @@ impl ChunkSender {
     fn collect_sorted_candidates(
         &self,
         loaded: impl Fn(Vector2<i32>) -> Option<SyncChunk>,
+        in_view: impl Fn(Vector2<i32>) -> bool,
         center: Vector2<i32>,
         view: Cylindrical,
         max_chunks: usize,
     ) -> Vec<PreparedChunk> {
         let quota_limit = (self.send_quota.floor() as usize).min(max_chunks);
         let mut ready = Vec::with_capacity(quota_limit);
-        let load_visible = |pos: Vector2<i32>| {
-            view.is_within_distance(pos.x, pos.y)
-                .then(|| loaded(pos))
-                .flatten()
-        };
+        let load_visible = |pos: Vector2<i32>| in_view(pos).then(|| loaded(pos)).flatten();
 
         // If pending_chunks is small, sorting it directly avoids scanning offsets.
         if self.pending_chunks.len() <= 16 {
@@ -465,14 +462,13 @@ impl ChunkSender {
             let scan_distance = NonZero::new(view.view_distance.get().min(MAX_VIEW_DISTANCE))
                 .unwrap_or(view.view_distance);
             let scan = Cylindrical::new(center, scan_distance);
-            let same_center = center == view.center;
             for pos in scan.all_chunks_within() {
                 if ready.len() >= quota_limit {
                     break;
                 }
 
                 if self.pending_chunks.contains(&pos)
-                    && (same_center || view.is_within_distance(pos.x, pos.y))
+                    && in_view(pos)
                     && let Some(chunk) = loaded(pos)
                 {
                     ready.push(PreparedChunk {
@@ -532,12 +528,44 @@ impl ChunkSender {
         version: JavaMinecraftVersion,
         max_chunks: usize,
     ) -> Option<PreparedBatch> {
-        self.prepare_batch_with(player_chunk, view, epoch, version, max_chunks, |pos| {
-            level
-                .loaded_chunks
-                .get(&pos)
-                .map(|chunk| chunk.value().clone())
-        })
+        self.prepare_batch_with(
+            player_chunk,
+            view,
+            epoch,
+            version,
+            max_chunks,
+            |pos| view.is_within_distance(pos.x, pos.y),
+            |pos| {
+                level
+                    .loaded_chunks
+                    .get(&pos)
+                    .map(|chunk| chunk.value().clone())
+            },
+        )
+    }
+
+    pub(crate) fn prepare_bedrock_batch(
+        &mut self,
+        level: &Level,
+        player_chunk: Vector2<i32>,
+        view: Cylindrical,
+        epoch: u32,
+        max_chunks: usize,
+    ) -> Option<PreparedBatch> {
+        self.prepare_batch_with(
+            player_chunk,
+            view,
+            epoch,
+            JavaMinecraftVersion::V_1_20_2,
+            max_chunks,
+            |pos| crate::world::chunker::bedrock_column_in_view(view, pos),
+            |pos| {
+                level
+                    .loaded_chunks
+                    .get(&pos)
+                    .map(|chunk| chunk.value().clone())
+            },
+        )
     }
 
     pub(crate) fn prepare_regional_bedrock_batch(
@@ -554,6 +582,7 @@ impl ChunkSender {
             epoch,
             JavaMinecraftVersion::V_1_20_2,
             max_chunks,
+            |pos| crate::world::chunker::bedrock_column_in_view(view, pos),
             |pos| {
                 level
                     .loaded_chunks
@@ -564,6 +593,7 @@ impl ChunkSender {
         )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn prepare_batch_with(
         &mut self,
         player_chunk: Vector2<i32>,
@@ -571,6 +601,7 @@ impl ChunkSender {
         epoch: u32,
         version: JavaMinecraftVersion,
         max_chunks: usize,
+        in_view: impl Fn(Vector2<i32>) -> bool,
         loaded: impl Fn(Vector2<i32>) -> Option<SyncChunk>,
     ) -> Option<PreparedBatch> {
         self.batch_tick += 1;
@@ -590,7 +621,8 @@ impl ChunkSender {
             return None;
         }
 
-        let candidates = self.collect_sorted_candidates(loaded, player_chunk, view, max_chunks);
+        let candidates =
+            self.collect_sorted_candidates(loaded, in_view, player_chunk, view, max_chunks);
         if candidates.is_empty() {
             return None;
         }
@@ -1108,11 +1140,19 @@ mod tests {
             }
             let world_reads = std::cell::Cell::new(0);
             let batch = sender
-                .prepare_batch_with(center, view, 7, CURRENT_MC_VERSION, 2, |pos| {
-                    assert_eq!(pos, retained_edge);
-                    world_reads.set(world_reads.get() + 1);
-                    Some(ChunkData::empty_sync(pos.x, pos.y))
-                })
+                .prepare_batch_with(
+                    center,
+                    view,
+                    7,
+                    CURRENT_MC_VERSION,
+                    2,
+                    |pos| view.is_within_distance(pos.x, pos.y),
+                    |pos| {
+                        assert_eq!(pos, retained_edge);
+                        world_reads.set(world_reads.get() + 1);
+                        Some(ChunkData::empty_sync(pos.x, pos.y))
+                    },
+                )
                 .unwrap();
             assert_eq!(world_reads.get(), 1);
             assert_eq!(batch.chunks.len(), 1);
@@ -1135,25 +1175,91 @@ mod tests {
             }
 
             let probed = std::cell::RefCell::new(FxHashSet::default());
-            let missing =
-                sender.prepare_batch_with(center, view, 7, CURRENT_MC_VERSION, 2, |pos| {
+            let missing = sender.prepare_batch_with(
+                center,
+                view,
+                7,
+                CURRENT_MC_VERSION,
+                2,
+                |pos| view.is_within_distance(pos.x, pos.y),
+                |pos| {
                     assert_ne!(pos, departed);
                     assert!(
                         probed.borrow_mut().insert(pos),
                         "repeated lookup at {pos:?}"
                     );
                     None
-                });
+                },
+            );
             assert!(missing.is_none());
             assert_eq!(probed.into_inner().len(), sender.pending_chunks.len() - 1);
 
-            let ready = sender.prepare_batch_with(center, view, 7, CURRENT_MC_VERSION, 2, |pos| {
-                (pos == edge).then(|| ChunkData::empty_sync(pos.x, pos.y))
-            });
+            let ready = sender.prepare_batch_with(
+                center,
+                view,
+                7,
+                CURRENT_MC_VERSION,
+                2,
+                |pos| view.is_within_distance(pos.x, pos.y),
+                |pos| (pos == edge).then(|| ChunkData::empty_sync(pos.x, pos.y)),
+            );
             assert!(ready.is_some_and(|batch| {
                 batch.chunks.len() == 1 && batch.chunks[0].position == edge
             }));
         }
+    }
+
+    #[test]
+    fn bedrock_candidate_selection_excludes_lut_padded_columns() {
+        let view = Cylindrical::new(Vector2::new(0, 0), NonZero::new(16).unwrap());
+        let mut sender = ChunkSender::new();
+        for pos in view.all_chunks_within() {
+            sender.enqueue_chunk(pos);
+        }
+        assert!(sender.pending_chunks.len() > 797);
+
+        let batch = sender
+            .prepare_batch_with(
+                view.center,
+                view,
+                7,
+                JavaMinecraftVersion::V_1_20_2,
+                usize::MAX,
+                |pos| crate::world::chunker::bedrock_column_in_view(view, pos),
+                |pos| Some(ChunkData::empty_sync(pos.x, pos.y)),
+            )
+            .unwrap();
+        assert!(batch.chunks.len() <= 797);
+        for chunk in &batch.chunks {
+            assert!(crate::world::chunker::bedrock_column_in_view(
+                view,
+                chunk.position
+            ));
+        }
+
+        // Verify all 797 exact columns are selectable without admitting padded perimeter chunks.
+        let mut sender_full = ChunkSender::new();
+        for pos in view.all_chunks_within() {
+            sender_full.enqueue_chunk(pos);
+        }
+        let probed = std::cell::RefCell::new(FxHashSet::default());
+        assert!(
+            sender_full
+                .prepare_batch_with(
+                    view.center,
+                    view,
+                    7,
+                    JavaMinecraftVersion::V_1_20_2,
+                    usize::MAX,
+                    |pos| crate::world::chunker::bedrock_column_in_view(view, pos),
+                    |pos| {
+                        probed.borrow_mut().insert(pos);
+                        None
+                    },
+                )
+                .is_none()
+        );
+        assert_eq!(probed.into_inner().len(), 797);
     }
 
     #[test]

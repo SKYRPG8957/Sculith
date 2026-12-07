@@ -18,10 +18,7 @@ use crate::{
         EntityBase,
         player::{HeldChunkTickets, Player},
     },
-    net::{
-        ChunkSender, ClientPlatform,
-        bedrock::{BedrockClient, distant_terrain::DistantTerrain},
-    },
+    net::{ChunkSender, ClientPlatform, bedrock::BedrockClient},
     server::Server,
     world::World,
 };
@@ -79,47 +76,23 @@ pub fn is_within_chebyshev_distance(
     (target.x - center.x).abs().max((target.y - center.y).abs()) <= distance
 }
 
-// Crossing a chunk boundary by one block must not evict the far edge of a Bedrock view.
-// Two extra chunks cover a one-chunk displacement on both axes.
-fn bedrock_view(old: Cylindrical, pos: BlockPos, distance: NonZero<u8>) -> Cylindrical {
-    let actual = pos.chunk_position();
-    let radius = distance.get();
-    if !(4..=sculith_data::chunk_view_lut::MAX_VIEW_DISTANCE - 2).contains(&radius) {
-        return Cylindrical::new(actual, distance);
-    }
-    let retained_radius = distance.saturating_add(2);
-    let center = old.center;
-    if old.view_distance == retained_radius
-        && (i64::from(pos.0.x) - (i64::from(center.x) * 16 + 8)).abs() <= 16
-        && (i64::from(pos.0.z) - (i64::from(center.y) * 16 + 8)).abs() <= 16
-    {
-        return old;
-    }
-    Cylindrical::new(actual, retained_radius)
+const fn bedrock_view(pos: BlockPos, distance: NonZero<u8>) -> Cylindrical {
+    Cylindrical::new(pos.chunk_position(), distance)
 }
 
 pub(crate) fn bedrock_view_is_current(player: &Player, published: Cylindrical) -> bool {
     let pos = player.get_entity().block_pos.load();
-    bedrock_view(published, pos, get_view_distance(player)) == published
-}
-
-pub(crate) fn uses_exact_bedrock_view(client: &BedrockClient, server: &Server) -> bool {
-    client.is_current_protocol() && !DistantTerrain::enabled(server)
+    bedrock_view(pos, get_view_distance(player)) == published
 }
 
 pub(crate) fn bedrock_column_in_view(view: Cylindrical, pos: Vector2<i32>) -> bool {
-    let radius = view.view_distance.get();
-    // At the two largest published radii a retained and an unpadded view
-    // share the same representation. Keep their existing coverage.
-    if !(6..=sculith_data::chunk_view_lut::MAX_VIEW_DISTANCE - 2).contains(&radius) {
-        return view.is_within_distance(pos.x, pos.y);
+    let radius = NonZero::<i64>::from(view.view_distance).get();
+    if radius <= 1 {
+        return false;
     }
-    // The anchor can retain any of the nine adjacent centers. Their union
-    // increases the cylinder's per-axis padding from two chunks to three.
-    let x = ((i64::from(pos.x) - i64::from(view.center.x)).abs() - 3).max(0);
-    let z = ((i64::from(pos.y) - i64::from(view.center.y)).abs() - 3).max(0);
-    let requested = i64::from(radius - 2);
-    x < requested && z < requested && x * x + z * z < requested * requested
+    let dx = i64::from(pos.x) - i64::from(view.center.x);
+    let dz = i64::from(pos.y) - i64::from(view.center.y);
+    dx * dx + dz * dz <= radius * radius
 }
 
 struct TerrainDemand {
@@ -142,6 +115,22 @@ fn bedrock_terrain_demand(old: Option<Cylindrical>, view: Cylindrical) -> Terrai
             .filter(|&pos| !bedrock_column_in_view(view, pos))
             .collect(),
     }
+}
+
+fn bedrock_update_demand(
+    registered: Option<Cylindrical>,
+    next: Cylindrical,
+    already_registered: bool,
+    previous_published: bool,
+) -> TerrainDemand {
+    let mut demand =
+        bedrock_terrain_demand(if already_registered { None } else { registered }, next);
+    // A prior view whose publisher failed to enqueue skipped loading its new
+    // columns, so recompute the full loading set before republishing.
+    if registered.is_some() && !already_registered && !previous_published {
+        demand.loading = bedrock_terrain_demand(None, next).loading;
+    }
+    demand
 }
 
 fn desired_chunk_tickets(
@@ -271,7 +260,7 @@ pub(crate) fn try_advance_bedrock_view(
     let pos = player.get_entity().block_pos.load();
     let actual = pos.chunk_position();
     let distance = get_view_distance(player);
-    let view = bedrock_view(old, pos, distance);
+    let view = bedrock_view(pos, distance);
     let next = desired_chunk_tickets(player, world, view, actual);
     if old == view && *held == next {
         world.entity_tracker.try_mark_player_position(player)?;
@@ -281,10 +270,10 @@ pub(crate) fn try_advance_bedrock_view(
     if !client.chunk_view_published()
         || *held != desired_chunk_tickets(player, world, old, from.chunk_position())
         || next.simulation.is_none()
-        || !old.is_within_distance(actual.x, actual.y)
+        || !bedrock_column_in_view(old, actual)
         || (old != view
             && (!player.has_stable_world_membership()
-                || bedrock_view(old, from, distance) != old
+                || bedrock_view(from, distance) != old
                 || !is_within_chebyshev_distance(old.center, view.center, 1)))
     {
         return None;
@@ -301,9 +290,7 @@ pub(crate) fn try_advance_bedrock_view(
     }
 
     let mut publisher = Vec::new();
-    bedrock_view_packet(view, pos, distance)
-        .write(&mut publisher)
-        .ok()?;
+    bedrock_view_packet(view, pos).write(&mut publisher).ok()?;
     // Terrain and LOD commit under the sender lock. Keep the old view intact
     // until the queue accepts the publisher, then install its frontier.
     if !client.is_current_protocol()
@@ -320,19 +307,12 @@ pub(crate) fn try_advance_bedrock_view(
     let entered: Vec<_> = entered.collect();
     let departed: Vec<_> = departed.collect();
     let changes = EntityChunkWatchChanges::register(world, &entered, &departed);
-    let demand = world
-        .server
-        .upgrade()
-        .filter(|server| uses_exact_bedrock_view(client, server))
-        .map(|_| bedrock_terrain_demand(Some(old), view));
-    let (entered, departed) = demand.as_ref().map_or((&entered, &departed), |demand| {
-        (&demand.loading, &demand.unloading)
-    });
-    for &pos in departed {
+    let demand = bedrock_terrain_demand(Some(old), view);
+    for &pos in &demand.unloading {
         sender.unload_chunk(&player.client, pos);
     }
-    client.forget_terrain_loads(departed);
-    for &pos in entered {
+    client.forget_terrain_loads(&demand.unloading);
+    for &pos in &demand.loading {
         sender.enqueue_chunk(pos);
     }
     replace_chunk_tickets(&mut loading, &mut held, next);
@@ -365,29 +345,33 @@ pub fn update_position(player: &Arc<Player>) {
     let actual = entity.chunk_pos.load();
     let distance = get_view_distance(player);
     let pos = entity.block_pos.load();
-    let old_cylindrical = player.watched_section.load();
     let new_cylindrical = match player.client.as_ref() {
         ClientPlatform::Java(_) => Cylindrical::new(actual, distance),
-        ClientPlatform::Bedrock(_) => bedrock_view(old_cylindrical, pos, distance),
+        ClientPlatform::Bedrock(_) => bedrock_view(pos, distance),
     };
     update_chunk_tickets(player, &world, new_cylindrical, actual);
     // Vanilla `ChunkMap.move` re-pairs on every move, including within one view.
     world.entity_tracker.update_player_position(player, &world);
-    if *registered == Some(new_cylindrical) {
+    let previous_published = player
+        .client
+        .bedrock()
+        .is_none_or(|client| client.chunk_view_published());
+    let already_registered = *registered == Some(new_cylindrical);
+    if already_registered && previous_published {
         return;
     }
     let publication = player
         .client
         .bedrock()
         .map(|client| (client, client.begin_chunk_view()));
-    let demand = publication
-        .filter(|(client, _)| {
-            world
-                .server
-                .upgrade()
-                .is_some_and(|server| uses_exact_bedrock_view(client, &server))
-        })
-        .map(|_| bedrock_terrain_demand(*registered, new_cylindrical));
+    let demand = publication.map(|_| {
+        bedrock_update_demand(
+            *registered,
+            new_cylindrical,
+            already_registered,
+            previous_published,
+        )
+    });
     let (loading_chunks, mut unloading_chunks) = registered.map_or_else(
         || (new_cylindrical.all_chunks_within().collect(), Vec::new()),
         |old| {
@@ -396,11 +380,7 @@ pub fn update_position(player: &Arc<Player>) {
         },
     );
     let changes = EntityChunkWatchChanges::register(&world, &loading_chunks, &unloading_chunks);
-    let bedrock_unloading = publication.map(|_| {
-        demand
-            .as_ref()
-            .map_or(unloading_chunks.as_slice(), |demand| &demand.unloading)
-    });
+    let bedrock_unloading = demand.as_ref().map(|demand| demand.unloading.as_slice());
     install_watched_section(player, new_cylindrical, bedrock_unloading);
     *registered = Some(new_cylindrical);
     drop(registered);
@@ -414,9 +394,7 @@ pub fn update_position(player: &Arc<Player>) {
             });
             false
         }
-        ClientPlatform::Bedrock(client) => {
-            queue_bedrock_view(client, new_cylindrical, pos, distance)
-        }
+        ClientPlatform::Bedrock(client) => queue_bedrock_view(client, new_cylindrical, pos),
     };
     let java_unloads = {
         let mut sender = player
@@ -430,11 +408,15 @@ pub fn update_position(player: &Arc<Player>) {
             unloading_chunks.retain(|&pos| sender.retire_chunk(pos));
             unloading_chunks
         });
-        if let Some(demand) = &demand {
-            enqueue_current_bedrock_columns(player, &world, &mut sender, &demand.loading);
-        } else {
-            for &pos in &loading_chunks {
-                sender.enqueue_chunk(pos);
+        match &demand {
+            Some(demand) if publisher_queued => {
+                enqueue_current_bedrock_columns(player, &world, &mut sender, &demand.loading);
+            }
+            Some(_) => {}
+            None => {
+                for &pos in &loading_chunks {
+                    sender.enqueue_chunk(pos);
+                }
             }
         }
         if publisher_queued && let Some((client, revision)) = publication {
@@ -525,27 +507,14 @@ fn queue_java_chunk_unloads(player: &Player, world: &World, unloading: &[Vector2
     }
 }
 
-fn queue_bedrock_view(
-    client: &BedrockClient,
-    view: Cylindrical,
-    pos: BlockPos,
-    distance: NonZero<u8>,
-) -> bool {
+fn queue_bedrock_view(client: &BedrockClient, view: Cylindrical, pos: BlockPos) -> bool {
     client
-        .serialize_packet(&bedrock_view_packet(view, pos, distance))
+        .serialize_packet(&bedrock_view_packet(view, pos))
         .is_ok_and(|data| client.try_enqueue_packet_data(data))
 }
 
-fn bedrock_view_packet(
-    view: Cylindrical,
-    pos: BlockPos,
-    distance: NonZero<u8>,
-) -> CNetworkChunkPublisherUpdate {
-    let origin = if view.view_distance == distance {
-        pos
-    } else {
-        BlockPos::new(view.center.x * 16 + 8, pos.0.y, view.center.y * 16 + 8)
-    };
+fn bedrock_view_packet(view: Cylindrical, pos: BlockPos) -> CNetworkChunkPublisherUpdate {
+    let origin = BlockPos::new(view.center.x * 16 + 8, pos.0.y, view.center.y * 16 + 8);
     CNetworkChunkPublisherUpdate::new(origin, u32::from(view.view_distance.get()) * 16)
 }
 
@@ -554,42 +523,140 @@ mod tests {
     use super::*;
     use std::collections::HashSet;
 
+    fn assert_inside_published_circle(packet: &CNetworkChunkPublisherUpdate, chunk: Vector2<i32>) {
+        let radius = i64::from(packet.new_radius.0);
+        let pub_x = i64::from(packet.pos_for_view.0.x);
+        let pub_z = i64::from(packet.pos_for_view.0.z);
+
+        let cx = i64::from(chunk.x) * 16 + 8;
+        let cz = i64::from(chunk.y) * 16 + 8;
+        let center_dx = cx - pub_x;
+        let center_dz = cz - pub_z;
+        assert!(
+            center_dx * center_dx + center_dz * center_dz <= radius * radius,
+            "chunk {chunk:?} center ({cx}, {cz}) exceeds publisher ({pub_x}, {pub_z}) radius {radius}"
+        );
+
+        let min_x = i64::from(chunk.x) * 16;
+        let min_z = i64::from(chunk.y) * 16;
+        let near_dx = pub_x - pub_x.clamp(min_x, min_x + 16);
+        let near_dz = pub_z - pub_z.clamp(min_z, min_z + 16);
+        assert!(
+            near_dx * near_dx + near_dz * near_dz < radius * radius,
+            "chunk {chunk:?} nearest corner not strictly inside publisher ({pub_x}, {pub_z}) radius {radius}"
+        );
+    }
+
     #[test]
-    fn bedrock_full_columns_cover_every_retained_center() {
-        for radius in 4..=sculith_data::chunk_view_lut::MAX_VIEW_DISTANCE - 4 {
+    fn bedrock_columns_match_published_circle_across_all_radii() {
+        for radius in 2..=sculith_data::chunk_view_lut::MAX_VIEW_DISTANCE {
             let requested = NonZero::new(radius).unwrap();
             let center = Vector2::new(-8, -12);
-            let published = Cylindrical::new(center, requested.saturating_add(2));
+            let view = Cylindrical::new(center, requested);
+            let edge_pos = BlockPos::new(center.x * 16, 70, center.y * 16);
+            let packet = bedrock_view_packet(view, edge_pos);
+            assert_eq!(
+                packet.pos_for_view,
+                BlockPos::new(center.x * 16 + 8, 70, center.y * 16 + 8)
+            );
+            assert_eq!(packet.new_radius.0, u32::from(radius) * 16);
+
+            let lut: HashSet<_> = view.all_chunks_within().collect();
+            let r = i64::from(radius);
             let mut expected = HashSet::new();
-            for x in -1..=1 {
-                for z in -1..=1 {
-                    expected.extend(
-                        Cylindrical::new(center.add_raw(x, z), requested).all_chunks_within(),
-                    );
+            for dx in -r..=r {
+                for dz in -r..=r {
+                    if dx * dx + dz * dz <= r * r {
+                        expected.insert(Vector2::new(center.x + dx as i32, center.y + dz as i32));
+                    }
                 }
             }
-            let demand = bedrock_terrain_demand(None, published);
+
+            let demand = bedrock_terrain_demand(None, view);
             assert!(demand.unloading.is_empty());
-            assert_eq!(
-                demand.loading.iter().copied().collect::<HashSet<_>>(),
-                expected
-            );
-            assert_eq!(demand.loading.len(), expected.len());
-            if radius == 16 {
-                assert_eq!(demand.loading.len(), 1_201);
-                assert_eq!(published.all_chunks_within().len(), 1_301);
+            let loaded: HashSet<_> = demand.loading.iter().copied().collect();
+            assert_eq!(loaded.len(), demand.loading.len());
+            assert_eq!(loaded, expected);
+            assert!(loaded.iter().all(|pos| lut.contains(pos)));
+            for &pos in &demand.loading {
+                assert_inside_published_circle(&packet, pos);
+            }
+            if radius == 2 {
+                assert_eq!(demand.loading.len(), 13);
+            } else if radius == 16 {
+                assert_eq!(demand.loading.len(), 797);
             }
         }
     }
 
     #[test]
-    fn bedrock_recentering_retires_full_columns_even_when_the_prefetch_keeps_them() {
-        let published = NonZero::new(18).unwrap();
-        let old = Cylindrical::new(Vector2::new(0, 0), published);
-        let next = Cylindrical::new(Vector2::new(1, 0), published);
-        let edge = Vector2::new(-18, 0);
+    fn bedrock_continuous_travel_keeps_all_columns_inside_active_publisher() {
+        let requested = NonZero::new(16).unwrap();
+        let mut pos = BlockPos::new(103, 143, -27);
+        let mut view = bedrock_view(pos, requested);
+        let packet = bedrock_view_packet(view, pos);
+        let initial = bedrock_terrain_demand(None, view);
+        for &col in &initial.loading {
+            assert_inside_published_circle(&packet, col);
+        }
+        let mut client_held: HashSet<_> = initial.loading.into_iter().collect();
+
+        // Leg 1: move east 32 chunks continuously.
+        for _ in 0..32 {
+            pos.0.x += 16;
+            let next = bedrock_view(pos, requested);
+            let pkt = bedrock_view_packet(next, pos);
+            let demand = bedrock_terrain_demand(Some(view), next);
+            for &col in &demand.loading {
+                assert_inside_published_circle(&pkt, col);
+                assert!(client_held.insert(col));
+            }
+            for &col in &demand.unloading {
+                assert!(!bedrock_column_in_view(next, col));
+                client_held.remove(&col);
+            }
+            view = next;
+        }
+        assert_eq!(
+            client_held,
+            bedrock_terrain_demand(None, view)
+                .loading
+                .into_iter()
+                .collect::<HashSet<_>>()
+        );
+
+        // Leg 2: move southeast 20 chunks on both axes continuously.
+        for _ in 0..20 {
+            pos.0.x += 16;
+            pos.0.z += 16;
+            let next = bedrock_view(pos, requested);
+            let pkt = bedrock_view_packet(next, pos);
+            let demand = bedrock_terrain_demand(Some(view), next);
+            for &col in &demand.loading {
+                assert_inside_published_circle(&pkt, col);
+                assert!(client_held.insert(col));
+            }
+            for &col in &demand.unloading {
+                assert!(!bedrock_column_in_view(next, col));
+                client_held.remove(&col);
+            }
+            view = next;
+        }
+        let expected_final: HashSet<_> = bedrock_terrain_demand(None, view)
+            .loading
+            .into_iter()
+            .collect();
+        assert_eq!(client_held, expected_final);
+        assert_eq!(client_held.len(), 797);
+    }
+
+    #[test]
+    fn bedrock_recentering_retires_and_reloads_departed_columns() {
+        let radius = NonZero::new(16).unwrap();
+        let old = Cylindrical::new(Vector2::new(0, 0), radius);
+        let next = Cylindrical::new(Vector2::new(1, 0), radius);
+        let edge = Vector2::new(-16, 0);
         let shared = Vector2::new(0, 0);
-        assert!(next.is_within_distance(edge.x, edge.y));
         assert!(bedrock_column_in_view(old, edge));
         assert!(!bedrock_column_in_view(next, edge));
 
@@ -603,56 +670,18 @@ mod tests {
     }
 
     #[test]
-    fn bedrock_full_columns_keep_small_and_ambiguous_published_distances() {
-        let cap = sculith_data::chunk_view_lut::MAX_VIEW_DISTANCE;
-        for radius in [2, 3, cap - 1, cap] {
-            let view = Cylindrical::new(Vector2::new(0, 0), NonZero::new(radius).unwrap());
-            let demand = bedrock_terrain_demand(None, view);
-            assert!(view.all_chunks_within().eq(demand.loading));
-        }
-    }
-
-    #[test]
-    fn bedrock_boundary_movement_keeps_the_entire_requested_view() {
-        let empty = Cylindrical::new(Vector2::new(0, 0), NonZero::<u8>::MIN);
-        for radius in 4..=30 {
-            let requested = NonZero::new(radius).unwrap();
-            let anchored = bedrock_view(empty, BlockPos::new(0, 70, 0), requested);
-            assert_eq!(anchored.view_distance, requested.saturating_add(2));
-            for x in [-8, 0, 8, 16, 24] {
-                for z in [-8, 0, 8, 16, 24] {
-                    let pos = BlockPos::new(x, 70, z);
-                    let window = bedrock_view(anchored, pos, requested);
-                    assert_eq!(anchored.center, window.center);
-                    let actual = Cylindrical::new(pos.chunk_position(), requested);
-                    assert!(
-                        actual
-                            .all_chunks_within()
-                            .all(|p| window.is_within_distance(p.x, p.y))
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn bedrock_terrain_recenters_on_travel_teleport_or_radius_change() {
+    fn bedrock_terrain_recenters_on_move_teleport_or_radius_change() {
         let radius = NonZero::<u8>::new(16).unwrap();
-        let old = Cylindrical::new(Vector2::new(0, 0), radius.saturating_add(2));
-        let moved = bedrock_view(old, BlockPos::new(25, 70, 8), radius);
+        let start = bedrock_view(BlockPos::new(15, 70, 8), radius);
+        assert_eq!(start.center, Vector2::new(0, 0));
+        let moved = bedrock_view(BlockPos::new(16, 70, 8), radius);
         assert_eq!(moved.center, Vector2::new(1, 0));
-        assert_eq!(
-            bedrock_view(moved, BlockPos::new(23, 70, 8), radius).center,
-            moved.center
-        );
+        assert!(bedrock_view(BlockPos::new(31, 70, 8), radius) == moved);
+
         let far = BlockPos::new(-1025, 80, 1025);
-        assert_eq!(
-            bedrock_view(moved, far, radius).center,
-            far.chunk_position()
-        );
-        for r in [2, 3, 31, 32] {
+        for r in [2, 3, 16, 31, 32] {
             let requested = NonZero::new(r).unwrap();
-            let window = bedrock_view(old, far, requested);
+            let window = bedrock_view(far, requested);
             assert_eq!(window.center, far.chunk_position());
             assert_eq!(window.view_distance, requested);
         }

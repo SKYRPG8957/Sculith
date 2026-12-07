@@ -3580,7 +3580,7 @@ impl Player {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .tick();
-        self.enqueue_loaded_chunks(server);
+        self.enqueue_loaded_chunks();
         self.tick_chunk_delivery(server, deadline);
         self.try_bedrock_spawn();
         self.tick_counter.fetch_add(1, Ordering::Relaxed);

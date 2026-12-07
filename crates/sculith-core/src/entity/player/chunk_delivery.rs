@@ -4,7 +4,6 @@ use std::sync::{
 };
 
 use sculith_data::packet::CURRENT_MC_VERSION;
-use sculith_util::version::JavaMinecraftVersion;
 
 use crate::{
     entity::EntityBase,
@@ -22,7 +21,7 @@ use crate::{
 use super::Player;
 
 impl Player {
-    pub(super) fn enqueue_loaded_chunks(&self, server: &Server) {
+    pub(super) fn enqueue_loaded_chunks(&self) {
         let Ok(listener) = self.chunk_listener.try_lock() else {
             return;
         };
@@ -34,9 +33,8 @@ impl Player {
         };
         let watched = self.watched_section.load();
         let bedrock = self.client.bedrock();
-        let exact = bedrock.is_some_and(|client| chunker::uses_exact_bedrock_view(client, server));
         let notices = listener.try_iter().filter(|&(pos, _)| {
-            if exact {
+            if bedrock.is_some() {
                 chunker::bedrock_column_in_view(watched, pos)
             } else {
                 watched.is_within_distance(pos.x, pos.y)
@@ -191,11 +189,9 @@ impl Player {
         }
         let view_revision = client.chunk_view_revision();
         let view = self.watched_section.load();
-        if regional.is_some_and(|owns| {
-            !owns()
-                || !client.chunk_view_published()
-                || !chunker::bedrock_view_is_current(self, view)
-        }) || !client.claim_chunk_step(deadline)
+        if !client.chunk_view_published()
+            || regional.is_some_and(|owns| !owns() || !chunker::bedrock_view_is_current(self, view))
+            || !client.claim_chunk_step(deadline)
         {
             return true;
         }
@@ -218,14 +214,7 @@ impl Player {
                 max_chunks,
             )
         } else {
-            sender.prepare_visible_batch(
-                &world.level,
-                player_chunk,
-                view,
-                epoch,
-                JavaMinecraftVersion::V_1_20_2,
-                max_chunks,
-            )
+            sender.prepare_bedrock_batch(&world.level, player_chunk, view, epoch, max_chunks)
         };
         let Some(batch) = batch else {
             return sender.has_bedrock_chunk_work();
@@ -241,7 +230,10 @@ impl Player {
                 "Terrain selected for a batch"
             );
         }
-        if regional.is_some_and(|owns| !owns() || !client.chunk_view_published()) {
+        if !client.chunk_view_published()
+            || client.chunk_view_revision() != view_revision
+            || regional.is_some_and(|owns| !owns())
+        {
             return true;
         }
         let chunks = sender.commit_bedrock_batch(&batch, self.chunk_send_epoch.load(Relaxed));
