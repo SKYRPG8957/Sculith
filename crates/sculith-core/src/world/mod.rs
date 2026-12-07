@@ -33,7 +33,7 @@ pub mod brightness;
 pub mod chunker;
 mod entity_chunks;
 mod entity_index;
-pub(crate) use entity_index::{EntityIndex, IsolatedMovement, with_registry_append_scope};
+pub(crate) use entity_index::{EntityIndex, IsolatedMovement, with_registry_reuse_scope};
 pub mod cat_spawner;
 mod custom_data;
 pub mod entity_islands;
@@ -6044,16 +6044,7 @@ impl World {
 
         self.spawn_state.load().remove_entity(self, entity);
         self.entity_tracker.remove_entity(entity, self);
-        self.entities.rcu(|current_entities| {
-            let mut remaining = Vec::with_capacity(current_entities.len());
-            remaining.extend(
-                current_entities
-                    .iter()
-                    .filter(|entity| entity.get_entity().entity_uuid != base_entity.entity_uuid)
-                    .cloned(),
-            );
-            remaining
-        });
+        entity_index::remove_from_registry(self, base_entity.entity_uuid);
         if let Some(mob) = entity.get_mob() {
             mob.get_mob_entity().finish_removal(mob);
         }

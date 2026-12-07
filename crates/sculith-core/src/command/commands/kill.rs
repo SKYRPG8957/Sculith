@@ -3,6 +3,7 @@ use crate::command::argument_types::entity::EntityArgumentType;
 use crate::command::context::command_context::CommandContext;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
+use crate::world::with_registry_reuse_scope;
 use sculith_data::translation;
 use sculith_util::PermissionLvl;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};
@@ -21,8 +22,21 @@ impl CommandExecutor for TargetsExecutor {
         let targets = EntityArgumentType::get_entities(context, ARG_TARGETS)?;
 
         let target_count = targets.len();
-        for target in &targets {
-            target.kill(target.as_ref());
+        let kill_targets = || {
+            for target in &targets {
+                target.kill(target.as_ref());
+            }
+        };
+        if target_count > 1
+            && context
+                .source
+                .server
+                .as_ref()
+                .is_some_and(|server| server.plugin_manager.try_without_native_code().is_some())
+        {
+            with_registry_reuse_scope(kill_targets);
+        } else {
+            kill_targets();
         }
 
         let msg = if target_count == 1 {
