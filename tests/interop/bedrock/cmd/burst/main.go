@@ -587,6 +587,14 @@ func main() {
 	flag.BoolVar(&r.encounter, "encounter", false, "activate the RPG heal after a server-driven XP and damage wave")
 	rpgCheck := flag.Bool("rpg-smoke", false, "check RPG XP, healing and reconnect persistence on a fresh test account")
 	terrainCheck := flag.Bool("terrain-smoke", false, "check the chunk publisher and terrain after a round-trip teleport")
+	terrainTravel := flag.Bool("terrain-travel", false, "probe continuous Bedrock movement and terrain delivery")
+	travelCache := flag.Bool("travel-cache", true, "negotiate Bedrock client blob cache during -terrain-travel")
+	travelChunks := flag.Int("travel-chunks", 32, "chunks to travel in leg 1 during -terrain-travel")
+	travelSpeed := flag.Float64("travel-speed", 0.45, "horizontal blocks per tick (20 Hz) during -terrain-travel")
+	travelFly := flag.Bool("travel-fly", false, "enable creative flying during -terrain-travel")
+	travelRadius := flag.Int("travel-radius", 16, "requested chunk radius during -terrain-travel")
+	travelSettle := flag.Duration("travel-settle", 15*time.Second, "settle wait after each movement leg during -terrain-travel")
+	travelDropOutside := flag.Bool("travel-drop-outside-publisher", false, "ignore LevelChunks outside latest NetworkChunkPublisherUpdate radius")
 	prepare := flag.Bool("prepare", false, "warm the copied arena until standard input closes")
 
 	flag.StringVar(&r.address, "address", "127.0.0.1:19132", "local Sculith endpoint")
@@ -599,6 +607,12 @@ func main() {
 	flag.IntVar(&r.markerY, "marker-y", -59, "edited block Y")
 	flag.IntVar(&r.markerZ, "marker-z", 4, "edited block Z")
 	flag.Parse()
+	outputExplicit := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == "output" {
+			outputExplicit = true
+		}
+	})
 	if r.count < 2 || r.count > 250 {
 		panic("players must be 2–250")
 	}
@@ -615,6 +629,26 @@ func main() {
 	}
 	if *terrainCheck {
 		if err := checkTerrainTravel(r.address); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if *terrainTravel {
+		outPath := ""
+		if outputExplicit {
+			outPath = path
+		}
+		if err := runTerrainTravel(travelConfig{
+			Address:              r.address,
+			Cache:                *travelCache,
+			Chunks:               *travelChunks,
+			Speed:                *travelSpeed,
+			Fly:                  *travelFly,
+			Radius:               *travelRadius,
+			Settle:               *travelSettle,
+			DropOutsidePublisher: *travelDropOutside,
+		}, outPath); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
