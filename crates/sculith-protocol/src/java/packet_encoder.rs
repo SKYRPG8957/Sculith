@@ -137,11 +137,8 @@ impl<W: AsyncWrite + Unpin> TCPNetworkEncoder<W> {
             .len()
             .saturating_add(packet_data.len() / 16)
             .saturating_add(64);
-        let current_capacity = self.compression_scratch.capacity();
-        if reserve_hint > current_capacity {
-            self.compression_scratch
-                .reserve(reserve_hint.saturating_sub(current_capacity));
-        }
+        // `reserve` is relative to the cleared length, not the previous capacity.
+        self.compression_scratch.reserve(reserve_hint);
 
         let needs_new_compressor = match self.compressor.as_ref() {
             Some((level, _)) => *level != compression_level,
@@ -426,6 +423,49 @@ mod tests {
         let mut decompressed = vec![0u8; expected_size];
         ZlibDecoder::new(data).read_exact(&mut decompressed)?;
         Ok(decompressed)
+    }
+
+    #[test]
+    fn encode_growing_compressed_packets_on_same_connection()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::java::client::play::CCustomPayload;
+
+        let channel = "sculith:compression_fixture";
+        let version = JavaMinecraftVersion::V_26_3;
+        let prefix_len = serialize_packet(&CCustomPayload::new(channel, &[]), &version)?.len();
+        for level in [4, 6] {
+            let mut encoder = TCPNetworkEncoder::new(tokio::io::sink());
+            encoder.set_compression((256, level));
+            let mut encoded = Vec::new();
+            for (size, mut seed) in [
+                (4096, 0x243f_6a88_85a3_08d3_u64),
+                (8192, 0x1319_8a2e_0370_7344),
+            ] {
+                let payload: Vec<_> = (prefix_len..size)
+                    .map(|_| {
+                        seed ^= seed << 13;
+                        seed ^= seed >> 7;
+                        seed ^= seed << 17;
+                        seed.to_le_bytes()[0]
+                    })
+                    .collect();
+                let packet = serialize_packet(&CCustomPayload::new(channel, &payload), &version)?;
+                encoded.clear();
+                encoder.frame_packet(&packet, &mut encoded)?;
+
+                let mut frame = encoded.as_slice();
+                let length =
+                    usize::try_from(decode_varint(&mut frame).map_err(|e| e.to_string())?)?;
+                assert_eq!(length, frame.len());
+                let plain_length =
+                    usize::try_from(decode_varint(&mut frame).map_err(|e| e.to_string())?)?;
+                assert_eq!(plain_length, size);
+                let mut decoded = Vec::new();
+                ZlibDecoder::new(frame).read_to_end(&mut decoded)?;
+                assert_eq!(decoded.as_slice(), packet.as_ref());
+            }
+        }
+        Ok(())
     }
 
     /// Helper function to decrypt data using AES-128 CFB-8 mode
