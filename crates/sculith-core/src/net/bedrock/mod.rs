@@ -1025,7 +1025,7 @@ impl BedrockClient {
         let cache_enabled = server.advanced_config.networking.bedrock.chunk_caching
             && self.client_cache_supported.load(Ordering::Relaxed);
         let Some(encoded_payloads) = self
-            .prepare_chunk_payloads(
+            .prepare_admissible_chunk_payloads(
                 &server.compute_pool,
                 world.clone(),
                 &valid_chunks,
@@ -1113,6 +1113,49 @@ impl BedrockClient {
             );
         }
         ready
+    }
+
+    async fn prepare_admissible_chunk_payloads(
+        &self,
+        workers: &rayon::ThreadPool,
+        world: Arc<crate::world::World>,
+        valid_chunks: &[SyncChunk],
+        bedrock_dimension: i32,
+        cache_enabled: bool,
+        preparation: &TerrainPreparation,
+    ) -> Option<Vec<Option<PreparedTerrain<Bytes>>>> {
+        let prepared = self
+            .prepare_chunk_payloads(
+                workers,
+                world.clone(),
+                valid_chunks,
+                bedrock_dimension,
+                cache_enabled,
+                preparation,
+            )
+            .await?;
+        if !cache_enabled
+            || self
+                .blob_cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .can_store(prepared.iter().flatten().flat_map(|terrain| &terrain.blobs))
+        {
+            return Some(prepared);
+        }
+
+        // Keep every unanswered hash available while a slow client catches up.
+        // Packet observers must see the inline frame on the first pass.
+        drop(prepared);
+        self.prepare_chunk_payloads(
+            workers,
+            world,
+            valid_chunks,
+            bedrock_dimension,
+            false,
+            preparation,
+        )
+        .await
     }
 
     async fn prepare_chunk_payloads(
@@ -1379,19 +1422,21 @@ impl BedrockClient {
         } else {
             MAX_PENDING_BYTES
         };
-        if self.is_closed()
-            || (bytes != 0 && !try_reserve_pending_bytes(&self.pending_bytes, bytes, limit))
-        {
-            return Err(DeliveryFailure::Deferred);
-        }
-
         // A cache reply can arrive as soon as the writer takes a frame.
-        // Publish the hashes before releasing the guard after queue admission.
-        let cache = (!terrain.blobs.is_empty()).then(|| {
+        // Keep admission and publication under the same guard as cache replies.
+        let cache = (bytes != 0 && !terrain.blobs.is_empty()).then(|| {
             self.blob_cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
         });
+        if self.is_closed()
+            || cache
+                .as_ref()
+                .is_some_and(|cache| !cache.can_store(terrain.blobs.iter()))
+            || (bytes != 0 && !try_reserve_pending_bytes(&self.pending_bytes, bytes, limit))
+        {
+            return Err(DeliveryFailure::Deferred);
+        }
         let mut remaining = bytes;
         for packet in packet.into_iter().chain(extras) {
             let length = packet.len();
@@ -1402,9 +1447,7 @@ impl BedrockClient {
             }
         }
         if let Some(mut cache) = cache {
-            for (hash, blob) in terrain.blobs {
-                cache.insert(hash, blob);
-            }
+            cache.store_promised(terrain.blobs);
         }
         tracing::trace!(
             target: "sculith::terrain",
@@ -2417,6 +2460,7 @@ impl BedrockClient {
     }
 
     fn apply_client_cache_blob_status(&self, packet: SClientCacheBlobStatus, observe: bool) {
+        let mut miss_hashes = packet.miss_hashes;
         let missing_blobs = {
             let mut cache = self
                 .blob_cache
@@ -2425,25 +2469,45 @@ impl BedrockClient {
             for hash in packet.hit_hashes {
                 cache.remove(hash);
             }
-            let mut missing_blobs = Vec::with_capacity(packet.miss_hashes.len());
-            for hash in packet.miss_hashes {
+            let mut missing_blobs = Vec::with_capacity(miss_hashes.len());
+            miss_hashes.retain(|&hash| {
                 if let Some(blob) = cache.get(hash) {
                     missing_blobs.push(MissingBlobData {
                         blob_id: hash,
                         blob_data: blob.clone(),
                     });
-                    cache.mark_answered(hash);
+                    true
                 } else {
                     warn!("Client requested missing blob {hash:#x} not found in server cache");
+                    false
                 }
-            }
+            });
             missing_blobs
         };
         if !missing_blobs.is_empty() {
             let packet = CClientCacheMissResponse { missing_blobs };
             match blob_cache::share_blob_reply(packet) {
                 Ok(frame) => {
-                    self.try_enqueue_packet_data_inner(frame, observe);
+                    let (reply, extras) = self.translate_outgoing(frame.clone(), observe);
+                    match reply {
+                        Some(reply) if reply == frame => {
+                            let mut cache = self
+                                .blob_cache
+                                .lock()
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                            if self.queue_translated_packet(reply, extras) {
+                                for hash in miss_hashes {
+                                    cache.mark_answered(hash);
+                                }
+                            }
+                        }
+                        Some(reply) => {
+                            self.queue_translated_packet(reply, extras);
+                        }
+                        None => {
+                            self.queue_extra_packets(extras);
+                        }
+                    }
                 }
                 Err(error) => error!("Failed to serialize Bedrock packet: {error}"),
             }
@@ -3225,6 +3289,87 @@ mod tests {
             (cache.get(first).is_some(), cache.get(second).is_some())
         };
         assert_eq!(cached, (false, true));
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cache_pressure_sends_inline_terrain_without_dropping_unanswered_blobs()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use super::{blob_cache::MAX_BLOB_CACHE_BYTES, level_chunk::CLevelChunk};
+        use sculith_world::chunk::ChunkData;
+
+        let folder = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&folder).await;
+        let mut receiver = client
+            .outgoing_packet_queue_recv
+            .lock()
+            .await
+            .take()
+            .ok_or("outgoing receiver missing")?;
+        let chunk = ChunkData::empty_sync(5, 7);
+        let chunks = std::slice::from_ref(&chunk);
+        let prep = TerrainPreparation {
+            player: Arc::downgrade(&player),
+            activity: client.activity.clone(),
+            epoch: None,
+            tracked: None,
+        };
+        let prepare = || async {
+            client
+                .prepare_admissible_chunk_payloads(
+                    &server.compute_pool,
+                    world.clone(),
+                    chunks,
+                    0,
+                    true,
+                    &prep,
+                )
+                .await
+                .and_then(|columns| columns.into_iter().next().flatten())
+                .ok_or("column not prepared")
+        };
+        let cached = prepare().await?;
+        assert!(!cached.blobs.is_empty());
+        let promised_hash = (0..)
+            .find(|candidate| cached.blobs.iter().all(|(hash, _)| hash != candidate))
+            .ok_or("could not choose a distinct hash")?;
+        client
+            .blob_cache
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(promised_hash, Bytes::from(vec![1; MAX_BLOB_CACHE_BYTES]));
+
+        let translate = |terrain: PreparedTerrain<Bytes>| PreparedTerrain {
+            revision: terrain.revision,
+            actor_revision: terrain.actor_revision,
+            packet: (Some(terrain.packet), Vec::new()),
+            blobs: terrain.blobs,
+        };
+        // Capacity can change after preparing the original cached frame.
+        assert_eq!(
+            client.queue_terrain_chunk(translate(cached), true),
+            Err(DeliveryFailure::Deferred)
+        );
+        assert!(receiver.try_recv().is_err());
+
+        let inline = prepare().await?;
+        assert!(inline.blobs.is_empty());
+        let (body, _) = CLevelChunk::encode_chunk(&chunk, 0, false, &[])?;
+        let expected =
+            frame_raw_packet(CLevelChunk::PACKET_ID, &body).ok_or("invalid packet id")?;
+        assert_eq!(client.queue_terrain_chunk(translate(inline), true), Ok(()));
+        assert_eq!(receiver.try_recv()?.data, expected);
+        {
+            let cache = client
+                .blob_cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            assert!(cache.get(promised_hash).is_some());
+            assert_eq!(cache.bytes(), MAX_BLOB_CACHE_BYTES);
+        }
+        world.players.store(Arc::default());
         client.close().await;
         world.level.shutdown().await;
         Ok(())

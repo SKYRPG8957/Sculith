@@ -6,13 +6,15 @@ use std::{
 };
 
 use bytes::Bytes;
-use rustc_hash::{FxHashMap, FxHasher};
+use rustc_hash::{FxHashMap, FxHashSet, FxHasher};
 use sculith_protocol::bedrock::client::client_cache_miss_response::{
     CClientCacheMissResponse, MissingBlobData,
 };
 
-/// Blob bytes kept per client before the oldest are evicted.
-const MAX_BLOB_CACHE_BYTES: usize = 16 * 1024 * 1024;
+use super::level_chunk::ChunkBlob;
+
+/// Maximum bytes retained per client for cached terrain.
+pub(super) const MAX_BLOB_CACHE_BYTES: usize = 16 * 1024 * 1024;
 
 const SHARED_REPLY_SHARDS: usize = 64;
 const SHARED_REPLY_BYTES_PER_SHARD: usize = 128 * 1024;
@@ -119,8 +121,7 @@ struct Entry {
     answered: bool,
 }
 
-/// Chunk blobs a client may still request by hash. Over the cap, answered blobs go first
-/// since the client has them; blobs it has not answered yet go only once nothing else is left.
+/// Chunk blobs a client may still request by hash. Only answered blobs can be evicted.
 #[derive(Default)]
 pub struct BlobCache {
     blobs: FxHashMap<u64, Entry>,
@@ -139,6 +140,57 @@ impl BlobCache {
     }
 
     pub fn insert(&mut self, hash: u64, blob: Bytes) {
+        let entry = (hash, blob);
+        if self.can_store(std::iter::once(&entry)) {
+            self.store_promised([entry]);
+        }
+    }
+
+    pub(super) fn can_store<'a>(&self, blobs: impl Iterator<Item = &'a ChunkBlob> + Clone) -> bool {
+        let free = MAX_BLOB_CACHE_BYTES.saturating_sub(self.bytes);
+        let new_bytes = |(hash, blob): &ChunkBlob| {
+            if self.blobs.contains_key(hash) {
+                0
+            } else {
+                blob.len()
+            }
+        };
+        if blobs.clone().map(new_bytes).fold(0, usize::saturating_add) <= free {
+            return true;
+        }
+
+        let mut promised = FxHashSet::default();
+        let mut required = blobs
+            .filter(|(hash, _)| promised.insert(*hash))
+            .map(new_bytes)
+            .fold(0, usize::saturating_add)
+            .saturating_sub(free);
+        if required == 0 {
+            return true;
+        }
+        for &(hash, seq) in &self.answered {
+            if !promised.contains(&hash)
+                && let Some(entry) = self.blobs.get(&hash).filter(|entry| entry.seq == seq)
+            {
+                required = required.saturating_sub(entry.blob.len());
+                if required == 0 {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Caller checks room under the same cache guard before queueing the hashes.
+    pub(super) fn store_promised(&mut self, blobs: impl IntoIterator<Item = ChunkBlob>) {
+        for (hash, blob) in blobs {
+            self.record_promise(hash, blob);
+        }
+        self.compact();
+        self.evict_answered();
+    }
+
+    fn record_promise(&mut self, hash: u64, blob: Bytes) {
         let seq = self.take_seq();
         // Equal hash means equal content. A new chunk may get it requested again, so an
         // answered copy goes back to waiting for an answer
@@ -147,7 +199,6 @@ impl BlobCache {
                 entry.answered = false;
                 entry.seq = seq;
                 self.unanswered.push_back((hash, seq));
-                self.compact();
             }
             return;
         }
@@ -161,8 +212,6 @@ impl BlobCache {
             },
         );
         self.unanswered.push_back((hash, seq));
-        self.compact();
-        self.evict();
     }
 
     #[must_use]
@@ -224,13 +273,9 @@ impl BlobCache {
         }
     }
 
-    fn evict(&mut self) {
+    fn evict_answered(&mut self) {
         while self.bytes > MAX_BLOB_CACHE_BYTES {
-            let Some((hash, seq)) = self
-                .answered
-                .pop_front()
-                .or_else(|| self.unanswered.pop_front())
-            else {
+            let Some((hash, seq)) = self.answered.pop_front() else {
                 break;
             };
             if self.blobs.get(&hash).is_some_and(|e| e.seq == seq) {
@@ -269,8 +314,10 @@ mod tests {
     fn reinserted_blob_is_not_evicted_through_its_stale_queue_entry() {
         let mut cache = BlobCache::new();
         cache.insert(1, blob(1));
+        cache.mark_answered(1);
         cache.remove(1);
         cache.insert(2, blob(MAX_BLOB_CACHE_BYTES - 1));
+        cache.mark_answered(2);
         cache.insert(1, blob(1));
 
         // Over the cap: 2 is older than the new copy of 1 and goes first
@@ -279,6 +326,41 @@ mod tests {
         assert!(cache.get(2).is_none());
         assert!(cache.get(1).is_some());
         assert!(cache.get(3).is_some());
+    }
+
+    #[test]
+    fn full_cache_preserves_unanswered_promises() {
+        let mut cache = BlobCache::new();
+        cache.insert(1, blob(MAX_BLOB_CACHE_BYTES));
+        let extra = [(2, blob(1))];
+
+        assert!(!cache.can_store(extra.iter()));
+        cache.insert(2, extra[0].1.clone());
+        assert!(cache.get(1).is_some());
+        assert!(cache.get(2).is_none());
+        assert_eq!(cache.bytes(), MAX_BLOB_CACHE_BYTES);
+
+        cache.mark_answered(1);
+        assert!(cache.can_store(extra.iter()));
+        cache.store_promised(extra);
+        assert!(cache.get(1).is_none());
+        assert!(cache.get(2).is_some());
+    }
+
+    #[test]
+    fn admission_counts_repeated_hashes_once_and_preserves_renewed_promises() {
+        let mut cache = BlobCache::new();
+        let saved = blob(MAX_BLOB_CACHE_BYTES - 2);
+        cache.insert(1, saved.clone());
+        cache.mark_answered(1);
+        let repeated = blob(2);
+        let fits = [(2, repeated.clone()), (2, repeated)];
+        assert!(cache.can_store(fits.iter()));
+        cache.store_promised(fits);
+
+        let combined = [(1, saved), (3, blob(1))];
+        assert!(!cache.can_store(combined.iter()));
+        assert!(cache.can_store(combined[1..].iter()));
     }
 
     #[test]
