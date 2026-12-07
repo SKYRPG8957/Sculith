@@ -619,15 +619,7 @@ pub trait ScreenHandler: Send + Sync {
 
     /// Updates the tracked state of a slot.
     fn update_tracked_slot(&mut self, slot: usize, stack: ItemStack) {
-        let behaviour = self.get_behaviour_mut();
-        let other_stack = &behaviour.tracked_stacks[slot];
-        if !other_stack.are_equal(&stack) {
-            behaviour.tracked_stacks[slot] = stack.clone();
-
-            for listener in &behaviour.listeners {
-                listener.on_slot_update(behaviour, slot as u8, stack.clone());
-            }
-        }
+        self.get_behaviour_mut().update_tracked_slot(slot, &stack);
     }
 
     /// Checks if a slot needs to be synced to the client.
@@ -1582,6 +1574,15 @@ impl ScreenHandlerBehaviour {
             allow_grab_items: true,
             allow_put_items: true,
             container_slots: 0,
+        }
+    }
+
+    pub(crate) fn update_tracked_slot(&mut self, slot: usize, stack: &ItemStack) {
+        if !self.tracked_stacks[slot].are_equal(stack) {
+            self.tracked_stacks[slot] = stack.clone();
+            for listener in &self.listeners {
+                listener.on_slot_update(self, slot as u8, stack.clone());
+            }
         }
     }
 

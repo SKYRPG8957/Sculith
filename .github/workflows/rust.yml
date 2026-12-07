@@ -28,8 +28,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
       - run: cargo fmt --manifest-path tests/interop/plugin/Cargo.toml --check
-      - run: cargo clippy --locked -p sculith-packs -p sculith-codegen -p sculith-protocol -p sculith-config -p sculith-world -p sculith-core -p sculith -p sculith-interop-connections -p sculith-command --features sculith/plugin-v0_2 --all-targets -- -D warnings
-      - run: cargo test --locked -p sculith-packs -p sculith-protocol -p sculith-config -p sculith-util -p sculith-data -p sculith-world -p sculith-gametest -p sculith-core -p sculith-command --lib
+      - run: cargo clippy --locked -p sculith-packs -p sculith-codegen -p sculith-protocol -p sculith-config -p sculith-inventory -p sculith-world -p sculith-core -p sculith -p sculith-interop-connections -p sculith-command --features sculith/plugin-v0_2 --all-targets -- -D warnings
+      - run: cargo test --locked -p sculith-packs -p sculith-protocol -p sculith-config -p sculith-util -p sculith-data -p sculith-inventory -p sculith-world -p sculith-gametest -p sculith-core -p sculith-command --lib
       - run: cargo test --locked -p sculith-protocol --test bedrock_controls
       - run: cargo test --locked -p sculith-wasm-host-v0_1 -p sculith-wasm-host-v0_2 -p sculith-plugin-runtime --lib
       - run: cargo clippy --locked -p sculith-plugin-utils --all-targets -- -D warnings

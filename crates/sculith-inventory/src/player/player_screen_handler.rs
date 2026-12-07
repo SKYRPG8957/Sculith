@@ -24,13 +24,14 @@ use crate::crafting::crafting_screen_handler::CraftingScreenHandler;
 use crate::crafting::recipes::RecipeFinderScreenHandler;
 use crate::inventory::Inventory;
 use crate::screen_handler::{
-    InventoryPlayer, ScreenHandler, ScreenHandlerBehaviour, sync_cursor_and_properties, sync_slots,
+    InventoryPlayer, ScreenHandler, ScreenHandlerBehaviour, sync_cursor_and_properties,
 };
 use crate::slot::{ArmorSlot, NormalSlot, Slot};
 use sculith_data::data_component_impl::{EquipmentSlot, EquipmentType, EquippableImpl};
 use sculith_data::item_stack::ItemStack;
 use sculith_data::screen::WindowType;
 use std::any::Any;
+use std::ops::Range;
 use std::sync::{Arc, RwLockWriteGuard};
 
 /// Screen handler for the player's inventory.
@@ -167,6 +168,14 @@ impl PlayerScreenHandler {
                             .is_some_and(|previous| previous.are_equal(stack)))
             })
     }
+
+    fn sync_slots(&mut self, slots: Range<usize>) {
+        for slot in slots {
+            let stack = self.behaviour.slots[slot].get_cloned_stack();
+            self.behaviour.update_tracked_slot(slot, &stack);
+            self.check_slot_updates(slot, stack);
+        }
+    }
 }
 
 impl ScreenHandler for PlayerScreenHandler {
@@ -189,7 +198,7 @@ impl ScreenHandler for PlayerScreenHandler {
     fn send_content_updates(&mut self) {
         let end = self.behaviour.slots.len();
         let prefix_end = Self::MAIN_SLOT_START.min(end);
-        sync_slots(self, 0..prefix_end);
+        self.sync_slots(0..prefix_end);
         // Compare the settled inventory under one read guard. Changed or hash-only
         // slots still run through the ordered callbacks after releasing that guard.
         let start = if self.main_slots_are_synchronized() {
@@ -197,7 +206,7 @@ impl ScreenHandler for PlayerScreenHandler {
         } else {
             prefix_end
         };
-        sync_slots(self, start..end);
+        self.sync_slots(start..end);
         sync_cursor_and_properties(self);
     }
 
@@ -544,5 +553,65 @@ mod tests {
         assert!(changes[0].1.is_empty());
         assert!(changes[1].0 == EquipmentSlot::OFF_HAND);
         assert_eq!(changes[1].1.item.id, Item::DIAMOND_CHESTPLATE.id);
+    }
+
+    #[test]
+    fn personal_inventory_syncs_slot_metadata_once() {
+        use crate::screen_handler::ScreenHandlerListener;
+        use std::sync::atomic::Ordering;
+
+        #[derive(Default)]
+        struct SlotUpdates(Mutex<Vec<(u8, Option<i32>, i32)>>);
+
+        impl ScreenHandlerListener for SlotUpdates {
+            fn on_slot_update(
+                &self,
+                behaviour: &ScreenHandlerBehaviour,
+                slot: u8,
+                stack: ItemStack,
+            ) {
+                let index = usize::from(slot);
+                assert!(behaviour.tracked_stacks[index].are_equal(&stack));
+                let previous_damage = behaviour.previous_tracked_stacks[index]
+                    .received_stack
+                    .as_ref()
+                    .map(ItemStack::get_damage);
+                self.0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push((slot, previous_damage, stack.get_damage()));
+            }
+        }
+
+        const HELMET_SLOT: usize = 5;
+        let (mut handler, _) = make_handler(false);
+        let mut helmet = ItemStack::new(1, &Item::DIAMOND_HELMET);
+        helmet.set_damage(7);
+        handler.get_slot(HELMET_SLOT).set_stack(helmet.clone());
+        handler.send_content_updates();
+
+        let updates = Arc::new(SlotUpdates::default());
+        handler.add_listener(updates.clone());
+        let old_revision = handler.behaviour.revision.load(Ordering::Relaxed);
+        helmet.set_damage(19);
+        handler.get_slot(HELMET_SLOT).set_stack(helmet.clone());
+        handler.send_content_updates();
+
+        assert!(handler.behaviour.tracked_stacks[HELMET_SLOT].are_equal(&helmet));
+        assert!(
+            handler.behaviour.previous_tracked_stacks[HELMET_SLOT]
+                .received_stack
+                .as_ref()
+                .is_some_and(|stack| stack.are_equal(&helmet))
+        );
+        let revision = handler.behaviour.revision.load(Ordering::Relaxed);
+        assert_eq!(revision, old_revision + 1);
+        handler.send_content_updates();
+        assert_eq!(handler.behaviour.revision.load(Ordering::Relaxed), revision);
+        let updates = updates
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert_eq!(updates.as_slice(), [(5, Some(7), 19)]);
     }
 }
