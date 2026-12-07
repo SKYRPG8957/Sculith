@@ -3,7 +3,10 @@ use sculith_world::level::SyncChunk;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use std::{io::Write, sync::Arc};
+use std::{
+    io::Write,
+    sync::{Arc, Weak},
+};
 
 use bytes::Bytes;
 use crossbeam::atomic::AtomicCell;
@@ -84,6 +87,7 @@ use crate::net::{
 use crate::plugin::api::events::world::chunk_send::ChunkSend;
 use crate::plugin::player::player_custom_payload::PlayerCustomPayloadEvent;
 use crate::plugin::server::packet::PacketSentEvent;
+use crate::plugin::{HandlerMap, Payload};
 use crate::{
     error::SculithError,
     server::{
@@ -103,6 +107,28 @@ fn frame_packet(packet_id: i32, payload: &[u8]) -> Option<Bytes> {
 pub(crate) struct PreparedOutgoingPacket {
     packet: Option<Bytes>,
     extras: Vec<Bytes>,
+}
+
+/// The sending world's live handler map without retaining ownership of its server.
+pub(crate) struct PacketObserverHint<'a> {
+    server: &'a Weak<Server>,
+    handlers: Arc<ArcSwap<HandlerMap>>,
+}
+
+impl<'a> PacketObserverHint<'a> {
+    pub(crate) fn capture(server: &'a Weak<Server>) -> Option<Self> {
+        let handlers = Arc::clone(&server.upgrade()?.plugin_manager.handlers);
+        Some(Self { server, handlers })
+    }
+
+    fn has_packet_observers(&self, server: &Weak<Server>) -> Option<bool> {
+        Weak::ptr_eq(self.server, server).then(|| {
+            self.handlers
+                .load()
+                .get(PacketSentEvent::get_name_static())
+                .is_some_and(|handlers| !handlers.is_empty())
+        })
+    }
 }
 
 #[repr(C)]
@@ -472,10 +498,19 @@ impl JavaClient {
         packet_data: Bytes,
         observe: bool,
     ) -> Option<PreparedOutgoingPacket> {
+        self.prepare_outgoing_packet_with_observer_hint(packet_data, observe, None)
+    }
+
+    fn prepare_outgoing_packet_with_observer_hint(
+        &self,
+        packet_data: Bytes,
+        observe: bool,
+        observers: Option<&PacketObserverHint<'_>>,
+    ) -> Option<PreparedOutgoingPacket> {
         if self.close_token.is_cancelled() {
             return None;
         }
-        let (packet, extras) = self.translate_outgoing(packet_data, observe);
+        let (packet, extras) = self.translate_outgoing(packet_data, observe, observers);
         Some(PreparedOutgoingPacket { packet, extras })
     }
 
@@ -530,7 +565,12 @@ impl JavaClient {
     ///
     /// Current-version play packets use the same mutation and cancellation contract.
     /// `observe` is false for packets a plugin injected itself, to avoid echoing them back.
-    fn translate_outgoing(&self, packet_data: Bytes, observe: bool) -> (Option<Bytes>, Vec<Bytes>) {
+    fn translate_outgoing(
+        &self,
+        packet_data: Bytes,
+        observe: bool,
+        observers: Option<&PacketObserverHint<'_>>,
+    ) -> (Option<Bytes>, Vec<Bytes>) {
         let current_version = self.version.load() == CURRENT_MC_VERSION;
         if current_version
             && (!observe || !matches!(self.connection_state.load(), ConnectionState::Play))
@@ -541,10 +581,20 @@ impl JavaClient {
         let Some(player) = (**player_guard).as_ref() else {
             return (Some(packet_data), Vec::new());
         };
-        let Some(server) = player.living_entity.entity.world.load().server.upgrade() else {
+        let (server, known_observers) = {
+            let world = player.living_entity.entity.world.load();
+            // An earlier recipient's callback can move this player or add a listener.
+            let known_observers =
+                observers.and_then(|hint| hint.has_packet_observers(&world.server));
+            if known_observers == Some(false) {
+                return (Some(packet_data), Vec::new());
+            }
+            (world.server.upgrade(), known_observers)
+        };
+        let Some(server) = server else {
             return (Some(packet_data), Vec::new());
         };
-        if !server.plugin_manager.has_handlers::<PacketSentEvent>() {
+        if known_observers.is_none() && !server.plugin_manager.has_handlers::<PacketSentEvent>() {
             return (Some(packet_data), Vec::new());
         }
 
@@ -577,7 +627,15 @@ impl JavaClient {
 
     /// `false` when the packet was dropped instead (cancelled, closed, buffer full).
     pub fn try_enqueue_packet_data(&self, packet_data: Bytes) -> bool {
-        self.prepare_outgoing_packet(packet_data, true)
+        self.try_enqueue_packet_data_with_observer_hint(packet_data, None)
+    }
+
+    pub(crate) fn try_enqueue_packet_data_with_observer_hint(
+        &self,
+        packet_data: Bytes,
+        observers: Option<&PacketObserverHint<'_>>,
+    ) -> bool {
+        self.prepare_outgoing_packet_with_observer_hint(packet_data, true, observers)
             .is_some_and(|packet| self.try_enqueue_prepared_packet(packet))
     }
 
@@ -728,7 +786,7 @@ impl JavaClient {
     pub fn try_kick(&self, reason: &TextComponent) {
         if let Some(data) = self
             .serialize_disconnect(reason)
-            .and_then(|data| self.translate_outgoing(data, false).0)
+            .and_then(|data| self.translate_outgoing(data, false, None).0)
         {
             let packet_len = data.len();
             let _ = self.pending_bytes.fetch_add(packet_len, Ordering::AcqRel);
@@ -1432,10 +1490,239 @@ impl JavaClient {
 mod tests {
     use super::*;
     use crate::data::VanillaData;
+    use crate::entity::EntityBase;
+    use crate::plugin::{BoxFuture, EventHandler, EventPriority};
+    use crate::world::World;
     use sculith_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig};
     use sculith_data::dimension::Dimension;
-    use sculith_protocol::java::client::play::CUpdateTime;
+    use sculith_protocol::java::client::play::{CEntityVelocity, CUpdateEntityPos, CUpdateTime};
     use sculith_util::GameMode;
+    use sculith_util::math::vector3::Vector3;
+    use sculith_world::cylindrical_chunk_iterator::Cylindrical;
+    use std::num::NonZeroU8;
+    use std::sync::{Mutex, PoisonError};
+
+    struct ObservePacket<F>(F);
+
+    impl<F> EventHandler<PacketSentEvent> for ObservePacket<F>
+    where
+        F: Fn(&Arc<Server>, &mut PacketSentEvent) + Send + Sync + 'static,
+    {
+        fn handle_blocking<'a>(
+            &'a self,
+            server: &'a Arc<Server>,
+            event: &'a mut PacketSentEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                (self.0)(server, event);
+            })
+        }
+    }
+
+    async fn packet_test_server(
+        folder: &tempfile::TempDir,
+    ) -> Result<Arc<Server>, Box<dyn std::error::Error>> {
+        let basic = BasicConfiguration {
+            default_level_name: folder.path().join("world").to_string_lossy().into_owned(),
+            allow_nether: false,
+            allow_end: false,
+            ..Default::default()
+        };
+        let mut advanced = AdvancedConfiguration::default();
+        advanced.world.generator = sculith_config::world::WorldPreset::Flat;
+        advanced.networking.bedrock.online_mode = false;
+        Ok(Server::new(
+            basic,
+            advanced,
+            TelemetryConfig::default(),
+            VanillaData::default(),
+            Vec::new(),
+        )
+        .await?)
+    }
+
+    fn packet_test_viewer(
+        server: &Arc<Server>,
+        world: &Arc<World>,
+        id: u64,
+    ) -> Result<(Arc<Player>, UnboundedReceiver<OutgoingPacket>), Box<dyn std::error::Error>> {
+        let pending = PendingConnection::from_transport(
+            Box::new(tokio::io::empty()),
+            Box::new(tokio::io::sink()),
+            SocketAddr::from(([127, 0, 0, 1], 0)),
+            id,
+            PacketRateLimiter::new(false, 0.0, 0.0),
+            Arc::downgrade(server),
+        );
+        pending.connection_state.store(ConnectionState::Play);
+        pending.version.store(CURRENT_MC_VERSION);
+        let profile = GameProfile {
+            id: uuid::Uuid::new_v4(),
+            name: format!("Viewer{id}"),
+            properties: ArcSwap::default(),
+            profile_actions: None,
+        };
+        let config = PlayerConfig::default();
+        let mut client = JavaClient::from_pending(pending, profile.clone(), config.clone());
+        let outgoing = client
+            .outgoing_packet_queue_recv
+            .take()
+            .ok_or("Java packet queue missing")?;
+        let viewer = Arc::new(Player::new(
+            Arc::new(ClientPlatform::Java(client)),
+            profile,
+            config,
+            world,
+            GameMode::Survival,
+        ));
+        viewer.watched_section.store(Cylindrical::new(
+            Vector2::new(0, 0),
+            NonZeroU8::new(4).ok_or("invalid view distance")?,
+        ));
+        Ok((viewer, outgoing))
+    }
+
+    fn packet_test_frames(queue: &mut UnboundedReceiver<OutgoingPacket>) -> Vec<Bytes> {
+        let mut frames = Vec::new();
+        while let Ok(packet) = queue.try_recv() {
+            if let OutgoingPacket::Data { data, .. } = packet {
+                frames.push(data);
+            }
+        }
+        frames
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "This covers registration, world changes, server expiry and packet order."
+    )]
+    async fn chunk_broadcast_rechecks_packet_observers_for_each_viewer()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let first_folder = tempfile::tempdir()?;
+        let second_folder = tempfile::tempdir()?;
+        let first_server = packet_test_server(&first_folder).await?;
+        let second_server = packet_test_server(&second_folder).await?;
+        let first_world = first_server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let second_world = second_server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (first, mut first_queue) = packet_test_viewer(&first_server, &first_world, 1)?;
+        let (later, mut later_queue) = packet_test_viewer(&first_server, &first_world, 2)?;
+        let first_client = first.client.java().ok_or("expected a Java viewer")?;
+        let later_client = later.client.java().ok_or("expected a Java viewer")?;
+
+        let movement = CUpdateEntityPos::new(VarInt(77), Vector3::new(3, -2, 1), true);
+        let movement_data =
+            JavaClient::serialize_packet_for_version(&movement, CURRENT_MC_VERSION)?;
+        let velocity = CEntityVelocity::new(VarInt(77), Vector3::new(0.25, 0.125, 0.0));
+        let velocity_data =
+            JavaClient::serialize_packet_for_version(&velocity, CURRENT_MC_VERSION)?;
+        let mut payload = velocity_data.as_ref();
+        let velocity_id = payload.get_var_int()?.0;
+        let extra = (
+            velocity_id,
+            velocity_data.slice(velocity_data.len() - payload.len()..),
+        );
+        let movement_id = CUpdateEntityPos::to_id(CURRENT_MC_VERSION);
+        let first_owner = Arc::as_ptr(&first_server).addr();
+        let second_owner = Arc::as_ptr(&second_server).addr();
+        let hint = PacketObserverHint::capture(&first_world.server).ok_or("missing server")?;
+        assert_eq!(hint.has_packet_observers(&first_world.server), Some(false));
+        assert_eq!(hint.has_packet_observers(&second_world.server), None);
+
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let record_packet = |server: &Arc<Server>, event: &PacketSentEvent| {
+            (
+                Arc::as_ptr(server).addr(),
+                event.player.gameprofile.id,
+                event.packet_id,
+            )
+        };
+        let destination_observer = Arc::new(ObservePacket({
+            let seen = seen.clone();
+            let extra = extra.clone();
+            move |server: &Arc<Server>, event: &mut PacketSentEvent| {
+                seen.lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(record_packet(server, event));
+                event.cancelled = true;
+                event.extra_packets.push(extra.clone());
+            }
+        }));
+        first_server.plugin_manager.register(
+            Arc::new(ObservePacket({
+                let seen = seen.clone();
+                let later = later.clone();
+                let destination = second_world;
+                move |server: &Arc<Server>, event: &mut PacketSentEvent| {
+                    seen.lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(record_packet(server, event));
+                    if event.packet_id == movement_id {
+                        later.get_entity().set_world(destination.clone());
+                        if let Some(server) = destination.server.upgrade() {
+                            server.plugin_manager.register(
+                                destination_observer.clone(),
+                                EventPriority::Normal,
+                                true,
+                            );
+                        }
+                        event.extra_packets.push(extra.clone());
+                    }
+                }
+            })),
+            EventPriority::Normal,
+            true,
+        );
+        first_client.set_player(first.clone());
+        later_client.set_player(later.clone());
+        first_world
+            .players
+            .store(Arc::new(vec![first.clone(), later.clone()]));
+        drop(packet_test_frames(&mut first_queue));
+        drop(packet_test_frames(&mut later_queue));
+
+        assert_eq!(hint.has_packet_observers(&first_world.server), Some(true));
+        let after_registration = first_client.prepare_outgoing_packet_with_observer_hint(
+            velocity_data.clone(),
+            true,
+            Some(&hint),
+        );
+        first_world.broadcast_to_chunk(Vector2::new(0, 0), &movement);
+
+        let first_packets = packet_test_frames(&mut first_queue);
+        let later_packets = packet_test_frames(&mut later_queue);
+        first_world.players.store(Arc::default());
+        later_client.clear_player();
+        first_server.shutdown().await;
+        drop(first_server);
+        let server_expired = first_world.server.upgrade().is_none();
+        let after_expiry = first_client.prepare_outgoing_packet_with_observer_hint(
+            velocity_data.clone(),
+            true,
+            Some(&hint),
+        );
+        first_client.clear_player();
+        second_server.shutdown().await;
+
+        assert!(server_expired);
+        for prepared in [after_registration, after_expiry] {
+            assert_eq!(
+                prepared.and_then(|packet| packet.packet).as_ref(),
+                Some(&velocity_data)
+            );
+        }
+        assert_eq!(first_packets, [movement_data, velocity_data.clone()]);
+        assert_eq!(later_packets, [velocity_data]);
+        assert_eq!(
+            *seen.lock().unwrap_or_else(PoisonError::into_inner),
+            [
+                (first_owner, first.gameprofile.id, velocity_id),
+                (first_owner, first.gameprofile.id, movement_id),
+                (second_owner, later.gameprofile.id, movement_id),
+            ],
+        );
+        Ok(())
+    }
 
     #[tokio::test]
     async fn coordinated_ticks_publish_the_clients_world_age()

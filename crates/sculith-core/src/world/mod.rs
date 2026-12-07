@@ -93,7 +93,11 @@ use crate::{
         projectile::regional::regional_thrown_item, r#type::load_static_entity_from_nbt,
     },
     error::SculithError,
-    net::{ClientPlatform, bedrock::BedrockClient, java::JavaClient},
+    net::{
+        ClientPlatform,
+        bedrock::BedrockClient,
+        java::{JavaClient, PacketObserverHint},
+    },
     plugin::{
         block::block_break::BlockBreakEvent,
         player::{player_join::PlayerJoinEvent, player_leave::PlayerLeaveEvent},
@@ -1327,27 +1331,34 @@ impl World {
         packet: &P,
         recipients: impl Iterator<Item = &'a JavaClient>,
     ) {
-        let mut packet_data = None;
+        Self::broadcast_java_clients_with_server(packet, recipients, None);
+    }
+
+    fn broadcast_java_clients_with_server<'a, P: ClientPacket>(
+        packet: &P,
+        mut recipients: impl Iterator<Item = &'a JavaClient>,
+        server: Option<&Weak<Server>>,
+    ) {
+        let Some(first) = recipients.next() else {
+            return;
+        };
+        let data = match JavaClient::serialize_packet_for_version(packet, CURRENT_MC_VERSION) {
+            Ok(data) => data,
+            Err(sculith_protocol::ser::WritingError::UnsupportedVersion(_)) => return,
+            Err(err) => {
+                error!(
+                    "Failed to serialize packet {} for version {:?}: {}",
+                    std::any::type_name::<P>(),
+                    CURRENT_MC_VERSION,
+                    err
+                );
+                return;
+            }
+        };
+        let observers = server.and_then(PacketObserverHint::capture);
+        first.try_enqueue_packet_data_with_observer_hint(data.clone(), observers.as_ref());
         for recipient in recipients {
-            let data = match &packet_data {
-                Some(data) => data,
-                None => {
-                    match JavaClient::serialize_packet_for_version(packet, CURRENT_MC_VERSION) {
-                        Ok(data) => packet_data.insert(data),
-                        Err(sculith_protocol::ser::WritingError::UnsupportedVersion(_)) => return,
-                        Err(err) => {
-                            error!(
-                                "Failed to serialize packet {} for version {:?}: {}",
-                                std::any::type_name::<P>(),
-                                CURRENT_MC_VERSION,
-                                err
-                            );
-                            return;
-                        }
-                    }
-                }
-            };
-            recipient.try_enqueue_packet(data.clone());
+            recipient.try_enqueue_packet_data_with_observer_hint(data.clone(), observers.as_ref());
         }
     }
 
@@ -1355,12 +1366,18 @@ impl World {
         packet: &P,
         players: impl Iterator<Item = &'a Arc<Player>>,
     ) {
-        Self::broadcast_java_clients(
+        Self::broadcast_java_players_with_server(packet, players, None);
+    }
+
+    fn broadcast_java_players_with_server<'a, P: ClientPacket>(
+        packet: &P,
+        players: impl Iterator<Item = &'a Arc<Player>>,
+        server: Option<&Weak<Server>>,
+    ) {
+        Self::broadcast_java_clients_with_server(
             packet,
-            players.filter_map(|player| match player.client.as_ref() {
-                ClientPlatform::Java(java_client) => Some(java_client),
-                ClientPlatform::Bedrock(_) => None,
-            }),
+            players.filter_map(|player| player.client.java()),
+            server,
         );
     }
 
@@ -8439,7 +8456,7 @@ impl World {
                 .then_some(client)
         });
 
-        Self::broadcast_java_clients(packet, recipients);
+        Self::broadcast_java_clients_with_server(packet, recipients, Some(&self.server));
     }
 
     pub fn broadcast_to_chunk_bedrock<P: BClientPacket>(

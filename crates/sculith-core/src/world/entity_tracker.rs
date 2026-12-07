@@ -2088,7 +2088,7 @@ impl TrackedEntity {
         });
     }
 
-    pub fn send_to_tracking_players<P: ClientPacket + Sync>(&self, packet: &P, _world: &World) {
+    pub fn send_to_tracking_players<P: ClientPacket + Sync>(&self, packet: &P, world: &World) {
         let viewers = self
             .seen_by
             .read()
@@ -2098,7 +2098,7 @@ impl TrackedEntity {
         }
         let seen_by = viewers.snapshot();
         drop(viewers);
-        World::broadcast_java_players(packet, seen_by.iter());
+        World::broadcast_java_players_with_server(packet, seen_by.iter(), Some(&world.server));
     }
 
     pub fn send_to_tracking_players_bedrock<P: BClientPacket + Sync>(
@@ -2123,7 +2123,7 @@ impl TrackedEntity {
         &self,
         je_packet: &J,
         be_packet: &B,
-        _world: &World,
+        world: &World,
     ) {
         let viewers = self
             .seen_by
@@ -2136,7 +2136,11 @@ impl TrackedEntity {
         let seen_by = viewers.snapshot();
         drop(viewers);
         if send_java {
-            World::broadcast_java_players(je_packet, seen_by.iter());
+            World::broadcast_java_players_with_server(
+                je_packet,
+                seen_by.iter(),
+                Some(&world.server),
+            );
         }
         if self.has_bedrock_watchers() {
             World::broadcast_bedrock_grouped(
