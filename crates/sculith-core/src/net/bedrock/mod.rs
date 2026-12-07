@@ -2471,16 +2471,15 @@ impl BedrockClient {
             }
             let mut missing_blobs = Vec::with_capacity(miss_hashes.len());
             miss_hashes.retain(|&hash| {
-                if let Some(blob) = cache.get(hash) {
-                    missing_blobs.push(MissingBlobData {
-                        blob_id: hash,
-                        blob_data: blob.clone(),
-                    });
-                    true
-                } else {
+                let Some(blob) = cache.get(hash) else {
                     warn!("Client requested missing blob {hash:#x} not found in server cache");
-                    false
-                }
+                    return false;
+                };
+                missing_blobs.push(MissingBlobData {
+                    blob_id: hash,
+                    blob_data: blob.clone(),
+                });
+                true
             });
             missing_blobs
         };
@@ -3332,7 +3331,7 @@ mod tests {
         };
         let cached = prepare().await?;
         assert!(!cached.blobs.is_empty());
-        let promised_hash = (0..)
+        let promised_hash = (0..=u64::try_from(cached.blobs.len())?)
             .find(|candidate| cached.blobs.iter().all(|(hash, _)| hash != candidate))
             .ok_or("could not choose a distinct hash")?;
         client
@@ -3361,14 +3360,15 @@ mod tests {
             frame_raw_packet(CLevelChunk::PACKET_ID, &body).ok_or("invalid packet id")?;
         assert_eq!(client.queue_terrain_chunk(translate(inline), true), Ok(()));
         assert_eq!(receiver.try_recv()?.data, expected);
-        {
+        let (has_promised_blob, cached_bytes) = {
             let cache = client
                 .blob_cache
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            assert!(cache.get(promised_hash).is_some());
-            assert_eq!(cache.bytes(), MAX_BLOB_CACHE_BYTES);
-        }
+            (cache.get(promised_hash).is_some(), cache.bytes())
+        };
+        assert!(has_promised_blob);
+        assert_eq!(cached_bytes, MAX_BLOB_CACHE_BYTES);
         world.players.store(Arc::default());
         client.close().await;
         world.level.shutdown().await;
