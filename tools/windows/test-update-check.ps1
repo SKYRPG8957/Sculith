@@ -210,15 +210,26 @@ function Test-StartupHandoff([bool] $FailRestart) {
         throw 'Startup staging modified the installed executable or produced the wrong replacement.'
     }
 
-    $cmd = Join-Path $env:SystemRoot 'System32/cmd.exe'
-    $hold = [Diagnostics.ProcessStartInfo]::new($cmd, '/D /Q /C "set /p sculithExit="')
+    $release = Join-Path $Work "handoff-$label.release"
+    $escapedRelease = $release.Replace("'", "''")
+    $holdScript = "`$limit = [DateTime]::UtcNow.AddSeconds(60); while (-not [IO.File]::Exists('$escapedRelease') -and [DateTime]::UtcNow -lt `$limit) { Start-Sleep -Milliseconds 50 }"
+    $encodedHold = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($holdScript))
+    $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $hold = [Diagnostics.ProcessStartInfo]::new(
+        $powershell,
+        "-NoLogo -NoProfile -NonInteractive -EncodedCommand $encodedHold"
+    )
     $hold.UseShellExecute = $false
-    $hold.RedirectStandardInput = $true
+    $hold.CreateNoWindow = $true
+    $hold.RedirectStandardOutput = $true
+    $hold.RedirectStandardError = $true
     $hold.WorkingDirectory = $directory
     $original = [Diagnostics.Process]::Start($hold)
     if ($null -eq $original) {
         throw 'Could not start the private handoff wait fixture.'
     }
+    $originalStdout = $original.StandardOutput.ReadToEndAsync()
+    $originalStderr = $original.StandardError.ReadToEndAsync()
 
     $job = $null
     try {
@@ -274,11 +285,16 @@ function Test-StartupHandoff([bool] $FailRestart) {
         if ($original.HasExited -or $job.State -ne 'Running' -or (Test-Path -LiteralPath $launches) -or
             (Get-UpdateFileHash $installed) -cne $installedHash) {
             Receive-Job -Job $job -Keep
-            throw "Startup handoff ran out of order. Original exited: $($original.HasExited). Job state: $($job.State)."
+            $detail = ''
+            if ($original.HasExited) {
+                $outText = if ($originalStdout.Wait(1000)) { $originalStdout.Result } else { '' }
+                $errText = if ($originalStderr.Wait(1000)) { $originalStderr.Result } else { '' }
+                $detail = " ExitCode: $($original.ExitCode). Stdout: $outText Stderr: $errText"
+            }
+            throw "Startup handoff ran out of order. Original exited: $($original.HasExited). Job state: $($job.State).$detail"
         }
-        $original.StandardInput.WriteLine('exit fixture')
-        $original.StandardInput.Close()
-        if (-not $original.WaitForExit(5000)) {
+        [void] [IO.File]::Create($release).Dispose()
+        if (-not $original.WaitForExit(10000)) {
             throw 'The original process did not exit.'
         }
         if ($null -eq (Wait-Job -Job $job -Timeout 25)) {
