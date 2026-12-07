@@ -26,8 +26,8 @@ body:
     id: version
     attributes:
       label: "Server Version / Commit"
-      description: "Run `/sculith` to see your server version."
-      placeholder: "e.g., 1.0.0/39b4cb3"
+      description: "Run `/sculith` in-game or `sculith --build-revision` to see your server version."
+      placeholder: "e.g., Sculith nightly @ e2000e6"
     validations:
       required: true
 
