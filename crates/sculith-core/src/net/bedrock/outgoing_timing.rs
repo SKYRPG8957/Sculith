@@ -21,7 +21,7 @@ const MAX_EVENTS_PER_KIND: usize = 4096;
 static QUEUE_EVENTS: AtomicUsize = AtomicUsize::new(0);
 static BATCH_EVENTS: AtomicUsize = AtomicUsize::new(0);
 
-fn enabled(connection: u64) -> bool {
+pub(super) fn enabled(connection: u64) -> bool {
     connection.is_multiple_of(16) && tracing::enabled!(target: TARGET, tracing::Level::TRACE)
 }
 
@@ -65,10 +65,7 @@ pub(super) struct QueuedSpawn {
 }
 
 impl QueuedSpawn {
-    pub(super) fn sample(connection: u64, frame: &[u8]) -> Option<Self> {
-        if !enabled(connection) {
-            return None;
-        }
+    pub(super) fn sample_enabled(frame: &[u8]) -> Option<Self> {
         let runtime_id = sampled_actor(frame)?;
         reserve_event(&QUEUE_EVENTS).then(|| Self {
             runtime_id,

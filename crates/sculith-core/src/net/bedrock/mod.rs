@@ -60,7 +60,7 @@ use sculith_protocol::{
     serial::{PacketRead, PacketReadSlice, PacketWrite},
 };
 use tokio::{
-    sync::mpsc::{Receiver, Sender, UnboundedReceiver, UnboundedSender},
+    sync::mpsc::{Receiver, Sender, UnboundedReceiver, UnboundedSender, error::SendError},
     sync::{Mutex, RwLock, oneshot},
     task::JoinHandle,
 };
@@ -145,7 +145,7 @@ impl OutgoingPacket {
 }
 
 // A crowded tick can contain both a position and a velocity for each visible actor.
-// The byte limit in outgoing_frame_len still applies to every frame.
+// The byte limit in outgoing_frame still applies to every frame.
 const MAX_BATCH_PACKETS: usize = 256;
 const RETAINED_BATCH_CAPACITY: usize = 16 * 1024;
 
@@ -195,30 +195,36 @@ fn is_actor_spawn(frame: &[u8]) -> bool {
         .is_some_and(|&id| i32::from(id) == sculith_data::bedrock_packet::ADD_ACTOR)
 }
 
-fn outgoing_frame_len(packets: &[OutgoingPacket]) -> usize {
+/// Selects the next frame and returns its packet count and already-reserved bytes.
+fn outgoing_frame(packets: &[OutgoingPacket]) -> (usize, usize) {
+    let prefix_size = VarUInt::MAX_SIZE.get();
     let mut frame_len = packets.len();
     let mut size = 0;
     for (index, packet) in packets.iter().enumerate() {
-        let len = packet.data.len() + VarUInt::MAX_SIZE.get();
+        let len = packet.data.len() + prefix_size;
         if packet.completion.is_some() || len > 8192 - size {
-            frame_len = index.max(1);
+            if index == 0 {
+                return (1, packet.data.len());
+            }
+            frame_len = index;
             break;
         }
         size += len;
     }
+    let queued_bytes = size - frame_len * prefix_size;
     let group = &packets[..frame_len];
     let [first, .., last] = group else {
-        return frame_len;
+        return (frame_len, queued_bytes);
     };
     let terrain_first = is_level_chunk(first);
     if terrain_first == is_level_chunk(last) {
-        return frame_len;
+        return (frame_len, queued_bytes);
     }
     let Some(split) = group
         .iter()
         .position(|packet| is_level_chunk(packet) != terrain_first)
     else {
-        return frame_len;
+        return (frame_len, queued_bytes);
     };
     let (leading, trailing) = group.split_at(split);
     let terrain = if terrain_first { leading } else { trailing };
@@ -228,9 +234,9 @@ fn outgoing_frame_len(packets: &[OutgoingPacket]) -> usize {
             .iter()
             .all(|packet| is_level_chunk(packet) != terrain_first)
     {
-        return split;
+        return (split, leading.iter().map(|packet| packet.data.len()).sum());
     }
-    frame_len
+    (frame_len, queued_bytes)
 }
 
 /// Active resource pack staged for chunk streaming to this client.
@@ -673,8 +679,8 @@ impl BedrockClient {
                 }
                 let mut remaining = packets.as_mut_slice();
                 while !remaining.is_empty() {
-                    let (group, rest) = remaining.split_at_mut(outgoing_frame_len(remaining));
-                    let queued = group.iter().map(|p| p.data.len()).sum();
+                    let (frame_len, queued) = outgoing_frame(remaining);
+                    let (group, rest) = remaining.split_at_mut(frame_len);
                     let sent = client.send_batch(group, own_id, &mut frames, &mut encoded).await;
                     decrement_pending_bytes(&client.pending_bytes, queued);
                     match sent {
@@ -1605,18 +1611,38 @@ impl BedrockClient {
     }
 
     fn queue_outgoing(&self, packet: OutgoingPacket, packet_len: usize) -> bool {
-        let timing = outgoing_timing::QueuedSpawn::sample(self.id, &packet.data);
+        if outgoing_timing::enabled(self.id) {
+            return self.queue_outgoing_sampled(packet, packet_len);
+        }
+        self.publish_outgoing(packet, packet_len)
+    }
+
+    fn publish_outgoing(&self, packet: OutgoingPacket, packet_len: usize) -> bool {
         if let Err(err) = self.outgoing_packet_queue_send.send(packet) {
-            decrement_pending_bytes(&self.pending_bytes, packet_len);
-            if !self.is_closed() {
-                error!("Failed to add packet to the outgoing packet queue for client: {err}");
-            }
+            self.rollback_outgoing(packet_len, err);
             return false;
         }
-        if let Some(timing) = timing {
+        true
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn queue_outgoing_sampled(&self, packet: OutgoingPacket, packet_len: usize) -> bool {
+        let timing = outgoing_timing::QueuedSpawn::sample_enabled(&packet.data);
+        let queued = self.publish_outgoing(packet, packet_len);
+        if queued && let Some(timing) = timing {
             timing.record_queued(self.id);
         }
-        true
+        queued
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn rollback_outgoing(&self, packet_len: usize, err: SendError<OutgoingPacket>) {
+        decrement_pending_bytes(&self.pending_bytes, packet_len);
+        if !self.is_closed() {
+            error!("Failed to add packet to the outgoing packet queue for client: {err}");
+        }
     }
 
     fn queue_extra_packets(&self, extras: Vec<Bytes>) -> bool {
@@ -2898,31 +2924,81 @@ mod tests {
         let mut packets: Vec<_> = (0..MAX_BATCH_PACKETS)
             .map(|_| OutgoingPacket::normal(Bytes::from_static(&[0; 32])))
             .collect();
-        let first = outgoing_frame_len(&packets);
+        let (first, queued) = outgoing_frame(&packets);
         assert!(first > 64 && first < MAX_BATCH_PACKETS);
-        assert_eq!(outgoing_frame_len(&packets[first..]), packets.len() - first);
+        assert_eq!(queued, first * 32);
+        assert_eq!(
+            outgoing_frame(&packets[first..]),
+            (packets.len() - first, (packets.len() - first) * 32)
+        );
         packets[3].completion = Some(oneshot::channel().0);
-        assert_eq!(outgoing_frame_len(&packets), 3);
-        assert_eq!(outgoing_frame_len(&packets[3..]), 1);
+        assert_eq!(outgoing_frame(&packets), (3, 96));
+        assert_eq!(outgoing_frame(&packets[3..]), (1, 32));
+        packets[0] = OutgoingPacket::normal(Bytes::from_static(&[0; 8192]));
+        assert_eq!(outgoing_frame(&packets), (1, 8192));
     }
 
     #[test]
     fn only_splits_long_terrain_runs_at_one_boundary() {
         use sculith_data::bedrock_packet::{LEVEL_CHUNK, MOVE_PLAYER};
 
-        let packet = |id| OutgoingPacket::normal(Bytes::copy_from_slice(&[id as u8, 0]));
+        let packet = |id| {
+            let bytes = if id == LEVEL_CHUNK { 6 } else { 2 };
+            let mut data = vec![0; bytes];
+            data[0] = id as u8;
+            OutgoingPacket::normal(data.into())
+        };
         let mut queue = std::iter::repeat_with(|| packet(LEVEL_CHUNK))
             .take(4)
             .collect::<Vec<_>>();
         queue.push(packet(MOVE_PLAYER));
-        assert_eq!(outgoing_frame_len(&queue), 4);
-        assert_eq!(outgoing_frame_len(&queue[1..]), 4);
+        assert_eq!(outgoing_frame(&queue), (4, 24));
+        assert_eq!(outgoing_frame(&queue[1..]), (4, 20));
         queue.rotate_right(1);
-        assert_eq!(outgoing_frame_len(&queue), 1);
+        assert_eq!(outgoing_frame(&queue), (1, 2));
         queue.push(packet(MOVE_PLAYER));
-        assert_eq!(outgoing_frame_len(&queue), 6);
+        assert_eq!(outgoing_frame(&queue), (6, 28));
         queue.push(packet(LEVEL_CHUNK));
-        assert_eq!(outgoing_frame_len(&queue), 7);
+        assert_eq!(outgoing_frame(&queue), (7, 34));
+    }
+
+    #[tokio::test]
+    async fn rejected_normal_and_sampled_sends_restore_pending_bytes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let address = "127.0.0.1:0".parse()?;
+        let client = BedrockClient::new(
+            1,
+            NetherNetSession::test_session(address).await,
+            address,
+            Arc::new(Mutex::new(HashMap::new())),
+            PacketRateLimiter::new(false, 0.0, 0.0),
+            Weak::new(),
+        );
+        let mut receiver = client
+            .outgoing_packet_queue_recv
+            .lock()
+            .await
+            .take()
+            .ok_or("missing Bedrock queue")?;
+        assert!(client.queue_translated_packet(Bytes::from_static(&[1, 2, 3]), Vec::new()));
+        receiver.close();
+
+        let rejected = Bytes::from_static(&[4, 5]);
+        let bytes = client
+            .reserve_bytes(rejected.len())
+            .ok_or("reserve failed")?;
+        assert!(!client.queue_outgoing(OutgoingPacket::normal(rejected.clone()), bytes));
+        assert_eq!(client.pending_bytes.load(Ordering::Acquire), 3);
+
+        let bytes = client
+            .reserve_bytes(rejected.len())
+            .ok_or("reserve failed")?;
+        assert!(!client.queue_outgoing_sampled(OutgoingPacket::normal(rejected), bytes));
+        assert_eq!(client.pending_bytes.load(Ordering::Acquire), 3);
+        assert_eq!(receiver.try_recv()?.data, Bytes::from_static(&[1, 2, 3]));
+        assert!(receiver.try_recv().is_err());
+        client.close().await;
+        Ok(())
     }
 
     #[test]
