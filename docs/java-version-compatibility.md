@@ -39,7 +39,7 @@ velocity-servers:
   sculith: 777
 ```
 
-Start Sculith with `start.bat` or `sculith run`, and start Velocity with `java -jar velocity.jar`. Java connects to Velocity on port 25565. Bedrock uses the address and port in Sculith's Bedrock settings. [Velocity forwarding](https://docs.papermc.io/velocity/player-information-forwarding/)
+Start Sculith from its server directory with `.\sculith.exe` in PowerShell or `./sculith` on Linux. Start Velocity with `java -jar velocity.jar`. Java connects to Velocity on port 25565. Bedrock uses the address and port in Sculith's Bedrock settings. [Velocity forwarding](https://docs.papermc.io/velocity/player-information-forwarding/)
 
 ## Shared form version floor
 

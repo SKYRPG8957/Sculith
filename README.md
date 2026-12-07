@@ -28,7 +28,7 @@ Sculith is a customizable Rust Minecraft server built around a single **Bedrock-
 
 ### Run a Windows Package
 
-Download the Windows x64 alpha ZIP and its matching `.zip.sha256` file. Verify the ZIP, extract it into a server directory, and open the included launcher. [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases) · [Installation and updates](docs/distribution.md)
+Download the Windows x64 ZIP and its matching `.zip.sha256` file. Verify the ZIP, extract it into a server directory, and double-click `sculith.exe`. When an update is offered on startup, you can install it from that prompt. [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases) · [Installation and updates](docs/distribution.md)
 
 ### Build from Source
 
@@ -42,7 +42,7 @@ cargo build --release --locked -p sculith
 
 ### Run the Server
 
-Start the binary (`sculith` or `sculith.exe`) from your server directory:
+Start `sculith.exe` from the Windows server directory. From a Linux source checkout, run the release build with the following command.
 
 ```sh
 ./target/release/sculith
@@ -52,7 +52,7 @@ Sculith creates `server.properties` on first launch. The file contains the Bedro
 
 - **Bedrock listener**: Configured via `server-name` and `server-port` (NetherNet over TCP/UDP).
 - **Java listener**: Enable with `java-enabled=true` on `java-port` (defaults to TCP `25565`).
-- **Verify effective config**: Run `sculith --check` to print active listeners and world settings.
+- Pass `--check` to the executable to print the active listeners and world settings.
 - **Server TPS**: Use `tps` to see the current world's completed simulation ticks per second and the server's processing time per tick. Operators can toggle the display with `/tps true` and `/tps false`.
 - **Server icon**: Place a 64×64 `server-icon.png` in the server directory for the Java server list.
 - **Shutdown**: Type `stop` in the interactive console (with command autocomplete).

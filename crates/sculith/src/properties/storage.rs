@@ -158,6 +158,14 @@ fn evaluate(
 ) -> io::Result<SculithConfig> {
     merge(&mut settings, std::mem::take(&mut properties.engine));
     let mut config = advanced::decode(path, &settings)?;
+    if cfg!(all(windows, target_arch = "x86_64"))
+        && settings
+            .get("update_checker")
+            .and_then(Value::as_table)
+            .is_none_or(|table| !table.contains_key("enabled"))
+    {
+        config.advanced.update_checker.enabled = true;
+    }
     properties.apply(&mut config);
     validate(path, &config)?;
     Ok(config)

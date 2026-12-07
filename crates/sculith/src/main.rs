@@ -50,6 +50,8 @@ use std::time::Instant;
 use tracing::{debug, info, warn};
 
 mod properties;
+#[cfg(windows)]
+mod windows_update;
 
 const CARGO_PKG_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -88,6 +90,12 @@ async fn main() {
             exit(export_bedrock_command(std::env::args_os().skip(2)))
         }
         _ => {}
+    }
+
+    #[cfg(windows)]
+    if let Err(error) = windows_update::set_launch_directory() {
+        eprintln!("Could not open the Sculith launch directory: {error}");
+        exit(1);
     }
 
     let exec_dir = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
@@ -138,6 +146,25 @@ async fn main() {
     };
     if offline {
         configure_local_session(&mut config);
+    }
+
+    #[cfg(windows)]
+    if windows_update::disabled_by_environment() {
+        config.advanced.update_checker.enabled = false;
+    } else if !offline && conversion.is_none() {
+        use windows_update::UpdateOutcome;
+
+        match windows_update::schedule_update(&exec_dir, config.advanced.update_checker.enabled) {
+            Ok(UpdateOutcome::Restarting) => return,
+            Ok(UpdateOutcome::Checked) => config.advanced.update_checker.enabled = false,
+            Ok(UpdateOutcome::Skipped) => {}
+            Err(error) => {
+                config.advanced.update_checker.enabled = false;
+                eprintln!(
+                    "Could not check for a Sculith update: {error}. Starting the installed server."
+                );
+            }
+        }
     }
 
     let vanilla_data = VanillaData::load();
@@ -444,6 +471,7 @@ fn has_init_settings_arg(mut args: impl Iterator<Item = String>) -> bool {
 }
 
 fn configure_local_session(config: &mut SculithConfig) {
+    config.advanced.update_checker.enabled = false;
     let net = &mut config.advanced.networking;
     let local = std::net::Ipv4Addr::LOCALHOST.into();
     net.bedrock.nethernet.address.set_ip(local);

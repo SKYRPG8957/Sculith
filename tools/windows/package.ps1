@@ -28,9 +28,6 @@ $archive = Join-Path $work $name
 New-Item -ItemType Directory -Path $files -Force | Out-Null
 try {
     Copy-Item -LiteralPath $binary.FullName -Destination (Join-Path $files 'sculith.exe')
-    foreach ($entry in @('start.bat', 'start-local.bat', 'Settings.bat', 'diagnose.bat', 'check-update.ps1', 'update.ps1')) {
-        Copy-Item -LiteralPath (Join-Path $PSScriptRoot $entry) -Destination $files
-    }
     foreach ($notice in @('LICENSE', 'UPSTREAM.md', 'assets/NOTICE.md')) {
         Copy-Item -LiteralPath (Join-Path $repository $notice) -Destination $files
     }

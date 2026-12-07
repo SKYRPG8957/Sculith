@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory)] [string] $ArchivePath,
     [Parameter(Mandatory)] [string] $ChecksumPath,
-    [string] $ServerDirectory = $PSScriptRoot
+    [string] $ServerDirectory = $PSScriptRoot,
+    [switch] $StageOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -47,6 +48,7 @@ $id = [guid]::NewGuid().ToString('N')
 $temporary = Join-Path $server.FullName ".sculith-update-$id.exe"
 $backup = Join-Path $server.FullName "sculith-previous-$id.exe"
 $temporaryCreated = $false
+$leaveStaged = $false
 try {
     # Hash and extract through the same open file handle.
     $archiveStream = [IO.File]::OpenRead($archive.FullName)
@@ -65,8 +67,9 @@ try {
         $zip = [IO.Compression.ZipArchive]::new($archiveStream, [IO.Compression.ZipArchiveMode]::Read, $true)
         try {
             $entries = @($zip.Entries | Where-Object { $_.FullName -ieq 'sculith.exe' })
-            if ($entries.Count -ne 1 -or $entries[0].FullName -cne 'sculith.exe' -or $entries[0].Length -le 0) {
-                throw 'ZIP must contain exactly one non-empty sculith.exe at its root'
+            if ($entries.Count -ne 1 -or $entries[0].FullName -cne 'sculith.exe' -or
+                $entries[0].Length -le 0 -or $entries[0].Length -gt 512MB) {
+                throw 'ZIP must contain exactly one root sculith.exe between 1 byte and 512 MiB'
             }
             $entry = $entries[0]
             $inputStream = $entry.Open()
@@ -102,10 +105,14 @@ try {
         $archiveStream.Dispose()
     }
 
+    if ($StageOnly) {
+        $leaveStaged = $true
+        return $temporary
+    }
     [IO.File]::Replace($temporary, $executable, $backup)
 }
 finally {
-    if ($temporaryCreated) {
+    if ($temporaryCreated -and -not $leaveStaged) {
         [IO.File]::Delete($temporary)
     }
 }

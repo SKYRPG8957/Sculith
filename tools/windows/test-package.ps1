@@ -44,12 +44,15 @@ function Close-SmokeProcess([Diagnostics.Process] $Process) {
     }
 }
 
-function Invoke-SmokeCommand([string] $FilePath, [string] $Arguments, [string] $Directory, [string] $ExpectedFailure = '') {
+function Invoke-SmokeCommand(
+    [string] $FilePath, [string] $Arguments, [string] $Directory,
+    [string] $ExpectedFailure = '', [int] $TimeoutMs = 60000
+) {
     $process = Start-SmokeProcess $FilePath $Arguments $Directory
     try {
         $stdout = $process.StandardOutput.ReadToEndAsync()
         $stderr = $process.StandardError.ReadToEndAsync()
-        if (-not $process.WaitForExit(60000)) {
+        if (-not $process.WaitForExit($TimeoutMs)) {
             throw "Package check timed out while running $FilePath"
         }
         $output = $stdout.GetAwaiter().GetResult() + $stderr.GetAwaiter().GetResult()
@@ -88,7 +91,7 @@ function Test-UpdateSmoke([string] $Archive, [string] $Extracted, [string] $Work
     $originalEntries = @(Get-ChildItem -LiteralPath $server -Recurse -Force).Count
 
     $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $updater = Join-Path $Extracted 'update.ps1'
+    $updater = Join-Path $PSScriptRoot 'update.ps1'
     $checksum = Join-Path $Work 'update.sha256'
     $archiveName = [IO.Path]::GetFileName($Archive)
     $digest = (Get-FileHash -LiteralPath $Archive -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -127,10 +130,8 @@ function Test-UpdateSmoke([string] $Archive, [string] $Extracted, [string] $Work
     }
 }
 
-function Test-ServerSmoke([string] $Directory, [string] $ExpectedRevision) {
-    $cmd = Join-Path $env:SystemRoot 'System32\cmd.exe'
-    $launcher = Join-Path $Directory 'start-local.bat'
-    $process = Start-SmokeProcess $cmd ('/D /S /C ""' + $launcher + '""') $Directory
+function Test-ServerSmoke([string] $Executable, [string] $Arguments, [string] $Directory, [string] $ExpectedRevision) {
+    $process = Start-SmokeProcess $Executable $Arguments $Directory
     try {
         $stderr = $process.StandardError.ReadToEndAsync()
         $startup = [Text.StringBuilder]::new()
@@ -168,6 +169,9 @@ function Test-ServerSmoke([string] $Directory, [string] $ExpectedRevision) {
         if ($process.ExitCode -ne 0 -or $output -notmatch 'Completed save!') {
             throw "Sculith did not save and exit cleanly. Exit code $($process.ExitCode).`n$output"
         }
+        if ($output -match 'Install it now\?') {
+            throw "A redirected server launch prompted for an update.`n$output"
+        }
         if ($output -notmatch 'Java compatibility enabled' -or
             $output -notmatch 'Bedrock NetherNet signaling is listening on 127\.0\.0\.1:[1-9]\d*') {
             throw "Sculith did not start the Java and Bedrock listeners.`n$output"
@@ -189,9 +193,8 @@ New-Item -ItemType Directory -Path $work | Out-Null
 try {
     $settings = Join-Path $work 'settings'
     Expand-Archive -LiteralPath $archive -DestinationPath $settings
-    $required = @(
-        'sculith.exe', 'start.bat', 'start-local.bat', 'Settings.bat', 'diagnose.bat', 'check-update.ps1', 'update.ps1',
-        'LICENSE', 'UPSTREAM.md', 'NOTICE.md', 'SOURCE.txt',
+    $rootFiles = @('sculith.exe', 'LICENSE', 'UPSTREAM.md', 'NOTICE.md', 'SOURCE.txt')
+    $required = $rootFiles + @(
         'licenses/assets/bedrock/LICENSE-GEYSER', 'licenses/assets/bedrock/LICENSE-GOPHERTUNNEL'
     )
     foreach ($file in $required) {
@@ -199,45 +202,50 @@ try {
             throw "Package is missing $file"
         }
     }
-    if (Get-ChildItem -LiteralPath $settings -File -Filter '*.cmd') {
-        throw 'Package contains an obsolete .cmd launcher.'
+    foreach ($entry in (Get-ChildItem -LiteralPath $settings -Force)) {
+        if (($entry.PSIsContainer -and $entry.Name -cne 'licenses') -or
+            (-not $entry.PSIsContainer -and $entry.Name -cnotin $rootFiles)) {
+            throw "Package contains an unexpected entry at $($entry.FullName)"
+        }
     }
     foreach ($file in (Get-ChildItem -LiteralPath (Join-Path $settings 'licenses') -Recurse -Force -File)) {
         if ($file.Name -cnotmatch '\ALICENSE(?:-.+)?\z') {
             throw "Package contains a non-license file at $($file.FullName)"
         }
     }
-    foreach ($path in @('sculith.toml', 'pumpkin.toml', 'server.properties', 'world', 'plugins', 'data', 'nethernet-key.der')) {
-        if (Test-Path -LiteralPath (Join-Path $settings $path)) {
-            throw "Package contains server state at $path"
-        }
+    $source = Get-Content -LiteralPath (Join-Path $settings 'SOURCE.txt')
+    if ($source -cnotcontains "Source revision $Revision" -or
+        $source -cnotcontains "Source archive https://github.com/SKYRPG8957/Sculith/archive/$Revision.zip") {
+        throw 'Package source metadata does not match the requested build.'
     }
 
-    $launcher = Join-Path $settings 'start.bat'
-    $cmd = Join-Path $env:SystemRoot 'System32\cmd.exe'
-    # Run outside the extracted folder to exercise start.bat's location handling.
-    Invoke-SmokeCommand $cmd ('/D /S /C ""' + $launcher + '" --check --offline"') $work
+    $executable = Join-Path $settings 'sculith.exe'
+    # CLI check mode uses the caller's directory without creating server files.
+    Invoke-SmokeCommand $executable '--check --offline' $work
     foreach ($dir in @($settings, $work)) {
         foreach ($file in @('server.properties', 'sculith.toml', 'world')) {
             if (Test-Path -LiteralPath (Join-Path $dir $file)) {
-                throw "The launcher check created $file at $dir."
+                throw "The executable check created $file at $dir."
             }
         }
     }
-    Invoke-SmokeCommand (Join-Path $settings 'sculith.exe') '--init-server-properties --offline' $settings
+    Invoke-SmokeCommand $executable '--init-server-properties --offline' $settings
     $properties = Join-Path $settings 'server.properties'
-    if (-not (Test-Path -LiteralPath $properties -PathType Leaf) -or
-        (Get-Content -LiteralPath $properties -Raw) -notmatch '(?m)^level-name=world\r?$' -or
+    if (-not (Test-Path -LiteralPath $properties -PathType Leaf)) {
+        throw 'Initializing properties did not create server.properties.'
+    }
+    $initialized = Get-Content -LiteralPath $properties
+    if ($initialized -cnotcontains 'level-name=world' -or $initialized -cnotcontains 'update-checks=true' -or
         (Test-Path -LiteralPath (Join-Path $settings 'sculith.toml')) -or
         (Test-Path -LiteralPath (Join-Path $settings 'world'))) {
-        throw 'Initializing properties did not create the expected settings without starting a world.'
+        throw 'Initializing properties did not create the expected Windows settings without starting a world.'
     }
     Test-UpdateSmoke $archive $settings $work
     $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $updateCheck = Join-Path $PSScriptRoot 'test-update-check.ps1'
     $updateArguments = '-NoProfile -ExecutionPolicy Bypass -NonInteractive -File "{0}" -Extracted "{1}" -Archive "{2}" -Revision {3} -Work "{4}"' -f `
         $updateCheck, $settings, $archive, $Revision, $work
-    Invoke-SmokeCommand $windowsPowerShell $updateArguments $work
+    Invoke-SmokeCommand $windowsPowerShell $updateArguments $work -TimeoutMs 90000
 
     $boot = Join-Path $work 'boot'
     Expand-Archive -LiteralPath $archive -DestinationPath $boot
@@ -256,17 +264,40 @@ try {
 level-name=world
 level-type=FLAT
 java-enabled=true
+java-ip=127.0.0.1
 java-port=$javaPort
+java-online-mode=false
 bedrock-enabled=true
+server-ip=127.0.0.1
 server-port=$bedrockPort
+online-mode=false
 update-checks=false
 "@ | Set-Content -LiteralPath (Join-Path $boot 'server.properties') -Encoding ascii
-    Test-ServerSmoke $boot $Revision
-    if (Test-Path -LiteralPath (Join-Path $boot 'sculith.toml')) {
-        throw 'Server startup created a legacy settings file.'
+    $serverExe = Join-Path $boot 'sculith.exe'
+    Test-ServerSmoke $serverExe '--offline' $boot $Revision
+
+    $outside = Join-Path $work 'different working directory'
+    New-Item -ItemType Directory -Path $outside | Out-Null
+    $bootProperties = Join-Path $boot 'server.properties'
+    $outsideProperties = Join-Path $outside 'server.properties'
+    (Get-Content -LiteralPath $bootProperties -Raw).Replace('update-checks=false', 'update-checks=true') |
+        Set-Content -LiteralPath $outsideProperties -Encoding ascii
+    Set-Content -LiteralPath $bootProperties -Value 'config-version=invalid' -Encoding ascii
+    $bootHash = (Get-FileHash -LiteralPath $bootProperties -Algorithm SHA256).Hash
+
+    # Redirected bare launches keep the caller's directory and cannot prompt for an update.
+    Test-ServerSmoke $serverExe '' $outside $Revision
+    if (-not (Test-Path -LiteralPath (Join-Path $outside 'world') -PathType Container) -or
+        (Get-FileHash -LiteralPath $bootProperties -Algorithm SHA256).Hash -ne $bootHash) {
+        throw 'The redirected launch did not use the caller directory.'
+    }
+    foreach ($directory in @($boot, $outside)) {
+        if (Test-Path -LiteralPath (Join-Path $directory 'sculith.toml')) {
+            throw 'Server startup created a legacy settings file.'
+        }
     }
 
-    Write-Output "Windows package smoke passed for $Revision. Settings, update, listeners, and shutdown verified."
+    Write-Output "Windows package smoke passed for $Revision. Direct launch, settings, update, listeners, and shutdown verified."
 }
 finally {
     Remove-Item -LiteralPath $work -Recurse -Force

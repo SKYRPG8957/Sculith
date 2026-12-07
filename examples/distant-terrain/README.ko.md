@@ -1,12 +1,11 @@
 # 스컬리스 베드락 원거리 지형
 
-구동기 폴더에 `distant-terrain` 폴더를 두고, 서버를 끈 상태에서 `sculith.toml`에 아래 설정을 추가한 뒤 서버를 시작하세요. 윈도우에서는 `Settings.cmd`로 설정 파일을 열 수 있습니다.
+구동기 폴더에 `distant-terrain` 폴더를 두세요. 서버를 멈춘 뒤 텍스트 편집기로 `server.properties`를 열고 아래 설정을 추가하세요. Windows에서는 `sculith.exe`를 열면 서버가 시작됩니다.
 
-```toml
-[resource_pack.shared]
-source = "distant-terrain/pack"
-mapping = "distant-terrain/mapping.json"
-required = true
+```properties
+engine.resource_pack.shared.source="distant-terrain/pack"
+engine.resource_pack.shared.mapping="distant-terrain/mapping.json"
+engine.resource_pack.shared.required=true
 ```
 
 이미 공유 리소스팩을 쓰는 서버에서는 기존 팩에 여섯 모델의 텍스처·지오메트리·엔티티·렌더 컨트롤러 파일을 복사하고, 기존 매핑의 `models` 배열에 `mapping.json`의 항목을 추가하세요. 팩 매니페스트는 기존 것을 사용하세요.

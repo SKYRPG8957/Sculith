@@ -4,42 +4,40 @@
 
 1. Download the Windows x64 ZIP and its matching `.zip.sha256` file. Both files are listed under Assets on the release page. [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases)
 2. In PowerShell, run `Get-FileHash -Algorithm SHA256 -LiteralPath 'sculith-windows-x64-<revision>.zip'`. Compare the full hash with the one in the `.sha256` file.
-3. Extract the server ZIP into an empty directory and open `start.bat`. Use `start-local.bat` for a local offline test. For Alpha.2 and earlier ZIPs, open `start.cmd`.
-4. Open `Settings.bat` to edit `server.properties`. Run `start.bat --check` from a terminal to see the effective configuration.
+3. Extract the ZIP into an empty server directory and double-click `sculith.exe`.
 
-The server directory holds `server.properties`, worlds, and `plugins/`. The account running Sculith needs write access. On the first normal startup with a legacy config, Sculith merges the old TOML and properties, saves byte-for-byte backups, and uses the new `server.properties`.
+Sculith creates `server.properties` on the first normal start. Edit that file to change server settings. The server account needs write access to the server directory, which also holds worlds and `plugins/`. On the first normal startup with a legacy config, Sculith merges the old TOML and properties, saves byte-for-byte backups, and uses the new `server.properties`.
 
-## Updating a Server
+From the server directory, run `.\sculith.exe --check` in PowerShell or `./sculith --check` on Linux to see the effective configuration. For a local offline test, use `.\sculith.exe --offline` or `./sculith --offline`.
 
-When `start.bat` is opened interactively, it checks published Windows packages for a known installed revision. Stable installations receive newer stable releases. Alpha installations receive a newer stable release when one is available, or the newest eligible alpha. A stable release supersedes numbered alphas of the same version. Press `Y` to install the offered update. The launcher verifies the archive and keeps the previous executable. If the check fails or you decline, the current server starts. Set `SCULITH_NO_UPDATE=1` to skip the launcher's update check.
+## Updates
 
-For a manual update, use the following steps.
+Update checks are on by default for fresh Windows installations. A published build with the built-in updater checks for updates when `sculith.exe` starts interactively. Stable installations receive newer stable releases. Alpha installations receive a newer stable release when one is available, or the newest eligible alpha. A stable release supersedes numbered alphas of the same version.
 
-1. Read the [compatibility information](compatibility.md) for the candidate revision. In the old server console, run `stop` and wait for it to save and exit.
-2. Back up the server directory and any world or plugin directories configured outside it. Test the update on a copy when switching world formats or changing plugins.
-3. Download the new ZIP and checksum from the official Sculith GitHub Releases and verify the SHA-256 as described above. Use `update.ps1` from the extracted package with the original ZIP and checksum file. The command below sets the execution policy for this PowerShell process only. The script verifies the archive, stages `sculith.exe` in the server directory before replacing the executable, and prints the path of the previous executable it saved. [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases)
+Enter `Y` to accept an update. Sculith verifies the downloaded ZIP, saves the current executable as `sculith-previous-<id>.exe`, and starts the updated executable. Press Enter to start the installed version. If the update check fails, the installed version starts.
 
-   ```powershell
-   powershell.exe -NoProfile -ExecutionPolicy Bypass -File 'C:\Downloads\Sculith\update.ps1' `
-       -ArchivePath 'C:\Downloads\sculith-windows-x64-<revision>.zip' `
-       -ChecksumPath 'C:\Downloads\sculith-windows-x64-<revision>.zip.sha256' `
-       -ServerDirectory 'C:\Servers\Sculith'
-   ```
+Run `.\sculith.exe --build-revision` in the server directory to see the installed executable's revision. Each release ZIP includes the corresponding source link and license notices. [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases)
 
-4. Run `sculith.exe --check` in the server directory, then start the server. Verify that your Java and Bedrock clients can join and that the world and plugins load. Rebuild native Rust plugins against the new server revision when updating their SDK dependencies.
+To skip update checks on subsequent starts, set `update-checks=false` in `server.properties`. To skip them for a terminal session, set `SCULITH_NO_UPDATE=1` before starting Sculith. In PowerShell, run `$env:SCULITH_NO_UPDATE = '1'`. Offline starts and configuration checks skip update checks.
 
-For the first upgrade from `start.cmd` or the alpha-only updater, use the manual steps above. Copy `start.bat`, `start-local.bat`, `Settings.bat`, `diagnose.bat`, `check-update.ps1`, and `update.ps1` from the new ZIP into the existing server directory, then open `start.bat`.
+### Manual update and migration from Alpha 2 or Alpha 3
 
-To roll back, stop the new server, put the saved executable back at `sculith.exe`, and restart. If the update migrated data, restore the matching server backup before restarting.
+Use these steps once to move an Alpha 2 or Alpha 3 installation to the executable with built-in updates. You can also use them to install a specific release manually.
+
+1. Run `stop` in the existing server console and wait for the process to exit. Back up the server directory and any world or plugin directories configured outside it. Keep a copy of the previous `sculith.exe` in the backup. Test upgrades that change world formats or plugins on a copy of the server.
+2. Download the new ZIP and its matching `.zip.sha256` file. Verify the full ZIP hash as described above and extract it into a separate directory. Keep the ZIP with its source and license notices. [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases)
+3. Copy only `sculith.exe` from the extracted ZIP into the existing server directory. If you want update prompts and your existing `server.properties` has `update-checks=false`, change it to `true`. Run `.\sculith.exe --check` there and then open `sculith.exe`. Verify that the world and plugins load and that Java and Bedrock clients can join. Rebuild native Rust plugins against the new revision when updating their SDK dependencies. [Compatibility information](compatibility.md)
+
+After migration, you can delete the package's old `start`, `start-local`, `Settings`, and `diagnose` scripts (`.cmd` or `.bat`), along with `check-update.ps1` and `update.ps1`.
+
+### Roll back
+
+Run `stop` in the new server console and wait for the process to exit. Copy the saved `sculith-previous-<id>.exe` or the executable from your manual backup to `sculith.exe` in the server directory. If the upgrade changed the world, configuration, or plugin data in a way the previous version cannot read, keep a separate copy of the updated data and restore the matching pre-upgrade backup, including any configured external directories. Run `.\sculith.exe --check` and start the restored server.
 
 ## Building the Package
 
-For other revisions, the manual GitHub Actions workflow builds the selected revision on Windows with the locked Rust dependencies. It smoke-tests the extracted archive and checks that the server can load a native Rust test plugin and reopen its saved world after a restart. It uploads a CI artifact for 14 days. Extract the Actions download to get the server ZIP and checksum. The server archive includes the source revision, corresponding source link, and license notices. [Package Windows workflow](https://github.com/SKYRPG8957/Sculith/actions/workflows/package-windows.yml)
+The manual GitHub Actions workflow builds the selected revision on Windows with the locked Rust dependencies. It smoke-tests the extracted `sculith.exe` directly, including loading a native Rust test plugin and reopening the saved world after a restart. It uploads a CI artifact for 14 days. Extract the Actions download to get the server ZIP and checksum. The server archive includes `SOURCE.txt` with the revision and corresponding source link, along with the license and upstream notices. [Package Windows workflow](https://github.com/SKYRPG8957/Sculith/actions/workflows/package-windows.yml)
 
-Create a draft targeting the successful build's exact commit. Use `vX.Y.Z` for a stable release or `vX.Y.Z-alpha.N` with the prerelease flag for an alpha. Run [Attach Windows Release](https://github.com/SKYRPG8957/Sculith/actions/workflows/attach-windows-alpha.yml) with the package run ID and draft tag. Publish the draft once the verified ZIP and checksum appear under Assets.
+Create a draft targeting the successful build's exact commit. Use `vX.Y.Z` for a stable release or `vX.Y.Z-alpha.N` with the prerelease flag for an alpha. Run the Attach Windows Release workflow with the package run ID and draft tag. Publish the draft once the verified ZIP and checksum appear under Assets. [Attach Windows Release workflow](https://github.com/SKYRPG8957/Sculith/actions/workflows/attach-windows-alpha.yml)
 
-### References for This Layout
-
-- Endstone distributes a Windows archive with a launcher. Sculith packages its executable with the existing launchers and checks the extracted package on Windows. [Endstone package launcher](https://github.com/EndstoneMC/endstone/blob/23cb5758bdc070888cb89ecd1541ef25c4305b5c/.github/bundle/start.cmd)
-- Allay checks a downloaded archive's hash before switching versions. Sculith verifies the archive before staging its executable and keeps the previous executable for rollback. [Allay launcher](https://github.com/AllayMC/AllayLauncher/blob/75ef468580bfa85e95481fc5179a59b9081b5ab5/src/allay_server.cpp)
-- lip tracks package-owned files apart from server data. Sculith's updater applies that ownership model by replacing only the server executable. [lip file ownership](https://levimc.org/lip/reference/files.html)
+The updater follows lip's package file ownership model by replacing only `sculith.exe` and retaining the prior executable for recovery. [lip file ownership](https://levimc.org/lip/reference/files.html)

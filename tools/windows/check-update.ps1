@@ -1,4 +1,11 @@
 #Requires -Version 5.1
+[CmdletBinding()]
+param(
+    [string] $ServerDirectory = $PSScriptRoot,
+    [string] $InstalledRevision,
+    [int] $OriginalProcessId
+)
+
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
@@ -136,9 +143,30 @@ function Get-UpdateFileHash([string] $Path) {
     }
 }
 
-function Invoke-LaunchUpdate([string] $ServerDirectory) {
-    $revision = Get-InstalledRevision $ServerDirectory
+function Get-OriginalStartTicks([string] $ServerDirectory, [int] $OriginalProcessId) {
+    $process = [Diagnostics.Process]::GetProcessById($OriginalProcessId)
+    try {
+        $executable = [IO.Path]::GetFullPath((Join-Path $ServerDirectory 'sculith.exe'))
+        if ([IO.Path]::GetFullPath($process.MainModule.FileName) -ine $executable) {
+            throw 'The updating process does not own the installed Sculith executable.'
+        }
+        return $process.StartTime.ToUniversalTime().Ticks
+    }
+    finally {
+        $process.Dispose()
+    }
+}
+
+function Invoke-LaunchUpdate(
+    [string] $ServerDirectory,
+    [string] $InstalledRevision,
+    [int] $OriginalProcessId
+) {
+    $revision = $InstalledRevision
     if (-not $revision) {
+        $revision = Get-InstalledRevision $ServerDirectory
+    }
+    if ($revision -cnotmatch '\A[0-9a-f]{40}\z') {
         return
     }
     $update = Find-OfficialUpdate @(Get-OfficialReleases) $revision
@@ -152,6 +180,7 @@ function Invoke-LaunchUpdate([string] $ServerDirectory) {
 
     $work = Join-Path ([IO.Path]::GetTempPath()) "sculith-download-$([guid]::NewGuid().ToString('N'))"
     [void] [IO.Directory]::CreateDirectory($work)
+    $staged = $null
     try {
         $paths = foreach ($asset in $update.Assets) {
             $path = Join-Path $work $asset.name
@@ -162,19 +191,52 @@ function Invoke-LaunchUpdate([string] $ServerDirectory) {
             }
             $path
         }
-        & (Join-Path $PSScriptRoot 'update.ps1') -ArchivePath $paths[0] -ChecksumPath $paths[1] `
-            -ServerDirectory $ServerDirectory
+
+        if ($OriginalProcessId -eq 0) {
+            & (Join-Path $PSScriptRoot 'update.ps1') -ArchivePath $paths[0] -ChecksumPath $paths[1] `
+                -ServerDirectory $ServerDirectory
+            return
+        }
+
+        $startTicks = Get-OriginalStartTicks $ServerDirectory $OriginalProcessId
+        $installedSha256 = Get-UpdateFileHash (Join-Path $ServerDirectory 'sculith.exe')
+        $staged = & (Join-Path $PSScriptRoot 'update.ps1') -ArchivePath $paths[0] -ChecksumPath $paths[1] `
+            -ServerDirectory $ServerDirectory -StageOnly
+        $stagedName = [IO.Path]::GetFileName($staged)
+        $stagedSha256 = Get-UpdateFileHash $staged
+        [IO.File]::WriteAllLines(
+            (Join-Path $PSScriptRoot 'handoff.txt'),
+            [string[]] @($stagedName, $startTicks.ToString([Globalization.CultureInfo]::InvariantCulture),
+                $installedSha256, $stagedSha256),
+            [Text.Encoding]::ASCII
+        )
+        $staged = $null
+        return $true
     }
     finally {
-        Remove-Item -LiteralPath $work -Recurse -Force
+        if ($null -ne $staged) {
+            Remove-Item -LiteralPath $staged -Force -ErrorAction SilentlyContinue
+        }
+        Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
     }
 }
 
-if ($MyInvocation.InvocationName -ne '.' -and [Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
+if ($MyInvocation.InvocationName -ne '.') {
+    if (-not [Environment]::UserInteractive -or [Console]::IsInputRedirected -or [Console]::IsOutputRedirected) {
+        exit 18
+    }
+
     try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor `
             [Net.SecurityProtocolType]::Tls12
-        Invoke-LaunchUpdate $PSScriptRoot
+        if ($OriginalProcessId -gt 0) {
+            if (Invoke-LaunchUpdate $ServerDirectory $InstalledRevision $OriginalProcessId) {
+                exit 17
+            }
+        }
+        else {
+            Invoke-LaunchUpdate $ServerDirectory
+        }
     }
     catch {
         Write-Warning 'The Sculith update could not be completed. Starting the installed server.'
