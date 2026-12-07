@@ -3147,31 +3147,32 @@ impl EntityTracker {
             };
             match viewer.client.as_ref() {
                 ClientPlatform::Java(client) if client.version.load() == CURRENT_MC_VERSION => {
-                    let Some(packets) = java_packet
+                    let Some((packets, count)) = java_packet
                         .get_or_insert_with(|| {
-                            let mut packets = vec![
-                                JavaClient::serialize_packet_for_version(
-                                    movement,
-                                    CURRENT_MC_VERSION,
-                                )
-                                .ok()?,
-                            ];
-                            if let Some(head) = head {
-                                packets.push(
+                            let movement = JavaClient::serialize_packet_for_version(
+                                movement,
+                                CURRENT_MC_VERSION,
+                            )
+                            .ok()?;
+                            let (head, count) = if let Some(head) = head {
+                                (
                                     JavaClient::serialize_packet_for_version(
                                         head,
                                         CURRENT_MC_VERSION,
                                     )
                                     .ok()?,
-                                );
-                            }
-                            Some(packets)
+                                    2,
+                                )
+                            } else {
+                                (Bytes::new(), 1)
+                            };
+                            Some(([movement, head], count))
                         })
                         .as_ref()
                     else {
                         return false;
                     };
-                    let queued = client.try_enqueue_current_packet_batch(packets);
+                    let queued = client.try_enqueue_current_packet_batch(&packets[..*count]);
                     if queued {
                         client.flush_channel();
                     }

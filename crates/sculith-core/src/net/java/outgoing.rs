@@ -30,6 +30,7 @@ pub const DISCONNECT_FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
 /// Fallback for bytes written while suspended when the hold ends without a `Flush`
 const TICK_FLUSH_INTERVAL: Duration = Duration::from_millis(50);
 const MAX_FRAME_BATCH_DATA_SIZE: usize = MAX_PACKET_SIZE as usize;
+const RETAINED_FRAME_CAPACITY: usize = 16 * 1024;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum FlushRequest {
@@ -139,8 +140,9 @@ fn take_frame_batch(packets: &mut VecDeque<FramePacket>) -> Vec<FramePacket> {
 fn frame_packet_batch<W: AsyncWrite + Unpin>(
     mut writer: TCPNetworkEncoder<W>,
     batch: &[FramePacket],
+    mut frame: Vec<u8>,
 ) -> (TCPNetworkEncoder<W>, Vec<u8>, Option<PacketEncodeError>) {
-    let mut frame = Vec::new();
+    frame.clear();
     let mut frame_err = None;
     for packet in batch {
         if let Err(err) = writer.frame_packet(&packet.data, &mut frame) {
@@ -155,6 +157,7 @@ fn frame_packet_batch<W: AsyncWrite + Unpin>(
 async fn frame_batch_maybe_offload<W: AsyncWrite + Unpin + Send + 'static>(
     writer: TCPNetworkEncoder<W>,
     packet_batch: Vec<FramePacket>,
+    frame_buffer: Vec<u8>,
 ) -> Result<
     (
         TCPNetworkEncoder<W>,
@@ -170,12 +173,13 @@ async fn frame_batch_maybe_offload<W: AsyncWrite + Unpin + Send + 'static>(
 
     if needs_offload {
         tokio::task::spawn_blocking(move || {
-            let (writer, frame, frame_err) = frame_packet_batch(writer, &packet_batch);
+            let (writer, frame, frame_err) =
+                frame_packet_batch(writer, &packet_batch, frame_buffer);
             (writer, packet_batch, frame, frame_err)
         })
         .await
     } else {
-        let (writer, frame, frame_err) = frame_packet_batch(writer, &packet_batch);
+        let (writer, frame, frame_err) = frame_packet_batch(writer, &packet_batch, frame_buffer);
         Ok((writer, packet_batch, frame, frame_err))
     }
 }
@@ -219,6 +223,8 @@ struct FlushState {
     last_tcp_flush: Instant,
     /// `Completion::Flushed` of written frames. Sent after the next successful flush.
     on_flush: Vec<oneshot::Sender<()>>,
+    /// Small framing allocations can follow the writer through compression offload.
+    frame_buffer: Vec<u8>,
 }
 
 impl FlushState {
@@ -227,6 +233,7 @@ impl FlushState {
             unflushed: false,
             last_tcp_flush: Instant::now(),
             on_flush: Vec::new(),
+            frame_buffer: Vec::new(),
         }
     }
 
@@ -341,14 +348,15 @@ fn drain_until_barrier(
 async fn write_queued_frames<W: AsyncWrite + Unpin + Send + 'static>(
     mut writer: TCPNetworkEncoder<W>,
     mut packets_to_frame: VecDeque<FramePacket>,
-    on_flush: &mut Vec<oneshot::Sender<()>>,
+    state: &mut FlushState,
     ctx: &WriterCtx,
 ) -> Option<TCPNetworkEncoder<W>> {
     let (close_token, id) = (&ctx.close_token, ctx.id);
     while !packets_to_frame.is_empty() {
         let frame_batch = take_frame_batch(&mut packets_to_frame);
+        let frame_buffer = std::mem::take(&mut state.frame_buffer);
         let (returned_writer, returned_batch, frame, frame_err) =
-            match frame_batch_maybe_offload(writer, frame_batch).await {
+            match frame_batch_maybe_offload(writer, frame_batch, frame_buffer).await {
                 Ok(result) => result,
                 Err(err) => {
                     if !close_token.is_cancelled() {
@@ -372,6 +380,9 @@ async fn write_queued_frames<W: AsyncWrite + Unpin + Send + 'static>(
             }
             return None;
         }
+        if frame.capacity() <= RETAINED_FRAME_CAPACITY {
+            state.frame_buffer = frame;
+        }
 
         let written_bytes: usize = returned_batch.iter().map(|packet| packet.data.len()).sum();
         decrement_pending_bytes(&ctx.pending_bytes, written_bytes);
@@ -384,7 +395,7 @@ async fn write_queued_frames<W: AsyncWrite + Unpin + Send + 'static>(
                 Some(Completion::Framed(completion)) => {
                     let _ = completion.send(());
                 }
-                Some(Completion::Flushed(completion)) => on_flush.push(completion),
+                Some(Completion::Flushed(completion)) => state.on_flush.push(completion),
                 None => {}
             }
         }
@@ -405,10 +416,10 @@ enum WriteOutcome<W: AsyncWrite + Unpin> {
 async fn write_or_close<W: AsyncWrite + Unpin + Send + 'static>(
     writer: TCPNetworkEncoder<W>,
     packets: VecDeque<FramePacket>,
-    on_flush: &mut Vec<oneshot::Sender<()>>,
+    state: &mut FlushState,
     ctx: &WriterCtx,
 ) -> WriteOutcome<W> {
-    let write = write_queued_frames(writer, packets, on_flush, ctx);
+    let write = write_queued_frames(writer, packets, state, ctx);
     tokio::pin!(write);
     tokio::select! {
         biased;
@@ -463,7 +474,7 @@ pub async fn run_outgoing_packet_writer<W: AsyncWrite + Unpin + Send + 'static>(
             drain_until_barrier(first, &mut packet_receiver);
 
         if !packets_to_frame.is_empty() {
-            match write_or_close(writer, packets_to_frame, &mut state.on_flush, &ctx).await {
+            match write_or_close(writer, packets_to_frame, &mut state, &ctx).await {
                 WriteOutcome::Open(returned) => writer = returned,
                 WriteOutcome::Closing(returned, deadline) => {
                     state.unflushed = true;
@@ -513,7 +524,7 @@ async fn drain_on_close<W: AsyncWrite + Unpin + Send + 'static>(
     // Stalled peer give up like `kick_explicit`.
     let _ = tokio::time::timeout_at(deadline, async move {
         if !packets.is_empty() {
-            writer = write_queued_frames(writer, packets, &mut state.on_flush, ctx).await?;
+            writer = write_queued_frames(writer, packets, &mut state, ctx).await?;
             state.unflushed = true;
         }
         if state.unflushed && writer.flush().await.is_ok() {
@@ -706,6 +717,62 @@ mod tests {
         close: CancellationToken,
     ) -> tokio::task::JoinHandle<()> {
         tokio::spawn(run_writer(rx, writes, flushes, suspend, close))
+    }
+
+    #[tokio::test]
+    async fn writer_reuses_small_frames_and_releases_a_large_buffer()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let writes = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let writer = TCPNetworkEncoder::new(RecordingWriter {
+            writes: writes.clone(),
+            flushes: Arc::new(AtomicUsize::new(0)),
+        });
+        let large_len = RETAINED_FRAME_CAPACITY + 1;
+        let ctx = WriterCtx {
+            close_token: CancellationToken::new(),
+            suspend_flushing: Arc::new(AtomicBool::new(true)),
+            pending_bytes: Arc::new(AtomicUsize::new(4 + large_len)),
+            id: 0,
+        };
+        let mut state = FlushState::new();
+        let batch = |data| {
+            VecDeque::from([FramePacket {
+                data,
+                completion: None,
+            }])
+        };
+
+        let writer = write_queued_frames(
+            writer,
+            batch(Bytes::from_static(&[1, 2, 3])),
+            &mut state,
+            &ctx,
+        )
+        .await
+        .ok_or("first frame write failed")?;
+        assert!(state.frame_buffer.capacity() >= 4);
+        let allocation = state.frame_buffer.as_ptr();
+        let writer = write_queued_frames(writer, batch(Bytes::from_static(&[4])), &mut state, &ctx)
+            .await
+            .ok_or("second frame write failed")?;
+        assert_eq!(state.frame_buffer.as_ptr(), allocation);
+        assert_eq!(
+            *writes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            [3, 1, 2, 3, 1, 4]
+        );
+        write_queued_frames(
+            writer,
+            batch(Bytes::from(vec![5; large_len])),
+            &mut state,
+            &ctx,
+        )
+        .await
+        .ok_or("large frame write failed")?;
+        assert_eq!(state.frame_buffer.capacity(), 0);
+        assert_eq!(ctx.pending_bytes.load(Ordering::Relaxed), 0);
+        Ok(())
     }
 
     #[tokio::test(start_paused = true)]
