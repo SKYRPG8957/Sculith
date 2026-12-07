@@ -147,7 +147,9 @@ impl OutgoingPacket {
 // A crowded tick can contain both a position and a velocity for each visible actor.
 // The byte limit in outgoing_frame still applies to every frame.
 const MAX_BATCH_PACKETS: usize = 256;
+const MAX_BATCH_FRAME_BYTES: usize = 8192;
 const RETAINED_BATCH_CAPACITY: usize = 16 * 1024;
+const ACTOR_SPAWN_GATHER_TIME: Duration = Duration::from_millis(1);
 
 // Terrain and gameplay share an ordered stream. Leave room for gameplay while
 // there is already a small window of data waiting in the queue or at SCTP.
@@ -195,6 +197,66 @@ fn is_actor_spawn(frame: &[u8]) -> bool {
         .is_some_and(|&id| i32::from(id) == sculith_data::bedrock_packet::ADD_ACTOR)
 }
 
+async fn gather_outgoing_packets(
+    receiver: &mut UnboundedReceiver<OutgoingPacket>,
+    packets: &mut Vec<OutgoingPacket>,
+    wait: Duration,
+    mut can_keep_waiting: impl FnMut(&[OutgoingPacket]) -> bool,
+) {
+    let deadline = tokio::time::sleep(wait);
+    tokio::pin!(deadline);
+    while packets.len() < MAX_BATCH_PACKETS {
+        let start = packets.len();
+        tokio::select! {
+            biased;
+            () = &mut deadline => break,
+            count = receiver.recv_many(packets, MAX_BATCH_PACKETS - start) => {
+                if count == 0 || !can_keep_waiting(&packets[start..]) {
+                    break;
+                }
+            }
+        }
+    }
+}
+
+fn actor_spawn_frame_room(packets: &[OutgoingPacket], mut room: usize) -> Option<usize> {
+    let prefix = VarUInt::MAX_SIZE.get();
+    for packet in packets {
+        if packet.completion.is_some() || !is_actor_spawn(&packet.data) {
+            return None;
+        }
+        room = room.checked_sub(packet.data.len() + prefix)?;
+    }
+    (room > prefix).then_some(room)
+}
+
+async fn gather_actor_spawns(
+    receiver: &mut UnboundedReceiver<OutgoingPacket>,
+    packets: &mut Vec<OutgoingPacket>,
+    closing: &CloseSignal,
+) {
+    // Two ready spawns indicate a burst. A single spawn can be sent immediately.
+    if packets.len() < 2 {
+        return;
+    }
+    let Some(mut room) = actor_spawn_frame_room(packets, MAX_BATCH_FRAME_BYTES) else {
+        return;
+    };
+    let gather = gather_outgoing_packets(receiver, packets, ACTOR_SPAWN_GATHER_TIME, |incoming| {
+        let Some(remaining) = actor_spawn_frame_room(incoming, room) else {
+            return false;
+        };
+        room = remaining;
+        true
+    });
+    // Cancelling recv_many leaves both the queue and the already collected prefix intact.
+    tokio::select! {
+        biased;
+        () = closing.wait() => {},
+        () = gather => {},
+    }
+}
+
 /// Selects the next frame and returns its packet count and already-reserved bytes.
 fn outgoing_frame(packets: &[OutgoingPacket]) -> (usize, usize) {
     let prefix_size = VarUInt::MAX_SIZE.get();
@@ -202,7 +264,7 @@ fn outgoing_frame(packets: &[OutgoingPacket]) -> (usize, usize) {
     let mut size = 0;
     for (index, packet) in packets.iter().enumerate() {
         let len = packet.data.len() + prefix_size;
-        if packet.completion.is_some() || len > 8192 - size {
+        if packet.completion.is_some() || len > MAX_BATCH_FRAME_BYTES - size {
             if index == 0 {
                 return (1, packet.data.len());
             }
@@ -662,19 +724,15 @@ impl BedrockClient {
                 let own_id = client.player.load().as_deref()
                     .filter(|_| client.is_current_protocol())
                     .map(|p| p.entity_id() as u64);
-                let can_wait = |packet: &OutgoingPacket| ordinary_pose(packet, own_id);
-                if count < MAX_BATCH_PACKETS && packets.iter().all(can_wait) {
-                    let deadline = tokio::time::sleep(std::time::Duration::from_millis(5));
-                    tokio::pin!(deadline);
-                    while packets.len() < MAX_BATCH_PACKETS {
-                        let start = packets.len();
-                        tokio::select! {
-                            biased;
-                            () = &mut deadline => break,
-                            count = receiver.recv_many(&mut packets, MAX_BATCH_PACKETS - start) => {
-                                if count == 0 || !packets[start..].iter().all(can_wait) { break; }
-                            }
-                        }
+                if count < MAX_BATCH_PACKETS {
+                    let can_wait = |packet: &OutgoingPacket| ordinary_pose(packet, own_id);
+                    if packets.iter().all(can_wait) {
+                        gather_outgoing_packets(
+                            &mut receiver, &mut packets, Duration::from_millis(5),
+                            |incoming| incoming.iter().all(can_wait),
+                        ).await;
+                    } else if own_id.is_some() {
+                        gather_actor_spawns(&mut receiver, &mut packets, &client.closing).await;
                     }
                 }
                 let mut remaining = packets.as_mut_slice();
@@ -2918,6 +2976,88 @@ mod tests {
             &OutgoingPacket::normal(timed.into()),
             Some(12)
         ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn spawn_burst_gather_preserves_fifo_and_priority()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_data::bedrock_packet::{ADD_ACTOR, DISCONNECT};
+
+        let actor = |value| frame_raw_packet(ADD_ACTOR, &[value]).ok_or("invalid actor frame");
+        let (first, second, third) = (actor(1)?, actor(2)?, actor(3)?);
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let closing = CloseSignal::default();
+        let mut packets = vec![OutgoingPacket::normal(first.clone())];
+        let start = tokio::time::Instant::now();
+        gather_actor_spawns(&mut receiver, &mut packets, &closing).await;
+        assert_eq!(tokio::time::Instant::now(), start);
+
+        packets.push(OutgoingPacket::normal(second.clone()));
+        let kick = frame_raw_packet(DISCONNECT, &[]).ok_or("invalid disconnect frame")?;
+        let (completion, _) = oneshot::channel();
+        let enqueue = async {
+            tokio::task::yield_now().await;
+            sender.send(OutgoingPacket::normal(third.clone()))?;
+            sender.send(OutgoingPacket::priority(kick.clone(), completion))
+        };
+        let ((), result) = tokio::join!(
+            gather_actor_spawns(&mut receiver, &mut packets, &closing),
+            enqueue
+        );
+        result?;
+        assert_eq!(tokio::time::Instant::now(), start);
+        let actor_bytes = first.len() + second.len() + third.len();
+        assert_eq!(
+            packets
+                .iter()
+                .map(|packet| &packet.data)
+                .collect::<Vec<_>>(),
+            [&first, &second, &third, &kick]
+        );
+        assert_eq!(outgoing_frame(&packets), (3, actor_bytes));
+        assert_eq!(outgoing_frame(&packets[3..]), (1, kick.len()));
+        assert!(packets[3].completion.is_some());
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn spawn_burst_gather_respects_frame_room_and_stops_at_shutdown()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_data::bedrock_packet::ADD_ACTOR;
+
+        let actor = frame_raw_packet(ADD_ACTOR, &[0; 4090]).ok_or("invalid actor frame")?;
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let closing = CloseSignal::default();
+        let mut packets = vec![
+            OutgoingPacket::normal(actor.clone()),
+            OutgoingPacket::normal(actor.clone()),
+        ];
+        sender.send(OutgoingPacket::normal(actor.clone()))?;
+        let start = tokio::time::Instant::now();
+        gather_actor_spawns(&mut receiver, &mut packets, &closing).await;
+        assert_eq!(tokio::time::Instant::now(), start);
+        assert_eq!(outgoing_frame(&packets), (2, actor.len() * 2));
+        assert_eq!(receiver.len(), 1);
+        assert_eq!(receiver.try_recv()?.data, actor);
+
+        let small = frame_raw_packet(ADD_ACTOR, &[1]).ok_or("invalid small actor frame")?;
+        let mut packets = vec![
+            OutgoingPacket::normal(small.clone()),
+            OutgoingPacket::normal(small),
+        ];
+        gather_actor_spawns(&mut receiver, &mut packets, &closing).await;
+        let before_shutdown = tokio::time::Instant::now();
+        assert!(before_shutdown - start >= ACTOR_SPAWN_GATHER_TIME);
+
+        let gather = gather_actor_spawns(&mut receiver, &mut packets, &closing);
+        let shutdown = async {
+            tokio::task::yield_now().await;
+            assert!(closing.close());
+        };
+        tokio::join!(gather, shutdown);
+        assert_eq!(tokio::time::Instant::now(), before_shutdown);
+        assert_eq!(packets.len(), 2);
+        Ok(())
     }
 
     #[test]
