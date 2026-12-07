@@ -39,12 +39,17 @@ impl TickDeadline {
 }
 
 pub(super) fn next_deadline(deadline: Instant, now: Instant, period: Duration) -> Instant {
-    // Drop missed starts instead of queuing a backlog when an owner is late.
-    if now.duration_since(deadline) >= period {
-        now + period
-    } else {
-        deadline + period
+    let elapsed = now.duration_since(deadline);
+    if elapsed < period {
+        return deadline + period;
     }
+
+    // Skip missed starts while keeping the owner's original cadence.
+    let phase = elapsed
+        .as_nanos()
+        .checked_rem(period.as_nanos())
+        .unwrap_or_default();
+    now + (period - Duration::from_nanos_u128(phase))
 }
 
 pub(super) struct RegionPermit(Arc<AtomicBool>);

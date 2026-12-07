@@ -274,11 +274,15 @@ mod tests {
 
         assert!(!slow.advance(start, period));
         assert!(!healthy.advance(start, period));
-        let late = start + period * 24;
+        let late = start + period * 24 + Duration::from_millis(32);
+        let recovered = start + period * 25;
         assert!(!slow.advance(late, period));
-        assert_eq!(slow.next_tick, late + period);
+        assert_eq!(slow.next_tick, recovered);
         assert_eq!(healthy.next_tick, start + period);
         assert_eq!(slow.ticks_until_sync, 18);
+        assert!(!slow.advance(recovered, period));
+        assert_eq!(slow.next_tick, recovered + period);
+        assert_eq!(slow.ticks_until_sync, 17);
 
         for tick in 1..20 {
             assert_eq!(healthy.advance(start + period * tick, period), tick == 19);
