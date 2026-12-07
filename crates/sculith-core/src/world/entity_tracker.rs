@@ -285,14 +285,6 @@ pub(super) enum RegionalPickup {
 struct ViewerCache {
     movement_recipients: OnceLock<Arc<FxHashSet<i32>>>,
     paired_roster: OnceLock<Weak<Vec<Arc<Player>>>>,
-    mixed_movement: OnceLock<Arc<MixedMovementViewers>>,
-}
-
-struct MixedMovementViewers {
-    // Keep the captured players alive if a packet callback changes the roster.
-    _viewers: Arc<[Arc<Player>]>,
-    java: Vec<Arc<ClientPlatform>>,
-    bedrock: Vec<Arc<BedrockClient>>,
 }
 
 #[derive(Default)]
@@ -340,25 +332,6 @@ impl Viewers {
 
     fn cache(&self) -> &ViewerCache {
         self.cache.get_or_init(Box::default)
-    }
-
-    fn mixed_movement(&self, bedrock_count: usize) -> Arc<MixedMovementViewers> {
-        Arc::clone(self.cache().mixed_movement.get_or_init(|| {
-            let viewers = self.snapshot();
-            let mut java = Vec::with_capacity(viewers.len() - bedrock_count);
-            let mut bedrock = Vec::with_capacity(bedrock_count);
-            for player in &*viewers {
-                match player.client.as_ref() {
-                    ClientPlatform::Java(_) => java.push(Arc::clone(&player.client)),
-                    ClientPlatform::Bedrock(client) => bedrock.push(Arc::clone(client)),
-                }
-            }
-            Arc::new(MixedMovementViewers {
-                _viewers: viewers,
-                java,
-                bedrock,
-            })
-        }))
     }
 
     #[expect(
@@ -2162,41 +2135,6 @@ impl TrackedEntity {
         let send_java = self.has_java_viewers(&viewers);
         let seen_by = viewers.snapshot();
         drop(viewers);
-        self.send_editioned_to_viewers(je_packet, be_packet, &seen_by, send_java);
-    }
-
-    fn send_movement<J: ClientPacket + Sync>(&self, java: &J, bedrock: &CMovePlayer) {
-        let viewers = self
-            .seen_by
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if viewers.players.is_empty() {
-            return;
-        }
-        let bedrock_count = self.bedrock_watchers.load(Relaxed) as usize;
-        let send_java = viewers.players.len() != bedrock_count;
-        if send_java && bedrock_count != 0 {
-            let recipients = viewers.mixed_movement(bedrock_count);
-            drop(viewers);
-            World::broadcast_java_clients(java, recipients.java.iter().filter_map(|c| c.java()));
-            // Java packet callbacks may remove the last Bedrock viewer.
-            if self.has_bedrock_watchers() {
-                World::broadcast_bedrock_grouped(bedrock, recipients.bedrock.iter());
-            }
-        } else {
-            let seen_by = viewers.snapshot();
-            drop(viewers);
-            self.send_editioned_to_viewers(java, bedrock, &seen_by, send_java);
-        }
-    }
-
-    fn send_editioned_to_viewers<J: ClientPacket, B: BClientPacket>(
-        &self,
-        je_packet: &J,
-        be_packet: &B,
-        seen_by: &[Arc<Player>],
-        send_java: bool,
-    ) {
         if send_java {
             World::broadcast_java_players(je_packet, seen_by.iter());
         }
@@ -2303,17 +2241,6 @@ impl EntityTracker {
     #[must_use]
     pub fn get_tracked_entity(&self, entity_id: i32) -> Option<Arc<TrackedEntity>> {
         self.entity_map.get(&entity_id).map(|r| r.value().clone())
-    }
-
-    pub(crate) fn send_player_movement<J: ClientPacket + Sync>(
-        &self,
-        entity_id: i32,
-        java: &J,
-        bedrock: &CMovePlayer,
-    ) {
-        if let Some(tracked) = self.get_tracked_entity(entity_id) {
-            tracked.send_movement(java, bedrock);
-        }
     }
 
     #[must_use]
@@ -3771,161 +3698,6 @@ mod tests {
         tracked.send_to_tracking_players(&packet, &world);
         assert_eq!(java_client.pending_bytes.load(Relaxed), queued);
 
-        world.players.store(Arc::default());
-        bedrock_client.close().await;
-        world.level.shutdown().await;
-        Ok(())
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    #[expect(
-        clippy::too_many_lines,
-        reason = "Checks one roster across a packet callback."
-    )]
-    async fn mixed_movement_reuses_a_roster_until_a_packet_callback_changes_it()
-    -> Result<(), Box<dyn std::error::Error>> {
-        use crate::net::bedrock::{mixed_block_session, split_raw_packet};
-        use crate::plugin::{BoxFuture, EventHandler, EventPriority};
-        use sculith_data::packet::clientbound::play::MOVE_ENTITY_ROT;
-        use sculith_protocol::ConnectionState;
-        use std::{num::NonZeroU8, sync::mpsc};
-
-        struct Observer {
-            packets: mpsc::Sender<(Uuid, i32, Bytes)>,
-            tracked: Arc<TrackedEntity>,
-            bedrock: Arc<Player>,
-            remove_on_java: AtomicBool,
-        }
-
-        impl EventHandler<PacketSentEvent> for Observer {
-            fn handle_blocking<'a>(
-                &'a self,
-                _: &'a Arc<Server>,
-                event: &'a mut PacketSentEvent,
-            ) -> BoxFuture<'a, ()> {
-                Box::pin(async move {
-                    if event.packet_id == MOVE_ENTITY_ROT.0
-                        || event.packet_id == sculith_data::bedrock_packet::MOVE_PLAYER
-                    {
-                        let _ = self.packets.send((
-                            event.player.gameprofile.id,
-                            event.packet_id,
-                            event.payload.clone(),
-                        ));
-                    }
-                    if event.player.client.java().is_some()
-                        && event.packet_id == MOVE_ENTITY_ROT.0
-                        && self.remove_on_java.swap(false, Relaxed)
-                    {
-                        assert!(self.tracked.seen_by.try_write().is_ok());
-                        self.tracked.forget_player(&self.bedrock);
-                        event.cancelled = true;
-                        event
-                            .extra_packets
-                            .push((event.packet_id, event.payload.clone()));
-                    }
-                })
-            }
-        }
-
-        let folder = tempfile::tempdir()?;
-        let (server, world, [bedrock, java], bedrock_client) = mixed_block_session(&folder).await;
-        let java_client = java.client.java().ok_or("expected a Java viewer")?;
-        java_client.version.store(CURRENT_MC_VERSION);
-        java_client.connection_state.store(ConnectionState::Play);
-        java_client.set_player(java.clone());
-        bedrock_client.set_player(bedrock.clone());
-        let chunk = Vector2::new(0, 0);
-        let radius = NonZeroU8::new(4).ok_or("invalid fixture view radius")?;
-        let position = Vector3::new(10.5, 100.0, 10.5);
-        for viewer in [&bedrock, &java] {
-            viewer
-                .watched_section
-                .store(Cylindrical::new(chunk, radius));
-            mark_viewer_terrain_sent(viewer, chunk);
-        }
-        let actor =
-            crate::entity::r#type::from_type(&EntityType::ARROW, position, &world, Uuid::new_v4());
-        let tracked = EntityTracker::new_tracked_entity(&actor);
-        tracked.update_player(&java, &world);
-        tracked.update_player(&bedrock, &world);
-
-        let rotation = CUpdateEntityRot::new(tracked.entity_id.into(), 1, 2, true);
-        let movement = CMovePlayer::new(
-            VarULong(tracked.entity_id as u64),
-            position.to_f32_lossy(),
-            2.0,
-            1.0,
-            1.0,
-            CMovePlayer::MODE_NORMAL,
-            true,
-            VarULong(0),
-            0,
-            0,
-            VarULong(0),
-        );
-        let mut rotation_payload = Vec::new();
-        rotation.write_packet_data(&mut rotation_payload, &CURRENT_MC_VERSION)?;
-        let (_, movement_payload) = split_raw_packet(&bedrock_client.serialize_packet(&movement)?)
-            .ok_or("invalid Bedrock movement packet")?;
-        let expected = [
-            (
-                java.gameprofile.id,
-                MOVE_ENTITY_ROT.0,
-                Bytes::from(rotation_payload),
-            ),
-            (
-                bedrock.gameprofile.id,
-                sculith_data::bedrock_packet::MOVE_PLAYER,
-                movement_payload,
-            ),
-        ];
-        let (packets, received) = mpsc::channel();
-        let observer = Arc::new(Observer {
-            packets,
-            tracked: tracked.clone(),
-            bedrock: bedrock.clone(),
-            remove_on_java: AtomicBool::new(false),
-        });
-        server
-            .plugin_manager
-            .register(observer.clone(), EventPriority::Normal, true);
-        let cached = || {
-            tracked
-                .seen_by
-                .read()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .cache
-                .get()
-                .and_then(|cache| cache.mixed_movement.get())
-                .cloned()
-        };
-
-        tracked.send_movement(&rotation, &movement);
-        assert!(received.try_iter().eq(expected.iter().cloned()));
-        let first = cached().ok_or("mixed roster was not retained")?;
-        tracked.send_movement(&rotation, &movement);
-        assert!(received.try_iter().eq(expected.iter().cloned()));
-        assert!(cached().is_some_and(|current| Arc::ptr_eq(&current, &first)));
-
-        let queued = java_client.pending_bytes.load(Relaxed);
-        observer.remove_on_java.store(true, Relaxed);
-        tracked.send_movement(&rotation, &movement);
-        assert!(received.try_iter().eq(expected[..1].iter().cloned()));
-        assert_eq!(
-            java_client.pending_bytes.load(Relaxed),
-            queued + java_client.serialize_packet(&rotation)?.len()
-        );
-        assert!(cached().is_none());
-        assert!(!tracked.is_seen_by(&bedrock.gameprofile.id));
-
-        tracked.update_player(&bedrock, &world);
-        tracked.send_movement(&rotation, &movement);
-        assert!(received.try_iter().eq(expected.iter().cloned()));
-        assert!(cached().is_some_and(|current| !Arc::ptr_eq(&current, &first)));
-
-        java_client.clear_player();
-        bedrock_client.clear_player();
         world.players.store(Arc::default());
         bedrock_client.close().await;
         world.level.shutdown().await;

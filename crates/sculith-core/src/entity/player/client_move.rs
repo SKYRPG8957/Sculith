@@ -1173,9 +1173,7 @@ impl Player {
                     outstanding,
                 );
             } else {
-                world
-                    .entity_tracker
-                    .send_player_movement(entity_id, &java_move, &bedrock_move);
+                world.send_to_tracking_players_editioned(entity, &java_move, &bedrock_move);
             }
             // Bedrock ignores head yaw on teleport -> a normal move re-asserts it
             if long_move {
@@ -1185,8 +1183,8 @@ impl Player {
                 );
             }
         } else if pos_changed && rot_changed {
-            world.entity_tracker.send_player_movement(
-                entity_id,
+            world.send_to_tracking_players_editioned(
+                entity,
                 &CUpdateEntityPosRot::new(
                     entity_id.into(),
                     packed_delta(last_pos, pos),
@@ -1197,8 +1195,8 @@ impl Player {
                 &self.bedrock_move_packet(CMovePlayer::MODE_NORMAL, on_ground, 0),
             );
         } else if pos_changed {
-            world.entity_tracker.send_player_movement(
-                entity_id,
+            world.send_to_tracking_players_editioned(
+                entity,
                 &CUpdateEntityPos::new(entity_id.into(), packed_delta(last_pos, pos), on_ground),
                 &self.bedrock_move_packet(CMovePlayer::MODE_NORMAL, on_ground, 0),
             );
@@ -1213,9 +1211,7 @@ impl Player {
                     outstanding,
                 );
             } else {
-                world
-                    .entity_tracker
-                    .send_player_movement(entity_id, &java, &bedrock);
+                world.send_to_tracking_players_editioned(entity, &java, &bedrock);
             }
         }
 
