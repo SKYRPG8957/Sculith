@@ -31,19 +31,28 @@ impl ChunkViews {
 
 pub(super) struct ChunkView {
     watchers: Box<[u64]>,
+    all_watched: bool,
 }
 
 impl ChunkView {
     fn new(chunk: Vector2<i32>, watches: impl ExactSizeIterator<Item = Cylindrical>) -> Self {
         let mut watchers = vec![0; watches.len().div_ceil(BITS_PER_WORD)];
+        let mut all_watched = true;
         for (index, watched) in watches.enumerate() {
             if watched.is_within_distance(chunk.x, chunk.y) {
                 watchers[index / BITS_PER_WORD] |= 1 << (index % BITS_PER_WORD);
+            } else {
+                all_watched = false;
             }
         }
         Self {
             watchers: watchers.into_boxed_slice(),
+            all_watched,
         }
+    }
+
+    pub(super) const fn all_watched(&self) -> bool {
+        self.all_watched
     }
 
     pub(super) fn watches(&self, index: usize) -> bool {
@@ -122,6 +131,8 @@ mod tests {
         });
         let mask = views.for_chunk(origin, roster.clone());
         let other_mask = views.for_chunk(distant, roster.clone());
+        assert!(!mask.all_watched());
+        assert!(!other_mask.all_watched());
         for index in 0..130 {
             assert_eq!(mask.watches(index), visible.contains(&index));
             assert_ne!(mask.watches(index), other_mask.watches(index));
@@ -129,6 +140,21 @@ mod tests {
         assert!(!mask.watches(130));
         assert!(!mask.watches(192));
         assert!(Arc::ptr_eq(&mask, &views.for_chunk(origin, roster)));
+    }
+
+    #[test]
+    fn full_coverage_includes_a_partial_last_word() {
+        let origin = Vector2::new(0, 0);
+        let distant = Vector2::new(32, 0);
+        let local = Cylindrical::new(origin, NonZeroU8::MIN);
+        let remote = Cylindrical::new(distant, NonZeroU8::MIN);
+        let mut roster = [local; 130];
+        assert!(ChunkView::new(origin, roster.into_iter()).all_watched());
+        roster[129] = remote;
+        let coverage = ChunkView::new(origin, roster.into_iter());
+        assert!(!coverage.all_watched());
+        assert!(coverage.watches(128));
+        assert!(!coverage.watches(129));
     }
 
     #[test]

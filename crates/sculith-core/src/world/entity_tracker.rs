@@ -1160,6 +1160,13 @@ impl TrackedEntity {
         let roster_paired = snapshots
             .roster
             .is_some_and(|roster| viewers.is_roster_paired(roster));
+        if roster_paired && renderable && !spectator && all_in_range && coverage.all_watched() {
+            // The snapshot already bounds visibility for every paired viewer.
+            // Readiness can still change during this scan.
+            return snapshots.players.iter().position(|view| {
+                view.entity_id != self.entity_id && !Self::viewer_ready(view.player)
+            });
+        }
         let mut all_paired = true;
         let first = snapshots
             .players
