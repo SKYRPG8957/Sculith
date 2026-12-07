@@ -109,7 +109,7 @@ impl BitSet {
             return write.write_u64_be(word);
         }
 
-        let len = (u64::BITS - word.leading_zeros()).div_ceil(8) as usize;
+        let len = word.bit_width().div_ceil(8) as usize;
         write.write_u8(len as u8)?;
         write.write_slice(&word.to_le_bytes()[..len])
     }
