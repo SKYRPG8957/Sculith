@@ -58,6 +58,7 @@ pub type JavaReadHalf = Box<dyn AsyncRead + Send + Sync + Unpin>;
 pub type JavaWriteHalf = Box<dyn AsyncWrite + Send + Sync + Unpin>;
 
 pub mod chunk_data;
+mod chunk_frame_cache;
 pub mod handshake;
 pub mod login;
 mod outgoing;
@@ -874,6 +875,7 @@ impl JavaClient {
         };
         let id = self.id;
         let suspend_flushing = self.suspend_flushing.clone();
+        let reuse_terrain_frames = self.version.load() == CURRENT_MC_VERSION;
         self.spawn_task(async move {
             run_outgoing_packet_writer(
                 packet_receiver,
@@ -882,6 +884,7 @@ impl JavaClient {
                 suspend_flushing,
                 pending_bytes,
                 id,
+                reuse_terrain_frames,
             )
             .await;
         });

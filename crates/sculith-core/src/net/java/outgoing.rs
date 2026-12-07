@@ -22,6 +22,7 @@ use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
+use super::chunk_frame_cache;
 use crate::net::decrement_pending_bytes;
 
 /// Max wait for the disconnect flush (`kick_explicit`, writer drain on close).
@@ -141,11 +142,22 @@ fn frame_packet_batch<W: AsyncWrite + Unpin>(
     mut writer: TCPNetworkEncoder<W>,
     batch: &[FramePacket],
     mut frame: Vec<u8>,
+    reuse_terrain_frames: bool,
 ) -> (TCPNetworkEncoder<W>, Vec<u8>, Option<PacketEncodeError>) {
     frame.clear();
+    let terrain_compression = if reuse_terrain_frames {
+        writer.compression_configuration()
+    } else {
+        None
+    };
     let mut frame_err = None;
     for packet in batch {
-        if let Err(err) = writer.frame_packet(&packet.data, &mut frame) {
+        let result = if let Some(compression) = terrain_compression {
+            chunk_frame_cache::frame_packet(&mut writer, &packet.data, &mut frame, compression)
+        } else {
+            writer.frame_packet(&packet.data, &mut frame)
+        };
+        if let Err(err) = result {
             frame_err = Some(err);
             break;
         }
@@ -158,6 +170,7 @@ async fn frame_batch_maybe_offload<W: AsyncWrite + Unpin + Send + 'static>(
     writer: TCPNetworkEncoder<W>,
     packet_batch: Vec<FramePacket>,
     frame_buffer: Vec<u8>,
+    reuse_terrain_frames: bool,
 ) -> Result<
     (
         TCPNetworkEncoder<W>,
@@ -174,12 +187,13 @@ async fn frame_batch_maybe_offload<W: AsyncWrite + Unpin + Send + 'static>(
     if needs_offload {
         tokio::task::spawn_blocking(move || {
             let (writer, frame, frame_err) =
-                frame_packet_batch(writer, &packet_batch, frame_buffer);
+                frame_packet_batch(writer, &packet_batch, frame_buffer, reuse_terrain_frames);
             (writer, packet_batch, frame, frame_err)
         })
         .await
     } else {
-        let (writer, frame, frame_err) = frame_packet_batch(writer, &packet_batch, frame_buffer);
+        let (writer, frame, frame_err) =
+            frame_packet_batch(writer, &packet_batch, frame_buffer, false);
         Ok((writer, packet_batch, frame, frame_err))
     }
 }
@@ -190,6 +204,7 @@ struct WriterCtx {
     suspend_flushing: Arc<AtomicBool>,
     pending_bytes: Arc<AtomicUsize>,
     id: u64,
+    reuse_terrain_frames: bool,
 }
 
 /// Reason flush left the writer loop.
@@ -355,16 +370,22 @@ async fn write_queued_frames<W: AsyncWrite + Unpin + Send + 'static>(
     while !packets_to_frame.is_empty() {
         let frame_batch = take_frame_batch(&mut packets_to_frame);
         let frame_buffer = std::mem::take(&mut state.frame_buffer);
-        let (returned_writer, returned_batch, frame, frame_err) =
-            match frame_batch_maybe_offload(writer, frame_batch, frame_buffer).await {
-                Ok(result) => result,
-                Err(err) => {
-                    if !close_token.is_cancelled() {
-                        warn!("Packet framing task failed for client {id}: {err}");
-                    }
-                    return None;
+        let (returned_writer, returned_batch, frame, frame_err) = match frame_batch_maybe_offload(
+            writer,
+            frame_batch,
+            frame_buffer,
+            ctx.reuse_terrain_frames,
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(err) => {
+                if !close_token.is_cancelled() {
+                    warn!("Packet framing task failed for client {id}: {err}");
                 }
-            };
+                return None;
+            }
+        };
         writer = returned_writer;
 
         if let Some(err) = frame_err {
@@ -442,12 +463,14 @@ pub async fn run_outgoing_packet_writer<W: AsyncWrite + Unpin + Send + 'static>(
     suspend_flushing: Arc<AtomicBool>,
     pending_bytes: Arc<AtomicUsize>,
     id: u64,
+    reuse_terrain_frames: bool,
 ) {
     let ctx = WriterCtx {
         close_token,
         suspend_flushing,
         pending_bytes,
         id,
+        reuse_terrain_frames,
     };
     let mut state = FlushState::new();
 
@@ -689,6 +712,7 @@ mod tests {
             suspend,
             Arc::new(AtomicUsize::new(0)),
             0,
+            false,
         )
         .await;
     }
@@ -706,6 +730,7 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicUsize::new(0)),
             0,
+            false,
         ))
     }
 
@@ -733,6 +758,7 @@ mod tests {
             suspend_flushing: Arc::new(AtomicBool::new(true)),
             pending_bytes: Arc::new(AtomicUsize::new(4 + large_len)),
             id: 0,
+            reuse_terrain_frames: false,
         };
         let mut state = FlushState::new();
         let batch = |data| {
@@ -907,6 +933,7 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicUsize::new(0)),
             0,
+            false,
         ));
 
         let (done_tx, done_rx) = oneshot::channel();
@@ -948,6 +975,7 @@ mod tests {
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicUsize::new(0)),
             0,
+            false,
         ));
 
         let (done_tx, mut done_rx) = oneshot::channel();
