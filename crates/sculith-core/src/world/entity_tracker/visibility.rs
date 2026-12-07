@@ -146,8 +146,9 @@ mod tests {
     fn full_coverage_includes_a_partial_last_word() {
         let origin = Vector2::new(0, 0);
         let distant = Vector2::new(32, 0);
-        let local = Cylindrical::new(origin, NonZeroU8::MIN);
-        let remote = Cylindrical::new(distant, NonZeroU8::MIN);
+        let distance = NonZeroU8::MIN.saturating_add(1);
+        let local = Cylindrical::new(origin, distance);
+        let remote = Cylindrical::new(distant, distance);
         let mut roster = [local; 130];
         assert!(ChunkView::new(origin, roster.into_iter()).all_watched());
         roster[129] = remote;
