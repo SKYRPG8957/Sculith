@@ -261,15 +261,14 @@ pub fn write_chunk_data(
             write.write_bool(true)?;
         }
 
-        // Write Sky Light Mask
-        BitSet(Box::new([sky_light_mask as i64])).encode_with_version(&mut write, version)?;
-        // Write Block Light Mask
-        BitSet(Box::new([block_light_mask as i64])).encode_with_version(&mut write, version)?;
-        // Write Empty Sky Light Mask
-        BitSet(Box::new([sky_light_empty_mask as i64])).encode_with_version(&mut write, version)?;
-        // Write Empty Block Light Mask
-        BitSet(Box::new([block_light_empty_mask as i64]))
-            .encode_with_version(&mut write, version)?;
+        for mask in [
+            sky_light_mask,
+            block_light_mask,
+            sky_light_empty_mask,
+            block_light_empty_mask,
+        ] {
+            BitSet::encode_word_with_version(mask, &mut write, version)?;
+        }
 
         let light_data_size: VarInt = VarInt(LightContainer::ARRAY_SIZE as i32);
 
@@ -293,4 +292,46 @@ pub fn write_chunk_data(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sculith_world::chunk::{ChunkLight, ChunkSections};
+
+    #[test]
+    fn chunk_light_masks_precede_the_matching_arrays() -> Result<(), WritingError> {
+        let mut chunk = ChunkData::empty(0, 0);
+        chunk.section = ChunkSections::new(2, 0);
+        let section = |fill| LightContainer::new(vec![fill; LightContainer::ARRAY_SIZE].into());
+        let light_engine = chunk
+            .light_engine
+            .get_mut()
+            .map_err(|_| WritingError::Message("light engine lock poisoned".into()))?;
+        *light_engine = ChunkLight {
+            sky_light: Box::new([section(0xa5), LightContainer::Empty(0)]),
+            block_light: Box::new([LightContainer::Empty(0), section(0x17)]),
+        };
+
+        let long_masks = [2u64, 4, 13, 11]
+            .into_iter()
+            .flat_map(|mask| std::iter::once(1).chain(mask.to_be_bytes()))
+            .collect::<Vec<_>>();
+        for (version, mut expected) in [
+            (JavaMinecraftVersion::V_26_2, long_masks),
+            (JavaMinecraftVersion::V_26_3, vec![1, 2, 1, 4, 1, 13, 1, 11]),
+        ] {
+            for fill in [0xa5, 0x17] {
+                expected.extend_from_slice(&[1, 0x80, 0x10]);
+                expected.extend(std::iter::repeat_n(fill, LightContainer::ARRAY_SIZE));
+            }
+            let mut packet = Vec::new();
+            write_chunk_data(&chunk, &mut packet, &version)?;
+            assert!(
+                packet.ends_with(&expected),
+                "incorrect light data for {version:?}"
+            );
+        }
+        Ok(())
+    }
 }

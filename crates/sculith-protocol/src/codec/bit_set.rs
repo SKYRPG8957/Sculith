@@ -97,6 +97,23 @@ impl BitSet {
         Ok(Self(array.into_boxed_slice()))
     }
 
+    /// Encodes a bit set stored in one word without allocating an owned `BitSet`.
+    pub fn encode_word_with_version(
+        word: u64,
+        write: &mut impl Write,
+        version: &JavaMinecraftVersion,
+    ) -> Result<(), WritingError> {
+        // Both encodings have lengths that fit in one VarInt byte.
+        if *version < JavaMinecraftVersion::V_26_3 {
+            write.write_u8(1)?;
+            return write.write_u64_be(word);
+        }
+
+        let len = (u64::BITS - word.leading_zeros()).div_ceil(8) as usize;
+        write.write_u8(len as u8)?;
+        write.write_slice(&word.to_le_bytes()[..len])
+    }
+
     /// Since 26.3 bit sets are sent as a little endian byte array without its trailing zero bytes
     /// instead of a long array.
     pub fn encode_with_version(
@@ -147,6 +164,31 @@ impl BitSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn single_word_masks_match_the_versioned_wire_format() -> Result<(), WritingError> {
+        let cases: [(u64, &[u8]); 4] = [
+            (0, &[0]),
+            (1, &[1, 1]),
+            (0x103, &[2, 3, 1]),
+            (0x8000_0000_0000_0100, &[8, 0, 1, 0, 0, 0, 0, 0, 0x80]),
+        ];
+        for (word, byte_array) in cases {
+            let mut encoded = Vec::new();
+            BitSet::encode_word_with_version(word, &mut encoded, &JavaMinecraftVersion::V_26_3)?;
+            assert_eq!(encoded, byte_array);
+
+            let mut long_array = [0; 9];
+            long_array[0] = 1;
+            long_array[1..].copy_from_slice(&word.to_be_bytes());
+            for version in [JavaMinecraftVersion::V_26_2, JavaMinecraftVersion::V_1_18] {
+                encoded.clear();
+                BitSet::encode_word_with_version(word, &mut encoded, &version)?;
+                assert_eq!(encoded, long_array);
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn bitset_26_3_byte_array_round_trip() {
