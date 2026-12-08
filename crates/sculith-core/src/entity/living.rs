@@ -2341,11 +2341,11 @@ impl LivingEntity {
 
         let world = self.entity.world.load();
         let entity_bb = self.entity.bounding_box.load();
+        let check_teams = crate::world::scoreboard::Scoreboard::any_teams_exist();
         let mut own_team: Option<Option<crate::world::scoreboard::Team>> = None;
 
         let pushable: Vec<Arc<dyn EntityBase>> = world
-            .push_targets_at_box(&entity_bb)
-            .into_iter()
+            .projectile_targets_at_box(&entity_bb)
             .filter(|entity| {
                 let entity_ref = entity.get_entity();
                 if entity_ref.entity_id == self.entity.entity_id
@@ -2353,6 +2353,9 @@ impl LivingEntity {
                     || !entity.is_pushable()
                 {
                     return false;
+                }
+                if !check_teams {
+                    return true;
                 }
                 let own = own_team.get_or_insert_with(|| dyn_self.get_team());
                 is_allowed_by_team_rules(own.as_ref(), entity.get_team().as_ref())
@@ -7157,6 +7160,115 @@ mod player_wall_tests {
         assert!(!restored.is_ignoring_fall_damage_from_current_impulse());
         assert_eq!(restored.last_damage_taken.load(), 3.0);
 
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn push_entities_respects_empty_world_team_and_custom_scoreboard_rules() -> TestResult {
+        use crate::entity::EntityBase;
+        use crate::entity::passive::cow::CowEntity;
+        use crate::entity::player::CustomScoreboard;
+        use crate::net::bedrock::play_input_session;
+        use crate::world::scoreboard::{CollisionRule, NameTagVisibility, Scoreboard, Team};
+        use sculith_util::text::{TextComponent, color::NamedColor};
+
+        fn with_sb(world: &crate::world::World, f: impl FnOnce(&mut Scoreboard)) {
+            f(&mut world
+                .scoreboard
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner));
+        }
+
+        let make_team = |name: &str, rule: CollisionRule, members: Vec<String>| Team {
+            name: name.to_string(),
+            display_name: TextComponent::text(name.to_string()),
+            options: 0,
+            nametag_visibility: NameTagVisibility::Always,
+            collision_rule: rule,
+            color: NamedColor::White,
+            player_prefix: TextComponent::text(""),
+            player_suffix: TextComponent::text(""),
+            players: members,
+        };
+
+        let folder = tempfile::tempdir()?;
+        let (_server, world, player, client) = play_input_session(&folder).await;
+        player.get_entity().set_pos(Vector3::new(4.25, 64.0, 4.25));
+        let cow_a = CowEntity::new(Entity::new(
+            world.clone(),
+            Vector3::new(4.45, 64.0, 4.25),
+            &EntityType::COW,
+        ));
+        let cow_b = CowEntity::new(Entity::new(
+            world.clone(),
+            Vector3::new(4.25, 64.0, 4.45),
+            &EntityType::COW,
+        ));
+        world.add_entity_silent(cow_a.clone());
+        world.add_entity_silent(cow_b.clone());
+
+        let push_pair = || {
+            player.get_entity().velocity.store(Vector3::default());
+            cow_a.get_entity().velocity.store(Vector3::default());
+            cow_b.get_entity().velocity.store(Vector3::default());
+            player.push_entities();
+            (
+                cow_a.get_entity().velocity.load().length_squared() > 0.0,
+                cow_b.get_entity().velocity.load().length_squared() > 0.0,
+            )
+        };
+
+        assert_eq!(push_pair(), (true, true));
+
+        let a_name = cow_a.get_scoreboard_name();
+        let b_name = cow_b.get_scoreboard_name();
+        with_sb(&world, |sb| {
+            let red = make_team(
+                "red",
+                CollisionRule::PushOwnTeam,
+                vec![player.gameprofile.name.clone(), a_name.clone()],
+            );
+            sb.add_team(&world, red);
+            sb.add_team(
+                &world,
+                make_team("blue", CollisionRule::Always, vec![b_name]),
+            );
+        });
+        assert!(Scoreboard::any_teams_exist());
+        assert_eq!(push_pair(), (false, true));
+
+        with_sb(&world, |sb| {
+            let red = make_team(
+                "red",
+                CollisionRule::PushOtherTeams,
+                vec![player.gameprofile.name.clone(), a_name],
+            );
+            sb.update_team(&world, red);
+        });
+        assert_eq!(push_pair(), (true, false));
+
+        with_sb(&world, |sb| {
+            sb.remove_team(&world, "red");
+            sb.remove_team(&world, "blue");
+        });
+        let mut custom = Scoreboard::new();
+        let solo = make_team(
+            "solo",
+            CollisionRule::Never,
+            vec![player.gameprofile.name.clone()],
+        );
+        custom.add_team(&crate::world::scoreboard::NoTarget, solo);
+        *player
+            .custom_scoreboard
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+            Some(CustomScoreboard::Java(custom));
+        assert!(Scoreboard::any_teams_exist());
+        assert_eq!(push_pair(), (false, false));
+
+        player.reset_scoreboard();
+        drop(client);
         world.level.shutdown().await;
         Ok(())
     }

@@ -4928,6 +4928,9 @@ impl Player {
     }
 
     pub fn get_team(&self) -> Option<crate::world::scoreboard::Team> {
+        if !crate::world::scoreboard::Scoreboard::any_teams_exist() {
+            return None;
+        }
         let guard = self
             .custom_scoreboard
             .lock()
@@ -4951,6 +4954,9 @@ impl Player {
     }
 
     pub fn get_team_name(&self) -> Option<String> {
+        if !crate::world::scoreboard::Scoreboard::any_teams_exist() {
+            return None;
+        }
         let guard = self
             .custom_scoreboard
             .lock()

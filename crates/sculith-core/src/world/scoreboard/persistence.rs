@@ -280,7 +280,7 @@ impl<'a> StoredBoard<'a> {
                 player_suffix: team.player_suffix.into_owned(),
                 players: team.players.into_owned(),
             };
-            if board.teams.insert(name.clone(), value).is_some() {
+            if board.insert_team_entry(name.clone(), value).is_some() {
                 return Err(invalid_data(format!("duplicate scoreboard team {name:?}")));
             }
         }

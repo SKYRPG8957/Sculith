@@ -1,4 +1,4 @@
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rustc_hash::FxHashMap;
 
@@ -165,12 +165,37 @@ impl ScoreboardTarget for NoTarget {
     fn send_je<J: ClientPacket + Sync>(&self, _je_packet: &J) {}
 }
 
-#[derive(Clone, Debug, Default)]
+/// Total teams currently present across all live [`Scoreboard`] instances.
+static LIVE_SCOREBOARD_TEAMS: AtomicUsize = AtomicUsize::new(0);
+
+#[derive(Debug, Default)]
 pub struct Scoreboard {
     objectives: FxHashMap<String, ScoreboardObjective>,
     display_slots: FxHashMap<ScoreboardDisplaySlot, String>,
     scores: FxHashMap<String, FxHashMap<String, ScoreboardScore>>,
     teams: FxHashMap<String, Team>,
+}
+
+impl Clone for Scoreboard {
+    fn clone(&self) -> Self {
+        if !self.teams.is_empty() {
+            LIVE_SCOREBOARD_TEAMS.fetch_add(self.teams.len(), Ordering::Release);
+        }
+        Self {
+            objectives: self.objectives.clone(),
+            display_slots: self.display_slots.clone(),
+            scores: self.scores.clone(),
+            teams: self.teams.clone(),
+        }
+    }
+}
+
+impl Drop for Scoreboard {
+    fn drop(&mut self) {
+        if !self.teams.is_empty() {
+            LIVE_SCOREBOARD_TEAMS.fetch_sub(self.teams.len(), Ordering::AcqRel);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -221,6 +246,19 @@ impl ScoreboardCompletion {
 }
 
 impl Scoreboard {
+    #[must_use]
+    pub fn any_teams_exist() -> bool {
+        LIVE_SCOREBOARD_TEAMS.load(Ordering::Acquire) > 0
+    }
+
+    pub(super) fn insert_team_entry(&mut self, name: String, team: Team) -> Option<Team> {
+        let previous = self.teams.insert(name, team);
+        if previous.is_none() {
+            LIVE_SCOREBOARD_TEAMS.fetch_add(1, Ordering::Release);
+        }
+        previous
+    }
+
     #[must_use]
     pub fn new() -> Self {
         Self::default()
@@ -554,7 +592,7 @@ impl Scoreboard {
         });
 
         let name = team.name.clone();
-        self.teams.insert(name.clone(), team);
+        self.insert_team_entry(name.clone(), team);
         ScoreboardCompletion::Team.publish(target, name, SoftEnumAction::Add);
     }
 
@@ -585,7 +623,7 @@ impl Scoreboard {
             players: Box::new([]),
         });
 
-        self.teams.insert(team.name.clone(), team);
+        self.insert_team_entry(team.name.clone(), team);
     }
 
     pub fn remove_team(&mut self, target: &impl ScoreboardTarget, name: &str) {
@@ -601,7 +639,9 @@ impl Scoreboard {
             players: Box::new([]),
         });
 
-        self.teams.remove(name);
+        if self.teams.remove(name).is_some() {
+            LIVE_SCOREBOARD_TEAMS.fetch_sub(1, Ordering::AcqRel);
+        }
         ScoreboardCompletion::Team.publish(target, name.to_owned(), SoftEnumAction::Remove);
     }
 
@@ -1187,7 +1227,7 @@ impl ScoreboardBuilder {
 
     #[must_use]
     pub fn team(mut self, team: Team) -> Self {
-        self.scoreboard.teams.insert(team.name.clone(), team);
+        self.scoreboard.insert_team_entry(team.name.clone(), team);
         self
     }
 
@@ -1253,5 +1293,37 @@ impl BedrockScoreboardBuilder {
     #[must_use]
     pub fn build(self) -> BedrockScoreboard {
         self.scoreboard
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn live_team_counter_tracks_team_lifecycle_across_clone_and_drop() {
+        let team = |name: &str| Team {
+            name: name.to_string(),
+            display_name: TextComponent::text(name.to_string()),
+            options: 0,
+            nametag_visibility: NameTagVisibility::Always,
+            collision_rule: CollisionRule::Always,
+            color: NamedColor::White,
+            player_prefix: TextComponent::text(""),
+            player_suffix: TextComponent::text(""),
+            players: Vec::new(),
+        };
+
+        let mut board = Scoreboard::new();
+        board.add_team(&NoTarget, team("alpha"));
+        board.update_team(&NoTarget, team("alpha"));
+        assert!(Scoreboard::any_teams_exist());
+
+        let cloned = board.clone();
+        board.remove_team(&NoTarget, "alpha");
+        drop(board);
+        assert!(Scoreboard::any_teams_exist());
+
+        drop(cloned);
     }
 }

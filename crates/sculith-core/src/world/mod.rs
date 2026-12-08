@@ -5175,6 +5175,7 @@ impl World {
     }
 
     /// The concrete arrow and trident implementations are never pushable.
+    #[cfg(test)]
     pub(crate) fn push_targets_at_box(&self, aabb: &BoundingBox) -> Vec<Arc<dyn EntityBase>> {
         self.projectile_targets_at_box(aabb).collect()
     }

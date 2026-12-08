@@ -262,14 +262,14 @@ impl Index {
             || range.any_bucket(&self.cells, |members| members.slots(false).any(overlaps))
     }
 
-    /// Slots in registry order whose type passes `matches` and whose cells touch `area`.
+    /// Slots in registry order whose type passes `matches` and whose bounds intersect `area`.
     fn candidates(
         &self,
         area: &BoundingBox,
         projectile_targets_only: bool,
         matches: impl Fn(&'static EntityType) -> bool,
     ) -> Vec<usize> {
-        let matches = |slot: &usize| matches(self.types[*slot]);
+        let matches = |slot: &usize| matches(self.types[*slot]) && self.intersects(*slot, area);
         let Some(range) = CellRange::of(area) else {
             return (0..self.types.len())
                 .filter(|&slot| !projectile_targets_only || !self.excluded_projectiles[slot])
@@ -295,8 +295,10 @@ impl Index {
             }
         }
         // Keep the registry order, including entities spanning several cells.
-        slots.sort_unstable();
-        slots.dedup();
+        if slots.len() > 1 {
+            slots.sort_unstable();
+            slots.dedup();
+        }
         slots
     }
 }
@@ -389,25 +391,28 @@ impl PlayerIndex {
     }
 
     fn candidates(&self, area: &BoundingBox) -> Vec<usize> {
+        let overlaps = |slot: &usize| self.intersects(*slot, area);
         let Some(range) = CellRange::of(area) else {
-            return (0..self.bounds.len()).collect();
+            return (0..self.bounds.len()).filter(overlaps).collect();
         };
-        let mut slots: Vec<usize> = self.oversized.clone();
+        let mut slots: Vec<usize> = self.oversized.iter().copied().filter(overlaps).collect();
         if range.count() <= self.cells.len() as u64 {
             for cell in range.cells() {
                 if let Some(members) = self.cells.get(&cell) {
-                    slots.extend(members.iter().copied());
+                    slots.extend(members.iter().copied().filter(overlaps));
                 }
             }
         } else {
             for (&cell, members) in &self.cells {
                 if range.contains(cell) {
-                    slots.extend(members.iter().copied());
+                    slots.extend(members.iter().copied().filter(overlaps));
                 }
             }
         }
-        slots.sort_unstable();
-        slots.dedup();
+        if slots.len() > 1 {
+            slots.sort_unstable();
+            slots.dedup();
+        }
         slots
     }
 }
@@ -714,9 +719,7 @@ impl EntityIndex {
         matches: F,
     ) -> impl Iterator<Item = Arc<dyn EntityBase>> + use<F> {
         let slots = self.with_index(&registry, |index| {
-            let mut slots = index.candidates(&area, projectile_targets_only, matches);
-            slots.retain(|&slot| index.intersects(slot, &area));
-            slots
+            index.candidates(&area, projectile_targets_only, matches)
         });
         slots.into_iter().map(move |slot| registry[slot].clone())
     }
@@ -726,11 +729,7 @@ impl EntityIndex {
         registry: Arc<PlayerRegistry>,
         area: BoundingBox,
     ) -> impl Iterator<Item = Arc<Player>> + use<> {
-        let slots = self.with_players(&registry, |index| {
-            let mut slots = index.candidates(&area);
-            slots.retain(|&slot| index.intersects(slot, &area));
-            slots
-        });
+        let slots = self.with_players(&registry, |index| index.candidates(&area));
         slots.into_iter().map(move |slot| registry[slot].clone())
     }
 
@@ -2136,6 +2135,77 @@ mod tests {
         );
         source.level.shutdown().await;
         destination.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn candidates_filter_same_cell_non_intersecting_and_keep_registry_order()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::net::bedrock::play_input_session;
+
+        let folder = tempfile::tempdir()?;
+        let (_server, world, player_a, client_a) = play_input_session(&folder).await;
+
+        let same_cell_far = CowEntity::new(Entity::new(
+            world.clone(),
+            Vector3::new(0.5, 64.0, 0.5),
+            &EntityType::COW,
+        ));
+        let hit_first = CowEntity::new(Entity::new(
+            world.clone(),
+            Vector3::new(3.2, 64.0, 3.2),
+            &EntityType::COW,
+        ));
+        let hit_second = CowEntity::new(Entity::new(
+            world.clone(),
+            Vector3::new(3.5, 64.0, 3.5),
+            &EntityType::COW,
+        ));
+        // Span multiple cells for hit_first so it appears in multiple buckets.
+        let wide_box = BoundingBox::new(Vector3::new(2.8, 64.0, 2.8), Vector3::new(9.0, 65.0, 9.0));
+        hit_first.get_entity().bounding_box.store(wide_box);
+
+        let registry: Registry = vec![same_cell_far.clone(), hit_first.clone(), hit_second.clone()];
+        world.entities.store(Arc::new(registry));
+
+        let query_box =
+            BoundingBox::new(Vector3::new(2.9, 64.0, 2.9), Vector3::new(4.1, 65.5, 4.1));
+        assert_eq!(
+            ids(&world, &query_box),
+            [
+                hit_first.get_entity().entity_id,
+                hit_second.get_entity().entity_id
+            ]
+        );
+
+        // Move same_cell_far inside the query box while still updating bounds dynamically.
+        same_cell_far
+            .get_entity()
+            .set_pos(Vector3::new(3.4, 64.0, 3.4));
+        assert_eq!(
+            ids(&world, &query_box),
+            [
+                same_cell_far.get_entity().entity_id,
+                hit_first.get_entity().entity_id,
+                hit_second.get_entity().entity_id,
+            ]
+        );
+
+        // Player index query in the same 8-block cell excludes non-intersecting player bounds.
+        player_a.get_entity().set_pos(Vector3::new(0.5, 64.0, 0.5));
+        assert!(world.get_players_at_box(&query_box).is_empty());
+        player_a.get_entity().set_pos(Vector3::new(3.5, 64.0, 3.5));
+        assert_eq!(
+            world
+                .get_players_at_box(&query_box)
+                .iter()
+                .map(|p| p.entity_id())
+                .collect::<Vec<_>>(),
+            [player_a.entity_id()]
+        );
+
+        drop(client_a);
+        world.level.shutdown().await;
         Ok(())
     }
 }

@@ -560,6 +560,9 @@ pub trait EntityBase: Send + Sync + std::any::Any {
     }
 
     fn get_team(&self) -> Option<crate::world::scoreboard::Team> {
+        if !crate::world::scoreboard::Scoreboard::any_teams_exist() {
+            return None;
+        }
         if let Some(player) = self.get_player() {
             return player.get_team();
         }
@@ -580,6 +583,9 @@ pub trait EntityBase: Send + Sync + std::any::Any {
     /// they run once per candidate of every target search, and a `Team` is expensive
     /// to clone.
     fn get_team_name(&self) -> Option<String> {
+        if !crate::world::scoreboard::Scoreboard::any_teams_exist() {
+            return None;
+        }
         if let Some(player) = self.get_player() {
             return player.get_team_name();
         }
