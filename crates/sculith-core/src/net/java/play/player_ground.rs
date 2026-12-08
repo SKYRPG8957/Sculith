@@ -11,7 +11,7 @@ impl JavaClient {
     ) {
         self.received_movement_this_tick
             .store(true, Ordering::Relaxed);
-        player.apply_client_move(
+        player.apply_client_move_for(
             server,
             ClientMove {
                 position: None,

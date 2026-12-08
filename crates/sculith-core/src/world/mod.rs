@@ -101,6 +101,7 @@ use crate::{
     plugin::{
         block::block_break::BlockBreakEvent,
         player::{player_join::PlayerJoinEvent, player_leave::PlayerLeaveEvent},
+        server::packet::{BedrockConnectionPacketSentEvent, PacketSentEvent},
     },
     server::{Server, TickDeadline, player_commands::PlayerCommands},
 };
@@ -1265,6 +1266,51 @@ impl World {
         }
     }
 
+    pub(crate) fn send_to_tracking_players_editioned_with_java_followup<
+        J1: ClientPacket + Sync,
+        J2: ClientPacket + Sync,
+        B: BClientPacket + Sync,
+    >(
+        &self,
+        entity: &Entity,
+        je_primary: &J1,
+        je_followup: &J2,
+        be_packet: &B,
+    ) {
+        if let Some(tracked) = self.entity_tracker.get_tracked_entity(entity.entity_id) {
+            tracked.send_to_tracking_players_editioned_with_java_followup(
+                je_primary,
+                je_followup,
+                be_packet,
+                self,
+            );
+        }
+    }
+
+    pub(crate) fn send_to_tracking_players_filtered_editioned_with_java_followup<
+        J1: ClientPacket + Sync,
+        J2: ClientPacket + Sync,
+        B: BClientPacket + Sync,
+        F: Fn(&Player) -> bool,
+    >(
+        &self,
+        entity: &Entity,
+        je_primary: &J1,
+        je_followup: &J2,
+        be_packet: &B,
+        filter: F,
+    ) {
+        if let Some(tracked) = self.entity_tracker.get_tracked_entity(entity.entity_id) {
+            tracked.send_to_tracking_players_filtered_editioned_with_java_followup(
+                je_primary,
+                je_followup,
+                be_packet,
+                self,
+                filter,
+            );
+        }
+    }
+
     #[must_use]
     pub fn is_tracked_by_any_player(&self, entity: &Entity) -> bool {
         self.entity_tracker
@@ -1362,6 +1408,71 @@ impl World {
         }
     }
 
+    fn broadcast_java_clients_pair_with_server<'a, P1: ClientPacket, P2: ClientPacket>(
+        primary: &P1,
+        followup: &P2,
+        mut recipients: impl Iterator<Item = &'a JavaClient>,
+        server: Option<&Weak<Server>>,
+    ) {
+        let Some(first) = recipients.next() else {
+            return;
+        };
+        let primary_data =
+            match JavaClient::serialize_packet_for_version(primary, CURRENT_MC_VERSION) {
+                Ok(data) => data,
+                Err(sculith_protocol::ser::WritingError::UnsupportedVersion(_)) => return,
+                Err(err) => {
+                    error!(
+                        "Failed to serialize packet {} for version {:?}: {}",
+                        std::any::type_name::<P1>(),
+                        CURRENT_MC_VERSION,
+                        err
+                    );
+                    return;
+                }
+            };
+        let followup_data =
+            match JavaClient::serialize_packet_for_version(followup, CURRENT_MC_VERSION) {
+                Ok(data) => Some(data),
+                Err(sculith_protocol::ser::WritingError::UnsupportedVersion(_)) => None,
+                Err(err) => {
+                    error!(
+                        "Failed to serialize packet {} for version {:?}: {}",
+                        std::any::type_name::<P2>(),
+                        CURRENT_MC_VERSION,
+                        err
+                    );
+                    None
+                }
+            };
+        let observers = server.and_then(PacketObserverHint::capture);
+        if let Some(followup_data) = followup_data {
+            first.try_enqueue_packet_pair_with_observer_hint(
+                primary_data.clone(),
+                followup_data.clone(),
+                observers.as_ref(),
+            );
+            for recipient in recipients {
+                recipient.try_enqueue_packet_pair_with_observer_hint(
+                    primary_data.clone(),
+                    followup_data.clone(),
+                    observers.as_ref(),
+                );
+            }
+        } else {
+            first.try_enqueue_packet_data_with_observer_hint(
+                primary_data.clone(),
+                observers.as_ref(),
+            );
+            for recipient in recipients {
+                recipient.try_enqueue_packet_data_with_observer_hint(
+                    primary_data.clone(),
+                    observers.as_ref(),
+                );
+            }
+        }
+    }
+
     pub(crate) fn broadcast_java_players<'a, P: ClientPacket>(
         packet: &P,
         players: impl Iterator<Item = &'a Arc<Player>>,
@@ -1385,7 +1496,7 @@ impl World {
         packet: &P,
         recipients: impl Iterator<Item = &'a Arc<BedrockClient>>,
     ) {
-        Self::broadcast_bedrock_grouped_with_observation(packet, recipients, true);
+        Self::broadcast_bedrock_grouped_inner(packet, recipients, true, None);
     }
 
     fn broadcast_bedrock_grouped_with_observation<'a, P: BClientPacket>(
@@ -1393,16 +1504,49 @@ impl World {
         recipients: impl Iterator<Item = &'a Arc<BedrockClient>>,
         observe: bool,
     ) {
+        Self::broadcast_bedrock_grouped_inner(packet, recipients, observe, None);
+    }
+
+    fn broadcast_bedrock_grouped_with_server<'a, P: BClientPacket>(
+        packet: &P,
+        recipients: impl Iterator<Item = &'a Arc<BedrockClient>>,
+        server: Option<&Weak<Server>>,
+    ) {
+        Self::broadcast_bedrock_grouped_inner(packet, recipients, true, server);
+    }
+
+    fn broadcast_bedrock_grouped_inner<'a, P: BClientPacket>(
+        packet: &P,
+        recipients: impl Iterator<Item = &'a Arc<BedrockClient>>,
+        observe: bool,
+        server: Option<&Weak<Server>>,
+    ) {
         let mut recipients = recipients.peekable();
         let Some(first) = recipients.peek() else {
             return;
         };
-        let observe = observe && first.observes_play_packets();
+        let server = server.and_then(Weak::upgrade);
+        let has_play_observers = observe
+            && server.as_ref().map_or_else(
+                || first.observes_play_packets(),
+                |s| first.observes_play_packets_with_server(Some(s)),
+            );
+        let fast_server = (!observe || !has_play_observers)
+            .then_some(server.as_deref())
+            .flatten()
+            .filter(|s| {
+                !s.plugin_manager.has_handlers::<PacketSentEvent>()
+                    && !s
+                        .plugin_manager
+                        .has_handlers::<BedrockConnectionPacketSentEvent>()
+            });
         match first.serialize_packet(packet) {
             Ok(bytes) => {
                 // Translation and packet events still run separately for each recipient.
                 for recipient in recipients {
-                    if observe {
+                    if fast_server.is_some_and(|s| recipient.belongs_to_server(s)) {
+                        recipient.try_enqueue_play_packet_unobserved(bytes.clone());
+                    } else if observe && has_play_observers {
                         recipient.try_enqueue_packet(bytes.clone());
                     } else {
                         recipient.try_enqueue_packet_data_unobserved(bytes.clone());

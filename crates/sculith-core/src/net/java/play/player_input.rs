@@ -8,6 +8,9 @@ impl JavaClient {
         input: &SPlayerInput,
         server: &Arc<Server>,
     ) {
-        player.apply_client_input(server, input.input);
+        player.apply_player_input_for(
+            server,
+            crate::entity::player::PlayerInput::from_bits_retain(input.input),
+        );
     }
 }

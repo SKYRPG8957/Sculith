@@ -149,7 +149,7 @@ impl BedrockClient {
 
         let sneaking = sneaking_from_auth(player, flags);
         let was_sneaking = entity.is_sneaking();
-        player.apply_player_input(server, player_input_from_auth(&packet, sneaking));
+        player.apply_player_input_for(server, player_input_from_auth(&packet, sneaking));
         if entity.is_sneaking() != was_sneaking {
             player.update_bedrock_shield_sneaking();
         }
@@ -192,7 +192,7 @@ impl BedrockClient {
             on_ground,
             horizontal_collision,
         };
-        let outcome = player.apply_client_move_with_extent(server, movement, extent);
+        let outcome = player.apply_client_move_with_extent_for(server, movement, extent);
 
         // Use the committed position so a swim can start in the same input that enters water.
         if flags.get(InputData::StopSwimming as usize) {

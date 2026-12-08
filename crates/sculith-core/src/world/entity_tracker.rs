@@ -285,6 +285,8 @@ pub(super) enum RegionalPickup {
 struct ViewerCache {
     movement_recipients: OnceLock<Arc<FxHashSet<i32>>>,
     paired_roster: OnceLock<Weak<Vec<Arc<Player>>>>,
+    java_clients: OnceLock<Arc<[Arc<ClientPlatform>]>>,
+    bedrock_clients: OnceLock<Arc<[Arc<BedrockClient>]>>,
 }
 
 #[derive(Default)]
@@ -322,6 +324,34 @@ impl Viewers {
     fn snapshot(&self) -> Arc<[Arc<Player>]> {
         self.snapshot
             .get_or_init(|| self.players.values().cloned().collect())
+            .clone()
+    }
+
+    fn java_clients(&self) -> Arc<[Arc<ClientPlatform>]> {
+        self.cache()
+            .java_clients
+            .get_or_init(|| {
+                self.players
+                    .values()
+                    .filter(|p| matches!(p.client.as_ref(), ClientPlatform::Java(_)))
+                    .map(|p| p.client.clone())
+                    .collect()
+            })
+            .clone()
+    }
+
+    fn bedrock_clients(&self) -> Arc<[Arc<BedrockClient>]> {
+        self.cache()
+            .bedrock_clients
+            .get_or_init(|| {
+                self.players
+                    .values()
+                    .filter_map(|p| match p.client.as_ref() {
+                        ClientPlatform::Bedrock(client) => Some(client.clone()),
+                        ClientPlatform::Java(_) => None,
+                    })
+                    .collect()
+            })
             .clone()
     }
 
@@ -2096,27 +2126,30 @@ impl TrackedEntity {
         if !self.has_java_viewers(&viewers) {
             return;
         }
-        let seen_by = viewers.snapshot();
+        let java = viewers.java_clients();
         drop(viewers);
-        World::broadcast_java_players_with_server(packet, seen_by.iter(), Some(&world.server));
+        World::broadcast_java_clients_with_server(
+            packet,
+            java.iter().filter_map(|client| client.java()),
+            Some(&world.server),
+        );
     }
 
     pub fn send_to_tracking_players_bedrock<P: BClientPacket + Sync>(
         &self,
         packet: &P,
-        _world: &World,
+        world: &World,
     ) {
         if !self.has_bedrock_watchers() {
             return;
         }
-        let seen_by = self.viewers();
-        let recipients = seen_by.iter().filter_map(|p| {
-            if let ClientPlatform::Bedrock(client) = p.client.as_ref() {
-                return Some(client);
-            }
-            None
-        });
-        World::broadcast_bedrock_grouped(packet, recipients);
+        let viewers = self
+            .seen_by
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let bedrock = viewers.bedrock_clients();
+        drop(viewers);
+        World::broadcast_bedrock_grouped_with_server(packet, bedrock.iter(), Some(&world.server));
     }
 
     pub fn send_to_tracking_players_editioned<J: ClientPacket + Sync, B: BClientPacket + Sync>(
@@ -2132,23 +2165,67 @@ impl TrackedEntity {
         if viewers.players.is_empty() {
             return;
         }
-        let send_java = self.has_java_viewers(&viewers);
-        let seen_by = viewers.snapshot();
+        let java = self
+            .has_java_viewers(&viewers)
+            .then(|| viewers.java_clients());
+        let bedrock = self
+            .has_bedrock_watchers()
+            .then(|| viewers.bedrock_clients());
         drop(viewers);
-        if send_java {
-            World::broadcast_java_players_with_server(
+        if let Some(java) = java {
+            World::broadcast_java_clients_with_server(
                 je_packet,
-                seen_by.iter(),
+                java.iter().filter_map(|client| client.java()),
                 Some(&world.server),
             );
         }
-        if self.has_bedrock_watchers() {
-            World::broadcast_bedrock_grouped(
+        if let Some(bedrock) = bedrock {
+            World::broadcast_bedrock_grouped_with_server(
                 be_packet,
-                seen_by.iter().filter_map(|p| match p.client.as_ref() {
-                    ClientPlatform::Bedrock(be_client) => Some(be_client),
-                    ClientPlatform::Java(_) => None,
-                }),
+                bedrock.iter(),
+                Some(&world.server),
+            );
+        }
+    }
+
+    pub(crate) fn send_to_tracking_players_editioned_with_java_followup<
+        J1: ClientPacket + Sync,
+        J2: ClientPacket + Sync,
+        B: BClientPacket + Sync,
+    >(
+        &self,
+        je_primary: &J1,
+        je_followup: &J2,
+        be_packet: &B,
+        world: &World,
+    ) {
+        let viewers = self
+            .seen_by
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if viewers.players.is_empty() {
+            return;
+        }
+        let java = self
+            .has_java_viewers(&viewers)
+            .then(|| viewers.java_clients());
+        let bedrock = self
+            .has_bedrock_watchers()
+            .then(|| viewers.bedrock_clients());
+        drop(viewers);
+        if let Some(java) = java {
+            World::broadcast_java_clients_pair_with_server(
+                je_primary,
+                je_followup,
+                java.iter().filter_map(|client| client.java()),
+                Some(&world.server),
+            );
+        }
+        if let Some(bedrock) = bedrock {
+            World::broadcast_bedrock_grouped_with_server(
+                be_packet,
+                bedrock.iter(),
+                Some(&world.server),
             );
         }
     }
@@ -2182,14 +2259,23 @@ impl TrackedEntity {
     pub fn send_to_tracking_players_filtered<P: ClientPacket + Sync, F: Fn(&Player) -> bool>(
         &self,
         packet: &P,
-        _world: &World,
+        world: &World,
         filter: F,
     ) {
-        let seen_by = self.viewers();
-        if seen_by.is_empty() {
+        let viewers = self
+            .seen_by
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !self.has_java_viewers(&viewers) {
             return;
         }
-        World::broadcast_java_players(packet, seen_by.iter().filter(|p| filter(p)));
+        let seen_by = viewers.snapshot();
+        drop(viewers);
+        World::broadcast_java_players_with_server(
+            packet,
+            seen_by.iter().filter(|p| filter(p)),
+            Some(&world.server),
+        );
     }
 
     pub fn send_to_tracking_players_filtered_editioned<
@@ -2200,27 +2286,121 @@ impl TrackedEntity {
         &self,
         je_packet: &J,
         be_packet: &B,
-        _world: &World,
+        world: &World,
         filter: F,
     ) {
-        let seen_by = self.viewers();
-        if seen_by.is_empty() {
+        let viewers = self
+            .seen_by
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if viewers.players.is_empty() {
             return;
         }
-        if !self.has_bedrock_watchers() {
-            World::broadcast_java_players(je_packet, seen_by.iter().filter(|p| filter(p)));
+        let send_java = self.has_java_viewers(&viewers);
+        let send_bedrock = self.has_bedrock_watchers();
+        let seen_by = viewers.snapshot();
+        drop(viewers);
+        if !send_bedrock {
+            if send_java {
+                World::broadcast_java_players_with_server(
+                    je_packet,
+                    seen_by.iter().filter(|p| filter(p)),
+                    Some(&world.server),
+                );
+            }
             return;
         }
         let mut java_recipients = Vec::new();
         let mut bedrock_recipients = Vec::new();
         for p in seen_by.iter().filter(|p| filter(p)) {
             match p.client.as_ref() {
-                ClientPlatform::Java(java_client) => java_recipients.push(java_client),
+                ClientPlatform::Java(java_client) if send_java => {
+                    java_recipients.push(java_client);
+                }
+                ClientPlatform::Java(_) => {}
                 ClientPlatform::Bedrock(be_client) => bedrock_recipients.push(be_client),
             }
         }
-        World::broadcast_java_clients(je_packet, java_recipients.into_iter());
-        World::broadcast_bedrock_grouped(be_packet, bedrock_recipients.into_iter());
+        if !java_recipients.is_empty() {
+            World::broadcast_java_clients_with_server(
+                je_packet,
+                java_recipients.into_iter(),
+                Some(&world.server),
+            );
+        }
+        if !bedrock_recipients.is_empty() {
+            World::broadcast_bedrock_grouped_with_server(
+                be_packet,
+                bedrock_recipients.into_iter(),
+                Some(&world.server),
+            );
+        }
+    }
+
+    pub(crate) fn send_to_tracking_players_filtered_editioned_with_java_followup<
+        J1: ClientPacket + Sync,
+        J2: ClientPacket + Sync,
+        B: BClientPacket + Sync,
+        F: Fn(&Player) -> bool,
+    >(
+        &self,
+        je_primary: &J1,
+        je_followup: &J2,
+        be_packet: &B,
+        world: &World,
+        filter: F,
+    ) {
+        let viewers = self
+            .seen_by
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if viewers.players.is_empty() {
+            return;
+        }
+        let send_java = self.has_java_viewers(&viewers);
+        let send_bedrock = self.has_bedrock_watchers();
+        let seen_by = viewers.snapshot();
+        drop(viewers);
+        if !send_bedrock {
+            if send_java {
+                World::broadcast_java_clients_pair_with_server(
+                    je_primary,
+                    je_followup,
+                    seen_by
+                        .iter()
+                        .filter(|p| filter(p))
+                        .filter_map(|p| p.client.java()),
+                    Some(&world.server),
+                );
+            }
+            return;
+        }
+        let mut java_recipients = Vec::new();
+        let mut bedrock_recipients = Vec::new();
+        for p in seen_by.iter().filter(|p| filter(p)) {
+            match p.client.as_ref() {
+                ClientPlatform::Java(java_client) if send_java => {
+                    java_recipients.push(java_client);
+                }
+                ClientPlatform::Java(_) => {}
+                ClientPlatform::Bedrock(be_client) => bedrock_recipients.push(be_client),
+            }
+        }
+        if !java_recipients.is_empty() {
+            World::broadcast_java_clients_pair_with_server(
+                je_primary,
+                je_followup,
+                java_recipients.into_iter(),
+                Some(&world.server),
+            );
+        }
+        if !bedrock_recipients.is_empty() {
+            World::broadcast_bedrock_grouped_with_server(
+                be_packet,
+                bedrock_recipients.into_iter(),
+                Some(&world.server),
+            );
+        }
     }
 }
 
@@ -2330,6 +2510,24 @@ impl EntityTracker {
             tracked.update_players(players.as_ref(), world);
             return;
         }
+        Self::track_unpublished_arrow(&tracked, entity, base, world, players.as_ref());
+    }
+
+    fn track_unpublished_arrow(
+        tracked: &TrackedEntity,
+        entity: &Arc<dyn EntityBase>,
+        base: &Entity,
+        world: &World,
+        players: &[Arc<Player>],
+    ) {
+        if players.len() > 4 {
+            tracked
+                .seen_by
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .players
+                .reserve(players.len());
+        }
 
         // New arrows are still outside the live entity list. Native code may
         // already hold an actor reference through the tracker, so only reuse
@@ -2337,57 +2535,28 @@ impl EntityTracker {
         let server = world.server.upgrade();
         let server = server.as_deref();
         let mut share_spawn = true;
-        let mut bedrock_spawn = None;
+        let mut bedrock_spawn = OnceCell::new();
         let mut java_spawn = None;
         let mut java_metadata = OnceCell::new();
-        tracked.update_players_with_pairing(players.as_ref(), server, |player| {
+        let bedrock_conn_observed = server.is_some_and(|server| {
+            server
+                .plugin_manager
+                .has_handlers::<BedrockConnectionPacketSentEvent>()
+        });
+        tracked.update_players_with_pairing(players, server, |player| {
             let restoring_vehicle = player.waiting_for_vehicle(base.entity_uuid);
-            let shared = if share_spawn
+            let shared = share_spawn
                 && !restoring_vehicle
-                && let Some(server) = server
-                && let Some(native_free) = server.plugin_manager.try_without_native_code()
-            {
-                match player.client.as_ref() {
-                    ClientPlatform::Bedrock(client)
-                        if client.is_current_protocol()
-                            && !client.observes_play_packets_with_server(Some(server))
-                            && (bedrock_spawn.is_some() || Self::has_no_actor_links(base)) =>
-                    {
-                        let packet = bedrock_spawn.get_or_insert_with(|| {
-                            client
-                                .serialize_packet(&bedrock_actor_spawn_packet(
-                                    entity.as_ref(),
-                                    true,
-                                ))
-                                .ok()
-                        });
-                        drop(native_free);
-                        if let Some(packet) = packet {
-                            client.try_enqueue_packet(packet.clone());
-                        }
-                        true
-                    }
-                    ClientPlatform::Java(client)
-                        if client.version.load() == CURRENT_MC_VERSION
-                            && !server.plugin_manager.has_handlers::<PacketSentEvent>()
-                            && (java_spawn.is_some() || Self::has_no_actor_links(base)) =>
-                    {
-                        let packets = java_spawn.get_or_insert_with(|| {
-                            base.java_initial_spawn_packets(
-                                entity.java_spawn_metadata(CURRENT_MC_VERSION),
-                            )
-                        });
-                        drop(native_free);
-                        for packet in packets.iter().flatten() {
-                            client.try_enqueue_packet(packet.clone());
-                        }
-                        true
-                    }
-                    _ => false,
-                }
-            } else {
-                false
-            };
+                && server.is_some_and(|server| {
+                    Self::enqueue_shared_arrow_spawn(
+                        entity,
+                        player,
+                        server,
+                        bedrock_conn_observed,
+                        &bedrock_spawn,
+                        &mut java_spawn,
+                    )
+                });
             if shared {
                 share_spawn = !player.try_restore_vehicle(&tracked.entity);
                 if !share_spawn {
@@ -2400,13 +2569,70 @@ impl EntityTracker {
                     .map(|server| (server, &mut java_metadata));
                 tracked.finish_pairing(player, metadata);
             } else {
-                bedrock_spawn = None;
+                bedrock_spawn.take();
                 java_spawn = None;
                 java_metadata.take();
                 tracked.add_pairing(player);
                 share_spawn &= !restoring_vehicle;
             }
         });
+    }
+
+    fn enqueue_shared_arrow_spawn(
+        entity: &Arc<dyn EntityBase>,
+        player: &Player,
+        server: &Server,
+        bedrock_conn_observed: bool,
+        bedrock_spawn: &OnceCell<Option<Bytes>>,
+        java_spawn: &mut Option<[Option<Bytes>; 2]>,
+    ) -> bool {
+        let Some(native_free) = server.plugin_manager.try_without_native_code() else {
+            return false;
+        };
+        let base = entity.get_entity();
+        match player.client.as_ref() {
+            ClientPlatform::Bedrock(client)
+                if client.is_current_protocol()
+                    && !client.observes_play_packets_with_server(Some(server))
+                    && (bedrock_spawn.get().is_some() || Self::has_no_actor_links(base)) =>
+            {
+                let packet = bedrock_spawn.get_or_init(|| {
+                    client
+                        .serialize_packet(&bedrock_actor_spawn_packet(entity.as_ref(), true))
+                        .ok()
+                });
+                drop(native_free);
+                if let Some(packet) = packet {
+                    if !bedrock_conn_observed && client.belongs_to_server(server) {
+                        client.try_enqueue_play_packet_unobserved(packet.clone());
+                    } else {
+                        client.try_enqueue_packet_data_unobserved(packet.clone());
+                    }
+                }
+                true
+            }
+            ClientPlatform::Java(client)
+                if client.version.load() == CURRENT_MC_VERSION
+                    && !server.plugin_manager.has_handlers::<PacketSentEvent>()
+                    && (java_spawn.is_some() || Self::has_no_actor_links(base)) =>
+            {
+                let packets = java_spawn.get_or_insert_with(|| {
+                    base.java_initial_spawn_packets(entity.java_spawn_metadata(CURRENT_MC_VERSION))
+                });
+                drop(native_free);
+                match packets {
+                    [Some(spawn), Some(metadata)] => {
+                        client.try_enqueue_current_packet_batch(&[spawn.clone(), metadata.clone()]);
+                    }
+                    [Some(single), None] | [None, Some(single)] => {
+                        client.try_enqueue_current_packet_batch(std::slice::from_ref(single));
+                    }
+                    [None, None] => {}
+                }
+                true
+            }
+            _ => false,
+        }
     }
 
     fn has_no_actor_links(base: &Entity) -> bool {
@@ -3854,5 +4080,67 @@ mod tests {
             assert_eq!(needs_sync.load(Relaxed), pending);
             assert_eq!(baseline, expected);
         }
+    }
+
+    #[tokio::test]
+    async fn viewer_cache_tracks_editioned_clients_and_leaves_snapshot_unset()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::net::bedrock::mixed_block_session;
+        use std::num::NonZeroU8;
+
+        fn with_viewers(tracked: &TrackedEntity, f: impl FnOnce(&Viewers)) {
+            let viewers = tracked
+                .seen_by
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            f(&viewers);
+        }
+
+        let folder = tempfile::tempdir()?;
+        let (_server, world, [bedrock, java], bedrock_client) = mixed_block_session(&folder).await;
+        let chunk = Vector2::new(0, 0);
+        let radius = NonZeroU8::new(4).ok_or("invalid fixture view radius")?;
+        for viewer in [&bedrock, &java] {
+            viewer
+                .watched_section
+                .store(Cylindrical::new(chunk, radius));
+            viewer
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .mark_sent_out_of_band(chunk);
+        }
+        let actor = crate::entity::r#type::from_type(
+            &EntityType::ARROW,
+            Vector3::new(10.5, 100.0, 10.5),
+            &world,
+            Uuid::new_v4(),
+        );
+        let tracked = EntityTracker::new_tracked_entity(&actor);
+        tracked.update_player(&bedrock, &world);
+        tracked.update_player(&java, &world);
+
+        let expected_bedrock = bedrock.client.bedrock().ok_or("expected Bedrock viewer")?;
+        with_viewers(&tracked, |viewers| {
+            let java_clients = viewers.java_clients();
+            let bedrock_clients = viewers.bedrock_clients();
+            assert_eq!(java_clients.len(), 1);
+            assert_eq!(bedrock_clients.len(), 1);
+            assert!(Arc::ptr_eq(&java_clients[0], &java.client));
+            assert!(Arc::ptr_eq(&bedrock_clients[0], expected_bedrock));
+            assert!(viewers.snapshot.get().is_none());
+        });
+
+        tracked.remove_player(&java);
+        with_viewers(&tracked, |viewers| {
+            assert!(viewers.java_clients().is_empty());
+            assert_eq!(viewers.bedrock_clients().len(), 1);
+            assert!(viewers.snapshot.get().is_none());
+        });
+
+        world.players.store(Arc::default());
+        bedrock_client.close().await;
+        world.level.shutdown().await;
+        Ok(())
     }
 }

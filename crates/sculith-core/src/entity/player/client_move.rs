@@ -139,6 +139,21 @@ impl Player {
         let Some(player) = self.world().get_player_by_uuid(self.gameprofile.id) else {
             return;
         };
+        self.apply_player_input_with(player, server, input);
+    }
+
+    pub(crate) fn apply_player_input_for(
+        self: &Arc<Self>,
+        server: &Arc<Server>,
+        input: PlayerInput,
+    ) {
+        if !self.can_tick_in(&self.world()) {
+            return;
+        }
+        self.apply_player_input_with(self.clone(), server, input);
+    }
+
+    fn apply_player_input_with(&self, player: Arc<Self>, server: &Arc<Server>, input: PlayerInput) {
         let input_event = server.plugin_manager.fire_blocking_lazy(server, || {
             PlayerInputEvent::new(player.clone(), format!("{:b}", input.bits()))
         });
@@ -392,9 +407,36 @@ impl Player {
         self.apply_client_move_with_extent(server, requested, None)
     }
 
-    #[allow(clippy::too_many_lines)]
+    pub(crate) fn apply_client_move_for(
+        self: &Arc<Self>,
+        server: &Arc<Server>,
+        requested: ClientMove,
+    ) -> ClientMoveOutcome {
+        self.apply_client_move_with_extent_for(server, requested, None)
+    }
+
     pub(crate) fn apply_client_move_with_extent(
         &self,
+        server: &Arc<Server>,
+        requested: ClientMove,
+        extent: Option<&RegionChunks>,
+    ) -> ClientMoveOutcome {
+        self.apply_client_move_inner(None, server, requested, extent)
+    }
+
+    pub(crate) fn apply_client_move_with_extent_for(
+        self: &Arc<Self>,
+        server: &Arc<Server>,
+        requested: ClientMove,
+        extent: Option<&RegionChunks>,
+    ) -> ClientMoveOutcome {
+        self.apply_client_move_inner(Some(self), server, requested, extent)
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn apply_client_move_inner(
+        &self,
+        known_player: Option<&Arc<Self>>,
         server: &Arc<Server>,
         requested: ClientMove,
         extent: Option<&RegionChunks>,
@@ -462,8 +504,16 @@ impl Player {
             && pos != last_pos
             && server.plugin_manager.has_handlers::<PlayerMoveEvent>()
         {
-            let Some(player) = self.world().get_player_by_uuid(self.gameprofile.id) else {
-                return ClientMoveOutcome::Ignored;
+            let world = self.world();
+            let player = match known_player {
+                Some(player) if player.can_tick_in(&world) => player.clone(),
+                Some(_) => return ClientMoveOutcome::Ignored,
+                None => {
+                    let Some(player) = world.get_player_by_uuid(self.gameprofile.id) else {
+                        return ClientMoveOutcome::Ignored;
+                    };
+                    player
+                }
             };
             let mut cancelled = false;
             send_cancellable_blocking! {{
@@ -498,6 +548,7 @@ impl Player {
             entity.set_pos(pos);
         }
         self.finish_client_move(
+            known_player,
             last_pos,
             pos,
             requested,
@@ -509,6 +560,7 @@ impl Player {
 
     fn finish_client_move(
         &self,
+        known_player: Option<&Arc<Self>>,
         last_pos: Vector3<f64>,
         pos: Vector3<f64>,
         requested: ClientMove,
@@ -573,8 +625,15 @@ impl Player {
             self.living_entity.try_reset_current_impulse_context();
         }
 
-        if pos_changed && let Some(player) = self.world().get_player_by_uuid(self.gameprofile.id) {
-            chunker::update_position(&player);
+        if pos_changed {
+            let world = self.world();
+            if let Some(player) = known_player.filter(|p| p.can_tick_in(&world)) {
+                chunker::update_position(player);
+            } else if known_player.is_none()
+                && let Some(player) = world.get_player_by_uuid(self.gameprofile.id)
+            {
+                chunker::update_position(&player);
+            }
         }
         if delta.length_squared() > 1.0E-5 {
             self.update_last_action_time();
@@ -812,13 +871,17 @@ impl Player {
         }
     }
 
-    pub(crate) fn finish_regional_client_move(&self, committed: &CommittedPlayerMove) -> bool {
+    pub(crate) fn finish_regional_client_move_for(
+        self: &Arc<Self>,
+        committed: &CommittedPlayerMove,
+    ) -> bool {
         let world = self.world();
         if !committed.stamp.matches_world(self, &world) {
             return false;
         }
         if committed.stamp.is_current(self, &world) {
             self.finish_client_move(
+                Some(self),
                 committed.from,
                 committed.stamp.position,
                 committed.movement,
@@ -884,15 +947,11 @@ impl Player {
                             .try_lock()
                             .is_ok_and(|sender| sender.is_chunk_ready(&chunk)))
         };
-        world.send_to_tracking_players_filtered_editioned(
+        world.send_to_tracking_players_filtered_editioned_with_java_followup(
             entity,
             &self.absolute_position_packet(pos, on_ground),
-            &self.bedrock_move_packet(CMovePlayer::MODE_NORMAL, on_ground, 0),
-            already_received,
-        );
-        world.send_to_tracking_players_filtered(
-            entity,
             &self.head_rotation_packet(),
+            &self.bedrock_move_packet(CMovePlayer::MODE_NORMAL, on_ground, 0),
             already_received,
         );
     }
@@ -1157,6 +1216,7 @@ impl Player {
             |viewer: &Self| received.is_none_or(|ids| !ids.contains(&viewer.entity_id()));
 
         let long_move = delta.length_squared() >= 64.0;
+        let head = rot_changed.then(|| self.head_rotation_packet());
         if pos_changed && (long_move || matches!(publication, MovePublication::Committed(_))) {
             let mode = if long_move {
                 CMovePlayer::MODE_TELEPORT
@@ -1165,15 +1225,35 @@ impl Player {
             };
             let java_move = self.absolute_position_packet(pos, on_ground);
             let bedrock_move = self.bedrock_move_packet(mode, on_ground, 0);
-            if received.is_some() {
-                world.send_to_tracking_players_filtered_editioned(
-                    entity,
-                    &java_move,
-                    &bedrock_move,
-                    outstanding,
-                );
-            } else {
-                world.send_to_tracking_players_editioned(entity, &java_move, &bedrock_move);
+            match (received.is_some(), head.as_ref()) {
+                (true, Some(head)) => {
+                    world.send_to_tracking_players_filtered_editioned_with_java_followup(
+                        entity,
+                        &java_move,
+                        head,
+                        &bedrock_move,
+                        outstanding,
+                    );
+                }
+                (true, None) => {
+                    world.send_to_tracking_players_filtered_editioned(
+                        entity,
+                        &java_move,
+                        &bedrock_move,
+                        outstanding,
+                    );
+                }
+                (false, Some(head)) => {
+                    world.send_to_tracking_players_editioned_with_java_followup(
+                        entity,
+                        &java_move,
+                        head,
+                        &bedrock_move,
+                    );
+                }
+                (false, None) => {
+                    world.send_to_tracking_players_editioned(entity, &java_move, &bedrock_move);
+                }
             }
             // Bedrock ignores head yaw on teleport -> a normal move re-asserts it
             if long_move {
@@ -1183,44 +1263,43 @@ impl Player {
                 );
             }
         } else if pos_changed && rot_changed {
-            world.send_to_tracking_players_editioned(
-                entity,
-                &CUpdateEntityPosRot::new(
-                    entity_id.into(),
-                    packed_delta(last_pos, pos),
-                    Self::packed_rot(entity.yaw.load()),
-                    Self::packed_rot(entity.pitch.load()),
-                    on_ground,
-                ),
-                &self.bedrock_move_packet(CMovePlayer::MODE_NORMAL, on_ground, 0),
+            let java_move = CUpdateEntityPosRot::new(
+                entity_id.into(),
+                packed_delta(last_pos, pos),
+                Self::packed_rot(entity.yaw.load()),
+                Self::packed_rot(entity.pitch.load()),
+                on_ground,
             );
+            let bedrock_move = self.bedrock_move_packet(CMovePlayer::MODE_NORMAL, on_ground, 0);
+            if let Some(head) = head.as_ref() {
+                world.send_to_tracking_players_editioned_with_java_followup(
+                    entity,
+                    &java_move,
+                    head,
+                    &bedrock_move,
+                );
+            }
         } else if pos_changed {
             world.send_to_tracking_players_editioned(
                 entity,
                 &CUpdateEntityPos::new(entity_id.into(), packed_delta(last_pos, pos), on_ground),
                 &self.bedrock_move_packet(CMovePlayer::MODE_NORMAL, on_ground, 0),
             );
-        } else if rot_changed {
+        } else if let Some(head) = head.as_ref() {
             let java = self.rotation_packet(on_ground);
             let bedrock = self.bedrock_move_packet(CMovePlayer::MODE_NORMAL, on_ground, 0);
             if received.is_some() {
-                world.send_to_tracking_players_filtered_editioned(
+                world.send_to_tracking_players_filtered_editioned_with_java_followup(
                     entity,
                     &java,
+                    head,
                     &bedrock,
                     outstanding,
                 );
             } else {
-                world.send_to_tracking_players_editioned(entity, &java, &bedrock);
-            }
-        }
-
-        if rot_changed {
-            let head = self.head_rotation_packet();
-            if received.is_some() {
-                world.send_to_tracking_players_filtered(entity, &head, outstanding);
-            } else {
-                world.send_to_tracking_players(entity, &head);
+                world.send_to_tracking_players_editioned_with_java_followup(
+                    entity, &java, head, &bedrock,
+                );
             }
         }
     }
@@ -1377,6 +1456,138 @@ mod tests {
 
         world.players.store(Arc::default());
         client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    struct PacketObserver(Arc<std::sync::Mutex<Vec<(String, i32)>>>);
+
+    impl EventHandler<crate::plugin::server::packet::PacketSentEvent> for PacketObserver {
+        fn handle_blocking<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut crate::plugin::server::packet::PacketSentEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                if let Ok(mut guard) = self.0.lock() {
+                    guard.push((event.player.gameprofile.name.clone(), event.packet_id));
+                }
+            })
+        }
+    }
+
+    fn test_move(x: f64, yaw: f32, pitch: f32) -> super::ClientMove {
+        super::ClientMove {
+            position: Some(sculith_util::math::vector3::Vector3::new(x, 100.0, 10.5)),
+            yaw: Some(yaw),
+            pitch: Some(pitch),
+            head_yaw: Some(yaw),
+            on_ground: true,
+            horizontal_collision: false,
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn broadcast_client_move_fuses_java_head_rotation_and_keeps_packet_sent_events()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::num::NonZeroU8;
+        use std::sync::Mutex;
+        use std::sync::atomic::Ordering::Relaxed;
+
+        use sculith_data::packet::CURRENT_MC_VERSION;
+        use sculith_protocol::bedrock::client::CMovePlayer;
+        use sculith_protocol::java::client::play::{CHeadRot, CUpdateEntityPosRot};
+        use sculith_protocol::{ConnectionState, MultiVersionJavaPacket};
+        use sculith_util::math::vector2::Vector2;
+        use sculith_util::math::vector3::Vector3;
+        use sculith_world::cylindrical_chunk_iterator::Cylindrical;
+
+        use crate::net::bedrock::mixed_block_session;
+        use crate::net::java::JavaClient;
+
+        let directory = tempfile::tempdir()?;
+        let (server, world, [bedrock, java], bedrock_client) =
+            mixed_block_session(&directory).await;
+        let java_client = java.client.java().ok_or("expected Java viewer")?;
+        java_client.connection_state.store(ConnectionState::Play);
+        java_client.set_player(java.clone());
+        bedrock_client.player.store(Arc::new(Some(bedrock.clone())));
+
+        let chunk = Vector2::new(0, 0);
+        let radius = NonZeroU8::new(4).ok_or("invalid fixture view radius")?;
+        for viewer in [&bedrock, &java] {
+            viewer
+                .watched_section
+                .store(Cylindrical::new(chunk, radius));
+            viewer
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .mark_sent_out_of_band(chunk);
+        }
+        let bedrock_base: Arc<dyn EntityBase> = bedrock.clone();
+        let java_base: Arc<dyn EntityBase> = java.clone();
+        world.entity_tracker.add_entity(&bedrock_base, &world);
+        world.entity_tracker.add_entity(&java_base, &world);
+
+        let expected_java = JavaClient::serialize_packet_for_version(
+            &CUpdateEntityPosRot::new(
+                bedrock.entity_id().into(),
+                Vector3::new(0, 0, 0),
+                0,
+                0,
+                true,
+            ),
+            CURRENT_MC_VERSION,
+        )?
+        .len()
+            + JavaClient::serialize_packet_for_version(
+                &CHeadRot::new(bedrock.entity_id().into(), 0),
+                CURRENT_MC_VERSION,
+            )?
+            .len();
+        let expected_bedrock = bedrock_client
+            .serialize_packet(&java.bedrock_move_packet(CMovePlayer::MODE_NORMAL, true, 0))?
+            .len();
+
+        let java_before = java_client.pending_bytes.load(Relaxed);
+        bedrock.apply_client_move_for(&server, test_move(10.0, 45.0, 10.0));
+        assert_eq!(
+            java_client.pending_bytes.load(Relaxed) - java_before,
+            expected_java
+        );
+
+        let bedrock_before = bedrock_client.pending_bytes.load(Relaxed);
+        java.apply_client_move_for(&server, test_move(13.0, 90.0, 5.0));
+        assert_eq!(
+            bedrock_client.pending_bytes.load(Relaxed) - bedrock_before,
+            expected_bedrock
+        );
+
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        server.plugin_manager.register(
+            Arc::new(PacketObserver(observed.clone())),
+            EventPriority::Normal,
+            true,
+        );
+        bedrock.apply_client_move_for(&server, test_move(10.25, 90.0, 15.0));
+        let events = observed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        assert!(events.contains(&(
+            java.gameprofile.name.clone(),
+            CUpdateEntityPosRot::to_id(CURRENT_MC_VERSION),
+        )));
+        assert!(events.contains(&(
+            java.gameprofile.name.clone(),
+            CHeadRot::to_id(CURRENT_MC_VERSION),
+        )));
+
+        java_client.clear_player();
+        bedrock_client.player.store(Arc::new(None));
+        world.players.store(Arc::default());
+        bedrock_client.close().await;
         world.level.shutdown().await;
         Ok(())
     }

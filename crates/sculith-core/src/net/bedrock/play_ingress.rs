@@ -419,7 +419,7 @@ impl BedrockClient {
         let (stamp, movement_finished) = match continuation {
             RegionalInputContinuation::FinishMovement(committed) => (
                 committed.stamp,
-                player.finish_regional_client_move(&committed),
+                player.finish_regional_client_move_for(&committed),
             ),
             RegionalInputContinuation::ApplyActions(stamp) => (stamp, true),
         };

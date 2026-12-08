@@ -639,6 +639,34 @@ impl JavaClient {
             .is_some_and(|packet| self.try_enqueue_prepared_packet(packet))
     }
 
+    pub(crate) fn try_enqueue_packet_pair_with_observer_hint(
+        &self,
+        primary: Bytes,
+        followup: Bytes,
+        observers: Option<&PacketObserverHint<'_>>,
+    ) -> bool {
+        if self.close_token.is_cancelled() {
+            return false;
+        }
+        if self.version.load() == CURRENT_MC_VERSION {
+            let unobs_current = !matches!(self.connection_state.load(), ConnectionState::Play) || {
+                let player_guard = self.player.load();
+                (**player_guard).as_ref().is_none_or(|player| {
+                    observers.is_some_and(|hint| {
+                        hint.has_packet_observers(&player.living_entity.entity.world.load().server)
+                            == Some(false)
+                    })
+                })
+            };
+            if unobs_current {
+                return self.try_enqueue_current_packet_batch(&[primary, followup]);
+            }
+        }
+        let primary_queued = self.try_enqueue_packet_data_with_observer_hint(primary, observers);
+        let followup_queued = self.try_enqueue_packet_data_with_observer_hint(followup, observers);
+        primary_queued && followup_queued
+    }
+
     /// Like [`Self::try_enqueue_packet_data`] but does not fire `PacketSentEvent` for
     /// current-version clients. For packets that a plugin already observed itself.
     pub fn try_enqueue_packet_data_unobserved(&self, packet_data: Bytes) -> bool {

@@ -1950,6 +1950,19 @@ impl BedrockClient {
         self.try_enqueue_packet_data_inner(packet_data, false)
     }
 
+    pub(crate) fn belongs_to_server(&self, server: &Server) -> bool {
+        std::ptr::eq(self.server.as_ptr(), server)
+    }
+
+    /// Direct enqueue for current-version Play packets when the caller already verified no
+    /// packet or connection observers apply.
+    pub(crate) fn try_enqueue_play_packet_unobserved(&self, packet_data: Bytes) -> bool {
+        if self.is_current_protocol() {
+            return self.queue_translated_packet(packet_data, Vec::new());
+        }
+        self.try_enqueue_packet_data_unobserved(packet_data)
+    }
+
     /// Queues an already-formatted raw Bedrock packet (`packet_id` + client-version `payload`)
     /// directly onto the wire queue without firing `PacketSentEvent`.
     pub fn try_enqueue_raw_packet_direct(&self, packet_id: u16, payload: &[u8]) -> bool {

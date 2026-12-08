@@ -36,7 +36,7 @@ impl JavaClient {
             }
             // <= 1.21.5
             Action::StartSneaking | Action::StopSneaking => {
-                player.apply_player_input(server, PlayerInput::SNEAK);
+                player.apply_player_input_for(server, PlayerInput::SNEAK);
             }
         }
     }
