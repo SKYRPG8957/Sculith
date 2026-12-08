@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/assets/sculith-logo.png" alt="Sculith Logo" width="144" />
+<img src="docs/assets/sculith-logo.gif" alt="Sculith Logo" width="144" />
 
 # Sculith
 
