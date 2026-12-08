@@ -6,7 +6,6 @@ use crossbeam::atomic::AtomicCell;
 use sculith_data::BlockStateId;
 use sculith_data::sound::Sound;
 use sculith_nbt::compound::NbtCompound;
-use sculith_protocol::java::client::play::CEntityVelocity;
 use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::signum;
 use sculith_util::math::vector3::Vector3;
@@ -259,6 +258,7 @@ pub fn tick<A: AbstractArrow + ?Sized>(arrow: &A, caller: &dyn EntityBase, serve
         entity
             .velocity
             .store(entity.velocity.load() * arrow.water_inertia());
+        entity.velocity_dirty.store(true, Ordering::Relaxed);
     }
 
     super::update_rotation(entity, !physics);
@@ -287,9 +287,6 @@ pub fn tick<A: AbstractArrow + ?Sized>(arrow: &A, caller: &dyn EntityBase, serve
         velocity.y -= GRAVITY;
         entity.velocity.store(velocity);
     }
-
-    let packet = CEntityVelocity::new(entity.entity_id.into(), entity.velocity.load());
-    world.broadcast_to_chunk(entity.chunk_pos.load(), &packet);
 }
 
 /// Moves to the next hit along this tick's path and handles it. A piercing arrow keeps going
@@ -383,6 +380,7 @@ fn start_falling<A: AbstractArrow + ?Sized>(arrow: &A) {
         velocity.y * f64::from(rand::random::<f32>() * 0.2),
         velocity.z * f64::from(rand::random::<f32>() * 0.2),
     ));
+    entity.velocity_dirty.store(true, Ordering::Relaxed);
     arrow.flight().life.store(0, Ordering::Relaxed);
 }
 

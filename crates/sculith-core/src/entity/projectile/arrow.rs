@@ -908,4 +908,109 @@ mod tests {
         assert_eq!(power_1, 3.0);
         assert_eq!(power_5, 5.0);
     }
+
+    #[tokio::test]
+    async fn arrow_velocity_uses_entity_tracker_instead_of_per_tick_broadcast()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::num::NonZeroU8;
+        use std::sync::Arc;
+        use std::sync::atomic::Ordering::Relaxed;
+
+        use sculith_data::Block;
+        use sculith_util::math::{position::BlockPos, vector2::Vector2, vector3::Vector3};
+        use sculith_world::{cylindrical_chunk_iterator::Cylindrical, world::BlockFlags};
+
+        use crate::entity::{Entity, EntityBase, projectile::abstract_arrow::AbstractArrow};
+        use crate::net::bedrock::mixed_block_session;
+
+        let folder = tempfile::tempdir()?;
+        let (server, world, [bedrock, java], bedrock_client) = mixed_block_session(&folder).await;
+        let chunk = Vector2::new(0, 0);
+        let radius = NonZeroU8::new(4).ok_or("invalid fixture view radius")?;
+        for viewer in [&bedrock, &java] {
+            viewer
+                .watched_section
+                .store(Cylindrical::new(chunk, radius));
+            viewer
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .mark_sent_out_of_band(chunk);
+        }
+
+        let arrow = Arc::new(ArrowEntity::new(
+            Entity::new(
+                world.clone(),
+                Vector3::new(8.5, 100.0, 8.5),
+                &EntityType::ARROW,
+            ),
+            None,
+        ));
+        let actor: Arc<dyn EntityBase> = arrow.clone();
+        world.entity_tracker.add_entity(&actor, &world);
+        let tracked = world
+            .entity_tracker
+            .get_tracked_entity(arrow.get_entity().entity_id)
+            .ok_or("missing tracked arrow")?;
+        assert!(tracked.is_seen_by(&java.gameprofile.id));
+
+        // Prime tick 0 so tick 1 runs off EntityType::ARROW's 20-tick update interval.
+        tracked.send_changes(&world);
+
+        // Keep velocity along +Z so yaw/head_yaw stays at 0 and only velocity broadcasts are tested.
+        arrow
+            .get_entity()
+            .velocity
+            .store(Vector3::new(0.0, 0.0, 0.2));
+        arrow.get_entity().velocity_dirty.store(false, Relaxed);
+        let java_client = java.client.java().ok_or("expected Java viewer")?;
+        let queued = java_client.pending_bytes.load(Relaxed);
+        arrow.tick(arrow.as_ref(), &server);
+        tracked.send_changes(&world);
+        assert!(!arrow.get_entity().velocity_dirty.load(Relaxed));
+        assert_eq!(java_client.pending_bytes.load(Relaxed), queued);
+
+        // Water damping marks velocity_dirty and flushes through EntityTracker::send_changes.
+        world.set_block_state(
+            &BlockPos::new(8, 100, 8),
+            Block::WATER.default_state.id,
+            BlockFlags::empty(),
+        );
+        arrow.get_entity().set_pos(Vector3::new(8.5, 100.5, 8.5));
+        arrow
+            .get_entity()
+            .velocity
+            .store(Vector3::new(0.0, 0.0, 1.0));
+        arrow
+            .get_entity()
+            .last_sent_velocity
+            .store(Vector3::default());
+        arrow.tick(arrow.as_ref(), &server);
+        assert!(arrow.get_entity().velocity_dirty.load(Relaxed));
+        let before_sync = java_client.pending_bytes.load(Relaxed);
+        tracked.send_changes(&world);
+        assert!(!arrow.get_entity().velocity_dirty.load(Relaxed));
+        assert!(java_client.pending_bytes.load(Relaxed) > before_sync);
+
+        // Dropping out of ground (start_falling) marks velocity_dirty as well.
+        arrow.get_entity().set_pos(Vector3::new(4.5, 100.5, 4.5));
+        arrow
+            .get_entity()
+            .velocity
+            .store(Vector3::new(0.0, 0.0, 1.0));
+        arrow
+            .flight()
+            .last_state
+            .store(Some(Block::STONE.default_state.id));
+        arrow.set_in_ground(true);
+        arrow.get_entity().velocity_dirty.store(false, Relaxed);
+        arrow.tick(arrow.as_ref(), &server);
+        assert!(!arrow.flight().is_in_ground());
+        assert!(arrow.get_entity().velocity_dirty.load(Relaxed));
+
+        world.players.store(Arc::default());
+        bedrock_client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
 }
