@@ -26,6 +26,7 @@ Canonical repository: `SKYRPG8957/Sculith` (upstream attribution in [UPSTREAM.md
 ## Verification
 
 - Cross-check ambiguous Bedrock protocol or gameplay behavior against Dragonfly, Allay, Endstone, LeviLamina, and official BDS.
+- Benchmark performance changes comparatively against active Bedrock server software listed on Bedrock Wiki (https://wiki.bedrock.dev/servers/server-software), including official BDS, Dragonfly, Allay, PowerNukkitX, Cloudburst, Endstone, LeviLamina, Chorus, and PumpkinMC.
 - Write focused regression tests that fail without the fix and verify real wire bytes or state transitions.
 - Check formatting (`cargo fmt --all --check`), lints (`cargo clippy ... -D warnings`), and affected test suites (via CI or target build environment).
 - Test world changes only on copies of worlds; fail before writing on unsupported formats.
