@@ -65,7 +65,7 @@ use sculith_util::math::{
 use sculith_util::text::TextComponent;
 use sculith_util::text::hover::HoverEvent;
 use sculith_util::version::JavaMinecraftVersion;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::HashSet;
 use std::sync::{
     Arc, Weak,
     atomic::{
@@ -2694,7 +2694,9 @@ impl Entity {
                 self.block_pos.store(new_bp);
 
                 let biome = biome_at(new_bp);
-                self.current_biome.store(Arc::new(biome));
+                if self.current_biome.load().id != biome.id {
+                    self.current_biome.store(Arc::new(biome));
+                }
                 self.last_biome_update_pos.store(new_bp);
 
                 let chunk_pos = self.chunk_pos.load();
@@ -3270,12 +3272,14 @@ impl Entity {
         let mut suffocating = false;
         let world = self.world.load();
 
-        for pos in BlockPos::iterate(min, max) {
-            let (block, state) = world.get_block_and_state(&pos);
-            if state.is_air() {
-                continue;
-            }
+        let mut non_air = Vec::new();
+        let _ = world.for_each_non_air_block_in_box(min, max, |pos, id| {
+            non_air.push((pos, id));
+            std::ops::ControlFlow::Continue(())
+        });
 
+        for (pos, id) in non_air {
+            let (block, state) = BlockState::from_id_with_block(id);
             let check_suffocation = !suffocating && state.is_suffocating();
 
             World::check_collision(
@@ -3360,7 +3364,7 @@ impl Entity {
 
     fn update_fluid_state(&self, caller: &dyn EntityBase) {
         let world = self.world.load();
-        for fluid in self.update_fluid_interaction(caller) {
+        for fluid in self.update_fluid_interaction(caller).into_iter().flatten() {
             world
                 .block_registry
                 .on_entity_collision_fluid(fluid, caller);
@@ -3368,126 +3372,89 @@ impl Entity {
     }
 
     /// Vanilla `Entity.updateFluidInteraction`: fluid flags and current push only, without the
-    /// fluid's `entityInside` effects. Returns the fluids the entity is in.
-    fn update_fluid_interaction(&self, caller: &dyn EntityBase) -> Vec<&'static Fluid> {
+    /// fluid's `entityInside` effects. Returns the fluids the entity is in (water before lava).
+    fn update_fluid_interaction(&self, caller: &dyn EntityBase) -> [Option<&'static Fluid>; 4] {
         let is_pushed = caller.is_pushed_by_fluids();
-        let mut fluids = BTreeMap::new();
-
-        let water_push = Vector3::default();
-
-        let water_n = 0;
-
-        let lava_push = Vector3::default();
-
-        let lava_n = 0;
-
-        let mut fluid_push = [water_push, lava_push];
-
-        let mut fluid_n = [water_n, lava_n];
-
+        let mut fluids: [Option<&'static Fluid>; 4] = [None; 4];
+        let mut fluid_push = [Vector3::default(), Vector3::default()];
+        let mut fluid_n = [0usize, 0usize];
         let mut in_fluid = [false, false];
-
         // The maximum fluid height found
-
         let mut fluid_height: [f64; 2] = [0.0, 0.0];
 
         let entity_box = self.bounding_box.load();
         let bounding_box = entity_box.contract_all(FLUID_CONTACT_INSET);
-
         let min = bounding_box.min_block_pos();
-
         let max = bounding_box.max_block_pos();
-
         let world = self.world.load();
 
-        for x in min.0.x..=max.0.x {
-            for y in min.0.y..=max.0.y {
-                for z in min.0.z..=max.0.z {
-                    let pos = BlockPos::new(x, y, z);
-
-                    let (fluid, state) = world.get_fluid_and_fluid_state(&pos);
-
-                    if fluid.id != Fluid::EMPTY.id {
-                        let surface_y =
-                            f64::from(world.get_fluid_height(&pos, fluid, &state)) + f64::from(y);
-
-                        if surface_y >= bounding_box.min.y {
-                            let marginal_height = surface_y - entity_box.min.y;
-                            let i = usize::from(
-                                fluid.id == Fluid::FLOWING_LAVA.id || fluid.id == Fluid::LAVA.id,
-                            );
-
-                            fluid_height[i] = fluid_height[i].max(marginal_height);
-
-                            in_fluid[i] = true;
-
-                            if !is_pushed {
-                                fluids.insert(fluid.id, fluid);
-
-                                continue;
-                            }
-
-                            let mut fluid_velo = world.get_fluid_velocity(pos, fluid, &state);
-
-                            if fluid_height[i] < 0.4 {
-                                fluid_velo = fluid_velo * fluid_height[i];
-                            }
-
-                            fluid_push[i] += fluid_velo;
-
-                            fluid_n[i] += 1;
-
-                            fluids.insert(fluid.id, fluid);
-                        }
-                    }
-                }
+        let mut fluid_blocks = Vec::new();
+        let _ = world.for_each_non_air_block_in_box(min, max, |pos, id| {
+            if World::get_fluid_from_state_id(id).id != Fluid::EMPTY.id {
+                fluid_blocks.push((pos, id));
             }
+            std::ops::ControlFlow::Continue(())
+        });
+
+        for (pos, id) in fluid_blocks {
+            let (fluid, state) = World::fluid_state_from_block_state(id);
+            let surface_y =
+                f64::from(world.get_fluid_height(&pos, fluid, &state)) + f64::from(pos.0.y);
+            if surface_y < bounding_box.min.y {
+                continue;
+            }
+            let marginal_height = surface_y - entity_box.min.y;
+            let i = usize::from(fluid.id == Fluid::FLOWING_LAVA.id || fluid.id == Fluid::LAVA.id);
+            fluid_height[i] = fluid_height[i].max(marginal_height);
+            in_fluid[i] = true;
+            if let Some(slot) = usize::from(fluid.id)
+                .checked_sub(1)
+                .and_then(|idx| fluids.get_mut(idx))
+            {
+                *slot = Some(fluid);
+            }
+            if !is_pushed {
+                continue;
+            }
+            let mut fluid_velo = world.get_fluid_velocity(pos, fluid, &state);
+            if fluid_height[i] < 0.4 {
+                fluid_velo = fluid_velo * fluid_height[i];
+            }
+            fluid_push[i] += fluid_velo;
+            fluid_n[i] += 1;
         }
 
         let lava_speed = lava_push_speed(world.dimension.fast_lava);
-
         self.push_by_fluid(WATER_PUSH_SPEED, fluid_push[0], fluid_n[0]);
-
         self.push_by_fluid(lava_speed, fluid_push[1], fluid_n[1]);
 
         let water_height = fluid_height[0];
-
         let in_water = in_fluid[0];
-
         if in_water {
             if let Some(living) = caller.get_living_entity() {
                 living.fall_distance.store(0.0);
             }
-
             if !self.touching_water.load(Ordering::SeqCst)
                 && !self.first_tick.load(Ordering::Relaxed)
             {
                 caller.do_water_splash_effect(caller);
             }
         }
-
         self.water_height.store(water_height);
-
         self.touching_water.store(in_water, Ordering::SeqCst);
 
         let lava_height = fluid_height[1];
-
         let in_lava = in_fluid[1];
-
         if in_lava && let Some(living) = caller.get_living_entity() {
             let halved_fall = living.fall_distance.load() / 2.0;
-
             if halved_fall != 0.0 {
                 living.fall_distance.store(halved_fall);
             }
         }
-
         self.lava_height.store(lava_height);
-
         self.touching_lava.store(in_lava, Ordering::SeqCst);
 
-        // BTreeMap auto-sorts water before lava as in vanilla
-        fluids.into_values().collect()
+        fluids
     }
 
     fn push_by_fluid(&self, speed: f64, mut push: Vector3<f64>, n: usize) {
@@ -7226,6 +7193,94 @@ mod velocity_sync_tests {
             .store(Vector3::new(0.0001, 0.0, 0.0));
         player.velocity.store(Vector3::default());
         assert!(player.velocity_changed_since_sent());
+
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn powder_snow_collision_breaks_block_outside_chunk_lock() -> TestResult {
+        use std::sync::Arc;
+        use std::sync::atomic::Ordering::Relaxed;
+
+        use sculith_data::Block;
+        use sculith_util::math::position::BlockPos;
+        use sculith_util::math::vector2::Vector2;
+
+        use crate::entity::EntityBase;
+        use crate::net::bedrock::play_input_session;
+
+        let directory = tempfile::tempdir()?;
+        let (_server, world, player, client) = play_input_session(&directory).await;
+        world
+            .level
+            .loaded_chunks
+            .entry(Vector2::new(0, 0))
+            .or_insert_with(|| sculith_world::chunk::ChunkData::empty_sync(0, 0));
+
+        let pos = BlockPos::new(4, 64, 4);
+        world.set_block_state(
+            &pos,
+            Block::POWDER_SNOW.default_state.id,
+            sculith_world::world::BlockFlags::empty(),
+        );
+
+        let entity = player.get_entity();
+        entity.set_pos(Vector3::new(4.5, 64.0, 4.5));
+        entity.fire_ticks.store(40, Relaxed);
+        entity.tick_block_collisions(player.as_ref());
+
+        assert!(entity.is_in_powder_snow.load(Relaxed));
+        assert!(world.get_block_state(&pos).is_air());
+
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn update_fluid_interaction_returns_water_before_lava_without_deadlock() -> TestResult {
+        use sculith_data::{Block, fluid::Fluid};
+        use sculith_util::math::position::BlockPos;
+        use sculith_util::math::vector2::Vector2;
+
+        use crate::entity::EntityBase;
+
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        world
+            .level
+            .loaded_chunks
+            .entry(Vector2::new(0, 0))
+            .or_insert_with(|| sculith_world::chunk::ChunkData::empty_sync(0, 0));
+
+        let water_pos = BlockPos::new(4, 64, 4);
+        let lava_pos = BlockPos::new(5, 64, 5);
+        world.set_block_state(
+            &water_pos,
+            Block::WATER.default_state.id,
+            sculith_world::world::BlockFlags::empty(),
+        );
+        world.set_block_state(
+            &lava_pos,
+            Block::LAVA.default_state.id,
+            sculith_world::world::BlockFlags::empty(),
+        );
+
+        let cow = crate::entity::passive::cow::CowEntity::new(Entity::new(
+            world.clone(),
+            Vector3::new(5.0, 64.0, 5.0),
+            &EntityType::COW,
+        ));
+        let found: Vec<u16> = cow
+            .get_entity()
+            .update_fluid_interaction(cow.as_ref())
+            .into_iter()
+            .flatten()
+            .map(|fluid| fluid.id)
+            .collect();
+        assert_eq!(found, vec![Fluid::FLOWING_WATER.id, Fluid::FLOWING_LAVA.id]);
 
         world.level.shutdown().await;
         Ok(())

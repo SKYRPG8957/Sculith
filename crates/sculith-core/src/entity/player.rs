@@ -2899,15 +2899,17 @@ impl Player {
                 entity.set_swimming(is_sprinting && in_water && !is_passenger);
             } else {
                 let is_under_water = entity.is_under_water();
+                if !is_sprinting || !is_under_water || is_passenger {
+                    entity.set_swimming(false);
+                    return;
+                }
                 let block_pos = entity.block_pos.load();
                 let world = entity.world.load();
                 let (fluid, _) = world.get_fluid_and_fluid_state(&block_pos);
                 let is_water_block = fluid.id == sculith_data::fluid::Fluid::WATER.id
                     || fluid.id == sculith_data::fluid::Fluid::FLOWING_WATER.id;
 
-                entity.set_swimming(
-                    is_sprinting && is_under_water && !is_passenger && is_water_block,
-                );
+                entity.set_swimming(is_water_block);
             }
         }
     }
@@ -2956,6 +2958,24 @@ impl Player {
     }
 
     pub fn update_player_pose(&self) {
+        let entity = self.get_entity();
+        if !self.living_entity.is_dead_or_dying()
+            && self.gamemode.load() != GameMode::Spectator
+            && !entity.has_vehicle()
+            && !entity.is_swimming()
+            && (matches!(self.client.as_ref(), ClientPlatform::Bedrock(_))
+                || !entity.is_sprinting()
+                || !entity.is_under_water())
+        {
+            let desired = self.get_desired_pose();
+            if matches!(desired, EntityPose::Standing | EntityPose::Crouching)
+                && self.can_fit_pose(desired)
+            {
+                // Swimming fits inside both standing and crouching boxes, and cannot start here.
+                entity.set_pose(desired);
+                return;
+            }
+        }
         if !self.can_fit_pose(EntityPose::Swimming) {
             return;
         }
@@ -6851,9 +6871,10 @@ impl Player {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             for (&slot_idx, eq_slot) in self.inventory.equipment_slots.iter() {
-                let stack = equipment.get(eq_slot);
-                if needs_tick(&stack) {
-                    candidates.push((slot_idx, stack));
+                if let Some(stack) = equipment.equipment.get(eq_slot)
+                    && needs_tick(stack)
+                {
+                    candidates.push((slot_idx, stack.clone()));
                 }
             }
         }
@@ -8242,14 +8263,7 @@ impl Player {
         let mut min_dist_sq = f64::MAX;
 
         // Iterate through candidates
-        for pos in BlockPos::iterate(min_pos, max_pos) {
-            let (_, state) = world.get_block_and_state(&pos);
-
-            // Only consider physical blocks
-            if state.is_air() {
-                continue;
-            }
-
+        let _ = world.for_each_non_air_block_in_box(min_pos, max_pos, |pos, _id| {
             // Calculate distance squared from the block's center to the entity's position
             let block_center_x = f64::from(pos.0.x) + 0.5;
             let block_center_y = f64::from(pos.0.y) + 0.5;
@@ -8278,7 +8292,8 @@ impl Player {
                     }
                 }
             }
-        }
+            std::ops::ControlFlow::Continue(())
+        });
 
         // Return the closest block if we found one
         if closest_candidate.is_some() {
@@ -10687,5 +10702,106 @@ mod tests {
         write_last_death_location(&mut nbt, &"Not A Valid Dimension!".to_string(), &pos);
 
         assert_eq!(read_last_death_location(&nbt), None);
+    }
+
+    #[tokio::test]
+    async fn player_pose_handles_open_crouch_swim_and_blocked()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::sync::Arc;
+
+        use sculith_data::entity::EntityPose;
+
+        use crate::entity::EntityBase;
+        use crate::net::bedrock::play_input_session;
+
+        let directory = tempfile::tempdir()?;
+        let (_server, world, player, client) = play_input_session(&directory).await;
+        world
+            .level
+            .loaded_chunks
+            .entry(sculith_util::math::vector2::Vector2::new(0, 0))
+            .or_insert_with(|| sculith_world::chunk::ChunkData::empty_sync(0, 0));
+
+        player.get_entity().set_pos(Vector3::new(4.5, 64.0, 4.5));
+        player.update_player_pose();
+        assert_eq!(player.get_entity().pose.load(), EntityPose::Standing);
+
+        // Stone block at y = 66 leaves 1.55 blocks above y = 64.45 -> falls back to Crouching.
+        world.set_block_state(
+            &BlockPos::new(4, 66, 4),
+            sculith_data::Block::STONE.default_state.id,
+            sculith_world::world::BlockFlags::empty(),
+        );
+        player.get_entity().set_pos(Vector3::new(4.5, 64.45, 4.5));
+        player.update_player_pose();
+        assert_eq!(player.get_entity().pose.load(), EntityPose::Crouching);
+
+        // Shrink clearance to 1.0 block (stone at y = 65) -> falls back to Swimming.
+        world.set_block_state(
+            &BlockPos::new(4, 65, 4),
+            sculith_data::Block::STONE.default_state.id,
+            sculith_world::world::BlockFlags::empty(),
+        );
+        player.get_entity().set_pos(Vector3::new(4.5, 64.0, 4.5));
+        player.update_player_pose();
+        assert_eq!(player.get_entity().pose.load(), EntityPose::Swimming);
+
+        // Occupy swimming box with stone -> early return keeps previous pose untouched.
+        world.set_block_state(
+            &BlockPos::new(4, 64, 4),
+            sculith_data::Block::STONE.default_state.id,
+            sculith_world::world::BlockFlags::empty(),
+        );
+        player.get_entity().set_pose(EntityPose::Standing);
+        player.update_player_pose();
+        assert_eq!(player.get_entity().pose.load(), EntityPose::Standing);
+
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn supporting_block_pos_tie_breaks_across_chunk_border()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::sync::Arc;
+
+        use sculith_util::math::vector2::Vector2;
+
+        use crate::entity::EntityBase;
+        use crate::net::bedrock::play_input_session;
+
+        let directory = tempfile::tempdir()?;
+        let (_server, world, player, client) = play_input_session(&directory).await;
+        for cx in [0, 1] {
+            world
+                .level
+                .loaded_chunks
+                .entry(Vector2::new(cx, 0))
+                .or_insert_with(|| sculith_world::chunk::ChunkData::empty_sync(cx, 0));
+        }
+
+        let left = BlockPos::new(15, 63, 4);
+        let right = BlockPos::new(16, 63, 4);
+        for pos in [left, right] {
+            world.set_block_state(
+                &pos,
+                sculith_data::Block::STONE.default_state.id,
+                sculith_world::world::BlockFlags::empty(),
+            );
+        }
+        // Symmetrical straddle across chunk border x = 16.0 chooses smallest x (15 < 16).
+        player.get_entity().set_pos(Vector3::new(16.0, 64.0, 4.5));
+        assert_eq!(player.get_supporting_block_pos(), Some(left));
+
+        // Moving slightly into chunk 1 picks x = 16.
+        player.get_entity().set_pos(Vector3::new(16.1, 64.0, 4.5));
+        assert_eq!(player.get_supporting_block_pos(), Some(right));
+
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
     }
 }

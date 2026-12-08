@@ -3413,6 +3413,65 @@ impl World {
         }
     }
 
+    pub(crate) fn for_each_non_air_block_in_box(
+        &self,
+        min: BlockPos,
+        max: BlockPos,
+        mut visit: impl FnMut(BlockPos, BlockStateId) -> std::ops::ControlFlow<()>,
+    ) -> std::ops::ControlFlow<()> {
+        let min_x = min.0.x.max(-30_000_000);
+        let max_x = max.0.x.min(29_999_999);
+        let min_y = min.0.y.max(self.get_bottom_y());
+        let max_y = max.0.y.min(self.get_top_y());
+        let min_z = min.0.z.max(-30_000_000);
+        let max_z = max.0.z.min(29_999_999);
+        if min_x > max_x || min_y > max_y || min_z > max_z {
+            return std::ops::ControlFlow::Continue(());
+        }
+
+        let min_cx = min_x.div_euclid(16);
+        let max_cx = max_x.div_euclid(16);
+        let min_cz = min_z.div_euclid(16);
+        let max_cz = max_z.div_euclid(16);
+        for chunk_x in min_cx..=max_cx {
+            let chunk_base_x = chunk_x * 16;
+            let lx_start = (min_x.max(chunk_base_x) - chunk_base_x) as usize;
+            let lx_end = (max_x.min(chunk_base_x + 15) - chunk_base_x) as usize;
+            for chunk_z in min_cz..=max_cz {
+                let chunk_base_z = chunk_z * 16;
+                let lz_start = (min_z.max(chunk_base_z) - chunk_base_z) as usize;
+                let lz_end = (max_z.min(chunk_base_z + 15) - chunk_base_z) as usize;
+                if self
+                    .level
+                    .read_chunk_sync(&Vector2::new(chunk_x, chunk_z), |chunk| {
+                        chunk.section.for_each_non_air_block_in_local_box(
+                            lx_start,
+                            lx_end,
+                            min_y,
+                            max_y,
+                            lz_start,
+                            lz_end,
+                            |lx, y, lz, id| {
+                                visit(
+                                    BlockPos::new(
+                                        chunk_base_x + lx as i32,
+                                        y,
+                                        chunk_base_z + lz as i32,
+                                    ),
+                                    id,
+                                )
+                            },
+                        )
+                    })
+                    == Some(std::ops::ControlFlow::Break(()))
+                {
+                    return std::ops::ControlFlow::Break(());
+                }
+            }
+        }
+        std::ops::ControlFlow::Continue(())
+    }
+
     // For adjusting movement
     pub fn get_block_collisions(
         &self,
@@ -3420,20 +3479,13 @@ impl World {
         entity: &dyn EntityBase,
     ) -> (Vec<BoundingBox>, Vec<(usize, BlockPos)>) {
         let mut collisions = Vec::new();
-
         let mut positions = Vec::new();
 
         let min = BlockPos::floored_v(bounding_box.min.add_raw(0.0, -COLLISION_LOOK_BELOW, 0.0));
         let max = bounding_box.max_block_pos();
-        let pos_iter = BlockPos::iterate(min, max);
 
-        for pos in pos_iter {
-            let state = self.get_block_state(&pos);
-
-            if state.is_air() {
-                continue;
-            }
-
+        let _ = self.for_each_non_air_block_in_box(min, max, |pos, id| {
+            let state = BlockState::from_id(id);
             let block = Block::from_state_id(state.id);
             let mut collided = false;
 
@@ -3460,7 +3512,8 @@ impl World {
             if collided {
                 positions.push((collisions.len(), pos));
             }
-        }
+            std::ops::ControlFlow::Continue(())
+        });
 
         (collisions, positions)
     }
@@ -3516,16 +3569,15 @@ impl World {
     pub fn is_space_empty(&self, bounding_box: BoundingBox) -> bool {
         let min = bounding_box.min_block_pos();
         let max = bounding_box.max_block_pos();
-
-        for pos in BlockPos::iterate(min, max) {
-            let state = self.get_block_state(&pos);
-            let collided = Self::check_collision(&bounding_box, pos, state, false, |_| ());
-
-            if collided {
-                return false;
+        self.for_each_non_air_block_in_box(min, max, |pos, id| {
+            let state = BlockState::from_id(id);
+            if Self::check_collision(&bounding_box, pos, state, false, |_| ()) {
+                std::ops::ControlFlow::Break(())
+            } else {
+                std::ops::ControlFlow::Continue(())
             }
-        }
-        true
+        })
+        .is_continue()
     }
 
     /// No other entity that blocks building overlaps `entity`, ignoring its own vehicle group.
@@ -10071,6 +10123,64 @@ mod tests {
             categories
                 .iter()
                 .any(|category| category.id == MobCategory::CREATURE.id)
+        );
+
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn block_collisions_and_is_space_empty_handle_chunk_borders_and_unloaded_chunks()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_data::entity::EntityType;
+        use sculith_util::math::{boundingbox::BoundingBox, vector3::Vector3};
+
+        let folder = tempfile::tempdir()?;
+        let world = crate::entity::ai::test_support::world(&folder);
+        for cx in [0, 1] {
+            world
+                .level
+                .loaded_chunks
+                .entry(Vector2::new(cx, 0))
+                .or_insert_with(|| sculith_world::chunk::ChunkData::empty_sync(cx, 0));
+        }
+
+        let actor = crate::entity::r#type::from_type(
+            &EntityType::COW,
+            Vector3::new(15.5, 64.0, 4.5),
+            &world,
+            uuid::Uuid::new_v4(),
+        );
+
+        let span = BoundingBox::new(Vector3::new(15.2, 64.0, 4.2), Vector3::new(16.8, 65.5, 4.8));
+        assert!(world.is_space_empty(span));
+        assert!(
+            world
+                .get_block_collisions(span, actor.as_ref())
+                .0
+                .is_empty()
+        );
+
+        let border_block = BlockPos::new(16, 64, 4);
+        world.set_block_state(
+            &border_block,
+            Block::STONE.default_state.id,
+            sculith_world::world::BlockFlags::empty(),
+        );
+        assert!(!world.is_space_empty(span));
+        let (boxes, positions) = world.get_block_collisions(span, actor.as_ref());
+        assert_eq!(boxes.len(), 1);
+        assert_eq!(positions, vec![(1, border_block)]);
+
+        // Queries extending into an unloaded chunk at negative X ignore unloaded blocks safely.
+        let unloaded_span =
+            BoundingBox::new(Vector3::new(-1.8, 64.0, 4.2), Vector3::new(-0.2, 65.5, 4.8));
+        assert!(world.is_space_empty(unloaded_span));
+        assert!(
+            world
+                .get_block_collisions(unloaded_span, actor.as_ref())
+                .0
+                .is_empty()
         );
 
         world.level.shutdown().await;

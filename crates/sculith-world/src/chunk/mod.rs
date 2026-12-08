@@ -545,6 +545,84 @@ impl ChunkSections {
         ))
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Local bounding box coordinates and visitor closure"
+    )]
+    pub fn for_each_non_air_block_in_local_box(
+        &self,
+        min_x: usize,
+        max_x: usize,
+        min_y: i32,
+        max_y: i32,
+        min_z: usize,
+        max_z: usize,
+        mut visit: impl FnMut(usize, i32, usize, BlockStateId) -> std::ops::ControlFlow<()>,
+    ) -> std::ops::ControlFlow<()> {
+        let max_x = max_x.min(BlockPalette::SIZE - 1);
+        let max_z = max_z.min(BlockPalette::SIZE - 1);
+        if min_x > max_x || min_z > max_z || min_y > max_y {
+            return std::ops::ControlFlow::Continue(());
+        }
+
+        let palettes = self
+            .block_sections
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if palettes.is_empty() {
+            return std::ops::ControlFlow::Continue(());
+        }
+        let world_max_y = self.min_y + (palettes.len() * BlockPalette::SIZE) as i32 - 1;
+        let y_start = min_y.max(self.min_y);
+        let y_end = max_y.min(world_max_y);
+        if y_start > y_end {
+            return std::ops::ControlFlow::Continue(());
+        }
+
+        let first_section = ((y_start - self.min_y) as usize) / BlockPalette::SIZE;
+        let last_section = ((y_end - self.min_y) as usize) / BlockPalette::SIZE;
+        for (section_idx, section) in palettes
+            .iter()
+            .enumerate()
+            .take(last_section + 1)
+            .skip(first_section)
+        {
+            let section_base_y = self.min_y + (section_idx * BlockPalette::SIZE) as i32;
+            let ly_start = (y_start.max(section_base_y) - section_base_y) as usize;
+            let ly_end = (y_end.min(section_base_y + BlockPalette::SIZE as i32 - 1)
+                - section_base_y) as usize;
+            match section {
+                BlockPalette::Homogeneous(id) => {
+                    if is_air(*id) {
+                        continue;
+                    }
+                    for ly in ly_start..=ly_end {
+                        let y = section_base_y + ly as i32;
+                        for z in min_z..=max_z {
+                            for x in min_x..=max_x {
+                                visit(x, y, z, *id)?;
+                            }
+                        }
+                    }
+                }
+                BlockPalette::Heterogeneous(_) => {
+                    for ly in ly_start..=ly_end {
+                        let y = section_base_y + ly as i32;
+                        for z in min_z..=max_z {
+                            for x in min_x..=max_x {
+                                let id = section.get(x, ly, z);
+                                if !is_air(id) {
+                                    visit(x, y, z, id)?;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        std::ops::ControlFlow::Continue(())
+    }
+
     pub fn set_block_absolute_y(
         &self,
         relative_x: usize,
@@ -1647,7 +1725,7 @@ mod tests {
     use sculith_data::{
         Block, BlockStateId,
         block_properties::{
-            DoubleBlockHalf, LeverLikeProperties, OakDoorLikeProperties, has_random_ticks,
+            DoubleBlockHalf, LeverLikeProperties, OakDoorLikeProperties, has_random_ticks, is_air,
         },
     };
     use sculith_util::math::{position::BlockPos, vector2::Vector2};
@@ -2125,5 +2203,60 @@ mod tests {
         chunk.remove_custom_data("my_plugin", "test_key");
         assert!(!chunk.has_custom_data("my_plugin", "test_key"));
         assert!(chunk.has_custom_data("my_plugin", "number_key"));
+    }
+
+    #[test]
+    fn for_each_non_air_block_in_local_box_skips_air_clamps_bounds_and_breaks() {
+        let sections = ChunkSections::new(2, -64);
+        let stone = Block::STONE.default_state.id;
+        let cave_air = Block::CAVE_AIR.default_state.id;
+        let void_air = Block::VOID_AIR.default_state.id;
+
+        let mut visited = Vec::new();
+        let flow =
+            sections.for_each_non_air_block_in_local_box(0, 15, -64, -33, 0, 15, |x, y, z, id| {
+                visited.push((x, y, z, id));
+                std::ops::ControlFlow::Continue(())
+            });
+        assert!(flow.is_continue());
+        assert!(visited.is_empty());
+
+        // Cover Homogeneous(stone) in section 1 (-48..=-33) and Heterogeneous in section 0 (-64..=-49).
+        sections
+            .block_sections
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)[1] =
+            BlockPalette::Homogeneous(stone);
+        sections.set_block_absolute_y(1, -60, 2, cave_air);
+        sections.set_block_absolute_y(2, -60, 2, void_air);
+        sections.set_block_absolute_y(3, -60, 2, stone);
+
+        visited.clear();
+        let flow =
+            sections.for_each_non_air_block_in_local_box(0, 20, -80, -47, 0, 20, |x, y, z, id| {
+                visited.push((x, y, z, id));
+                std::ops::ControlFlow::Continue(())
+            });
+        assert!(flow.is_continue());
+        assert!(visited.contains(&(3, -60, 2, stone)));
+        assert!(!visited.iter().any(|&(_, _, _, id)| is_air(id)));
+        assert!(
+            visited
+                .iter()
+                .all(|&(x, y, z, _)| x < 16 && z < 16 && (-64..=-47).contains(&y))
+        );
+        assert_eq!(
+            visited.iter().filter(|&&(_, y, _, _)| y == -48).count(),
+            16 * 16
+        );
+
+        let mut stopped = 0;
+        let flow =
+            sections.for_each_non_air_block_in_local_box(0, 15, -64, -40, 0, 15, |_, _, _, _| {
+                stopped += 1;
+                std::ops::ControlFlow::Break(())
+            });
+        assert!(flow.is_break());
+        assert_eq!(stopped, 1);
     }
 }

@@ -891,7 +891,10 @@ impl ItemEntity {
 
         // Vanilla runs `updateFluidInteraction` again here, but the fluid damage only
         // comes from the block effects, so it must not be applied a second time.
-        let in_fluid = !entity.update_fluid_interaction(caller).is_empty();
+        let in_fluid = entity
+            .update_fluid_interaction(caller)
+            .into_iter()
+            .any(|fluid| fluid.is_some());
 
         self.mark_velocity_change(original_velo, in_fluid);
     }
