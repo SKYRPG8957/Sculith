@@ -15,11 +15,15 @@
 
 [Features](#features) · [Quick Start](#quick-start) · [Configuration](#configuration) · [Project Structure](#project-structure) · [Documentation](#documentation) · [Contributing](#contributing)
 
+**[Download Windows alpha](https://github.com/SKYRPG8957/Sculith/releases) · [Getting started](docs/getting-started.md) · [한국어 시작 가이드](docs/getting-started.ko.md) · [Share your first run](https://github.com/SKYRPG8957/Sculith/issues/new?template=first_run.yml)**
+
 </div>
 
 ---
 
 Sculith is a custom Minecraft server engine built around a single **Bedrock-first simulation** shared by **Bedrock Edition `1.26.63` (protocol `2225`)** and **unmodified Java Edition `26.3`** clients. Designed for multiplayer reliability and extensibility, it pairs region-aware execution with native Rust and sandboxed WebAssembly plugins plus cross-edition shared resource packs—no client mods required.
+
+**Current Windows releases are alpha builds.** Start with a fresh test world and check the [compatibility matrix](docs/compatibility.md) for supported features and limitations. Sculith builds on [Pumpkin and other attributed projects](UPSTREAM.md).
 
 ## Features
 
@@ -36,11 +40,15 @@ Sculith is a custom Minecraft server engine built around a single **Bedrock-firs
 
 ### Windows Package
 
-1. Download the Windows x64 `.zip` archive and its matching `.zip.sha256` checksum from [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases).
-2. Verify the SHA-256 checksum, extract the archive into a server folder, and double-click `sculith.exe`.
-3. When an official release update is offered on startup, confirm the prompt to verify the archive and swap `sculith.exe` automatically while keeping a rollback executable (`sculith-previous-<id>.exe`).
+1. Download the Windows x64 `.zip` archive and its matching `.zip.sha256` checksum from [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases). Use the release **Assets**, not the source-code archives.
+2. Verify the checksum and extract the ZIP into an empty server folder. Open PowerShell in that folder and run `.\sculith.exe --init-server-properties`.
+3. For Java crossplay, open `server.properties`, change `java-enabled=false` to `java-enabled=true`, and save it. Bedrock is enabled by default; Java must be enabled explicitly.
+4. Run `.\sculith.exe --check` to inspect the settings, then `.\sculith.exe` to start the server.
+5. Join with a supported game version. The default Bedrock port is `19132`; the default Java address on the server PC is `localhost:25565`. For another device, use the server PC's local network address.
 
-See [Installation and Updates](docs/distribution.md) for verification, headless startup, and rollback instructions.
+The **[English first-run guide](docs/getting-started.md)** and **[한국어 시작 가이드](docs/getting-started.ko.md)** walk through verification, connecting each edition, and a short play test. Tell us what worked or where you got stuck using the **[first-run form](https://github.com/SKYRPG8957/Sculith/issues/new?template=first_run.yml)**. Korean and English reports are welcome.
+
+See [Installation and Updates](docs/distribution.md) for updater prompts, headless startup, and rollback instructions.
 
 ### Build from Source
 
@@ -52,13 +60,13 @@ cd Sculith
 cargo build --release --locked -p sculith
 ```
 
-Run the compiled binary from your server directory:
+Copy `target/release/sculith` (Linux) or `target/release/sculith.exe` (Windows) into a separate writable server folder. Open a terminal in that folder and start the server:
 
 ```sh
-./target/release/sculith
+./sculith
 ```
 
-On Windows from PowerShell, run `.\sculith.exe`.
+On Windows from PowerShell, run `.\sculith.exe`. Keep this server folder for its settings, worlds, and plugins.
 
 ## Configuration
 
@@ -93,6 +101,7 @@ Sculith creates `server.properties` on first launch for listener, world, and adm
 
 | Document | Description |
 | --- | --- |
+| [Getting Started](docs/getting-started.md) / [한국어 시작 가이드](docs/getting-started.ko.md) | First Windows install, enabling Java, joining, and reporting the result |
 | [Compatibility Matrix](docs/compatibility.md) | Supported Bedrock/Java protocol versions, shared features, and coverage |
 | [Java Version Compatibility](docs/java-version-compatibility.md) | Connecting earlier Java versions via Velocity, ViaVersion, and ViaBackwards |
 | [Worlds & Storage](docs/worlds.md) | World generators, Anvil/Linear/Pump formats, and `.mcworld` / LevelDB import |
@@ -103,6 +112,7 @@ Sculith creates `server.properties` on first launch for listener, world, and adm
 
 ## Contributing
 
+- Try the [first-run checks](docs/getting-started.md#try-a-short-play-test) and [share the result](https://github.com/SKYRPG8957/Sculith/issues/new?template=first_run.yml), including successful runs. No coding is needed.
 - Read [CONTRIBUTING.md](CONTRIBUTING.md) and our [Code of Conduct](CODE_OF_CONDUCT.md) before opening pull requests.
 - Report bugs or feature requests on [GitHub Issues](https://github.com/SKYRPG8957/Sculith/issues).
 - Please do **not** open public issues for security vulnerabilities — follow our [Security Policy](SECURITY.md) instead.

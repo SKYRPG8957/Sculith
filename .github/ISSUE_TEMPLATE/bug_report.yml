@@ -1,60 +1,80 @@
-name: "Bug Report"
-description: "File a bug report to help us improve"
+name: "Bug report / 버그 제보"
+description: "Report a reproducible problem in Sculith. 스컬리스의 동작 오류를 알려주세요."
 labels: ["bug"]
 body:
-  - type: checkboxes
-    id: duplicate
+  - type: markdown
     attributes:
-      label: "Before Submitting"
-      options:
-        - label: "I have searched existing issues and confirmed this is not a duplicate."
-          required: true
+      value: |
+        Korean and English are both welcome. 한국어 또는 영어로 작성해 주세요.
+        Check [existing issues](https://github.com/SKYRPG8957/Sculith/issues) first; add details there if the same problem is already reported.
+        [기존 이슈](https://github.com/SKYRPG8957/Sculith/issues)에 같은 문제가 있다면 해당 글에 정보를 추가해 주세요.
+        First installation or joining trouble? You can also use First run. 처음 설치·접속하는 중에 막혔다면 First run 폼도 사용할 수 있어요.
+        Reports are public. Remove passwords, tokens, and addresses you do not want to share. For vulnerabilities, use the [Security Policy](https://github.com/SKYRPG8957/Sculith/blob/main/SECURITY.md).
+        내용은 공개됩니다. 비밀번호, 토큰, 공개하고 싶지 않은 주소는 지워 주세요. 보안 취약점은 [보안 정책](https://github.com/SKYRPG8957/Sculith/blob/main/SECURITY.md)을 따라 주세요.
 
   - type: dropdown
     id: edition
     attributes:
-      label: "Minecraft Edition"
-      description: "Which edition of Minecraft does this bug affect?"
+      label: "Minecraft edition / 게임 에디션"
       options:
         - "Java Edition"
         - "Bedrock Edition"
-        - "Both / Crossplay"
+        - "Both / Crossplay / 두 에디션 간 문제"
+        - "Server only / 게임 접속과 무관한 서버 문제"
     validations:
       required: true
 
   - type: input
     id: version
     attributes:
-      label: "Server Version / Commit"
-      description: "Run `/sculith` in-game or `sculith --build-revision` to see your server version."
-      placeholder: "e.g., Sculith nightly @ e2000e6"
+      label: "Sculith version or commit / 서버 버전 또는 커밋"
+      description: |
+        Run /sculith in-game or .\sculith.exe --build-revision in PowerShell from the server folder. On Linux, run ./sculith --build-revision. If it cannot start, give the release tag or ZIP filename.
+        게임에서 /sculith, 서버 폴더의 PowerShell에서 .\sculith.exe --build-revision 으로 확인하세요. 실행할 수 없다면 릴리스 이름이나 ZIP 파일명을 적어 주세요.
+      placeholder: "v0.2.2-alpha.4 / 848aaa3ff0c5"
+    validations:
+      required: true
+
+  - type: input
+    id: client-version
+    attributes:
+      label: "Minecraft version / 게임 버전"
+      description: "List each affected client version. For server-only problems, write N/A. 문제가 생긴 각 게임의 버전을 적어 주세요. 서버만의 문제라면 N/A라고 적어 주세요."
+      placeholder: "Bedrock 1.26.63; Java 26.3"
     validations:
       required: true
 
   - type: input
     id: os
     attributes:
-      label: "Operating System"
-      placeholder: "e.g., Windows 11, Ubuntu 22.04, macOS"
-    validations:
-      required: true
+      label: "Server OS and client device / 서버 운영체제·게임 기기 (optional / 선택)"
+      placeholder: "Server: Windows 11; client: Android / Windows"
 
   - type: textarea
     id: description
     attributes:
-      label: "Bug Description & Expected Behavior"
-      description: "What is currently happening, and what did you expect to happen instead?"
+      label: "Problem and steps / 문제와 재현 순서"
+      description: "Tell us what you did, what happened, and what you expected. 재현 순서, 실제 결과, 기대한 결과를 적어 주세요."
+      placeholder: |
+        Steps / 순서:
+        1.
+        2.
+
+        Actual result / 실제 결과:
+        Expected result / 기대한 결과:
     validations:
       required: true
 
   - type: textarea
-    id: to-reproduce
+    id: logs
     attributes:
-      label: "Steps to Reproduce"
-      description: "Please provide a clear, step-by-step list to replicate the issue."
-      placeholder: |
-        1. Go to...
-        2. Click on...
-        3. See error...
-    validations:
-      required: true
+      label: "Relevant console output / 관련 콘솔 출력 (optional / 선택)"
+      description: "Paste the last useful lines around the error. 오류 전후의 관련 출력만 붙여 주세요."
+      render: text
+
+  - type: textarea
+    id: setup
+    attributes:
+      label: "Plugins and relevant settings / 플러그인·관련 설정 (optional / 선택)"
+      description: "Mention plugins, proxies, and changed settings relevant to this problem. 관련 플러그인, 프록시, 변경한 설정만 적어 주세요. 전체 설정 파일은 필요하지 않아요."
+

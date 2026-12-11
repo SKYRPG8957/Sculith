@@ -2,6 +2,12 @@
 
 Thank you for your interest in contributing to Sculith. This guide covers how to build, test, and submit changes cleanly.
 
+## Try Sculith and Share Feedback
+
+You can help without writing code. Follow the [English first-run guide](docs/getting-started.md) or [한국어 시작 가이드](docs/getting-started.ko.md), then use the [first-run form](https://github.com/SKYRPG8957/Sculith/issues/new?template=first_run.yml) to tell us whether installation and joining worked. Successful runs, unclear instructions, and the exact point where you stopped are all useful. Korean and English reports are welcome.
+
+For a reproducible gameplay problem after setup, use the [bug report form](https://github.com/SKYRPG8957/Sculith/issues/new?template=bug_report.yml). Include the server revision and affected game version. Remove private information from console output or screenshots before sharing them.
+
 ## Project Direction
 
 - **Bedrock-first shared rules**: Bedrock Edition defines baseline gameplay rules while unmodified Java clients share the same world and state.

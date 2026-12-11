@@ -1,0 +1,79 @@
+name: "First run / 첫 실행 후기"
+description: "Tell us whether installation and joining worked. 설치·접속 결과를 알려주세요."
+title: "[First run] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Korean and English are both welcome. 한국어 또는 영어로 작성해 주세요.
+        Use this form for your first installation, including successful runs. For a gameplay bug after setup, use Bug report instead.
+        처음 설치해 본 결과를 남겨 주세요. 성공한 경우도 환영합니다. 설치 이후의 게임 동작 오류는 Bug report를 이용해 주세요.
+        Reports are public. Remove passwords, tokens, and addresses you do not want to share from logs or screenshots.
+        내용은 공개됩니다. 로그·스크린샷의 비밀번호, 토큰, 공개하고 싶지 않은 주소는 지워 주세요.
+
+  - type: dropdown
+    id: result
+    attributes:
+      label: "Result / 실행 결과"
+      options:
+        - "Joined and played / 접속해서 플레이했어요"
+        - "Server did not start / 서버가 실행되지 않아요"
+        - "Server started, but joining failed / 서버는 켜졌지만 접속하지 못했어요"
+        - "Joined, but some checks failed / 접속했지만 일부 확인에 실패했어요"
+        - "Stopped during installation / 설치 중에 멈췄어요"
+    validations:
+      required: true
+
+  - type: input
+    id: server-version
+    attributes:
+      label: "Sculith version / 서버 버전"
+      description: |
+        Paste the release tag or ZIP filename. If available, run .\sculith.exe --build-revision in PowerShell from the server folder. If unknown, write "unknown / 모름".
+        릴리스 이름이나 ZIP 파일명을 적어 주세요. 서버 폴더의 PowerShell에서 .\sculith.exe --build-revision 으로도 확인할 수 있어요.
+      placeholder: "v0.2.2-alpha.4 / sculith-windows-x64-848aaa3ff0c5.zip"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: edition
+    attributes:
+      label: "Client used / 사용한 게임"
+      options:
+        - "Bedrock Edition"
+        - "Java Edition"
+        - "Both / 두 에디션 모두"
+        - "Not tried yet / 아직 게임 접속 전"
+    validations:
+      required: true
+
+  - type: input
+    id: client-version
+    attributes:
+      label: "Minecraft version / 게임 버전"
+      description: "If you tried joining, copy the version shown in the game. 접속을 시도했다면 게임에 표시된 버전을 적어 주세요."
+      placeholder: "Bedrock 1.26.63; Java 26.3"
+
+  - type: input
+    id: environment
+    attributes:
+      label: "Devices / 사용 환경"
+      description: "Server OS and client device; same PC or same network? 서버 운영체제와 게임 기기, 같은 PC 또는 같은 네트워크인지 알려주세요."
+      placeholder: "Server: Windows 11; client: Android; same home network"
+
+  - type: textarea
+    id: experience
+    attributes:
+      label: "What happened? / 무엇을 해 봤나요?"
+      description: "Describe what worked, where you stopped, or the next thing you wanted to try. 성공한 부분, 막힌 단계, 다음에 해 보고 싶은 것을 짧게 적어 주세요."
+      placeholder: "Downloaded the ZIP, started the server, joined with Bedrock, placed blocks… / ZIP 설치 → 실행 → 베드락 접속 → 블록 설치…"
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: "Relevant output / 관련 오류 메시지 (optional / 선택)"
+      description: "Paste the last useful console lines or the message shown in the game. 마지막 관련 콘솔 출력이나 게임의 오류 메시지만 붙여 주세요."
+      render: text
+

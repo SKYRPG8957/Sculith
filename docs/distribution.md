@@ -1,14 +1,16 @@
 # Installing and Updating Sculith
 
+Installing for the first time? Follow [Getting Started](getting-started.md) or [한국어 시작 가이드](getting-started.ko.md) for configuration, enabling Java crossplay, and joining from the game. This page covers package verification, updates, and rollback.
+
 ## Windows x64
 
 1. Download the Windows x64 ZIP and its matching `.zip.sha256` file. Both files are listed under Assets on the release page. [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases)
 2. In PowerShell, run `Get-FileHash -Algorithm SHA256 -LiteralPath 'sculith-windows-x64-<revision>.zip'`. Compare the full hash with the one in the `.sha256` file.
 3. Extract the ZIP into an empty server directory and double-click `sculith.exe`.
 
-Sculith creates `server.properties` on the first normal start. Edit that file to change server settings. The server account needs write access to the server directory, which also holds worlds and `plugins/`. On the first normal startup with a legacy config, Sculith merges the old TOML and properties, saves byte-for-byte backups, and uses the new `server.properties`.
+Sculith creates `server.properties` on the first normal start. To generate it before starting the world, run `.\sculith.exe --init-server-properties` from the extracted server directory. Edit that file to change server settings; Java crossplay requires `java-enabled=true`. The server account needs write access to the server directory, which also holds worlds and `plugins/`. On the first normal startup with a legacy config, Sculith merges the old TOML and properties, saves byte-for-byte backups, and uses the new `server.properties`.
 
-From the server directory, run `.\sculith.exe --check` in PowerShell or `./sculith --check` on Linux to see the effective configuration. For a local offline test, use `.\sculith.exe --offline` or `./sculith --offline`.
+From the server directory, run `.\sculith.exe --check` in PowerShell or `./sculith --check` on Linux to see the effective configuration. The `--offline` option is for local testing on the server machine: it binds to loopback, disables online authentication, and disables LAN announcements. Use a normal start when another device needs to join.
 
 ## Updates
 

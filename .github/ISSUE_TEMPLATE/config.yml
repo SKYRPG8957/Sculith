@@ -1,8 +1,17 @@
 blank_issues_enabled: true
 contact_links:
-  - name: Security Vulnerability
+  - name: "Getting started (English)"
+    url: https://github.com/SKYRPG8957/Sculith/blob/main/docs/getting-started.md
+    about: "Install the Windows package, join the server, and try the first-run checks."
+  - name: "처음 시작하기 (한국어)"
+    url: https://github.com/SKYRPG8957/Sculith/blob/main/docs/getting-started.ko.md
+    about: "Windows 설치부터 게임 접속과 첫 실행 확인까지 안내합니다."
+  - name: "Compatibility / 지원 범위"
+    url: https://github.com/SKYRPG8957/Sculith/blob/main/docs/compatibility.md
+    about: "Check supported game versions and current limitations. 지원 게임 버전과 현재 제한을 확인하세요."
+  - name: "Security vulnerability / 보안 취약점"
     url: https://github.com/SKYRPG8957/Sculith/security/advisories/new
-    about: Please report security vulnerabilities privately rather than through public issues.
-  - name: Documentation
+    about: "Report vulnerabilities privately. 보안 취약점은 비공개로 제보해 주세요."
+  - name: "Documentation / 문서"
     url: https://github.com/SKYRPG8957/Sculith/tree/main/docs
-    about: Check compatibility, world storage, resource pack, and installation guides.
+    about: "World storage, resources, plugins, and server operation. 월드·리소스·플러그인·서버 운영 문서입니다."
