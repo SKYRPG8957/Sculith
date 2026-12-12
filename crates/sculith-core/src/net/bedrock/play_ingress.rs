@@ -5272,14 +5272,14 @@ pub(super) mod tests {
         {
             let mut sender = sender();
             sender.enqueue_chunk(origin);
-            sender.enqueue_chunk(lut_corner);
-        }
+            sender.enqueue_chunk(lut_corner)
+        };
         assert!(player.tick_bedrock_chunk_delivery(&world, &client, None, None));
         {
             let sender = sender();
             assert!(!sender.has_pending_bedrock_delivery());
-            assert!(sender.pending_chunks.contains(&origin));
-        }
+            assert!(sender.pending_chunks.contains(&origin))
+        };
 
         // Hold terrain credit so the worker cannot return the dispatch to the
         // retry queue before we inspect the published view.
@@ -5292,8 +5292,8 @@ pub(super) mod tests {
             assert!(sender.has_pending_bedrock_delivery());
             assert!(sender.is_chunk_sent(&origin));
             assert!(!sender.is_chunk_ready(&origin));
-            assert!(!sender.is_chunk_sent(&lut_corner));
-        }
+            assert!(!sender.is_chunk_sent(&lut_corner))
+        };
 
         // The loopback fixture has no reliable data channel. Once credit is
         // available, the in-flight origin must be deferred, never marked ready.
@@ -5305,8 +5305,8 @@ pub(super) mod tests {
             assert!(!sender.is_chunk_sent(&origin));
             assert!(sender.pending_chunks.contains(&origin));
             assert!(!sender.is_chunk_sent(&lut_corner));
-            sender.reset();
-        }
+            sender.reset()
+        };
 
         // Dropping the outbound channel causes queue_bedrock_view to fail, so
         // update_position must leave the view unpublished and enqueue nothing.
