@@ -1766,7 +1766,7 @@ impl TrackedEntity {
         }
     }
 
-    pub fn broadcast_removed(&self, _world: &World) {
+    pub fn broadcast_removed(&self, world: &World) {
         let (seen_by, bedrock_count) = {
             let mut guard = self
                 .seen_by
@@ -1778,17 +1778,22 @@ impl TrackedEntity {
         if seen_by.len() != bedrock_count as usize {
             let entity_ids = [self.entity_id.into()];
             let je_packet = CRemoveEntities::new(&entity_ids);
-            World::broadcast_java_players(&je_packet, seen_by.values());
+            World::broadcast_java_players_with_server(
+                &je_packet,
+                seen_by.values(),
+                Some(&world.server),
+            );
         }
         if bedrock_count != 0 {
             let be_packet = CRemoveActor::new(VarLong(i64::from(self.entity_id)));
-            World::broadcast_bedrock_grouped(
+            World::broadcast_bedrock_grouped_with_server(
                 &be_packet,
                 seen_by.values().filter_map(|player| {
                     let client = player.client.bedrock()?;
                     client.retire_camera_attachment(Some(self.entity_id));
                     Some(client)
                 }),
+                Some(&world.server),
             );
         }
     }
