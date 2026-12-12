@@ -110,8 +110,8 @@ fn bedrock_terrain_demand(old: Option<Cylindrical>, view: Cylindrical) -> Terrai
 }
 
 fn bedrock_exclusive_columns(view: Cylindrical, other: Option<Cylindrical>) -> Vec<Vector2<i32>> {
-    // Chunk watches have padding. Only columns inside the publisher can have
-    // pending delivery, blob-cache or retirement work for this view.
+    // Keep the regular terrain delta inside the publisher. Out-of-band sends
+    // are retired separately when their entity watch ends.
     let exclusive = |pos| {
         bedrock_column_in_view(view, pos)
             && other.is_none_or(|other| !bedrock_column_in_view(other, pos))
@@ -173,6 +173,23 @@ fn bedrock_update_demand(
         demand.loading = bedrock_terrain_demand(None, next).loading;
     }
     demand
+}
+
+impl TerrainDemand {
+    fn retire(&mut self, sender: &mut ChunkSender, unwatched: &[Vector2<i32>]) {
+        for &pos in &self.unloading {
+            sender.retire_chunk(pos);
+        }
+        // The entity watch extends beyond the publisher. A column sent outside
+        // the normal batch can still be ready there. Include it in cache cleanup
+        // exactly once, even when both boundaries leave the column together.
+        for &pos in unwatched {
+            if sender.is_chunk_sent(&pos) {
+                sender.retire_chunk(pos);
+                self.unloading.push(pos);
+            }
+        }
+    }
 }
 
 fn desired_chunk_tickets(
@@ -349,10 +366,8 @@ pub(crate) fn try_advance_bedrock_view(
     let entered: Vec<_> = entered.collect();
     let departed: Vec<_> = departed.collect();
     let changes = EntityChunkWatchChanges::register(world, &entered, &departed);
-    let demand = bedrock_terrain_demand(Some(old), view);
-    for &pos in &demand.unloading {
-        sender.unload_chunk(&player.client, pos);
-    }
+    let mut demand = bedrock_terrain_demand(Some(old), view);
+    demand.retire(&mut sender, &departed);
     client.forget_terrain_loads(&demand.unloading);
     for &pos in &demand.loading {
         sender.enqueue_chunk(pos);
@@ -406,7 +421,7 @@ pub fn update_position(player: &Arc<Player>) {
         .client
         .bedrock()
         .map(|client| (client, client.begin_chunk_view()));
-    let demand = publication.map(|_| {
+    let mut demand = publication.map(|_| {
         bedrock_update_demand(
             *registered,
             new_cylindrical,
@@ -422,8 +437,7 @@ pub fn update_position(player: &Arc<Player>) {
         },
     );
     let changes = EntityChunkWatchChanges::register(&world, &loading_chunks, &unloading_chunks);
-    let bedrock_unloading = demand.as_ref().map(|demand| demand.unloading.as_slice());
-    install_watched_section(player, new_cylindrical, bedrock_unloading);
+    install_watched_section(player, new_cylindrical, demand.as_mut(), &unloading_chunks);
     *registered = Some(new_cylindrical);
     drop(registered);
 
@@ -475,25 +489,24 @@ pub fn update_position(player: &Arc<Player>) {
 fn install_watched_section(
     player: &Player,
     view: Cylindrical,
-    bedrock_unloading: Option<&[Vector2<i32>]>,
+    bedrock_demand: Option<&mut TerrainDemand>,
+    unwatched: &[Vector2<i32>],
 ) {
     // Share the sender lock with delivery and listener updates. Packet hooks
     // run after the old demand has been retired and this lock is released.
-    let mut bedrock_sender = bedrock_unloading.map(|unloading| {
+    let mut bedrock_sender = bedrock_demand.map(|demand| {
         (
             player
                 .chunk_sender
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
-            unloading,
+            demand,
         )
     });
-    if let Some((sender, unloading)) = &mut bedrock_sender {
-        for &pos in *unloading {
-            sender.unload_chunk(&player.client, pos);
-        }
+    if let Some((sender, demand)) = &mut bedrock_sender {
+        demand.retire(sender, unwatched);
         if let Some(client) = player.client.bedrock() {
-            client.forget_terrain_loads(unloading);
+            client.forget_terrain_loads(&demand.unloading);
         }
     }
     player.watched_section.store(view);
@@ -736,6 +749,32 @@ mod tests {
         let grow = bedrock_terrain_demand(Some(small), old);
         assert_eq!(grow.loading, shrink.unloading);
         assert!(grow.unloading.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn bedrock_retires_out_of_band_columns_when_their_watch_ends() -> Result<(), &'static str> {
+        let radius = NonZero::new(2).ok_or("invalid radius")?;
+        let old = Cylindrical::new(Vector2::new(0, 0), radius);
+        let next = Cylindrical::new(Vector2::new(1, 0), radius);
+        let extra = Vector2::new(-3, 0);
+        let edge = Vector2::new(-2, 0);
+        let (_, departed) = Cylindrical::changed_chunks(old, next);
+        let departed: Vec<_> = departed.collect();
+        let mut sender = ChunkSender::new();
+        for pos in [extra, edge, next.center] {
+            sender.mark_sent_out_of_band(pos);
+        }
+        let mut demand = bedrock_terrain_demand(Some(old), next);
+        let published = demand.unloading.len();
+        assert!(!demand.unloading.contains(&extra));
+        assert!(demand.unloading.contains(&edge));
+        demand.retire(&mut sender, &departed);
+        assert_eq!(demand.unloading.len(), published + 1);
+        assert!(demand.unloading.contains(&extra));
+        assert!(!sender.is_chunk_ready(&extra));
+        assert!(!sender.is_chunk_ready(&edge));
+        assert!(sender.is_chunk_ready(&next.center));
         Ok(())
     }
 
