@@ -39,5 +39,6 @@ jobs:
       - run: cargo build --locked -p sculith -p sculith-interop-connections
       - run: python3 packs/sculith-vanilla/build.py --check
       - run: python3 tests/interop/content_pack.py target/debug/sculith
+      - run: python3 tests/interop/player_links.py target/debug/sculith
       - run: python3 tests/interop/world_guard.py target/debug/sculith
       - run: python3 tests/interop/native_world.py target/debug/sculith target/debug/libsculith_interop_connections.so

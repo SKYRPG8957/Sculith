@@ -86,7 +86,7 @@ mod play_ingress;
 pub(crate) mod rejoin_respawn;
 #[cfg(test)]
 pub(crate) use play_ingress::tests::{
-    mixed_block_session, mixed_content_session, play_input_session,
+    mixed_block_session, mixed_content_session, mixed_session_with_links, play_input_session,
 };
 pub mod versions;
 use self::close_signal::CloseSignal;

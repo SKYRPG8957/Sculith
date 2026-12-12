@@ -3639,6 +3639,14 @@ pub(super) mod tests {
         directory: &tempfile::TempDir,
         modules: &str,
     ) -> (Arc<Server>, Arc<World>, Arc<Player>, Arc<BedrockClient>) {
+        play_session_with_links(directory, modules, false).await
+    }
+
+    async fn play_session_with_links(
+        directory: &tempfile::TempDir,
+        modules: &str,
+        allow_links: bool,
+    ) -> (Arc<Server>, Arc<World>, Arc<Player>, Arc<BedrockClient>) {
         let basic = BasicConfiguration {
             vanilla_modules: modules.into(),
             packs_directory: directory.path().join("packs"),
@@ -3654,7 +3662,16 @@ pub(super) mod tests {
         };
         let mut advanced = AdvancedConfiguration::default();
         advanced.world.generator = WorldPreset::Flat;
-        advanced.networking.bedrock.online_mode = false;
+        advanced.networking.bedrock.online_mode = allow_links;
+        if allow_links {
+            advanced.player_data.allow_player_links = true;
+            advanced.networking.java.online_mode = true;
+            advanced.networking.java.authentication.enabled = true;
+            advanced.networking.java.encryption = true;
+            advanced.networking.bedrock.authentication.enabled = true;
+            // The fixture only exercises command dispatch after admission.
+            advanced.networking.bedrock.authentication.url = Some("http://127.0.0.1:1".into());
+        }
         advanced.advancement.enabled = false;
         let server = Server::new(
             basic,
@@ -3758,11 +3775,24 @@ pub(super) mod tests {
         [Arc<Player>; 2],
         Arc<BedrockClient>,
     ) {
+        mixed_session_with_links(directory, modules, false).await
+    }
+
+    pub async fn mixed_session_with_links(
+        directory: &tempfile::TempDir,
+        modules: &str,
+        allow_links: bool,
+    ) -> (
+        Arc<Server>,
+        Arc<World>,
+        [Arc<Player>; 2],
+        Arc<BedrockClient>,
+    ) {
         use crate::net::java::{JavaClient, pending::PendingConnection};
         use sculith_util::permission::PermissionLvl;
 
         let (server, world, bedrock, bedrock_client) =
-            play_content_session(directory, modules).await;
+            play_session_with_links(directory, modules, allow_links).await;
         let (stream, _peer) = tokio::io::duplex(4096);
         let (read, write) = tokio::io::split(stream);
         let pending = PendingConnection::from_transport(

@@ -12,7 +12,7 @@ The engine uses Java 26.3 gameplay registries. The Java 26.4 reports contain 25 
 
 [Sculith Vanilla](../packs/sculith-vanilla/README.md) is an optional server-side `.scpack`. With `vanilla-modules=all` the current 161 entity types and 1,658 item IDs are available to the engine. Select individual modules for a smaller server. The catalogue includes internal IDs and does not measure implemented or tested behavior. Optional rules cover snowball knockback and mob immunity to freezing, poison and weakness. The tables below describe engine capabilities with the relevant content enabled.
 
-Player saves are keyed by profile UUID. Joining from another edition with the same display name or Microsoft account can select another save. Cross-edition account linking is unavailable.
+Saves follow each edition's profile UUID by default, even when the Microsoft account or display name is the same. On a server with direct authentication, both players can opt into [one shared save](player-links.md). The server keeps permissions and profile UUIDs separate. Using the shared save requires signing out of the other edition.
 
 | Area | Bedrock | Java | Current Status |
 | --- | --- | --- | --- |

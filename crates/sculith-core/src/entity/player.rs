@@ -915,6 +915,8 @@ pub struct Player {
     shoulders: Mutex<shoulders::Shoulders>,
     world_change: AtomicCell<world_transfer::WorldChange>,
     tps_action_bar: AtomicBool,
+    /// Persistence key for this admission. Network identity and permissions use the profile.
+    pub(crate) save_id: uuid::Uuid,
 }
 
 use base64::prelude::*;
@@ -1149,6 +1151,7 @@ impl Player {
                     .clone()
                     .new_player_advancement(gameprofile.id),
             )),
+            save_id: gameprofile.id,
             gameprofile,
             client,
             awaiting_teleport: Mutex::new(None),

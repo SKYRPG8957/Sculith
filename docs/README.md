@@ -25,6 +25,7 @@ Use one Sculith installation for either setup. An existing installation keeps it
 | --- | --- |
 | Update or roll back | [Back up the stopped server and verify the new package](distribution.md#updates) |
 | Add a world or import a Bedrock save | [World configuration and storage](worlds.md) |
+| Share one save across editions | [Link Bedrock and Java profiles, keep the originals and recover a save](player-links.md) |
 | Enable or remove optional gameplay | [Pack installation and rollback](../packs/sculith-vanilla/README.md) |
 | Investigate terrain gaps | [Terrain diagnostics](compatibility.md#terrain-diagnostics) |
 | Measure server ticks | [Tick diagnostics](compatibility.md#tick-diagnostics) |

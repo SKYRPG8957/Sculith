@@ -1,7 +1,12 @@
 use crate::command::{
-    argument_builder::{ArgumentBuilder, command, literal},
+    argument_builder::{ArgumentBuilder, argument, command, literal},
+    argument_types::core::string::StringArgumentType,
     context::command_context::CommandContext,
     node::{CommandExecutor, CommandExecutorResult, dispatcher::CommandDispatcher},
+    suggestion::{
+        provider::{SuggestionProvider, SuggestionProviderResult},
+        suggestions::SuggestionsBuilder,
+    },
 };
 use sculith_data::packet::CURRENT_MC_VERSION;
 use sculith_util::{
@@ -12,7 +17,115 @@ use sculith_util::{
 use sculith_world::{CURRENT_BEDROCK_MC_PROTOCOL, CURRENT_BEDROCK_MC_VERSION};
 
 const PERMISSION: &str = "sculith:command.sculith";
-const DESCRIPTION: &str = "Display information about Sculith.";
+const DESCRIPTION: &str = "Display server information or link your player data.";
+
+enum LinkAction {
+    Help,
+    Keep,
+    Use,
+    Cancel,
+}
+
+struct OtherEdition;
+
+impl SuggestionProvider for OtherEdition {
+    fn suggest(
+        &self,
+        context: &CommandContext,
+        mut builder: SuggestionsBuilder,
+    ) -> SuggestionProviderResult {
+        let server = context.source.server();
+        if server.advanced_config.player_data.allow_player_links
+            && let Some(source) = context.source.as_player()
+        {
+            for player in server.get_all_players() {
+                if player.client.bedrock().is_some() != source.client.bedrock().is_some() {
+                    builder = builder.suggest(player.gameprofile.name.clone());
+                }
+            }
+        }
+        builder.build()
+    }
+}
+
+impl CommandExecutor for LinkAction {
+    fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
+        let source = &context.source;
+        let server = source.server();
+        let Some(player) = source.as_player().filter(|p| {
+            source
+                .player_or_none()
+                .is_some_and(|actor| std::ptr::eq(actor, p.as_ref()))
+                && context
+                    .input
+                    .trim_start_matches('/')
+                    .split_ascii_whitespace()
+                    .next()
+                    == Some("sculith")
+        }) else {
+            source.send_message(TextComponent::text(
+                "Run /sculith link directly in player chat.",
+            ));
+            return Ok(0);
+        };
+        if player.save_id != player.gameprofile.id {
+            source.send_message(TextComponent::text(
+                "This profile is using a shared Bedrock and Java save.",
+            ));
+            return Ok(i32::from(matches!(self, Self::Help)));
+        }
+        if !server.advanced_config.player_data.allow_player_links {
+            source.send_message(TextComponent::text(
+                "New player links are disabled on this server.",
+            ));
+            return Ok(0);
+        }
+        match self {
+            Self::Help => {
+                source.send_message(TextComponent::text("Use /sculith link keep <player> to offer this save, or /sculith link cancel to withdraw the offer."));
+                Ok(1)
+            }
+            Self::Cancel => {
+                let cancelled = server.cancel_player_link(player.gameprofile.id);
+                source.send_message(TextComponent::text(if cancelled {
+                    "Offer cancelled."
+                } else {
+                    "No pending offer."
+                }));
+                Ok(i32::from(cancelled))
+            }
+            Self::Keep | Self::Use => {
+                let argument = StringArgumentType::get(context, "player")?;
+                let name = argument.trim();
+                let name = name
+                    .strip_prefix('"')
+                    .and_then(|quoted| quoted.strip_suffix('"'))
+                    .unwrap_or(name);
+                let mut matches = server.get_all_players().into_iter().filter(|candidate| {
+                    candidate.client.bedrock().is_some() != player.client.bedrock().is_some()
+                        && candidate.gameprofile.name == name
+                });
+                let Some(other) = matches.next().filter(|_| matches.next().is_none()) else {
+                    source.send_message(TextComponent::text(
+                        "Enter the exact name of one online player from the other edition.",
+                    ));
+                    return Ok(0);
+                };
+                if matches!(self, Self::Keep) && server.offer_player_link(&player, &other) {
+                    source.send_message(TextComponent::text("Offer sent. This save will be shared if the other account agrees within 90 seconds. Use /sculith link cancel to withdraw."));
+                    Ok(1)
+                } else if matches!(self, Self::Use) && server.accept_player_link(&player, &other) {
+                    Ok(1)
+                } else {
+                    source.send_message(TextComponent::text(
+                        "Cannot link. Check the offer and make sure both accounts are unlinked.",
+                    ));
+                    Ok(0)
+                }
+            }
+        }
+    }
+}
 
 struct Version;
 struct Contributors;
@@ -74,6 +187,25 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
     dispatcher.register_with_aliases(
         command("sculith", DESCRIPTION)
             .requires(PERMISSION)
+            .then(
+                literal("link")
+                    .executes(LinkAction::Help)
+                    .then(
+                        literal("keep").then(
+                            argument("player", StringArgumentType::GreedyPhrase)
+                                .suggests(OtherEdition)
+                                .executes(LinkAction::Keep),
+                        ),
+                    )
+                    .then(
+                        literal("use").then(
+                            argument("player", StringArgumentType::GreedyPhrase)
+                                .suggests(OtherEdition)
+                                .executes(LinkAction::Use),
+                        ),
+                    )
+                    .then(literal("cancel").executes(LinkAction::Cancel)),
+            )
             .then(literal("performance").executes(Performance))
             .then(literal("contributors").executes(Contributors))
             .executes(Version),

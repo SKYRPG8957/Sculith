@@ -62,6 +62,8 @@ For example, if the server PC is `192.168.1.20`, another Java client uses `192.1
 
 Use normal startup for other devices. `--offline` is a same-PC test mode: it binds to loopback and disables authentication and LAN discovery. It does not enable a disabled Java listener.
 
+To keep your inventory and position when switching editions, see [Link a Bedrock and Java save](player-links.md).
+
 ## Try a short play test
 
 Run `/tps true` in game to display your world's TPS and the server's tick time (MSPT) on the action bar. Use `/tps false` to hide it. If the screen stutters, record the client's frame rate too.

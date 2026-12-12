@@ -47,6 +47,7 @@ enum Property {
     ForceGameMode(bool),
     Difficulty(Difficulty),
     AllowList(bool),
+    AllowPlayerLinks(bool),
     WhiteListAlias(bool),
     EnforceWhitelist(bool),
     OperatorPermissionLevel(PermissionLvl),
@@ -156,6 +157,7 @@ impl Properties {
                     Property::Difficulty(entry.parse("peaceful, easy, normal, or hard")?)
                 }
                 "allow-list" => Property::AllowList(entry.boolean()?),
+                "allow-player-links" => Property::AllowPlayerLinks(entry.boolean()?),
                 "white-list" => Property::WhiteListAlias(entry.boolean()?),
                 "enforce-whitelist" => Property::EnforceWhitelist(entry.boolean()?),
                 "op-permission-level" => {
@@ -228,6 +230,9 @@ impl Properties {
                 Property::ForceGameMode(value) => basic.force_gamemode = value,
                 Property::Difficulty(value) => basic.default_difficulty = value,
                 Property::AllowList(value) => basic.white_list = value,
+                Property::AllowPlayerLinks(value) => {
+                    config.advanced.player_data.allow_player_links = value
+                }
                 Property::WhiteListAlias(value) if !allow_list_present => basic.white_list = value,
                 Property::WhiteListAlias(_) => {}
                 Property::EnforceWhitelist(value) => basic.enforce_whitelist = value,
@@ -455,9 +460,10 @@ fn template(config: &SculithConfig) -> String {
     }
     let _ = writeln!(
         settings,
-        "\n# Administration\nallow-list={}\nenforce-whitelist={}\nop-permission-level={}\n\
+        "\n# Administration\nallow-list={}\nallow-player-links={}\nenforce-whitelist={}\nop-permission-level={}\n\
          broadcast-console-to-ops={}\nupdate-checks={}",
         basic.white_list,
+        config.advanced.player_data.allow_player_links,
         basic.enforce_whitelist,
         basic.op_permission_level as u8,
         config.advanced.commands.broadcast_console_to_ops,
@@ -506,6 +512,18 @@ mod tests {
         assert!(template(&selected).contains(&format!("vanilla-modules={choices}")));
         assert_eq!(fs::read_dir(dir)?.count(), 1);
         assert!(Properties::parse(&path, "vanilla-modules=\n").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn player_links_are_explicit_and_round_trip() -> io::Result<()> {
+        let mut config = SculithConfig::default();
+        assert!(!config.advanced.player_data.allow_player_links);
+        let file = Path::new(FILE_NAME);
+        Properties::parse(file, "config-version=1\nallow-player-links=true\n")?.apply(&mut config);
+        assert!(config.advanced.player_data.allow_player_links);
+        assert!(template(&config).contains("\nallow-player-links=true\n"));
+        assert!(Properties::parse(file, "config-version=1\nallow-player-links=maybe\n").is_err());
         Ok(())
     }
 

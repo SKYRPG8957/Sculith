@@ -251,7 +251,10 @@ impl ServerPlayerData {
     pub(crate) fn capture(player: &Player) -> (Uuid, NbtCompound) {
         let mut nbt = NbtCompound::new();
         player.write_nbt(&mut nbt);
-        (player.gameprofile.id, nbt)
+        if player.save_id != player.gameprofile.id {
+            nbt.put_uuid("UUID", player.save_id);
+        }
+        (player.save_id, nbt)
     }
 
     fn write_batch(

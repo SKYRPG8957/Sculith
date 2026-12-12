@@ -515,6 +515,17 @@ fn check_settings(dir: &Path, offline: bool, mode: properties::LoadMode) -> i32 
         }
     };
     eprintln!("Sculith content: {content}");
+    match sculith_core::server::Server::check_player_links(
+        &dir.join(config.basic.get_world_path()),
+        &config.advanced,
+    ) {
+        Ok(0) => {}
+        Ok(count) => eprintln!("Shared player saves: {count}"),
+        Err(err) => {
+            eprintln!("Sculith player link check failed: {err}");
+            return 1;
+        }
+    }
     let bedrock = &config.advanced.networking.bedrock;
     println!("Settings: {}", dir.join(properties::FILE_NAME).display());
     println!(

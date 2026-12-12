@@ -73,6 +73,7 @@ pub mod enchantment;
 mod key_store;
 pub(crate) mod player_commands;
 mod player_inventory_edits;
+mod player_links;
 mod player_session;
 pub mod recipe;
 mod region_scheduler;
@@ -270,7 +271,7 @@ pub struct Server {
     pub stop_token: CancellationToken,
     /// Serializes login commits against transfers and the closing of admission.
     admission_closed: std::sync::RwLock<bool>,
-    network_sessions: Arc<std::sync::Mutex<rustc_hash::FxHashSet<uuid::Uuid>>>,
+    network_sessions: Arc<std::sync::Mutex<player_links::Sessions>>,
     /// Stores the latest Sculith release when the startup update checker finds a newer version.
     pub available_update: std::sync::OnceLock<crate::update_checker::GitHubRelease>,
 
@@ -322,8 +323,13 @@ impl Server {
     ) -> Result<Arc<Self>, WorldInfoError> {
         let directory = basic_config.packs_directory.clone();
         let selection = basic_config.vanilla_modules.clone();
-        let content = tokio::task::spawn_blocking(move || {
-            crate::content::Content::load(&directory, &selection)
+        let root = basic_config.get_world_path();
+        let secure = player_links::authenticated(&advanced_config);
+        let allow_links = advanced_config.player_data.allow_player_links;
+        let (content, sessions) = tokio::task::spawn_blocking(move || {
+            let content = crate::content::Content::load(&directory, &selection)?;
+            let sessions = player_links::Sessions::open(&root, secure, allow_links)?;
+            io::Result::Ok((content, sessions))
         })
         .await
         .map_err(io::Error::other)??;
@@ -583,7 +589,7 @@ impl Server {
             tasks: TaskTracker::new(),
             stop_token: crate::STOP_INTERRUPT.child_token(),
             admission_closed: std::sync::RwLock::new(false),
-            network_sessions: Arc::default(),
+            network_sessions: Arc::new(std::sync::Mutex::new(sessions)),
             runtime: tokio::runtime::Handle::current(),
             simulation_pool,
             compute_pool,
@@ -1140,7 +1146,15 @@ impl Server {
         &self,
         client: &ClientPlatform,
         id: &uuid::Uuid,
+        link: Option<player_links::Link>,
     ) -> Option<(Arc<World>, Option<SavedPlayer>)> {
+        // A cancelled login can leave a blocking activation in flight. Order it
+        // with subsequent saves before entering the checkpoint fence.
+        let order = if link.is_some() {
+            Some(self.player_data_storage.lock_save_order().await)
+        } else {
+            None
+        };
         let Some(access) = self.player_data_storage.checkpoint.read_ready().await else {
             client.try_kick(
                 DisconnectReason::Unknown,
@@ -1148,8 +1162,20 @@ impl Server {
             );
             return None;
         };
-        let data = self.player_data_storage.load_data(id);
-        drop(access);
+        let data = if let Some(link) = link {
+            let storage = self.player_data_storage.checkpoint_storage();
+            tokio::task::spawn_blocking(move || {
+                let _order = order;
+                let _access = access;
+                link.load(&storage).map(Some)
+            })
+            .await
+            .unwrap_or_else(|err| Err(io::Error::other(err).into()))
+        } else {
+            let result = self.player_data_storage.load_data(id);
+            drop(access);
+            result
+        };
         let data = match data {
             Ok(data) => data,
             Err(err) => {
@@ -1203,13 +1229,36 @@ impl Server {
         profile: GameProfile,
         config: Option<PlayerConfig>,
     ) -> Option<(Arc<Player>, Arc<World>)> {
+        // Only the network admission guard can reserve a linked pair.
+        if self
+            .network_sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .occupied(profile.id)
+        {
+            return None;
+        }
+        self.add_player_with_save(client, profile, config, None)
+            .await
+    }
+
+    async fn add_player_with_save(
+        self: &Arc<Self>,
+        client: Arc<ClientPlatform>,
+        profile: GameProfile,
+        config: Option<PlayerConfig>,
+        link: Option<player_links::Link>,
+    ) -> Option<(Arc<Player>, Arc<World>)> {
         let gamemode = self
             .defaultgamemode
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .gamemode;
 
-        let (world, nbt) = self.load_player_world(client.as_ref(), &profile.id).await?;
+        let save_id = link.map_or(profile.id, |pair| pair.shared);
+        let (world, nbt) = self
+            .load_player_world(client.as_ref(), &save_id, link)
+            .await?;
 
         let mut player = Player::new(
             client,
@@ -1219,22 +1268,19 @@ impl Server {
             gamemode,
         );
 
+        player.save_id = save_id;
         let has_saved_data = nbt.is_some();
-        let initial_position = if let Some(mut saved) = nbt {
+        let restore_position = nbt.as_ref().is_some_and(|saved| saved.restore_position);
+        if let Some(mut saved) = nbt {
             player.read_nbt(&mut saved.data);
             // The data file itself proves this is a returning player. Older Bedrock
             // sessions could persist HasPlayedBefore as false and mask a valid Pos.
             player.has_played_before.store(true, Ordering::Relaxed);
-            (!saved.restore_position).then(|| world_membership::InitialSpawn {
-                position: player.position(),
-                returned_from_unavailable_world: true,
-            })
-        } else {
-            Some(world_membership::InitialSpawn {
-                position: player.position(),
-                returned_from_unavailable_world: false,
-            })
-        };
+        }
+        let initial_position = (!restore_position).then(|| world_membership::InitialSpawn {
+            position: player.position(),
+            returned_from_unavailable_world: has_saved_data,
+        });
 
         // Wrap in Arc after data is loaded
         let player = Arc::new(player);

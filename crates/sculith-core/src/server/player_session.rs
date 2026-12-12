@@ -1,7 +1,6 @@
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use rustc_hash::FxHashSet;
 use tokio::sync::oneshot;
 use uuid::Uuid;
 
@@ -11,6 +10,7 @@ use crate::net::{ClientPlatform, GameProfile, PlayerConfig};
 use crate::world::World;
 
 use super::Server;
+use super::player_links::{Edition, Sessions};
 use super::world_membership::{JoinRejection, WorldOperation};
 
 #[cfg(test)]
@@ -19,7 +19,7 @@ mod tests;
 /// Keeps the same account from loading data while its previous connection is saving.
 pub struct NetworkPlayerSession {
     uuid: Uuid,
-    sessions: Arc<Mutex<FxHashSet<Uuid>>>,
+    sessions: Arc<Mutex<Sessions>>,
 }
 
 impl Drop for NetworkPlayerSession {
@@ -27,7 +27,7 @@ impl Drop for NetworkPlayerSession {
         self.sessions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .remove(&self.uuid);
+            .release(self.uuid);
     }
 }
 
@@ -76,21 +76,23 @@ impl Server {
         config: PlayerConfig,
     ) -> Option<(Arc<Player>, Arc<World>, NetworkPlayerSession)> {
         let uuid = profile.id;
-        let inserted = self
+        let Ok(link) = self
             .network_sessions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(uuid);
-        if !inserted {
+            .acquire(uuid, Edition::of(client.as_ref()))
+        else {
             let (reason, message) = JoinRejection::Duplicate.disconnect();
             client.try_kick(reason, &message);
             return None;
-        }
+        };
         let session = NetworkPlayerSession {
             uuid,
             sessions: self.network_sessions.clone(),
         };
-        let (player, world) = self.add_player(client, profile, Some(config)).await?;
+        let (player, world) = self
+            .add_player_with_save(client, profile, Some(config), link)
+            .await?;
         Some((player, world, session))
     }
 
