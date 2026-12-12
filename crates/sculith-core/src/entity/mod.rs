@@ -4179,6 +4179,14 @@ impl Entity {
     pub fn is_freeze_immune(&self) -> bool {
         self.entity_type
             .has_tag(&tag::EntityType::MINECRAFT_FREEZE_IMMUNE_ENTITY_TYPES)
+            || self.world.load().server.upgrade().is_some_and(|server| {
+                server
+                    .datapack_manager
+                    .gameplay
+                    .load()
+                    .immune_to_freezing
+                    .contains(&self.entity_type.id)
+            })
     }
 
     /// Mirrors vanilla `LivingEntity#canFreeze`: spectators and entities wearing
@@ -4219,11 +4227,14 @@ impl Entity {
     /// Otherwise: `frozen_ticks` decreases by 2 (down to 0)
     /// When fully frozen, deals 1 damage every 40 ticks
     pub fn tick_frozen(&self, caller: &dyn EntityBase) {
-        let can_freeze = self.can_freeze(caller);
         let in_powder_snow = self.is_in_powder_snow();
         let old_frozen_ticks = self.frozen_ticks.load(Ordering::Relaxed);
+        if !in_powder_snow && old_frozen_ticks == 0 {
+            return;
+        }
+        let can_freeze = in_powder_snow && self.can_freeze(caller);
 
-        let new_frozen_ticks = if in_powder_snow && can_freeze {
+        let new_frozen_ticks = if can_freeze {
             // Increase frozen ticks when in powder snow
             (old_frozen_ticks + 1).min(Self::MAX_FROZEN_TICKS)
         } else {
@@ -7243,6 +7254,69 @@ mod velocity_sync_tests {
         world.level.shutdown().await;
         Ok(())
     }
+
+    #[tokio::test]
+    async fn vanilla_pack_controls_mob_immunities_after_reload() -> TestResult {
+        use crate::{entity::living::LivingEntity, net::bedrock::mixed_block_session};
+        use sculith_data::{effect::StatusEffect, potion::Effect};
+        let folder = tempfile::tempdir()?;
+        let (server, world, _, client) = mixed_block_session(&folder).await;
+        let set_enabled = crate::data::datapack::test_vanilla_pack(&server, &folder)?;
+        for enabled in [false, true, false] {
+            set_enabled(enabled);
+            for (kind, always, optional) in [
+                (&EntityType::ZOMBIE, false, true),
+                (&EntityType::STRAY, true, true),
+                (&EntityType::POLAR_BEAR, true, false),
+                (&EntityType::COW, false, false),
+            ] {
+                let entity = Entity::new(world.clone(), Vector3::default(), kind);
+                let immune = always || (optional && enabled);
+                entity.set_frozen_ticks(6);
+                entity
+                    .is_in_powder_snow
+                    .store(true, std::sync::atomic::Ordering::Relaxed);
+                entity.tick_frozen(&entity);
+                let ticks = if immune { 4 } else { 7 };
+                assert_eq!(entity.get_frozen_ticks(), ticks, "{}", kind.resource_name);
+                entity
+                    .is_in_powder_snow
+                    .store(false, std::sync::atomic::Ordering::Relaxed);
+                entity.tick_frozen(&entity);
+                assert_eq!(entity.get_frozen_ticks(), ticks - 2);
+            }
+            for (kind, effect_type, always, optional) in [
+                (&EntityType::PARCHED, &StatusEffect::WEAKNESS, false, true),
+                (&EntityType::SPIDER, &StatusEffect::POISON, false, true),
+                (&EntityType::CAVE_SPIDER, &StatusEffect::POISON, false, true),
+                (&EntityType::ZOMBIE, &StatusEffect::POISON, true, false),
+                (&EntityType::COW, &StatusEffect::POISON, false, false),
+                (&EntityType::SPIDER, &StatusEffect::WEAKNESS, false, false),
+            ] {
+                let living =
+                    LivingEntity::new(Entity::new(world.clone(), Vector3::default(), kind));
+                living.add_effect(Effect {
+                    effect_type,
+                    duration: 100,
+                    amplifier: 0,
+                    ambient: false,
+                    show_particles: false,
+                    show_icon: false,
+                    blend: false,
+                });
+                assert_eq!(
+                    living.has_effect(effect_type),
+                    !(always || (optional && enabled)),
+                    "{}",
+                    kind.resource_name
+                );
+            }
+        }
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
     #[tokio::test]
     async fn mixed_depth_current_has_the_same_direction_across_chunk_boundaries() -> TestResult {
         use crate::entity::EntityBase;

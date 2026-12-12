@@ -85,3 +85,113 @@ impl EntityBase for SnowballEntity {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::net::bedrock::mixed_block_session;
+    use sculith_data::game_rules::{GameRule, GameRuleValue};
+    use std::sync::atomic::Ordering::Relaxed;
+
+    #[tokio::test]
+    async fn vanilla_pack_controls_snowball_hits_on_both_editions()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (server, world, players, client) = mixed_block_session(&folder).await;
+        let set_enabled = crate::data::datapack::test_vanilla_pack(&server, &folder)?;
+        for enabled in [false, true, false] {
+            set_enabled(enabled);
+            for (n, player) in players.iter().enumerate() {
+                let entity = player.get_entity();
+                let health = player.living_entity.health.load();
+                let direction = Vector3::new(if n == 0 { -1.0 } else { 1.0 }, 0.0, 0.0);
+                let hit_pos = entity.pos.load() - direction;
+                let snowball = SnowballEntity::new_shot(
+                    Entity::new(world.clone(), hit_pos, &EntityType::SNOWBALL),
+                    players[1 - n].get_entity(),
+                );
+                // new_shot starts at the other player's eye before the first tick.
+                snowball.get_entity().set_pos(hit_pos);
+                snowball.get_entity().set_velocity(direction);
+                player.living_entity.hurt_cooldown.store(0, Relaxed);
+                entity.velocity.store(Vector3::default());
+                assert!(!player.damage(player.as_ref(), 0.0, DamageType::GENERIC));
+                assert_eq!(entity.velocity.load(), Vector3::default());
+                if enabled {
+                    world.set_game_rule(&GameRule::Pvp, GameRuleValue::Bool(false));
+                    snowball.on_hit(ProjectileHit::Entity {
+                        entity: player.clone(),
+                        hit_pos,
+                        normal: direction * -1.0,
+                    });
+                    assert_eq!(entity.velocity.load(), Vector3::default());
+                    assert_eq!(player.living_entity.hurt_cooldown.load(Relaxed), 0);
+                    world.set_game_rule(&GameRule::Pvp, GameRuleValue::Bool(true));
+                    player.set_client_loaded(false);
+                    assert!(!player.damage_with_context(
+                        player.as_ref(),
+                        0.0,
+                        DamageType::THROWN,
+                        Some(hit_pos),
+                        Some(&snowball),
+                        Some(players[1 - n].as_ref()),
+                    ));
+                    player.set_client_loaded(true);
+                    assert_eq!(entity.velocity.load(), Vector3::default());
+                }
+                snowball.on_hit(ProjectileHit::Entity {
+                    entity: player.clone(),
+                    hit_pos,
+                    normal: direction * -1.0,
+                });
+                assert_eq!(player.living_entity.health.load(), health);
+                if enabled {
+                    assert!(entity.velocity.load().x * direction.x > 0.0, "edition {n}");
+                } else {
+                    assert_eq!(entity.velocity.load(), Vector3::default());
+                }
+            }
+        }
+        set_enabled(true);
+        let player = &players[1];
+        let entity = player.get_entity();
+        let front = entity.pos.load() + Vector3::new(0.0, 0.0, 1.0);
+        let snowball =
+            SnowballEntity::new(Entity::new(world.clone(), front, &EntityType::SNOWBALL));
+        player.living_entity.hurt_cooldown.store(0, Relaxed);
+        snowball
+            .get_entity()
+            .set_velocity(Vector3::new(0.0, 0.0, -1.0));
+        entity.head_yaw.store(0.0);
+        *player
+            .living_entity
+            .item_in_use
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(
+            sculith_data::item_stack::ItemStack::new(1, &sculith_data::item::Item::SHIELD),
+        );
+        player.living_entity.item_use_time.store(0, Relaxed);
+        assert!(player.living_entity.is_blocking());
+        snowball.on_hit(ProjectileHit::Entity {
+            entity: player.clone(),
+            hit_pos: front,
+            normal: Vector3::new(0.0, 0.0, 1.0),
+        });
+        assert_eq!(entity.velocity.load(), Vector3::default());
+        assert_eq!(player.living_entity.hurt_cooldown.load(Relaxed), 0);
+        let behind = entity.pos.load() - Vector3::new(0.0, 0.0, 1.0);
+        snowball.get_entity().set_pos(behind);
+        snowball
+            .get_entity()
+            .set_velocity(Vector3::new(0.0, 0.0, 1.0));
+        snowball.on_hit(ProjectileHit::Entity {
+            entity: player.clone(),
+            hit_pos: behind,
+            normal: Vector3::new(0.0, 0.0, -1.0),
+        });
+        assert!(entity.velocity.load().z > 0.0);
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+}

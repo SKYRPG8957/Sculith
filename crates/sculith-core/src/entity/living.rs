@@ -1732,6 +1732,21 @@ impl LivingEntity {
             return false;
         }
 
+        if (effect.effect_type == &StatusEffect::POISON
+            || effect.effect_type == &StatusEffect::WEAKNESS)
+            && let Some(server) = self.entity.world.load().server.upgrade()
+        {
+            let rules = server.datapack_manager.gameplay.load();
+            let immune = if effect.effect_type == &StatusEffect::POISON {
+                &rules.immune_to_poison
+            } else {
+                &rules.immune_to_weakness
+            };
+            if immune.contains(&entity_type.id) {
+                return false;
+            }
+        }
+
         if entity_type.has_tag(&tag::EntityType::MINECRAFT_IMMUNE_TO_INFESTED) {
             effect.effect_type != &StatusEffect::INFESTED
         } else if entity_type.has_tag(&tag::EntityType::MINECRAFT_IMMUNE_TO_OOZING) {
@@ -3878,7 +3893,11 @@ impl LivingEntity {
         position: Option<Vector3<f64>>,
         source: Option<&dyn EntityBase>,
     ) -> f32 {
-        if amount <= 0.0 {
+        let zero_damage_snowball = amount == 0.0
+            && *damage_type == DamageType::THROWN
+            && caller.get_player().is_some()
+            && source.is_some_and(|hit| hit.get_entity().entity_type == &EntityType::SNOWBALL);
+        if amount <= 0.0 && !zero_damage_snowball {
             return 0.0;
         }
         if let Some(player) = caller.get_player() {
@@ -3932,6 +3951,11 @@ impl LivingEntity {
             }
         });
 
+        if zero_damage_snowball {
+            // Test the angle and damage type without consuming durability or
+            // awarding blocked damage for the one-point probe.
+            return blocks_attacks.resolve_blocked_damage(damage_type, 1.0, angle_rad);
+        }
         let damage_blocked = blocks_attacks.resolve_blocked_damage(damage_type, amount, angle_rad);
         if damage_blocked <= 0.0 {
             return 0.0;

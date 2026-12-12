@@ -5791,7 +5791,16 @@ impl Player {
             };
         }
         if amount == 0.0 {
-            return false;
+            // Java 26.4 consults the projectile's item tag. A snowball is the
+            // only supported entry. Never infer the item from the shooter's hand.
+            if damage_type != DamageType::THROWN
+                || source.is_none_or(|hit| hit.get_entity().entity_type != &EntityType::SNOWBALL)
+                || self.world().server.upgrade().is_none_or(|server| {
+                    !server.datapack_manager.gameplay.load().snowball_knockback
+                })
+            {
+                return false;
+            }
         }
         self.living_entity
             .damage_with_context(caller, amount, damage_type, position, source, cause)
