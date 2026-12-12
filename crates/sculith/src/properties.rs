@@ -231,7 +231,7 @@ impl Properties {
                 Property::Difficulty(value) => basic.default_difficulty = value,
                 Property::AllowList(value) => basic.white_list = value,
                 Property::AllowPlayerLinks(value) => {
-                    config.advanced.player_data.allow_player_links = value
+                    config.advanced.player_data.allow_player_links = value;
                 }
                 Property::WhiteListAlias(value) if !allow_list_present => basic.white_list = value,
                 Property::WhiteListAlias(_) => {}
