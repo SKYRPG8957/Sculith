@@ -27,8 +27,34 @@ pub(super) struct TrackerVisibilityPhases {
     pub reused_views: bool,
 }
 
+#[derive(Default)]
+pub struct PlayerInputs {
+    pub(super) bedrock: InputTiming,
+    pub(super) java: InputTiming,
+}
+
+#[derive(Default)]
+pub(super) struct InputTiming {
+    total: Duration,
+    longest: Duration,
+    crossing_time: Duration,
+    crossings: usize,
+}
+
+impl InputTiming {
+    pub(super) fn record(&mut self, elapsed: Duration, changed_chunk: bool) {
+        self.total += elapsed;
+        self.longest = self.longest.max(elapsed);
+        if changed_chunk {
+            self.crossing_time += elapsed;
+            self.crossings += 1;
+        }
+    }
+}
+
 pub(super) struct PlayerPhases {
     pub input: Duration,
+    pub inputs: PlayerInputs,
     pub simulation: Duration,
     pub cache_clear: Duration,
     pub push: Duration,
@@ -321,7 +347,7 @@ impl Profile {
             if let Record::World(row) = sample
                 && let Some(player) = &row.player
             {
-                writeln!(
+                write!(
                     output,
                     "player\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                     row.world,
@@ -332,6 +358,17 @@ impl Profile {
                     player.push.as_nanos(),
                     player.touch.as_nanos(),
                 )?;
+                for input in [&player.inputs.bedrock, &player.inputs.java] {
+                    write!(
+                        output,
+                        "\t{}\t{}\t{}\t{}",
+                        input.total.as_nanos(),
+                        input.longest.as_nanos(),
+                        input.crossing_time.as_nanos(),
+                        input.crossings,
+                    )?;
+                }
+                writeln!(output)?;
             }
         }
         output.flush()
@@ -459,6 +496,13 @@ mod tests {
             },
             player: Some(PlayerPhases {
                 input: ns(5),
+                inputs: {
+                    let mut inputs = PlayerInputs::default();
+                    inputs.bedrock.record(ns(1), false);
+                    inputs.bedrock.record(ns(2), true);
+                    inputs.java.record(ns(2), false);
+                    inputs
+                },
                 simulation: ns(4),
                 cache_clear: ns(3),
                 push: ns(2),
@@ -534,7 +578,10 @@ mod tests {
                 "tracker\t{world}\t{tick}\t1\t3\t2\t{moved_viewer_count}\t{}",
                 u8::from(moved_viewer_count == 2)
             )?;
-            writeln!(expected_player, "player\t{world}\t{tick}\t5\t4\t3\t2\t1")?;
+            writeln!(
+                expected_player,
+                "player\t{world}\t{tick}\t5\t4\t3\t2\t1\t3\t2\t2\t1\t2\t2\t0\t0"
+            )?;
             writeln!(
                 expected_prelude,
                 "prelude\t{world}\t{tick}\t1\t2\t3\t4\t5\t6\t7"

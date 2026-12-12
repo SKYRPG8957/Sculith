@@ -2165,6 +2165,7 @@ impl World {
         players: &[Arc<Player>],
         commands: Option<&PlayerCommands>,
         allow_owner_commands: bool,
+        mut inputs: Option<&mut tick_phases::PlayerInputs>,
     ) {
         let world_owner = allow_owner_commands.then_some(self);
         let commands = commands.map(
@@ -2172,8 +2173,25 @@ impl World {
         );
         // Different players' screens can mutate the same inventory.
         for player in players {
-            if player.can_tick_in(self) {
-                player.process_inbound_packets_with_commands(commands, world_owner);
+            if !player.can_tick_in(self) {
+                continue;
+            }
+            let sample = inputs.as_ref().map(|_| {
+                (
+                    player.get_entity().chunk_pos.load(),
+                    std::time::Instant::now(),
+                )
+            });
+            player.process_inbound_packets_with_commands(commands, world_owner);
+            if let (Some(inputs), Some((before, started))) = (inputs.as_deref_mut(), sample) {
+                let timing = match player.client.as_ref() {
+                    ClientPlatform::Bedrock(_) => &mut inputs.bedrock,
+                    ClientPlatform::Java(_) => &mut inputs.java,
+                };
+                timing.record(
+                    started.elapsed(),
+                    before != player.get_entity().chunk_pos.load(),
+                );
             }
         }
     }
@@ -2251,7 +2269,8 @@ impl World {
         let sample_player_phase = || record_player_phases.then(std::time::Instant::now);
         let t_players = std::time::Instant::now();
         // Vanilla handles all packets before any player ticks
-        self.process_player_packets(&players, commands, !coordinated);
+        let mut inputs = record_player_phases.then(tick_phases::PlayerInputs::default);
+        self.process_player_packets(&players, commands, !coordinated, inputs.as_mut());
         let input_done = sample_player_phase();
         players
             .par_iter()
@@ -2522,6 +2541,7 @@ impl World {
                 let push_done = push_done?;
                 Some(tick_phases::PlayerPhases {
                     input: input_done.duration_since(t_players),
+                    inputs: inputs?,
                     simulation: simulation_done.duration_since(input_done),
                     cache_clear: cache_clear_done.duration_since(simulation_done),
                     push: push_done.duration_since(cache_clear_done),

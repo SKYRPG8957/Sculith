@@ -119,6 +119,13 @@ phase by world UUID and tick. The elapsed times in nanoseconds are packet
 processing, player simulation, encoded chunk cache clearing, entity pushing,
 and entity touch and pickup. These times cover the work in the world tick.
 
+Two groups follow those five fields, first Bedrock and then Java. Each group
+records the total input time, longest single player input pass, time spent in
+passes that changed the player's chunk, and count of those passes. Durations
+are in nanoseconds. A pass can process multiple packets. The crossing time
+includes all input in that pass and is part of the total. Regional work done
+outside the world input phase is excluded.
+
 Set `SCULITH_BENCH_PRELUDE_PHASES_OUTPUT` to a new path to record world
 preparation by world UUID and tick. The seven elapsed times in nanoseconds
 cover regional navigation updates, block updates, synchronized block events,

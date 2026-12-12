@@ -1925,7 +1925,7 @@ impl Server {
                 world.flush_block_updates();
                 world.flush_synced_block_events();
                 let players = world.players.load();
-                world.process_player_packets(&players, Some(commands), false);
+                world.process_player_packets(&players, Some(commands), false, None);
                 players
                     .par_iter()
                     .filter(|player| player.can_simulate_in(world))
