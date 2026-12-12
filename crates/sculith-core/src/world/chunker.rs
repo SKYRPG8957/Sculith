@@ -95,87 +95,102 @@ pub(crate) fn bedrock_column_in_view(view: Cylindrical, pos: Vector2<i32>) -> bo
     dx * dx + dz * dz <= radius * radius
 }
 
-struct TerrainDemand {
+struct ColumnDelta {
     loading: Vec<Vector2<i32>>,
     unloading: Vec<Vector2<i32>>,
 }
 
-fn bedrock_terrain_demand(old: Option<Cylindrical>, view: Cylindrical) -> TerrainDemand {
-    TerrainDemand {
-        loading: bedrock_exclusive_columns(view, old),
-        unloading: old.map_or_else(Vec::new, |prior| {
-            bedrock_exclusive_columns(prior, Some(view))
-        }),
-    }
+#[derive(Clone, Copy)]
+enum ColumnSet {
+    EntityWatch,
+    BedrockTerrain,
 }
 
-fn bedrock_exclusive_columns(view: Cylindrical, other: Option<Cylindrical>) -> Vec<Vector2<i32>> {
-    // Keep the regular terrain delta inside the publisher. Out-of-band sends
-    // are retired separately when their entity watch ends.
-    let exclusive = |pos| {
-        bedrock_column_in_view(view, pos)
-            && other.is_none_or(|other| !bedrock_column_in_view(other, pos))
-    };
-    if other == Some(view) {
-        return Vec::new();
+impl ColumnSet {
+    fn changes(self, old: Option<Cylindrical>, view: Cylindrical) -> ColumnDelta {
+        ColumnDelta {
+            loading: self.exclusive(view, old),
+            unloading: old.map_or_else(Vec::new, |prior| self.exclusive(prior, Some(view))),
+        }
     }
-    let Some(edge) = other.and_then(|other| bedrock_edge(view, other)) else {
-        return view
-            .all_chunks_within()
-            .filter(|&pos| exclusive(pos))
-            .collect();
-    };
-    let absolute = |&(dx, dz): &(i8, i8)| {
-        Vector2::new(view.center.x + i32::from(dx), view.center.y + i32::from(dz))
-    };
-    // Cache only relative offsets. Preserve the lookup table's centre-out order.
-    edge.get_or_init(|| {
-        Cylindrical::get_offsets(view.view_distance.get())
-            .iter()
-            .filter(|offset| exclusive(absolute(offset)))
-            .copied()
-            .collect()
-    })
-    .iter()
-    .map(absolute)
-    .collect()
-}
 
-type BedrockEdge = std::sync::OnceLock<Box<[(i8, i8)]>>;
-
-fn bedrock_edge(view: Cylindrical, other: Cylindrical) -> Option<&'static BedrockEdge> {
-    use sculith_data::chunk_view_lut::MAX_VIEW_DISTANCE;
-    // One immutable entry per radius and adjacent direction, shared across worlds.
-    static EDGES: [[BedrockEdge; 9]; MAX_VIEW_DISTANCE as usize + 1] =
-        [const { [const { BedrockEdge::new() }; 9] }; MAX_VIEW_DISTANCE as usize + 1];
-    let dx = i64::from(other.center.x) - i64::from(view.center.x);
-    let dz = i64::from(other.center.y) - i64::from(view.center.y);
-    if view.view_distance != other.view_distance || dx.abs() > 1 || dz.abs() > 1 {
-        return None;
+    fn exclusive(self, view: Cylindrical, other: Option<Cylindrical>) -> Vec<Vector2<i32>> {
+        // Both editions watch the wider cylinder. Only the publisher circle
+        // requests regular Bedrock terrain, so the two edges must stay separate.
+        let exclusive = |pos: Vector2<i32>| match self {
+            Self::EntityWatch => other.is_none_or(|old| !old.is_within_distance(pos.x, pos.y)),
+            Self::BedrockTerrain => {
+                bedrock_column_in_view(view, pos)
+                    && other.is_none_or(|old| !bedrock_column_in_view(old, pos))
+            }
+        };
+        if other == Some(view) {
+            return Vec::new();
+        }
+        let Some(edge) = other.and_then(|other| self.edge(view, other)) else {
+            return view
+                .all_chunks_within()
+                .filter(|&pos| exclusive(pos))
+                .collect();
+        };
+        let absolute = |&(dx, dz): &(i8, i8)| {
+            Vector2::new(view.center.x + i32::from(dx), view.center.y + i32::from(dz))
+        };
+        // Cache only relative offsets. Preserve the lookup table's centre-out order.
+        edge.get_or_init(|| {
+            Cylindrical::get_offsets(view.view_distance.get())
+                .iter()
+                .filter(|offset| exclusive(absolute(offset)))
+                .copied()
+                .collect()
+        })
+        .iter()
+        .map(absolute)
+        .collect()
     }
-    let direction = usize::try_from((dz + 1) * 3 + dx + 1).ok()?;
-    EDGES
+
+    fn edge(self, view: Cylindrical, other: Cylindrical) -> Option<&'static ColumnEdge> {
+        use sculith_data::chunk_view_lut::MAX_VIEW_DISTANCE;
+        type Table = [[ColumnEdge; 9]; MAX_VIEW_DISTANCE as usize + 1];
+        const fn empty() -> Table {
+            [const { [const { ColumnEdge::new() }; 9] }; MAX_VIEW_DISTANCE as usize + 1]
+        }
+        static WATCHES: Table = empty();
+        static TERRAIN: Table = empty();
+        let dx = i64::from(other.center.x) - i64::from(view.center.x);
+        let dz = i64::from(other.center.y) - i64::from(view.center.y);
+        if view.view_distance != other.view_distance || dx.abs() > 1 || dz.abs() > 1 {
+            return None;
+        }
+        let direction = usize::try_from((dz + 1) * 3 + dx + 1).ok()?;
+        match self {
+            Self::EntityWatch => &WATCHES,
+            Self::BedrockTerrain => &TERRAIN,
+        }
         .get(NonZero::<usize>::from(view.view_distance).get())?
         .get(direction)
+    }
 }
+
+type ColumnEdge = std::sync::OnceLock<Box<[(i8, i8)]>>;
 
 fn bedrock_update_demand(
     registered: Option<Cylindrical>,
     next: Cylindrical,
     already_registered: bool,
     previous_published: bool,
-) -> TerrainDemand {
+) -> ColumnDelta {
     let mut demand =
-        bedrock_terrain_demand(if already_registered { None } else { registered }, next);
+        ColumnSet::BedrockTerrain.changes(if already_registered { None } else { registered }, next);
     // A prior view whose publisher failed to enqueue skipped loading its new
     // columns, so recompute the full loading set before republishing.
     if registered.is_some() && !already_registered && !previous_published {
-        demand.loading = bedrock_terrain_demand(None, next).loading;
+        demand.loading = ColumnSet::BedrockTerrain.changes(None, next).loading;
     }
     demand
 }
 
-impl TerrainDemand {
+impl ColumnDelta {
     fn retire(&mut self, sender: &mut ChunkSender, unwatched: &[Vector2<i32>]) {
         for &pos in &self.unloading {
             sender.retire_chunk(pos);
@@ -362,12 +377,10 @@ pub(crate) fn try_advance_bedrock_view(
         return None;
     }
     let revision = client.begin_chunk_view();
-    let (entered, departed) = Cylindrical::changed_chunks(old, view);
-    let entered: Vec<_> = entered.collect();
-    let departed: Vec<_> = departed.collect();
-    let changes = EntityChunkWatchChanges::register(world, &entered, &departed);
-    let mut demand = bedrock_terrain_demand(Some(old), view);
-    demand.retire(&mut sender, &departed);
+    let watch = ColumnSet::EntityWatch.changes(Some(old), view);
+    let changes = EntityChunkWatchChanges::register(world, &watch.loading, &watch.unloading);
+    let mut demand = ColumnSet::BedrockTerrain.changes(Some(old), view);
+    demand.retire(&mut sender, &watch.unloading);
     client.forget_terrain_loads(&demand.unloading);
     for &pos in &demand.loading {
         sender.enqueue_chunk(pos);
@@ -429,13 +442,10 @@ pub fn update_position(player: &Arc<Player>) {
             previous_published,
         )
     });
-    let (loading_chunks, mut unloading_chunks) = registered.map_or_else(
-        || (new_cylindrical.all_chunks_within().collect(), Vec::new()),
-        |old| {
-            let (loading, unloading) = Cylindrical::changed_chunks(old, new_cylindrical);
-            (loading.collect::<Vec<_>>(), unloading.collect::<Vec<_>>())
-        },
-    );
+    let ColumnDelta {
+        loading: loading_chunks,
+        unloading: mut unloading_chunks,
+    } = ColumnSet::EntityWatch.changes(*registered, new_cylindrical);
     let changes = EntityChunkWatchChanges::register(&world, &loading_chunks, &unloading_chunks);
     install_watched_section(player, new_cylindrical, demand.as_mut(), &unloading_chunks);
     *registered = Some(new_cylindrical);
@@ -489,7 +499,7 @@ pub fn update_position(player: &Arc<Player>) {
 fn install_watched_section(
     player: &Player,
     view: Cylindrical,
-    bedrock_demand: Option<&mut TerrainDemand>,
+    bedrock_demand: Option<&mut ColumnDelta>,
     unwatched: &[Vector2<i32>],
 ) {
     // Share the sender lock with delivery and listener updates. Packet hooks
@@ -627,7 +637,7 @@ mod tests {
                 }
             }
 
-            let demand = bedrock_terrain_demand(None, view);
+            let demand = ColumnSet::BedrockTerrain.changes(None, view);
             assert!(demand.unloading.is_empty());
             let loaded: HashSet<_> = demand.loading.iter().copied().collect();
             assert_eq!(loaded.len(), demand.loading.len());
@@ -650,7 +660,7 @@ mod tests {
         let mut pos = BlockPos::new(103, 143, -27);
         let mut view = bedrock_view(pos, requested);
         let packet = bedrock_view_packet(view, pos);
-        let initial = bedrock_terrain_demand(None, view);
+        let initial = ColumnSet::BedrockTerrain.changes(None, view);
         for &col in &initial.loading {
             assert_inside_published_circle(&packet, col);
         }
@@ -661,7 +671,7 @@ mod tests {
             pos.0.x += 16;
             let next = bedrock_view(pos, requested);
             let pkt = bedrock_view_packet(next, pos);
-            let demand = bedrock_terrain_demand(Some(view), next);
+            let demand = ColumnSet::BedrockTerrain.changes(Some(view), next);
             for &col in &demand.loading {
                 assert_inside_published_circle(&pkt, col);
                 assert!(client_held.insert(col));
@@ -674,7 +684,8 @@ mod tests {
         }
         assert_eq!(
             client_held,
-            bedrock_terrain_demand(None, view)
+            ColumnSet::BedrockTerrain
+                .changes(None, view)
                 .loading
                 .into_iter()
                 .collect::<HashSet<_>>()
@@ -686,7 +697,7 @@ mod tests {
             pos.0.z += 16;
             let next = bedrock_view(pos, requested);
             let pkt = bedrock_view_packet(next, pos);
-            let demand = bedrock_terrain_demand(Some(view), next);
+            let demand = ColumnSet::BedrockTerrain.changes(Some(view), next);
             for &col in &demand.loading {
                 assert_inside_published_circle(&pkt, col);
                 assert!(client_held.insert(col));
@@ -697,7 +708,8 @@ mod tests {
             }
             view = next;
         }
-        let expected_final: HashSet<_> = bedrock_terrain_demand(None, view)
+        let expected_final: HashSet<_> = ColumnSet::BedrockTerrain
+            .changes(None, view)
             .loading
             .into_iter()
             .collect();
@@ -715,7 +727,7 @@ mod tests {
                 for dz in -1..=1 {
                     for dx in -1..=1 {
                         let next = Cylindrical::new(Vector2::new(x + dx, z + dz), distance);
-                        let edge = bedrock_terrain_demand(Some(old), next);
+                        let edge = ColumnSet::BedrockTerrain.changes(Some(old), next);
                         let exclusive = |from: Cylindrical, other| {
                             from.all_chunks_within()
                                 .filter(|&p| {
@@ -734,19 +746,52 @@ mod tests {
     }
 
     #[test]
+    fn watch_edges_match_the_full_scan_in_order() -> Result<(), &'static str> {
+        for radius in 1..=sculith_data::chunk_view_lut::MAX_VIEW_DISTANCE {
+            let distance = NonZero::new(radius).ok_or("missing radius")?;
+            for (x, z) in [(5, -17), (-109, 240)] {
+                let old = Cylindrical::new(Vector2::new(x, z), distance);
+                let check = |next| {
+                    let delta = ColumnSet::EntityWatch.changes(Some(old), next);
+                    let (enter, leave) = Cylindrical::changed_chunks(old, next);
+                    assert!(enter.eq(delta.loading));
+                    assert!(leave.eq(delta.unloading));
+                };
+                for dz in -1..=1 {
+                    for dx in -1..=1 {
+                        check(Cylindrical::new(Vector2::new(x + dx, z + dz), distance));
+                    }
+                }
+                check(Cylindrical::new(Vector2::new(x + 96, z - 77), distance));
+                check(Cylindrical::new(old.center, NonZero::<u8>::MIN));
+                let initial = ColumnSet::EntityWatch.changes(None, old);
+                assert!(old.all_chunks_within().eq(initial.loading));
+                assert!(initial.unloading.is_empty());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn bedrock_teleport_and_view_resize_retire_only_previously_requested_columns()
     -> Result<(), &'static str> {
         let radius = NonZero::new(16).ok_or("missing initial view")?;
         let old = Cylindrical::new(Vector2::new(-1, -1), radius);
         let far = Cylindrical::new(Vector2::new(100, 100), radius);
-        let delta = bedrock_terrain_demand(Some(old), far);
-        assert_eq!(delta.loading, bedrock_terrain_demand(None, far).loading);
-        assert_eq!(delta.unloading, bedrock_terrain_demand(None, old).loading);
+        let delta = ColumnSet::BedrockTerrain.changes(Some(old), far);
+        assert_eq!(
+            delta.loading,
+            ColumnSet::BedrockTerrain.changes(None, far).loading
+        );
+        assert_eq!(
+            delta.unloading,
+            ColumnSet::BedrockTerrain.changes(None, old).loading
+        );
         let small = Cylindrical::new(old.center, NonZero::new(2).ok_or("missing reduced view")?);
-        let shrink = bedrock_terrain_demand(Some(old), small);
+        let shrink = ColumnSet::BedrockTerrain.changes(Some(old), small);
         assert!(shrink.loading.is_empty());
         assert_eq!(shrink.unloading.len(), 797 - 13);
-        let grow = bedrock_terrain_demand(Some(small), old);
+        let grow = ColumnSet::BedrockTerrain.changes(Some(small), old);
         assert_eq!(grow.loading, shrink.unloading);
         assert!(grow.unloading.is_empty());
         Ok(())
@@ -765,7 +810,7 @@ mod tests {
         for pos in [extra, edge, next.center] {
             sender.mark_sent_out_of_band(pos);
         }
-        let mut demand = bedrock_terrain_demand(Some(old), next);
+        let mut demand = ColumnSet::BedrockTerrain.changes(Some(old), next);
         let published = demand.unloading.len();
         assert!(!demand.unloading.contains(&extra));
         assert!(demand.unloading.contains(&edge));
@@ -788,11 +833,11 @@ mod tests {
         assert!(bedrock_column_in_view(old, edge));
         assert!(!bedrock_column_in_view(next, edge));
 
-        let east = bedrock_terrain_demand(Some(old), next);
+        let east = ColumnSet::BedrockTerrain.changes(Some(old), next);
         assert!(east.unloading.contains(&edge));
         assert!(!east.unloading.contains(&shared));
         assert!(!east.loading.contains(&shared));
-        let west = bedrock_terrain_demand(Some(next), old);
+        let west = ColumnSet::BedrockTerrain.changes(Some(next), old);
         assert!(west.loading.contains(&edge));
         assert!(!west.loading.contains(&shared));
     }
