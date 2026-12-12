@@ -43,7 +43,8 @@ impl TickDeadline {
 #[derive(Default)]
 pub(super) struct TickRecovery {
     previous_period: Duration,
-    progress_mark: Duration,
+    peak_lag: Duration,
+    recovered: u8,
     remaining: u8,
 }
 
@@ -61,7 +62,8 @@ impl TickRecovery {
         let previous = std::mem::replace(&mut self.previous_period, period);
         if late < period {
             self.remaining = Self::MAX_STEPS;
-            self.progress_mark = Duration::ZERO;
+            self.peak_lag = Duration::ZERO;
+            self.recovered = 0;
             return due + period;
         }
         if previous == period
@@ -69,14 +71,15 @@ impl TickRecovery {
             && late <= Self::MAX_LAG
             && late <= period.saturating_mul(u32::from(Self::MAX_STEPS))
         {
-            if self.remaining == Self::MAX_STEPS {
-                self.progress_mark = late;
+            if self.remaining > 0 {
+                self.peak_lag = self.peak_lag.max(late);
             }
-            // Each full period recovered from the initial backlog earns one
-            // step. The mark only decreases, even if the clock falls behind
-            // again. At most MAX_STEPS - 1 extra starts are possible.
-            if self.progress_mark.saturating_sub(late) >= period {
-                self.progress_mark -= period;
+            // A second stall may raise the peak before the first one clears.
+            // Credit each full period of improvement from that peak only once.
+            // Since late >= period, this permits at most MAX_STEPS - 1 extra starts.
+            let next_credit = period.saturating_mul(u32::from(self.recovered) + 1);
+            if self.peak_lag.saturating_sub(late) >= next_credit {
+                self.recovered += 1;
                 return due + period;
             }
             if self.remaining > 0 {
@@ -87,7 +90,7 @@ impl TickRecovery {
         // A new owner, a new rate, or sustained overload starts from the
         // next aligned boundary. Only an on-time step restores the budget.
         self.remaining = 0;
-        self.progress_mark = Duration::ZERO;
+        self.peak_lag = Duration::ZERO;
         next_future_deadline(due, now, period)
     }
 }
@@ -284,18 +287,34 @@ mod tests {
     }
 
     #[test]
-    fn a_shrinking_backlog_keeps_its_last_scheduled_steps() {
-        // Start lateness from two 100-player movement traces, in milliseconds.
-        for trace in [
-            [334, 339, 321, 290, 259, 225, 187, 151, 128, 97, 65],
-            [330, 325, 300, 271, 241, 229, 209, 175, 150, 129, 108],
-        ] {
+    fn recovering_worlds_keep_their_scheduled_steps_after_one_or_more_stalls() {
+        // Consecutive start delays (ms) from 100-player movement tests.
+        // In the last three bursts the worst stall came after recovery started.
+        let traces: [&[u64]; 5] = [
+            &[334, 339, 321, 290, 259, 225, 187, 151, 128, 97, 65],
+            &[330, 325, 300, 271, 241, 229, 209, 175, 150, 129, 108],
+            &[111, 107, 269, 275, 265, 437, 433, 393, 350, 307, 263],
+            &[237, 209, 187, 162, 155, 473, 465, 455, 416, 375, 338, 296],
+            &[132, 307, 282, 261, 228, 193, 154, 257, 227, 185, 149],
+        ];
+        for trace in traces {
             let start = Instant::now();
             let period = Duration::from_millis(50);
             let mut recovery = TickRecovery::default();
             let mut due = recovery.advance(start, start, period);
-            for lag in trace {
-                let next = recovery.advance(due, due + Duration::from_millis(lag), period);
+            let mut now = due;
+            for &lag in trace {
+                let dispatch = due + Duration::from_millis(lag);
+                assert!(dispatch >= now);
+                let next = recovery.advance(due, dispatch, period);
+                assert_eq!(next, due + period);
+                due = next;
+                now = dispatch;
+            }
+            // Replay short steps until the clock is back on schedule.
+            while now >= due {
+                now += Duration::from_millis(5);
+                let next = recovery.advance(due, now, period);
                 assert_eq!(next, due + period);
                 due = next;
             }

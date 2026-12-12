@@ -88,11 +88,13 @@ client when investigating visible stutter.
 
 At 20 TPS a tick starts every 50 ms. An independently scheduled world or
 region can catch up after a brief stall. It runs one step at a time and
-allows 10 overdue starts. Each full tick of delay it recovers from the
-initial backlog earns one extra start, up to 19 overdue starts in total.
-The same improvement counts only once. A delay beyond 500 ms or 10 tick
-periods, whichever is shorter, skips missed starts and keeps the original
-cadence. Regions that merge or split wait for overlapping work to finish.
+allows 10 overdue starts. If another stall occurs during recovery, the
+scheduler measures progress from the largest delay in that stretch.
+Each full tick of delay recovered allows one extra start, up to 19 overdue
+starts in total. Repeated fluctuations cannot earn the same extra start
+twice. A delay beyond 500 ms or 10 tick periods, whichever is shorter,
+skips missed starts and keeps the original cadence. Regions that merge
+or split wait for overlapping work to finish.
 
 Set `RUST_LOG=info,sculith::benchmark=trace` for a short diagnostic run.
 `SCULITH_BENCH_WORLD_LATE` records world dispatches at least one full tick
