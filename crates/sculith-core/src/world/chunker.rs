@@ -102,19 +102,61 @@ struct TerrainDemand {
 
 fn bedrock_terrain_demand(old: Option<Cylindrical>, view: Cylindrical) -> TerrainDemand {
     TerrainDemand {
-        loading: view
-            .all_chunks_within()
-            .filter(|&pos| {
-                bedrock_column_in_view(view, pos)
-                    && old.is_none_or(|old| !bedrock_column_in_view(old, pos))
-            })
-            .collect(),
-        unloading: old
-            .into_iter()
-            .flat_map(Cylindrical::all_chunks_within)
-            .filter(|&pos| !bedrock_column_in_view(view, pos))
-            .collect(),
+        loading: bedrock_exclusive_columns(view, old),
+        unloading: old.map_or_else(Vec::new, |prior| {
+            bedrock_exclusive_columns(prior, Some(view))
+        }),
     }
+}
+
+fn bedrock_exclusive_columns(view: Cylindrical, other: Option<Cylindrical>) -> Vec<Vector2<i32>> {
+    // Chunk watches have padding. Only columns inside the publisher can have
+    // pending delivery, blob-cache or retirement work for this view.
+    let exclusive = |pos| {
+        bedrock_column_in_view(view, pos)
+            && other.is_none_or(|other| !bedrock_column_in_view(other, pos))
+    };
+    if other == Some(view) {
+        return Vec::new();
+    }
+    let Some(edge) = other.and_then(|other| bedrock_edge(view, other)) else {
+        return view
+            .all_chunks_within()
+            .filter(|&pos| exclusive(pos))
+            .collect();
+    };
+    let absolute = |&(dx, dz): &(i8, i8)| {
+        Vector2::new(view.center.x + i32::from(dx), view.center.y + i32::from(dz))
+    };
+    // Cache only relative offsets. Preserve the lookup table's centre-out order.
+    edge.get_or_init(|| {
+        Cylindrical::get_offsets(view.view_distance.get())
+            .iter()
+            .filter(|offset| exclusive(absolute(offset)))
+            .copied()
+            .collect()
+    })
+    .iter()
+    .map(absolute)
+    .collect()
+}
+
+type BedrockEdge = std::sync::OnceLock<Box<[(i8, i8)]>>;
+
+fn bedrock_edge(view: Cylindrical, other: Cylindrical) -> Option<&'static BedrockEdge> {
+    use sculith_data::chunk_view_lut::MAX_VIEW_DISTANCE;
+    // One immutable entry per radius and adjacent direction, shared across worlds.
+    static EDGES: [[BedrockEdge; 9]; MAX_VIEW_DISTANCE as usize + 1] =
+        [const { [const { BedrockEdge::new() }; 9] }; MAX_VIEW_DISTANCE as usize + 1];
+    let dx = i64::from(other.center.x) - i64::from(view.center.x);
+    let dz = i64::from(other.center.y) - i64::from(view.center.y);
+    if view.view_distance != other.view_distance || dx.abs() > 1 || dz.abs() > 1 {
+        return None;
+    }
+    let direction = usize::try_from((dz + 1) * 3 + dx + 1).ok()?;
+    EDGES
+        .get(NonZero::<usize>::from(view.view_distance).get())?
+        .get(direction)
 }
 
 fn bedrock_update_demand(
@@ -648,6 +690,53 @@ mod tests {
             .collect();
         assert_eq!(client_held, expected_final);
         assert_eq!(client_held.len(), 797);
+    }
+
+    #[test]
+    fn bedrock_recenter_only_changes_published_columns() -> Result<(), &'static str> {
+        // Use two origins so a cached edge cannot accidentally hold world coordinates.
+        for radius in 2..=sculith_data::chunk_view_lut::MAX_VIEW_DISTANCE {
+            let distance = NonZero::new(radius).ok_or("missing view radius")?;
+            for (x, z) in [(-13, 4), (301, -407)] {
+                let old = Cylindrical::new(Vector2::new(x, z), distance);
+                for dz in -1..=1 {
+                    for dx in -1..=1 {
+                        let next = Cylindrical::new(Vector2::new(x + dx, z + dz), distance);
+                        let edge = bedrock_terrain_demand(Some(old), next);
+                        let exclusive = |from: Cylindrical, other| {
+                            from.all_chunks_within()
+                                .filter(|&p| {
+                                    bedrock_column_in_view(from, p)
+                                        && !bedrock_column_in_view(other, p)
+                                })
+                                .collect::<Vec<_>>()
+                        };
+                        assert_eq!(edge.loading, exclusive(next, old));
+                        assert_eq!(edge.unloading, exclusive(old, next));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn bedrock_teleport_and_view_resize_retire_only_previously_requested_columns()
+    -> Result<(), &'static str> {
+        let radius = NonZero::new(16).ok_or("missing initial view")?;
+        let old = Cylindrical::new(Vector2::new(-1, -1), radius);
+        let far = Cylindrical::new(Vector2::new(100, 100), radius);
+        let delta = bedrock_terrain_demand(Some(old), far);
+        assert_eq!(delta.loading, bedrock_terrain_demand(None, far).loading);
+        assert_eq!(delta.unloading, bedrock_terrain_demand(None, old).loading);
+        let small = Cylindrical::new(old.center, NonZero::new(2).ok_or("missing reduced view")?);
+        let shrink = bedrock_terrain_demand(Some(old), small);
+        assert!(shrink.loading.is_empty());
+        assert_eq!(shrink.unloading.len(), 797 - 13);
+        let grow = bedrock_terrain_demand(Some(small), old);
+        assert_eq!(grow.loading, shrink.unloading);
+        assert!(grow.unloading.is_empty());
+        Ok(())
     }
 
     #[test]
