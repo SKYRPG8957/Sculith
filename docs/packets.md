@@ -40,6 +40,13 @@ without a compatible decoder or variant is reported as `Unknown`. The typed
 fields describe the payload passed to the callback. Returning edits uses the
 packet ID and raw payload fields.
 
+The server negotiates a Bedrock version for each connection. On the outbound
+path, packet observers receive the common representation before the server
+encodes the final frame. For 2259 the encoder adds the network recovery profile,
+transfer option, sound options and queue flag on parameterized text. An older
+SDK can report `Unknown` for this version. Use the numeric protocol to
+distinguish 2259 from 2225. See [client compatibility](compatibility.md).
+
 Under protocol 2225, v0.2 has decoders for all 37 serverbound and 78
 clientbound packet IDs defined by Sculith. For pre-encoded assets the observed
 packet uses a payload record, such as `c-biome-definition-list-payload` or

@@ -22,14 +22,12 @@ use sculith_core::plugin::server::{
 };
 use sculith_protocol::ConnectionState;
 use sculith_wasm_host_common::state::PluginHostState;
-use sculith_world::CURRENT_BEDROCK_MC_PROTOCOL;
+use sculith_world::is_native_bedrock_protocol;
 use std::sync::atomic::Ordering;
 
 fn has_current_bedrock_packet_layout(client: &sculith_core::net::bedrock::BedrockClient) -> bool {
-    matches!(
-        client.protocol_version.load(Ordering::Relaxed),
-        0 | CURRENT_BEDROCK_MC_PROTOCOL
-    )
+    let protocol = client.protocol_version.load(Ordering::Relaxed);
+    protocol == 0 || is_native_bedrock_protocol(protocol)
 }
 
 impl ToFromWasmEvent for PacketReceivedEvent {

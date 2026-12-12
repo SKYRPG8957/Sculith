@@ -72,6 +72,7 @@ pub mod blob_cache;
 mod camera;
 mod chunk_delivery;
 mod close_signal;
+mod compatibility;
 pub mod distant_terrain;
 mod experience_pickup;
 mod item_cooldown;
@@ -121,7 +122,9 @@ use sculith_protocol::{bedrock::server::login::ClientData, codec::var_uint::VarU
 use sculith_util::PermissionLvl;
 use sculith_util::math::vector2::Vector2;
 use sculith_util::version::BedrockMinecraftVersion;
-use sculith_world::{CURRENT_BEDROCK_MC_PROTOCOL, level::SyncChunk};
+#[cfg(test)]
+use sculith_world::CURRENT_BEDROCK_MC_PROTOCOL;
+use sculith_world::level::SyncChunk;
 pub use versions::BedrockVersions;
 
 pub struct OutgoingPacket {
@@ -1476,7 +1479,7 @@ impl BedrockClient {
 
     pub(crate) fn is_current_protocol(&self) -> bool {
         let protocol = self.protocol_version.load(Ordering::Relaxed);
-        protocol == 0 || protocol == CURRENT_BEDROCK_MC_PROTOCOL
+        protocol == 0 || sculith_world::is_native_bedrock_protocol(protocol)
     }
 
     pub(crate) fn scoreboard_hud(&self) -> &std::sync::OnceLock<std::sync::Mutex<Hud>> {
@@ -1753,6 +1756,7 @@ impl BedrockClient {
     }
 
     pub(crate) fn queue_translated_packet(&self, packet_data: Bytes, extras: Vec<Bytes>) -> bool {
+        let packet_data = self.encode_native_frame(packet_data);
         let Some(packet_len) = self.reserve_bytes(packet_data.len()) else {
             return false;
         };
@@ -2048,7 +2052,7 @@ impl BedrockClient {
         }
         let mut packets = Vec::with_capacity(usize::from(packet_data.is_some()) + extras.len());
         if let Some(packet_data) = packet_data {
-            packets.push(packet_data);
+            packets.push(self.encode_native_frame(packet_data));
         }
         packets.extend(extras);
         let Some(last_packet) = packets.pop() else {
@@ -2356,10 +2360,12 @@ impl BedrockClient {
                 submit_inbound_player_command(server, player, command, commands);
             }
             SCommandBlockUpdate::PACKET_ID => {
-                play::command_block::apply_update(
-                    player,
-                    &SCommandBlockUpdate::read_slice(reader)?,
-                );
+                let update = SCommandBlockUpdate::read_slice(reader)?;
+                if self.uses_26_70_layout() {
+                    // The server owns the output, including whether it contains raw JSON.
+                    let _last_output_is_raw_message = bool::read(reader)?;
+                }
+                play::command_block::apply_update(player, &update);
             }
             SSetLocalPlayerAsInitialized::PACKET_ID => {
                 self.handle_set_local_player_as_initialized(

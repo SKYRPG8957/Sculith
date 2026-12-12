@@ -1,0 +1,5 @@
+go 1.27.4
+
+use ..
+
+replace github.com/sandertv/gophertunnel => github.com/sandertv/gophertunnel v1.64.0

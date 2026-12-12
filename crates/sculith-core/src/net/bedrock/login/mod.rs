@@ -25,7 +25,7 @@ use sculith_protocol::bedrock::{
     server::{login::ClientData, resource_pack_client_response::SResourcePackClientResponse},
 };
 use sculith_util::version::BedrockMinecraftVersion;
-use sculith_world::{CURRENT_BEDROCK_MC_PROTOCOL, CURRENT_BEDROCK_MC_VERSION};
+use sculith_world::CURRENT_BEDROCK_MC_PROTOCOL;
 use serde::{Deserialize, de::Error};
 use serde_repr::Deserialize_repr;
 use std::sync::Arc;

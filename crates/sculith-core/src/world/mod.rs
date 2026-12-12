@@ -202,7 +202,7 @@ use sculith_util::{
 use sculith_world::world::{GetBlockError, WorldPortalExt};
 use sculith_world::world_info::clock::WorldClockSnapshot;
 use sculith_world::{
-    CURRENT_BEDROCK_MC_VERSION, biome,
+    biome,
     chunk::{io::Dirtiable, palette::bedrock_water_state},
 };
 use sculith_world::{
@@ -4319,7 +4319,7 @@ impl World {
             is_disabling_personas: false,
             is_disabling_custom_skins: false,
             emote_chat_muted: false,
-            game_version: CURRENT_BEDROCK_MC_VERSION.into(),
+            game_version: client.base_game_version().into(),
             limited_world_width: 0,
             limited_world_height: 0,
             new_nether: true,

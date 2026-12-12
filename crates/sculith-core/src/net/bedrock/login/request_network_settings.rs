@@ -141,6 +141,11 @@ mod tests {
         assert!(incompatible_protocol_status(2225, &versions).is_none());
         assert!(matches!(
             incompatible_protocol_status(2226, &versions),
+            Some(CPlayStatus::OutdatedClient)
+        ));
+        assert!(incompatible_protocol_status(2259, &versions).is_none());
+        assert!(matches!(
+            incompatible_protocol_status(2260, &versions),
             Some(CPlayStatus::OutdatedServer)
         ));
 
@@ -155,6 +160,11 @@ mod tests {
 
     #[tokio::test]
     async fn accepts_login_before_network_settings_send_completes() {
+        check_settings_and_first_login(2225, 10).await;
+        check_settings_and_first_login(2259, 11).await;
+    }
+
+    async fn check_settings_and_first_login(protocol: u32, settings_len: usize) {
         let address = "127.0.0.1:0".parse().unwrap();
         let session = crate::net::bedrock::NetherNetSession::test_session(address).await;
         let client = BedrockClient::new(
@@ -165,6 +175,7 @@ mod tests {
             PacketRateLimiter::new(false, 0.0, 0.0),
             std::sync::Weak::new(),
         );
+        client.protocol_version.store(protocol, Ordering::Relaxed);
         let mut outgoing = client
             .outgoing_packet_queue_recv
             .lock()
@@ -183,6 +194,7 @@ mod tests {
         let response = outgoing.try_recv().expect("network settings queued");
         let (id, payload) = split_raw_packet(&response.data).unwrap();
         assert_eq!(i32::from(id), CNetworkSettings::PACKET_ID);
+        assert_eq!(payload.len(), settings_len);
         let mut frame = Vec::new();
         let mut encoder = BedrockBatchEncoder::new();
         client
@@ -204,7 +216,7 @@ mod tests {
         assert_eq!(frame, expected, "network settings use the initial framing");
 
         // The peer has received the settings while the sender's completion is still pending.
-        let mut login = CURRENT_BEDROCK_MC_PROTOCOL.to_be_bytes().to_vec();
+        let mut login = protocol.to_be_bytes().to_vec();
         login.push(8); // Connection request containing two empty token fields.
         login.extend([0; 8]);
         frame.clear();

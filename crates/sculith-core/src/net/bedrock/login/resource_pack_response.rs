@@ -124,7 +124,7 @@ impl BedrockClient {
         self.enqueue_client_packet(&CResourcePackStackPacket {
             texture_pack_required: br_config.force,
             texture_pack_list: resource_packs,
-            base_game_version: CURRENT_BEDROCK_MC_VERSION.to_string(),
+            base_game_version: self.base_game_version().to_owned(),
             experiments: Experiments {
                 toggles: Vec::new(),
                 experiments_ever_toggled: false,

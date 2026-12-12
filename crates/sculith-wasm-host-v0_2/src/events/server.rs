@@ -28,7 +28,9 @@ use sculith_core::plugin::server::{
 };
 use sculith_protocol::ConnectionState as ProtoConnectionState;
 use sculith_wasm_host_common::state::PluginHostState;
+#[cfg(test)]
 use sculith_world::CURRENT_BEDROCK_MC_PROTOCOL;
+use sculith_world::is_native_bedrock_protocol;
 use std::sync::atomic::Ordering;
 
 fn read_bedrock_received(
@@ -36,7 +38,7 @@ fn read_bedrock_received(
     packet_id: i32,
     payload: &[u8],
 ) -> Option<BedrockServerboundPacket> {
-    if matches!(protocol_version, 0 | CURRENT_BEDROCK_MC_PROTOCOL) {
+    if protocol_version == 0 || is_native_bedrock_protocol(protocol_version) {
         generated_packets::deserialize_bedrock_serverbound_packet(packet_id, payload)
     } else {
         None
@@ -48,7 +50,7 @@ fn read_bedrock_sent(
     packet_id: i32,
     payload: &[u8],
 ) -> Option<BedrockClientboundPacket> {
-    if matches!(protocol_version, 0 | CURRENT_BEDROCK_MC_PROTOCOL) {
+    if protocol_version == 0 || is_native_bedrock_protocol(protocol_version) {
         generated_packets::deserialize_bedrock_clientbound_packet(packet_id, payload)
     } else {
         None
@@ -520,7 +522,7 @@ mod tests {
     use wasmtime::component::Resource;
 
     #[test]
-    fn decodes_current_bedrock_form_packets_and_checks_the_entire_body() {
+    fn decodes_current_bedrock_form_packets_and_checks_the_entire_body() -> std::io::Result<()> {
         use sculith_protocol::bedrock::client::CModalFormRequest;
         use sculith_protocol::bedrock::server::SModalFormResponse;
         use sculith_protocol::codec::var_uint::VarUInt;
@@ -532,31 +534,28 @@ mod tests {
             form_id: VarUInt(form_id),
             form_ui_json: "{}".into(),
         }
-        .write(&mut outbound)
-        .unwrap();
-        let Some(BedrockClientboundPacket::CModalFormRequest(request)) = read_bedrock_sent(
-            CURRENT_BEDROCK_MC_PROTOCOL,
-            CModalFormRequest::PACKET_ID,
-            &outbound,
-        ) else {
-            panic!("expected a typed form request");
-        };
-        assert_eq!(
-            (request.form_id as u32, request.form_ui_json.as_str()),
-            (form_id, "{}")
-        );
-
+        .write(&mut outbound)?;
         let mut inbound = vec![0x80, 0x80, 0x80, 0x80, 0x08, 1, 1, b'0', 0];
-        let Some(BedrockServerboundPacket::SModalFormResponse(response)) = read_bedrock_received(
-            CURRENT_BEDROCK_MC_PROTOCOL,
-            SModalFormResponse::PACKET_ID,
-            &inbound,
-        ) else {
-            panic!("expected a typed form response");
-        };
-        assert_eq!(response.form_id as u32, form_id);
-        assert_eq!(response.json_response.as_deref(), Some("0"));
-        assert!(response.form_cancel_reason.is_none());
+        for native_version in [2225, 2259] {
+            let Some(BedrockClientboundPacket::CModalFormRequest(request)) =
+                read_bedrock_sent(native_version, CModalFormRequest::PACKET_ID, &outbound)
+            else {
+                return Err(std::io::Error::other("expected a typed form request"));
+            };
+            assert_eq!(
+                (request.form_id as u32, request.form_ui_json.as_str()),
+                (form_id, "{}")
+            );
+
+            let Some(BedrockServerboundPacket::SModalFormResponse(response)) =
+                read_bedrock_received(native_version, SModalFormResponse::PACKET_ID, &inbound)
+            else {
+                return Err(std::io::Error::other("expected a typed form response"));
+            };
+            assert_eq!(response.form_id as u32, form_id);
+            assert_eq!(response.json_response.as_deref(), Some("0"));
+            assert!(response.form_cancel_reason.is_none());
+        }
         assert!(read_bedrock_received(671, SModalFormResponse::PACKET_ID, &inbound).is_none());
         inbound.push(1);
         assert!(
@@ -567,6 +566,7 @@ mod tests {
             )
             .is_none()
         );
+        Ok(())
     }
 
     #[test]
@@ -586,7 +586,9 @@ mod tests {
         let event = BedrockConnectionPacketSentEvent::new(
             1,
             CURRENT_BEDROCK_MC_PROTOCOL,
-            sculith_util::version::BedrockMinecraftVersion::V_1_26_60,
+            sculith_util::version::BedrockMinecraftVersion::from_protocol(
+                CURRENT_BEDROCK_MC_PROTOCOL,
+            ),
             CResourcePackChunkData::PACKET_ID,
             payload.clone().into(),
         );

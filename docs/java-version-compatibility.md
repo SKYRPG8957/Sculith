@@ -1,8 +1,16 @@
 # Java version compatibility
 
-Sculith's built-in Java listener uses 26.3 (protocol 777). A Velocity listener with ViaVersion and ViaBackwards connects earlier Java clients to the same Sculith world, inventory, and game rules. Bedrock 1.26.63 connects to Sculith's Bedrock listener.
+Sculith's built-in Java listener uses **26.3 (777)**. Bedrock connects directly to Sculith on its own port.
 
-The signed forwarding check used Velocity 4.3.1 build 45 and ViaVersion and ViaBackwards 5.12.3. Install Java 25, save the proxy JAR as `velocity.jar`, and put the translator JARs in Velocity's `plugins` directory. Add ViaRewind 4.2.0 for 1.7 and 1.8. [Velocity build 45](https://fill-data.papermc.io/v1/objects/0844bcabdcdb4f5b875906fd4c3365bc1bb76918e42bc595ed88ad195258dd75/velocity-4.3.1-45.jar) · [ViaVersion](https://github.com/ViaVersion/ViaVersion/releases/tag/5.12.3) · [ViaBackwards](https://github.com/ViaVersion/ViaBackwards/releases/tag/5.12.3) · [ViaRewind](https://github.com/ViaVersion/ViaRewind/releases/tag/4.2.0)
+## Java 26.4
+
+For **26.4 (778)**, install Java 25, [Velocity 4.3.1 build 45](https://fill-data.papermc.io/v1/objects/0844bcabdcdb4f5b875906fd4c3365bc1bb76918e42bc595ed88ad195258dd75/velocity-4.3.1-45.jar) and [ViaVersion 5.13.0](https://github.com/ViaVersion/ViaVersion/releases/tag/5.13.0). Save the proxy as `velocity.jar` and put one ViaVersion JAR in its `plugins` folder. Follow the forwarding setup below and keep the backend protocol at **777**. Launch Sculith normally. The `--offline` launch option disables proxy forwarding.
+
+A local test used modern forwarding and two offline protocol clients, one per Java version. Both decoded the spawn location, 24 chunk sections, 46 inventory slots and a five-ingot update while Bedrock 2225 and 2259 were connected. Online account authentication and game rendering still need separate checks.
+
+## Earlier Java clients
+
+The earlier signed forwarding check used Velocity 4.3.1 build 45 and ViaVersion and ViaBackwards 5.12.3. Install Java 25, save the proxy JAR as `velocity.jar`, and put the translator JARs in Velocity's `plugins` directory. Add ViaRewind 4.2.0 for 1.7 and 1.8. [Velocity build 45](https://fill-data.papermc.io/v1/objects/0844bcabdcdb4f5b875906fd4c3365bc1bb76918e42bc595ed88ad195258dd75/velocity-4.3.1-45.jar) · [ViaVersion](https://github.com/ViaVersion/ViaVersion/releases/tag/5.12.3) · [ViaBackwards](https://github.com/ViaVersion/ViaBackwards/releases/tag/5.12.3) · [ViaRewind](https://github.com/ViaVersion/ViaRewind/releases/tag/4.2.0)
 
 ## Connect Velocity to Sculith
 

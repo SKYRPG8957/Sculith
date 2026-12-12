@@ -2,7 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{PoisonError, RwLock};
 
 use sculith_util::version::BedrockMinecraftVersion;
+#[cfg(test)]
 use sculith_world::CURRENT_BEDROCK_MC_PROTOCOL;
+use sculith_world::is_native_bedrock_protocol;
 
 /// Thread-safe registry for Bedrock Minecraft protocol versions supported by plugins.
 #[derive(Debug, Default)]
@@ -70,7 +72,7 @@ impl BedrockVersions {
         if protocol == 0 {
             return false;
         }
-        if protocol == CURRENT_BEDROCK_MC_PROTOCOL {
+        if is_native_bedrock_protocol(protocol) {
             return true;
         }
         self.is_registered(protocol)
