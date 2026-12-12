@@ -52,7 +52,7 @@ body:
     attributes:
       label: "Minecraft version / 게임 버전"
       description: "If you tried joining, copy the version shown in the game. 접속을 시도했다면 게임에 표시된 버전을 적어 주세요."
-      placeholder: "Bedrock 1.26.63; Java 26.3"
+      placeholder: "Bedrock 1.26.70, Java 26.3, Java 26.4 via Velocity + ViaVersion"
 
   - type: input
     id: environment

@@ -7,13 +7,13 @@
 **Bedrock-first Minecraft server software written in Rust, with native Java Edition crossplay.**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/SKYRPG8957/Sculith/rust.yml?branch=main&style=flat-square&label=CI)](https://github.com/SKYRPG8957/Sculith/actions/workflows/rust.yml)
-[![Bedrock](https://img.shields.io/badge/Bedrock-1.26.63_(v2225)-2ea44f?style=flat-square)](docs/compatibility.md)
+[![Bedrock](https://img.shields.io/badge/Bedrock-1.26.70_(v2259)-2ea44f?style=flat-square)](docs/compatibility.md)
 [![Java](https://img.shields.io/badge/Java-26.3-orange?style=flat-square)](docs/compatibility.md)
 [![Rust](https://img.shields.io/badge/Rust-1.97%2B-dea584?style=flat-square&logo=rust&logoColor=white)](rust-toolchain.toml)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square)](LICENSE)
 [![Plugin SDK](https://img.shields.io/badge/Plugin_SDK-MIT_%2F_Apache--2.0-lightgrey?style=flat-square)](UPSTREAM.md)
 
-[Features](#features) · [Quick Start](#quick-start) · [Configuration](#configuration) · [Project Structure](#project-structure) · [Documentation](#documentation) · [Contributing](#contributing)
+[Quick start](#quick-start) · [Vanilla pack](packs/sculith-vanilla/README.md) · [Documentation](docs/README.md) · [Contributing](#contributing)
 
 **[Download Windows alpha](https://github.com/SKYRPG8957/Sculith/releases) · [Getting started](docs/getting-started.md) · [한국어 시작 가이드](docs/getting-started.ko.md) · [Share your first run](https://github.com/SKYRPG8957/Sculith/issues/new?template=first_run.yml)**
 
@@ -21,30 +21,30 @@
 
 ---
 
-Sculith is a custom Minecraft server engine built around a single **Bedrock-first simulation** shared by **Bedrock Edition `1.26.63` (protocol `2225`)** and **unmodified Java Edition `26.3`** clients. Designed for multiplayer reliability and extensibility, it pairs region-aware execution with native Rust and sandboxed WebAssembly plugins plus cross-edition shared resource packs—no client mods required.
+Sculith runs Bedrock and Java players in one world. Server authors can build on the Rust engine with native plugins, Wasm components and shared resource packs. Install [Sculith Vanilla](packs/sculith-vanilla/README.md) on the same server to add optional survival rules. The first pack covers snowball knockback and three mob immunities.
 
-**Current Windows releases are alpha builds.** Start with a fresh test world and check the [compatibility matrix](docs/compatibility.md) for supported features and limitations. Sculith builds on [Pumpkin and other attributed projects](UPSTREAM.md).
+| Build | Direct Bedrock | Direct Java | Optional gameplay |
+| --- | --- | --- | --- |
+| Windows Alpha 4 | 1.26.63 | 26.3 | Predates Sculith Vanilla |
+| This source tree | 1.26.70 and 1.26.63 | 26.3 | [Sculith Vanilla](packs/sculith-vanilla/README.md) |
+
+Java 26.4 clients can connect through [Velocity and ViaVersion](docs/java-version-compatibility.md). See [compatibility](docs/compatibility.md) for the available gameplay, client versions and remaining limitations.
 
 ## Features
 
-| Area | Details |
-| --- | --- |
-| **Bedrock-First Shared Simulation** | One authoritative world, entity set, inventory state, and game-rule model for Bedrock `1.26.63` and vanilla Java `26.3` clients ([earlier Java versions](docs/java-version-compatibility.md) supported via Velocity + ViaVersion/ViaBackwards). |
-| **Region-Aware Rust Architecture** | Synchronous world and region tick execution backed by Tokio async I/O and Rayon parallel chunk generation and lighting. |
-| **Native Rust & Wasm Plugins** | Extend commands, forms, sounds, static models, and typed/raw packet pipelines via native Rust (`cdylib`) or sandboxed `wasm32-wasip2` components. |
-| **Shared Cross-Edition Resources** | Author one Bedrock resource pack with an explicit mapping to automatically project textures, fonts, sounds, forms, and static models to vanilla Java clients. |
-| **Flexible Worlds & Storage** | Supports **Anvil**, **Linear**, and **Pump** storage formats, plus direct import of Bedrock LevelDB worlds and `.mcworld` archives. |
-| **Clean Plugin-Driven Core** | Server-specific RPG systems, kits, and welcome flows live in external plugins and [`examples/`](examples/README.md) rather than hardcoded core defaults. |
+- Bedrock and Java share blocks, entities, combat rules and server-side inventory logic. Each profile has its own save.
+- Independent world clocks and region scheduling handle eligible work in parallel. Active worlds share terrain workers.
+- [Rust and Wasm plugins](examples/README.md) can add commands, forms and packet hooks. [Shared resources](docs/resources.md) supply textures, fonts, sounds and models to both editions.
+- [World storage](docs/worlds.md) supports Anvil, Linear and Pump, with import tools for Bedrock LevelDB and `.mcworld` files.
 
 ## Quick Start
 
 ### Windows Package
 
-1. Download the Windows x64 `.zip` archive and its matching `.zip.sha256` checksum from [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases). Use the release **Assets**, not the source-code archives.
-2. Verify the checksum and extract the ZIP into an empty server folder. Open PowerShell in that folder and run `.\sculith.exe --init-server-properties`.
-3. For Java crossplay, open `server.properties`, change `java-enabled=false` to `java-enabled=true`, and save it. Bedrock is enabled by default; Java must be enabled explicitly.
-4. Run `.\sculith.exe --check` to inspect the settings, then `.\sculith.exe` to start the server.
-5. Join with a supported game version. The default Bedrock port is `19132`; the default Java address on the server PC is `localhost:25565`. For another device, use the server PC's local network address.
+1. Download the Windows x64 `.zip` archive and its matching `.zip.sha256` checksum from [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases). Choose the server package under **Assets**.
+2. Verify the checksum, extract the ZIP into an empty folder and double-click `sculith.exe`. On first start Sculith creates `server.properties` and the world. If a newer version is available at startup, enter `Y` to update or press Enter to keep your version.
+3. To enable Java crossplay, run `stop` in the console, wait for the server to exit, set `java-enabled=true` in `server.properties` and reopen `sculith.exe`.
+4. Join with a supported game version. Use port `19132` for Bedrock and `localhost:25565` for Java on the server PC. For another device, use the server PC's local network address.
 
 The **[English first-run guide](docs/getting-started.md)** and **[한국어 시작 가이드](docs/getting-started.ko.md)** walk through verification, connecting each edition, and a short play test. Tell us what worked or where you got stuck using the **[first-run form](https://github.com/SKYRPG8957/Sculith/issues/new?template=first_run.yml)**. Korean and English reports are welcome.
 
@@ -52,7 +52,7 @@ See [Installation and Updates](docs/distribution.md) for updater prompts, headle
 
 ### Build from Source
 
-Requires the Rust toolchain pinned in [`rust-toolchain.toml`](rust-toolchain.toml) (`1.100.0`; workspace MSRV `1.97`):
+Requires the Rust toolchain pinned in [`rust-toolchain.toml`](rust-toolchain.toml) (`1.100.0`, workspace MSRV `1.97`).
 
 ```sh
 git clone https://github.com/SKYRPG8957/Sculith.git
@@ -60,7 +60,7 @@ cd Sculith
 cargo build --release --locked -p sculith
 ```
 
-Copy `target/release/sculith` (Linux) or `target/release/sculith.exe` (Windows) into a separate writable server folder. Open a terminal in that folder and start the server:
+Copy `target/release/sculith` (Linux) or `target/release/sculith.exe` (Windows) into a separate writable server folder. Open a terminal in that folder and start the server.
 
 ```sh
 ./sculith
@@ -80,35 +80,23 @@ Sculith creates `server.properties` on first launch for listener, world, and adm
 | **Build revision** | Run `--build-revision` (CLI) or `/sculith` (in-game) to inspect the exact server version and commit. |
 | **Server TPS** | Run `tps` in the console for TPS and MSPT metrics, or `/tps true` / `/tps false` for operators. |
 | **Server list icon** | Place a 64×64 `server-icon.png` in the server directory for Java multiplayer lists. |
-| **Console & shutdown** | Interactive console with command autocomplete; type `stop` to shut down cleanly. |
-
-## Project Structure
-
-| Path | Responsibility |
-| --- | --- |
-| [`crates/sculith`](crates/sculith) | Server executable, CLI flags, `server.properties` loader, and Windows self-updater |
-| [`crates/sculith-core`](crates/sculith-core) | Shared Bedrock-first simulation, commands, networking, entities, and plugin runtime glue |
-| [`crates/sculith-world`](crates/sculith-world) | Region chunk engine, lighting, Anvil / Linear / Pump storage, and Bedrock LevelDB import |
-| [`crates/sculith-protocol`](crates/sculith-protocol) | Bedrock (`2225`) and Java (`777`) wire codecs and packet definitions |
-| `crates/sculith-plugin-*` | Dual-licensed plugin SDK (`sculith-plugin-api`, `sculith-plugin-wit`, `sculith-plugin-utils`) and runtime |
-| `crates/sculith-wasm-host*` | Versioned WebAssembly component host implementations |
-| [`tools/`](tools) | Data codegen (`sculith-codegen`), fuzzer, tester, and Windows packaging/updater scripts |
-| [`examples/`](examples/README.md) | Example native plugins and cross-edition resource packs |
-| [`companion/`](companion) | Optional Java 26.3 Fabric companion mod sources |
-| [`tests/interop`](tests/interop) | Cross-edition protocol probes, interop tests, and test plugins |
+| **Console & shutdown** | Type `stop` in the console and wait for the save to finish. |
 
 ## Documentation
 
-| Document | Description |
+The [server handbook](docs/README.md) covers installation, configuration, packs, updates, recovery and diagnostics. Start with the [Windows guide](docs/getting-started.md) or [한국어 시작 가이드](docs/getting-started.ko.md).
+
+## Project Structure
+
+| Directory | Contents |
 | --- | --- |
-| [Getting Started](docs/getting-started.md) / [한국어 시작 가이드](docs/getting-started.ko.md) | First Windows install, enabling Java, joining, and reporting the result |
-| [Compatibility Matrix](docs/compatibility.md) | Supported Bedrock/Java protocol versions, shared features, and coverage |
-| [Java Version Compatibility](docs/java-version-compatibility.md) | Connecting earlier Java versions via Velocity, ViaVersion, and ViaBackwards |
-| [Worlds & Storage](docs/worlds.md) | World generators, Anvil/Linear/Pump formats, and `.mcworld` / LevelDB import |
-| [Shared Resources & UI](docs/resources.md) | Cross-edition resource packs, custom sounds, shared forms, and static models |
-| [Packet & Inventory Events](docs/packets.md) | Native and Wasm packet interception, inventory pipelines, and protocol hooks |
-| [Installation and Updates](docs/distribution.md) | Windows ZIP verification, direct launcher updates, backups, and rollbacks |
-| [Examples Index](examples/README.md) | Overview of `sculith-rpg`, `bedrock-intro`, `bedrock-guild`, and `distant-terrain` |
+| [crates](crates/) | Server, simulation, storage, codecs and plugin SDK |
+| [packs](packs/README.md) | Optional gameplay packs for an existing installation |
+| [examples](examples/README.md) | Plugin and resource pack projects |
+| [companion](companion/) | Optional client companion |
+| [tools](tools/) and [tests/interop](tests/interop/) | Code generation, packaging and cross-edition tests |
+
+See the [crate guide](CONTRIBUTING.md#repository-layout) for module ownership and test entry points.
 
 ## Contributing
 

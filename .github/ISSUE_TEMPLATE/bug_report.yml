@@ -40,7 +40,7 @@ body:
     attributes:
       label: "Minecraft version / 게임 버전"
       description: "List each affected client version. For server-only problems, write N/A. 문제가 생긴 각 게임의 버전을 적어 주세요. 서버만의 문제라면 N/A라고 적어 주세요."
-      placeholder: "Bedrock 1.26.63; Java 26.3"
+      placeholder: "Bedrock 1.26.70, Java 26.3, Java 26.4 via Velocity + ViaVersion"
     validations:
       required: true
 

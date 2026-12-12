@@ -35,9 +35,16 @@ cargo test --locked -p sculith-protocol -p sculith-core --lib
 | `crates/sculith-plugin-api` and `crates/sculith-plugin-wit` | Public plugin APIs and Wasm interfaces |
 | `crates/sculith-wasm-host*` | Versioned Wasm host implementations |
 | `tools/sculith-codegen` and `tools/windows` | Data generators and Windows packaging |
+| [`packs`](packs/README.md) | Installable gameplay rules, loaded separately from server and SDK code |
 | `examples` and `tests/interop` | Example plugins, protocol clients, and cross-edition fixtures |
 
 The separate API and runtime modules make it possible to test plugin-facing changes without moving server implementation into the SDK. Paper separates the same responsibilities and includes a test plugin alongside its server modules. [Paper module layout](https://github.com/PaperMC/Paper/blob/d03ab77e914d61aa060b81646b40ac4221391ba9/settings.gradle.kts#L32-L42)
+
+### Gameplay changes
+
+Keep protocol negotiation, scheduling and persistence in the engine. Put optional survival rules and content definitions in [packs](packs/README.md). Use the existing datapack manager for data that can be reloaded. Keep server-specific plugin projects under [examples](examples/README.md).
+
+For a pack change, check a fresh server, enable the pack, test both editions, restart, and disable it. Verify the default behavior returns. Include a migration and removal strategy before persisting new block or item identifiers.
 
 ## Adapting Existing Implementations
 

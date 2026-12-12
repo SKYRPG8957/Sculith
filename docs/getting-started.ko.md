@@ -4,6 +4,8 @@
 
 이 가이드는 **Windows x64 배포 파일**, **Bedrock 1.26.63**, **Java 26.3**을 기준으로 합니다. 현재 Sculith는 알파 단계이므로 처음에는 빈 폴더와 새 월드로 시작하세요. 아직 일부만 구현된 게임 기능과 제한은 [호환성 표](compatibility.md)에서 확인할 수 있습니다.
 
+**신버전으로 접속할 때** Windows Alpha 4에는 Bedrock 1.26.70 지원이 없습니다. 이 변경을 포함한 서버 빌드는 시작할 때 `Bedrock 1.26.70 (protocol 2259)`를 표시하고 1.26.63 접속도 받습니다. Java 26.4는 [Velocity와 ViaVersion 5.13.0](java-version-compatibility.md)을 거쳐 접속하세요. 프록시를 사용할 때는 서버를 `--offline` 옵션 없이 실행하세요.
+
 ## 1. 배포 파일 받기
 
 1. [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases)에서 테스트할 Windows 알파 버전을 고르고 **Assets**를 펼칩니다.
@@ -91,3 +93,6 @@ java-enabled=true
 | 스폰 근처 블록을 바꿀 수 없음 | 기본 스폰 보호 반경인 16블록 바깥으로 이동해 다시 테스트합니다. |
 | 클라이언트 버전 오류 | 게임의 정확한 버전을 [호환성 가이드](compatibility.md)와 비교합니다. |
 
+## 다음 단계
+
+[서버 운영 안내](README.md)에서 백업, 업데이트, 복구 절차를 확인하세요. 개발용 기본 서버에 생존 규칙을 더하려면 [Sculith Vanilla 설치 안내](../packs/sculith-vanilla/README.md)를 따르세요. Windows Alpha 4에서는 이 팩의 규칙이 동작하지 않습니다.

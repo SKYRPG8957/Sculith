@@ -4,6 +4,8 @@
 
 This guide uses the Windows x64 test release with **Bedrock 1.26.63** and **Java 26.3**. Sculith is currently an alpha: start in a new folder with a new world. Check the [compatibility matrix](compatibility.md) for partial gameplay and other limitations.
 
+**Newer clients** require a few changes. Windows Alpha 4 predates Bedrock 1.26.70 support. A build that logs `Bedrock 1.26.70 (protocol 2259)` on startup accepts both 1.26.70 and 1.26.63. For Java 26.4, set up [Velocity and ViaVersion 5.13.0](java-version-compatibility.md) and start Sculith without `--offline` to enable forwarding.
+
 ## 1. Download and extract
 
 1. Open [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases). Choose the Windows alpha you want to test and expand **Assets**.
@@ -91,3 +93,6 @@ Include the Minecraft client version, Windows version, relevant console output, 
 | Blocks do not change near spawn | Move beyond the default 16-block spawn protection radius and repeat the test. |
 | The client reports an incompatible version | Compare its exact version with the [compatibility guide](compatibility.md). |
 
+## Next steps
+
+See the [server handbook](README.md) for backup, update and recovery steps. To add survival rules to a compatible build, follow the [Sculith Vanilla guide](../packs/sculith-vanilla/README.md). Windows Alpha 4 predates these gameplay rules.

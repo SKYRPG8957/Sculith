@@ -12,6 +12,10 @@ Sculith creates `server.properties` on the first normal start. To generate it be
 
 From the server directory, run `.\sculith.exe --check` in PowerShell or `./sculith --check` on Linux to see the effective configuration. The `--offline` option is for local testing on the server machine: it binds to loopback, disables online authentication, and disables LAN announcements. Use a normal start when another device needs to join.
 
+## Optional gameplay packs
+
+A server update replaces the executable. The [Sculith Vanilla pack](../packs/sculith-vanilla/README.md) lives under the primary world's `datapacks/` directory. Keep it in the world backup and check `datapack list enabled` after updating. When rolling back to an engine that predates a pack, restore the matching world backup as well.
+
 ## Updates
 
 Update checks are on by default for fresh Windows installations. A published build with the built-in updater checks for updates when `sculith.exe` starts interactively. Stable installations receive newer stable releases. Alpha installations receive a newer stable release when one is available, or the newest eligible alpha. A stable release supersedes numbered alphas of the same version.

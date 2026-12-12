@@ -1,8 +1,18 @@
 # Compatibility
 
-Sculith targets **Bedrock Edition 1.26.63 (protocol 2225)** and unmodified **Java Edition 26.3**. Connected players share one authoritative world, entity set, inventory state, and game rules.
+The source build accepts Bedrock **1.26.70 (2259)** and **1.26.63 (2225)** on one listener. Windows Alpha 4 predates the 2259 changes. The Java listener uses **26.3 (777)**. [Java 26.4 (778) and earlier releases](java-version-compatibility.md) connect through Velocity.
 
-Earlier Java releases can connect through the verified Velocity translation setup. The guide lists the tested protocols and their gameplay coverage. [Java version compatibility](java-version-compatibility.md)
+Protocol clients joined the same test world on both Bedrock versions. The 2259 check covered login, operator promotion, movement and terrain delivery. It did not measure game rendering, forms or pack appearance. The simulation and content registries still use the existing game data. New 26.70 blocks, items and gameplay are outside this check.
+
+Packet observers see the shared packet layout before per-client encoding. Plugins that need the negotiated Bedrock version should use the numeric protocol field. Older plugin version enums report `Unknown` for 2259.
+
+## Gameplay and data
+
+The engine uses Java 26.3 gameplay registries. The Java 26.4 reports contain 25 additional block IDs, 28 additional item IDs and two additional entity types (`frostbite`, `ice_ball`). These sets overlap. Connecting with a newer client does not add those entries to the server.
+
+[Sculith Vanilla](../packs/sculith-vanilla/README.md) adds selected Java 26.4 rules to the shared simulation. It changes player knockback from snowballs and mob immunity to powder snow, poison and weakness. The pack uses existing IDs. New mobs, potions, blocks and world generation remain outside this pack.
+
+Player saves are keyed by profile UUID. Joining from another edition with the same display name or Microsoft account can select another save. Cross-edition account linking is unavailable.
 
 | Area | Bedrock | Java | Current Status |
 | --- | --- | --- | --- |
