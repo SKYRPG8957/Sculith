@@ -272,6 +272,21 @@ struct RegionalActorPackets {
     bedrock_viewer_equipment: Option<Bytes>,
 }
 
+/// Lives only for the initial viewer pass over one unpublished arrow.
+#[derive(Default)]
+struct ArrowSpawnPackets {
+    bedrock: OnceCell<Option<Bytes>>,
+    java: Option<[Option<Bytes>; 2]>,
+    stationary_java: OnceCell<Option<Vec<Bytes>>>,
+    java_metadata: OnceCell<Option<Bytes>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ArrowPairing {
+    SpawnOnly,
+    Complete,
+}
+
 pub(super) enum RegionalPickup {
     Full(u8),
     Partial {
@@ -1398,6 +1413,15 @@ impl TrackedEntity {
         JavaClient::serialize_packet_for_version(&packet, CURRENT_MC_VERSION).ok()
     }
 
+    fn attached_java_viewer(player: &Player, client: &JavaClient, server: &Server) -> bool {
+        client
+            .player
+            .load()
+            .as_deref()
+            .is_some_and(|attached| std::ptr::eq(attached, player))
+            && std::ptr::eq(player.get_entity().world.load().server.as_ptr(), server)
+    }
+
     fn pairing_java_metadata(
         &self,
         player: &Player,
@@ -1408,12 +1432,7 @@ impl TrackedEntity {
             return self.encode_pairing_java_metadata();
         };
         if client.version.load() == CURRENT_MC_VERSION
-            && client
-                .player
-                .load()
-                .as_deref()
-                .is_some_and(|attached| std::ptr::eq(attached, player))
-            && std::ptr::eq(player.get_entity().world.load().server.as_ptr(), server)
+            && Self::attached_java_viewer(player, client, server)
             && let Some(_native_free) = server.plugin_manager.try_without_native_code()
             && !server.plugin_manager.has_handlers::<PacketSentEvent>()
         {
@@ -2540,9 +2559,7 @@ impl EntityTracker {
         let server = world.server.upgrade();
         let server = server.as_deref();
         let mut share_spawn = true;
-        let mut bedrock_spawn = OnceCell::new();
-        let mut java_spawn = None;
-        let mut java_metadata = OnceCell::new();
+        let mut packets = ArrowSpawnPackets::default();
         let bedrock_conn_observed = server.is_some_and(|server| {
             server
                 .plugin_manager
@@ -2550,33 +2567,30 @@ impl EntityTracker {
         });
         tracked.update_players_with_pairing(players, server, |player| {
             let restoring_vehicle = player.waiting_for_vehicle(base.entity_uuid);
-            let shared = share_spawn
-                && !restoring_vehicle
-                && server.is_some_and(|server| {
+            let shared = server
+                .filter(|_| share_spawn && !restoring_vehicle)
+                .and_then(|server| {
                     Self::enqueue_shared_arrow_spawn(
                         entity,
                         player,
                         server,
                         bedrock_conn_observed,
-                        &bedrock_spawn,
-                        &mut java_spawn,
+                        &mut packets,
                     )
                 });
-            if shared {
+            if let Some(pairing) = shared {
                 share_spawn = !player.try_restore_vehicle(&tracked.entity);
-                if !share_spawn {
-                    java_metadata.take();
+                if share_spawn && pairing == ArrowPairing::Complete {
+                    return;
                 }
                 // Keep this separate from the spawn frames: velocity and ride restoration
                 // can change the metadata or call a newly registered packet observer.
                 let metadata = server
                     .filter(|_| share_spawn)
-                    .map(|server| (server, &mut java_metadata));
+                    .map(|server| (server, &mut packets.java_metadata));
                 tracked.finish_pairing(player, metadata);
             } else {
-                bedrock_spawn.take();
-                java_spawn = None;
-                java_metadata.take();
+                packets = ArrowSpawnPackets::default();
                 tracked.add_pairing(player);
                 share_spawn &= !restoring_vehicle;
             }
@@ -2588,40 +2602,60 @@ impl EntityTracker {
         player: &Player,
         server: &Server,
         bedrock_conn_observed: bool,
-        bedrock_spawn: &OnceCell<Option<Bytes>>,
-        java_spawn: &mut Option<[Option<Bytes>; 2]>,
-    ) -> bool {
-        let Some(native_free) = server.plugin_manager.try_without_native_code() else {
-            return false;
-        };
+        cached: &mut ArrowSpawnPackets,
+    ) -> Option<ArrowPairing> {
+        let native_free = server.plugin_manager.try_without_native_code()?;
         let base = entity.get_entity();
         match player.client.as_ref() {
             ClientPlatform::Bedrock(client)
                 if client.is_current_protocol()
                     && !client.observes_play_packets_with_server(Some(server))
-                    && (bedrock_spawn.get().is_some() || Self::has_no_actor_links(base)) =>
+                    && (cached.bedrock.get().is_some() || Self::has_no_actor_links(base)) =>
             {
-                let packet = bedrock_spawn.get_or_init(|| {
+                let packet = cached.bedrock.get_or_init(|| {
                     client
                         .serialize_packet(&bedrock_actor_spawn_packet(entity.as_ref(), true))
                         .ok()
                 });
-                drop(native_free);
-                if let Some(packet) = packet {
-                    if !bedrock_conn_observed && client.belongs_to_server(server) {
-                        client.try_enqueue_play_packet_unobserved(packet.clone());
-                    } else {
-                        client.try_enqueue_packet_data_unobserved(packet.clone());
+                let packet = packet.as_ref()?;
+                if !bedrock_conn_observed && client.belongs_to_server(server) {
+                    // AddActor already includes metadata. Unmounted, stationary
+                    // arrows have no motion, equipment or links to send afterwards.
+                    let stationary = base.velocity.load().length_squared() <= 1e-4;
+                    drop(native_free);
+                    client.try_enqueue_play_packet_unobserved(packet.clone());
+                    if stationary {
+                        return Some(ArrowPairing::Complete);
                     }
+                } else {
+                    drop(native_free);
+                    client.try_enqueue_packet_data_unobserved(packet.clone());
                 }
-                true
+                Some(ArrowPairing::SpawnOnly)
             }
             ClientPlatform::Java(client)
                 if client.version.load() == CURRENT_MC_VERSION
                     && !server.plugin_manager.has_handlers::<PacketSentEvent>()
-                    && (java_spawn.is_some() || Self::has_no_actor_links(base)) =>
+                    && (cached.java.is_some()
+                        || cached.stationary_java.get().is_some()
+                        || Self::has_no_actor_links(base)) =>
             {
-                let packets = java_spawn.get_or_insert_with(|| {
+                if base.velocity.load().length_squared() <= 1e-4
+                    && TrackedEntity::attached_java_viewer(player, client, server)
+                {
+                    // Reserve the complete sequence once per viewer, preserving
+                    // spawn, projectile metadata and non-default entity data order.
+                    let packets = cached
+                        .stationary_java
+                        .get_or_init(|| {
+                            TrackedEntity::encode_restored_java_actor(entity.as_ref(), None)
+                        })
+                        .as_deref()?;
+                    drop(native_free);
+                    client.try_enqueue_current_packet_batch(packets);
+                    return Some(ArrowPairing::Complete);
+                }
+                let packets = cached.java.get_or_insert_with(|| {
                     base.java_initial_spawn_packets(entity.java_spawn_metadata(CURRENT_MC_VERSION))
                 });
                 drop(native_free);
@@ -2634,9 +2668,9 @@ impl EntityTracker {
                     }
                     [None, None] => {}
                 }
-                true
+                Some(ArrowPairing::SpawnOnly)
             }
-            _ => false,
+            _ => None,
         }
     }
 
@@ -3818,6 +3852,75 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn stationary_arrow_batches_match_pairing_order_and_respect_motion()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::net::bedrock::mixed_block_session;
+
+        let folder = tempfile::tempdir()?;
+        let (server, world, [bedrock, java], bedrock_client) = mixed_block_session(&folder).await;
+        let client = java.client.java().ok_or("expected a Java viewer")?;
+        client.set_player(java.clone());
+        client.version.store(CURRENT_MC_VERSION);
+        let actor = crate::entity::r#type::from_type(
+            &EntityType::ARROW,
+            Vector3::new(10.5, 100.0, 10.5),
+            &world,
+            Uuid::new_v4(),
+        );
+        let base = actor.get_entity();
+        base.set_has_no_gravity(true);
+        let tracked = EntityTracker::new_tracked_entity(&actor);
+        let mut expected = base
+            .java_initial_spawn_packets(actor.java_spawn_metadata(CURRENT_MC_VERSION))
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>();
+        expected.push(
+            tracked
+                .encode_pairing_java_metadata()
+                .ok_or("missing no-gravity flag")?,
+        );
+        let spawn = |player: &Player, observed, cache: &mut ArrowSpawnPackets| {
+            EntityTracker::enqueue_shared_arrow_spawn(&actor, player, &server, observed, cache)
+        };
+        let mut cache = ArrowSpawnPackets::default();
+        let before = client.pending_bytes.load(Relaxed);
+        for _ in 0..2 {
+            assert_eq!(
+                spawn(&java, false, &mut cache),
+                Some(ArrowPairing::Complete)
+            );
+            assert_eq!(cache.stationary_java.get(), Some(&Some(expected.clone())));
+        }
+        assert_eq!(
+            client.pending_bytes.load(Relaxed) - before,
+            2 * expected.iter().map(Bytes::len).sum::<usize>()
+        );
+        assert_eq!(
+            spawn(&bedrock, false, &mut cache),
+            Some(ArrowPairing::Complete)
+        );
+        assert_eq!(
+            spawn(&bedrock, true, &mut cache),
+            Some(ArrowPairing::SpawnOnly)
+        );
+        base.velocity.store(Vector3::new(0.1, 0.0, 0.0));
+        let mut moving = ArrowSpawnPackets::default();
+        for viewer in [&java, &bedrock] {
+            assert_eq!(
+                spawn(viewer, false, &mut moving),
+                Some(ArrowPairing::SpawnOnly)
+            );
+        }
+        assert!(moving.stationary_java.get().is_none());
+        client.clear_player();
+        world.players.store(Arc::default());
+        bedrock_client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn late_packet_observers_invalidate_shared_arrow_metadata()
     -> Result<(), Box<dyn std::error::Error>> {
         use crate::net::bedrock::mixed_block_session;
@@ -3846,6 +3949,11 @@ mod tests {
             .ok_or("missing unpublished arrow tracker")?;
         assert!(world.get_entity_by_id(base.entity_id).is_none());
         let mut cached = OnceCell::new();
+        let mut packets = ArrowSpawnPackets::default();
+        assert_eq!(
+            EntityTracker::enqueue_shared_arrow_spawn(&actor, &java, &server, false, &mut packets),
+            Some(ArrowPairing::Complete)
+        );
         let first = tracked
             .pairing_java_metadata(&java, client, Some((&server, &mut cached)))
             .ok_or("missing first metadata")?;
@@ -3858,6 +3966,12 @@ mod tests {
             .plugin_manager
             .register(Arc::new(Observer), EventPriority::Normal, false);
         base.set_has_no_gravity(false);
+        let before = client.pending_bytes.load(Relaxed);
+        assert_eq!(
+            EntityTracker::enqueue_shared_arrow_spawn(&actor, &java, &server, false, &mut packets),
+            None
+        );
+        assert_eq!(client.pending_bytes.load(Relaxed), before);
         let observed = tracked
             .pairing_java_metadata(&java, client, Some((&server, &mut cached)))
             .ok_or("missing observer-path metadata")?;
