@@ -901,16 +901,23 @@ impl EventHandler<BedrockConnectionPacketReceivedEvent> for Observer {
         event: &'a mut BedrockConnectionPacketReceivedEvent,
     ) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            let current = sculith_world::CURRENT_BEDROCK_MC_PROTOCOL;
-            let rewrite = [SRequestNetworkSettings::PACKET_ID, SLogin::PACKET_ID]
-                .contains(&event.packet_id)
-                && event.payload.get(..4) == Some((current - 1).to_be_bytes().as_slice());
-            if rewrite {
+            // The probe proposes one below its own wire version on both packets.
+            let version = event
+                .payload
+                .first_chunk::<4>()
+                .and_then(|bytes| u32::from_be_bytes(*bytes).checked_add(1))
+                .filter(|&version| sculith_world::is_native_bedrock_protocol(version))
+                .filter(|_| {
+                    [SRequestNetworkSettings::PACKET_ID, SLogin::PACKET_ID]
+                        .contains(&event.packet_id)
+                });
+            if let Some(version) = version {
                 let mut payload = event.payload.to_vec();
-                payload[..4].copy_from_slice(&current.to_be_bytes());
+                payload[..4].copy_from_slice(&version.to_be_bytes());
                 event.payload = payload.into();
             }
             if let Some(context) = self.0.upgrade() {
+                let rewrite = version.is_some();
                 context.log(format!("PROBE_BEDROCK_CONNECTION_RX connection={} protocol={} id={} rewritten={rewrite}",event.connection_id,event.protocol_version,event.packet_id));
             }
         })

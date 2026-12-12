@@ -376,14 +376,14 @@ def write_engine_settings(path, settings):
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def enable_pig_fixture(root):
-    """Enable only pigs in a freshly configured, isolated test server."""
+def enable_fixture_modules(root, modules):
+    """Install the requested content in the isolated test server only."""
     source = ROOT / "packs/sculith-vanilla/sculith-vanilla.scpack"
     destination = root / "packs" / source.name
     destination.parent.mkdir(exist_ok=True)
     shutil.copyfile(source, destination)
     with (root / "server.properties").open("a", encoding="utf-8") as config:
-        config.write("vanilla-modules=pigs\n")
+        config.write(f"vanilla-modules={modules}\n")
 
 
 def stop_server(server):
@@ -512,8 +512,19 @@ def main():
         changes[("plugins.overrides.sculith-interop-connections", "allow_unsigned")] = "true"
     write_engine_settings(root / "server.properties", changes)
     use_pigs = args.actor_picking or args.pick_events or args.tracking_events
-    if use_pigs:
-        enable_pig_fixture(root)
+    inventory = any((
+        args.creative_inventory, args.creative_events, args.inventory_requests, args.inventory_events,
+        args.legacy_inventory, args.legacy_events, args.click_events, args.item_use_events,
+        args.close_events, args.drag_events, args.craft_events, args.storage_inventory, args.storage_contention,
+    ))
+    if inventory:
+        enable_fixture_modules(root, "all")
+    else:
+        modules = ["pigs"] if use_pigs else []
+        if args.pick_events or args.picking or args.building:
+            modules.append("item.diamond_block")
+        if modules:
+            enable_fixture_modules(root, ",".join(modules))
     log = (root / "server.log").open("w")
     server = subprocess.Popen([str(server_path)], cwd=root, env=env, stdin=subprocess.PIPE, stdout=log, stderr=log, text=True)
     client = None
@@ -619,7 +630,7 @@ def main():
         if args.teleport_chunks:
             from teleport_chunks import check
             report["teleport_chunks"] = check(server, java, root)
-        if args.building or args.picking or args.actor_picking or args.pick_events or args.tracking_events or args.creative_events or args.inventory_requests or args.inventory_events or args.legacy_inventory or args.legacy_events or args.click_events or args.item_use_events or args.close_events or args.drag_events or args.craft_events or args.storage_inventory or args.storage_contention:
+        if args.building or args.picking or use_pigs or inventory:
             server.stdin.write("kill @e[type=!minecraft:player]\n")
             server.stdin.flush()
             time.sleep(.5)
@@ -648,6 +659,15 @@ def main():
             report["native_actor_picking"] = "create/reuse correct egg; reach and 64-bit ID bounds"
         if args.pick_events:
             from pick_events import check
+            # A flat world need not contain the marker used by the held-slot callbacks.
+            offset = (root / "server.log").stat().st_size
+            server.stdin.write("setblock 2 -60 2 minecraft:diamond_block\n")
+            server.stdin.write("execute if block 2 -60 2 minecraft:diamond_block run time query daytime\n")
+            server.stdin.flush()
+            deadline = time.monotonic() + 5
+            while b"The time is " not in (root / "server.log").read_bytes()[offset:]:
+                assert server.poll() is None and time.monotonic() < deadline, "missing pick event marker"
+                time.sleep(.05)
             report["pick_events"] = check(java, bedrock, root, args.bedrock_probe.resolve())
         if args.creative_events:
             from creative_events import check

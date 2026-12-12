@@ -13,7 +13,7 @@ import threading
 import time
 from uuid import uuid4
 
-from shared_resources import configure, enable_pig_fixture, stop_server, write_engine_settings
+from shared_resources import configure, enable_fixture_modules, stop_server, write_engine_settings
 
 
 CPU_QUOTA_COUNTERS = {
@@ -274,7 +274,7 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
         with properties.open("a", encoding="utf-8") as config:
             config.write("spawn-mobs=false\nspawn-monsters=false\n")
         if args.pigs:
-            enable_pig_fixture(root)
+            enable_fixture_modules(root, "pigs")
     else:
         # The benchmark also compares older binaries with legacy TOML settings.
         cfg = root / "sculith.toml"

@@ -3,6 +3,7 @@
 import json
 import struct
 import subprocess
+import time
 
 from shared_resources import Java, PACKETS, ROOT, varint
 
@@ -66,7 +67,9 @@ class PickJava(Java):
     def wait_state(self, selected, count):
         selection = False
         expected = {36: ("diamond_block", count)}
+        deadline = time.monotonic() + 8
         for _ in range(8192):
+            assert time.monotonic() < deadline, ("missing Java pick correction", selected, self.selected, self.contents)
             id_, fields = self.event()
             if id_ == CB["set_held_slot"]:
                 actual = self.selected

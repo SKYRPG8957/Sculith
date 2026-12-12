@@ -50,6 +50,10 @@ def connections(java_port, native_port, root, probe):
     result = subprocess.run([str(probe), f"http://127.0.0.1:{native_port}", "--connection-probe"], capture_output=True, text=True, timeout=30)
     (root / "connection-probe-native.log").write_text(result.stdout + result.stderr)
     assert result.returncode == 0, result.stdout + result.stderr
+    proposal = re.search(r"changed proposal (\d+) reached current play", result.stdout)
+    assert proposal, result.stdout
+    protocol = int(proposal[1]) + 1
+    assert protocol in (2225, 2259), protocol
     rows = (root / "server.log").read_text().splitlines()
     for state in ["HandShake", "Status", "Login", "Config"]:
         assert any("PROBE_JAVA_CONNECTION_RX" in row and f"state={state}" in row for row in rows), state
@@ -61,6 +65,9 @@ def connections(java_port, native_port, root, probe):
         if "PROBE_BEDROCK_CONNECTION_RX" in row and "rewritten=true" in row:
             conn, id_ = re.search(r"connection=(\d+).* id=(\d+)", row).groups()
             rewritten.setdefault(conn, set()).add(int(id_))
-    assert any(ids == {193, 1} for ids in rewritten.values()), rewritten
-    assert any("PROBE_BEDROCK_CONNECTION_TX" in row and "protocol=2225 id=143" in row for row in rows)
+    assert any(
+        ids == {193, 1}
+        and any(f"PROBE_BEDROCK_CONNECTION_TX connection={conn} protocol={protocol} id=143 " in row for row in rows)
+        for conn, ids in rewritten.items()
+    ), rewritten
     return "Java handshake/status/login/config; status replacement via cancellation and extras; native network-settings/login observers and proposal rewrite before admission"
