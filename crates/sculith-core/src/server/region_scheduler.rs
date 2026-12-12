@@ -38,11 +38,12 @@ impl TickDeadline {
     }
 }
 
-/// Each recovered step still needs a fresh ownership permit. Limit both the
-/// age of a missed start and the number of consecutive overdue dispatches.
+/// Each recovered step still needs a fresh ownership permit. Limit the age
+/// of a missed start and how long a clock can stay late without catching up.
 #[derive(Default)]
 pub(super) struct TickRecovery {
     previous_period: Duration,
+    progress_mark: Duration,
     remaining: u8,
 }
 
@@ -60,19 +61,33 @@ impl TickRecovery {
         let previous = std::mem::replace(&mut self.previous_period, period);
         if late < period {
             self.remaining = Self::MAX_STEPS;
+            self.progress_mark = Duration::ZERO;
             return due + period;
         }
         if previous == period
-            && self.remaining > 0
+            && !period.is_zero()
             && late <= Self::MAX_LAG
             && late <= period.saturating_mul(u32::from(Self::MAX_STEPS))
         {
-            self.remaining -= 1;
-            return due + period;
+            if self.remaining == Self::MAX_STEPS {
+                self.progress_mark = late;
+            }
+            // Each full period recovered from the initial backlog earns one
+            // step. The mark only decreases, even if the clock falls behind
+            // again. At most MAX_STEPS - 1 extra starts are possible.
+            if self.progress_mark.saturating_sub(late) >= period {
+                self.progress_mark -= period;
+                return due + period;
+            }
+            if self.remaining > 0 {
+                self.remaining -= 1;
+                return due + period;
+            }
         }
         // A new owner, a new rate, or sustained overload starts from the
         // next aligned boundary. Only an on-time step restores the budget.
         self.remaining = 0;
+        self.progress_mark = Duration::ZERO;
         next_future_deadline(due, now, period)
     }
 }
@@ -266,6 +281,76 @@ mod tests {
         assert_eq!(peer.load(Ordering::Relaxed), 2);
         release.send(()).unwrap();
         assert_eq!(observed.recv_timeout(Duration::from_secs(2)).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_shrinking_backlog_keeps_its_last_scheduled_steps() {
+        // Start lateness from two 100-player movement traces, in milliseconds.
+        for trace in [
+            [334, 339, 321, 290, 259, 225, 187, 151, 128, 97, 65],
+            [330, 325, 300, 271, 241, 229, 209, 175, 150, 129, 108],
+        ] {
+            let start = Instant::now();
+            let period = Duration::from_millis(50);
+            let mut recovery = TickRecovery::default();
+            let mut due = recovery.advance(start, start, period);
+            for lag in trace {
+                let next = recovery.advance(due, due + Duration::from_millis(lag), period);
+                assert_eq!(next, due + period);
+                due = next;
+            }
+            assert_eq!(recovery.advance(due, due, period), due + period);
+        }
+    }
+
+    #[test]
+    fn repeated_swings_cannot_refund_the_same_period_twice() {
+        let start = Instant::now();
+        let period = Duration::from_millis(50);
+        let mut recovery = TickRecovery::default();
+        let mut due = recovery.advance(start, start, period);
+        for lag in [4, 3, 4, 3, 4, 3, 4, 3, 4, 3, 4] {
+            let next = recovery.advance(due, due + period * lag, period);
+            assert_eq!(next, due + period);
+            due = next;
+        }
+        assert_eq!(
+            recovery.advance(due, due + period * 3, period),
+            due + period * 4
+        );
+        // Dropping a period after reanchoring cannot revive an exhausted clock.
+        due += period * 4;
+        assert_eq!(
+            recovery.advance(due, due + period, period),
+            due + period * 2
+        );
+    }
+
+    #[test]
+    fn progress_cannot_extend_the_age_limit_or_run_forever() {
+        let start = Instant::now();
+        for period in [Duration::from_millis(50), Duration::from_millis(10)] {
+            let mut recovery = TickRecovery::default();
+            let mut due = recovery.advance(start, start, period);
+            let limit = u32::from(TickRecovery::MAX_STEPS);
+            for lag in std::iter::repeat_n(limit, usize::from(TickRecovery::MAX_STEPS))
+                .chain((1..limit).rev())
+            {
+                let next = recovery.advance(due, due + period * lag, period);
+                assert_eq!(next, due + period);
+                due = next;
+            }
+            assert_eq!(
+                recovery.advance(due, due + period, period),
+                due + period * 2
+            );
+            due = recovery.advance(due + period * 2, due + period * 2, period);
+            let stale = due + period * limit + Duration::from_nanos(1);
+            assert_eq!(
+                recovery.advance(due, stale, period),
+                due + period * (limit + 1)
+            );
+        }
     }
 
     #[test]

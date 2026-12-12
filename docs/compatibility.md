@@ -87,10 +87,12 @@ your action bar and `/tps false` to hide them. Check frame rate in the game
 client when investigating visible stutter.
 
 At 20 TPS a tick starts every 50 ms. An independently scheduled world or
-region can catch up after a brief stall. It runs one step at a time, up to
-10 consecutive overdue starts within 500 ms of their deadlines. A longer
-stall skips missed starts and keeps the original cadence. Regions that have
-merged or split wait for overlapping work to finish before resuming.
+region can catch up after a brief stall. It runs one step at a time and
+allows 10 overdue starts. Each full tick of delay it recovers from the
+initial backlog earns one extra start, up to 19 overdue starts in total.
+The same improvement counts only once. A delay beyond 500 ms or 10 tick
+periods, whichever is shorter, skips missed starts and keeps the original
+cadence. Regions that merge or split wait for overlapping work to finish.
 
 Set `RUST_LOG=info,sculith::benchmark=trace` for a short diagnostic run.
 `SCULITH_BENCH_WORLD_LATE` records world dispatches at least one full tick
