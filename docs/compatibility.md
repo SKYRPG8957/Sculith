@@ -29,7 +29,7 @@ Player saves are keyed by profile UUID. Joining from another edition with the sa
 | Advancement progress | Shared | Shared | With advancement saving enabled, progress is stored by player UUID after logout and restored on reconnect or restart. |
 | Command completion | Supported | Supported | Both editions receive permitted commands. Bedrock advertises complete lists for supported registries, refreshes pack entries after reload, suggests saved score holders from the player's current world, and offers every built-in advancement criterion, `/execute align` axis combination, and named color for `/team` and `/waypoint`. Java resolves nested suggestions in the command's target world and offers criteria for the selected advancement. |
 | Placed command blocks | Shared | Shared | Creative operators can edit the command, mode, conditions, redstone requirement, and output tracking. Bedrock editors can set the delay for impulse, repeating, and chain blocks. Repeating blocks also support execution on the first active tick. Java edits retain timing settings. Active repeating blocks run once per game tick at the default timing. |
-| Livestock variants | Projected | Native | Cows, pigs and chickens use the shared climate and sound variants. Enable chickens with `entity.chicken` or the full pack. |
+| Livestock variants | Projected | Native | Enable `cows`, `pigs` or `entity.chicken` individually or use the full pack. Both editions share climate and sound variants. |
 | Actor IDs | Projected | Native | Bedrock receives namespaced IDs, including edition-specific names for evokers, zombie pigmen and tropical fish. Spectral arrows use the Bedrock arrow model. |
 | Shared resource packs | Native | Projected | Mapped PNG textures, bitmap fonts, Ogg sounds, and static cuboid models compile from one Bedrock pack for both editions. |
 | Shared forms | Native in 1.26.63 | Native dialogs from 1.21.6 | Simple, modal, and custom forms share response types. Java uses the dialog controls supported by its client version. |
@@ -62,7 +62,7 @@ An operator with permission level 2 can attach a Bedrock player's camera to
 their own player or a live entity the client is tracking in the same world.
 
 ```text
-/camera @s attach_to_entity @e[type=minecraft:pig,limit=1]
+/camera @s attach_to_entity @e[type=minecraft:zombie,limit=1]
 /camera @s detach_from_entity
 /camera @s clear
 ```

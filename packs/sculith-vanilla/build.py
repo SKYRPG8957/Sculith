@@ -38,6 +38,10 @@ def catalogue():
     items = sorted(read(ASSETS / "items.json"))
     entities = sorted(read(ASSETS / "entities.json"))
     modules = [
+        dict(id="pigs", entities=["pig"],
+             items=["pig_spawn_egg", "porkchop", "cooked_porkchop"]),
+        dict(id="cows", entities=["cow"],
+             items=["cow_spawn_egg", "beef", "cooked_beef", "leather"]),
         dict(id="magma_cube", entities=["magma_cube"],
              items=["magma_cube_spawn_egg", "magma_cream"]),
         dict(id="villagers", entities=["villager"], items=["villager_spawn_egg"]),

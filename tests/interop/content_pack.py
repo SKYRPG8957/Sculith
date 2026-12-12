@@ -65,6 +65,10 @@ def verify(server, folder):
     installed.parent.mkdir()
     shutil.copyfile(SOURCE, installed)
     assert check(server, folder, "none") == base
+    assert check(server, folder, "pigs") == (base[0] + 1, base[1] + 3, {"pigs"})
+    assert check(server, folder, "cows") == (base[0] + 1, base[1] + 4, {"cows"})
+    assert check(server, folder, "pigs,cows") == (base[0] + 2, base[1] + 7, {"pigs", "cows"})
+    assert check(server, folder, "entity.pig,item.leather") == (base[0] + 1, base[1] + 1, set())
     cube = check(server, folder, "magma_cube")
     assert cube == (base[0] + 1, base[1] + 2, {"magma_cube"})
     people = check(server, folder, "villagers")
@@ -75,6 +79,7 @@ def verify(server, folder):
     assert mixed[2] == cube[2] | trade[2]
     assert check(server, folder, "entity.fox,item.diamond") == (base[0] + 1, base[1] + 1, set())
     full = check(server, folder, "all")
+    assert {"pigs", "cows"} <= full[2]
     assert full == check(server, folder, None)
     for index, registry in enumerate(("entities", "items")):
         assert full[index] == len(json.loads((ROOT / f"assets/{registry}.json").read_bytes()))

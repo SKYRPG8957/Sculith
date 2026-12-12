@@ -4,6 +4,29 @@ SCULITH-PACK/1
   "registry": "26.3",
   "modules": [
     {
+      "id": "pigs",
+      "entities": [
+        "pig"
+      ],
+      "items": [
+        "pig_spawn_egg",
+        "porkchop",
+        "cooked_porkchop"
+      ]
+    },
+    {
+      "id": "cows",
+      "entities": [
+        "cow"
+      ],
+      "items": [
+        "cow_spawn_egg",
+        "beef",
+        "cooked_beef",
+        "leather"
+      ]
+    },
+    {
       "id": "magma_cube",
       "entities": [
         "magma_cube"

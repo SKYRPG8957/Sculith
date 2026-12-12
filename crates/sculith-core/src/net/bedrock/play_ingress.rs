@@ -3817,8 +3817,9 @@ pub(super) mod tests {
         };
 
         let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
         let (_server, world, [bedrock, java], bedrock_client) =
-            mixed_block_session(&directory).await;
+            mixed_content_session(&directory, "pigs").await;
         let block = BlockPos::new(14, 101, 8);
         let pig = crate::entity::r#type::from_type(
             &EntityType::PIG,
@@ -3995,8 +3996,9 @@ pub(super) mod tests {
         use std::{io::Error, num::NonZero, sync::PoisonError};
 
         let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
         let (_server, world, [bedrock, java], bedrock_client) =
-            mixed_block_session(&directory).await;
+            mixed_content_session(&directory, "pigs").await;
         java.client
             .java()
             .ok_or_else(|| Error::other("missing Java viewer"))?
@@ -4164,8 +4166,9 @@ pub(super) mod tests {
         use std::{io::Error, num::NonZero, sync::PoisonError};
 
         let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
         let (server, world, [_bedrock, java], bedrock_client) =
-            mixed_block_session(&directory).await;
+            mixed_content_session(&directory, "pigs").await;
         let client = java.client.java().ok_or("missing Java viewer")?;
         let accepted = Vector2::new(0, 0);
         let vetoed = Vector2::new(1, 0);
@@ -5077,9 +5080,10 @@ pub(super) mod tests {
         clippy::too_many_lines,
         reason = "keeps each ownership transition in one session"
     )]
-    async fn pending_input_follows_a_merge_split_and_player_crossing() {
-        let directory = tempfile::tempdir().unwrap();
-        let (server, world, player, client) = play_input_session(&directory).await;
+    async fn pending_input_follows_a_merge_split_and_player_crossing() -> std::io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
+        let (server, world, player, client) = play_content_session(&directory, "pigs").await;
         let west = Vector2::new(0, 0);
         let east = Vector2::new(32, 0);
         // Preload the bridge fixture so generation cannot interrupt an input
@@ -5229,6 +5233,7 @@ pub(super) mod tests {
         world.players.store(Arc::default());
         client.close().await;
         world.level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

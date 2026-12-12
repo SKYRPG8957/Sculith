@@ -13,7 +13,7 @@ import threading
 import time
 from uuid import uuid4
 
-from shared_resources import configure, stop_server, write_engine_settings
+from shared_resources import configure, enable_pig_fixture, stop_server, write_engine_settings
 
 
 CPU_QUOTA_COUNTERS = {
@@ -199,7 +199,7 @@ parser.add_argument("--client", type=Path, required=True, help="built cmd/burst 
 parser.add_argument("--rpg", type=Path, required=True)
 parser.add_argument("--players", type=int, default=100)
 parser.add_argument("--play", type=int, default=60)
-parser.add_argument("--pigs", type=int, default=64)
+parser.add_argument("--pigs", type=int, default=0, help="load the pigs module and summon this many pigs (default 0)")
 parser.add_argument("--port", type=int, default=19132)
 parser.add_argument("--rpg-smoke", action="store_true")
 parser.add_argument("--terrain-smoke", action="store_true")
@@ -273,6 +273,8 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
         write_engine_settings(properties, changes)
         with properties.open("a", encoding="utf-8") as config:
             config.write("spawn-mobs=false\nspawn-monsters=false\n")
+        if args.pigs:
+            enable_pig_fixture(root)
     else:
         # The benchmark also compares older binaries with legacy TOML settings.
         cfg = root / "sculith.toml"
@@ -511,7 +513,8 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
                 "every_viewer_matched_at_least_95_percent_of_peer_inputs": report.get("minimum_matched_peer_inputs_percent",0)>=95,
                 "no_viewer_motion_gap_above_250_ms": report["per_viewer_max_motion_gap"].get("max_ms",float("inf"))<=250,
                 "everyone_saw_three_world_edits": report["viewers_receiving_three_markers"]==args.players,
-                "everyone_saw_a_mob": args.pigs==0 or report["viewers_receiving_pigs"]==args.players,
+                "pig_summons_confirmed": setup["pig_summon_replies"] == args.pigs,
+                "expected_pig_viewers": report["viewers_receiving_pigs"] == (args.players if args.pigs else 0),
                 "everyone_received_rpg_reply": report["rpg_replies"]==args.players,
                 "tick_p95_within_50_ms_during_join_and_play": all(v is not None and v<=50 for v in report["tick_summary"].values()),
                 "remote_motion_p95_within_150_ms_for_every_viewer": report["per_viewer_motion_p95"].get("max_ms",float("inf"))<=150,

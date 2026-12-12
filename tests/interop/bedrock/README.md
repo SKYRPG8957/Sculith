@@ -220,17 +220,19 @@ optimized server, a stopped flat world and the Sculith RPG Wasm example.
 (cd tests/interop/bedrock && go build -mod=readonly -o /tmp/sculith-burst ./cmd/burst)
 python3 tests/interop/bedrock_burst.py --server /path/to/sculith \
   --world /path/to/stopped-flat-world --client /tmp/sculith-burst \
-  --rpg /path/to/sculith_rpg.wasm --players 100 --play 60 --pigs 64 \
+  --rpg /path/to/sculith_rpg.wasm --players 100 --play 60 \
   --port 19195 --arrow-wave 1024 --output /tmp/sculith-arrows-1024.json
 ```
 
 The harness copies the world and drives clients at 20 inputs per second on
-loopback. Natural spawning is disabled before the first login. The harness
-summons the requested pigs with AI enabled and damage disabled, then changes
-three floor blocks so the edits cannot trap the pigs. Bows, arrows and pigs
-are available without Sculith Vanilla. Check `server_content` for the module
-list at startup. Compare `pigs_requested` with `pig_summon_replies` to see how
-many summons the server confirmed during setup.
+loopback. Natural spawning is disabled before the first login. The default
+uses the base engine with no summoned pigs. Bows and arrows work in this mode.
+
+For a separate mob workload, pass `--pigs 64`. The harness installs the pack
+in the temporary server, enables only `pigs` and summons 64 invulnerable pigs
+with AI enabled. It checks the server replies and the viewers that saw pigs.
+Record `server_content` and `pigs_requested` alongside the timings. Compare
+runs with the same mob count and module selection.
 
 At view distance 16, the Bedrock client
 checks all 797 columns in the published circle. Extra columns outside the

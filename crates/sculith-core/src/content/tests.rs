@@ -24,6 +24,8 @@ fn absent_none_auto_and_required_pack_survive_restart() -> io::Result<()> {
     let base = Content::load(&packs, "auto")?;
     assert!(base.item(&Item::BOW) && base.item(&Item::SHIELD));
     assert!(base.entity(&EntityType::ZOMBIE) && base.entity(&EntityType::ARROW));
+    assert!(base.item(&Item::ARROW));
+    assert!(!base.entity(&EntityType::PIG) && !base.entity(&EntityType::COW));
     assert!(!base.entity(&EntityType::MAGMA_CUBE) && !base.entity(&EntityType::VILLAGER));
     assert!(!base.item(&Item::TRIDENT) && !base.villager_trading);
     assert!(Content::load(&packs, "all").is_err());
@@ -33,6 +35,46 @@ fn absent_none_auto_and_required_pack_survive_restart() -> io::Result<()> {
     assert!(!Content::load(&packs, "none")?.entity(&EntityType::VILLAGER));
     std::fs::remove_file(packs.join(FILE))?;
     assert_eq!(Content::load(&packs, "auto")?.to_string(), base.to_string());
+    Ok(())
+}
+
+#[test]
+fn livestock_modules_select_animals_eggs_and_drops_independently() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    install_for_test(&root)?;
+    let packs = root.path().join("packs");
+    for (mode, pigs, cows) in [
+        ("none", false, false),
+        ("magma_cube", false, false),
+        ("pigs", true, false),
+        ("cows", false, true),
+        ("cows,pigs", true, true),
+        ("auto", true, true),
+        ("all", true, true),
+    ] {
+        let content = Content::load(&packs, mode)?;
+        assert_eq!(content.entity(&EntityType::PIG), pigs, "{mode}");
+        assert_eq!(content.entity(&EntityType::COW), cows, "{mode}");
+        for item in [
+            &Item::PIG_SPAWN_EGG,
+            &Item::PORKCHOP,
+            &Item::COOKED_PORKCHOP,
+        ] {
+            assert_eq!(content.item(item), pigs, "{mode} {}", item.registry_key);
+        }
+        for item in [
+            &Item::COW_SPAWN_EGG,
+            &Item::BEEF,
+            &Item::COOKED_BEEF,
+            &Item::LEATHER,
+        ] {
+            assert_eq!(content.item(item), cows, "{mode} {}", item.registry_key);
+        }
+        assert!(content.entity(&EntityType::ARROW) && content.item(&Item::ARROW));
+    }
+    let single = Content::parse(DISTRIBUTION, "entity.pig,item.leather")?;
+    assert!(single.entity(&EntityType::PIG) && single.item(&Item::LEATHER));
+    assert!(!single.entity(&EntityType::COW) && !single.item(&Item::PIG_SPAWN_EGG));
     Ok(())
 }
 
@@ -118,9 +160,56 @@ fn an_inactive_passenger_parks_the_vehicle_without_dropping_its_data() -> io::Re
     dropped.put_compound("Item", item);
     assert!(!Content::base().can_restore(&cart));
     assert!(!Content::base().can_restore(&dropped));
-    let profile = Content::parse(DISTRIBUTION, "magma_cube,tridents")?;
+    assert!(!Content::parse(DISTRIBUTION, "pigs")?.can_restore(&cart));
+    assert!(!Content::parse(DISTRIBUTION, "magma_cube")?.can_restore(&cart));
+    let profile = Content::parse(DISTRIBUTION, "pigs,magma_cube,tridents")?;
     assert!(profile.can_restore(&cart));
     assert!(profile.can_restore(&dropped));
+    Ok(())
+}
+
+#[tokio::test]
+async fn livestock_selection_filters_world_spawns_and_creative_eggs() -> io::Result<()> {
+    use crate::entity::r#type::from_type;
+    use crate::net::bedrock::mixed_content_session;
+    use sculith_data::item_stack::ItemStack;
+    use sculith_util::{GameMode, math::vector3::Vector3};
+    use std::sync::Arc;
+    use uuid::Uuid;
+
+    for (selection, pigs, cows) in [
+        ("none", false, false),
+        ("pigs", true, false),
+        ("cows", false, true),
+        ("all", true, true),
+    ] {
+        let root = tempfile::tempdir()?;
+        install_for_test(&root)?;
+        let (_server, world, players, client) = mixed_content_session(&root, selection).await;
+        let pos = Vector3::new(11.0, 100.0, 10.5);
+        for (kind, egg, enabled) in [
+            (&EntityType::PIG, &Item::PIG_SPAWN_EGG, pigs),
+            (&EntityType::COW, &Item::COW_SPAWN_EGG, cows),
+        ] {
+            let actor = from_type(kind, pos, &world, Uuid::new_v4());
+            let id = actor.get_entity().entity_id;
+            assert_eq!(world.spawn_entity(actor), enabled, "{selection}");
+            assert_eq!(world.get_entity_by_id(id).is_some(), enabled);
+            for player in &players {
+                let old = player.gamemode.load();
+                player.gamemode.store(GameMode::Creative);
+                assert_eq!(
+                    player.allow_creative_change(36, &ItemStack::new(1, egg)),
+                    enabled,
+                    "{selection}"
+                );
+                player.gamemode.store(old);
+            }
+        }
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+    }
     Ok(())
 }
 

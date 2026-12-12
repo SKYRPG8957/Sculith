@@ -376,6 +376,16 @@ def write_engine_settings(path, settings):
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def enable_pig_fixture(root):
+    """Enable only pigs in a freshly configured, isolated test server."""
+    source = ROOT / "packs/sculith-vanilla/sculith-vanilla.scpack"
+    destination = root / "packs" / source.name
+    destination.parent.mkdir(exist_ok=True)
+    shutil.copyfile(source, destination)
+    with (root / "server.properties").open("a", encoding="utf-8") as config:
+        config.write("vanilla-modules=pigs\n")
+
+
 def stop_server(server):
     if server.poll() is None:
         try:
@@ -501,6 +511,9 @@ def main():
     if args.connections_plugin:
         changes[("plugins.overrides.sculith-interop-connections", "allow_unsigned")] = "true"
     write_engine_settings(root / "server.properties", changes)
+    use_pigs = args.actor_picking or args.pick_events or args.tracking_events
+    if use_pigs:
+        enable_pig_fixture(root)
     log = (root / "server.log").open("w")
     server = subprocess.Popen([str(server_path)], cwd=root, env=env, stdin=subprocess.PIPE, stdout=log, stderr=log, text=True)
     client = None
@@ -622,7 +635,7 @@ def main():
             (root / "picking.log").write_text(result.stdout + result.stderr)
             assert result.returncode == 0, result.stdout + result.stderr
             report["native_picking"] = "new and existing items; hotbar selection; inventory preserved"
-        if args.actor_picking or args.pick_events or args.tracking_events:
+        if use_pigs:
             for x in [1, 12]:
                 server.stdin.write(f'summon minecraft:pig {x} -60 2 {{NoAI:1b}}\n')
             server.stdin.flush()
