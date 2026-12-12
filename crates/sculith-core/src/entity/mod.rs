@@ -3278,6 +3278,8 @@ impl Entity {
             std::ops::ControlFlow::Continue(())
         });
 
+        // Keep BlockPos::iterate order for effects that depend on earlier contacts.
+        non_air.sort_unstable_by_key(|(pos, _)| (pos.0.z, pos.0.y, pos.0.x));
         for (pos, id) in non_air {
             let (block, state) = BlockState::from_id_with_block(id);
             let check_suffocation = !suffocating && state.is_suffocating();
@@ -3396,6 +3398,9 @@ impl Entity {
             std::ops::ControlFlow::Continue(())
         });
 
+        // Shallow currents scale with the maximum immersion seen so far.
+        // Keep x/y/z order even when the scan crosses a chunk boundary.
+        fluid_blocks.sort_unstable_by_key(|(pos, _)| (pos.0.x, pos.0.y, pos.0.z));
         for (pos, id) in fluid_blocks {
             let (fluid, state) = World::fluid_state_from_block_state(id);
             let surface_y =
@@ -7235,6 +7240,53 @@ mod velocity_sync_tests {
 
         world.players.store(Arc::default());
         client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+    #[tokio::test]
+    async fn mixed_depth_current_has_the_same_direction_across_chunk_boundaries() -> TestResult {
+        use crate::entity::EntityBase;
+        use sculith_data::{Block, block_properties::WaterLikeProperties};
+        use sculith_util::math::{position::BlockPos, vector2::Vector2};
+
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        for cx in [0, 1] {
+            world
+                .level
+                .loaded_chunks
+                .entry(Vector2::new(cx, 0))
+                .or_insert_with(|| sculith_world::chunk::ChunkData::empty_sync(cx, 0));
+        }
+        let sample = |x: i32| {
+            let shallow = WaterLikeProperties { level: 5 }.to_state_id(&Block::WATER);
+            let deep = Block::WATER.default_state.id;
+            // The footprint touches two diagonal water columns with perpendicular currents.
+            for (dx, z, state) in [
+                (-2, 5, deep),
+                (-1, 5, shallow),
+                (0, 4, deep),
+                (0, 3, shallow),
+            ] {
+                world.set_block_state(
+                    &BlockPos::new(x + dx, 64, z),
+                    state,
+                    sculith_world::world::BlockFlags::empty(),
+                );
+            }
+            let cow = crate::entity::passive::cow::CowEntity::new(Entity::new(
+                world.clone(),
+                Vector3::new(f64::from(x), 64.0, 5.0),
+                &EntityType::COW,
+            ));
+            let entity = cow.get_entity();
+            entity.update_fluid_interaction(cow.as_ref());
+            entity.velocity.load()
+        };
+        let inside = sample(5);
+        let boundary = sample(16);
+        assert!(inside.x > 0.0 && inside.z < 0.0, "{inside:?}");
+        assert_eq!(inside, boundary);
         world.level.shutdown().await;
         Ok(())
     }
