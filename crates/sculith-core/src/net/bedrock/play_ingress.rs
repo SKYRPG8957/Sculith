@@ -5260,60 +5260,31 @@ pub(super) mod tests {
             .watched_section
             .store(Cylindrical::new(origin, radius));
         client.set_player(player.clone());
-        let sender = || {
-            player
-                .chunk_sender
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-        };
-
-        let revision = client.begin_chunk_view();
-        assert!(!client.chunk_view_published());
-        {
-            let mut sender = sender();
-            sender.enqueue_chunk(origin);
-            sender.enqueue_chunk(lut_corner)
-        };
-        assert!(player.tick_bedrock_chunk_delivery(&world, &client, None, None));
-        {
-            let sender = sender();
-            assert!(!sender.has_pending_bedrock_delivery());
-            assert!(sender.pending_chunks.contains(&origin))
-        };
-
-        // Hold terrain credit so the worker cannot return the dispatch to the
-        // retry queue before we inspect the published view.
         let window = super::super::TERRAIN_SEND_WINDOW_BYTES;
+        // Fill the send window to keep the worker from retiring its dispatch
+        // until the test has checked which columns the published view admits.
         client.pending_bytes.fetch_add(window, AcqRel);
-        client.publish_chunk_view(revision);
-        player.tick_bedrock_chunk_delivery(&world, &client, None, None);
-        {
-            let sender = sender();
-            assert!(sender.has_pending_bedrock_delivery());
-            assert!(sender.is_chunk_sent(&origin));
-            assert!(!sender.is_chunk_ready(&origin));
-            assert!(!sender.is_chunk_sent(&lut_corner))
-        };
-
-        // The loopback fixture has no reliable data channel. Once credit is
-        // available, the in-flight origin must be deferred, never marked ready.
+        verify_unpublished_delivery_gating(&world, &player, &client, origin, lut_corner);
         client.pending_bytes.fetch_sub(window, AcqRel);
+
+        // This loopback peer has no reliable channel. Once credit returns the
+        // dispatch must be deferred, leaving the origin eligible for retry.
         tokio::time::timeout(Duration::from_secs(3), client.await_tasks()).await?;
-        {
-            let mut sender = sender();
-            assert!(!sender.has_pending_bedrock_delivery());
-            assert!(!sender.is_chunk_sent(&origin));
-            assert!(sender.pending_chunks.contains(&origin));
-            assert!(!sender.is_chunk_sent(&lut_corner));
-            sender.reset()
-        };
+        verify_deferred_retry(&player, origin, lut_corner);
 
         // Dropping the outbound channel causes queue_bedrock_view to fail, so
         // update_position must leave the view unpublished and enqueue nothing.
         drop(client.outgoing_packet_queue_recv.lock().await.take());
         crate::world::chunker::update_position(&player);
         assert!(!client.chunk_view_published());
-        assert!(sender().pending_chunks.is_empty());
+        assert!(
+            player
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pending_chunks
+                .is_empty()
+        );
 
         client.clear_player();
         player.clean_up_chunk_tickets(&world.level);
@@ -5321,5 +5292,52 @@ pub(super) mod tests {
         client.close().await;
         world.level.shutdown().await;
         Ok(())
+    }
+
+    fn verify_unpublished_delivery_gating(
+        world: &Arc<World>,
+        player: &Arc<Player>,
+        client: &Arc<BedrockClient>,
+        origin: Vector2<i32>,
+        lut_corner: Vector2<i32>,
+    ) {
+        let revision = client.begin_chunk_view();
+        assert!(!client.chunk_view_published());
+        let sender = || {
+            player
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        let mut initial = sender();
+        initial.enqueue_chunk(origin);
+        initial.enqueue_chunk(lut_corner);
+        drop(initial);
+
+        assert!(player.tick_bedrock_chunk_delivery(world, client, None, None));
+        let before = sender();
+        assert!(!before.has_pending_bedrock_delivery());
+        assert!(before.pending_chunks.contains(&origin));
+        drop(before);
+
+        client.publish_chunk_view(revision);
+        player.tick_bedrock_chunk_delivery(world, client, None, None);
+        let dispatched = sender();
+        assert!(dispatched.has_pending_bedrock_delivery());
+        assert!(dispatched.is_chunk_sent(&origin));
+        assert!(!dispatched.is_chunk_ready(&origin));
+        assert!(!dispatched.is_chunk_sent(&lut_corner));
+    }
+
+    fn verify_deferred_retry(player: &Player, origin: Vector2<i32>, lut_corner: Vector2<i32>) {
+        let mut sender = player
+            .chunk_sender
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(!sender.has_pending_bedrock_delivery());
+        assert!(!sender.is_chunk_sent(&origin));
+        assert!(sender.pending_chunks.contains(&origin));
+        assert!(!sender.is_chunk_sent(&lut_corner));
+        sender.reset();
     }
 }
