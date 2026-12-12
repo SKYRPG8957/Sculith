@@ -2,7 +2,7 @@
 
 [한국어](#한국어) · [Server handbook](../../docs/README.md) · [Pack file](sculith-vanilla.scpack)
 
-Sculith starts with a small set of server building blocks, including bows, arrows, shields and zombies. Install Sculith Vanilla once and choose the content you want in `server.properties`. Both editions share the selection across all worlds. Players need no extra downloads for these rules.
+Sculith starts with a small set of server building blocks, including bows, arrows, shields, zombies, pigs and cows. Install Sculith Vanilla once and choose the content you want in `server.properties`. Both editions share the selection across all worlds. Players need no extra downloads for these rules.
 
 ## Installation
 
@@ -40,7 +40,7 @@ The catalogue covers 161 entity types and 1,658 item IDs in the current engine, 
 
 ## 한국어
 
-기본 구동기에는 활, 화살, 방패, 좀비 등 서버 제작에 필요한 기능이 들어 있습니다. 같은 실행 파일에 서버용 콘텐츠 팩을 추가하면 두 에디션과 모든 월드에 같은 선택이 적용됩니다. 게임 앱에 리소스팩을 따로 설치할 필요는 없습니다.
+기본 구동기에는 활, 화살, 방패, 좀비, 돼지, 소 등 서버 제작에 필요한 기능이 들어 있습니다. 같은 실행 파일에 서버용 콘텐츠 팩을 추가하면 두 에디션과 모든 월드에 같은 선택이 적용됩니다. 게임 앱에 리소스팩을 따로 설치할 필요는 없습니다.
 
 1. 서버를 멈추고 월드, 플레이어 데이터, 설정, 플러그인과 팩을 함께 백업하세요. 기존 월드는 복사본으로 먼저 시험하세요.
 2. 실행 파일 옆에 `packs` 폴더를 만들고 [전용 팩 파일](sculith-vanilla.scpack)을 넣으세요. 최종 경로는 `packs/sculith-vanilla.scpack`입니다.

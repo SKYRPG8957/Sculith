@@ -121,18 +121,18 @@ type run struct {
 
 func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
 
-// Match the 16-chunk send cylinder around the viewer's initial spawn position.
+// At view distance 16, Sculith publishes a circle of radius 256 blocks
+// around the spawn chunk centre. Entity watches include additional columns.
 func missingInitialTerrain(seen map[protocol.ChunkPos]struct{}, spawn protocol.ChunkPos) int {
 	const radius = int32(16)
 	missing := 0
-	for x := -radius - 1; x <= radius+1; x++ {
-		dx := max(x-2, -x-2, 0)
-		for z := -radius - 1; z <= radius+1; z++ {
-			dz := max(z-2, -z-2, 0)
-			if dx*dx+dz*dz < radius*radius {
-				if _, ok := seen[protocol.ChunkPos{spawn[0] + x, spawn[1] + z}]; !ok {
-					missing++
-				}
+	for dx := -radius; dx <= radius; dx++ {
+		for dz := -radius; dz <= radius; dz++ {
+			if dx*dx+dz*dz > radius*radius {
+				continue
+			}
+			if _, ok := seen[protocol.ChunkPos{spawn[0] + dx, spawn[1] + dz}]; !ok {
+				missing++
 			}
 		}
 	}

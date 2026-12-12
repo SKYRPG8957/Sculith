@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -216,6 +217,10 @@ if args.distant_terrain and not args.required_pack:
 if not 2 <= args.players <= 250 or args.play < 4 or not 0 <= args.pigs <= 256:
     parser.error("players 2–250, play at least four seconds, pigs 0–256")
 cx, cy, cz = args.arena
+# Change the floor material. A new solid block at foot height can suffocate a mob.
+marker_x, marker_y, marker_z = cx + 3, cy - 1, cz + 4
+# Keep the standard 8 by 8 layout and fit larger groups inside the arena walls.
+pig_width = max(8, math.ceil(math.sqrt(args.pigs)))
 
 def position(x, y, z):
     return f"{cx+x} {cy+y} {cz+z}"
@@ -266,6 +271,8 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
     if properties.is_file() and "config-version=1" in properties.read_text(encoding="utf-8").splitlines():
         changes.update({("resource_pack.shared", key): value for key, value in pack_settings.items()})
         write_engine_settings(properties, changes)
+        with properties.open("a", encoding="utf-8") as config:
+            config.write("spawn-mobs=false\nspawn-monsters=false\n")
     else:
         # The benchmark also compares older binaries with legacy TOML settings.
         cfg = root / "sculith.toml"
@@ -285,6 +292,7 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
     built = threading.Event()
     loaded = threading.Event()
     phase = "setup"
+    setup = {"server_content": None, "pig_summon_replies": 0}
     with log_path.open("w") as log:
         server = subprocess.Popen(server_cmd, cwd=root, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1)
@@ -292,6 +300,11 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
             for line in server.stdout:
                 log.write(line)
                 log.flush()
+                if phase == "setup":
+                    if "Sculith content: " in line:
+                        setup["server_content"] = line.partition("Sculith content: ")[2].strip()
+                    elif line.strip() == "Summoned new Pig":
+                        setup["pig_summon_replies"] += 1
                 if "Started server" in line:
                     started.set()
                 if "The time is " in line: loaded.set()
@@ -318,6 +331,8 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
         arrow_worker = None
         try:
             wait(started,120)
+            # Apply this before the preparation client can load the first chunks.
+            command("gamerule minecraft:spawn_mobs false")
             builder = subprocess.Popen([str(args.client.resolve()),"-address",f"127.0.0.1:{args.port}","-prepare"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
             with out.with_suffix(".setup.log").open("w") as setup_log:
                 for line in builder.stdout:
@@ -339,7 +354,7 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
             if not loaded.is_set():
                 raise RuntimeError(f"Test arena chunks did not load. See {log_path}")
             for line in [
-                "gamerule minecraft:spawn_mobs false", "gamerule minecraft:natural_health_regeneration false", "gamerule minecraft:respawn_radius 0",
+                "gamerule minecraft:natural_health_regeneration false", "gamerule minecraft:respawn_radius 0",
                 "gamerule minecraft:max_entity_cramming 0", "gamerule minecraft:advance_time false",
                 f"fill {position(-16,-1,-16)} {position(16,-1,16)} minecraft:stone",
                 f"fill {position(-16,0,-16)} {position(16,4,16)} minecraft:air", f"setworldspawn {position(0,0,0)}",
@@ -348,7 +363,9 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
             ]:
                 command(line)
             for i in range(args.pigs):
-                command(f"summon minecraft:pig {position(i%8-4,0,i//8-4)}")
+                row, col = divmod(i, pig_width)
+                location = position(col - pig_width // 2, 0, row - pig_width // 2)
+                command(f"summon minecraft:pig {location} {{PersistenceRequired:1b,Invulnerable:1b}}")
             command("list")
             wait(built,90)
             loaded.clear()
@@ -418,7 +435,7 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
             phase="join"
             meter.start()
             client=subprocess.Popen([str(args.client.resolve()),"-address",f"127.0.0.1:{args.port}","-players",str(args.players),
-                "-marker-x",str(cx+3),"-marker-y",str(cy),"-marker-z",str(cz+4),
+                "-marker-x",str(marker_x),"-marker-y",str(marker_y),"-marker-z",str(marker_z),
                 "-output",str(out),"-play",f"{args.play}s"]+(["-encounter"] if args.encounter else []),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
             counters = {}
             try:
@@ -437,7 +454,7 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
                             fin.set()
                         if line.startswith("MARK "):
                             wave=int(line.split()[1])
-                            command(f"setblock {position(3+wave,0,4)} minecraft:gold_block")
+                            command(f"setblock {marker_x + wave} {marker_y} {marker_z} minecraft:gold_block")
                             if args.encounter and wave==1:
                                 command("experience add @a 105 points")
                                 command("execute as @a run damage @s 4")
@@ -463,6 +480,8 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
             report["clients_and_server_on_same_host"]=True
             report["world_preparation"]="World copy with one preparation client disconnected before the simultaneous start."
             report["arena_centre"] = [cx, cy, cz]
+            report["marker_y"] = marker_y
+            report.update(setup)
             report["input_hz"]=20
             report["online_authentication"]=False
             report["rpg_encounter_enabled"]=args.encounter

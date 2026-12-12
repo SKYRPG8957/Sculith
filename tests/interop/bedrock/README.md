@@ -225,7 +225,18 @@ python3 tests/interop/bedrock_burst.py --server /path/to/sculith \
 ```
 
 The harness copies the world and drives clients at 20 inputs per second on
-loopback. Set `--arrow-wave` to `256` or `1024` to fire one repeating command
+loopback. Natural spawning is disabled before the first login. The harness
+summons the requested pigs with AI enabled and damage disabled, then changes
+three floor blocks so the edits cannot trap the pigs. Bows, arrows and pigs
+are available without Sculith Vanilla. Check `server_content` for the module
+list at startup. Compare `pigs_requested` with `pig_summon_replies` to see how
+many summons the server confirmed during setup.
+
+At view distance 16, the Bedrock client
+checks all 797 columns in the published circle. Extra columns outside the
+circle cannot stand in for missing terrain.
+
+Set `--arrow-wave` to `256` or `1024` to fire one repeating command
 block while everyone is playing. The report records its success count, the
 number of spawned arrows and timings for the matching world tick. The rolling
 server tick P95 and viewer motion statistics cover the entire run. Repeat with
