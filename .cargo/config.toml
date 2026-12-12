@@ -1,0 +1,3 @@
+# Track which checkout owns the embedded revision when developers share a target directory.
+[env]
+SCULITH_WORKSPACE_ROOT = { value = ".", relative = true }
