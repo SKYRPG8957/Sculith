@@ -6,6 +6,7 @@ pub mod allay;
 pub mod animal;
 pub mod armadillo;
 pub mod axolotl;
+pub(crate) mod bedrock_variants;
 pub mod bee;
 pub mod camel;
 pub mod cat;

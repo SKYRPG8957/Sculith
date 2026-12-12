@@ -231,6 +231,22 @@ pub const fn entity_type_to_bedrock_identifier(entity_type: &EntityType) -> &'st
         "minecraft:fishing_hook"
     } else if entity_type.id == EntityType::EVOKER_FANGS.id {
         "minecraft:evocation_fang"
+    } else if entity_type.id == EntityType::EVOKER.id {
+        "minecraft:evocation_illager"
+    } else if entity_type.id == EntityType::ZOMBIFIED_PIGLIN.id {
+        "minecraft:zombie_pigman"
+    } else if entity_type.id == EntityType::TROPICAL_FISH.id {
+        "minecraft:tropicalfish"
+    } else if entity_type.id == EntityType::END_CRYSTAL.id {
+        "minecraft:ender_crystal"
+    } else if entity_type.id == EntityType::EXPERIENCE_BOTTLE.id {
+        "minecraft:xp_bottle"
+    } else if entity_type.id == EntityType::WIND_CHARGE.id {
+        "minecraft:wind_charge_projectile"
+    } else if entity_type.id == EntityType::BREEZE_WIND_CHARGE.id {
+        "minecraft:breeze_wind_charge_projectile"
+    } else if entity_type.id == EntityType::SPECTRAL_ARROW.id {
+        "minecraft:arrow"
     } else if entity_type.id == EntityType::TRIDENT.id {
         "minecraft:thrown_trident"
     } else if entity_type.id == EntityType::FIREWORK_ROCKET.id {
@@ -254,6 +270,16 @@ pub const fn entity_type_to_bedrock_identifier(entity_type: &EntityType) -> &'st
         }
     } else {
         entity_type.resource_name
+    }
+}
+
+// The shared registry stores bare vanilla paths. AddActor must reference the
+// ID advertised in AvailableActorIdentifiers, including a model's own namespace.
+fn bedrock_actor_id(identifier: &str) -> String {
+    if identifier.contains(':') {
+        identifier.to_owned()
+    } else {
+        ["minecraft:", identifier].concat()
     }
 }
 
@@ -294,7 +320,7 @@ pub(crate) fn bedrock_actor_spawn_packet<T: EntityBase + ?Sized>(
     CAddActor {
         target_actor_id: VarLong(runtime_id as i64),
         target_runtime_id: VarULong(runtime_id),
-        actor_type: identifier.to_string(),
+        actor_type: bedrock_actor_id(identifier),
         position: actor.bedrock_pos().to_f32_lossy(),
         velocity: entity.velocity.load().to_f32_lossy(),
         rotation: Vector2::new(pitch, yaw),
@@ -7052,6 +7078,52 @@ mod tests {
                 "status mismatch at index {i}"
             );
         }
+    }
+
+    #[test]
+    fn actor_spawn_ids_match_the_login_registry() -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_protocol::bedrock::client::{
+            CAvailableActorIdentifiersPayload, VANILLA_ACTOR_IDENTIFIERS,
+        };
+        use sculith_protocol::serial::PacketRead;
+
+        let mut bytes = VANILLA_ACTOR_IDENTIFIERS;
+        let registry = CAvailableActorIdentifiersPayload::read(&mut bytes)?;
+        let actors = registry
+            .identifiers
+            .get_list("idlist")
+            .ok_or_else(|| std::io::Error::other("missing actor registry"))?;
+        for (kind, expected) in [
+            (&EntityType::EVOKER, "minecraft:evocation_illager"),
+            (&EntityType::ZOMBIFIED_PIGLIN, "minecraft:zombie_pigman"),
+            (&EntityType::TROPICAL_FISH, "minecraft:tropicalfish"),
+            (&EntityType::END_CRYSTAL, "minecraft:ender_crystal"),
+            (&EntityType::EXPERIENCE_BOTTLE, "minecraft:xp_bottle"),
+            (&EntityType::WIND_CHARGE, "minecraft:wind_charge_projectile"),
+            (
+                &EntityType::BREEZE_WIND_CHARGE,
+                "minecraft:breeze_wind_charge_projectile",
+            ),
+            (&EntityType::SPECTRAL_ARROW, "minecraft:arrow"),
+            (&EntityType::ZOMBIE, "minecraft:zombie"),
+            (&EntityType::MAGMA_CUBE, "minecraft:magma_cube"),
+            (&EntityType::PIG, "minecraft:pig"),
+            (&EntityType::COW, "minecraft:cow"),
+        ] {
+            let key = bedrock_actor_id(entity_type_to_bedrock_identifier(kind));
+            assert_eq!(key, expected);
+            assert!(
+                actors.iter().any(|actor| {
+                    actor
+                        .extract_compound()
+                        .and_then(|entry| entry.get_string("id"))
+                        == Some(expected)
+                }),
+                "{key}"
+            );
+        }
+        assert_eq!(bedrock_actor_id("sculith:display"), "sculith:display");
+        Ok(())
     }
 
     #[test]

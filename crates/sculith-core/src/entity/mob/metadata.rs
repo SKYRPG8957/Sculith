@@ -548,11 +548,15 @@ mod tests {
         let magma = MagmaCubeEntity::new(Entity::new(world.clone(), pos, &EntityType::MAGMA_CUBE));
 
         for (mob, size_logic, identifier) in [
-            (slime.as_ref() as &dyn Mob, slime.as_ref(), "slime"),
+            (
+                slime.as_ref() as &dyn Mob,
+                slime.as_ref(),
+                "minecraft:slime",
+            ),
             (
                 magma.as_ref() as &dyn Mob,
                 magma.slime.as_ref(),
-                "magma_cube",
+                "minecraft:magma_cube",
             ),
         ] {
             size_logic.set_size(4, true);

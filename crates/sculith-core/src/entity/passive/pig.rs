@@ -12,6 +12,7 @@ use sculith_data::sound::Sound;
 use sculith_data::tag::{self, Taggable};
 use sculith_data::{entity::EntityType, item::Item};
 use sculith_nbt::compound::NbtCompound;
+use sculith_protocol::bedrock::client::set_actor_data::PropertySyncData;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_util::math::position::BlockPos;
 
@@ -91,43 +92,56 @@ impl PigEntity {
         mob_arc
     }
 
+    fn variant_name(&self) -> String {
+        let variant_id = u32::from(self.variant.load(Ordering::Relaxed));
+        self.resolve_dynamic_entry_id("minecraft:pig_variant", variant_id, |id| {
+            let variant = PigVariant::from_id(id as u8).unwrap_or_default();
+            format!("minecraft:{}", variant.to_name())
+        })
+    }
+
+    fn sound_variant(&self) -> PigSoundVariant {
+        PigSoundVariant::from_id(self.sound_variant.load(Ordering::Relaxed)).unwrap_or_default()
+    }
+
     pub fn set_variant(&self, variant: PigVariant) {
         self.set_variant_id(variant.id());
     }
 
     pub fn set_variant_id(&self, raw_id: u8) {
-        self.variant.store(raw_id, Ordering::Relaxed);
+        let previous = self.variant.swap(raw_id, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
             sculith_data::tracked_data::pig::DATA_VARIANT_ID,
             VarInt(i32::from(raw_id)),
         );
+        if previous != raw_id {
+            super::bedrock_variants::send_update(self);
+        }
     }
 
     pub fn set_sound_variant(&self, sound_variant: PigSoundVariant) {
-        self.sound_variant
-            .store(sound_variant as u8, Ordering::Relaxed);
+        let previous = self
+            .sound_variant
+            .swap(sound_variant.id(), Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
             sculith_data::tracked_data::pig::DATA_SOUND_VARIANT_ID,
-            VarInt(sound_variant as u8 as i32),
+            VarInt(i32::from(sound_variant.id())),
         );
+        if previous != sound_variant.id() {
+            super::bedrock_variants::send_update(self);
+        }
     }
 }
 
 impl CustomSound for PigEntity {
     fn death_sound(&self) -> Option<Sound> {
-        let is_baby = self.is_baby();
-        let sound_variant = PigSoundVariant::from_id(self.sound_variant.load(Ordering::Relaxed))
-            .unwrap_or_default();
-        Some(sound_variant.death_sound(is_baby))
+        Some(self.sound_variant().death_sound(self.is_baby()))
     }
 
     fn hurt_sound(&self) -> Option<Sound> {
-        let is_baby = self.is_baby();
-        let sound_variant = PigSoundVariant::from_id(self.sound_variant.load(Ordering::Relaxed))
-            .unwrap_or_default();
-        Some(sound_variant.hurt_sound(is_baby))
+        Some(self.sound_variant().hurt_sound(self.is_baby()))
     }
 }
 
@@ -139,9 +153,7 @@ impl AgeableMob for PigEntity {
 
 impl Animal for PigEntity {
     fn play_eating_sound(&self) {
-        let sound_variant = PigSoundVariant::from_id(self.sound_variant.load(Ordering::Relaxed))
-            .unwrap_or_default();
-        self.make_sound(sound_variant.eat_sound(self.is_baby()));
+        self.make_sound(self.sound_variant().eat_sound(self.is_baby()));
     }
 
     fn is_food(&self, item_stack: &ItemStack) -> bool {
@@ -159,9 +171,7 @@ impl Mob for PigEntity {
     }
 
     fn mob_play_step_sound(&self, _pos: &BlockPos, _state: &BlockState) {
-        let sound_variant = PigSoundVariant::from_id(self.sound_variant.load(Ordering::Relaxed))
-            .unwrap_or_default();
-        self.play_entity_sound(sound_variant.step_sound(self.is_baby()), 0.15, 1.0);
+        self.play_entity_sound(self.sound_variant().step_sound(self.is_baby()), 0.15, 1.0);
     }
 
     fn has_audited_tick(&self) -> bool {
@@ -196,6 +206,11 @@ impl Mob for PigEntity {
         );
     }
 
+    fn mob_bedrock_spawn_properties(&self) -> PropertySyncData {
+        super::bedrock_variants::PIG
+            .properties(&self.variant_name(), self.sound_variant().to_name())
+    }
+
     fn mob_set_variant_name(&self, name: &str) {
         if let Some(id) = self.resolve_dynamic_raw_id("minecraft:pig_variant", name, |n| {
             PigVariant::from_name(n).map(|v| u32::from(v.id()))
@@ -212,18 +227,10 @@ impl Mob for PigEntity {
     }
 
     fn mob_write_nbt(&self, nbt: &mut NbtCompound) {
-        let variant_id = u32::from(self.variant.load(Ordering::Relaxed));
-        let variant_str =
-            self.resolve_dynamic_entry_id("minecraft:pig_variant", variant_id, |id| {
-                let variant = PigVariant::from_id(id as u8).unwrap_or_default();
-                format!("minecraft:{}", variant.to_name())
-            });
-        nbt.put_string("variant", variant_str);
-        let sound_variant = PigSoundVariant::from_id(self.sound_variant.load(Ordering::Relaxed))
-            .unwrap_or_default();
+        nbt.put_string("variant", self.variant_name());
         nbt.put_string(
             "sound_variant",
-            format!("minecraft:{}", sound_variant.to_name()),
+            format!("minecraft:{}", self.sound_variant().to_name()),
         );
     }
 
@@ -243,7 +250,7 @@ impl Mob for PigEntity {
             && let Some(sound_variant) = PigSoundVariant::from_name(sound_str)
         {
             self.sound_variant
-                .store(sound_variant as u8, Ordering::Relaxed);
+                .store(sound_variant.id(), Ordering::Relaxed);
         }
     }
 

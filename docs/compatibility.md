@@ -2,7 +2,7 @@
 
 The source build accepts Bedrock **1.26.70 (2259)** and **1.26.63 (2225)** on one listener. Windows Alpha 4 predates the 2259 changes. The Java listener uses **26.3 (777)**. [Java 26.4 (778) and earlier releases](java-version-compatibility.md) connect through Velocity.
 
-Protocol clients joined the same test world on both Bedrock versions. The 2259 check covered login, operator promotion, movement and terrain delivery. It did not measure game rendering, forms or pack appearance. The simulation and content registries still use the existing game data. New 26.70 blocks, items and gameplay are outside this check.
+Protocol clients joined a shared world on both Bedrock versions and Java. Automated checks cover terrain delivery, operator promotion and reconnects, first-join form responses and resource pack transfer. These checks cannot confirm how a game app renders the terrain, forms or packs, or how smoothly it runs. New 26.70 blocks, items and gameplay are outside this check.
 
 Packet observers see the shared packet layout before per-client encoding. Plugins that need the negotiated Bedrock version should use the numeric protocol field. Older plugin version enums report `Unknown` for 2259.
 
@@ -29,7 +29,8 @@ Player saves are keyed by profile UUID. Joining from another edition with the sa
 | Advancement progress | Shared | Shared | With advancement saving enabled, progress is stored by player UUID after logout and restored on reconnect or restart. |
 | Command completion | Supported | Supported | Both editions receive permitted commands. Bedrock advertises complete lists for supported registries, refreshes pack entries after reload, suggests saved score holders from the player's current world, and offers every built-in advancement criterion, `/execute align` axis combination, and named color for `/team` and `/waypoint`. Java resolves nested suggestions in the command's target world and offers criteria for the selected advancement. |
 | Placed command blocks | Shared | Shared | Creative operators can edit the command, mode, conditions, redstone requirement, and output tracking. Bedrock editors can set the delay for impulse, repeating, and chain blocks. Repeating blocks also support execution on the first active tick. Java edits retain timing settings. Active repeating blocks run once per game tick at the default timing. |
-| Cow appearance | Projected | Native | The shared cow climate maps to the corresponding Bedrock temperate, warm, or cold model. |
+| Livestock variants | Projected | Native | Cows, pigs and chickens use the shared climate and sound variants. Enable chickens with `entity.chicken` or the full pack. |
+| Actor IDs | Projected | Native | Bedrock receives namespaced IDs, including edition-specific names for evokers, zombie pigmen and tropical fish. Spectral arrows use the Bedrock arrow model. |
 | Shared resource packs | Native | Projected | Mapped PNG textures, bitmap fonts, Ogg sounds, and static cuboid models compile from one Bedrock pack for both editions. |
 | Shared forms | Native in 1.26.63 | Native dialogs from 1.21.6 | Simple, modal, and custom forms share response types. Java uses the dialog controls supported by its client version. |
 | Raw Bedrock UI JSON | Native in 1.26.63 | Unavailable | Authored JSON UI files travel in the Bedrock pack. Cross-edition forms use the shared form API. |

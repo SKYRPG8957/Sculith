@@ -4374,9 +4374,18 @@ impl World {
             client.send_game_packet(data).await;
         }
 
-        client
-            .send_packet(crate::entity::passive::cow::CowEntity::bedrock_property_definition())
-            .await;
+        {
+            use crate::entity::passive::bedrock_variants::{CHICKEN, COW, PIG};
+            for (kind, variants) in [
+                (&EntityType::COW, &COW),
+                (&EntityType::PIG, &PIG),
+                (&EntityType::CHICKEN, &CHICKEN),
+            ] {
+                if server.content.entity(kind) {
+                    client.send_packet(&variants.definition).await;
+                }
+            }
+        }
 
         if let Ok(data) = client.serialize_packet(&CBiomeDefinitionList) {
             client.send_game_packet(data).await;

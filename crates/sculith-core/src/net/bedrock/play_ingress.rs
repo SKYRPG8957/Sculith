@@ -4050,7 +4050,9 @@ pub(super) mod tests {
             if let Some((id, payload)) = super::super::split_raw_packet(&packet.data)
                 && i32::from(id) == CAddActor::PACKET_ID
             {
-                spawns.push(CAddActor::read(&mut payload.as_ref())?.target_runtime_id.0);
+                let spawn = CAddActor::read(&mut payload.as_ref())?;
+                assert_eq!(spawn.actor_type, "minecraft:pig");
+                spawns.push(spawn.target_runtime_id.0);
             }
         }
         assert_eq!(spawns, [first.entity_id as u64, second.entity_id as u64]);

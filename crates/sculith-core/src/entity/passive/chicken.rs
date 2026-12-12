@@ -17,6 +17,7 @@ use sculith_data::game_event::GameEvent;
 use sculith_data::item_stack::ItemStack;
 use sculith_data::sound::Sound;
 use sculith_nbt::compound::NbtCompound;
+use sculith_protocol::bedrock::client::set_actor_data::PropertySyncData;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_util::math::position::BlockPos;
 
@@ -140,22 +141,29 @@ impl ChickenEntity {
     }
 
     pub fn set_variant_id(&self, raw_id: u8) {
-        self.variant.store(raw_id, Ordering::Relaxed);
+        let previous = self.variant.swap(raw_id, Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
             sculith_data::tracked_data::chicken::DATA_VARIANT_ID,
             VarInt(i32::from(raw_id)),
         );
+        if previous != raw_id {
+            super::bedrock_variants::send_update(self);
+        }
     }
 
     pub fn set_sound_variant(&self, sound_variant: ChickenSoundVariant) {
-        self.sound_variant
-            .store(sound_variant as u8, Ordering::Relaxed);
+        let previous = self
+            .sound_variant
+            .swap(sound_variant.id(), Ordering::Relaxed);
         let entity = self.get_entity();
         entity.set_synced_data(
             sculith_data::tracked_data::chicken::DATA_SOUND_VARIANT_ID,
             VarInt(sound_variant as u8 as i32),
         );
+        if previous != sound_variant.id() {
+            super::bedrock_variants::send_update(self);
+        }
     }
 }
 
@@ -328,6 +336,11 @@ impl Mob for ChickenEntity {
 
     fn get_mob_entity(&self) -> &MobEntity {
         &self.mob_entity
+    }
+
+    fn mob_bedrock_spawn_properties(&self) -> PropertySyncData {
+        super::bedrock_variants::CHICKEN
+            .properties(&self.variant_name(), self.sound_variant().to_name())
     }
 
     fn mob_set_variant_name(&self, name: &str) {
