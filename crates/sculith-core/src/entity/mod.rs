@@ -4181,9 +4181,7 @@ impl Entity {
             .has_tag(&tag::EntityType::MINECRAFT_FREEZE_IMMUNE_ENTITY_TYPES)
             || self.world.load().server.upgrade().is_some_and(|server| {
                 server
-                    .datapack_manager
-                    .gameplay
-                    .load()
+                    .content
                     .immune_to_freezing
                     .contains(&self.entity_type.id)
             })
@@ -7256,14 +7254,15 @@ mod velocity_sync_tests {
     }
 
     #[tokio::test]
-    async fn vanilla_pack_controls_mob_immunities_after_reload() -> TestResult {
+    async fn vanilla_pack_controls_mob_immunities_on_startup() -> TestResult {
         use crate::{entity::living::LivingEntity, net::bedrock::mixed_block_session};
         use sculith_data::{effect::StatusEffect, potion::Effect};
-        let folder = tempfile::tempdir()?;
-        let (server, world, _, client) = mixed_block_session(&folder).await;
-        let set_enabled = crate::data::datapack::test_vanilla_pack(&server, &folder)?;
-        for enabled in [false, true, false] {
-            set_enabled(enabled);
+        for enabled in [false, true] {
+            let folder = tempfile::tempdir()?;
+            if enabled {
+                crate::content::install_for_test(&folder)?;
+            }
+            let (_server, world, _, client) = mixed_block_session(&folder).await;
             for (kind, always, optional) in [
                 (&EntityType::ZOMBIE, false, true),
                 (&EntityType::STRAY, true, true),
@@ -7311,9 +7310,9 @@ mod velocity_sync_tests {
                     kind.resource_name
                 );
             }
+            client.close().await;
+            world.level.shutdown().await;
         }
-        client.close().await;
-        world.level.shutdown().await;
         Ok(())
     }
 

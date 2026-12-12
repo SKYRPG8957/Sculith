@@ -537,6 +537,9 @@ impl ScreenHandlerFactory for WanderingTraderEntity {
         player_inventory: &Arc<sculith_inventory::player::player_inventory::PlayerInventory>,
         player: &dyn InventoryPlayer,
     ) -> Option<SharedScreenHandler> {
+        if !self.get_entity().get_server()?.content.villager_trading {
+            return None;
+        }
         let self_weak = self
             .self_weak
             .lock()
@@ -806,6 +809,14 @@ impl Mob for WanderingTraderEntity {
     }
 
     fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
+        if !player
+            .world()
+            .server
+            .upgrade()
+            .is_some_and(|server| server.content.villager_trading)
+        {
+            return false;
+        }
         if item_stack.item == &Item::VILLAGER_SPAWN_EGG
             || self.mob_entity.living_entity.health.load() <= 0.0
             || self.is_trading.load(Ordering::Relaxed)

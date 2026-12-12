@@ -46,6 +46,10 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or $revision -cne $env:GITHUB_SHA) {
               throw "Extracted server did not report source revision $env:GITHUB_SHA"
             }
+            python -B tests/interop/content_pack.py $server
+            if ($LASTEXITCODE -ne 0) {
+              throw "Server content smoke test failed with exit code $LASTEXITCODE"
+            }
             python -B tests/interop/native_world.py $server target/x86_64-pc-windows-msvc/release/sculith_interop_connections.dll
             if ($LASTEXITCODE -ne 0) {
               throw "Native plugin smoke test failed with exit code $LASTEXITCODE"

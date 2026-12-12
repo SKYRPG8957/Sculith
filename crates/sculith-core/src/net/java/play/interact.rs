@@ -79,6 +79,7 @@ impl JavaClient {
                                 return;
                             };
                             let mut stack = player.inventory().get_stack_in_hand(hand);
+                            if !server.content.item(stack.item) { return; }
                             let mut before = stack.clone();
                             let native_interaction =
                                 event.target.interact_with_hand(player, &mut stack, hand);
@@ -87,6 +88,7 @@ impl JavaClient {
                             } else {
                                 hand = sculith_util::Hand::Right;
                                 stack = player.inventory().held_item();
+                                if !server.content.item(stack.item) { return; }
                                 before = stack.clone();
                                 event.target.interact(player, &mut stack)
                             };

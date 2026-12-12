@@ -1,6 +1,10 @@
 use sculith_protocol::codec::recipe::DynamicRecipe;
 
 pub trait RecipeProvider: Send + Sync {
+    fn item_enabled(&self, _item: &sculith_data::item::Item) -> bool {
+        true
+    }
+
     fn get_dynamic_recipes(&self) -> Vec<DynamicRecipe>;
 }
 

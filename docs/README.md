@@ -9,7 +9,7 @@ Use one Sculith installation for either setup. An existing installation keeps it
 | Goal | Start here |
 | --- | --- |
 | Build a custom server | Run the base engine and add [plugins](../examples/README.md) for commands, forms and game rules. |
-| Play survival with optional rules | Add [Sculith Vanilla](../packs/sculith-vanilla/README.md) to a compatible server. Check the pack's supported features before installing. |
+| Choose mobs, items and trading | Install [Sculith Vanilla](../packs/sculith-vanilla/README.md) and select modules in `server.properties`. |
 | Change textures, sounds or models | Configure [shared resources](resources.md) for both clients. |
 
 ## Install and connect

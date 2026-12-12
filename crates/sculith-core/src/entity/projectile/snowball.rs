@@ -96,11 +96,12 @@ mod tests {
     #[tokio::test]
     async fn vanilla_pack_controls_snowball_hits_on_both_editions()
     -> Result<(), Box<dyn std::error::Error>> {
-        let folder = tempfile::tempdir()?;
-        let (server, world, players, client) = mixed_block_session(&folder).await;
-        let set_enabled = crate::data::datapack::test_vanilla_pack(&server, &folder)?;
-        for enabled in [false, true, false] {
-            set_enabled(enabled);
+        for enabled in [false, true] {
+            let folder = tempfile::tempdir()?;
+            if enabled {
+                crate::content::install_for_test(&folder)?;
+            }
+            let (_server, world, players, client) = mixed_block_session(&folder).await;
             for (n, player) in players.iter().enumerate() {
                 let entity = player.get_entity();
                 let health = player.living_entity.health.load();
@@ -151,10 +152,20 @@ mod tests {
                     assert_eq!(entity.velocity.load(), Vector3::default());
                 }
             }
+            client.close().await;
+            world.level.shutdown().await;
         }
-        set_enabled(true);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn vanilla_pack_controls_shield_direction_for_snowballs() -> std::io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        crate::content::install_for_test(&folder)?;
+        let (_server, world, players, client) = mixed_block_session(&folder).await;
         let player = &players[1];
         let entity = player.get_entity();
+        entity.velocity.store(Vector3::default());
         let front = entity.pos.load() + Vector3::new(0.0, 0.0, 1.0);
         let snowball =
             SnowballEntity::new(Entity::new(world.clone(), front, &EntityType::SNOWBALL));

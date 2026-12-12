@@ -95,4 +95,4 @@ Include the Minecraft client version, Windows version, relevant console output, 
 
 ## Next steps
 
-See the [server handbook](README.md) for backup, update and recovery steps. To add survival rules to a compatible build, follow the [Sculith Vanilla guide](../packs/sculith-vanilla/README.md). Windows Alpha 4 predates these gameplay rules.
+See the [server handbook](README.md) for backup, update and recovery steps. To enable more entities, items or trading on a compatible build, follow the [Sculith Vanilla guide](../packs/sculith-vanilla/README.md). Windows Alpha 4 predates this feature.

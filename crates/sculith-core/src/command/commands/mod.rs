@@ -6,6 +6,21 @@ use sculith_util::{
 };
 use tracing::{info, warn};
 
+fn inactive_content(
+    kind: &str,
+    key: &str,
+) -> crate::command::errors::command_syntax_error::CommandSyntaxError {
+    use crate::command::errors::{
+        command_syntax_error::CommandSyntaxError, error_types::CommandErrorType,
+    };
+    const DISABLED: CommandErrorType<0> =
+        CommandErrorType::new("sculith.content.disabled", "sculith.content.disabled");
+    CommandSyntaxError::create_without_context(
+        &DISABLED,
+        sculith_util::text::TextComponent::text(format!("Sculith content disabled: {kind}.{key}")),
+    )
+}
+
 mod advancement;
 pub(crate) use advancement::AdvancementCriterionArgumentType;
 mod attribute;

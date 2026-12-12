@@ -1,4 +1,4 @@
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 
 use sculith_inventory::crafting::recipe_provider::RecipeProvider;
 pub use sculith_protocol::codec::recipe::DynamicRecipe;
@@ -14,6 +14,7 @@ pub(crate) fn command_recipe_id(recipe: &DynamicRecipe) -> Option<&str> {
 }
 
 pub struct RecipeManager {
+    content: Option<Arc<crate::content::Content>>,
     dynamic_recipes: RwLock<Vec<DynamicRecipe>>,
 }
 
@@ -25,8 +26,17 @@ impl Default for RecipeManager {
 
 impl RecipeManager {
     #[must_use]
+    pub(super) fn with_content(content: Arc<crate::content::Content>) -> Self {
+        Self {
+            content: Some(content),
+            ..Self::new()
+        }
+    }
+
+    #[must_use]
     pub const fn new() -> Self {
         Self {
+            content: None,
             dynamic_recipes: RwLock::new(Vec::new()),
         }
     }
@@ -83,6 +93,12 @@ impl RecipeManager {
 }
 
 impl RecipeProvider for RecipeManager {
+    fn item_enabled(&self, item: &sculith_data::item::Item) -> bool {
+        self.content
+            .as_ref()
+            .is_none_or(|content| content.item(item))
+    }
+
     fn get_dynamic_recipes(&self) -> Vec<DynamicRecipe> {
         self.dynamic_recipes
             .read()

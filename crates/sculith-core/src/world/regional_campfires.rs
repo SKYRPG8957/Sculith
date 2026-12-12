@@ -104,6 +104,9 @@ impl World {
         let Some(result) = Item::from_registry_key(recipe.result.id) else {
             return;
         };
+        if !server.content.item(recipe.ingredient) || !server.content.item(result) {
+            return;
+        }
         // Entity construction samples the biome. Release the chunk pins before
         // preparing it and validate the original actor again at commit.
         let item = CampfireBlockEntity::cooked_item(

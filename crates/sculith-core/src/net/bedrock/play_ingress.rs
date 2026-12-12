@@ -3632,7 +3632,16 @@ pub(super) mod tests {
     pub async fn play_input_session(
         directory: &tempfile::TempDir,
     ) -> (Arc<Server>, Arc<World>, Arc<Player>, Arc<BedrockClient>) {
+        play_content_session(directory, "auto").await
+    }
+
+    pub async fn play_content_session(
+        directory: &tempfile::TempDir,
+        modules: &str,
+    ) -> (Arc<Server>, Arc<World>, Arc<Player>, Arc<BedrockClient>) {
         let basic = BasicConfiguration {
+            vanilla_modules: modules.into(),
+            packs_directory: directory.path().join("packs"),
             default_level_name: directory
                 .path()
                 .join("world")
@@ -3737,10 +3746,23 @@ pub(super) mod tests {
         [Arc<Player>; 2],
         Arc<BedrockClient>,
     ) {
+        mixed_content_session(directory, "auto").await
+    }
+
+    pub async fn mixed_content_session(
+        directory: &tempfile::TempDir,
+        modules: &str,
+    ) -> (
+        Arc<Server>,
+        Arc<World>,
+        [Arc<Player>; 2],
+        Arc<BedrockClient>,
+    ) {
         use crate::net::java::{JavaClient, pending::PendingConnection};
         use sculith_util::permission::PermissionLvl;
 
-        let (server, world, bedrock, bedrock_client) = play_input_session(directory).await;
+        let (server, world, bedrock, bedrock_client) =
+            play_content_session(directory, modules).await;
         let (stream, _peer) = tokio::io::duplex(4096);
         let (read, write) = tokio::io::split(stream);
         let pending = PendingConnection::from_transport(
@@ -4539,10 +4561,11 @@ pub(super) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn mixed_placement_contenders_only_consume_the_committed_block() {
+    async fn mixed_placement_contenders_only_consume_the_committed_block() -> std::io::Result<()> {
         use sculith_protocol::java::server::play::SUseItemOn;
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
         let (server, world, [bedrock, java], bedrock_client) =
             mixed_block_session(&directory).await;
         let java_client = java.client.java().unwrap();
@@ -4638,10 +4661,12 @@ pub(super) mod tests {
         java_client.close();
         bedrock_client.close().await;
         world.level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn placement_callback_replacing_the_held_stack_invalidates_both_editions() {
+    async fn placement_callback_replacing_the_held_stack_invalidates_both_editions()
+    -> std::io::Result<()> {
         use crate::plugin::block::block_place::BlockPlaceEvent;
         use sculith_data::BlockStateId;
         use sculith_protocol::java::server::play::SUseItemOn;
@@ -4664,7 +4689,8 @@ pub(super) mod tests {
             }
         }
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
         let (server, world, [bedrock, java], bedrock_client) =
             mixed_block_session(&directory).await;
         let java_client = java.client.java().unwrap();
@@ -4730,10 +4756,12 @@ pub(super) mod tests {
         java_client.close();
         bedrock_client.close().await;
         world.level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn door_placement_validates_both_halves_before_consuming_the_item() {
+    async fn door_placement_validates_both_halves_before_consuming_the_item() -> std::io::Result<()>
+    {
         use crate::plugin::block::block_place::BlockPlaceEvent;
         use sculith_data::{
             BlockStateId,
@@ -4741,7 +4769,8 @@ pub(super) mod tests {
         };
         use sculith_protocol::java::server::play::SUseItemOn;
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
         let (server, world, [bedrock, java], bedrock_client) =
             mixed_block_session(&directory).await;
         let java_client = java.client.java().unwrap();
@@ -4830,6 +4859,7 @@ pub(super) mod tests {
         java_client.close();
         bedrock_client.close().await;
         world.level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -170,6 +170,10 @@ fn retain_dimension_strings(mut dimension: Dimension) -> Dimension {
 #[repr(C)]
 pub struct Server {
     pub basic_config: BasicConfiguration,
+    pub content: Arc<crate::content::Content>,
+    pub(crate) creative_content: std::sync::OnceLock<
+        sculith_protocol::bedrock::client::creative_content::CCreativeContentPayload,
+    >,
     pub advanced_config: AdvancedConfiguration,
     pub shared_resources: Option<Arc<crate::resource_pack::SharedResources>>,
     pub telemetry_config: TelemetryConfig,
@@ -316,6 +320,15 @@ impl Server {
         vanilla_data: VanillaData,
         plugin_loaders: Vec<Arc<dyn PluginLoader>>,
     ) -> Result<Arc<Self>, WorldInfoError> {
+        let directory = basic_config.packs_directory.clone();
+        let selection = basic_config.vanilla_modules.clone();
+        let content = tokio::task::spawn_blocking(move || {
+            crate::content::Content::load(&directory, &selection)
+        })
+        .await
+        .map_err(io::Error::other)??;
+        let content = Arc::new(content);
+        tracing::info!("Sculith content: {content}");
         crate::world::tick_phases::enable_from_env();
         let shared_resources = crate::resource_pack::prepare(&mut advanced_config).await?;
         let permission_manager = Arc::new(PermissionManager::new());
@@ -535,7 +548,9 @@ impl Server {
             plugin_manager: Arc::new(PluginManager::new(plugin_loaders)),
             permission_manager,
             container_id: 0.into(),
-            recipe_manager: Arc::new(recipe::RecipeManager::new()),
+            recipe_manager: Arc::new(recipe::RecipeManager::with_content(content.clone())),
+            content,
+            creative_content: std::sync::OnceLock::new(),
             datapack_manager: Arc::new(crate::data::datapack::DatapackManager::new()),
             enchantment_manager: Arc::new(enchantment::EnchantmentManager::new()),
             map_id: level_info.load().map_id.into(),

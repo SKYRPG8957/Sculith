@@ -1,23 +1,25 @@
-# Gameplay packs
+# Sculith server packs
 
-Sculith runs one server engine. Install optional game rules in the main world's `datapacks/` directory. Keep the engine, worlds and plugins in place when changing packs.
+[Sculith Vanilla](sculith-vanilla/README.md) adds optional server content to the same Sculith installation. Copy the [pack file](sculith-vanilla/sculith-vanilla.scpack) to `packs/sculith-vanilla.scpack` beside the executable. Only the file at that exact path is loaded. Keeping the source tree here does not activate the pack.
 
-| Pack | What it adds | Installation |
-| --- | --- | --- |
-| [Sculith Vanilla](sculith-vanilla/README.md) | Snowball knockback, powder snow and status effect rules from Java 26.4 | [English](sculith-vanilla/README.md#installation) · [한국어](sculith-vanilla/README.md#한국어) |
+| What you want to change | Where it belongs |
+| --- | --- |
+| Available entities, items and gameplay modules | [Server pack](sculith-vanilla/README.md) and `vanilla-modules` in `server.properties` |
+| Textures, models, sounds and fonts | [Shared resources](../docs/resources.md) |
+| World functions and data tags | `<level-name>/datapacks/` |
+| Custom commands, events and forms | [Rust and Wasm plugins](../examples/README.md) |
 
-A gameplay pack selects server behavior. For custom textures and sounds see [shared resources](../docs/resources.md). For server-specific commands and forms see [plugin examples](../examples/README.md).
+## Pack development
 
-## Adding a pack
+Version 1 uses a UTF-8 text file with `SCULITH-PACK/1` on the first line followed by a JSON object. Sculith reads it before opening a world. It accepts the `sculith-vanilla` ID and the engine's `26.3` registry. The file is limited to 256 KiB and 256 modules. A module names its prerequisites, entity and item keys, optional gameplay features and immunity lists. The server resolves these to an immutable table per instance. A missing dependency, a cycle, an unknown key or a duplicate module stops startup.
 
-Use one directory per pack. Keep the metadata, data files and operator instructions together. Document the required engine features, the effects of disabling the pack and the editions tested. Rules that add saved block or item IDs need a recovery path before operators can remove the pack safely.
+The pack contains registry keys and selects engine handlers. A new item or mob still needs an engine implementation, client mappings and persistence tests. Add reusable rules to the engine and define their selection in [build.py](sculith-vanilla/build.py). The file has no scripts or client assets.
 
-Run the gameplay checks from the repository root.
+From the repository root, build the data crate once to populate its registry inputs. Rebuild and verify the pack after changing those inputs.
 
 ```sh
-cargo test --locked -p sculith-core --lib -- vanilla_pack_controls gameplay_tags --test-threads=1
+cargo build --locked -p sculith-data
+python3 packs/sculith-vanilla/build.py
+python3 packs/sculith-vanilla/build.py --check
+cargo test --locked -p sculith-core --lib -- content::tests vanilla_pack_controls --test-threads=1
 ```
-
-The tests load the pack files from this directory, exercise both player types and check that disabling the pack restores the base rules. The [installation check](sculith-vanilla/README.md#verify-and-remove) covers server restarts.
-
-[Server handbook](../docs/README.md) · [Compatibility](../docs/compatibility.md)

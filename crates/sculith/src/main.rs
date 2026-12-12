@@ -504,6 +504,17 @@ fn check_settings(dir: &Path, offline: bool, mode: properties::LoadMode) -> i32 
     if offline {
         configure_local_session(&mut config);
     }
+    let content = match sculith_core::content::Content::load(
+        &dir.join(&config.basic.packs_directory),
+        &config.basic.vanilla_modules,
+    ) {
+        Ok(profile) => profile,
+        Err(err) => {
+            eprintln!("Sculith content check failed: {err}");
+            return 1;
+        }
+    };
+    eprintln!("Sculith content: {content}");
     let bedrock = &config.advanced.networking.bedrock;
     println!("Settings: {}", dir.join(properties::FILE_NAME).display());
     println!(

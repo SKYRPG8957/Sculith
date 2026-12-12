@@ -23,6 +23,10 @@ impl JavaClient {
         self.update_sequence(use_item.sequence.0);
 
         let snapshot = ItemUseSnapshot::new(player, hand);
+        if !server.content.item(snapshot.stack.item) {
+            snapshot.correct(player);
+            return;
+        }
         let mut item_in_hand = snapshot.stack.clone();
 
         let mut consume_event =

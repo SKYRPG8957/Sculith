@@ -56,6 +56,9 @@ pub fn get_stonecutter_recipes(
         return Vec::new();
     }
     let item = input.item;
+    if provider.is_some_and(|p| !p.item_enabled(item)) {
+        return Vec::new();
+    }
     let mut results = Vec::new();
     for r in RECIPES_STONECUTTING {
         if r.ingredient.match_item(item) {
@@ -78,6 +81,10 @@ pub fn get_stonecutter_recipes(
                 });
             }
         }
+        results.retain(|result| {
+            Item::from_registry_key(&result.result_id)
+                .is_some_and(|output| provider.item_enabled(output))
+        });
     }
     results
 }

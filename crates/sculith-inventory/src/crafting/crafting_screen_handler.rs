@@ -1018,6 +1018,9 @@ pub fn match_crafting_recipe(
         let y = i / inventory_width;
         let slot = inventory.get_stack(i);
         if !slot.is_empty() {
+            if provider.is_some_and(|p| !p.item_enabled(slot.item)) {
+                return None;
+            }
             top_x = top_x.min(x);
             top_y = top_y.min(y);
             bottom_x = bottom_x.max(x);
@@ -1031,6 +1034,16 @@ pub fn match_crafting_recipe(
     let input_width = bottom_x + 1 - top_x;
     let input_height = bottom_y + 1 - top_y;
 
+    let enabled = |result: &RecipeResult| {
+        provider.is_none_or(|p| {
+            result
+                .assembled_stack
+                .as_ref()
+                .map(|stack| stack.item)
+                .or_else(|| Item::from_registry_key(&result.item_id))
+                .is_some_and(|item| p.item_enabled(item))
+        })
+    };
     for recipe in RECIPES_CRAFTING {
         if let Some(result) = recipe_matches(
             GenericRecipe::Vanilla(recipe),
@@ -1040,7 +1053,8 @@ pub fn match_crafting_recipe(
             top_y,
             count,
             inventory,
-        ) {
+        ) && enabled(&result)
+        {
             return Some(result);
         }
     }
@@ -1058,6 +1072,7 @@ pub fn match_crafting_recipe(
                     count,
                     inventory,
                 )
+                && enabled(&result)
             {
                 return Some(result);
             }

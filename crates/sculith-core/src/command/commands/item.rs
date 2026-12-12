@@ -48,6 +48,9 @@ impl CommandExecutor for BlockReplaceExecutor {
         let slot = SlotArgumentType::get(context, "slots")?;
         let parsed_stack = ItemStackArgumentType::get(context, "item")?;
         let item = parsed_stack.item;
+        if !context.source.server().content.item(item) {
+            return Err(super::inactive_content("item", item.registry_key));
+        }
         let count = if self.has_count {
             IntegerArgumentType::get(context, "count")?
         } else {
@@ -115,6 +118,9 @@ impl CommandExecutor for EntityReplaceExecutor {
         let mojang_slot = SlotArgumentType::get(context, "slots")?;
         let parsed_stack = ItemStackArgumentType::get(context, "item")?;
         let item = parsed_stack.item;
+        if !context.source.server().content.item(item) {
+            return Err(super::inactive_content("item", item.registry_key));
+        }
         let count = if self.has_count {
             IntegerArgumentType::get(context, "count")?
         } else {

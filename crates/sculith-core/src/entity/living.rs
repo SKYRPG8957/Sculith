@@ -1736,7 +1736,7 @@ impl LivingEntity {
             || effect.effect_type == &StatusEffect::WEAKNESS)
             && let Some(server) = self.entity.world.load().server.upgrade()
         {
-            let rules = server.datapack_manager.gameplay.load();
+            let rules = &server.content;
             let immune = if effect.effect_type == &StatusEffect::POISON {
                 &rules.immune_to_poison
             } else {

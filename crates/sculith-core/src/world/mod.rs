@@ -967,7 +967,7 @@ impl World {
             } else {
                 self.level.get_entity_chunk(pos).await
             };
-            entity_chunks::save_chunk_entities(&chunk, records);
+            entity_chunks::save_chunk_entities(self, &chunk, records);
         }
     }
 
@@ -4229,11 +4229,6 @@ impl World {
         player: Arc<Player>,
         server: &Arc<Server>,
     ) {
-        static CREATIVE_CONTENT: std::sync::OnceLock<(
-            Vec<CreativeGroupInfoPayload>,
-            Vec<CreativeItemEntryPayload>,
-        )> = std::sync::OnceLock::new();
-
         let Some(client) = player.client.bedrock() else {
             return;
         };
@@ -4419,8 +4414,12 @@ impl World {
             .send_packet(&sculith_protocol::bedrock::client::CTrimData)
             .await;
 
-        let (groups, entries) = CREATIVE_CONTENT.get_or_init(|| {
-            use crate::net::bedrock::play::player_inventory::decode_bedrock_creative_nbt;
+        // Cache per server. Two embedded servers may select different modules.
+        let creative = server.creative_content.get_or_init(|| {
+            use crate::net::bedrock::play::player_inventory::{
+                creative_item, decode_bedrock_creative_nbt,
+            };
+            use sculith_protocol::bedrock::client::creative_content::CCreativeContentPayload;
 
             let groups = sculith_data::bedrock_creative::CREATIVE_GROUPS
                 .iter()
@@ -4459,6 +4458,10 @@ impl World {
             let entries = sculith_data::bedrock_creative::CREATIVE_ENTRIES
                 .iter()
                 .enumerate()
+                // Network IDs refer to the original table even when entries are omitted.
+                .filter(|(_, entry)| {
+                    creative_item(entry).is_some_and(|item| server.content.item(item))
+                })
                 .map(|(i, e)| CreativeItemEntryPayload {
                     id: VarUInt((i + 1) as u32),
                     item: NetworkItemDescriptor {
@@ -4475,9 +4478,12 @@ impl World {
                 })
                 .collect::<Vec<_>>();
 
-            (groups, entries)
+            CCreativeContentPayload { groups, entries }
         });
-        let creative_content = CCreativeContent { groups, entries };
+        let creative_content = CCreativeContent {
+            groups: &creative.groups,
+            entries: &creative.entries,
+        };
         if let Ok(data) = client.serialize_packet(&creative_content) {
             client.send_game_packet(data).await;
         }
@@ -6024,8 +6030,17 @@ impl World {
         bedrock_hud::refresh_world_player(self, player, false);
     }
 
+    pub(crate) fn allows_entity(&self, kind: &EntityType) -> bool {
+        self.server
+            .upgrade()
+            .is_none_or(|server| server.content.entity(kind))
+    }
+
     #[expect(clippy::needless_pass_by_value)]
     pub fn spawn_entity_non_save(&self, entity: Arc<dyn EntityBase>) {
+        if !self.allows_entity(entity.get_entity().entity_type) {
+            return;
+        }
         let Some(_registration) = self.reserve_entity_registration(entity.get_entity().entity_uuid)
         else {
             return;
@@ -6083,7 +6098,9 @@ impl World {
         let Some(mob) = vehicle.get_mob() else {
             return;
         };
-        if let Some(own_vehicle) = mob.get_mob_entity().take_pending_vehicle() {
+        if let Some(own_vehicle) = mob.get_mob_entity().take_pending_vehicle()
+            && self.allows_entity(own_vehicle.get_entity().entity_type)
+        {
             // Taken first so this mob mounts before the vehicle's other riders.
             let riders = own_vehicle
                 .get_mob()
@@ -6101,6 +6118,9 @@ impl World {
                 .get_entity()
                 .add_passenger(own_vehicle.clone(), vehicle.clone());
             for rider in riders {
+                if !self.allows_entity(rider.get_entity().entity_type) {
+                    continue;
+                }
                 rider.init_data_tracker();
                 self.add_entity_silent(rider.clone());
                 own_vehicle
@@ -6109,29 +6129,33 @@ impl World {
             }
         }
         for rider in mob.get_mob_entity().take_pending_riders() {
+            if !self.allows_entity(rider.get_entity().entity_type) {
+                continue;
+            }
             rider.init_data_tracker();
             self.add_entity_silent(rider.clone());
             vehicle.get_entity().add_passenger(vehicle.clone(), rider);
         }
     }
 
-    /// Returns `false` when a plugin cancels the [`EntitySpawnEvent`].
+    /// Returns `false` for inactive content or if a plugin cancels [`EntitySpawnEvent`].
     ///
     /// [`EntitySpawnEvent`]: crate::plugin::api::events::entity::entity_spawn::EntitySpawnEvent
     pub fn spawn_entity(self: &Arc<Self>, entity: Arc<dyn EntityBase>) -> bool {
         if let Some(server) = self.server.upgrade()
-            && server
-                .plugin_manager
-                .fire_blocking_lazy(&server, || {
-                    let base = entity.get_entity();
-                    crate::plugin::api::events::entity::entity_spawn::EntitySpawnEvent::new(
-                        base.entity_id,
-                        base.entity_type.id.to_string(),
-                        base.pos.load(),
-                        self.clone(),
-                    )
-                })
-                .is_some_and(|event| event.cancelled)
+            && (!server.content.entity(entity.get_entity().entity_type)
+                || server
+                    .plugin_manager
+                    .fire_blocking_lazy(&server, || {
+                        let base = entity.get_entity();
+                        crate::plugin::api::events::entity::entity_spawn::EntitySpawnEvent::new(
+                            base.entity_id,
+                            base.entity_type.id.to_string(),
+                            base.pos.load(),
+                            self.clone(),
+                        )
+                    })
+                    .is_some_and(|event| event.cancelled))
         {
             return false;
         }
@@ -6151,6 +6175,9 @@ impl World {
         player: Option<Arc<Player>>,
     ) -> bool {
         let base = entity.get_entity();
+        if !self.allows_entity(base.entity_type) {
+            return false;
+        }
         let mut event = crate::plugin::api::events::entity::creature_spawn::CreatureSpawnEvent::new(
             base.entity_id,
             base.entity_type.resource_name.to_string(),
@@ -8955,14 +8982,25 @@ impl World {
             .map(|(pos, chunk)| {
                 let live = chunk.live.load(Relaxed);
                 let records = grouped.remove(&pos).unwrap_or_default();
-                let records = if live {
-                    records
-                } else {
-                    let mut previous = chunk
+                let mut previous = {
+                    let data = chunk
                         .data
                         .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .clone();
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
+                    if live {
+                        self.server.upgrade().map_or_else(Vec::new, |server| {
+                            data.iter()
+                                .filter(|entry| !server.content.can_restore(entry))
+                                .cloned()
+                                .collect()
+                        })
+                    } else {
+                        data.clone()
+                    }
+                };
+                let records = if previous.is_empty() {
+                    records
+                } else {
                     ChunkEntityData::merge_records(&mut previous, false, records);
                     previous
                 };

@@ -10,7 +10,7 @@ Packet observers see the shared packet layout before per-client encoding. Plugin
 
 The engine uses Java 26.3 gameplay registries. The Java 26.4 reports contain 25 additional block IDs, 28 additional item IDs and two additional entity types (`frostbite`, `ice_ball`). These sets overlap. Connecting with a newer client does not add those entries to the server.
 
-[Sculith Vanilla](../packs/sculith-vanilla/README.md) adds selected Java 26.4 rules to the shared simulation. It changes player knockback from snowballs and mob immunity to powder snow, poison and weakness. The pack uses existing IDs. New mobs, potions, blocks and world generation remain outside this pack.
+[Sculith Vanilla](../packs/sculith-vanilla/README.md) is an optional server-side `.scpack`. With `vanilla-modules=all` the current 161 entity types and 1,658 item IDs are available to the engine. Select individual modules for a smaller server. The catalogue includes internal IDs and does not measure implemented or tested behavior. Optional rules cover snowball knockback and mob immunity to freezing, poison and weakness. The tables below describe engine capabilities with the relevant content enabled.
 
 Player saves are keyed by profile UUID. Joining from another edition with the same display name or Microsoft account can select another save. Cross-edition account linking is unavailable.
 

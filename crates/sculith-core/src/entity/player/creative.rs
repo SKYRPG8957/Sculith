@@ -15,6 +15,9 @@ impl Player {
         let Some(server) = self.world().server.upgrade() else {
             return false;
         };
+        if !stack.is_empty() && !server.content.item(stack.item) {
+            return false;
+        }
         let mut event = InventoryCreativeEvent::new(
             self.clone(),
             slot,

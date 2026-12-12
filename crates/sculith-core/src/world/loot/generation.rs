@@ -234,7 +234,11 @@ pub(super) fn generate(
     let mut stacks = Vec::new();
     generator.table(table, &[], &mut stacks);
     let mut result = Vec::new();
+    let server = params.world.and_then(|world| world.server.upgrade());
     for stack in stacks {
+        if server.as_ref().is_some_and(|s| !s.content.item(stack.item)) {
+            continue;
+        }
         let max_count = i32::from(ItemStack::new(1, stack.item).get_max_stack_size());
         let mut count = stack.count;
         while count > 0 {

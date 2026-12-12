@@ -4,7 +4,6 @@ pub mod damage_type_loader;
 pub mod dynamic_registry_loader;
 pub mod dynamic_registry_manager;
 pub mod function_loader;
-mod gameplay;
 pub mod item_modifier_loader;
 pub mod loot_table_loader;
 pub mod predicate_loader;
@@ -79,7 +78,6 @@ pub enum DatapackEnablePosition {
 }
 
 pub struct DatapackManager {
-    pub(crate) gameplay: arc_swap::ArcSwap<gameplay::GameplayTags>,
     loaded_packs: RwLock<Vec<LoadedDatapack>>,
     functions: RwLock<HashMap<String, Arc<[String]>>>,
     function_tags: RwLock<HashMap<String, Vec<String>>>,
@@ -117,7 +115,6 @@ impl DatapackManager {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            gameplay: arc_swap::ArcSwap::default(),
             loaded_packs: RwLock::new(Vec::new()),
             functions: RwLock::new(HashMap::new()),
             function_tags: RwLock::new(HashMap::new()),
@@ -286,8 +283,6 @@ impl DatapackManager {
             .slot_sources
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = all_slot_sources;
-        self.gameplay
-            .store(Arc::new(gameplay::GameplayTags::from_tags(&all_tags)));
         *self
             .tags
             .write()
@@ -2174,41 +2169,6 @@ fn load_recipes_from_dir(
 ) {
     load_recipes_recursive(namespace, dir, dir, all_recipes, count);
 }
-#[cfg(test)]
-pub(crate) fn test_vanilla_pack<'a>(
-    server: &'a Server,
-    directory: &tempfile::TempDir,
-) -> std::io::Result<impl Fn(bool) + 'a> {
-    let root = directory.path().join("test-world");
-    let pack = "sculith-vanilla";
-    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../packs")
-        .join(pack);
-    let installed = root.join("datapacks").join(pack);
-    for name in [
-        "pack.mcmeta",
-        "data/minecraft/tags/item/knocks_back_players_even_with_zero_damage.json",
-        "data/minecraft/tags/entity_type/immune_to_freezing.json",
-        "data/minecraft/tags/entity_type/immune_to_poison.json",
-        "data/minecraft/tags/entity_type/immune_to_weakness.json",
-    ] {
-        let dest = installed.join(name);
-        if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::copy(source.join(name), dest)?;
-    }
-    Ok(move |enabled: bool| {
-        let packs: Vec<_> = enabled
-            .then(|| format!("file/{pack}"))
-            .into_iter()
-            .collect();
-        server
-            .datapack_manager
-            .load_all(&root, &packs, &server.recipe_manager);
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::DatapackManager;

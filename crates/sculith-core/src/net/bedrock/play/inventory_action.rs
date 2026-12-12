@@ -235,6 +235,10 @@ impl BedrockClient {
                         HandSlot::Offhand => Hand::Left,
                     };
                     let snapshot = ItemUseSnapshot::new(player, hand);
+                    if !server.content.item(snapshot.stack.item) {
+                        snapshot.correct(player);
+                        return;
+                    }
                     if snapshot.stack.item.id == Item::FISHING_ROD.id
                         && data.trigger_type == SIMULATION_TICK_TRIGGER
                     {
@@ -362,6 +366,9 @@ impl BedrockClient {
                 match event.action {
                     ActionType::Interact | ActionType::InteractAt => {
                         let mut stack = player.inventory().held_item();
+                        if !server.content.item(stack.item) {
+                            return;
+                        }
                         let item_id = stack.item.id;
                         let before = stack.clone();
                         let native_interaction = event.target.interact_with_hand(

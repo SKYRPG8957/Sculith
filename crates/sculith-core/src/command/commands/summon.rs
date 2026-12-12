@@ -54,6 +54,9 @@ impl CommandExecutor for SummonExecutor {
         }
 
         let world = context.source.world();
+        if !world.allows_entity(entity_type) {
+            return Err(super::inactive_content("entity", entity_type.resource_name));
+        }
         let difficulty = world.level_info.load().difficulty;
         if difficulty == Difficulty::Peaceful && !entity_type.category.is_friendly {
             return Err(ERROR_FAILED_PEACEFUL.create_without_context());
@@ -75,6 +78,13 @@ impl CommandExecutor for SummonExecutor {
             },
         );
         let entities = self_and_passengers(&entity);
+        if let Some(inactive) = entities
+            .iter()
+            .map(|e| e.get_entity().entity_type)
+            .find(|kind| !world.allows_entity(kind))
+        {
+            return Err(super::inactive_content("entity", inactive.resource_name));
+        }
 
         // Registration checks generated UUIDs. Validate supplied identities before spawning the group.
         if supplied_identity
@@ -98,7 +108,13 @@ impl CommandExecutor for SummonExecutor {
             );
         }
         for entity in entities {
-            world.spawn_entity(entity);
+            if !world.spawn_entity(entity) {
+                const FAILED: CommandErrorType<0> = CommandErrorType::new(
+                    translation::java::COMMANDS_SUMMON_FAILED,
+                    translation::bedrock::COMMANDS_SUMMON_FAILED,
+                );
+                return Err(FAILED.create_without_context());
+            }
         }
 
         context.source.send_feedback(

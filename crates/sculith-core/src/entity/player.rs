@@ -1878,6 +1878,7 @@ impl Player {
     ) {
         let target = victim.get_entity();
         if target.entity_id == self.entity_id()
+            || !server.content.item(self.inventory.held_item().item)
             || target.is_removed()
             || self.is_spectator()
             || self.living_entity.is_dead_or_dying()
@@ -5795,9 +5796,11 @@ impl Player {
             // only supported entry. Never infer the item from the shooter's hand.
             if damage_type != DamageType::THROWN
                 || source.is_none_or(|hit| hit.get_entity().entity_type != &EntityType::SNOWBALL)
-                || self.world().server.upgrade().is_none_or(|server| {
-                    !server.datapack_manager.gameplay.load().snowball_knockback
-                })
+                || self
+                    .world()
+                    .server
+                    .upgrade()
+                    .is_none_or(|server| !server.content.snowball_knockback)
             {
                 return false;
             }

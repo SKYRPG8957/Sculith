@@ -213,6 +213,11 @@ pub struct AdvancedConfiguration {
 #[derive(Serialize, Deserialize)]
 #[serde(default)]
 pub struct BasicConfiguration {
+    /// Sculith content selection. "auto" loads the installed Vanilla pack if present.
+    pub vanilla_modules: String,
+    /// Pack root for embedded servers. It cannot be redirected by server.properties.
+    #[serde(skip)]
+    pub packs_directory: PathBuf,
     /// The seed for the world generation.
     pub seed: Seed,
     /// The default game difficulty.
@@ -257,6 +262,8 @@ pub struct BasicConfiguration {
 impl Default for BasicConfiguration {
     fn default() -> Self {
         Self {
+            vanilla_modules: "auto".into(),
+            packs_directory: PathBuf::from("packs"),
             seed: Seed(random::get_seed()),
             default_difficulty: Difficulty::Normal,
             op_permission_level: PermissionLvl::Four,

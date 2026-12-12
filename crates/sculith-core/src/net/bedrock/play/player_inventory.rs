@@ -386,7 +386,11 @@ impl RegionalInventoryPlan {
         {
             return None;
         }
-        Self::prepare_craft(request, handler, inventory)
+        Self::prepare_craft(request, handler, inventory).filter(|plan| {
+            plan.crafted
+                .as_ref()
+                .is_some_and(|stack| server.content.item(stack.item))
+        })
     }
 
     fn stage(changes: &mut Vec<(PersonalSlot, ItemStack)>, slot: PersonalSlot, stack: ItemStack) {
@@ -665,15 +669,22 @@ pub fn decode_bedrock_creative_nbt(nbt_b64: &str) -> sculith_nbt::Nbt {
     sculith_nbt::Nbt::read(&mut reader).unwrap_or_default()
 }
 
+#[must_use]
+pub fn creative_item(
+    entry: &sculith_data::bedrock_creative::CreativeEntry,
+) -> Option<&'static Item> {
+    if bedrock::is_tipped_arrow(entry.item_id, entry.item_aux_value) {
+        Some(&Item::TIPPED_ARROW)
+    } else {
+        Some(JavaToBedrockItemMapping::from_bedrock(entry.item_id, entry.item_aux_value)?.java_item)
+    }
+}
+
 fn creative_stack(network_id: u32) -> Option<ItemStack> {
     let index = network_id.checked_sub(1)? as usize;
     let entry = sculith_data::bedrock_creative::CREATIVE_ENTRIES.get(index)?;
     let contents = potion_contents_from_bedrock(entry.item_id, entry.item_aux_value);
-    let item = if bedrock::is_tipped_arrow(entry.item_id, entry.item_aux_value) {
-        &Item::TIPPED_ARROW
-    } else {
-        JavaToBedrockItemMapping::from_bedrock(entry.item_id, entry.item_aux_value)?.java_item
-    };
+    let item = creative_item(entry)?;
     let limit = ItemStack::static_new_java(1, item).get_max_stack_size();
     let mut stack = ItemStack::new(limit, item);
     if let Some(contents) = contents {
@@ -726,18 +737,16 @@ impl InventoryPlan {
         let handler = screen
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let grid = if manual_craft {
-            let Some(grid) = CraftGrid::current(&*handler) else {
-                return Ok(None);
-            };
-            Some(grid)
-        } else {
-            None
-        };
-        if mode == GameMode::Spectator || (creative && mode != GameMode::Creative) {
-            return Err(());
+        let grid = manual_craft
+            .then(|| CraftGrid::current(&*handler))
+            .flatten();
+        if manual_craft && grid.is_none() {
+            return Ok(None);
         }
-        if !player.can_use_screen(&*handler) {
+        if mode == GameMode::Spectator
+            || creative && (manual_craft || mode != GameMode::Creative)
+            || !player.can_use_screen(&*handler)
+        {
             return Err(());
         }
         let slots = handler.get_behaviour().slots.clone();
@@ -753,9 +762,6 @@ impl InventoryPlan {
             else {
                 return Err(());
             };
-            if creative {
-                return Err(());
-            }
             let server = world.server.upgrade().ok_or(())?;
             let inputs = before.get(1..=grid.len()).ok_or(())?;
             let Some(craft) = ManualCraft::prepare(
@@ -767,6 +773,9 @@ impl InventoryPlan {
             else {
                 return Ok(None);
             };
+            if !server.content.item(craft.output.item) {
+                return Err(());
+            }
             (Some(craft), actions)
         } else {
             (None, request.actions.as_slice())
@@ -846,6 +855,10 @@ impl InventoryPlan {
                         return Err(());
                     }
                     self.created = creative_stack(creative_item_id.0).ok_or(())?;
+                    let server = player.world().server.upgrade().ok_or(())?;
+                    if !server.content.item(self.created.item) {
+                        return Err(());
+                    }
                     created = true;
                 }
                 Action::Take {

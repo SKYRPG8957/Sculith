@@ -95,4 +95,4 @@ java-enabled=true
 
 ## 다음 단계
 
-[서버 운영 안내](README.md)에서 백업, 업데이트, 복구 절차를 확인하세요. 개발용 기본 서버에 생존 규칙을 더하려면 [Sculith Vanilla 설치 안내](../packs/sculith-vanilla/README.md)를 따르세요. Windows Alpha 4에서는 이 팩의 규칙이 동작하지 않습니다.
+[서버 운영 안내](README.md)에서 백업, 업데이트, 복구 절차를 확인하세요. 몹, 아이템, 주민 거래 등을 추가하려면 [Sculith Vanilla 설치 안내](../packs/sculith-vanilla/README.md#한국어)를 따르세요. Windows Alpha 4는 이 팩을 지원하지 않습니다.

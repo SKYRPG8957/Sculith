@@ -14,7 +14,7 @@ From the server directory, run `.\sculith.exe --check` in PowerShell or `./sculi
 
 ## Optional gameplay packs
 
-A server update replaces the executable. The [Sculith Vanilla pack](../packs/sculith-vanilla/README.md) lives under the primary world's `datapacks/` directory. Keep it in the world backup and check `datapack list enabled` after updating. When rolling back to an engine that predates a pack, restore the matching world backup as well.
+Keep `packs/sculith-vanilla.scpack` and `server.properties` with your [Sculith Vanilla](../packs/sculith-vanilla/README.md) backup. After replacing the executable, run `--check` and confirm the enabled modules before opening a world. To roll back, restore the matching engine, pack and world backup together.
 
 ## Updates
 

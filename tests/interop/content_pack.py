@@ -1,0 +1,93 @@
+"""Verify Sculith pack selection on a built server before world startup."""
+
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+SOURCE = ROOT / "packs/sculith-vanilla/sculith-vanilla.scpack"
+COUNTS = re.compile(r"Sculith content: (\d+) entities, (\d+) items, (\d+) modules(?: \[([^\]]+)\])?")
+
+
+def run(server, folder, argument):
+    return subprocess.run(
+        [server, argument],
+        cwd=folder,
+        env=dict(os.environ, SCULITH_NO_UPDATE="1", NO_COLOR="1"),
+        input="stop\n",
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+        check=False,
+    )
+
+
+def check(server, folder, mode):
+    settings = "config-version=1\nupdate-checks=false\n"
+    if mode is not None:
+        settings += f"vanilla-modules={mode}\n"
+    path = folder / "server.properties"
+    path.write_text(settings, encoding="utf-8")
+    result = run(server, folder, "--check")
+    assert result.returncode == 0, result.stdout
+    assert path.read_text(encoding="utf-8") == settings
+    assert not (folder / "world").exists()
+    match = COUNTS.search(result.stdout)
+    assert match, result.stdout
+    entities, items, count, names = match.groups()
+    modules = set(names.split(", ")) if names else set()
+    assert len(modules) == int(count)
+    return int(entities), int(items), modules
+
+
+def reject(server, folder, mode):
+    settings = f"config-version=1\nupdate-checks=false\nvanilla-modules={mode}\n"
+    (folder / "server.properties").write_text(settings, encoding="utf-8")
+    for arg in ("--check", "--offline"):
+        result = run(server, folder, arg)
+        assert result.returncode == 1 and SOURCE.name in result.stdout, result.stdout
+        assert not (folder / "world").exists(), "invalid pack reached world startup"
+
+
+def verify(server, folder):
+    base = check(server, folder, None)
+    assert not base[2]
+    reject(server, folder, "all")
+    installed = folder / "packs" / SOURCE.name
+    installed.parent.mkdir()
+    shutil.copyfile(SOURCE, installed)
+    assert check(server, folder, "none") == base
+    cube = check(server, folder, "magma_cube")
+    assert cube == (base[0] + 1, base[1] + 2, {"magma_cube"})
+    people = check(server, folder, "villagers")
+    trade = check(server, folder, "villager_trading")
+    assert people[0] == trade[0] == base[0] + 1 and people[1] < trade[1]
+    assert trade[2] == {"villagers", "villager_trading"}
+    mixed = check(server, folder, "villager_trading,magma_cube")
+    assert mixed[2] == cube[2] | trade[2]
+    assert check(server, folder, "entity.fox,item.diamond") == (base[0] + 1, base[1] + 1, set())
+    full = check(server, folder, "all")
+    assert full == check(server, folder, None)
+    for index, registry in enumerate(("entities", "items")):
+        assert full[index] == len(json.loads((ROOT / f"assets/{registry}.json").read_bytes()))
+    reject(server, folder, "magma_cub")
+    installed.write_bytes(b"SCULITH-PACK/2\n{}")
+    reject(server, folder, "auto")
+    installed.unlink()
+    assert check(server, folder, "auto") == base
+    reject(server, folder, "villager_trading")
+    print(f"PASS Sculith pack selection and world guard ({base[:2]} -> {full[:2]})")
+
+
+if __name__ == "__main__":
+    binary = Path(sys.argv[1]).resolve(strict=True)
+    with tempfile.TemporaryDirectory(prefix="sculith-content-") as tmp:
+        verify(binary, Path(tmp))

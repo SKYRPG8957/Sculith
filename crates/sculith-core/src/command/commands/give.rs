@@ -24,6 +24,9 @@ impl CommandExecutor for GiveExecutor {
         let targets = EntityArgumentType::get_players(context, "targets")?;
         let parsed_stack = ItemStackArgumentType::get(context, "item")?;
         let item = parsed_stack.item;
+        if !context.source.server().content.item(item) {
+            return Err(super::inactive_content("item", item.registry_key));
+        }
 
         let item_count = if self.has_count {
             IntegerArgumentType::get(context, "count")?

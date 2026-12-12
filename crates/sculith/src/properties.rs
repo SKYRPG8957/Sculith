@@ -42,6 +42,7 @@ enum Property {
     SpawnMobs(bool),
     SpawnMonsters(bool),
     GenerateStructures(bool),
+    VanillaModules(String),
     GameMode(GameMode),
     ForceGameMode(bool),
     Difficulty(Difficulty),
@@ -136,6 +137,14 @@ impl Properties {
                 "level-seed" if value.is_empty() => continue,
                 "level-seed" => Property::LevelSeed(Seed::from(value)),
                 "level-type" => Property::LevelType(entry.level_type()?),
+                "vanilla-modules"
+                    if !value.is_empty() && value.len() <= 65536 && valid_line(value) =>
+                {
+                    Property::VanillaModules(value.to_owned())
+                }
+                "vanilla-modules" => {
+                    return Err(entry.invalid("auto, all, none, or a list of modules"));
+                }
                 "spawn-mobs" => Property::SpawnMobs(entry.boolean()?),
                 "spawn-monsters" => Property::SpawnMonsters(entry.boolean()?),
                 "generate-structures" => Property::GenerateStructures(entry.boolean()?),
@@ -210,6 +219,7 @@ impl Properties {
                 Property::TickDistance(value) => bedrock.simulation_distance = value,
                 Property::LevelName(value) => basic.default_level_name = value,
                 Property::LevelSeed(value) => basic.seed = value,
+                Property::VanillaModules(value) => basic.vanilla_modules = value,
                 Property::LevelType(value) => world.generator = value,
                 Property::SpawnMobs(value) => world.spawn_mobs = Some(value),
                 Property::SpawnMonsters(value) => world.spawn_monsters = Some(value),
@@ -405,6 +415,11 @@ fn template(config: &SculithConfig) -> String {
     settings.push_str(
         "\n# Shared world and gameplay. Choose a new level-name to use a new level-type or seed.\n",
     );
+    let _ = writeln!(
+        settings,
+        "# packs/sculith-vanilla.scpack — auto, none, all, or e.g. magma_cube,villager_trading\nvanilla-modules={}",
+        basic.vanilla_modules
+    );
     let name = &basic.default_level_name;
     if valid_line(name) && !name.is_empty() && name.trim() == name {
         let _ = writeln!(settings, "level-name={name}");
@@ -465,6 +480,33 @@ mod tests {
             .collect();
         assert_eq!(backups.len(), 1);
         fs::read(backups[0].path()).unwrap()
+    }
+
+    #[test]
+    fn content_modules_keep_the_pack_root_and_roundtrip_in_one_file() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let dir = folder.path();
+        let config = load(dir, LoadMode::InitializeProperties)?;
+        assert_eq!(config.basic.packs_directory, Path::new("packs"));
+        assert_eq!(config.basic.vanilla_modules, "auto");
+        let path = dir.join(FILE_NAME);
+        let original = fs::read_to_string(&path)?;
+        assert_eq!(original.matches("vanilla-modules=auto").count(), 1);
+        let choices = "magma_cube,villager_trading";
+        fs::write(
+            &path,
+            original.replace(
+                "vanilla-modules=auto",
+                &format!("vanilla-modules={choices}"),
+            ),
+        )?;
+        let selected = load(dir, LoadMode::Check)?;
+        assert_eq!(selected.basic.vanilla_modules, choices);
+        assert_eq!(selected.basic.packs_directory, Path::new("packs"));
+        assert!(template(&selected).contains(&format!("vanilla-modules={choices}")));
+        assert_eq!(fs::read_dir(dir)?.count(), 1);
+        assert!(Properties::parse(&path, "vanilla-modules=\n").is_err());
+        Ok(())
     }
 
     #[test]

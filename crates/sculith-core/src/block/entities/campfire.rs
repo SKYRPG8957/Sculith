@@ -340,20 +340,13 @@ impl CampfireBlockEntity {
                 continue;
             };
 
-            let mut result = ItemStack::new(recipe.result.count, result_item);
-            if let Some(server) = world.server.upgrade() {
-                let mut event = BlockCookEvent::new(
-                    self.position,
-                    world.clone(),
-                    stack.clone(),
-                    result.clone(),
-                );
-                server.plugin_manager.fire_blocking(&server, &mut event);
-                if event.cancelled {
-                    continue;
-                }
-                result = event.result;
-            }
+            let Some(result) = self.cook_result(
+                world,
+                &stack,
+                ItemStack::new(recipe.result.count, result_item),
+            ) else {
+                continue;
+            };
             world.spawn_entity(Self::cooked_item(world, self.position, result));
 
             let mut stored = self.items[slot]
@@ -378,6 +371,23 @@ impl CampfireBlockEntity {
         } else if changed {
             self.mark_chunk_dirty(world);
         }
+    }
+
+    fn cook_result(
+        &self,
+        world: &Arc<World>,
+        stack: &ItemStack,
+        result: ItemStack,
+    ) -> Option<ItemStack> {
+        let Some(server) = world.server.upgrade() else {
+            return Some(result);
+        };
+        if !server.content.item(stack.item) || !server.content.item(result.item) {
+            return None;
+        }
+        let mut event = BlockCookEvent::new(self.position, world.clone(), stack.clone(), result);
+        server.plugin_manager.fire_blocking(&server, &mut event);
+        (!event.cancelled && server.content.item(event.result.item)).then_some(event.result)
     }
 
     fn begin_cooking(

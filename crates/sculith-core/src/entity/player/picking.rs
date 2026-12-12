@@ -71,6 +71,16 @@ impl Player {
             )
         };
         if let Some(plan) = plan {
+            if plan.create
+                && !self
+                    .world()
+                    .server
+                    .upgrade()
+                    .is_some_and(|s| s.content.item(stack.item))
+            {
+                self.sync_picked_inventory();
+                return;
+            }
             let allowed = if plan.selected == previous {
                 true
             } else {

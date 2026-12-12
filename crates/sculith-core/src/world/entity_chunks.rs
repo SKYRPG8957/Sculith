@@ -190,27 +190,49 @@ fn init_loaded_actor(entity: &dyn EntityBase) {
     entity.get_entity().velocity.store(Vector3::default());
 }
 
-pub(super) fn save_chunk_entities(chunk: &ChunkEntityData, records: Vec<NbtCompound>) {
+pub(super) fn save_chunk_entities(
+    world: &World,
+    chunk: &ChunkEntityData,
+    records: Vec<NbtCompound>,
+) {
     if !chunk.live.load(Relaxed) && records.is_empty() {
         return;
     }
     let mut data = chunk.data.lock().unwrap_or_else(PoisonError::into_inner);
-    store_entity_records(chunk, &mut data, records);
+    store_entity_records(world, chunk, &mut data, records);
 }
 
 fn store_entity_records(
+    world: &World,
     chunk: &ChunkEntityData,
     data: &mut Vec<NbtCompound>,
     records: Vec<NbtCompound>,
 ) {
     let live = chunk.live.load(Relaxed);
     if live || !records.is_empty() {
-        ChunkEntityData::merge_records(data, live, records);
+        if live {
+            world.retain_parked(data);
+        }
+        if data.is_empty() {
+            *data = records;
+        } else {
+            ChunkEntityData::merge_records(data, false, records);
+        }
         chunk.mark_dirty(true);
     }
 }
 
 impl World {
+    /// A live chunk owns only the records the current pack could instantiate.
+    /// Keep unavailable trees verbatim on unload, explicit save and checkpoint.
+    pub(super) fn retain_parked(&self, records: &mut Vec<NbtCompound>) {
+        let Some(server) = self.server.upgrade() else {
+            records.clear();
+            return;
+        };
+        records.retain(|record| !server.content.can_restore(record));
+    }
+
     pub(super) fn reserve_entity_registration(&self, uuid: Uuid) -> Option<EntityRegistration<'_>> {
         let active = &self.entity_index.registering;
         let mut pending = active.lock().unwrap_or_else(PoisonError::into_inner);
@@ -431,6 +453,14 @@ impl World {
             return false;
         };
         if chunk.live.load(Relaxed) || records.len() > REGIONAL_ACTORS_PER_CHUNK {
+            return false;
+        }
+        // Mixed chunks are partitioned by the normal activation path below.
+        if let Some(server) = self.server.upgrade()
+            && records
+                .iter()
+                .any(|record| !server.content.can_restore(record))
+        {
             return false;
         }
         let Some(positions) = records
@@ -699,7 +729,11 @@ impl World {
                 .try_with_watched_entity_chunk(pos, |current| {
                     Arc::ptr_eq(current, chunk).then(|| {
                         chunk.live.store(true, Relaxed);
-                        std::mem::take(&mut *data)
+                        let Some(server) = self.server.upgrade() else {
+                            return std::mem::take(&mut *data);
+                        };
+                        data.extract_if(.., |record| server.content.can_restore(record))
+                            .collect()
                     })
                 })
                 .flatten()
@@ -826,7 +860,7 @@ impl World {
                         && saved_chunk_pos(entity.as_ref()) == pos
                 })
                 && self.level.try_with_unwatched_entity_chunk(pos, &chunk, || {
-                    store_entity_records(&chunk, &mut data, records);
+                    store_entity_records(self, &chunk, &mut data, records);
                     for entity in &entities {
                         entity.get_entity().mark_unloaded_to_chunk();
                     }

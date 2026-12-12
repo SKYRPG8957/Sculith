@@ -424,7 +424,11 @@ macro_rules! impl_block_entity_for_cooking {
                 let furnace_recipe = sculith_data::recipes::get_cooking_recipe_with_ingredient(
                     top_item.item,
                     $recipe_kind,
-                );
+                ).filter(|recipe| world.server.upgrade().is_none_or(|server| {
+                    server.content.item(top_item.item)
+                        && sculith_data::item::Item::from_registry_key(recipe.result.id)
+                            .is_some_and(|result| server.content.item(result))
+                }));
 
                 let can_accept_output = self
                     .can_accept_recipe_output(furnace_recipe, self.get_max_count_per_stack());

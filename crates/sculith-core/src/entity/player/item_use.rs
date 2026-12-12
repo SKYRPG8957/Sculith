@@ -57,7 +57,9 @@ impl ItemUseSnapshot {
         let position = placement.clicked_pos;
         let adjacent = position.offset(placement.clicked_face.to_offset());
         let (block, state) = self.world.get_block_and_state_id(&position);
-        let accepted = if server.plugin_manager.has_handlers::<PlayerInteractEvent>() {
+        let accepted = if !server.content.item(self.stack.item) {
+            false
+        } else if server.plugin_manager.has_handlers::<PlayerInteractEvent>() {
             let adjacent_state = self.world.get_block_state_id(&adjacent);
             let companion = door_companion(position, state)
                 .filter(|&pos| pos != adjacent)

@@ -1,0 +1,229 @@
+use super::*;
+
+#[test]
+fn shipped_pack_covers_every_registered_entity_and_item() -> io::Result<()> {
+    let all = Content::parse(DISTRIBUTION, "all")?;
+    for kind in EntityType::ALL {
+        assert!(all.entity(kind), "{}", kind.resource_name);
+    }
+    assert_eq!(all.entities.count(), EntityType::ALL.len());
+    let mut count = 0;
+    for item in (0..=u16::MAX).filter_map(Item::from_id) {
+        count += 1;
+        assert!(all.item(item), "{}", item.registry_key);
+    }
+    assert_eq!(all.items.count(), count);
+    assert!(all.villager_trading && all.snowball_knockback);
+    Ok(())
+}
+
+#[test]
+fn absent_none_auto_and_required_pack_survive_restart() -> io::Result<()> {
+    let root = tempfile::tempdir()?;
+    let packs = root.path().join("packs");
+    let base = Content::load(&packs, "auto")?;
+    assert!(base.item(&Item::BOW) && base.item(&Item::SHIELD));
+    assert!(base.entity(&EntityType::ZOMBIE) && base.entity(&EntityType::ARROW));
+    assert!(!base.entity(&EntityType::MAGMA_CUBE) && !base.entity(&EntityType::VILLAGER));
+    assert!(!base.item(&Item::TRIDENT) && !base.villager_trading);
+    assert!(Content::load(&packs, "all").is_err());
+    assert!(Content::load(&packs, "magma_cube").is_err());
+    install_for_test(&root)?;
+    assert!(Content::load(&packs, "auto")?.villager_trading);
+    assert!(!Content::load(&packs, "none")?.entity(&EntityType::VILLAGER));
+    std::fs::remove_file(packs.join(FILE))?;
+    assert_eq!(Content::load(&packs, "auto")?.to_string(), base.to_string());
+    Ok(())
+}
+
+#[test]
+fn individual_content_and_transitive_modules_do_not_leak() -> io::Result<()> {
+    let cube = Content::parse(DISTRIBUTION, "magma_cube")?;
+    assert!(cube.entity(&EntityType::MAGMA_CUBE));
+    assert!(cube.item(&Item::MAGMA_CUBE_SPAWN_EGG));
+    assert!(!cube.entity(&EntityType::SLIME));
+    assert!(!cube.entity(&EntityType::VILLAGER));
+    assert!(!cube.villager_trading);
+    let people = Content::parse(DISTRIBUTION, "villagers")?;
+    assert!(people.entity(&EntityType::VILLAGER));
+    assert!(!people.villager_trading);
+    let trade = Content::parse(DISTRIBUTION, "villager_trading")?;
+    assert!(trade.entity(&EntityType::VILLAGER) && trade.villager_trading);
+    assert!(trade.item(&Item::WHEAT) && trade.item(&Item::EMERALD));
+    assert!(!trade.entity(&EntityType::WANDERING_TRADER));
+    assert!(!trade.entity(&EntityType::MAGMA_CUBE));
+    let mix = Content::parse(
+        DISTRIBUTION,
+        "magma_cube, wandering_trader, entity.fox, item.diamond",
+    )?;
+    assert!(mix.entity(&EntityType::MAGMA_CUBE));
+    assert!(mix.entity(&EntityType::FOX) && mix.item(&Item::DIAMOND));
+    assert!(mix.entity(&EntityType::VILLAGER) && mix.villager_trading);
+    assert!(mix.entity(&EntityType::WANDERING_TRADER));
+    assert!(!mix.snowball_knockback);
+    Ok(())
+}
+
+#[test]
+fn malformed_packs_and_incomplete_selections_fail_closed() {
+    for selector in [
+        "",
+        "magma_cub",
+        "all,none",
+        "spiders,",
+        "spiders,spiders",
+        "item.unknown",
+        "entity.unknown",
+    ] {
+        assert!(
+            Content::parse(DISTRIBUTION, selector).is_err(),
+            "{selector}"
+        );
+    }
+    for modules in [
+        r#"[{"id":"a","requires":["b"]},{"id":"b","requires":["a"]}]"#,
+        r#"[{"id":"missing","requires":["b"]}]"#,
+        r#"[{"id":"a"},{"id":"a"}]"#,
+        r#"[{"id":"all"}]"#,
+        r#"[{"id":"bad","items":["trident"]}]"#,
+        r#"[{"id":"bad","features":["telepathy"]}]"#,
+        r#"[{"id":"bad","features":["villager_trading"]}]"#,
+    ] {
+        let file = format!(
+            r#"SCULITH-PACK/1
+{{"id":"sculith-vanilla","registry":"26.3","entities":[],"items":[],"modules":{modules}}}"#
+        );
+        assert!(
+            Content::parse(file.as_bytes(), "auto").is_err(),
+            "{modules}"
+        );
+    }
+    assert!(Content::parse(b"{}", "auto").is_err());
+    assert!(Content::parse(&vec![0; MAX_BYTES as usize + 1], "all").is_err());
+}
+
+#[test]
+fn an_inactive_passenger_parks_the_vehicle_without_dropping_its_data() -> io::Result<()> {
+    use sculith_nbt::tag::NbtTag;
+    let mut cart = NbtCompound::new();
+    cart.put_string("id", "minecraft:pig".into());
+    let mut rider = NbtCompound::new();
+    rider.put_string("id", "minecraft:magma_cube".into());
+    rider.put_int("Size", 3);
+    cart.put_list("Passengers", vec![NbtTag::Compound(rider)]);
+    let mut dropped = NbtCompound::new();
+    dropped.put_string("id", "minecraft:item".into());
+    let mut item = NbtCompound::new();
+    item.put_string("id", "minecraft:trident".into());
+    dropped.put_compound("Item", item);
+    assert!(!Content::base().can_restore(&cart));
+    assert!(!Content::base().can_restore(&dropped));
+    let profile = Content::parse(DISTRIBUTION, "magma_cube,tridents")?;
+    assert!(profile.can_restore(&cart));
+    assert!(profile.can_restore(&dropped));
+    Ok(())
+}
+
+#[tokio::test]
+async fn module_selection_controls_spawns_creative_and_actual_trades()
+-> Result<(), Box<dyn std::error::Error>> {
+    use crate::entity::{
+        Entity,
+        mob::Mob,
+        passive::villager::{VillagerData, VillagerEntity, VillagerProfession, VillagerType},
+        r#type::from_type,
+    };
+    use crate::net::bedrock::mixed_content_session;
+    use sculith_data::item_stack::ItemStack;
+    use sculith_inventory::{
+        Inventory, merchant::merchant_screen_handler::MerchantScreenHandler,
+        screen_handler::ScreenHandler,
+    };
+    use sculith_protocol::java::server::play::SlotActionType;
+    use sculith_util::{GameMode, math::vector3::Vector3};
+    use std::sync::{Arc, PoisonError, atomic::Ordering::Relaxed};
+    use uuid::Uuid;
+
+    for (selection, cube, villagers, trading) in [
+        ("none", false, false, false),
+        ("magma_cube", true, false, false),
+        ("villagers", false, true, false),
+        ("villager_trading", false, true, true),
+        ("all", true, true, true),
+    ] {
+        let root = tempfile::tempdir()?;
+        install_for_test(&root)?;
+        let (server, world, players, client) = mixed_content_session(&root, selection).await;
+        let pos = Vector3::new(11.0, 100.0, 10.5);
+        let actor = from_type(&EntityType::MAGMA_CUBE, pos, &world, Uuid::new_v4());
+        let id = actor.get_entity().entity_id;
+        assert_eq!(world.spawn_entity(actor), cube, "{selection}");
+        assert_eq!(world.get_entity_by_id(id).is_some(), cube);
+        for player in &players {
+            let old = player.gamemode.load();
+            player.gamemode.store(GameMode::Creative);
+            let egg = ItemStack::new(1, &Item::MAGMA_CUBE_SPAWN_EGG);
+            assert_eq!(player.allow_creative_change(36, &egg), cube);
+            player.gamemode.store(old);
+            let merchant =
+                VillagerEntity::new(Entity::new(world.clone(), pos, &EntityType::VILLAGER));
+            merchant.set_villager_data(VillagerData::new(
+                VillagerType::Plains,
+                VillagerProfession::Farmer,
+                1,
+            ));
+            assert_eq!(world.spawn_entity(merchant.clone()), villagers);
+            assert_eq!(
+                merchant.mob_interact(player, &mut ItemStack::EMPTY.clone()),
+                trading
+            );
+            assert_eq!(merchant.is_trading.load(Relaxed), trading, "{selection}");
+            if !trading {
+                continue;
+            }
+            {
+                let screen = player
+                    .current_screen_handler
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
+                let mut handler = screen.lock().unwrap_or_else(PoisonError::into_inner);
+                let handler = handler
+                    .as_any_mut()
+                    .downcast_mut::<MerchantScreenHandler>()
+                    .ok_or_else(|| io::Error::other("missing merchant screen"))?;
+                let offer = handler
+                    .offers
+                    .first()
+                    .ok_or_else(|| io::Error::other("missing farmer offer"))?;
+                let payment = offer.base_cost_a.0.as_ref().clone();
+                let output = offer.output.0.item;
+                assert!(server.content.item(output) && server.content.item(payment.item));
+                merchant.merchant_inventory.set_stack(0, payment);
+                handler.update_result_slot();
+                assert_eq!(merchant.merchant_inventory.get_stack(2).item.id, output.id);
+                if player.client.bedrock().is_some() {
+                    assert!(handler.complete_bedrock_trade(player.as_ref()));
+                } else {
+                    handler.on_slot_click(2, 0, SlotActionType::Pickup, player.as_ref());
+                }
+                assert_eq!(handler.offers[0].uses, 1);
+                assert!(merchant.merchant_inventory.get_stack(0).is_empty());
+            };
+            assert_eq!(
+                merchant
+                    .offers
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)[0]
+                    .uses,
+                1
+            );
+            player.close_handled_screen();
+            assert!(!merchant.is_trading.load(Relaxed));
+        }
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+    }
+    Ok(())
+}

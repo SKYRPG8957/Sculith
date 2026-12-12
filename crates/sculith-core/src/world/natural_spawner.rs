@@ -608,6 +608,9 @@ pub fn spawn_mobs_for_chunk_generation(
         let Some(entity_type) = EntityType::from_name(name) else {
             return;
         };
+        if !world.allows_entity(entity_type) {
+            continue;
+        }
 
         let mut x = xo + rand::random_range(0..16);
         let mut z = zo + rand::random_range(0..16);
@@ -817,6 +820,9 @@ pub fn spawn_category_for_position(
                 let Some(entity_type) = EntityType::from_name(name) else {
                     break;
                 };
+                if !world.allows_entity(entity_type) {
+                    break;
+                }
 
                 if is_valid_spawn_position_for_type(
                     world,

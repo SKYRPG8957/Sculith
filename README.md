@@ -21,7 +21,7 @@
 
 ---
 
-Sculith runs Bedrock and Java players in one world. Server authors can build on the Rust engine with native plugins, Wasm components and shared resource packs. Install [Sculith Vanilla](packs/sculith-vanilla/README.md) on the same server to add optional survival rules. The first pack covers snowball knockback and three mob immunities.
+Sculith runs Bedrock and Java players in one world. Build a custom server with the base engine and Rust or Wasm plugins. Add [Sculith Vanilla](packs/sculith-vanilla/README.md) to enable the full server catalogue or select modules such as magma cubes and villager trading.
 
 | Build | Direct Bedrock | Direct Java | Optional gameplay |
 | --- | --- | --- | --- |
