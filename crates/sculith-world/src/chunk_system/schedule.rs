@@ -23,7 +23,7 @@ use std::cmp::{Ordering, max};
 use std::collections::{BinaryHeap, HashMap};
 use std::mem::swap;
 use std::sync::atomic::Ordering::{Acquire, Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, Weak};
 use std::thread;
 use std::time::Duration;
 use tracing::{debug, error, info, trace, warn};
@@ -93,7 +93,7 @@ pub struct GenerationSchedule {
     listener: Arc<ChunkListener>,
     lighting_config: LightingEngineConfig,
     last_unload: std::time::Instant,
-    generation_pool: Arc<rayon::ThreadPool>,
+    generation_pool: Option<Arc<rayon::ThreadPool>>,
 }
 
 impl GenerationSchedule {
@@ -113,6 +113,35 @@ impl GenerationSchedule {
                 .push(LoadedChunkChange::Unloaded(pos));
         }
         removed
+    }
+
+    pub(super) fn generation_threads(cpus: usize) -> usize {
+        // Leave room for ticks, the scheduler and packet encoding on busy worlds.
+        (cpus - cpus.div_ceil(4)).clamp(2, 16).min(cpus.max(1))
+    }
+
+    pub(super) fn generation_pool() -> Option<Arc<rayon::ThreadPool>> {
+        // A single busy dimension can use the full budget. Keep queues and
+        // completion channels per level, and free the workers with the last one.
+        static POOL: Mutex<Weak<rayon::ThreadPool>> = Mutex::new(Weak::new());
+        let mut workers = POOL
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(pool) = workers.upgrade() {
+            return Some(pool);
+        }
+        let cpus = thread::available_parallelism().map_or(1, std::num::NonZero::get);
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(Self::generation_threads(cpus))
+            .thread_name(|i| format!("ChunkGen-{i}"))
+            .build()
+            .map_err(|err| {
+                warn!("Cannot start terrain workers, generating on the scheduler: {err}");
+            })
+            .ok()?;
+        let pool = Arc::new(pool);
+        *workers = Arc::downgrade(&pool);
+        Some(pool)
     }
 
     pub(crate) fn create(
@@ -151,16 +180,10 @@ impl GenerationSchedule {
             io_lock.clone(),
         ));
 
-        let cpus = thread::available_parallelism().map_or(1, std::num::NonZero::get);
-        let gen_threads = (cpus / 2).clamp(2, 16);
-        let generation_pool = Arc::new(
-            rayon::ThreadPoolBuilder::new()
-                .num_threads(gen_threads)
-                .thread_name(|i| format!("ChunkGen-{i}"))
-                .build()
-                .expect("Failed to build Chunk Generation ThreadPool"),
-        );
-        let max_in_flight = (gen_threads * 2) as u16;
+        let generation_pool = Self::generation_pool();
+        let max_in_flight = generation_pool
+            .as_ref()
+            .map_or(1, |pool| (pool.current_num_threads() * 2) as u16);
 
         let level_sched = level;
         let lighting_config = level_sched.lighting_config;
@@ -302,15 +325,15 @@ impl GenerationSchedule {
         let graph = &self.graph;
         let last_level = &self.last_level;
         let last_high_priority = &self.last_high_priority;
-        let tasks: Vec<_> = self
-            .queue
-            .drain()
-            .filter_map(|mut i| {
-                let node = graph.nodes.get(i.1)?;
-                i.0 = Self::calc_priority(last_level, last_high_priority, node.pos, node.stage);
-                Some(i)
-            })
-            .collect();
+        // Reuse the heap allocation when player movement changes priorities.
+        let mut tasks = std::mem::take(&mut self.queue).into_vec();
+        tasks.retain_mut(|task| {
+            let Some(node) = graph.nodes.get(task.1) else {
+                return false;
+            };
+            task.0 = Self::calc_priority(last_level, last_high_priority, node.pos, node.stage);
+            true
+        });
         self.queue = BinaryHeap::from(tasks);
     }
 
@@ -608,6 +631,11 @@ impl GenerationSchedule {
             return false;
         };
         self.last_level = new_level.1;
+        self.queue_dirty = true;
+        // A distance-only update has no dependency edges to rebuild.
+        if new_level.0.is_empty() {
+            return false;
+        }
         let mut worklist: std::collections::VecDeque<(ChunkPos, StagedChunkEnum, NodeKey)> =
             std::collections::VecDeque::new();
 
@@ -772,7 +800,6 @@ impl GenerationSchedule {
             self.chunk_map.insert(pos, holder);
         }
 
-        self.queue_dirty = true;
         true
     }
 
@@ -1447,7 +1474,8 @@ impl GenerationSchedule {
                     if self.resort_work(self.send_level.get()) {
                         self.garbage_collect_dependencies();
                         self.check_waiting_tasks();
-                        self.queue_dirty = true;
+                    }
+                    if self.queue_dirty {
                         break 'out2;
                     }
                 }
@@ -1679,7 +1707,7 @@ impl GenerationSchedule {
                         let send_chunk = self.send_chunk.clone();
                         let level = level.clone();
 
-                        self.generation_pool.spawn(move || {
+                        let generate = move || {
                             let result = crate::chunk_system::worker_logic::run_generation(
                                 pos, cache, stage, &level,
                             );
@@ -1688,7 +1716,12 @@ impl GenerationSchedule {
                                 result,
                                 custom_data: None,
                             });
-                        });
+                        };
+                        if let Some(pool) = &self.generation_pool {
+                            pool.spawn(generate);
+                        } else {
+                            generate();
+                        }
                     }
                 }
             }

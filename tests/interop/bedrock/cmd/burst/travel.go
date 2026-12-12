@@ -75,6 +75,7 @@ type travelConfig struct {
 	Radius               int           `json:"requested_radius"`
 	Settle               time.Duration `json:"-"`
 	DropOutsidePublisher bool          `json:"drop_outside_publisher"`
+	RequireNearby        bool          `json:"require_nearby,omitempty"`
 }
 
 type pendingColumn struct {
@@ -124,6 +125,7 @@ type coverageView struct {
 }
 
 type legReport struct {
+	Nearby                    *nearbyReport       `json:"nearby,omitempty"`
 	Leg                       string              `json:"leg"`
 	FinalPos                  mgl32.Vec3          `json:"final_pos"`
 	FinalChunk                protocol.ChunkPos   `json:"final_chunk"`
@@ -177,6 +179,7 @@ type travelReport struct {
 }
 
 type travelState struct {
+	floors                   map[protocol.ChunkPos]floorSource
 	mu                       sync.Mutex
 	cfg                      travelConfig
 	entityRuntimeID          uint64
@@ -346,6 +349,9 @@ func (s *travelState) handleLevelChunk(v *packet.LevelChunk, now time.Time) (hit
 
 	s.lastTerrainActivity = now
 	s.levelChunkCount++
+	if s.cfg.RequireNearby && v.Dimension != 0 {
+		return nil, nil
+	}
 
 	cx := float64(v.Position[0])*16 + 8.0
 	cz := float64(v.Position[1])*16 + 8.0
@@ -403,6 +409,10 @@ func (s *travelState) handleLevelChunk(v *packet.LevelChunk, now time.Time) (hit
 		return nil, nil
 	}
 
+	if s.cfg.RequireNearby {
+		s.trackFloor(v, insidePubCenter)
+	}
+
 	if !v.CacheEnabled {
 		s.inlineChunkCount++
 		if s.cfg.Cache {
@@ -424,7 +434,7 @@ func (s *travelState) handleLevelChunk(v *packet.LevelChunk, now time.Time) (hit
 	seenMiss := make(map[uint64]struct{}, len(v.BlobHashes))
 	allResolved := true
 	for _, h := range v.BlobHashes {
-		if _, ok := s.blobs[h]; ok {
+		if data, ok := s.blobs[h]; ok && (!s.cfg.RequireNearby || len(data) > 0) {
 			if _, dup := seenHit[h]; !dup {
 				seenHit[h] = struct{}{}
 				hits = append(hits, h)
@@ -496,7 +506,7 @@ func (s *travelState) handleMissResponse(v *packet.ClientCacheMissResponse, now 
 	for pos, col := range s.unresolvedColumns {
 		resolved := true
 		for _, h := range col.hashes {
-			if _, ok := s.blobs[h]; !ok {
+			if data, ok := s.blobs[h]; !ok || (s.cfg.RequireNearby && len(data) == 0) {
 				resolved = false
 				break
 			}
@@ -568,10 +578,13 @@ func computeCoverage(have map[protocol.ChunkPos]time.Time, center protocol.Chunk
 	return view
 }
 
-func (s *travelState) snapshot(leg, forwardMode string) legReport {
+func (s *travelState) snapshot(leg, forwardMode string, nearby *nearbyReport) legReport {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if nearby != nil {
+		nearby.SettledMissing = s.nearbyMissing(0, nil)
+	}
 	finalChunk := chunkOfPos(s.pos)
 	unresolvedSamples := make([]protocol.ChunkPos, 0, min(len(s.unresolvedColumns), 12))
 	for pos := range s.unresolvedColumns {
@@ -588,6 +601,7 @@ func (s *travelState) snapshot(leg, forwardMode string) legReport {
 	}
 
 	return legReport{
+		Nearby:                    nearby,
 		Leg:                       leg,
 		FinalPos:                  s.pos,
 		FinalChunk:                finalChunk,
@@ -654,6 +668,13 @@ func runTerrainTravel(cfg travelConfig, outputPath string) error {
 		publisherComplete:   make(map[protocol.ChunkPos]time.Time),
 		chunkRadiusComplete: make(map[protocol.ChunkPos]time.Time),
 		lastTerrainActivity: time.Now(),
+	}
+
+	if cfg.RequireNearby {
+		if g.Dimension != 0 {
+			return fmt.Errorf("nearby terrain check needs the Overworld")
+		}
+		state.floors = make(map[protocol.ChunkPos]floorSource)
 	}
 
 	readerDone := make(chan struct{})
@@ -744,7 +765,7 @@ func runTerrainTravel(cfg travelConfig, outputPath string) error {
 	}
 initialDone:
 
-	legs := []legReport{state.snapshot("initial", "initial")}
+	legs := []legReport{state.snapshot("initial", "initial", nil)}
 
 	if cfg.Fly {
 		state.mu.Lock()
@@ -791,6 +812,10 @@ initialDone:
 	runLeg := func(name string, totalX, totalZ float64, forwardMode string) error {
 		state.mu.Lock()
 		state.legName = name
+		var nearby *nearbyReport
+		if cfg.RequireNearby {
+			nearby = &nearbyReport{}
+		}
 		state.mu.Unlock()
 
 		dist := math.Hypot(totalX, totalZ)
@@ -810,6 +835,11 @@ initialDone:
 			case <-ticker.C:
 				if err := sendInput(stepX, 0, stepZ, false); err != nil {
 					return err
+				}
+				if cfg.RequireNearby && ((step+1)%9 == 0 || step+1 == steps) {
+					state.mu.Lock()
+					state.nearbyMissing(tick, nearby)
+					state.mu.Unlock()
 				}
 			}
 		}
@@ -831,7 +861,7 @@ initialDone:
 				}
 			}
 		}
-		legs = append(legs, state.snapshot(name, forwardMode))
+		legs = append(legs, state.snapshot(name, forwardMode, nearby))
 		return nil
 	}
 
@@ -879,5 +909,8 @@ initialDone:
 		}
 	}
 	fmt.Println(string(encoded))
+	if cfg.RequireNearby {
+		return report.checkNearby()
+	}
 	return nil
 }

@@ -4,6 +4,41 @@ This Go client uses pinned gophertunnel and Dragonfly implementations. It is a
 test tool, not a server dependency. Use a scratch world and loopback listeners.
 It connects through NetherNet; it does not verify Windows GDK rendering.
 
+## Bedrock versions
+
+Build from this folder for protocol 2225. The nested Go workspace pins gophertunnel v1.64.0 for 2259 and keeps the same movement probe for both clients.
+
+```sh
+go build -o /tmp/travel-2225 ./cmd/burst
+(cd protocol-2259 && go build -o /tmp/travel-2259 ../cmd/burst)
+```
+
+### Continuous travel
+
+Use a fresh copy of a creative flat Overworld for each run. Set the server view distance to 8 and bind it to loopback. Run the following command once for each combination of `version` (2225 or 2259) and `cache` (true or false). Restart with a fresh copy between runs so each flight starts at the same position.
+
+```sh
+version=2259
+cache=true
+"/tmp/travel-$version" -address 127.0.0.1:19132 -terrain-travel \
+  -travel-fly -travel-cache="$cache" -travel-chunks 6 -travel-speed 0.4 \
+  -travel-radius 8 -travel-settle 4s -travel-drop-outside-publisher \
+  -travel-require-nearby -output "/tmp/travel-$version-$cache.json"
+```
+
+With `-travel-require-nearby`, the client samples the 5×5 area every nine movement inputs and at the end of the east and southeast legs, before waiting for late data. A column must fall inside the current publisher radius and include the v9 Overworld bottom section at Y −4. Cached columns also need every section and biome blob. This check expects Sculith's full columns. It excludes headers that only advertise subchunks for later requests.
+
+Read `legs[].nearby` for the number of moving samples with a missing center, 3×3 or 5×5 area. The first gap records the input tick, player chunk, missing chunk and active publisher. `settled_missing_columns` counts columns after the wait. A gap during movement still fails the command if the column arrives later. Pending cache requests and server teleports during travel also fail the check. The client writes the report before returning a failing status. Without the flag, the client keeps its existing diagnostic behavior.
+
+Run the regression tests on both protocol versions from this folder.
+
+```sh
+go test ./cmd/burst
+(cd protocol-2259 && go test ../cmd/burst)
+```
+
+## Gameplay checks
+
 `--pick-check` also checks hotbar selection against the pick behavior in
 Dragonfly `0f9a3a573626`: select an existing hotbar stack without moving it,
 or create a new Creative item in the first empty hotbar slot. The check sends

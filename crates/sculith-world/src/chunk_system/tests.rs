@@ -465,6 +465,66 @@ fn cancelled_out_of_range_task_clears_holder_task_slot() {
 }
 
 #[test]
+fn terrain_worker_budget_reserves_tick_capacity() {
+    for (cpus, workers) in [(1, 1), (2, 2), (3, 2), (4, 3), (8, 6), (16, 12), (64, 16)] {
+        assert_eq!(GenerationSchedule::generation_threads(cpus), workers);
+    }
+}
+
+#[test]
+fn active_levels_share_terrain_workers() -> Result<(), &'static str> {
+    let first = GenerationSchedule::generation_pool().ok_or("missing first pool")?;
+    let second = GenerationSchedule::generation_pool().ok_or("missing second pool")?;
+    assert!(std::sync::Arc::ptr_eq(&first, &second));
+    drop(first);
+    assert_eq!(
+        second.install(rayon::current_num_threads),
+        second.current_num_threads()
+    );
+    Ok(())
+}
+
+#[test]
+fn moving_inside_overlapping_views_reorders_full_chunks() -> Result<(), &'static str> {
+    let sender = std::sync::Arc::new(LevelChannel::new());
+    let mut loading = ChunkLoading::new(sender.clone());
+    let anchor = ChunkLoading::get_level_from_view_distance(9);
+    for x in [-5, 5] {
+        loading.add_ticket(ChunkPos::new(x, 0), anchor);
+    }
+    let moving = ChunkLoading::get_level_from_view_distance(6);
+    let a = ChunkPos::new(0, 0);
+    let b = ChunkPos::new(1, 0);
+    loading.add_ticket(a, moving);
+    loading.send_change();
+    let (_, initial) = sender.get().0.ok_or("missing initial levels")?;
+    let rank = |levels: &ChunkLevel, pos| {
+        GenerationSchedule::calc_priority(levels, &[], pos, StagedChunkEnum::Full)
+    };
+    assert!(rank(&initial, a) < rank(&initial, b));
+    loading.add_ticket(b, moving);
+    loading.remove_ticket(a, moving);
+    loading.send_change();
+    let (changes, current) = sender.get().0.ok_or("lost distance-only movement")?;
+    assert!(changes.is_empty());
+    assert!(rank(&current, b) < rank(&current, a));
+    assert_eq!(current, loading.pos_level);
+
+    // A duplicate ticket does not change the nearest source.
+    loading.add_ticket(b, moving);
+    loading.remove_ticket(b, moving);
+    loading.send_change();
+    assert_eq!(sender.get(), (None, None));
+
+    loading.remove_ticket(b, moving);
+    loading.send_change();
+    let (changes, after) = sender.get().0.ok_or("lost removal")?;
+    assert!(changes.is_empty());
+    assert_eq!(after, loading.pos_level);
+    Ok(())
+}
+
+#[test]
 fn center_chunk_pyramid_prioritized_ahead_of_outer_rings() {
     let mut last_level: ChunkLevel = HashMapType::default();
     let base_center_level = 32i8;

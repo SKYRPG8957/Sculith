@@ -3,12 +3,12 @@ use crate::chunk_system::chunk_state::StagedChunkEnum; // Fixed path
 use std::cmp::min;
 use std::collections::hash_map::Entry;
 use std::fmt::Write;
-use std::mem::swap;
 use std::sync::Arc;
 use tracing::debug;
 
 pub struct ChunkLoading {
     pub is_priority_dirty: bool,
+    levels_dirty: bool,
     pub pos_level: ChunkLevel,
     change: HashMapType<ChunkPos, (StagedChunkEnum, StagedChunkEnum)>,
     pub ticket: HashMapType<ChunkPos, Vec<i8>>, // TODO lifetime & id
@@ -116,6 +116,7 @@ impl ChunkLoading {
     pub fn new(sender: Arc<LevelChannel>) -> Self {
         Self {
             is_priority_dirty: true,
+            levels_dirty: false,
             pos_level: ChunkLevel::default(),
             change: HashMapType::default(),
             ticket: HashMapType::default(),
@@ -155,20 +156,17 @@ impl ChunkLoading {
     }
 
     pub fn send_change(&mut self) {
-        // debug!("sending change");
-        if !self.change.is_empty() {
-            let mut tmp = HashMapType::default();
-            swap(&mut tmp, &mut self.change);
-            if self.is_priority_dirty {
-                self.is_priority_dirty = false;
-                self.sender
-                    .set_both((tmp, self.pos_level.clone()), self.high_priority.clone());
+        // Overlapping views can move the closest column without changing
+        // any target stage. The scheduler still needs the new distance levels.
+        let priority = std::mem::take(&mut self.is_priority_dirty);
+        if std::mem::take(&mut self.levels_dirty) {
+            let update = (std::mem::take(&mut self.change), self.pos_level.clone());
+            if priority {
+                self.sender.set_both(update, self.high_priority.clone());
             } else {
-                self.sender.set_level((tmp, self.pos_level.clone()));
+                self.sender.set_level(update);
             }
-        }
-        if self.is_priority_dirty {
-            self.is_priority_dirty = false;
+        } else if priority {
             self.sender.set_priority(self.high_priority.clone());
         }
     }
@@ -206,6 +204,7 @@ impl ChunkLoading {
             return;
         }
 
+        self.levels_dirty = true;
         let max_range = (Self::MAX_LEVEL - level - 1).max(0) as u8;
         for r in 0..=max_range {
             let ring_level = level + r as i8;
@@ -281,6 +280,7 @@ impl ChunkLoading {
                         }
                     }
                     if new_level != cur {
+                        self.levels_dirty = true;
                         if new_level == Self::MAX_LEVEL {
                             self.pos_level.remove(&p);
                         } else {

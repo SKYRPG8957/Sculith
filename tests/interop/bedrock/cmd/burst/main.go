@@ -594,6 +594,7 @@ func main() {
 	travelFly := flag.Bool("travel-fly", false, "enable creative flying during -terrain-travel")
 	travelRadius := flag.Int("travel-radius", 16, "requested chunk radius during -terrain-travel")
 	travelSettle := flag.Duration("travel-settle", 15*time.Second, "settle wait after each movement leg during -terrain-travel")
+	travelRequireNearby := flag.Bool("travel-require-nearby", false, "fail on missing 5x5 Overworld terrain during travel or after settling")
 	travelDropOutside := flag.Bool("travel-drop-outside-publisher", false, "ignore LevelChunks outside latest NetworkChunkPublisherUpdate radius")
 	prepare := flag.Bool("prepare", false, "warm the copied arena until standard input closes")
 
@@ -648,6 +649,7 @@ func main() {
 			Radius:               *travelRadius,
 			Settle:               *travelSettle,
 			DropOutsidePublisher: *travelDropOutside,
+			RequireNearby:        *travelRequireNearby,
 		}, outPath); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
