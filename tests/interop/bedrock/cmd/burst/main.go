@@ -66,7 +66,7 @@ type playerResult struct {
 	RosterAdds                   int
 	HealMS                       float64
 	SpawnMS                      float64
-	RuntimeID                    uint64
+	PeerMoves                    int
 	Survived                     bool
 	Echo, Motion, Blocks         []float64
 	Deaths                       int
@@ -108,12 +108,12 @@ type run struct {
 	goldID, goldHash          uint32
 	address                   string
 	count                     int
-	spawn, play               time.Duration
+	spawn, play, joinInterval time.Duration
+	movementOnly              bool
 	start                     time.Time
 	ready                     sync.WaitGroup
 	playStart                 time.Time
 	goPlay                    chan struct{}
-	ids                       []atomic.Uint64
 	traces                    []trace
 	results                   []playerResult
 	markers                   [3]atomic.Int64
@@ -178,6 +178,10 @@ func (r *run) client(i int) {
 	r.configured.Done()
 	configured = true
 	<-r.connect
+	dialAt := r.start.Add(time.Duration(i) * r.joinInterval)
+	if r.joinInterval > 0 {
+		time.Sleep(time.Until(dialAt))
+	}
 	d := minecraft.Dialer{ErrorLog: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	d.IdentityData.DisplayName = fmt.Sprintf("Load%03d", i)
 	ctx, cancel := context.WithDeadline(context.Background(), r.start.Add(r.spawn))
@@ -193,8 +197,17 @@ func (r *run) client(i int) {
 		result.Error = err.Error()
 		return
 	}
-	result.SpawnMS = ms(time.Since(r.start))
 	g := c.GameData()
+	initial := make(chan mgl32.Vec3, 1)
+	if !resolvedSpawn(g.PlayerPosition) {
+		if err = c.WritePacket(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeEnd}); err == nil {
+			err = c.Flush()
+		}
+		if err != nil {
+			result.Error = err.Error()
+			return
+		}
+	}
 	result.ChunkRadius = c.ChunkRadius()
 	if packs := c.ResourcePacks(); len(packs) == 1 {
 		result.PackBytes = packs[0].Len()
@@ -204,8 +217,6 @@ func (r *run) client(i int) {
 	if g.UseBlockNetworkIDHashes {
 		gold = r.goldHash
 	}
-	result.RuntimeID = g.EntityRuntimeID
-	r.ids[i].Store(g.EntityRuntimeID)
 	c.SetReadDeadline(time.Time{})
 	var active atomic.Bool
 	var healSent atomic.Int64
@@ -223,7 +234,12 @@ func (r *run) client(i int) {
 	go func() {
 		var s sample
 		known := make(map[uuid.UUID]bool)
-		actors := make(map[uint64]bool)
+		peer := (i + 1) % r.count
+		remote := peerTracker{name: fmt.Sprintf("Load%03d", peer)}
+		origin := g.PlayerPosition
+		if resolvedSpawn(origin) {
+			initial <- origin
+		}
 		rosterAdds := 0
 		terrain := make(map[protocol.ChunkPos]struct{})
 		lod := make(map[uint64]struct{})
@@ -232,8 +248,8 @@ func (r *run) client(i int) {
 		defer func() {
 			s.uniqueChunks = len(terrain)
 			spawn := protocol.ChunkPos{
-				int32(math.Floor(float64(g.PlayerPosition[0]))) >> 4,
-				int32(math.Floor(float64(g.PlayerPosition[2]))) >> 4,
+				int32(math.Floor(float64(origin[0]))) >> 4,
+				int32(math.Floor(float64(origin[2]))) >> 4,
 			}
 			s.missingInitialChunks = missingInitialTerrain(terrain, spawn)
 			if active.Load() {
@@ -242,7 +258,7 @@ func (r *run) client(i int) {
 				}
 				s.gap.record(r.playStart, prev, r.playStart.Add(r.play), prevInput, time.Time{}, "play_end")
 			}
-			result.OrderedPeer = actors[r.ids[(i+1)%r.count].Load()]
+			result.OrderedPeer = remote.listed
 			result.RosterAdds = rosterAdds
 			incoming <- s
 		}()
@@ -253,26 +269,31 @@ func (r *run) client(i int) {
 				s.err = e.Error()
 				return
 			}
+			if remote.moved(pk) && active.Load() {
+				result.PeerMoves++
+				if sent, ok := r.traces[peer].stamp(remote.pos); ok && sent.After(prevInput) {
+					s.motion = append(s.motion, ms(now.Sub(sent)))
+					boundary := "between_updates"
+					if prev.IsZero() {
+						prev = r.playStart
+						boundary = "play_start"
+					}
+					s.gap.record(r.playStart, prev, now, prevInput, sent, boundary)
+					prev, prevInput = now, sent
+				}
+			}
 			switch v := pk.(type) {
+			case *packet.Respawn:
+				if !resolvedSpawn(origin) && resolvedSpawn(v.Position) &&
+					(v.EntityRuntimeID == 0 || v.EntityRuntimeID == g.EntityRuntimeID) {
+					origin = v.Position
+					initial <- origin
+				}
 			case *packet.NetworkStackLatency:
 				if v.NeedsResponse {
 					_ = c.WritePacket(&packet.NetworkStackLatency{Timestamp: v.Timestamp})
 				} else if active.Load() && v.Timestamp > r.playStart.UnixNano() {
 					s.echo = append(s.echo, ms(now.Sub(time.Unix(0, v.Timestamp))))
-				}
-			case *packet.MovePlayer:
-				peer := (i + 1) % r.count
-				if active.Load() && v.EntityRuntimeID == r.ids[peer].Load() && v.Mode == packet.MoveModeNormal {
-					if sent, ok := r.traces[peer].stamp(v.Position); ok {
-						s.motion = append(s.motion, ms(now.Sub(sent)))
-						boundary := "between_updates"
-						if prev.IsZero() {
-							prev = r.playStart
-							boundary = "play_start"
-						}
-						s.gap.record(r.playStart, prev, now, prevInput, sent, boundary)
-						prev, prevInput = now, sent
-					}
 				}
 			case *packet.PlayerList:
 				for _, entry := range v.Entries {
@@ -284,7 +305,7 @@ func (r *run) client(i int) {
 					}
 				}
 			case *packet.AddPlayer:
-				actors[v.EntityRuntimeID] = known[v.UUID]
+				remote.add(v, known[v.UUID])
 			case *packet.RemoveActor:
 				id := uint64(v.EntityUniqueID)
 				if id>>58 == 1 {
@@ -351,6 +372,19 @@ func (r *run) client(i int) {
 			}
 		}
 	}()
+	var origin mgl32.Vec3
+	select {
+	case origin = <-initial:
+		result.SpawnMS = ms(time.Since(dialAt))
+	case s := <-incoming:
+		result.Error = s.err
+		return
+	case <-ctx.Done():
+		c.Close()
+		<-incoming
+		result.Error = "timed out waiting for a spawn position"
+		return
+	}
 	r.ready.Done()
 	arrived = true
 	keep := time.NewTicker(500 * time.Millisecond)
@@ -364,12 +398,16 @@ wait:
 			result.Error = s.err
 			return
 		case <-keep.C:
-			_ = c.WritePacket(&packet.NetworkStackLatency{Timestamp: time.Now().UnixNano()})
+			if !r.movementOnly {
+				_ = c.WritePacket(&packet.NetworkStackLatency{Timestamp: time.Now().UnixNano()})
+			}
 			_ = c.Flush()
 		}
 	}
 	active.Store(true)
-	_ = c.WritePacket(&packet.CommandRequest{CommandLine: "/rpg", CommandOrigin: protocol.CommandOrigin{Origin: protocol.CommandOriginPlayer, UUID: uuid.New()}})
+	if !r.movementOnly {
+		_ = c.WritePacket(&packet.CommandRequest{CommandLine: "/rpg", CommandOrigin: protocol.CommandOrigin{Origin: protocol.CommandOriginPlayer, UUID: uuid.New()}})
+	}
 	flags := protocol.NewInputFlagsFromIDs(packet.InputFlagCount, []int32{packet.InputFlagVerticalCollision})
 	steps := time.NewTicker(time.Second / 20)
 	defer steps.Stop()
@@ -394,13 +432,13 @@ wait:
 			}
 			n := result.Sent + 1
 			t := float64(n)
-			p := g.PlayerPosition
+			p := origin
 			p[0] += float32(0.75 * math.Sin(t/10+float64(i)/4))
 			p[2] += float32(0.60 * math.Sin(t/12+float64(i)/8))
 			now := time.Now()
 			r.traces[i].sent(p, now)
 			err = c.WritePacket(&packet.PlayerAuthInput{Position: p, InputMode: packet.InputModeMouse, PlayMode: packet.PlayModeScreen, InteractionModel: packet.InteractionModelCrosshair, Tick: uint64(n), InputData: flags, CameraOrientation: mgl32.Vec3{0, 0, 1}})
-			if err == nil && n%10 == 1 {
+			if err == nil && !r.movementOnly && n%10 == 1 {
 				err = c.WritePacket(&packet.NetworkStackLatency{Timestamp: now.UnixNano()})
 			}
 			if err == nil {
@@ -601,6 +639,8 @@ func main() {
 	flag.StringVar(&r.address, "address", "127.0.0.1:19132", "local Sculith endpoint")
 	flag.IntVar(&r.count, "players", 100, "simultaneous local players (2–250)")
 	flag.DurationVar(&r.spawn, "spawn-timeout", 90*time.Second, "shared admission timeout")
+	flag.DurationVar(&r.joinInterval, "join-interval", 0, "time between consecutive login starts (default simultaneous)")
+	flag.BoolVar(&r.movementOnly, "movement-only", false, "omit RPG commands and client latency probes during movement")
 	flag.DurationVar(&r.play, "play", 60*time.Second, "time in active play")
 	flag.StringVar(&path, "output", "burst.json", "measurement report")
 
@@ -616,6 +656,14 @@ func main() {
 	})
 	if r.count < 2 || r.count > 250 {
 		panic("players must be 2–250")
+	}
+	if r.spawn <= 0 || r.joinInterval < 0 || r.joinInterval > (r.spawn-1)/time.Duration(r.count-1) {
+		fmt.Fprintln(os.Stderr, "all login starts must fit within the shared admission timeout")
+		os.Exit(2)
+	}
+	if r.movementOnly && r.encounter {
+		fmt.Fprintln(os.Stderr, "movement-only cannot be combined with encounter")
+		os.Exit(2)
 	}
 	ip, _, err := net.SplitHostPort(r.address)
 	if err != nil || !net.ParseIP(ip).IsLoopback() {
@@ -677,7 +725,6 @@ func main() {
 	r.goPlay = make(chan struct{})
 	r.results = make([]playerResult, r.count)
 	r.traces = make([]trace, r.count)
-	r.ids = make([]atomic.Uint64, r.count)
 	for i := range r.traces {
 		r.traces[i].recent = make(map[[2]uint32]time.Time, 256)
 	}
@@ -720,7 +767,11 @@ func main() {
 	var scaleViewers [3]int
 	var worst motionGap
 	var worstViewer int
+	var minPeerMoves int
 	for i, p := range r.results {
+		if i == 0 || p.PeerMoves < minPeerMoves {
+			minPeerMoves = p.PeerMoves
+		}
 		if p.PackDigest != "" {
 			packCopies[p.PackDigest]++
 			packBytes += int64(p.PackBytes)
@@ -812,6 +863,9 @@ func main() {
 	report["per_viewer_motion_p95"] = stats(viewerP95)
 	report["rpg_heal_feedback"] = stats(heals)
 	report["known_peer_before_actor_spawn"] = ordered
+	report["join_interval_ms"] = ms(r.joinInterval)
+	report["movement_only"] = r.movementOnly
+	report["minimum_peer_motion_changes"] = minPeerMoves
 	report["roster_add_entries_seen"] = adds
 	if worst.DurationMS > 0 {
 		report["worst_motion_gap"] = struct {

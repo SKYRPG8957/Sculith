@@ -230,3 +230,26 @@ block while everyone is playing. The report records its success count, the
 number of spawned arrows and timings for the matching world tick. The rolling
 server tick P95 and viewer motion statistics cover the entire run. Repeat with
 the same world, client, CPU allocation and settings to compare server builds.
+
+### Compare movement on local servers
+
+Start each server on loopback with the same flat world settings, view distance
+and CPU allocation. Use the same burst client for both servers. For a separate
+movement test with 100 players, start logins 100 ms apart and wait for everyone
+to spawn before starting the 45-second movement window.
+
+```sh
+/tmp/sculith-burst -address 127.0.0.1:19195 -players 100 -join-interval 100ms \
+  -movement-only -play 45s -output /tmp/movement.json
+```
+
+Omit `-join-interval` to test simultaneous admissions. Keep the results of
+these two tests separate. `-movement-only` skips RPG commands and client
+latency probes. A server may send a temporary position while searching for a
+spawn. The client waits for the resolved position within the admission timeout.
+
+Check `spawned` and `survived` against the requested player count.
+`minimum_peer_motion_changes` counts distinct horizontal updates for the
+viewer who saw the fewest. The latency samples require a matching input
+position. Check `minimum_matched_peer_inputs_percent` before comparing
+latencies, since position corrections can reduce the sample set.
