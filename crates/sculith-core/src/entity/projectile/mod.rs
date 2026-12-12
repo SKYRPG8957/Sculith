@@ -180,7 +180,9 @@ impl ThrownItemEntity {
 
     fn flight_velocity(&self, in_water: bool) -> Vector3<f64> {
         let mut velocity = self.entity.velocity.load();
-        velocity.y -= self.gravity;
+        if !self.entity.has_no_gravity() {
+            velocity.y -= self.gravity;
+        }
         velocity * if in_water { WATER_INERTIA } else { AIR_INERTIA }
     }
 
@@ -703,5 +705,37 @@ impl ProjectileHit {
             Self::Block { face, .. } => Some(*face),
             Self::Entity { .. } => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AIR_INERTIA, Entity, Vector3, WATER_INERTIA, snowball::SnowballEntity};
+    use crate::net::bedrock::mixed_block_session;
+    use sculith_data::entity::EntityType;
+
+    #[tokio::test]
+    async fn thrown_items_keep_drag_when_gravity_is_disabled()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (_server, world, _, client) = mixed_block_session(&folder).await;
+        let snowball = SnowballEntity::new(Entity::new(
+            world.clone(),
+            Vector3::new(8.5, 100.0, 8.5),
+            &EntityType::SNOWBALL,
+        ));
+        let thrown = &snowball.thrown;
+        let velocity = Vector3::new(0.5, 0.25, 0.0);
+        thrown.entity.set_velocity(velocity);
+        thrown.entity.set_has_no_gravity(true);
+        assert_eq!(thrown.flight_velocity(false), velocity * AIR_INERTIA);
+        assert_eq!(thrown.flight_velocity(true), velocity * WATER_INERTIA);
+
+        thrown.entity.set_has_no_gravity(false);
+        assert!(thrown.flight_velocity(false).y < velocity.y * AIR_INERTIA);
+        world.players.store(std::sync::Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
     }
 }

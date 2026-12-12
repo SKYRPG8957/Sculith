@@ -266,7 +266,10 @@ pub fn tick<A: AbstractArrow + ?Sized>(arrow: &A, caller: &dyn EntityBase, serve
 
     let original = entity.pos.load();
     let movement = entity.velocity.load();
-    if physics {
+    if movement == Vector3::default() {
+        // A zero-length segment cannot cross a face. Contact effects still tick in place.
+        entity.tick_block_collisions(caller);
+    } else if physics {
         let block_hit = world.clip_including_border(&ClipContext::new(
             original,
             original + movement,
@@ -282,7 +285,7 @@ pub fn tick<A: AbstractArrow + ?Sized>(arrow: &A, caller: &dyn EntityBase, serve
     if !in_water {
         entity.velocity.store(entity.velocity.load() * AIR_INERTIA);
     }
-    if physics && !flight.is_in_ground() {
+    if physics && !flight.is_in_ground() && !entity.has_no_gravity() {
         let mut velocity = entity.velocity.load();
         velocity.y -= GRAVITY;
         entity.velocity.store(velocity);
@@ -451,4 +454,62 @@ pub fn get_entity_hit_result(
         to,
         can_hit,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::entity_data_flag;
+    use crate::entity::projectile::{arrow::ArrowEntity, trident::TridentEntity};
+    use crate::net::bedrock::mixed_block_session;
+
+    #[tokio::test]
+    async fn arrow_and_trident_honor_no_gravity_and_resume_falling()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (server, world, _, client) = mixed_block_session(&folder).await;
+        let origin = Vector3::new(8.5, 100.0, 8.5);
+        let arrow = ArrowEntity::new(Entity::new(world.clone(), origin, &EntityType::ARROW), None);
+        let trident = TridentEntity::new(
+            Entity::new(world.clone(), origin, &EntityType::TRIDENT),
+            None,
+        );
+        for projectile in [&arrow as &dyn EntityBase, &trident] {
+            let entity = projectile.get_entity();
+            let gravity_flag = 1i64 << entity_data_flag::HAS_GRAVITY;
+            entity.set_has_no_gravity(true);
+            assert_eq!(
+                entity.bedrock_flags.load(Ordering::Relaxed) & gravity_flag,
+                0
+            );
+            for _ in 0..3 {
+                projectile.tick(projectile, &server);
+            }
+            assert_eq!(entity.pos.load(), origin);
+            assert_eq!(entity.velocity.load(), Vector3::default());
+
+            entity.velocity.store(Vector3::new(0.5, 0.0, 0.0));
+            projectile.tick(projectile, &server);
+            assert_eq!(entity.pos.load(), Vector3::new(9.0, origin.y, origin.z));
+            assert_eq!(
+                entity.velocity.load(),
+                Vector3::new(0.5 * AIR_INERTIA, 0.0, 0.0)
+            );
+
+            entity.set_has_no_gravity(false);
+            assert_ne!(
+                entity.bedrock_flags.load(Ordering::Relaxed) & gravity_flag,
+                0
+            );
+            projectile.tick(projectile, &server);
+            assert_eq!(entity.velocity.load().y, -GRAVITY);
+            projectile.tick(projectile, &server);
+            assert!(entity.pos.load().y < origin.y);
+        }
+
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
 }

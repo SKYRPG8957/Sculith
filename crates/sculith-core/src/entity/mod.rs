@@ -2168,6 +2168,29 @@ impl Entity {
         }
     }
 
+    fn send_bedrock_flags_to_watchers(&self) {
+        let world = self.world.load();
+        let Some(tracked) = world.entity_tracker.get_tracked_entity(self.entity_id) else {
+            return;
+        };
+        if !tracked.has_bedrock_watchers() {
+            return;
+        }
+        let mut actor_data = self.bedrock_metadata();
+        actor_data
+            .0
+            .retain(|&key, _| matches!(key, entity_data_key::FLAGS | entity_data_key::FLAGS_TWO));
+        tracked.send_to_tracking_players_bedrock(
+            &CSetActorData {
+                target_runtime_id: VarULong(self.entity_id as u64),
+                actor_data,
+                synced_properties: PropertySyncData::default(),
+                tick: VarULong(0),
+            },
+            &world,
+        );
+    }
+
     fn write_bedrock_flags_two(&self, metadata: &mut SyncedActorDataList) {
         metadata.set(
             entity_data_key::FLAGS_TWO,
@@ -2576,8 +2599,14 @@ impl Entity {
 
     pub fn set_has_no_gravity(&self, no_gravity: bool) {
         let _motion = self.hold_actor_motion();
-        self.has_no_gravity.store(no_gravity, Ordering::Relaxed);
+        let changed = self.has_no_gravity.swap(no_gravity, Relaxed) != no_gravity;
         self.set_synced_data(tracked_data::entity::DATA_NO_GRAVITY, no_gravity);
+        // Bedrock sends the complete flag word again on unrelated changes.
+        if changed
+            && self.update_bedrock_base_flags(1i64 << entity_data_flag::HAS_GRAVITY, !no_gravity)
+        {
+            self.send_bedrock_flags_to_watchers();
+        }
     }
 
     /// Vanilla `hurtMarked` path: immediate, to watchers and self. A player's goes through

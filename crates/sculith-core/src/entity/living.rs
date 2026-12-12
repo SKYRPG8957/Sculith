@@ -66,9 +66,7 @@ use sculith_data::{damage::DamageType, sound::Sound};
 use sculith_inventory::entity_equipment::EntityEquipment;
 use sculith_nbt::compound::NbtCompound;
 use sculith_nbt::tag::NbtTag;
-use sculith_protocol::bedrock::client::set_actor_data::{
-    CSetActorData, PropertySyncData, entity_data_flag, entity_data_key,
-};
+use sculith_protocol::bedrock::client::set_actor_data::entity_data_flag;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_protocol::java::client::play::{
     CHurtAnimation, CSwingArm, CTakeItemEntity, CUpdateMobEffect,
@@ -833,22 +831,9 @@ impl LivingEntity {
     }
 
     fn send_bedrock_horse_control(&self) {
-        if !self.update_bedrock_horse_control() {
-            return;
+        if self.update_bedrock_horse_control() {
+            self.entity.send_bedrock_flags_to_watchers();
         }
-        let mut actor_data = self.entity.bedrock_metadata();
-        actor_data
-            .0
-            .retain(|&key, _| matches!(key, entity_data_key::FLAGS | entity_data_key::FLAGS_TWO));
-        self.entity.world.load().send_to_tracking_players_bedrock(
-            &self.entity,
-            &CSetActorData {
-                target_runtime_id: VarULong(self.entity_id() as u64),
-                actor_data,
-                synced_properties: PropertySyncData::default(),
-                tick: VarULong(0),
-            },
-        );
     }
 
     pub(super) fn reset_mounted_horse_jumps(&self) {
