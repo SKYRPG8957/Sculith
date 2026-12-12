@@ -29,7 +29,7 @@ jobs:
             -BinaryPath target/x86_64-pc-windows-msvc/release/sculith.exe `
             -OutputDirectory "$env:RUNNER_TEMP/sculith-package" `
             -Revision $env:GITHUB_SHA
-      - uses: actions/setup-python@v6
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
       - name: Verify native plugin with the packaged server
