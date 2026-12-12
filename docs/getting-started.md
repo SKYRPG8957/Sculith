@@ -64,7 +64,7 @@ Use normal startup for other devices. `--offline` is a same-PC test mode: it bin
 
 ## Try a short play test
 
-With both editions connected, spend about five minutes checking these basics:
+Run `/tps true` in game to display your world's TPS and the server's tick time (MSPT) on the action bar. Use `/tps false` to hide it. If the screen stutters, record the client's frame rate too.
 
 1. Find each other and confirm movement is visible in both clients.
 2. Move more than 16 blocks away from the initial spawn before testing building; fresh settings protect that spawn area. Break and replace a dirt block, and check the change in the other edition.

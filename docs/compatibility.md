@@ -81,6 +81,25 @@ Set `RUST_LOG=info,sculith::terrain=trace` to inspect shared chunk loading, gene
 
 ## Tick Diagnostics
 
+Use `/tps` in game to see how many ticks your world completed over the last
+second. MSPT measures server work. Use `/tps true` to keep both values on
+your action bar and `/tps false` to hide them. Check frame rate in the game
+client when investigating visible stutter.
+
+At 20 TPS a tick starts every 50 ms. An independently scheduled world or
+region can catch up after a brief stall. It runs one step at a time, up to
+10 consecutive overdue starts within 500 ms of their deadlines. A longer
+stall skips missed starts and keeps the original cadence. Regions that have
+merged or split wait for overlapping work to finish before resuming.
+
+Set `RUST_LOG=info,sculith::benchmark=trace` for a short diagnostic run.
+`SCULITH_BENCH_WORLD_LATE` records world dispatches at least one full tick
+behind schedule. `late_ns` measures the delay at dispatch. `skipped` counts
+the starts dropped at that point. A value of zero keeps the next start due
+as soon as the running step releases the world.
+
+### Recording tick phases
+
 Set `SCULITH_BENCH_TICK_PHASES=1` before starting the server to collect elapsed times for world tick preparation, entity tracking, visibility checks, and packet queuing. Clean shutdown writes the bounded samples to `tick-phases.tsv`. Set `SCULITH_BENCH_TICK_PHASES_OUTPUT` to choose the output path.
 
 Set `SCULITH_BENCH_ENTITY_PHASES_OUTPUT` to a new path to also record detailed

@@ -38,19 +38,52 @@ impl TickDeadline {
     }
 }
 
-pub(super) fn next_deadline(deadline: Instant, now: Instant, period: Duration) -> Instant {
-    let elapsed = now.duration_since(deadline);
-    if elapsed < period {
-        return deadline + period;
+/// Each recovered step still needs a fresh ownership permit. Limit both the
+/// age of a missed start and the number of consecutive overdue dispatches.
+#[derive(Default)]
+pub(super) struct TickRecovery {
+    previous_period: Duration,
+    remaining: u8,
+}
+
+impl TickRecovery {
+    const MAX_STEPS: u8 = 10;
+    const MAX_LAG: Duration = Duration::from_millis(500);
+
+    pub(super) fn pause(&mut self, due: Instant, now: Instant, period: Duration) -> Instant {
+        *self = Self::default();
+        next_future_deadline(due, now, period)
     }
 
-    // Skip missed starts while keeping the owner's original cadence.
-    let period_nanos = period.as_nanos();
-    let phase = elapsed
+    pub(super) fn advance(&mut self, due: Instant, now: Instant, period: Duration) -> Instant {
+        let late = now.saturating_duration_since(due);
+        let previous = std::mem::replace(&mut self.previous_period, period);
+        if late < period {
+            self.remaining = Self::MAX_STEPS;
+            return due + period;
+        }
+        if previous == period
+            && self.remaining > 0
+            && late <= Self::MAX_LAG
+            && late <= period.saturating_mul(u32::from(Self::MAX_STEPS))
+        {
+            self.remaining -= 1;
+            return due + period;
+        }
+        // A new owner, a new rate, or sustained overload starts from the
+        // next aligned boundary. Only an on-time step restores the budget.
+        self.remaining = 0;
+        next_future_deadline(due, now, period)
+    }
+}
+
+fn next_future_deadline(due: Instant, now: Instant, period: Duration) -> Instant {
+    let late = now.saturating_duration_since(due);
+    let phase = late
         .as_nanos()
-        .checked_rem(period_nanos)
+        .checked_rem(period.as_nanos())
         .unwrap_or_default();
-    now + Duration::from_nanos_u128(period_nanos - phase)
+    now + Duration::from_nanos_u128(period.as_nanos() - phase)
 }
 
 pub(super) struct RegionPermit(Arc<AtomicBool>);
@@ -63,6 +96,7 @@ impl Drop for RegionPermit {
 
 struct RegionClock {
     deadline: Instant,
+    recovery: TickRecovery,
     waiting: Vec<Arc<AtomicBool>>,
     chunks: RegionChunks,
 }
@@ -95,6 +129,8 @@ impl RegionSchedule {
                     owner,
                     RegionClock {
                         deadline,
+                        // A successor inherits exclusion and time, never missed work.
+                        recovery: TickRecovery::default(),
                         waiting: Vec::new(),
                         chunks: chunks.clone(),
                     },
@@ -156,7 +192,7 @@ impl RegionSchedule {
                     continue;
                 }
                 clock.waiting.push(finished.clone());
-                clock.deadline = next_deadline(clock.deadline, now, period);
+                clock.deadline = clock.recovery.advance(clock.deadline, now, period);
                 self.in_flight.push(Flight {
                     chunks,
                     finished,
@@ -230,6 +266,80 @@ mod tests {
         assert_eq!(peer.load(Ordering::Relaxed), 2);
         release.send(()).unwrap();
         assert_eq!(observed.recv_timeout(Duration::from_secs(2)).unwrap(), 0);
+    }
+
+    #[test]
+    fn sustained_overload_reanchors_and_needs_an_on_time_step() {
+        let start = Instant::now();
+        let period = Duration::from_millis(50);
+        let mut recovery = TickRecovery::default();
+        let mut due = recovery.advance(start, start, period);
+        for _ in 0..TickRecovery::MAX_STEPS {
+            let late = due + period + Duration::from_millis(2);
+            let next = recovery.advance(due, late, period);
+            assert_eq!(next, due + period);
+            due = next;
+        }
+        for _ in 0..2 {
+            let next = recovery.advance(due, due + period + Duration::from_millis(2), period);
+            assert_eq!(next, due + period * 2);
+            due = next;
+        }
+        due = recovery.advance(due, due, period);
+        assert_eq!(recovery.advance(due, due + period, period), due + period);
+    }
+
+    #[test]
+    fn network_only_steps_do_not_build_or_replay_simulation_debt() {
+        let start = Instant::now();
+        let period = Duration::from_millis(50);
+        let mut recovery = TickRecovery::default();
+        let due = recovery.advance(start, start, period);
+        let paused = recovery.pause(due, due + period * 2 + Duration::from_millis(1), period);
+        assert_eq!(paused, start + period * 4);
+        let resumed = recovery.advance(paused, paused + period * 3, period);
+        assert_eq!(resumed, start + period * 8);
+    }
+
+    #[test]
+    fn a_different_tick_rate_cannot_replay_old_deadlines() {
+        let start = Instant::now();
+        let mut recovery = TickRecovery::default();
+        let due = recovery.advance(start, start, Duration::from_millis(50));
+        let period = Duration::from_millis(10);
+        let late = due + period * 3;
+        assert_eq!(recovery.advance(due, late, period), late + period);
+    }
+
+    #[test]
+    fn a_stable_region_recovers_in_order_only_after_its_permit_returns() {
+        let mut schedule = RegionSchedule::default();
+        let start = Instant::now();
+        let period = Duration::from_millis(50);
+        let layout = layout(&[(0, &[0])]);
+        let mut held = None;
+        let mut steps = Vec::new();
+        schedule.poll(layout.clone(), start, period, |_, _, deadline, permit| {
+            steps.push(deadline.at);
+            held = Some(permit);
+            true
+        });
+        let resumed = start + period * 3;
+        let mut poll = |steps: &mut Vec<Instant>| {
+            schedule.poll(layout.clone(), resumed, period, |_, _, deadline, _| {
+                steps.push(deadline.at);
+                true
+            })
+        };
+        assert_eq!(poll(&mut steps), None);
+        assert_eq!(steps, [start]);
+        drop(held);
+        for tick in 1..=3 {
+            assert_eq!(poll(&mut steps), Some(start + period * (tick + 1)));
+            assert_eq!(steps.len(), tick as usize + 1);
+        }
+        assert_eq!(poll(&mut steps), Some(start + period * 4));
+        assert_eq!(steps, [start, start + period, start + period * 2, resumed]);
     }
 
     #[test]

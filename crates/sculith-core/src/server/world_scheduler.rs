@@ -15,12 +15,13 @@ use uuid::Uuid;
 
 use super::{
     PlayerCommands, Server, WorldStep,
-    region_scheduler::{RegionSchedule, TickDeadline, next_deadline},
+    region_scheduler::{RegionSchedule, TickDeadline, TickRecovery},
     tick_observation::WorldTickRates,
 };
 
 struct WorldClock {
     next_tick: Instant,
+    recovery: TickRecovery,
     ticks_until_sync: u8,
     last_seen: u64,
     regions: RegionSchedule,
@@ -30,6 +31,7 @@ impl WorldClock {
     fn new(now: Instant) -> Self {
         Self {
             next_tick: now,
+            recovery: TickRecovery::default(),
             ticks_until_sync: 20,
             last_seen: 0,
             regions: RegionSchedule::default(),
@@ -37,7 +39,11 @@ impl WorldClock {
     }
 
     fn advance(&mut self, now: Instant, period: Duration) -> bool {
-        self.next_tick = next_deadline(self.next_tick, now, period);
+        self.next_tick = self.recovery.advance(self.next_tick, now, period);
+        self.time_sync_due()
+    }
+
+    const fn time_sync_due(&mut self) -> bool {
         self.ticks_until_sync -= 1;
         if self.ticks_until_sync == 0 {
             self.ticks_until_sync = 20;
@@ -215,7 +221,24 @@ impl WorldScheduler {
                 } else {
                     WorldStep::RegionalDeadlines(deadline)
                 };
-                let sync_time = clock.advance(now, period);
+                let sync_time = if frozen {
+                    clock.next_tick = clock.recovery.pause(clock.next_tick, now, period);
+                    clock.time_sync_due()
+                } else {
+                    let sync_time = clock.advance(now, period);
+                    let late = now.duration_since(deadline.at);
+                    if late >= period && !period.is_zero() {
+                        tracing::trace!(
+                            target: "sculith::benchmark",
+                            "SCULITH_BENCH_WORLD_LATE world={} late_ns={} period_ns={} skipped={}",
+                            world.uuid,
+                            late.as_nanos(),
+                            period.as_nanos(),
+                            clock.next_tick.duration_since(deadline.at).as_nanos() / period.as_nanos() - 1,
+                        );
+                    }
+                    sync_time
+                };
                 let world = world.clone();
                 let jobs = self.jobs.clone();
                 self.jobs.spawn(server, move |server| {
@@ -264,6 +287,26 @@ impl RunningJobs {
 mod tests {
     use super::WorldClock;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_short_stall_preserves_each_due_world_step_and_time_sync() {
+        let start = Instant::now();
+        let period = Duration::from_millis(50);
+        let mut clock = WorldClock::new(start);
+        let mut peer = WorldClock::new(start);
+        for tick in 0..17 {
+            assert!(!clock.advance(start + period * tick, period));
+            assert!(!peer.advance(start + period * tick, period));
+        }
+        let resumed = start + period * 21 + Duration::from_millis(8);
+        for tick in 17..=21 {
+            assert_eq!(clock.next_tick, start + period * tick);
+            assert_eq!(clock.advance(resumed, period), tick == 19);
+        }
+        assert_eq!(clock.next_tick, start + period * 22);
+        assert_eq!(peer.next_tick, start + period * 17);
+        assert_eq!(peer.ticks_until_sync, 3);
+    }
 
     #[test]
     fn a_late_world_drops_missed_deadlines_without_advancing_a_peer() {
