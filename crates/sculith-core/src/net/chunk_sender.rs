@@ -104,12 +104,15 @@ pub struct EncodedChunk {
     pub payload: Bytes,
     pub chunk_ref: Weak<ChunkData>,
     terrain_revision: (u64, u64),
+    block_actor_revision: u64,
 }
 
 impl EncodedChunk {
     fn encode(candidate: &PreparedChunk) -> Option<Self> {
         let chunk = &candidate.chunk;
         let terrain_revision = chunk.section.terrain_revision();
+        // The Java column contains block entity NBT even when both palettes are unchanged.
+        let block_actor_revision = chunk.block_actor_revision();
         let mut buffer = Vec::with_capacity(32 * 1024);
         buffer
             .write_var_int(&VarInt(CChunkData::to_id(CURRENT_MC_VERSION)))
@@ -122,24 +125,37 @@ impl EncodedChunk {
             payload: Bytes::from(buffer),
             chunk_ref: Arc::downgrade(chunk),
             terrain_revision,
+            block_actor_revision,
         })
+    }
+
+    fn matches_revisions(&self, chunk: &ChunkData) -> bool {
+        chunk.section.terrain_revision() == self.terrain_revision
+            && chunk.block_actor_revision() == self.block_actor_revision
+    }
+
+    fn current_chunk(&self) -> Option<SyncChunk> {
+        self.chunk_ref
+            .upgrade()
+            .filter(|chunk| self.matches_revisions(chunk))
     }
 
     #[must_use]
     pub fn is_fresh_for(&self, candidate: &PreparedChunk) -> bool {
-        let Some(held) = self.chunk_ref.upgrade() else {
-            return false;
-        };
-
         self.position == candidate.position
-            && Arc::ptr_eq(&held, &candidate.chunk)
-            && held.section.terrain_revision() == self.terrain_revision
+            && self
+                .current_chunk()
+                .is_some_and(|held| Arc::ptr_eq(&held, &candidate.chunk))
     }
 
     fn has_current_terrain(&self) -> bool {
-        self.chunk_ref
-            .upgrade()
-            .is_some_and(|chunk| chunk.section.terrain_revision() == self.terrain_revision)
+        self.current_chunk().is_some()
+    }
+
+    /// Only hold the actor lock for queue admission, after all packet callbacks.
+    fn try_queue_if_current(&self, enqueue: impl FnOnce() -> bool) -> Option<bool> {
+        self.current_chunk()?
+            .try_with_current_block_actors(self.block_actor_revision, enqueue)
     }
 }
 
@@ -764,9 +780,12 @@ impl ChunkSender {
             .saturating_sub(start.len() + largest_end.len());
         let mut selected = Vec::with_capacity(encoded_chunks.len());
         for chunk in encoded_chunks {
-            if !self.pending_chunks.contains(&chunk.position) || !chunk.has_current_terrain() {
+            if !self.pending_chunks.contains(&chunk.position) {
                 continue;
             }
+            let Some(live) = chunk.current_chunk() else {
+                continue;
+            };
             if chunk.payload.len() > MAX_PACKET_DATA_SIZE {
                 if !self.record_encode_failure(chunk.position) {
                     self.pending_chunks.remove(&chunk.position);
@@ -785,7 +804,7 @@ impl ChunkSender {
                 break;
             };
             bytes = remaining;
-            selected.push(chunk);
+            selected.push((chunk, live));
         }
         if selected.is_empty() {
             return Vec::new();
@@ -795,13 +814,24 @@ impl ChunkSender {
         };
         let mut packets = Vec::with_capacity(selected.len() + 2);
         packets.push(start);
-        packets.extend(selected.iter().map(|chunk| chunk.payload.clone()));
+        packets.extend(selected.iter().map(|(chunk, _)| chunk.payload.clone()));
         packets.push(end);
-        if selected.iter().any(|chunk| !chunk.has_current_terrain())
-            || !client.try_enqueue_current_terrain_batch(&packets)
-        {
+        // A newer block entity update must never enter the queue before this older column.
+        // Pin the entire batch or leave it pending without writing either framing packet.
+        let mut actors = Vec::with_capacity(selected.len());
+        for (encoded, live) in &selected {
+            let Ok(guard) = live.pending_block_entities.try_lock() else {
+                return Vec::new();
+            };
+            if !encoded.matches_revisions(live) {
+                return Vec::new();
+            }
+            actors.push(guard);
+        }
+        if !client.try_enqueue_current_terrain_batch(&packets) {
             return Vec::new();
         }
+        drop(actors);
         tracing::trace!(
             target: "sculith::terrain",
             edition = "java",
@@ -813,7 +843,7 @@ impl ChunkSender {
         );
         let sent = selected
             .iter()
-            .map(|chunk| chunk.position)
+            .map(|(chunk, _)| chunk.position)
             .collect::<Vec<_>>();
         for &pos in &sent {
             self.mark_sent_out_of_band(pos);
@@ -882,10 +912,15 @@ impl ChunkSender {
             if !current() {
                 break;
             }
-            if !chunk.has_current_terrain() || !state.pending_chunks.contains(&chunk.position) {
+            if !state.pending_chunks.contains(&chunk.position) {
                 continue;
             }
-            if client.try_enqueue_prepared_packet(packet) {
+            let Some(queued) =
+                chunk.try_queue_if_current(|| client.try_enqueue_prepared_packet(packet))
+            else {
+                continue;
+            };
+            if queued {
                 state.mark_sent_out_of_band(chunk.position);
                 // An ACK from a previous batch may have reset the quota during the callback.
                 state.send_quota = (state.send_quota - 1.0).max(0.0);
@@ -946,22 +981,31 @@ impl ChunkSender {
         };
 
         for chunk in encoded_chunks {
-            // A regional commit can change a palette while it is being encoded.
-            // A stale result leaves the pending chunk in place for another batch.
-            if !chunk.has_current_terrain() || !self.pending_chunks.remove(&chunk.position) {
+            if !chunk.has_current_terrain() || !self.pending_chunks.contains(&chunk.position) {
                 continue;
             }
 
             // A dropped packet (e.g. cancelled `PacketSentEvent`) never reached the client.
             let queued = match client {
                 ClientPlatform::Java(java_client) => {
-                    java_client.try_enqueue_packet_data(chunk.payload.clone())
+                    match java_client.prepare_outgoing_packet(chunk.payload.clone(), true) {
+                        Some(packet) => {
+                            let Some(accepted) = chunk.try_queue_if_current(|| {
+                                java_client.try_enqueue_prepared_packet(packet)
+                            }) else {
+                                continue;
+                            };
+                            accepted
+                        }
+                        None => false,
+                    }
                 }
                 ClientPlatform::Bedrock(_) => {
                     client.try_enqueue_packet(chunk.payload.clone());
                     true
                 }
             };
+            self.pending_chunks.remove(&chunk.position);
             if queued {
                 self.encode_failures.remove(&chunk.position);
                 self.sent_chunks.insert(chunk.position);
@@ -1052,17 +1096,16 @@ mod tests {
     use sculith_data::Block;
     use std::sync::atomic::Ordering;
 
-    #[tokio::test]
-    async fn java_terrain_defers_without_losing_pending_chunks() {
+    fn terrain_client() -> JavaClient {
         let pending = PendingConnection::from_transport(
             Box::new(tokio::io::empty()),
             Box::new(tokio::io::sink()),
-            "127.0.0.1:25565".parse().unwrap(),
+            std::net::SocketAddr::from(([127, 0, 0, 1], 25565)),
             0,
             PacketRateLimiter::new(false, 0.0, 0.0),
             Weak::new(),
         );
-        let client = JavaClient::from_pending(
+        JavaClient::from_pending(
             pending,
             GameProfile {
                 id: uuid::Uuid::nil(),
@@ -1071,7 +1114,12 @@ mod tests {
                 profile_actions: None,
             },
             PlayerConfig::default(),
-        );
+        )
+    }
+
+    #[tokio::test]
+    async fn java_terrain_defers_without_losing_pending_chunks() {
+        let client = terrain_client();
         let first = Vector2::new(0, 0);
         let second = Vector2::new(1, 0);
         let mut batch = batch_for(first, 0);
@@ -1280,6 +1328,125 @@ mod tests {
         let current = ChunkSender::encode_batch(&batch, &mut cache);
         assert!(current[0].is_fresh_for(candidate));
         assert_ne!(encoded[0].payload, current[0].payload);
+    }
+
+    #[tokio::test]
+    async fn java_chunk_block_actor_changes_expire_cached_and_pending_signs() {
+        use crate::block::entities::sign::SignText;
+        use sculith_nbt::NbtCompound;
+        use sculith_util::math::position::BlockPos;
+
+        let pos = Vector2::new(0, 0);
+        let mut batch = batch_for(pos, 0);
+        batch.target_version = CURRENT_MC_VERSION;
+        let chunk = &batch.chunks[0].chunk;
+        let cell = BlockPos::new(0, 64, 0);
+        chunk.set_block_absolute_y(0, 64, 0, Block::OAK_SIGN.default_state.id);
+        let terrain = chunk.section.terrain_revision();
+        let edit = |line: &str| {
+            let mut nbt = NbtCompound::new();
+            nbt.put_string("id", "minecraft:sign".into());
+            let front = SignText::from_messages([
+                format!("\"{line}\"").into_boxed_str(),
+                "\"\"".into(),
+                "\"\"".into(),
+                "\"\"".into(),
+            ]);
+            nbt.put("front_text", front);
+            nbt.put("back_text", SignText::default());
+            nbt.put_bool("is_waxed", false);
+            chunk.edit_block_actors(|actors| {
+                actors.insert(cell, nbt);
+                true
+            });
+        };
+        let cache = dashmap::DashMap::new();
+        let mut local = FxHashMap::default();
+        edit("before");
+        let first = ChunkSender::encode_batch_shared(&batch, &cache);
+        let client = terrain_client();
+        let mut sender = ChunkSender::new();
+        sender.enqueue_chunk(pos);
+        sender.send_quota = 1.0;
+
+        edit("sculith-after");
+        assert!(!first[0].is_fresh_for(&batch.chunks[0]));
+        assert_eq!(first[0].try_queue_if_current(|| true), None);
+        assert!(
+            sender
+                .commit_current_java_batch(&batch, &first, &client, 0)
+                .is_empty()
+        );
+        let updated = ChunkSender::encode_batch_shared(&batch, &cache);
+        let fresh = ChunkSender::encode_batch(&batch, &mut local);
+        assert_eq!(updated[0].payload, fresh[0].payload);
+        let marker = b"sculith-after";
+        assert!(
+            updated[0]
+                .payload
+                .windows(marker.len())
+                .any(|w| w == marker)
+        );
+
+        chunk.edit_block_actors(|actors| actors.remove(&cell).is_some());
+        assert_eq!(chunk.section.terrain_revision(), terrain);
+        assert!(
+            sender
+                .commit_current_java_batch(&batch, &updated, &client, 0)
+                .is_empty()
+        );
+        assert!(sender.pending_chunks.contains(&pos));
+        assert_eq!(client.pending_bytes.load(Ordering::Acquire), 0);
+        assert_eq!(sender.send_quota, 1.0);
+        let removed = ChunkSender::encode_batch(&batch, &mut local);
+        assert!(
+            !removed[0]
+                .payload
+                .windows(marker.len())
+                .any(|w| w == marker)
+        );
+        assert_eq!(
+            sender.commit_current_java_batch(&batch, &removed, &client, 0),
+            [pos]
+        );
+        assert!(sender.is_chunk_sent(&pos));
+    }
+
+    #[tokio::test]
+    async fn java_chunk_block_actor_edit_defers_the_entire_batch_without_framing_it() {
+        let first = Vector2::new(0, 0);
+        let second = Vector2::new(1, 0);
+        let mut batch = batch_for(first, 0);
+        batch.target_version = CURRENT_MC_VERSION;
+        batch.chunks.extend(batch_for(second, 0).chunks);
+        let encoded = ChunkSender::encode_batch(&batch, &mut FxHashMap::default());
+        let client = terrain_client();
+        let mut sender = ChunkSender::new();
+        sender.enqueue_chunk(first);
+        sender.enqueue_chunk(second);
+        sender.send_quota = 2.0;
+
+        let edit = batch.chunks[1]
+            .chunk
+            .pending_block_entities
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(encoded[1].try_queue_if_current(|| true), None);
+        assert!(
+            sender
+                .commit_current_java_batch(&batch, &encoded, &client, 0)
+                .is_empty()
+        );
+        drop(edit);
+        assert_eq!(client.pending_bytes.load(Ordering::Acquire), 0);
+        assert_eq!(sender.in_flight_batches, 0);
+        assert_eq!(sender.pending_chunks.len(), 2);
+        assert_eq!(sender.send_quota, 2.0);
+        assert_eq!(encoded[1].try_queue_if_current(|| true), Some(true));
+        assert_eq!(
+            sender.commit_current_java_batch(&batch, &encoded, &client, 0),
+            [first, second]
+        );
     }
 
     #[test]
