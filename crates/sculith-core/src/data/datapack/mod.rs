@@ -1154,6 +1154,15 @@ impl DatapackManager {
     }
 
     pub fn get_all_known_packs(server: &Server) -> Vec<String> {
+        let level_info = server.level_info.load();
+        Self::known_packs(
+            &server.basic_config.get_world_path().join("datapacks"),
+            &level_info.data_packs.enabled,
+            &level_info.data_packs.disabled,
+        )
+    }
+
+    fn known_packs(datapacks_dir: &Path, enabled: &[String], disabled: &[String]) -> Vec<String> {
         let mut packs: Vec<String> =
             sculith_world::generation::structure::template::all_embedded_datapack_names()
                 .iter()
@@ -1172,40 +1181,24 @@ impl DatapackManager {
             }
         }
 
-        // World datapacks directory.
-        let datapacks_dir = server.basic_config.get_world_path().join("datapacks");
+        // Match scan_datapacks_dir. Only unpacked directories can be loaded.
         if let Ok(entries) = fs::read_dir(datapacks_dir) {
             for entry in entries.flatten() {
-                let path = entry.path();
-                let file_name = entry.file_name().to_string_lossy().to_string();
-
-                if file_name.starts_with('.') {
-                    continue;
-                }
-
-                if path.is_dir()
-                    || path
-                        .extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"))
-                {
-                    let pack_name = format!("file/{file_name}");
-                    if !packs.iter().any(|p| p == &pack_name) {
-                        packs.push(pack_name);
-                    }
+                let name = entry.file_name();
+                let name = name.to_string_lossy();
+                if !name.starts_with('.') && entry.path().is_dir() {
+                    packs.push(format!("file/{name}"));
                 }
             }
         }
 
-        let level_info = server.level_info.load();
-
-        for pack in &level_info.data_packs.enabled {
-            if !packs.iter().any(|p| p == pack) {
-                packs.push(pack.clone());
-            }
-        }
-
-        for pack in &level_info.data_packs.disabled {
-            if !packs.iter().any(|p| p == pack) {
+        // Keep missing enabled packs addressable so an operator can disable them.
+        // Saved preferences alone must never offer a removed file pack for activation.
+        for pack in enabled
+            .iter()
+            .chain(disabled.iter().filter(|p| !p.starts_with("file/")))
+        {
+            if !packs.contains(pack) {
                 packs.push(pack.clone());
             }
         }
@@ -2219,6 +2212,23 @@ pub(crate) fn test_vanilla_pack<'a>(
 #[cfg(test)]
 mod tests {
     use super::DatapackManager;
+
+    #[test]
+    fn removed_pack_stays_disabled_until_its_directory_returns() -> std::io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let folder = root.path().join("sculith-vanilla");
+        let saved = [String::from("file/sculith-vanilla")];
+        let available = || DatapackManager::known_packs(root.path(), &[], &saved);
+        std::fs::create_dir(&folder)?;
+        assert_eq!(available().iter().filter(|p| **p == saved[0]).count(), 1);
+        std::fs::remove_dir(&folder)?;
+        std::fs::write(root.path().join("sculith-vanilla.zip"), [])?;
+        assert!(!available().iter().any(|p| p.starts_with("file/")));
+        assert!(DatapackManager::known_packs(root.path(), &saved, &[]).contains(&saved[0]));
+        std::fs::create_dir(&folder)?;
+        assert!(available().contains(&saved[0]));
+        Ok(())
+    }
 
     #[test]
     fn built_in_game_tests_preserve_existing_datapack_ids() -> std::io::Result<()> {
