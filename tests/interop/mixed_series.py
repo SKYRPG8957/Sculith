@@ -1,0 +1,175 @@
+"""Repeat the same 75 Bedrock + 25 Java workload against one release candidate."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+
+from mixed_report import load_trial
+
+
+def schedule(rounds, holds):
+    # Reverse the order in the second block to cover all six permutations.
+    choices = ("base", "full", "rpg")
+    orders = [choices[i:] + choices[:i] for i in range(3)]
+    orders += [order[::-1] for order in orders]
+    for phase, count in (("wave", rounds), ("hold", holds)):
+        for i in range(count):
+            for kind in orders[i % len(orders)]:
+                yield f"{phase}-{i + 1:02d}-{kind}", kind, phase == "hold"
+
+
+def digest(path):
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def world_hash(root):
+    state = hashlib.sha256()
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink():
+            raise ValueError(f"world copy must not contain links: {path}")
+        if path.is_file():
+            state.update(path.relative_to(root).as_posix().encode("utf-8") + b"\0")
+            state.update(bytes.fromhex(digest(path)))
+    return state.hexdigest()
+
+
+def command(args, result, kind, hold):
+    flags = {"base": [], "full": ["--full-pack"], "rpg": ["--rpg", str(args.rpg)]}
+    return [
+        sys.executable, str(Path(__file__).with_name("bedrock_burst.py")),
+        "--server", str(args.server), "--world", str(args.world), "--flat-copy", "--client", str(args.client),
+        "--output", str(result), "--players", "75", "--java-players", "25",
+        "--arrow-wave", "1024", "--play", "112" if hold else "60",
+        "--hold-seconds", "60" if hold else "0", *flags[kind],
+    ]
+
+
+def run_once(cmd, path):
+    # Each trial owns a server, a Go client and the Python supervisor.
+    # A timeout must not leave a process competing with a later trial.
+    with path.with_suffix(".run.log").open("x") as output, subprocess.Popen(
+        cmd, stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
+    ) as process:
+        try:
+            return process.wait(timeout=360)
+        finally:
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+
+
+def validate(path, kind, hold, hashes):
+    record, phases = load_trial(path)
+    wave = record["arrow_wave"]
+    checks = record["checks"]
+    content = re.match(r"(\d+) entities, (\d+) items, (\d+) modules", record["server_content"] or "")
+    if (not content or (int(content[3]) > 0) != (kind == "full")
+            or record["rpg_loaded"] != (kind == "rpg")
+            or (kind == "rpg" and not checks["everyone_received_rpg_reply"])):
+        raise ValueError("unexpected content modules or missing Wasm replies")
+    if kind == "full":
+        assets = Path(__file__).resolve().parents[2] / "assets"
+        for index, key in enumerate(("entities", "items"), 1):
+            if int(content[index]) != len(json.loads((assets / f"{key}.json").read_bytes())):
+                raise ValueError("full profile is missing entries in " + key)
+    if (record["bedrock_protocol"] != 2259 or record["java"]["protocol"] != 777
+            or record["world_preparation"] != "flat copy"
+            or record["server_sha256"] != hashes["server"] or record["client_sha256"] != hashes["client"]
+            or record["players"] != 75 or record["shared_players"] != 100
+            or record["duration_s"] != (112 if hold else 60) or record["hold_seconds"] != (60 if hold else 0)
+            or record["pigs_requested"] != 0 or record["view_chunks"] != 16 or record["simulation_chunks"] != 4
+            or wave["seed_count"] != 1024 or wave["child_count"] != 1024 or wave["live_arrow_count"] != 2048
+            or wave["command_executions"] != 1 or wave["players"] != 100 or wave["coordinated"]):
+        raise ValueError("unexpected binary or workload")
+    return record, phases
+
+
+def emit(label, row):
+    print(label, json.dumps(row, separators=(",", ":"), allow_nan=False), flush=True)
+
+
+def result_row(name, record, phase, metrics):
+    intervals = record["host_intervals"].get("play", {})
+    return {
+        "name": name, "phase": phase, "profile": record["ticks_sha256"],
+        "players": metrics["players"], "ticks": metrics["completed_ticks"],
+        "protocols": [record["bedrock_protocol"], record["java"]["protocol"]],
+        "content": record["server_content"].split(" [", 1)[0],
+        "seconds": metrics["duration_seconds"], "span_ns": metrics["completion_span_ns"],
+        "tps": metrics["completion_tps"], "p95_ms": metrics["worst_100_p95_ms"],
+        "worst_first_tick": metrics["worst_window_first"], "max_ms": metrics["maximum_ms"],
+        "above_50_ms": metrics["ticks_above_50_ms"],
+        "spawn_ms": record["arrow_wave"]["world_tick_ms"],
+        "block_ms": record["arrow_wave"]["block_entity_ns"] / 1_000_000,
+        "server_cores_play": intervals.get("server_mean_cpu_cores"),
+        "motion_gap_ms_play": record["per_viewer_max_motion_gap"].get("max_ms"),
+        "failed_checks_play": [key for key, ok in record["checks"].items() if not ok],
+        "passed": metrics["passed"],
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for key in ("server", "world", "client", "rpg", "output"):
+        parser.add_argument("--" + key, required=True, type=Path)
+    parser.add_argument("--rounds", type=int, default=6, help="wave runs per profile")
+    parser.add_argument("--holds", type=int, default=3, help="additional 60-second holds per profile")
+    args = parser.parse_args()
+    if os.name != "posix":
+        parser.error("run the series on a POSIX host with process group support")
+    if min(args.rounds, args.holds) < 0 or not args.rounds + args.holds:
+        parser.error("choose non-negative counts with at least one round")
+    if (not (args.world / "level.dat").is_file()
+            or args.world.resolve() in args.output.resolve().parents):
+        parser.error("supply a stopped world and a separate new output directory")
+    args.output.mkdir(parents=True, exist_ok=False)
+    hashes = {key: digest(getattr(args, key)) for key in ("server", "client", "rpg")}
+    hashes["world"] = world_hash(args.world)
+    revision = subprocess.check_output([args.server.resolve(), "--build-revision"], text=True).strip()
+    emit("MIXED_INPUT", dict(hashes, revision=revision, rounds=args.rounds, holds=args.holds))
+    failures, seen, passed = [], set(), True
+    rows = args.output / "results.jsonl"
+    for name, kind, hold in schedule(args.rounds, args.holds):
+        path = args.output / f"{name}.json"
+        print("MIXED_START", name, flush=True)
+        try:
+            status = run_once(command(args, path, kind, hold), path)
+            if status:
+                raise ValueError(f"workload exited with status {status}")
+            record, phases = validate(path, kind, hold, hashes)
+            if record["ticks_sha256"] in seen:
+                raise ValueError("a previous tick profile was reused")
+            seen.add(record["ticks_sha256"])
+            for phase, metrics in phases.items():
+                row = result_row(name, record, phase, metrics)
+                emit("MIXED_RESULT", row)
+                with rows.open("a") as output:
+                    print(json.dumps(row), file=output)
+                passed &= row["passed"]
+        except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
+            failures.append(name)
+            emit("MIXED_INVALID", {"name": name, "reason": str(exc)})
+            for log in sorted(args.output.glob(f"{name}.*.log")):
+                with log.open("rb") as source:
+                    source.seek(max(0, log.stat().st_size - 4096))
+                    for line in source.read().decode(errors="replace").splitlines()[-6:]:
+                        print(log.name, line[:240], flush=True)
+            if len(failures) >= 3 and not seen:
+                raise RuntimeError("three invalid trials in a row, check setup before continuing") from exc
+    if world_hash(args.world) != hashes["world"] or digest(args.rpg) != hashes["rpg"]:
+        raise ValueError("input world or plugin changed")
+    emit("MIXED_SUMMARY", {"valid": len(seen), "invalid": failures, "passed": passed and not failures})
+    if failures:
+        return 1
+    return 0 if passed else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

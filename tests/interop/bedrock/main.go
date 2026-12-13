@@ -51,6 +51,11 @@ func run() error {
 	reconnect := len(os.Args) == 3 && os.Args[2] == "--reconnect"
 	modelMode := len(os.Args) == 3 && (os.Args[2] == "--models-check" || os.Args[2] == "--model-snapshot" || os.Args[2] == "--model-unavailable")
 	d.IdentityData.DisplayName = "ForkProbe"
+	operatorCheck := len(os.Args) == 3 && (os.Args[2] == "--op-first" || os.Args[2] == "--op-rejoin" || os.Args[2] == "--op-restart")
+	if operatorCheck {
+		d.IdentityData.DisplayName = "OpVerifier"
+		d.IdentityData.Identity = "150869ea-419a-4689-81e3-3dbceedaac2a"
+	}
 	if reconnect {
 		d.IdentityData.DisplayName = "HandoffBedrock"
 		d.IdentityData.Identity = "ef537841-7e70-4cdc-873c-7ec4d56a6de4"
@@ -144,6 +149,9 @@ func run() error {
 	c.SetReadDeadline(time.Now().Add(15 * time.Second))
 	if err = c.DoSpawn(); err != nil {
 		return fmt.Errorf("spawn: %w", err)
+	}
+	if operatorCheck {
+		return observeOperator(c, os.Args[2])
 	}
 	if reconnect {
 		return observeReconnect(c)

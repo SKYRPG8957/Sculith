@@ -1,0 +1,129 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/sandertv/gophertunnel/minecraft"
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
+	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
+)
+
+// Exercise the shipped intro fixture, including the wrap from the first page to the last.
+func answerIntro(c *minecraft.Conn, form *packet.ModalFormRequest, stage int) error {
+	pages := []int{1, 2, 1, 3}
+	choices := []string{"2", "0", "0", "1"}
+	var definition struct {
+		Type    string
+		Title   string
+		Buttons []struct{ Text string }
+	}
+	if err := json.Unmarshal(form.FormData, &definition); err != nil {
+		return err
+	}
+	if stage >= len(pages) || definition.Type != "form" || len(definition.Buttons) != 3 ||
+		!strings.Contains(definition.Title, fmt.Sprintf("%d/3", pages[stage])) {
+		return fmt.Errorf("unexpected intro page %q at stage %d", definition.Title, stage)
+	}
+	for index, label := range []string{"이전", "닫기", "다음"} {
+		if !strings.Contains(definition.Buttons[index].Text, label) {
+			return fmt.Errorf("unexpected intro button %d on %q", index, definition.Title)
+		}
+	}
+	return c.WritePacket(&packet.ModalFormResponse{
+		FormID: form.FormID, ResponseData: protocol.Option([]byte(choices[stage])),
+	})
+}
+
+func observeOperator(c *minecraft.Conn, phase string) error {
+	first := phase == "--op-first"
+	restart := phase == "--op-restart"
+	c.SetReadDeadline(time.Now().Add(35 * time.Second))
+	if err := c.WritePacket(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeEnd}); err != nil {
+		return err
+	}
+	if err := c.Flush(); err != nil {
+		return err
+	}
+	forms := 0
+	var lastForm uint32
+	member := c.GameData().PlayerPermissions == 1
+	var requested, operator, commands, sent, creative bool
+	for {
+		incoming, err := c.ReadPacket()
+		if err != nil {
+			return fmt.Errorf("%s forms=%d operator=%t member=%t gamemode=%t creative=%t: %w",
+				phase, forms, operator, member, commands, creative, err)
+		}
+		switch p := incoming.(type) {
+		case *packet.ModalFormRequest:
+			if !first || (forms > 0 && p.FormID <= lastForm) {
+				return fmt.Errorf("unexpected intro on %s, id=%d", phase, p.FormID)
+			}
+			if err := answerIntro(c, p, forms); err != nil {
+				return err
+			}
+			if err := c.Flush(); err != nil {
+				return err
+			}
+			forms++
+			lastForm = p.FormID
+		case *packet.UpdateAbilities:
+			data := p.AbilityData
+			if data.EntityUniqueID != c.GameData().EntityUniqueID {
+				continue
+			}
+			for _, layer := range data.Layers {
+				if layer.Type != protocol.AbilityLayerTypeBase {
+					continue
+				}
+				flags := uint32(protocol.AbilityOperatorCommands | protocol.AbilityTeleport)
+				operator = data.PlayerPermissions == 2 && data.CommandPermissions == 1 && layer.Values&flags == flags
+				member = data.PlayerPermissions == 1 && data.CommandPermissions == 0 && layer.Values&flags == 0
+				if !operator && !member {
+					return fmt.Errorf("unexpected player/command permissions %d/%d with flags %x",
+						data.PlayerPermissions, data.CommandPermissions, layer.Values)
+				}
+				fmt.Printf("OP_ABILITIES operator=%t member=%t\n", operator, member)
+			}
+		case *packet.AvailableCommands:
+			commands = false
+			for _, command := range p.Commands {
+				if command.Name == "gamemode" && len(command.Overloads) != 0 {
+					commands = true
+				}
+			}
+			fmt.Printf("OP_CATALOG commands=%d gamemode=%t\n", len(p.Commands), commands)
+		case *packet.SetPlayerGameType:
+			if p.GameType == 1 && sent && !creative {
+				creative = true
+				fmt.Println("OP_COMMAND_APPLIED")
+			} else if p.GameType == 0 && creative {
+				if (restart && !member) || (!restart && !operator) {
+					return fmt.Errorf("unexpected final operator state on %s", phase)
+				}
+				fmt.Printf("OP_CONNECTED protocol=%d phase=%s forms=%d operator=%t\n", protocol.CurrentProtocol, phase, forms, operator)
+				return nil
+			}
+		}
+		if first && !requested && forms == 4 && member {
+			requested = true
+			fmt.Println("OP_READY_FOR_GRANT")
+		}
+		if (!first || requested) && operator && commands && !sent {
+			sent = true
+			if err := c.WritePacket(&packet.CommandRequest{
+				CommandLine:   "/gamemode creative",
+				CommandOrigin: protocol.CommandOrigin{Origin: protocol.CommandOriginPlayer, UUID: uuid.New()},
+			}); err != nil {
+				return err
+			}
+			if err := c.Flush(); err != nil {
+				return err
+			}
+		}
+	}
+}

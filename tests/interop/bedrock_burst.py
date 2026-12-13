@@ -215,6 +215,7 @@ parser.add_argument("--wine", type=Path)
 source = parser.add_mutually_exclusive_group(required=True)
 source.add_argument("--world", type=Path, help="stopped test world to copy")
 source.add_argument("--empty-flat", action="store_true", help="generate an isolated flat world for a smoke test")
+parser.add_argument("--flat-copy", action="store_true", help="generate flat chunks around a stopped flat fixture")
 parser.add_argument("--arena", nargs=3, type=int, metavar=("X","Y","Z"), default=(0,-59,0), help="arena centre at player foot height")
 parser.add_argument("--client", type=Path, required=True, help="built cmd/burst executable")
 parser.add_argument("--rpg", type=Path, help="RPG Wasm plugin. Omit for a run without plugins")
@@ -236,6 +237,8 @@ parser.add_argument("--threshold", type=int, default=256)
 parser.add_argument("--compression-level", type=int, choices=range(10), default=4)
 parser.add_argument("--output", type=Path, required=True)
 args = parser.parse_args()
+if args.flat_copy and not args.world:
+    parser.error("--flat-copy requires --world")
 if args.distant_terrain and not args.required_pack:
     parser.error("--distant-terrain needs --required-pack")
 if not 2 <= args.players <= 250 or args.play < 4 or not 0 <= args.pigs <= 256:
@@ -287,7 +290,9 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
         ("networking.bedrock.compression","level"): str(args.compression_level),
         ("networking.lan_broadcast","enabled"): "false",
     }
-    if args.empty_flat:
+    if args.rpg and (root / "server.properties").is_file():
+        changes[("plugins.overrides.sculith-rpg", "allow_unsigned")] = "true"
+    if args.empty_flat or args.flat_copy:
         changes[("world", "generator")] = '"flat"'
     java = None
     if args.java_players:
@@ -327,11 +332,12 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
         with properties.open("a", encoding="utf-8") as config:
             config.write("spawn-mobs=false\nspawn-monsters=false\n")
             if java:
-                config.write("view-distance=16\ntick-distance=4\n")
+                # The two listeners have separate view and simulation settings.
+                config.write("java-view-distance=16\njava-simulation-distance=4\n")
         if args.full_pack or args.pigs:
             enable_fixture_modules(root, "all" if args.full_pack else "pigs")
     else:
-        if args.full_pack or java or args.empty_flat:
+        if args.full_pack or java or args.empty_flat or args.flat_copy:
             raise RuntimeError("the selected mode requires server.properties with config-version=1")
         # The benchmark also compares older binaries with legacy TOML settings.
         cfg = root / "sculith.toml"
@@ -559,7 +565,7 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
             if hasattr(os, "sched_getaffinity"):
                 report["cohost_cpu_affinity"] = sorted(os.sched_getaffinity(0))
             report["clients_and_server_on_same_host"]=True
-            report["world_preparation"] = "fresh flat" if args.empty_flat else "copy"
+            report["world_preparation"] = "fresh flat" if args.empty_flat else "flat copy" if args.flat_copy else "copy"
             report["rpg_loaded"] = bool(args.rpg)
             report["play_start_unix_ns"] = play_start_ns
             report["shared_players"] = args.players + args.java_players

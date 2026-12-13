@@ -296,6 +296,43 @@ keeps failed trials. Exit code 2 reports a timing miss. Inspect every trial
 and check player FPS separately on the official clients. For a quick protocol
 check, replace `--world` with `--empty-flat` and reduce the client count.
 
+### Repeat a candidate run
+
+Run the following from the repository root on Linux with Python 3.11 or newer.
+The driver opens a separate loopback server and copies the stopped fixture
+for each trial. Keep the output outside that fixture. Allocate a new path
+for each series. The Go commands for both clients are under [Bedrock versions](#bedrock-versions).
+
+```sh
+cargo build --locked --release -p sculith
+cargo build --release --locked --target wasm32-wasip2 --manifest-path examples/sculith-rpg/Cargo.toml
+root=$(mktemp -d)
+python3 tests/interop/prepare_flat.py target/release/sculith "$root/fixture"
+python3 tests/interop/mixed_series.py --server target/release/sculith \
+  --world "$root/fixture/world" --client /tmp/travel-2259 \
+  --rpg examples/sculith-rpg/target/wasm32-wasip2/release/sculith_rpg.wasm \
+  --output "$root/results"
+```
+
+The six wave rounds cover all permutations of base, full and base with the
+RPG plugin. Three further rounds hold 2,048 arrows for 60 seconds. Every
+run has 75 Bedrock players on 2259 and 25 Java players on 777, view distance
+16 and simulation distance 4. Each server exits before the next starts.
+A nonzero exit status preserves the failed trials. Code 1 means a run was
+invalid. Code 2 means all runs were valid and at least one missed a timing
+target. The per-run movement gaps describe network delivery. Record rendered
+frames separately in each game app.
+
+To cover the opposite quadrants in the same world, run both directions
+together at view distances 8 and 16 with the client cache on and off.
+
+```sh
+for version in 2225 2259; do
+  python3 tests/interop/paired_travel.py target/release/sculith "/tmp/travel-$version" \
+    --world "$root/fixture/world"
+done
+```
+
 ### Windows
 
 Run the following from the repository root in PowerShell with Python 3.11+

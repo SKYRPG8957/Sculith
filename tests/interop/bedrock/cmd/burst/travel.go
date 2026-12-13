@@ -72,6 +72,7 @@ type travelConfig struct {
 	Chunks               int           `json:"travel_chunks"`
 	Speed                float64       `json:"speed_blocks_per_tick"`
 	Fly                  bool          `json:"fly"`
+	West                 bool          `json:"west,omitempty"`
 	Radius               int           `json:"requested_radius"`
 	Settle               time.Duration `json:"-"`
 	DropOutsidePublisher bool          `json:"drop_outside_publisher"`
@@ -234,7 +235,7 @@ func chunkOfPos(pos mgl32.Vec3) protocol.ChunkPos {
 	}
 }
 
-func dialTravel(address string, cache bool) (*minecraft.Conn, error) {
+func dialTravel(address string, cache, west bool) (*minecraft.Conn, error) {
 	settings := loopbackSettings(net.IPv4(127, 0, 0, 1))
 	api := webrtc.NewAPI(webrtc.WithSettingEngine(settings))
 	minecraft.RegisterNetwork("travel", func(log *slog.Logger) minecraft.Network {
@@ -245,7 +246,10 @@ func dialTravel(address string, cache bool) (*minecraft.Conn, error) {
 		ErrorLog:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 	d.IdentityData.DisplayName = "TravelProbe"
-	d.IdentityData.Identity = uuid.NewSHA1(uuid.NameSpaceDNS, []byte("TravelProbe")).String()
+	if west {
+		d.IdentityData.DisplayName = "TravelWest"
+	}
+	d.IdentityData.Identity = uuid.NewSHA1(uuid.NameSpaceDNS, []byte(d.IdentityData.DisplayName)).String()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	c, err := d.DialContext(ctx, "travel", "http://"+address)
@@ -558,13 +562,17 @@ func computeCoverage(have map[protocol.ChunkPos]time.Time, center protocol.Chunk
 			if dx*dx+dz*dz <= r*r {
 				pos := protocol.ChunkPos{center[0] + dx, center[1] + dz}
 				check(&view.Circle, pos)
+				x, z := dx, dz
+				if forwardMode == "west" || forwardMode == "northwest" {
+					x, z = -x, -z
+				}
 				switch forwardMode {
-				case "east":
-					if dx >= 1 && dz >= -2 && dz <= 2 {
+				case "east", "west":
+					if x >= 1 && z >= -2 && z <= 2 {
 						check(&view.Forward, pos)
 					}
-				case "southeast":
-					if dx >= 0 && dz >= 0 && (dx > 0 || dz > 0) && dx-dz >= -2 && dx-dz <= 2 {
+				case "southeast", "northwest":
+					if x >= 0 && z >= 0 && (x > 0 || z > 0) && x-z >= -2 && x-z <= 2 {
 						check(&view.Forward, pos)
 					}
 				default:
@@ -648,7 +656,7 @@ func runTerrainTravel(cfg travelConfig, outputPath string) error {
 		cfg.Settle = 15 * time.Second
 	}
 
-	c, err := dialTravel(cfg.Address, cfg.Cache)
+	c, err := dialTravel(cfg.Address, cfg.Cache, cfg.West)
 	if err != nil {
 		return err
 	}
@@ -865,14 +873,19 @@ initialDone:
 		return nil
 	}
 
-	if err := runLeg("leg1_east", float64(cfg.Chunks*16), 0, "east"); err != nil {
+	axis, diagonal, sign := "east", "southeast", 1.0
+	if cfg.West {
+		axis, diagonal, sign = "west", "northwest", -1
+	}
+	if err := runLeg("leg1_"+axis, sign*float64(cfg.Chunks*16), 0, axis); err != nil {
 		return err
 	}
 	diagChunks := 20
 	if cfg.Chunks < diagChunks {
 		diagChunks = cfg.Chunks
 	}
-	if err := runLeg("leg2_southeast", float64(diagChunks*16), float64(diagChunks*16), "southeast"); err != nil {
+	delta := sign * float64(diagChunks*16)
+	if err := runLeg("leg2_"+diagonal, delta, delta, diagonal); err != nil {
 		return err
 	}
 

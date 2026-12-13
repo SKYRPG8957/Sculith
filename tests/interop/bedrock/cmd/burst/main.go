@@ -637,6 +637,7 @@ func main() {
 	travelChunks := flag.Int("travel-chunks", 32, "chunks to travel in leg 1 during -terrain-travel")
 	travelSpeed := flag.Float64("travel-speed", 0.45, "horizontal blocks per tick (20 Hz) during -terrain-travel")
 	travelFly := flag.Bool("travel-fly", false, "enable creative flying during -terrain-travel")
+	travelWest := flag.Bool("travel-west", false, "use a separate probe heading west and then northwest")
 	travelRadius := flag.Int("travel-radius", 16, "requested chunk radius during -terrain-travel")
 	travelSettle := flag.Duration("travel-settle", 15*time.Second, "settle wait after each movement leg during -terrain-travel")
 	travelRequireNearby := flag.Bool("travel-require-nearby", false, "fail on missing 5x5 Overworld terrain during travel or after settling")
@@ -706,6 +707,7 @@ func main() {
 			Chunks:               *travelChunks,
 			Speed:                *travelSpeed,
 			Fly:                  *travelFly,
+			West:                 *travelWest,
 			Radius:               *travelRadius,
 			Settle:               *travelSettle,
 			DropOutsidePublisher: *travelDropOutside,
@@ -880,6 +882,7 @@ func main() {
 	report["known_peer_before_actor_spawn"] = ordered
 	report["join_interval_ms"] = ms(r.joinInterval)
 	report["movement_only"] = r.movementOnly
+	report["bedrock_protocol"] = protocol.CurrentProtocol
 	report["minimum_peer_motion_changes"] = minPeerMoves
 	report["roster_add_entries_seen"] = adds
 	if worst.DurationMS > 0 {

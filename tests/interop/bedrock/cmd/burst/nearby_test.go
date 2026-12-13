@@ -118,3 +118,18 @@ func TestNearbyRemembersMovingGapAfterRecovery(t *testing.T) {
 		t.Fatal("accepted pending cache request")
 	}
 }
+
+func TestOppositeTravelMeasuresTheForwardSideOfEachTurn(t *testing.T) {
+	center := protocol.ChunkPos{-2, -5}
+	have := map[protocol.ChunkPos]time.Time{
+		{-3, -5}: {},
+		{-6, -9}: {},
+	}
+	for _, pair := range [][2]string{{"east", "west"}, {"southeast", "northwest"}} {
+		out := computeCoverage(have, center, 8, pair[0]).Forward
+		back := computeCoverage(have, center, 8, pair[1]).Forward
+		if out.Expected != back.Expected || out.Missing != out.Expected || back.Missing >= out.Missing {
+			t.Fatalf("incorrect forward windows for %v: %v vs %v", pair, out, back)
+		}
+	}
+}
