@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
@@ -35,7 +34,7 @@ func (p *inventoryProbe) openPlayerInventory() error {
 	return nil
 }
 
-func checkInventoryClose(c *minecraft.Conn, mutate bool) error {
+func checkInventoryClose(c *inventoryClient, mutate bool) error {
 	p := inventoryProbe{c: c}
 	if err := p.seed(); err != nil {
 		return err

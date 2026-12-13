@@ -24,7 +24,7 @@ def native(server, port, root, probe, option, name, seed=None, *, setup=()):
             for item, count in stacks:
                 server.stdin.write(f"give {name} minecraft:{item} {count}\n")
             server.stdin.flush()
-            assert process.wait(timeout=30) == 0, path.read_text()
+            assert process.wait(timeout=30) == 0, f"{name} {option}\n{path.read_text()}"
             server.stdin.write("kill @e[type=minecraft:item]\n")
             server.stdin.flush()
         finally:

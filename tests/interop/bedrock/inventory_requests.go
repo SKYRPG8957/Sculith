@@ -4,13 +4,12 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
 type inventoryProbe struct {
-	c             *minecraft.Conn
+	c             *inventoryClient
 	items         [36]protocol.ItemInstance
 	expected      [36]int32
 	id            int32
@@ -91,15 +90,22 @@ func (p *inventoryProbe) run(actions []protocol.StackRequestAction, accepted boo
 func (p *inventoryProbe) response(accepted bool, counts map[int]uint16, cursorCount uint16, drop bool) error {
 	p.c.SetReadDeadline(time.Now().Add(6 * time.Second))
 	responded, main, cursor, dropped := false, false, false, !drop
+	var lastID int32
+	var contents, cursors int
+	incomplete := func(n int, cause error) error {
+		return fmt.Errorf("request %d after %d packets (response=%t lastID=%d main=%t/%d cursor=%t/%d dropPending=%t): %w",
+			p.id, n, responded, lastID, main, contents, cursor, cursors, !dropped, cause)
+	}
 	for n := 0; n < 8192 && !(responded && main && cursor && dropped); n++ {
 		pk, err := p.c.ReadPacket()
 		if err != nil {
-			return fmt.Errorf("request %d: %w", p.id, err)
+			return incomplete(n, err)
 		}
 		p.observe(pk)
 		switch v := pk.(type) {
 		case *packet.ItemStackResponse:
 			for _, response := range v.Responses {
+				lastID = response.RequestID
 				if response.RequestID == p.id {
 					if (response.Status == protocol.ItemStackResponseStatusOK) != accepted {
 						return fmt.Errorf("request %d status=%d accepted=%t", p.id, response.Status, accepted)
@@ -109,7 +115,11 @@ func (p *inventoryProbe) response(accepted bool, counts map[int]uint16, cursorCo
 				}
 			}
 		case *packet.InventoryContent:
-			if responded && v.WindowID == 0 && len(v.Content) == len(p.items) {
+			if v.WindowID == 0 && len(v.Content) == len(p.items) {
+				contents++
+				if !responded {
+					continue
+				}
 				for slot, item := range p.items {
 					if item.Stack.Count != counts[slot] || (counts[slot] > 0 && item.Stack.NetworkID != p.expected[slot]) {
 						return fmt.Errorf("request %d slot%d count=%d expected=%d", p.id, slot, item.Stack.Count, counts[slot])
@@ -118,7 +128,11 @@ func (p *inventoryProbe) response(accepted bool, counts map[int]uint16, cursorCo
 				main = true
 			}
 		case *packet.InventorySlot:
-			if responded && v.WindowID == 124 && v.Slot == 0 {
+			if v.WindowID == 124 && v.Slot == 0 {
+				cursors++
+				if !responded {
+					continue
+				}
 				if v.NewItem.Stack.Count != cursorCount || (cursorCount > 0 && v.NewItem.Stack.NetworkID != p.expected[3]) {
 					return fmt.Errorf("request %d cursor=%d expected=%d", p.id, v.NewItem.Stack.Count, cursorCount)
 				}
@@ -133,7 +147,7 @@ func (p *inventoryProbe) response(accepted bool, counts map[int]uint16, cursorCo
 		}
 	}
 	if !(responded && main && cursor && dropped) {
-		return fmt.Errorf("request %d missing correction or drop", p.id)
+		return incomplete(8192, fmt.Errorf("missing correction or drop"))
 	}
 	return nil
 }
@@ -165,7 +179,7 @@ func (p *inventoryProbe) noDrop() error {
 	return fmt.Errorf("missing inventory drop barrier")
 }
 
-func checkInventoryRequests(c *minecraft.Conn, spectator bool) error {
+func checkInventoryRequests(c *inventoryClient, spectator bool) error {
 	p := inventoryProbe{c: c}
 	if err := p.seed(); err != nil {
 		return err
@@ -245,7 +259,7 @@ func checkInventoryRequests(c *minecraft.Conn, spectator bool) error {
 	return nil
 }
 
-func checkInventoryEvents(c *minecraft.Conn, mutate, drop bool) error {
+func checkInventoryEvents(c *inventoryClient, mutate, drop bool) error {
 	p := inventoryProbe{c: c}
 	if err := p.seed(); err != nil {
 		return err
@@ -274,7 +288,7 @@ func checkInventoryEvents(c *minecraft.Conn, mutate, drop bool) error {
 	return nil
 }
 
-func checkClickCursor(c *minecraft.Conn) error {
+func checkClickCursor(c *inventoryClient) error {
 	p := inventoryProbe{c: c}
 	if err := p.seed(); err != nil {
 		return err
@@ -304,7 +318,7 @@ func checkClickCursor(c *minecraft.Conn) error {
 	return nil
 }
 
-func checkCreativeDestroy(c *minecraft.Conn, option string) error {
+func checkCreativeDestroy(c *inventoryClient, option string) error {
 	if c.GameData().PlayerGameMode != packet.GameTypeCreative {
 		return fmt.Errorf("creative destruction requires Creative mode")
 	}

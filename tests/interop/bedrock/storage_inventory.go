@@ -5,12 +5,11 @@ import (
 	"time"
 
 	"github.com/go-gl/mathgl/mgl32"
-	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-func checkStorageInventory(c *minecraft.Conn, mode string) error {
+func checkStorageInventory(c *inventoryClient, mode string) error {
 	p := inventoryProbe{c: c}
 	if err := p.seed(); err != nil {
 		return err

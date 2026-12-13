@@ -5,12 +5,11 @@ import (
 	"time"
 
 	"github.com/go-gl/mathgl/mgl32"
-	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-func checkManualCraft(c *minecraft.Conn, mode string) error {
+func checkManualCraft(c *inventoryClient, mode string) error {
 	p := inventoryProbe{c: c}
 	recipeName, ingredient, output := "minecraft:oak_planks", "minecraft:oak_log", "minecraft:oak_planks"
 	grid := []byte{28}

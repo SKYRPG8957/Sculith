@@ -6,12 +6,11 @@ import (
 	"time"
 
 	"github.com/go-gl/mathgl/mgl32"
-	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-func checkItemUseEvents(c *minecraft.Conn, option string) error {
+func checkItemUseEvents(c *inventoryClient, option string) error {
 	if c.GameData().PlayerGameMode != packet.GameTypeSurvival {
 		return fmt.Errorf("item-use event check requires Survival")
 	}

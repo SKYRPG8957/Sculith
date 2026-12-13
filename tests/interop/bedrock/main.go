@@ -48,6 +48,7 @@ func run() error {
 	var actors modelRegistry
 	var pickActors actorPickRegistry
 	var creativeItems creativeRegistry
+	var inventory inventoryClient
 	reconnect := len(os.Args) == 3 && os.Args[2] == "--reconnect"
 	modelMode := len(os.Args) == 3 && (os.Args[2] == "--models-check" || os.Args[2] == "--model-snapshot" || os.Args[2] == "--model-unavailable")
 	d.IdentityData.DisplayName = "ForkProbe"
@@ -75,13 +76,17 @@ func run() error {
 			"--craft-allow": "CraftReference", "--craft-veto": "CraftVeto", "--craft-prep-veto": "CraftPrepVeto", "--craft-edit": "CraftEdit", "--craft-table": "CraftTable",
 			"--storage-inventory":  "StoreNative",
 			"--storage-click-deny": "StoreClickDeny", "--storage-mutate": "StoreMutNative", "--storage-drop-deny": "StoreDropDeny",
-			"--storage-race":   "RaceChestBed",
-			"--particle-check": "ParticleBedrock",
+			"--storage-race": "RaceChestBed",
 		} {
 			if os.Args[2] == option {
 				d.IdentityData.DisplayName = name
+				inventory.frames = make(chan inventoryFrame, 128)
+				d.PacketFunc = inventory.capture
 			}
 		}
+	}
+	if len(os.Args) == 3 && os.Args[2] == "--particle-check" {
+		d.IdentityData.DisplayName = "ParticleBedrock"
 	}
 	if len(os.Args) == 3 && os.Args[2] == "--creative-flow" {
 		d.IdentityData.DisplayName = "FlowNative"
@@ -157,43 +162,46 @@ func run() error {
 		return observeReconnect(c)
 	}
 	g := c.GameData()
+	if inventory.frames != nil {
+		inventory.attach(c)
+	}
 	fmt.Printf("SPAWN id=%d position=%v hashed=%v\n", g.EntityRuntimeID, g.PlayerPosition, g.UseBlockNetworkIDHashes)
 	if len(os.Args) == 3 {
 		switch os.Args[2] {
 		case "--storage-inventory", "--storage-click-deny", "--storage-mutate", "--storage-drop-deny", "--storage-race":
-			return checkStorageInventory(c, os.Args[2])
+			return checkStorageInventory(&inventory, os.Args[2])
 		case "--drag-allow", "--drag-veto", "--drag-edit":
-			return checkCursorDrag(c, os.Args[2])
+			return checkCursorDrag(&inventory, os.Args[2])
 		case "--craft-allow", "--craft-veto", "--craft-prep-veto", "--craft-edit", "--craft-table":
-			return checkManualCraft(c, os.Args[2])
+			return checkManualCraft(&inventory, os.Args[2])
 		}
 	}
 	if len(os.Args) == 3 && (os.Args[2] == "--close-inventory" || os.Args[2] == "--close-mutate") {
-		return checkInventoryClose(c, os.Args[2] == "--close-mutate")
+		return checkInventoryClose(&inventory, os.Args[2] == "--close-mutate")
 	}
 	if len(os.Args) == 3 {
 		switch os.Args[2] {
 		case "--use-deny", "--use-input-deny", "--use-mutate", "--use-allow", "--eat-deny", "--eat-allow":
-			return checkItemUseEvents(c, os.Args[2])
+			return checkItemUseEvents(&inventory, os.Args[2])
 		}
 	}
 	if len(os.Args) == 3 && (os.Args[2] == "--destroy-deny" || os.Args[2] == "--destroy-mutate" || os.Args[2] == "--destroy-allow") {
-		return checkCreativeDestroy(c, os.Args[2])
+		return checkCreativeDestroy(&inventory, os.Args[2])
 	}
 	if len(os.Args) == 3 && os.Args[2] == "--click-cursor" {
-		return checkClickCursor(c)
+		return checkClickCursor(&inventory)
 	}
 	if len(os.Args) == 3 && (os.Args[2] == "--click-events" || os.Args[2] == "--click-mutation") {
-		return checkInventoryEvents(c, os.Args[2] == "--click-mutation", false)
+		return checkInventoryEvents(&inventory, os.Args[2] == "--click-mutation", false)
 	}
 	if len(os.Args) == 3 && (os.Args[2] == "--legacy-inventory" || os.Args[2] == "--legacy-drop-veto" || os.Args[2] == "--legacy-held-veto") {
-		return checkLegacyInventory(c, os.Args[2] == "--legacy-drop-veto", os.Args[2] == "--legacy-held-veto")
+		return checkLegacyInventory(&inventory, os.Args[2] == "--legacy-drop-veto", os.Args[2] == "--legacy-held-veto")
 	}
 	if len(os.Args) == 3 && (os.Args[2] == "--inventory-events" || os.Args[2] == "--inventory-mutate" || os.Args[2] == "--inventory-drop-event") {
 		if g.PlayerGameMode != packet.GameTypeSurvival {
 			return fmt.Errorf("inventory event test must join in Survival, got %d", g.PlayerGameMode)
 		}
-		return checkInventoryEvents(c, os.Args[2] == "--inventory-mutate", os.Args[2] == "--inventory-drop-event")
+		return checkInventoryEvents(&inventory, os.Args[2] == "--inventory-mutate", os.Args[2] == "--inventory-drop-event")
 	}
 	if len(os.Args) == 3 && (os.Args[2] == "--inventory-requests" || os.Args[2] == "--inventory-creative" || os.Args[2] == "--inventory-spectator") {
 		want := int32(packet.GameTypeSurvival)
@@ -205,7 +213,7 @@ func run() error {
 		if g.PlayerGameMode != want {
 			return fmt.Errorf("inventory test mode=%d expected=%d", g.PlayerGameMode, want)
 		}
-		return checkInventoryRequests(c, os.Args[2] == "--inventory-spectator")
+		return checkInventoryRequests(&inventory, os.Args[2] == "--inventory-spectator")
 	}
 	if len(os.Args) == 3 && os.Args[2] == "--creative-flow" {
 		return checkCreativeFlow(c, &creativeItems)

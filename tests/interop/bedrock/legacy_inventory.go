@@ -6,12 +6,11 @@ import (
 
 	dfworld "github.com/df-mc/dragonfly/server/world"
 	"github.com/go-gl/mathgl/mgl32"
-	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-func checkLegacyInventory(c *minecraft.Conn, veto, heldVeto bool) error {
+func checkLegacyInventory(c *inventoryClient, veto, heldVeto bool) error {
 	if c.GameData().PlayerGameMode != packet.GameTypeSurvival {
 		return fmt.Errorf("legacy inventory test must join in Survival")
 	}

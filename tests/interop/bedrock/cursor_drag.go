@@ -4,12 +4,11 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-func checkCursorDrag(c *minecraft.Conn, mode string) error {
+func checkCursorDrag(c *inventoryClient, mode string) error {
 	p := inventoryProbe{c: c}
 	if err := p.seed(); err != nil {
 		return err
