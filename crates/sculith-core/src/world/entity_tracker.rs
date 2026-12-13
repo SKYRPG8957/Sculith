@@ -58,7 +58,7 @@ use crate::plugin::api::events::entity::entity_regain_health::EntityRegainHealth
 use crate::plugin::server::packet::{BedrockConnectionPacketSentEvent, PacketSentEvent};
 use crate::server::Server;
 use crate::world::World;
-use crate::world::chunker::{get_view_distance, view_distance_with_server};
+use crate::world::chunker::{capped_view_distance, get_view_distance, view_distance_with_server};
 
 use super::tick_phases::{self, Profile, ReadyChunks, TrackerPhases, TrackerVisibilityPhases};
 use visibility::{ChunkView, ChunkViews, ViewBounds};
@@ -1321,6 +1321,110 @@ impl TrackedEntity {
         Some(data.into())
     }
 
+    /// Return the length of the roster prefix served without callbacks. An
+    /// unsupported viewer resumes ordinary pairing at that exact position.
+    fn pair_stationary_arrow(
+        &self,
+        world: &World,
+        server: &Server,
+        players: &[Arc<Player>],
+    ) -> usize {
+        let base = self.entity.get_entity();
+        let Some(_native) = server.plugin_manager.try_without_native_code() else {
+            return 0;
+        };
+        let stationary = base.velocity.load().length_squared() <= 1e-4;
+        if server.plugin_manager.has_handlers::<PacketSentEvent>()
+            || server
+                .plugin_manager
+                .has_handlers::<BedrockConnectionPacketSentEvent>()
+            || !stationary
+            || !EntityTracker::has_no_actor_links(base)
+            || !self.can_render()
+        {
+            return 0;
+        }
+
+        let position = base.pos.load();
+        let chunk = base.chunk_pos.load();
+        let java = if players.iter().any(|p| p.client.java().is_some()) {
+            Self::encode_restored_java_actor(self.entity.as_ref(), None)
+        } else {
+            None
+        };
+        let bedrock = if players.iter().any(|p| p.client.bedrock().is_some()) {
+            Self::encode_restored_bedrock_actor(self.entity.as_ref(), None)
+        } else {
+            None
+        };
+
+        // Encode first. With no callbacks, one guard can order the initial
+        // packets before all later movement and removal for this tracker.
+        let Ok(mut viewers) = self.seen_by.try_write() else {
+            return 0;
+        };
+        if !viewers.players.is_empty() || self.pending_spawns.load(Ordering::Acquire) != 0 {
+            return 0;
+        }
+        viewers.invalidate_snapshots();
+        for (index, player) in players.iter().enumerate() {
+            // A terrain sender can itself be waiting for the tracker.
+            let Ok(terrain) = player.chunk_sender.try_lock() else {
+                return index;
+            };
+            if !player.can_simulate_in(world)
+                || !player
+                    .watched_section
+                    .load()
+                    .is_within_distance(chunk.x, chunk.y)
+                || !terrain.is_chunk_ready(&chunk)
+                || !in_tracking_range(
+                    player.get_entity().pos.load(),
+                    position,
+                    i32::from(capped_view_distance(player, server).get()),
+                    self.tracking_range,
+                )
+            {
+                continue;
+            }
+            if base.is_removed() || player.waiting_for_vehicle(base.entity_uuid) {
+                return index;
+            }
+            let std::collections::hash_map::Entry::Vacant(slot) =
+                viewers.players.entry(player.gameprofile.id)
+            else {
+                continue;
+            };
+            match player.client.as_ref() {
+                ClientPlatform::Java(client)
+                    if client.version.load() == CURRENT_MC_VERSION
+                        && Self::attached_java_viewer(player, client, server) =>
+                {
+                    let Some(packets) = java.as_ref() else {
+                        return index;
+                    };
+                    if !client.try_enqueue_shared_packets(packets) {
+                        return index;
+                    }
+                }
+                ClientPlatform::Bedrock(client)
+                    if client.is_current_protocol() && client.belongs_to_server(server) =>
+                {
+                    let Some(data) = bedrock.as_ref() else {
+                        return index;
+                    };
+                    if !client.try_enqueue_play_packet_unobserved(data.clone()) {
+                        return index;
+                    }
+                    self.bedrock_watchers.fetch_add(1, Relaxed);
+                }
+                _ => return index,
+            }
+            slot.insert(player.clone());
+        }
+        players.len()
+    }
+
     fn try_pair_restored_actor(
         &self,
         world: &World,
@@ -2575,6 +2679,16 @@ impl EntityTracker {
         // bytes while native code is absent and no pairing can mutate the actor.
         let server = world.server.upgrade();
         let server = server.as_deref();
+        let first = server
+            .filter(|_| players.len() >= MIN_INDEXED_PLAYER_VIEWS)
+            .map_or(0, |server| {
+                tracked.pair_stationary_arrow(world, server, players)
+            });
+        let players = &players[first..];
+        if players.is_empty() {
+            return;
+        }
+
         let mut share_spawn = true;
         let mut packets = ArrowSpawnPackets::default();
         let bedrock_conn_observed = server.is_some_and(|server| {
@@ -3880,6 +3994,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn initial_arrow_pairing_resumes_after_busy_terrain()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::net::bedrock::mixed_block_session;
+        use std::num::NonZeroU8;
+
+        let folder = tempfile::tempdir()?;
+        let (server, world, players, bedrock) = mixed_block_session(&folder).await;
+        let [first, second] = &players;
+        let java = second.client.java().ok_or("missing Java client")?;
+        java.set_player(second.clone());
+        java.version.store(CURRENT_MC_VERSION);
+        let chunk = Vector2::new(0, 0);
+        let radius = NonZeroU8::new(4).ok_or("invalid radius")?;
+        for player in &players {
+            player
+                .watched_section
+                .store(Cylindrical::new(chunk, radius));
+            mark_viewer_terrain_sent(player, chunk);
+        }
+        let actor = crate::entity::r#type::from_type(
+            &EntityType::ARROW,
+            Vector3::new(10.5, 100.0, 10.5),
+            &world,
+            Uuid::new_v4(),
+        );
+        let base = actor.get_entity();
+        base.set_has_no_gravity(true);
+        let tracked = EntityTracker::new_tracked_entity(&actor);
+        let be_bytes = bedrock.pending_bytes.load(Relaxed);
+        let java_bytes = java.pending_bytes.load(Relaxed);
+        let next = {
+            let _terrain = second
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            tracked.pair_stationary_arrow(&world, &server, &players)
+        };
+        assert_eq!(next, 1);
+        assert!(tracked.is_seen_by(&first.gameprofile.id));
+        assert!(!tracked.is_seen_by(&second.gameprofile.id));
+        assert!(tracked.has_bedrock_watchers());
+        let sent = bedrock.pending_bytes.load(Relaxed);
+        assert!(sent > be_bytes);
+        assert_eq!(java.pending_bytes.load(Relaxed), java_bytes);
+
+        EntityTracker::track_unpublished_arrow(&tracked, &actor, base, &world, &players[next..]);
+        assert!(tracked.is_seen_by(&second.gameprofile.id));
+        assert_eq!(bedrock.pending_bytes.load(Relaxed), sent);
+        assert!(java.pending_bytes.load(Relaxed) > java_bytes);
+
+        java.clear_player();
+        world.players.store(Arc::default());
+        bedrock.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn stationary_arrow_batches_match_pairing_order_and_respect_motion()
     -> Result<(), Box<dyn std::error::Error>> {
         use crate::net::bedrock::mixed_block_session;
@@ -3936,6 +4108,8 @@ mod tests {
             Some(ArrowPairing::SpawnOnly)
         );
         base.velocity.store(Vector3::new(0.1, 0.0, 0.0));
+        let roster = std::slice::from_ref(&bedrock);
+        assert_eq!(tracked.pair_stationary_arrow(&world, &server, roster), 0);
         let mut moving = ArrowSpawnPackets::default();
         for viewer in [&java, &bedrock] {
             assert_eq!(
@@ -3998,6 +4172,8 @@ mod tests {
             .register(Arc::new(Observer), EventPriority::Normal, false);
         base.set_has_no_gravity(false);
         let before = client.pending_bytes.load(Relaxed);
+        let roster = std::slice::from_ref(&java);
+        assert_eq!(tracked.pair_stationary_arrow(&world, &server, roster), 0);
         assert_eq!(
             EntityTracker::enqueue_shared_arrow_spawn(&actor, &java, &server, false, &mut packets),
             None

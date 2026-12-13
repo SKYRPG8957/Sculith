@@ -43,7 +43,7 @@ pub(super) fn view_distance_with_server(player: &Player, server: Option<&Server>
     capped_view_distance(player, &server)
 }
 
-fn capped_view_distance(player: &Player, server: &Server) -> NonZero<u8> {
+pub(super) fn capped_view_distance(player: &Player, server: &Server) -> NonZero<u8> {
     let max_view_distance = match player.client.as_ref() {
         ClientPlatform::Java(_) => server.advanced_config.networking.java.view_distance,
         ClientPlatform::Bedrock(_) => server.advanced_config.networking.bedrock.view_distance,
