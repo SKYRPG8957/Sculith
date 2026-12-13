@@ -9,20 +9,22 @@ use tokio::sync::Notify;
 // A change in another world only costs one pass on the ordinary per-viewer path.
 static VIEWER_CHANGES: AtomicU64 = AtomicU64::new(0);
 
-pub(crate) fn viewer_changes() -> u64 {
+#[must_use]
+pub fn viewer_changes() -> u64 {
     VIEWER_CHANGES.load(Ordering::Acquire)
 }
 
 #[derive(Debug, Default)]
 #[repr(transparent)]
-pub(crate) struct InitialSpawn(AtomicBool);
+pub struct InitialSpawn(AtomicBool);
 
 impl InitialSpawn {
-    pub(crate) fn load(&self, order: Ordering) -> bool {
+    #[must_use]
+    pub fn load(&self, order: Ordering) -> bool {
         self.0.load(order)
     }
 
-    pub(crate) fn store(&self, ready: bool, order: Ordering) {
+    pub fn store(&self, ready: bool, order: Ordering) {
         self.0.store(ready, order);
         // Only a positive readiness check is cached.
         if !ready {

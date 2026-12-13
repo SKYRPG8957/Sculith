@@ -3810,10 +3810,33 @@ mod tests {
         Ok(())
     }
 
+    fn add_dense_viewers(
+        players: &mut Vec<Arc<Player>>,
+        bedrock: &Player,
+        world: &Arc<World>,
+        position: Vector3<f64>,
+    ) {
+        for index in players.len()..=MIN_INDEXED_PLAYER_VIEWS {
+            let mut profile = bedrock.gameprofile.clone();
+            profile.id = Uuid::new_v4();
+            profile.name = format!("DenseViewer{index}");
+            let player = Arc::new(Player::new(
+                bedrock.client.clone(),
+                profile,
+                crate::net::PlayerConfig::default(),
+                world,
+                GameMode::Survival,
+            ));
+            player.get_entity().set_pos(position);
+            player.initial_spawn_complete.store(true, Relaxed);
+            players.push(player);
+        }
+    }
+
     #[tokio::test]
     async fn dense_tracking_skips_the_index_and_waits_for_viewer_terrain()
     -> Result<(), Box<dyn std::error::Error>> {
-        use crate::net::{PlayerConfig, bedrock::mixed_block_session};
+        use crate::net::bedrock::mixed_block_session;
         use std::num::NonZeroU8;
 
         let folder = tempfile::tempdir()?;
@@ -3822,21 +3845,7 @@ mod tests {
         let radius = NonZeroU8::new(4).ok_or("invalid fixture view radius")?;
         let position = Vector3::new(10.5, 100.0, 10.5);
         let mut players = vec![bedrock.clone(), java.clone()];
-        for index in players.len()..=MIN_INDEXED_PLAYER_VIEWS {
-            let mut profile = bedrock.gameprofile.clone();
-            profile.id = Uuid::new_v4();
-            profile.name = format!("DenseViewer{index}");
-            let player = Arc::new(Player::new(
-                bedrock.client.clone(),
-                profile,
-                PlayerConfig::default(),
-                &world,
-                GameMode::Survival,
-            ));
-            player.get_entity().set_pos(position);
-            player.initial_spawn_complete.store(true, Relaxed);
-            players.push(player);
-        }
+        add_dense_viewers(&mut players, &bedrock, &world, position);
         for viewer in &players {
             viewer
                 .watched_section
