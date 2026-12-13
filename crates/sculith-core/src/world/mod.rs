@@ -94,7 +94,9 @@ use crate::{
     },
     error::SculithError,
     net::{
-        ClientPlatform, PacketObserverHint, bedrock::BedrockClient, java::JavaClient,
+        ClientPlatform, PacketObserverHint,
+        bedrock::BedrockClient,
+        java::{JavaClient, SharedJavaPackets},
     },
     plugin::{
         block::block_break::BlockBreakEvent,
@@ -1444,17 +1446,9 @@ impl World {
             };
         let observers = server.and_then(PacketObserverHint::capture);
         if let Some(followup_data) = followup_data {
-            first.try_enqueue_packet_pair_with_observer_hint(
-                primary_data.clone(),
-                followup_data.clone(),
-                observers.as_ref(),
-            );
-            for recipient in recipients {
-                recipient.try_enqueue_packet_pair_with_observer_hint(
-                    primary_data.clone(),
-                    followup_data.clone(),
-                    observers.as_ref(),
-                );
+            let pair = SharedJavaPackets::from([primary_data, followup_data]);
+            for recipient in std::iter::once(first).chain(recipients) {
+                recipient.try_enqueue_shared_with_observer_hint(&pair, observers.as_ref());
             }
         } else {
             first.try_enqueue_packet_data_with_observer_hint(

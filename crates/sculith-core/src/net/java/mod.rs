@@ -115,6 +115,15 @@ pub(crate) struct SharedJavaPackets {
     byte_len: usize,
 }
 
+impl<const N: usize> From<[Bytes; N]> for SharedJavaPackets {
+    fn from(frames: [Bytes; N]) -> Self {
+        Self {
+            byte_len: frames.iter().map(Bytes::len).sum(),
+            frames: Arc::new(frames),
+        }
+    }
+}
+
 impl From<Vec<Bytes>> for SharedJavaPackets {
     fn from(frames: Vec<Bytes>) -> Self {
         Self {
@@ -632,10 +641,9 @@ impl JavaClient {
             .is_some_and(|packet| self.try_enqueue_prepared_packet(packet))
     }
 
-    pub(crate) fn try_enqueue_packet_pair_with_observer_hint(
+    pub(crate) fn try_enqueue_shared_with_observer_hint(
         &self,
-        primary: Bytes,
-        followup: Bytes,
+        packets: &SharedJavaPackets,
         observers: Option<&PacketObserverHint<'_>>,
     ) -> bool {
         if self.close_token.is_cancelled() {
@@ -652,12 +660,15 @@ impl JavaClient {
                 })
             };
             if unobs_current {
-                return self.try_enqueue_current_packet_batch(&[primary, followup]);
+                return self.try_enqueue_shared_packets(packets);
             }
         }
-        let primary_queued = self.try_enqueue_packet_data_with_observer_hint(primary, observers);
-        let followup_queued = self.try_enqueue_packet_data_with_observer_hint(followup, observers);
-        primary_queued && followup_queued
+        // Cancellation of one frame must not skip callbacks for later frames.
+        let mut queued = true;
+        for frame in packets.frames.iter() {
+            queued &= self.try_enqueue_packet_data_with_observer_hint(frame.clone(), observers);
+        }
+        queued
     }
 
     /// Like [`Self::try_enqueue_packet_data`] but does not fire `PacketSentEvent` for
@@ -679,7 +690,7 @@ impl JavaClient {
         queued
     }
 
-    /// Keep actor creation and its metadata together even if a flush races the enqueue.
+    /// Keep related frames together even if a flush races the enqueue.
     pub(crate) fn try_enqueue_shared_packets(&self, packets: &SharedJavaPackets) -> bool {
         if self.close_token.is_cancelled() || self.version.load() != CURRENT_MC_VERSION {
             return false;
@@ -1629,6 +1640,44 @@ mod tests {
             }
         }
         frames
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shared_moves_honor_new_handlers_without_dropping_the_followup()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = packet_test_server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, mut queue) = packet_test_viewer(&server, &world, 1)?;
+        let client = player.client.java().ok_or("missing viewer")?;
+        client.set_player(player.clone());
+        let hint = PacketObserverHint::capture(&world.server).ok_or("missing server")?;
+        let movement = CUpdateEntityPos::new(VarInt(77), Vector3::new(3, -2, 1), true);
+        let velocity = CEntityVelocity::new(VarInt(77), Vector3::new(0.25, 0.125, 0.0));
+        let frames = [
+            JavaClient::serialize_packet_for_version(&movement, CURRENT_MC_VERSION)?,
+            JavaClient::serialize_packet_for_version(&velocity, CURRENT_MC_VERSION)?,
+        ];
+        let pair = SharedJavaPackets::from(frames.clone());
+        drop(packet_test_frames(&mut queue));
+        assert!(client.try_enqueue_shared_with_observer_hint(&pair, Some(&hint)));
+        assert_eq!(queue.len(), 1);
+        assert_eq!(packet_test_frames(&mut queue), frames);
+
+        server.plugin_manager.register(
+            Arc::new(ObservePacket(|_: &Arc<Server>, event: &mut PacketSentEvent| {
+                if event.packet_id == CUpdateEntityPos::to_id(CURRENT_MC_VERSION) {
+                    event.cancelled = true;
+                }
+            })),
+            EventPriority::Normal,
+            true,
+        );
+        client.try_enqueue_shared_with_observer_hint(&pair, Some(&hint));
+        assert_eq!(packet_test_frames(&mut queue), frames[1..]);
+        client.clear_player();
+        server.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
