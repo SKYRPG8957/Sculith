@@ -14,25 +14,26 @@ on:
 
 permissions:
   actions: read
-  contents: write
+  contents: read
 
 concurrency:
   group: attach-windows-alpha-${{ inputs.tag }}
 
+env:
+  PACKAGE_RUN_ID: ${{ inputs.run_id }}
+  RELEASE_TAG: ${{ inputs.tag }}
+  PACKAGE_BRANCH: ${{ github.event.repository.default_branch }}
+
 jobs:
-  attach:
+  content:
     if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
-    runs-on: windows-latest
-    defaults:
-      run:
-        shell: pwsh
-    env:
-      PACKAGE_RUN_ID: ${{ inputs.run_id }}
-      RELEASE_TAG: ${{ inputs.tag }}
-      PACKAGE_BRANCH: ${{ github.event.repository.default_branch }}
+    runs-on: ubuntu-latest
+    outputs:
+      revision: ${{ steps.package.outputs.revision }}
     steps:
-      - name: Verify package run and release draft
-        id: validate
+      - name: Resolve a successful Windows package from the default branch
+        id: package
+        shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -41,7 +42,6 @@ jobs:
               $env:RELEASE_TAG -cnotmatch '\Av[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}(?:-alpha\.[1-9][0-9]{0,8})?\z') {
               throw 'Expected a numeric run ID and a tag like vX.Y.Z or vX.Y.Z-alpha.N.'
           }
-          $prerelease = $env:RELEASE_TAG.Contains('-alpha.')
 
           $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:PACKAGE_RUN_ID" | ConvertFrom-Json
           if ($run.repository.full_name -cne $env:GITHUB_REPOSITORY -or
@@ -53,34 +53,76 @@ jobs:
               throw 'Expected a successful Package Windows run from this repository.'
           }
 
+          "revision=$($run.head_sha)" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/checkout@v7
+        with:
+          path: release-tools
+          sparse-checkout: tools/release
+          persist-credentials: false
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.package.outputs.revision }}
+          path: packaged-source
+          persist-credentials: false
+      - uses: actions/setup-java@v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25.0.5+8'
+      - name: Build and test Sculith Vanilla and both Companion JARs
+        run: |
+          python3 -B -m unittest discover -s release-tools/tools/release
+          python3 -B release-tools/tools/release/build_content.py packaged-source content
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: sculith-content-${{ steps.package.outputs.revision }}
+          path: content/*
+          if-no-files-found: error
+
+  attach:
+    needs: content
+    permissions:
+      actions: read
+      contents: write
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      PACKAGE_REVISION: ${{ needs.content.outputs.revision }}
+    steps:
+      - name: Verify release draft
+        id: validate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $prerelease = $env:RELEASE_TAG.Contains('-alpha.')
           $draft = gh release view $env:RELEASE_TAG --repo $env:GITHUB_REPOSITORY --json apiUrl | ConvertFrom-Json
           $releaseId = [long] ([uri] $draft.apiUrl).Segments[-1]
           $release = gh api "repos/$env:GITHUB_REPOSITORY/releases/$releaseId" | ConvertFrom-Json
           if ($release.tag_name -cne $env:RELEASE_TAG -or -not $release.draft -or
-              $release.prerelease -ne $prerelease -or $release.target_commitish -cne $run.head_sha -or
-              @($release.assets).Count -ne 0) {
-              throw 'Expected an empty draft targeting the package SHA with prerelease matching the tag.'
+              $release.prerelease -ne $prerelease -or $release.target_commitish -cne $env:PACKAGE_REVISION) {
+              throw 'Expected a draft targeting the package SHA with prerelease matching the tag.'
           }
           $refs = gh api "repos/$env:GITHUB_REPOSITORY/git/matching-refs/tags/$env:RELEASE_TAG" | ConvertFrom-Json
           if ($refs.ref -ccontains "refs/tags/$env:RELEASE_TAG") {
               $commit = gh api "repos/$env:GITHUB_REPOSITORY/commits/$env:RELEASE_TAG" | ConvertFrom-Json
-              if ($commit.sha -cne $run.head_sha) {
+              if ($commit.sha -cne $env:PACKAGE_REVISION) {
                   throw 'The existing tag does not resolve to the package SHA.'
               }
           }
-          "revision=$($run.head_sha)" >> $env:GITHUB_OUTPUT
           "release_id=$releaseId" >> $env:GITHUB_OUTPUT
 
       - uses: actions/checkout@v7
         with:
-          ref: ${{ steps.validate.outputs.revision }}
+          ref: ${{ needs.content.outputs.revision }}
           path: packaged-source
           persist-credentials: false
 
       - name: Download the successful run artifact
         env:
           GH_TOKEN: ${{ github.token }}
-          PACKAGE_REVISION: ${{ steps.validate.outputs.revision }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           gh run download $env:PACKAGE_RUN_ID --repo $env:GITHUB_REPOSITORY `
@@ -88,8 +130,6 @@ jobs:
             --dir (Join-Path $env:RUNNER_TEMP 'incoming')
 
       - name: Verify executable and package with Windows PowerShell smoke
-        env:
-          PACKAGE_REVISION: ${{ steps.validate.outputs.revision }}
         run: |
           $revision = $env:PACKAGE_REVISION
           $name = "sculith-windows-x64-$($revision.Substring(0, 12)).zip"
@@ -107,38 +147,18 @@ jobs:
               throw 'The verified ZIP or checksum changed after the package run.'
           }
 
-      - name: Attach the verified ZIP and checksum to the draft
+      - uses: actions/checkout@v7
+        with:
+          path: release-tools
+          sparse-checkout: tools/release
+          persist-credentials: false
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: sculith-content-${{ needs.content.outputs.revision }}
+          path: content
+      - name: Verify and attach missing release files without overwriting assets
         env:
           GH_TOKEN: ${{ github.token }}
-          PACKAGE_REVISION: ${{ steps.validate.outputs.revision }}
           RELEASE_ID: ${{ steps.validate.outputs.release_id }}
         run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $prerelease = $env:RELEASE_TAG.Contains('-alpha.')
-          $endpoint = "repos/$env:GITHUB_REPOSITORY/releases/$env:RELEASE_ID"
-          $release = gh api $endpoint | ConvertFrom-Json
-          if ($release.tag_name -cne $env:RELEASE_TAG -or -not $release.draft -or
-              $release.prerelease -ne $prerelease -or $release.target_commitish -cne $env:PACKAGE_REVISION -or
-              @($release.assets).Count -ne 0) {
-              throw 'Release draft changed during verification.'
-          }
-
-          $archive = Join-Path $env:RUNNER_TEMP "verified/sculith-windows-x64-$($env:PACKAGE_REVISION.Substring(0, 12)).zip"
-          gh release upload $env:RELEASE_TAG $archive "$archive.sha256" --repo $env:GITHUB_REPOSITORY
-
-          $attached = gh api $endpoint | ConvertFrom-Json
-          if ($attached.tag_name -cne $env:RELEASE_TAG -or -not $attached.draft -or
-              $attached.prerelease -ne $prerelease -or $attached.target_commitish -cne $env:PACKAGE_REVISION -or
-              @($attached.assets).Count -ne 2) {
-              throw 'Expected exactly two assets on the original release draft.'
-          }
-          foreach ($path in @($archive, "$archive.sha256")) {
-              $file = Get-Item -LiteralPath $path
-              $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
-              $matching = @($attached.assets | Where-Object {
-                  $_.name -ceq $file.Name -and $_.size -eq $file.Length -and $_.digest -ceq "sha256:$hash"
-              })
-              if ($matching.Count -ne 1) {
-                  throw "Uploaded asset metadata does not match $($file.Name)."
-              }
-          }
+          python -B release-tools/tools/release/attach.py

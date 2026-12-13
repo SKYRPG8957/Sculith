@@ -12,7 +12,16 @@ Sculith creates `server.properties` on the first normal start. To generate it be
 
 From the server directory, run `.\sculith.exe --check` in PowerShell or `./sculith --check` on Linux to see the effective configuration. The `--offline` option is for local testing on the server machine: it binds to loopback, disables online authentication, and disables LAN announcements. Use a normal start when another device needs to join.
 
-## Optional gameplay packs
+## Optional files
+
+Starting with Alpha 6, the Windows ZIP, Sculith Vanilla and Companion each have a separate SHA-256 file. Download the server and any optional files from the same release.
+
+| Download | Where it goes |
+| --- | --- |
+| `sculith-vanilla.scpack` | Server `packs/` folder. Select modules in `server.properties`. |
+| `sculith-companion-26.4.jar` or `sculith-companion-26.3.jar` | Java client's `mods/` folder. Choose one matching the game version. See [Companion installation](../companion/README.md). |
+
+The startup updater replaces the server executable only. Back up and update optional files separately.
 
 Keep `packs/sculith-vanilla.scpack` and `server.properties` with your [Sculith Vanilla](../packs/sculith-vanilla/README.md) backup. After replacing the executable, run `--check` and confirm the enabled modules before opening a world. To roll back, restore the matching engine, pack and world backup together.
 
@@ -46,6 +55,8 @@ The manual GitHub Actions workflow builds the selected revision on Windows with 
 
 The [Rust workflow](https://github.com/SKYRPG8957/Sculith/actions/workflows/rust.yml) also accepts `verify_candidate` for [cross-edition release checks](release-checks.ko.md). It calls the Windows tests in verification mode and keeps the release unpublished.
 
-When publication has been approved, create a draft targeting the successful build's exact commit. Use `vX.Y.Z` for a stable release or `vX.Y.Z-alpha.N` with the prerelease flag for an alpha. Run the Attach Windows Release workflow with the package run ID and draft tag. The workflow checks the package against the source revision and reruns the Windows smoke tests on the original ZIP. Confirm that the SHA-256 under Assets matches the `zip_sha256` value in the package run before publishing. [Attach Windows Release workflow](https://github.com/SKYRPG8957/Sculith/actions/workflows/attach-windows-alpha.yml)
+When publication has been approved, create a draft targeting the successful build's exact commit. Use `vX.Y.Z` for a stable release or `vX.Y.Z-alpha.N` with the prerelease flag for an alpha. Run the Attach Windows Release workflow with the package run ID and draft tag. The workflow checks the package against the source revision and reruns the Windows smoke tests on the original ZIP. It builds the optional pack and both Companion JARs from that same checkout, with pinned build dependencies. Re-running it for the same draft adds missing files and stops if any existing file has an unexpected name, digest or size. It leaves publication to the release owner.
+
+Confirm all four downloads and their checksums are present. Check that the ZIP SHA-256 under Assets matches the `zip_sha256` value in the package run before publishing. [Attach Windows Release workflow](https://github.com/SKYRPG8957/Sculith/actions/workflows/attach-windows-alpha.yml)
 
 The updater follows lip's package file ownership model by replacing only `sculith.exe` and retaining the prior executable for recovery. [lip file ownership](https://levimc.org/lip/reference/files.html)

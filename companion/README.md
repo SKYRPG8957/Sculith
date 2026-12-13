@@ -5,14 +5,30 @@ Companion is an optional client-side Fabric mod for Sculith action forms and
 join without installing it. The server still offers textures, flipbooks,
 sounds and standard dialogs to the unmodified Java client.
 
-Install Fabric Loader 0.20.1 or later and Fabric API for your exact game
+Download `sculith-companion-26.4.jar` or `sculith-companion-26.3.jar` and its
+`.sha256` file from the server's [release](https://github.com/SKYRPG8957/Sculith/releases).
+Verify the hash. Install Fabric Loader 0.20.1 or later and Fabric API for your exact game
 version. Put only the matching Companion JAR in the client's `mods` folder.
 Accept the server pack on join. When the pack unloads, the extra player
 tracks are cleared.
 
 ## Build
 
-Use JDK 25. Put the official client, its libraries, Fabric Loader, the Fabric
+For a complete build, install JDK 25, curl and Python 3.11 or newer. From
+the repository root, choose an empty output directory and run
+
+```sh
+python3 tools/release/build_content.py . dist/content
+```
+
+This reads the pinned URLs and SHA-256 values in `tools/release/companion.lock`,
+downloads dependencies to a temporary directory, checks Sculith Vanilla and
+runs the animation tests against both game versions. Fabric Loader then loads
+each built JAR and verifies the dialog accessor and player animation hook on
+the corresponding client classes. This check runs without a game window.
+The output contains Sculith Vanilla, the two Companion JARs and checksums.
+
+To build a single version from local libraries, put the official client, its libraries, Fabric Loader, the Fabric
 API module JARs and Mixin on the classpath for that version. The commands below
 produce separate builds because the screen APIs differ.
 

@@ -61,4 +61,9 @@ engine.resource_pack.java.force=true
 Java ZIP 안의 `sculith-conversion.json`에서 변환 결과와 제외 이유를 확인할 수
 있습니다. Java 전용 ZIP을 지정하면 그 파일을 그대로 보내므로 자동으로 합치지 않습니다.
 
+[릴리스의 Assets](https://github.com/SKYRPG8957/Sculith/releases)에서 게임 버전에 맞는
+`sculith-companion-26.4.jar` 또는 `sculith-companion-26.3.jar`와 `.sha256`을 받으세요.
+체크섬을 확인하고 Fabric Loader 0.20.1 이상과 같은 게임 버전용 Fabric API를 설치한 뒤
+해당 JAR 하나를 Java 클라이언트의 `mods/`에 넣습니다. 서버에서 보내는 팩을 수락하세요.
+
 [세부 매핑과 프록시 설정](resources.md) · [Companion 설치 및 빌드](../companion/README.md)
