@@ -2218,7 +2218,7 @@ pub(super) mod tests {
         let receiver = outgoing.as_mut().unwrap();
         while receiver.try_recv().is_ok() {}
         let check_correction =
-            |receiver: &mut tokio::sync::mpsc::UnboundedReceiver<super::super::OutgoingPacket>,
+            |receiver: &mut super::super::PacketReceiver<super::super::OutgoingPacket>,
              state,
              event: LevelEvent| {
                 let mut correction = None;

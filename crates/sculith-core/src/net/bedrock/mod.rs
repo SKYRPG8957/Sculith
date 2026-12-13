@@ -61,7 +61,7 @@ use sculith_protocol::{
     serial::{PacketRead, PacketReadSlice, PacketWrite},
 };
 use tokio::{
-    sync::mpsc::{Receiver, Sender, UnboundedReceiver, UnboundedSender, error::SendError},
+    sync::mpsc::{Receiver, Sender, error::SendError},
     sync::{Mutex, RwLock, oneshot},
     task::JoinHandle,
 };
@@ -82,6 +82,7 @@ pub mod login;
 mod mining;
 mod outgoing_timing;
 mod packet_observers;
+mod packet_queue;
 mod play_ingress;
 pub(crate) mod rejoin_respawn;
 #[cfg(test)]
@@ -92,6 +93,7 @@ pub mod versions;
 use self::close_signal::CloseSignal;
 use self::level_chunk::CLevelChunk;
 use self::nethernet::NetherNetSession;
+use self::packet_queue::{PacketReceiver, PacketSender};
 use crate::{
     entity::player::Player,
     net::{
@@ -203,7 +205,7 @@ fn is_actor_spawn(frame: &[u8]) -> bool {
 }
 
 async fn gather_outgoing_packets(
-    receiver: &mut UnboundedReceiver<OutgoingPacket>,
+    receiver: &mut PacketReceiver<OutgoingPacket>,
     packets: &mut Vec<OutgoingPacket>,
     wait: Duration,
     mut can_keep_waiting: impl FnMut(&[OutgoingPacket]) -> bool,
@@ -237,7 +239,7 @@ fn actor_spawn_frame_room(packets: &[OutgoingPacket]) -> Option<usize> {
 }
 
 fn refill_ready_actor_spawns(
-    receiver: &mut UnboundedReceiver<OutgoingPacket>,
+    receiver: &mut PacketReceiver<OutgoingPacket>,
     packets: &mut Vec<OutgoingPacket>,
     next: usize,
 ) -> bool {
@@ -536,9 +538,9 @@ pub struct BedrockClient {
 
     tasks: TaskTracker,
     rt_handle: tokio::runtime::Handle,
-    outgoing_packet_queue_send: UnboundedSender<OutgoingPacket>,
+    outgoing_packet_queue_send: PacketSender<OutgoingPacket>,
     /// FIFO queue of serialized packets for the network
-    outgoing_packet_queue_recv: Mutex<Option<UnboundedReceiver<OutgoingPacket>>>,
+    outgoing_packet_queue_recv: Mutex<Option<PacketReceiver<OutgoingPacket>>>,
 
     /// Tracks total buffered payload bytes in the outgoing queues.
     pub pending_bytes: Arc<AtomicUsize>,
@@ -606,7 +608,7 @@ impl BedrockClient {
         packet_limiter: PacketRateLimiter,
         server: std::sync::Weak<Server>,
     ) -> Self {
-        let (send, recv) = tokio::sync::mpsc::unbounded_channel();
+        let (send, recv) = packet_queue::channel();
         let (incoming_send, incoming_recv) = tokio::sync::mpsc::channel(4096);
         let rt_handle = tokio::runtime::Handle::current();
         Self {
@@ -2646,7 +2648,7 @@ mod tests {
             .ok_or("missing later queue")?;
         let time = CSetTime::new(1234);
         let encoded = first.serialize_packet(&time)?;
-        let drain = |queue: &mut UnboundedReceiver<OutgoingPacket>| {
+        let drain = |queue: &mut PacketReceiver<OutgoingPacket>| {
             std::iter::from_fn(|| queue.try_recv().ok())
                 .map(|packet| packet.data)
                 .collect::<Vec<_>>()
@@ -3155,7 +3157,7 @@ mod tests {
 
         let actor = |value| frame_raw_packet(ADD_ACTOR, &[value]).ok_or("invalid actor frame");
         let (first, second, third) = (actor(1)?, actor(2)?, actor(3)?);
-        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let (sender, mut receiver) = packet_queue::channel();
         let mut packets = vec![
             OutgoingPacket::normal(first.clone()),
             OutgoingPacket::normal(second.clone()),
@@ -3193,7 +3195,7 @@ mod tests {
         use sculith_data::bedrock_packet::ADD_ACTOR;
 
         let actor = frame_raw_packet(ADD_ACTOR, &[0; 4090]).ok_or("invalid actor frame")?;
-        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        let (sender, mut receiver) = packet_queue::channel();
         let mut packets = vec![
             OutgoingPacket::normal(actor.clone()),
             OutgoingPacket::normal(actor.clone()),
