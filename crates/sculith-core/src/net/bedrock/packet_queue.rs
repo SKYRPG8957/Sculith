@@ -402,16 +402,19 @@ mod tests {
             let received = {
                 let mut wait = pin!(rx.recv_many(&mut out, 32));
                 assert!(wait.as_mut().poll(&mut cx).is_pending());
-                for id in 0..ACTORS_PER_BATCH {
-                    assert_eq!(counter.0.load(Ordering::Relaxed), 0);
-                    tx.send_actor(id, &mut ActorDelivery::begin())?;
+                tx.send_actor(0, &mut ActorDelivery::begin(1))?;
+                let mut delivery = ActorDelivery::begin(usize::from(ACTORS_PER_BATCH - 1));
+                for id in 1..ACTORS_PER_BATCH {
+                    tx.send_actor(id, &mut delivery)?;
                 }
+                assert_eq!(counter.0.load(Ordering::Relaxed), 0);
+                drop(delivery);
                 assert_eq!(counter.0.load(Ordering::Relaxed), 1);
                 wait.as_mut().poll(&mut cx)
             };
             assert_eq!(received, Poll::Ready(usize::from(ACTORS_PER_BATCH)));
             assert!(pin!(rx.recv_many(&mut out, 32)).poll(&mut cx).is_pending());
-            with_command_spawns(|| tx.send_actor(10, &mut ActorDelivery::begin()))?;
+            with_command_spawns(|| tx.send_actor(10, &mut ActorDelivery::begin(1)))?;
             assert_eq!(counter.0.load(Ordering::Relaxed), 1);
             Ok::<_, Box<dyn std::error::Error>>(())
         })?;
@@ -437,7 +440,7 @@ mod tests {
             let received = {
                 let mut wait = pin!(rx.recv_many(&mut out, 32));
                 assert!(wait.as_mut().poll(&mut cx).is_pending());
-                tx.send_actor(1, &mut ActorDelivery::begin())?;
+                tx.send_actor(1, &mut ActorDelivery::begin(1))?;
                 tx.send(2)?;
                 assert_eq!(counter.0.load(Ordering::Relaxed), 1);
                 wait.as_mut().poll(&mut cx)
@@ -445,7 +448,7 @@ mod tests {
             assert_eq!(received, Poll::Ready(2));
             let mut wait = pin!(rx.recv_many(&mut out, 32));
             assert!(wait.as_mut().poll(&mut cx).is_pending());
-            tx.send_actor(3, &mut ActorDelivery::begin())?;
+            tx.send_actor(3, &mut ActorDelivery::begin(1))?;
             drop(tx);
             assert_eq!(counter.0.load(Ordering::Relaxed), 2);
             assert_eq!(wait.as_mut().poll(&mut cx), Poll::Ready(1));

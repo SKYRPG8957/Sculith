@@ -10,7 +10,7 @@ const MAX_WAITING_WRITERS: usize = 256;
 
 #[derive(Default)]
 struct Batch {
-    actors: u8,
+    actors: usize,
     writers: Vec<Waker>,
 }
 
@@ -47,7 +47,7 @@ pub fn with_command_spawns<R>(run: impl FnOnce() -> R) -> R {
     run()
 }
 
-/// Covers the synchronous, observer-free fanout of a single actor.
+/// Covers the synchronous, observer-free fanout of one or more actors.
 pub struct ActorDelivery {
     batch: Option<Batch>,
     // Only the thread that owns the command may restore its batch.
@@ -55,9 +55,13 @@ pub struct ActorDelivery {
 }
 
 impl ActorDelivery {
-    pub fn begin() -> Self {
+    pub fn begin(count: usize) -> Self {
+        let mut batch = COMMAND.take();
+        if let Some(pending) = &mut batch {
+            pending.actors = pending.actors.saturating_add(count);
+        }
         Self {
-            batch: COMMAND.take(),
+            batch,
             thread: std::marker::PhantomData,
         }
     }
@@ -81,8 +85,7 @@ impl ActorDelivery {
 impl Drop for ActorDelivery {
     fn drop(&mut self) {
         if let Some(mut batch) = self.batch.take() {
-            batch.actors += 1;
-            if batch.actors == ACTORS_PER_BATCH {
+            if batch.actors >= usize::from(ACTORS_PER_BATCH) {
                 batch.flush();
             }
             COMMAND.set(Some(batch));

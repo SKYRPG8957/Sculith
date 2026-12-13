@@ -63,6 +63,7 @@ use crate::world::chunker::{capped_view_distance, get_view_distance, view_distan
 use super::tick_phases::{self, Profile, ReadyChunks, TrackerPhases, TrackerVisibilityPhases};
 use visibility::{ChunkView, ChunkViews, ViewBounds};
 
+mod arrow_group;
 mod visibility;
 
 const MIN_MOVE_DISTANCE_SQUARED: f32 = 7.629_394_5e-6;
@@ -1335,110 +1336,26 @@ impl TrackedEntity {
         Some(data.into())
     }
 
-    /// Return the length of the roster prefix served without callbacks. An
-    /// unsupported viewer resumes ordinary pairing at that exact position.
     fn pair_stationary_arrow(
         &self,
         world: &World,
         server: &Server,
         players: &[Arc<Player>],
     ) -> usize {
-        let base = self.entity.get_entity();
         let Some(_native) = server.plugin_manager.try_without_native_code() else {
             return 0;
         };
-        let stationary = base.velocity.load().length_squared() <= 1e-4;
         if server.plugin_manager.has_handlers::<PacketSentEvent>()
             || server
                 .plugin_manager
                 .has_handlers::<BedrockConnectionPacketSentEvent>()
-            || !stationary
-            || !EntityTracker::has_no_actor_links(base)
-            || !self.can_render()
         {
             return 0;
         }
-
-        let position = base.pos.load();
-        let chunk = base.chunk_pos.load();
-        let java = if players.iter().any(|p| p.client.java().is_some()) {
-            Self::encode_restored_java_actor(self.entity.as_ref(), None)
-        } else {
-            None
-        };
-        let bedrock = if players.iter().any(|p| p.client.bedrock().is_some()) {
-            Self::encode_restored_bedrock_actor(self.entity.as_ref(), None)
-        } else {
-            None
-        };
-
-        let mut delivery = crate::net::bedrock::ActorDelivery::begin();
-        // Encode first. With no callbacks, one guard can order the initial
-        // packets before all later movement and removal for this tracker.
-        let Ok(mut viewers) = self.seen_by.try_write() else {
+        let Some(arrow) = arrow_group::InitialArrow::prepare(self, players) else {
             return 0;
         };
-        if !viewers.players.is_empty() || self.pending_spawns.load(Ordering::Acquire) != 0 {
-            return 0;
-        }
-        viewers.invalidate_snapshots();
-        for (index, player) in players.iter().enumerate() {
-            // A terrain sender can itself be waiting for the tracker.
-            let Ok(terrain) = player.chunk_sender.try_lock() else {
-                return index;
-            };
-            if !player.can_simulate_in(world)
-                || !player
-                    .watched_section
-                    .load()
-                    .is_within_distance(chunk.x, chunk.y)
-                || !terrain.is_chunk_ready(&chunk)
-                || !in_tracking_range(
-                    player.get_entity().pos.load(),
-                    position,
-                    i32::from(capped_view_distance(player, server).get()),
-                    self.tracking_range,
-                )
-            {
-                continue;
-            }
-            if base.is_removed() || player.waiting_for_vehicle(base.entity_uuid) {
-                return index;
-            }
-            let std::collections::hash_map::Entry::Vacant(slot) =
-                viewers.players.entry(player.gameprofile.id)
-            else {
-                continue;
-            };
-            match player.client.as_ref() {
-                ClientPlatform::Java(client)
-                    if client.version.load() == CURRENT_MC_VERSION
-                        && Self::attached_java_viewer(player, client, server) =>
-                {
-                    let Some(packets) = java.as_ref() else {
-                        return index;
-                    };
-                    if !client.try_enqueue_shared_packets(packets) {
-                        return index;
-                    }
-                }
-                ClientPlatform::Bedrock(client)
-                    if client.is_current_protocol() && client.belongs_to_server(server) =>
-                {
-                    let Some(data) = bedrock.as_ref() else {
-                        return index;
-                    };
-                    if !client.try_enqueue_initial_actor(data.clone(), &mut delivery) {
-                        return index;
-                    }
-                    self.bedrock_watchers.fetch_add(1, Relaxed);
-                }
-                _ => return index,
-            }
-            slot.insert(player.clone());
-        }
-        viewers.remember_initial_roster(world, players);
-        players.len()
+        arrow_group::deliver(&mut [arrow], world, server, players)
     }
 
     fn try_pair_restored_actor(
@@ -2647,6 +2564,22 @@ impl EntityTracker {
         if base.entity_type.client_tracking_range == 0 {
             return;
         }
+        let (tracked, new_tracker) = self.register_tracker(entity);
+        let players = world.players.load();
+        if !unpublished
+            || !new_tracker
+            || players.len() < 2
+            || !(entity.as_ref() as &dyn std::any::Any).is::<ArrowEntity>()
+            || !std::ptr::eq(base.world.load().as_ref(), world)
+        {
+            tracked.update_players(players.as_ref(), world);
+            return;
+        }
+        Self::track_unpublished_arrow(&tracked, entity, base, world, players.as_ref());
+    }
+
+    fn register_tracker(&self, entity: &Arc<dyn EntityBase>) -> (Arc<TrackedEntity>, bool) {
+        let base = entity.get_entity();
         let mut new_tracker = false;
         let tracked = self
             .entity_map
@@ -2661,17 +2594,7 @@ impl EntityTracker {
                 Self::new_tracked_entity(entity)
             })
             .clone();
-        let players = world.players.load();
-        if !unpublished
-            || !new_tracker
-            || players.len() < 2
-            || !(entity.as_ref() as &dyn std::any::Any).is::<ArrowEntity>()
-            || !std::ptr::eq(base.world.load().as_ref(), world)
-        {
-            tracked.update_players(players.as_ref(), world);
-            return;
-        }
-        Self::track_unpublished_arrow(&tracked, entity, base, world, players.as_ref());
+        (tracked, new_tracker)
     }
 
     fn track_unpublished_arrow(

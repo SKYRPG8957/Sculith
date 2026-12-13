@@ -1,9 +1,14 @@
-use sculith_data::translation;
+use crate::command::{CommandSender, context::command_source::CommandSource};
+use crate::entity::EntityBase;
+use sculith_data::{entity::EntityType, translation};
+use sculith_nbt::compound::NbtCompound;
 use sculith_util::PermissionLvl;
 use sculith_util::difficulty::Difficulty;
 use sculith_util::math::position::BlockPos;
+use sculith_util::math::vector3::Vector3;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use sculith_util::text::TextComponent;
+use std::sync::Arc;
 use uuid::Uuid;
 
 use crate::command::argument_builder::{ArgumentBuilder, argument, command};
@@ -39,6 +44,22 @@ struct SummonExecutor {
     has_nbt: bool,
 }
 
+fn create_summoned_entity(
+    entity_type: &'static EntityType,
+    pos: Vector3<f64>,
+    nbt: Option<&NbtCompound>,
+    world: &Arc<World>,
+) -> Arc<dyn EntityBase> {
+    nbt.map_or_else(
+        || from_type(entity_type, pos, world, Uuid::new_v4()),
+        |nbt| {
+            let entity = load_entity(entity_type, pos, nbt, world);
+            entity.get_entity().set_pos(pos);
+            entity
+        },
+    )
+}
+
 impl CommandExecutor for SummonExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
         let entity_type = ResourceArgument::get_summonable_entity_type(context, "entity")?;
@@ -69,14 +90,7 @@ impl CommandExecutor for SummonExecutor {
         };
         let supplied_identity = nbt.is_some_and(|nbt| nbt.has("UUID") || nbt.has("Passengers"));
 
-        let entity = nbt.map_or_else(
-            || from_type(entity_type, pos, world, Uuid::new_v4()),
-            |nbt| {
-                let entity = load_entity(entity_type, pos, nbt, world);
-                entity.get_entity().set_pos(pos);
-                entity
-            },
-        );
+        let entity = create_summoned_entity(entity_type, pos, nbt, world);
         let entities = self_and_passengers(&entity);
         if let Some(inactive) = entities
             .iter()
@@ -127,6 +141,81 @@ impl CommandExecutor for SummonExecutor {
         );
 
         Ok(1)
+    }
+
+    fn try_execute_group(
+        &self,
+        context: &CommandContext,
+        sources: &[Arc<CommandSource>],
+    ) -> Option<i32> {
+        let first = sources.first()?;
+        let CommandSender::CommandBlock(block, output_world) = &first.output else {
+            return None;
+        };
+        let kind = ResourceArgument::get_summonable_entity_type(context, "entity").ok()?;
+        if kind.id != EntityType::ARROW.id && kind.id != EntityType::SPECTRAL_ARROW.id {
+            return None;
+        }
+        let server = first.server.as_ref()?;
+        let world = first.world.as_ref()?;
+        let coordinates = self
+            .has_pos
+            .then(|| Vec3ArgumentType::get_coordinates(context, "pos"))
+            .transpose()
+            .ok()?;
+        let resolve =
+            |source: &CommandSource| coordinates.map_or(source.position, |pos| pos.resolve(source));
+        let pos = resolve(first);
+        if !World::is_valid(BlockPos::floored_v(pos))
+            || !world.allows_entity(kind)
+            || (world.level_info.load().difficulty == Difficulty::Peaceful && !kind.category.is_friendly)
+            || sources.iter().any(|source| {
+                !source.command_result_taker.0.is_empty()
+                    || !matches!(&source.output, CommandSender::CommandBlock(other, sender_world) if Arc::ptr_eq(block, other) && Arc::ptr_eq(output_world,sender_world))
+                    || source.world.as_ref().is_none_or(|other| !Arc::ptr_eq(world, other))
+                    || source.server.as_ref().is_none_or(|other| !Arc::ptr_eq(server, other))
+                    || resolve(source) != pos
+            })
+        {
+            return None;
+        }
+        // A block can still notify Bedrock operators with TrackOutput off.
+        // Keep feedback, plugin and execute-store side effects interleaved.
+        if first.output.should_receive_feedback()
+            || (first.output.should_broadcast_console_to_ops()
+                && server.level_info.load().game_rules.send_command_feedback
+                && server.worlds.load().iter().any(|world| {
+                    world
+                        .players
+                        .load()
+                        .iter()
+                        .any(|p| p.permission_lvl.load() >= server.basic_config.op_permission_level)
+                }))
+        {
+            return None;
+        }
+        let nbt = self
+            .has_nbt
+            .then(|| NbtCompoundArgumentType::get(context, "nbt"))
+            .transpose()
+            .ok()?;
+        if nbt.is_some_and(|data| data.has("Passengers") || data.has("UUID") || data.has("Motion"))
+        {
+            return None;
+        }
+        world.try_spawn_arrow_group(server, sources.len(), || {
+            let entity = create_summoned_entity(kind, pos, nbt, world);
+            if nbt.is_none() {
+                finalize_spawn(
+                    &entity,
+                    world,
+                    crate::entity::mob::spawn::EntitySpawnReason::Command,
+                    None,
+                );
+            }
+            entity
+        })?;
+        Some(1)
     }
 }
 
