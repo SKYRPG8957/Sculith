@@ -46,6 +46,7 @@ class JavaViewer(Java):
         self.duplicates = self.invalid = self.corrections = self.sent = 0
         self.first = self.complete = None
         self.moves = 0
+        self._inbox = bytearray()
         super().__init__(port, name, view_distance=16)
         try:
             self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -74,6 +75,21 @@ class JavaViewer(Java):
         except BaseException:
             self.socket.close()
             raise
+
+    def exact(self, length):
+        # A single server write can contain every nearby player's movement.
+        # Avoid a select and two socket reads per small frame in each of the 25 readers.
+        while len(self._inbox) < length:
+            block = self.socket.recv(65536)
+            if not block:
+                raise EOFError("Java connection closed")
+            self._inbox.extend(block)
+        data = bytes(self._inbox[:length])
+        del self._inbox[:length]
+        return data
+
+    def readable(self, timeout):
+        return bool(self._inbox or select.select([self.socket], [], [], timeout)[0])
 
     def event(self):
         packet, fields = self.receive()
@@ -169,7 +185,7 @@ class JavaCohort:
                 else:
                     origin = viewer.moves
                     cpu = time.thread_time_ns()
-                if select.select([viewer.socket], [], [], timeout)[0]:
+                if viewer.readable(timeout):
                     viewer.event()
             row.update(
                 index=index, sent=viewer.sent, corrections=viewer.corrections,

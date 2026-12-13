@@ -1,13 +1,14 @@
 """Regression tests for the release workload coordinator."""
 
 import itertools
+import json
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from mixed_series import command, schedule, validate, world_hash
+from mixed_series import command, failure_detail, schedule, validate, world_hash
 
 
 class MixedSeriesTests(unittest.TestCase):
@@ -56,6 +57,27 @@ class MixedSeriesTests(unittest.TestCase):
             for field, value in [("players", 74), ("bedrock_protocol", 2225), ("server_sha256", "c")]:
                 with patch.dict(record, {field: value}), self.assertRaises(ValueError):
                     validate(None, "base", False, hashes)
+
+    def test_invalid_workload_preserves_client_and_server_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "wave.json"
+            self.assertEqual(failure_detail(path), {})
+            path.write_bytes(b"{")
+            self.assertEqual(failure_detail(path), {})
+            path.write_text(json.dumps({
+                "checks": {"movement": True, "ids": False, "timing": None},
+                "shared_world_error": "missing tick", "arrow_wave": {"error": "missing response"},
+                "client_errors": {"4": "timeout"}, "arrow_receipts": {"complete_viewers": 74},
+                "java": {"viewers": [{"sent": 1200, "count": 1024}, {"error": "EOF"}]},
+            }))
+            detail = failure_detail(path)
+            self.assertEqual(detail["failed_checks"], ["ids", "timing"])
+            self.assertEqual(detail["world_error"], "missing tick")
+            self.assertEqual(detail["wave_error"], "missing response")
+            self.assertEqual(detail["bedrock_errors"], ["timeout"])
+            self.assertEqual(detail["bedrock_complete"], 74)
+            self.assertEqual(detail["java_errors"], ["EOF"])
+            self.assertEqual(detail["java_min_receipts"], 0)
 
     def test_original_world_changes_are_detectable(self):
         with tempfile.TemporaryDirectory() as tmp:

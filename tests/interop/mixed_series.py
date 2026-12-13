@@ -95,6 +95,35 @@ def emit(label, row):
     print(label, json.dumps(row, separators=(",", ":"), allow_nan=False), flush=True)
 
 
+def failure_detail(path):
+    """Keep the reason visible even when the full JSON is larger than the log tail."""
+    try:
+        record = json.loads(path.read_bytes())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(record, dict):
+        return {}
+    java = record.get("java", {}).get("viewers", [])
+    receipts = record.get("arrow_receipts", {})
+    wave = record.get("arrow_wave", {})
+    return {
+        "failed_checks": [key for key, ok in record.get("checks", {}).items() if not ok],
+        "world_error": record.get("shared_world_error"),
+        "wave_error": wave.get("error"),
+        "server_content": record.get("server_content"),
+        "bedrock_alive": record.get("survived"),
+        "bedrock_inputs_percent": record.get("minimum_input_rate_percent"),
+        "bedrock_errors": list(record.get("client_errors", {}).values())[:2],
+        "bedrock_complete": receipts.get("complete_viewers"),
+        "java_errors": [v["error"] for v in java if "error" in v][:2],
+        "java_min_inputs": min((v.get("sent", 0) for v in java), default=None),
+        "java_min_receipts": min((v.get("count", 0) for v in java), default=None),
+        "spawn_ms": wave.get("world_tick_ms"),
+        "host": record.get("host_intervals", {}).get("play"),
+        "gap_ms": record.get("per_viewer_max_motion_gap", {}).get("max_ms"),
+    }
+
+
 def result_row(name, record, phase, metrics):
     intervals = record["host_intervals"].get("play", {})
     return {
@@ -107,8 +136,26 @@ def result_row(name, record, phase, metrics):
         "worst_first_tick": metrics["worst_window_first"], "max_ms": metrics["maximum_ms"],
         "above_50_ms": metrics["ticks_above_50_ms"],
         "spawn_ms": record["arrow_wave"]["world_tick_ms"],
+        "dispatch_ms": record["arrow_wave"]["dispatch_ns"] / 1_000_000,
+        "entity_ms": record["arrow_wave"]["entity_ns"] / 1_000_000,
+        "player_ms": record["arrow_wave"]["player_ns"] / 1_000_000,
+        "chunk_ms": record["arrow_wave"]["chunk_ns"] / 1_000_000,
         "block_ms": record["arrow_wave"]["block_entity_ns"] / 1_000_000,
         "server_cores_play": intervals.get("server_mean_cpu_cores"),
+        "bedrock_cores_play": intervals.get("client_mean_cpu_cores"),
+        "java_reader_cores_play": round(sum(
+            v["cpu_ns"] for v in record["java"]["viewers"]
+        ) / (1_000_000_000 * record["duration_s"]), 3),
+        "host_cores": len(record.get("cohost_cpu_affinity", [])) or None,
+        "host_quota": record.get("cohost_cpu_max"),
+        "host_throttled_us": intervals.get("host_cpu_throttled_usec"),
+        "host_udp_rcvbuf_errors": intervals.get("host_udp_rcvbuf_errors"),
+        "inputs_percent": record["minimum_input_rate_percent"],
+        "java_min_inputs": min(v["sent"] for v in record["java"]["viewers"]),
+        "min_matched_percent": record.get("minimum_matched_peer_inputs_percent"),
+        "peer_worst_p95_ms": record["per_viewer_motion_p95"].get("max_ms"),
+        "arrow_ids": len(record["arrow_receipts"]["common_runtime_ids"]),
+        "tick_delta_ns": metrics["completion_delta_ns"],
         "motion_gap_ms_play": record["per_viewer_max_motion_gap"].get("max_ms"),
         "failed_checks_play": [key for key, ok in record["checks"].items() if not ok],
         "passed": metrics["passed"],
@@ -155,7 +202,7 @@ def main():
                 passed &= row["passed"]
         except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
             failures.append(name)
-            emit("MIXED_INVALID", {"name": name, "reason": str(exc)})
+            emit("MIXED_INVALID", {"name": name, "reason": str(exc), **failure_detail(path)})
             for log in sorted(args.output.glob(f"{name}.*.log")):
                 with log.open("rb") as source:
                     source.seek(max(0, log.stat().st_size - 4096))

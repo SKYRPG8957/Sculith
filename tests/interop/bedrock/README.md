@@ -374,3 +374,25 @@ Check `spawned` and `survived` against the requested player count.
 viewer who saw the fewest. The latency samples require a matching input
 position. Check `minimum_matched_peer_inputs_percent` before comparing
 latencies, since position corrections can reduce the sample set.
+
+To repeat the comparison on a Linux host, run the following from the repository
+root with a fresh output path. The two servers run one at a time, in alternating
+order. Each uses its flat generator, view distance 16, simulation distance 6
+and an offline NetherNet listener on loopback. All 100 players use protocol
+2225. The driver measures the middle 60 seconds of 66 seconds of movement so
+both edges of the interval have complete ticks.
+
+```sh
+python3 tests/interop/movement_compare.py --server target/release/sculith \
+  --client /tmp/travel-2225 --output /tmp/sculith-comparison --rounds 3
+```
+
+The driver builds [Dragonfly](https://github.com/df-mc/dragonfly/tree/0f9a3a5736267db60bf46e92d408f81be1de9a64)
+at the version in `go.mod`. A temporary copy records times inside
+[the Overworld tick](https://github.com/df-mc/dragonfly/blob/0f9a3a5736267db60bf46e92d408f81be1de9a64/server/world/tick.go).
+The upstream [MIT license](https://github.com/df-mc/dragonfly/blob/0f9a3a5736267db60bf46e92d408f81be1de9a64/LICENSE)
+is copied alongside the comparison binary. Sculith uses its own tick profiler.
+The two engines divide network and simulation work differently. Compare the
+tick completion rate together with movement delivery, input rate and maximum
+gap. This test covers Bedrock movement only. Use the separate mixed series
+for Java, plugins and command blocks.

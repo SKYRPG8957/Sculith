@@ -2,8 +2,9 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import Mock
 
-from mixed_viewers import id_hash, match_receipts
+from mixed_viewers import JavaViewer, id_hash, match_receipts
 from world_ticks import TICK, WorldTick, measure, read_world, world_report
 
 
@@ -13,6 +14,37 @@ def fixture():
 
 def change_work(ticks, index, ns):
     ticks[index] = replace(ticks[index], start_ns=ticks[index].end_ns - ns)
+
+
+class JavaReadTests(unittest.TestCase):
+    def test_multiple_frames_and_split_prefix(self):
+        for compression in (None, 32):
+            viewer = JavaViewer.__new__(JavaViewer)
+            viewer._inbox = bytearray()
+            viewer.socket = Mock()
+            viewer.compression = compression
+            data = bytes(range(256))
+            frame = viewer.frame(9, data)
+            self.assertTrue(frame[0] & 128)
+            # The next small packet must be consumed even if the socket is now idle.
+            viewer.socket.recv.side_effect = [frame[:1], frame[1:] + viewer.frame(2, b"next"), b""]
+            kind, body = viewer.receive()
+            self.assertEqual((kind, body.rest()), (9, data))
+            self.assertTrue(viewer.readable(0))
+            kind, body = viewer.receive()
+            self.assertEqual((kind, body.rest()), (2, b"next"))
+            self.assertEqual(viewer.socket.recv.call_count, 2)
+            with self.assertRaises(EOFError):
+                viewer.receive()
+
+    def test_eof_in_frame(self):
+        viewer = JavaViewer.__new__(JavaViewer)
+        viewer._inbox = bytearray()
+        viewer.socket = Mock()
+        viewer.socket.recv.side_effect = [b"\x06\x04abc", b""]
+        viewer.compression = None
+        with self.assertRaises(EOFError):
+            viewer.receive()
 
 
 class WorldTimingTests(unittest.TestCase):
