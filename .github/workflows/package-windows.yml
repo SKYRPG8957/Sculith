@@ -2,6 +2,11 @@ name: Package Windows
 
 on:
   workflow_dispatch:
+    inputs:
+      verify_only:
+        description: Run installation, update, recovery and plugin tests without uploading the ZIP
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -82,6 +87,7 @@ jobs:
             }
           }
       - uses: actions/upload-artifact@v7.0.2
+        if: ${{ !inputs.verify_only }}
         with:
           name: sculith-windows-x64-${{ github.sha }}
           path: |
