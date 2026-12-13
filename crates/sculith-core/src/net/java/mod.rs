@@ -3,10 +3,7 @@ use sculith_world::level::SyncChunk;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use std::{
-    io::Write,
-    sync::Arc,
-};
+use std::{io::Write, sync::Arc};
 
 use bytes::Bytes;
 use crossbeam::atomic::AtomicCell;
@@ -1665,11 +1662,13 @@ mod tests {
         assert_eq!(packet_test_frames(&mut queue), frames);
 
         server.plugin_manager.register(
-            Arc::new(ObservePacket(|_: &Arc<Server>, event: &mut PacketSentEvent| {
-                if event.packet_id == CUpdateEntityPos::to_id(CURRENT_MC_VERSION) {
-                    event.cancelled = true;
-                }
-            })),
+            Arc::new(ObservePacket(
+                |_: &Arc<Server>, event: &mut PacketSentEvent| {
+                    if event.packet_id == CUpdateEntityPos::to_id(CURRENT_MC_VERSION) {
+                        event.cancelled = true;
+                    }
+                },
+            )),
             EventPriority::Normal,
             true,
         );
