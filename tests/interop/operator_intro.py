@@ -2,6 +2,7 @@
 
 import argparse
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tempfile
@@ -49,6 +50,28 @@ def launch(server, probe, root, port, phases):
             session(process, probe, root, port, path, phase)
 
 
+def verify_catalogs(root):
+    pattern = r"^OP_CATALOG commands=(\d+) gamemode=(true|false) signature=([0-9a-f]{64})$"
+    reference = {}
+    for phase, expected in (("first", [False, True]), ("rejoin", [True]), ("restart", [True, False])):
+        transcript = (root / f"{phase}.log").read_text(encoding="utf-8")
+        states = []
+        for count, gamemode, digest in re.findall(pattern, transcript, re.MULTILINE):
+            op = gamemode == "true"
+            signature = (int(count), digest)
+            if reference.setdefault(op, signature) != signature:
+                raise ValueError(f"{phase}: command names or overload arities changed for op={op}")
+            if not states or states[-1] != op:
+                states.append(op)
+        if states != expected:
+            raise ValueError(f"{phase}: unexpected command catalog transitions {states}")
+    # The last tested intro fixture supplied 13 member and 98 operator commands.
+    if reference[False][0] < 13 or reference[True][0] < 98:
+        raise ValueError(f"fewer commands than the intro fixture baseline: {reference}")
+    print(f"OP_CATALOG_PASS member={reference[False][0]} operator={reference[True][0]} "
+          "matching_op_catalogs=3 matching_member_catalogs=2", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("server", "probe", "intro"):
@@ -82,6 +105,7 @@ def main():
             enable_fixture_modules(root, "all")
         launch(server, probe, root, port, ("first", "rejoin"))
         launch(server, probe, root, port, ("restart",))
+        verify_catalogs(root)
         print(f"OP_INTRO_PASS full={options.full_pack} logins=3 fresh_forms=4 repeat_forms=0 commands=3 deop=1")
 
 

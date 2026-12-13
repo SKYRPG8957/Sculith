@@ -1,8 +1,10 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,6 +39,62 @@ func introResponse(data []byte, stage int) ([]byte, error) {
 		}
 	}
 	return []byte(choices[stage]), nil
+}
+
+// Check the decoded packet. Table offsets and overload order can change when
+// the server rebuilds the catalog, so compare command names and arities.
+func commandCatalog(p *packet.AvailableCommands) (string, error) {
+	for _, enum := range p.Enums {
+		for _, index := range enum.ValueIndices {
+			if index >= uint32(len(p.EnumValues)) {
+				return "", fmt.Errorf("missing value %d in command enum %q", index, enum.Type)
+			}
+		}
+	}
+	signature := make(map[string][]int, len(p.Commands))
+	for _, cmd := range p.Commands {
+		if _, exists := signature[cmd.Name]; exists || cmd.Name == "" {
+			return "", fmt.Errorf("duplicate or empty command name %q", cmd.Name)
+		}
+		if cmd.AliasesOffset != ^uint32(0) && cmd.AliasesOffset >= uint32(len(p.Enums)) {
+			return "", fmt.Errorf("invalid aliases for %q", cmd.Name)
+		}
+		for _, index := range cmd.ChainedSubcommandOffsets {
+			if index >= uint32(len(p.ChainedSubcommands)) {
+				return "", fmt.Errorf("invalid chained command for %q", cmd.Name)
+			}
+		}
+		arity := make([]int, 0, len(cmd.Overloads))
+		for _, overload := range cmd.Overloads {
+			arity = append(arity, len(overload.Parameters))
+			for _, param := range overload.Parameters {
+				index := param.Type & (protocol.CommandArgValid - 1)
+				var size int
+				switch {
+				case param.Type&protocol.CommandArgEnum != 0:
+					size = len(p.Enums)
+				case param.Type&protocol.CommandArgSoftEnum != 0:
+					size = len(p.DynamicEnums)
+				case param.Type&protocol.CommandArgSuffixed != 0:
+					size = len(p.Suffixes)
+				case param.Type&protocol.CommandArgTypeChainedCommand != 0:
+					size = len(p.ChainedSubcommands)
+				default:
+					continue
+				}
+				if index >= uint32(size) {
+					return "", fmt.Errorf("invalid index %d for %s %s, table size %d", index, cmd.Name, param.Name, size)
+				}
+			}
+		}
+		slices.Sort(arity)
+		signature[cmd.Name] = arity
+	}
+	data, err := json.Marshal(signature)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(data)), nil
 }
 
 func observeOperator(c *minecraft.Conn, phase string) error {
@@ -103,7 +161,11 @@ func observeOperator(c *minecraft.Conn, phase string) error {
 					commands = true
 				}
 			}
-			fmt.Printf("OP_CATALOG commands=%d gamemode=%t\n", len(p.Commands), commands)
+			digest, err := commandCatalog(p)
+			if err != nil {
+				return err
+			}
+			fmt.Printf("OP_CATALOG commands=%d gamemode=%t signature=%s\n", len(p.Commands), commands, digest)
 		case *packet.SetPlayerGameType:
 			if p.GameType == 1 && sent && !creative {
 				creative = true
