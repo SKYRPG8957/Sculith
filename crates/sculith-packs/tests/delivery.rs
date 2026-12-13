@@ -311,8 +311,10 @@ fn player_controller_only_flattens_reversible_transitions() -> Result<()> {
         &bundle.java,
         "assets/sculith/player_animations.json",
     )?)?;
-    assert_eq!(data["clips"][0]["condition"], "moving");
-    assert_eq!(data["clips"][1]["condition"], "idle");
+    assert_eq!(data["clips"][0]["id"], "animation.sculith.wave");
+    assert_eq!(data["clips"][0]["condition"], "idle");
+    assert_eq!(data["clips"][1]["id"], "animation.player.walk");
+    assert_eq!(data["clips"][1]["condition"], "moving");
     assert!(bundle.report.animations.skipped.is_empty());
     control["animation_controllers"]["controller.animation.test"]["states"]["walk"]["transitions"]
         [0]["default"] = json!("q.is_sneaking");
@@ -349,5 +351,101 @@ fn automatic_migration_is_identical_for_a_directory_and_mcpack() -> Result<()> {
     let actual = source(&input)?.compile()?;
     assert_eq!(actual.java.sha256, expected.java.sha256);
     assert_eq!(actual.bedrock.sha256, expected.bedrock.sha256);
+    Ok(())
+}
+
+#[test]
+fn player_layers_follow_the_script_even_when_ids_or_files_sort_differently() -> Result<()> {
+    let (_dir, root) = fixture()?;
+    fs::create_dir(root.join("entity"))?;
+    fs::write(
+        root.join("entity/player.entity.json"),
+        serde_json::to_vec(&json!({
+            "minecraft:client_entity": {"description": {
+                "identifier": "minecraft:player",
+                "animations": {
+                    "first": "animation.z.base",
+                    "last": "animation.a.overwrite",
+                    "also": "animation.z.base"
+                },
+                "scripts": {"animate": [
+                    {"first":"query.is_moving"}, "last", {"also":"query.is_swimming"}
+                ]}
+            }}
+        }))?,
+    )?;
+    for (name, id, angle, replace) in [
+        ("a", "animation.a.overwrite", 75, true),
+        ("z", "animation.z.base", 15, false),
+    ] {
+        fs::write(
+            root.join(format!("animations/{name}.json")),
+            serde_json::to_vec(&json!({"animations": { (id): {
+                "loop": true, "override_previous_animation": replace,
+                "bones": {"rightarm": {"rotation": [angle, 0, 0]}}
+            }}}))?,
+        )?;
+    }
+    let bundle = source(&root)?.compile()?;
+    let data: Value = serde_json::from_slice(&member(
+        &bundle.java,
+        "assets/sculith/player_animations.json",
+    )?)?;
+    let tracks = data["clips"].as_array().context("player clip sequence")?;
+    assert_eq!(tracks.len(), 3);
+    assert_eq!(tracks[0]["condition"], "moving");
+    assert_eq!(tracks[1]["condition"], "always");
+    assert_eq!(tracks[1]["replace"], true);
+    assert_eq!(tracks[2]["condition"], "swimming");
+    assert_eq!(
+        bundle.report.animations.player_clips,
+        [
+            "animation.z.base",
+            "animation.a.overwrite",
+            "animation.z.base"
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn player_tracks_accept_numeric_literals_but_never_run_expressions() -> Result<()> {
+    let (_dir, root) = fixture()?;
+    let source_file = root.join("animations/player.animation.json");
+    let animation = serde_json::to_vec(&json!({"animations": {
+        "animation.player.walk": {
+            "loop": true, "animation_length": "0.5",
+            "bones": {"left_arm": {
+                "rotation": {"0": [0, " 1.25 ", 0], "0.5": ["-2.5e1", 0, "0"]},
+                "scale": {"0": {"post": "1.25"}, "0.5": "1"}
+            }}
+        },
+        "animation.player.idle": {"bones": {"body": {"rotation": ["q.life_time", 0, 0]}}},
+        "animation.player.attack": {"bones": {"head": {"scale": "NaN"}}},
+        "animation.player.glide": {"bones": {"head": {"scale": "1e99"}}},
+        "animation.player.swim": {"bones": {"head": {"scale": "18"}}}
+    }}))?;
+    fs::write(&source_file, &animation)?;
+    let bundle = source(&root)?.compile()?;
+    assert_eq!(
+        bundle.report.animations.player_clips,
+        ["animation.player.walk"]
+    );
+    assert_eq!(bundle.report.animations.skipped.len(), 4);
+    let data: Value = serde_json::from_slice(&member(
+        &bundle.java,
+        "assets/sculith/player_animations.json",
+    )?)?;
+    let channels = &data["clips"][0]["channels"];
+    assert_eq!(
+        channels[0]["keys"],
+        json!([[0.0, 0.0, 1.25, 0.0], [0.5, -25.0, 0.0, 0.0]])
+    );
+    assert_eq!(channels[1]["keys"][0], json!([0.0, 1.25, 1.25, 1.25]));
+    assert_eq!(
+        member(&bundle.bedrock, "animations/player.animation.json")?,
+        animation
+    );
+    assert_eq!(fs::read(&source_file)?, animation);
     Ok(())
 }

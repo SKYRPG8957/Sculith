@@ -45,6 +45,23 @@ def make_source(root):
     return png
 
 
+def add_layers(pack):
+    (pack / "entity").mkdir()
+    (pack / "entity/player.entity.json").write_text(json.dumps({
+        "minecraft:client_entity": {"description": {
+            "identifier": "minecraft:player",
+            "animations": {"base": "animation.z.base", "over": "animation.a.replace"},
+            "scripts": {"animate": [{"base": "q.is_moving"}, "over", {"base": "q.is_swimming"}]},
+        }},
+    }))
+    layers = {
+        "animation.z.base": {"loop": True, "bones": {"rightArm": {"rotation": ["15", 0, 0]}}},
+        "animation.a.replace": {"loop": True, "override_previous_animation": True,
+                                "bones": {"rightArm": {"rotation": [75, 0, 0]}}},
+    }
+    (pack / "animations/layers.json").write_text(json.dumps({"animations": layers}))
+
+
 def check_java(port, protocol, mode, png, exact, external, export):
     seen = []
 
@@ -57,14 +74,20 @@ def check_java(port, protocol, mode, png, exact, external, export):
         with urlopen(url, timeout=10) as response:
             data = response.read(2 * 1024 * 1024)
         assert hashlib.sha1(data).hexdigest() == digest
-        if mode == "auto":
+        if mode in ("auto", "layers"):
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
                 assert "contents.json" not in archive.namelist()
                 name = "assets/minecraft/textures/block/grass_block_top.png"
                 assert archive.read(name) == png
                 assert json.loads(archive.read(name + ".mcmeta"))["animation"]["frames"] == [0, 1]
                 clips = archive.read("assets/sculith/player_animations.json")
-                assert json.loads(clips)["clips"][0]["condition"] == "moving"
+                tracks = json.loads(clips)["clips"]
+                assert tracks[0]["condition"] == "moving"
+                if mode == "layers":
+                    assert [(c["condition"], c["replace"], c["channels"][0]["keys"][0][1])
+                            for c in tracks] == [("moving", False, 15), ("always", True, 75), ("swimming", False, 15)]
+                else:
+                    assert len(tracks) == 1
                 if export:
                     export.write_bytes(clips)
         else:
@@ -128,6 +151,15 @@ def check(args, root, external, exact, mode):
         for probe in args.probes:
             subprocess.run([str(probe.resolve()), f"http://127.0.0.1:{bedrock}", "--encrypted-fixture",
                             hashlib.sha256(png).hexdigest()], check=True, timeout=40, cwd=root)
+        if mode == "auto":
+            add_layers(root / "source")
+            offset = log.stat().st_size
+            command(process, "reload resourcepack")
+            wait(process, log, "Shared resource pack reloaded", offset)
+            updated = {check_java(port, p, "layers", png, exact, external, args.export_layers)
+                       for p in (777, 778)}
+            assert len(updated) == 1 and updated.isdisjoint(digests)
+            print("PASS player layers in script order after reload on both Java versions")
 
 
 def dedicated(description):
@@ -144,6 +176,7 @@ def main():
     cli.add_argument("server", type=Path)
     cli.add_argument("probes", nargs="+", type=Path)
     cli.add_argument("--export", type=Path, help="write only the synthetic Java animation for Companion tests")
+    cli.add_argument("--export-layers", type=Path, help="write the layered clip sequence for Companion tests")
     args = cli.parse_args()
     with tempfile.TemporaryDirectory(prefix="edition-packs-") as temp:
         base = Path(temp)

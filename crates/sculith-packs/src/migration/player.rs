@@ -103,10 +103,30 @@ pub(super) fn action(value: &Value) -> Option<(&str, Option<&'static str>)> {
     Some((alias, query.as_str().and_then(condition)))
 }
 
-fn bindings(
-    root: &Path,
-    report: &mut AnimationReport,
-) -> Result<Option<BTreeMap<String, &'static str>>> {
+struct Binding {
+    order: usize,
+    trigger: &'static str,
+}
+
+#[derive(Default)]
+struct Bindings {
+    clips: BTreeMap<String, Vec<Binding>>,
+    count: usize,
+}
+
+impl Bindings {
+    fn add(&mut self, id: &str, trigger: &'static str) -> Result<()> {
+        ensure!(self.count < 512, "too many player animation bindings");
+        self.clips.entry(id.to_owned()).or_default().push(Binding {
+            order: self.count,
+            trigger,
+        });
+        self.count += 1;
+        Ok(())
+    }
+}
+
+fn bindings(root: &Path, report: &mut AnimationReport) -> Result<Option<Bindings>> {
     let path = "entity/player.entity.json";
     if !root.join(path).try_exists()? {
         return Ok(None);
@@ -119,7 +139,7 @@ fn bindings(
     let Some(scripts) = description["scripts"]["animate"].as_array() else {
         return Ok(None);
     };
-    let mut bindings = BTreeMap::new();
+    let mut bindings = Bindings::default();
     let mut controllers = None;
     ensure!(scripts.len() <= 512, "too many player animation bindings");
     for script in scripts {
@@ -154,11 +174,10 @@ fn bindings(
                     report.skip(name, "unknown animation or nested controller");
                     continue;
                 };
-                ensure!(bindings.len() < 512, "too many player clips");
-                bindings.insert(clip.to_owned(), *condition);
+                bindings.add(clip, condition)?;
             }
         } else if id.starts_with("animation.") && id.len() <= 192 {
-            bindings.insert(id.to_owned(), trigger);
+            bindings.add(id, trigger)?;
         } else {
             report.skip(alias, "unsupported player animation binding");
         }
@@ -179,17 +198,18 @@ fn bone(name: &str) -> Option<&'static str> {
 }
 
 fn number(value: &Value, limit: f32) -> Option<f32> {
-    let n = value.as_f64()? as f32;
+    // Exporters also write constant Molang values as strings. Parse only a
+    // bounded floating point literal, never an expression or a query.
+    let n = match value {
+        Value::String(text) if text.len() <= 64 => text.trim().parse::<f32>().ok()?,
+        _ => value.as_f64()? as f32,
+    };
     (n.is_finite() && n.abs() <= limit).then_some(n)
 }
 
 fn keyframe(time: f32, value: &Value, scale: bool) -> Option<[f32; 4]> {
     if !(0.0..=MAX_LENGTH).contains(&time) {
         return None;
-    }
-    if scale && value.is_number() {
-        let n = number(value, 16.0)?;
-        return Some([time, n, n, n]);
     }
     let v = if value.is_object() {
         if value.get("lerp_mode").is_some_and(|m| m != "linear")
@@ -201,6 +221,10 @@ fn keyframe(time: f32, value: &Value, scale: bool) -> Option<[f32; 4]> {
     } else {
         value
     };
+    if scale && !v.is_array() {
+        let n = number(v, 16.0)?;
+        return Some([time, n, n, n]);
+    }
     let [x, y, z] = v.as_array()?.as_slice() else {
         return None;
     };
@@ -319,7 +343,10 @@ pub(super) fn files(root: &Path, directory: &str) -> Result<Vec<PathBuf>> {
 
 pub(super) fn convert(root: &Path, output: &Path, report: &mut AnimationReport) -> Result<()> {
     let bindings = bindings(root, report)?;
+    // A later override can replace earlier channels. File names and object
+    // key order must not change the playback order in scripts.animate.
     let mut clips = BTreeMap::new();
+    let mut seen = HashSet::new();
     let mut budget = MAX_KEYS;
     let mut bytes = 0u64;
     for file in files(root, "animations")? {
@@ -339,41 +366,50 @@ pub(super) fn convert(root: &Path, output: &Path, report: &mut AnimationReport) 
             continue;
         };
         for (id, data) in animations {
-            let trigger = bindings
-                .as_ref()
-                .map_or_else(|| inferred_condition(id), |map| map.get(id).copied());
-            let Some(trigger) = trigger else {
+            let inferred = inferred_condition(id).map(|trigger| Binding { order: 0, trigger });
+            let rules = bindings.as_ref().map_or(inferred.as_slice(), |map| {
+                map.clips.get(id).map_or(&[][..], Vec::as_slice)
+            });
+            if rules.is_empty() {
                 if bindings.is_none() && id.starts_with("animation.player.") {
                     report.skip(id, "no known player trigger");
                 }
                 continue;
-            };
-            if id.len() > 192 || clips.len() >= MAX_CLIPS || clips.contains_key(id) {
+            }
+            if id.len() > 192 || clips.len() >= MAX_CLIPS || !seen.insert(id.clone()) {
                 report.skip(id, "duplicate animation or clip limit reached");
                 continue;
             }
-            if let Some(clip) = clip(id, data, trigger, budget) {
-                budget -= clip.channels.iter().map(|c| c.keys.len()).sum::<usize>();
-                clips.insert(id.clone(), serde_json::to_value(clip)?);
-                report.player_clips.push(id.clone());
-            } else {
-                report.skip(
-                    id,
-                    "requires numeric linear keyframes on the six player bones",
-                );
+            for rule in rules {
+                if clips.len() >= MAX_CLIPS {
+                    report.skip(id, "clip limit reached");
+                    break;
+                }
+                let Some(track) = clip(id, data, rule.trigger, budget) else {
+                    report.skip(
+                        id,
+                        "requires numeric linear keyframes on the six player bones",
+                    );
+                    break;
+                };
+                budget -= track.channels.iter().map(|c| c.keys.len()).sum::<usize>();
+                clips.insert((rule.order, id.clone()), serde_json::to_value(track)?);
             }
         }
     }
     if !clips.is_empty() {
+        let (names, tracks): (Vec<_>, Vec<_>) = clips
+            .into_iter()
+            .map(|((_, name), track)| (name, track))
+            .unzip();
+        report.player_clips = names;
         let destination = output.join("assets/sculith/player_animations.json");
         fs::create_dir_all(
             destination
                 .parent()
                 .context("missing player pack directory")?,
         )?;
-        let bytes = serde_json::to_vec(
-            &serde_json::json!({"version":1, "clips":clips.into_values().collect::<Vec<_>>()}),
-        )?;
+        let bytes = serde_json::to_vec(&serde_json::json!({"version":1, "clips":tracks}))?;
         ensure!(
             bytes.len() as u64 <= MAX_JSON_BYTES,
             "player animation export exceeds 1 MiB"

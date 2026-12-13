@@ -40,5 +40,7 @@ python3 companion/build.py --minecraft 26.4 --classpath "$CLIENT_CP4"
 For a headless animation check, compile `companion/src/test/java/dev/sculith/companion/PlayerAnimationsTest.java`
 against the matching classpath and the built JAR. Pass the path to the exported
 `player_animations.json` from `tests/interop/edition_packs.py --export` to use
-the test pack received over TCP. This verifies interpolation and input
-validation. Use the game for the final visual check.
+the test pack received over TCP. Add `--export-layers layers.json` to that
+command and pass `layers.json` as the second test argument to check layer
+order, overrides and repeated clips after a pack reload. Use the game for
+the final visual check.

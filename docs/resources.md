@@ -69,7 +69,9 @@ gets a Java `.png.mcmeta` with its frame order, duration and blending.
 
 The compiler reads `entity/player.entity.json`, `animations/` and
 `animation_controllers/`. It converts linear numeric rotation, position
-and scale tracks on the head, torso, arms and legs. Direct scripts can
+and scale tracks on the head, torso, arms and legs. Quoted numbers such as
+`"1.25"` work too. Layers follow `scripts.animate` in order, including repeated
+references to a clip with different conditions. Direct scripts can
 select movement, sprinting, crouching, swimming, gliding, sleeping, item
 use, riding and ground contact. A single-state controller or a reversible
 idle/moving or grounded/airborne pair can be mapped without a script engine.

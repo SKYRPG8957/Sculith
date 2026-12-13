@@ -56,7 +56,9 @@ engine.resource_pack.java.force=true
 | 플레이어 애니메이션 | 기본 동작 유지 | 머리·몸·양팔·양다리의 이동, 회전, 크기 키프레임 재생 |
 | 임의 Molang, 중첩 상태 제어, 커스텀 뼈대 | Bedrock에서만 사용 | Bedrock에서만 사용 |
 
-플레이어의 `scripts.animate`와 단순한 대기·이동, 지상·공중 전환을 읽습니다.
+플레이어 동작은 `scripts.animate`에 적힌 순서대로 적용합니다. 같은 동작을 여러
+조건에 연결해도 각각 유지합니다. 단순한 대기·이동, 지상·공중 전환과
+`"1.25"`처럼 따옴표를 쓴 숫자도 읽습니다.
 스크립트가 없으면 `animation.player.walk` 등 알려진 이름을 사용합니다.
 Java ZIP 안의 `sculith-conversion.json`에서 변환 결과와 제외 이유를 확인할 수
 있습니다. Java 전용 ZIP을 지정하면 그 파일을 그대로 보내므로 자동으로 합치지 않습니다.

@@ -14,6 +14,21 @@ public final class PlayerAnimationsTest {
         }
     }
 
+    private static void layers(Path file) throws Exception {
+        var sequence = PlayerAnimations.parse(Files.readString(file));
+        if (sequence.size() != 3) throw new AssertionError("layer count");
+        var arm = new ModelPart(List.of(), Map.of());
+        float[] expected = {15f, 75f, 90f};
+        for (int i = 0; i < sequence.size(); i++) {
+            var layer = sequence.get(i);
+            var channel = layer.channels().getFirst();
+            if (channel.bone() != PlayerAnimations.Bone.RIGHTARM) throw new AssertionError("layer arm");
+            channel.sample(arm, 0f, layer.replace());
+            near(arm.xRot, -(float) Math.toRadians(expected[i]));
+        }
+        System.out.println("PASS Companion script order / override / repeated clip");
+    }
+
     public static void main(String[] args) throws Exception {
         String data = args.length == 0 ? """
                 {"version":1,"clips":[{"condition":"moving","playback":"loop","length":1,
@@ -45,5 +60,6 @@ public final class PlayerAnimationsTest {
             }
         }
         System.out.println("PASS Companion walk / loop / interpolation / additive / invalid data");
+        if (args.length > 1) layers(Path.of(args[1]));
     }
 }
