@@ -182,6 +182,10 @@ fn inventory_content_packet(
 }
 
 impl BedrockClient {
+    pub(crate) fn inventory_stack(&self, stack: &ItemStack) -> NetworkItemStackDescriptor {
+        NetworkItemStackDescriptor::for_protocol(stack, !self.uses_26_70_layout())
+    }
+
     fn serialize_inventory_slot(
         &self,
         (container_id, container_name, slot): (u32, ContainerName, u32),
@@ -192,7 +196,7 @@ impl BedrockClient {
             self.serialize_packet(&inventory_content_packet(
                 container_id,
                 container_name,
-                vec![NetworkItemStackDescriptor::from(stack)],
+                vec![self.inventory_stack(stack)],
             ))
         } else {
             self.serialize_packet(&CInventorySlot {
@@ -203,7 +207,7 @@ impl BedrockClient {
                     dynamic_id: None,
                 }),
                 storage_item: None,
-                item: NetworkItemStackDescriptor::from(stack),
+                item: self.inventory_stack(stack),
             })
         }
     }

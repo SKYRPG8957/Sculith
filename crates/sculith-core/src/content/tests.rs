@@ -316,3 +316,64 @@ async fn module_selection_controls_spawns_creative_and_actual_trades()
     }
     Ok(())
 }
+
+#[test]
+fn full_pack_exports_the_26_4_catalogue() -> io::Result<()> {
+    use crate::net::bedrock::play::player_inventory::creative_item;
+    use sculith_data::{
+        BlockState, BlockStateId, bedrock_creative::CREATIVE_ENTRIES,
+        item::JavaToBedrockItemMapping,
+    };
+
+    let all = Content::parse(DISTRIBUTION, "all")?;
+    for id in 1658..1686 {
+        let item =
+            Item::from_id(id).ok_or_else(|| io::Error::other(format!("missing item {id}")))?;
+        assert!(all.item(item));
+        assert!(item.java_26_3_id() < 1658);
+        let mapping = JavaToBedrockItemMapping::from_java_item_id(item.id)
+            .ok_or_else(|| io::Error::other(format!("missing Bedrock item {id}")))?;
+        assert!(
+            CREATIVE_ENTRIES.iter().any(|entry| {
+                creative_item(entry).is_some_and(|choice| choice.id == item.id)
+                    && entry.block_state == mapping.bedrock_block_state
+            }),
+            "{}",
+            item.registry_key
+        );
+    }
+    for (item, expected) in [
+        (&Item::SULFUR, "minecraft:sulfur"),
+        (&Item::SULFUR_BRICK_STAIRS, "minecraft:sulfur_brick_stairs"),
+        (&Item::STRAW_BED, "minecraft:straw_bed"),
+        (&Item::STONE_SLAB, "minecraft:normal_stone_slab"),
+        (&Item::MUSIC_DISC_BOUNCE, "minecraft:music_disc_bounce"),
+    ] {
+        let mapping = JavaToBedrockItemMapping::from_java_item_id(item.id)
+            .ok_or_else(|| io::Error::other(format!("missing mapping for {expected}")))?;
+        assert_eq!(mapping.bedrock_item.registry_key, expected);
+        assert!(
+            CREATIVE_ENTRIES.iter().any(|entry| {
+                creative_item(entry).is_some_and(|choice| choice.id == item.id)
+                    && entry.block_state == mapping.bedrock_block_state
+            }),
+            "{expected}"
+        );
+    }
+    for raw in 35723..37838 {
+        let state = BlockStateId::new_or_air(raw);
+        let hash = BlockState::to_be_network_id(state);
+        assert_ne!(
+            hash,
+            BlockState::to_be_network_id(BlockStateId::AIR),
+            "state {raw}"
+        );
+        assert!(state.java_26_3_id() < 35723);
+        assert_ne!(
+            BlockState::legacy_bedrock_network_id(hash),
+            hash,
+            "state {raw}"
+        );
+    }
+    Ok(())
+}

@@ -1200,6 +1200,12 @@
         "componentBased": false
     },
     {
+        "name": "minecraft:brittle_ice",
+        "id": -1249,
+        "version": 2,
+        "componentBased": false
+    },
+    {
         "name": "minecraft:brown_bundle",
         "id": 864,
         "version": 1,
@@ -1430,6 +1436,36 @@
     {
         "name": "minecraft:calcite",
         "id": -326,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:calcite_double_slab",
+        "id": -1268,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:calcite_pillar",
+        "id": -1270,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:calcite_slab",
+        "id": -1267,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:calcite_stairs",
+        "id": -1266,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:calcite_wall",
+        "id": -1269,
         "version": 2,
         "componentBased": false
     },
@@ -1794,6 +1830,12 @@
         "componentBased": false
     },
     {
+        "name": "minecraft:chiseled_packed_ice",
+        "id": -1258,
+        "version": 2,
+        "componentBased": false
+    },
+    {
         "name": "minecraft:chiseled_polished_blackstone",
         "id": -279,
         "version": 2,
@@ -1820,6 +1862,12 @@
     {
         "name": "minecraft:chiseled_sandstone",
         "id": -944,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:chiseled_soulshale",
+        "id": -1281,
         "version": 2,
         "componentBased": false
     },
@@ -5676,6 +5724,12 @@
         "componentBased": false
     },
     {
+        "name": "minecraft:ice_ball",
+        "id": 885,
+        "version": 1,
+        "componentBased": true
+    },
+    {
         "name": "minecraft:ice_bomb",
         "id": 611,
         "version": 2,
@@ -7422,6 +7476,12 @@
         "componentBased": true
     },
     {
+        "name": "minecraft:music_disc_flurry",
+        "id": 886,
+        "version": 2,
+        "componentBased": true
+    },
+    {
         "name": "minecraft:music_disc_lava_chicken",
         "id": 837,
         "version": 2,
@@ -8106,6 +8166,36 @@
         "componentBased": false
     },
     {
+        "name": "minecraft:packed_ice_brick_double_slab",
+        "id": -1260,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:packed_ice_brick_slab",
+        "id": -1256,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:packed_ice_brick_stairs",
+        "id": -1257,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:packed_ice_brick_wall",
+        "id": -1259,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:packed_ice_bricks",
+        "id": -1250,
+        "version": 2,
+        "componentBased": false
+    },
+    {
         "name": "minecraft:packed_mud",
         "id": -477,
         "version": 2,
@@ -8672,6 +8762,66 @@
     {
         "name": "minecraft:polished_blackstone_wall",
         "id": -297,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:polished_calcite",
+        "id": -1275,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:polished_calcite_brick_double_slab",
+        "id": -1278,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:polished_calcite_brick_slab",
+        "id": -1277,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:polished_calcite_brick_stairs",
+        "id": -1276,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:polished_calcite_brick_wall",
+        "id": -1279,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:polished_calcite_bricks",
+        "id": -1280,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:polished_calcite_double_slab",
+        "id": -1273,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:polished_calcite_slab",
+        "id": -1272,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:polished_calcite_stairs",
+        "id": -1271,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:polished_calcite_wall",
+        "id": -1274,
         "version": 2,
         "componentBased": false
     },
@@ -10244,6 +10394,36 @@
     {
         "name": "minecraft:snow",
         "id": 80,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:snow_brick_double_slab",
+        "id": -1264,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:snow_brick_slab",
+        "id": -1263,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:snow_brick_stairs",
+        "id": -1262,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:snow_brick_wall",
+        "id": -1265,
+        "version": 2,
+        "componentBased": false
+    },
+    {
+        "name": "minecraft:snow_bricks",
+        "id": -1261,
         "version": 2,
         "componentBased": false
     },

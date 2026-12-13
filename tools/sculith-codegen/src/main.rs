@@ -130,6 +130,23 @@ fn asset_path(path: &str) -> std::path::PathBuf {
 
 /// Entry point for the code generator. Runs all registered builder functions in parallel
 /// and writes their output to [`OUT_DIR`].
+#[derive(serde::Deserialize)]
+struct ContentUpdate {
+    #[serde(default)]
+    states: Vec<u32>,
+    legacy: Option<String>,
+    legacy_block: Option<String>,
+}
+
+fn content_update() -> std::collections::BTreeMap<String, ContentUpdate> {
+    serde_json::from_str(include_str!("../../../assets/bedrock/26_70.json")).unwrap_or_else(
+        |error| {
+            eprintln!("Invalid Bedrock 26.70 mappings: {error}");
+            std::process::exit(1)
+        },
+    )
+}
+
 pub fn main() {
     let manifest_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     std::env::set_current_dir(manifest_dir).expect("Failed to set current dir to manifest dir");

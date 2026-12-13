@@ -1,5 +1,6 @@
 use std::{collections::HashMap, fs, io::Cursor};
 
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use proc_macro2::TokenStream;
 use quote::quote;
 use serde::Deserialize;
@@ -41,6 +42,12 @@ struct CreativeIconJson {
     id: String,
     #[serde(default, rename = "nbt_b64")]
     nbt_b64: String,
+    #[serde(
+        default,
+        rename = "block_state_b64",
+        deserialize_with = "read_block_state"
+    )]
+    block_state: i32,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +59,46 @@ struct CreativeItemJson {
     damage: u32,
     #[serde(default, rename = "nbt_b64")]
     nbt_b64: String,
+    #[serde(
+        default,
+        rename = "block_state_b64",
+        deserialize_with = "read_block_state"
+    )]
+    block_state: i32,
+}
+
+// Creative block states use disk (little endian) NBT. The network hash is signed
+// on the wire, and is independent of the item's short registry ID.
+fn read_block_state<'de, D: serde::Deserializer<'de>>(input: D) -> Result<i32, D::Error> {
+    use serde::de::Error as _;
+    let encoded = String::deserialize(input)?;
+    if encoded.len() > 65536 {
+        return Err(D::Error::custom("oversized creative block state"));
+    }
+    let bytes = STANDARD.decode(encoded).map_err(D::Error::custom)?;
+    let mut reader = sculith_nbt::deserializer::NbtReadHelperBedrockDisk::new(Cursor::new(bytes));
+    let state = sculith_nbt::Nbt::read(&mut reader).map_err(D::Error::custom)?;
+    state
+        .get_int("network_id")
+        .ok_or_else(|| D::Error::missing_field("network_id"))
+}
+
+fn creative_items() -> CreativeItemsJson {
+    serde_json::from_str(include_str!("../../../assets/bedrock/creative_items.json"))
+        .unwrap_or_else(|error| {
+            eprintln!("Invalid creative items: {error}");
+            std::process::exit(1)
+        })
+}
+
+pub(crate) fn block_states() -> HashMap<(String, u32), i32> {
+    let creative = creative_items();
+    creative
+        .items
+        .into_iter()
+        .filter(|item| item.block_state != 0)
+        .map(|item| ((item.id, item.damage), item.block_state))
+        .collect()
 }
 
 pub fn build() -> TokenStream {
@@ -67,10 +114,7 @@ pub fn build() -> TokenStream {
 
     let json_path = "../../assets/bedrock/creative_items.json";
     if std::path::Path::new(json_path).exists() {
-        let creative: CreativeItemsJson = serde_json::from_str(
-            &fs::read_to_string(json_path).expect("Failed to read bedrock/creative_items.json"),
-        )
-        .expect("Failed to parse bedrock/creative_items.json");
+        let creative = creative_items();
 
         let groups = creative.groups.into_iter().map(|group| {
             let category = match group.category.as_str() {
@@ -86,6 +130,7 @@ pub fn build() -> TokenStream {
                 .get(&group.icon.id)
                 .copied()
                 .unwrap_or_default();
+            let icon_block_state = group.icon.block_state;
             let icon_nbt_b64 = group.icon.nbt_b64;
             quote! {
                 CreativeGroup {
@@ -93,6 +138,7 @@ pub fn build() -> TokenStream {
                     name: #name,
                     icon_item_id: #icon_item_id,
                     icon_item_aux_value: 0,
+                    icon_block_state: #icon_block_state,
                     icon_nbt_b64: #icon_nbt_b64,
                 }
             }
@@ -101,12 +147,14 @@ pub fn build() -> TokenStream {
             let item_id = bedrock_items_map.get(&item.id).copied()?;
             let item_aux_value = item.damage;
             let group_index = item.group_id;
+            let block_state = item.block_state;
             let nbt_b64 = item.nbt_b64;
             Some(quote! {
                 CreativeEntry {
                     item_id: #item_id,
                     item_aux_value: #item_aux_value,
                     group_index: #group_index,
+                    block_state: #block_state,
                     nbt_b64: #nbt_b64,
                 }
             })
@@ -155,6 +203,7 @@ pub fn build() -> TokenStream {
                         name: #name,
                         icon_item_id: #icon_item_id,
                         icon_item_aux_value: #icon_item_aux_value,
+                        icon_block_state: 0,
                         icon_nbt_b64: "",
                     }
                 });
@@ -176,6 +225,7 @@ pub fn build() -> TokenStream {
                                 item_id: #id,
                                 item_aux_value: #item_aux_value,
                                 group_index: #group_index,
+                                block_state: 0,
                                 nbt_b64: "",
                             }
                         });
@@ -198,6 +248,7 @@ fn creative_tokens(group_tokens: Vec<TokenStream>, entry_tokens: Vec<TokenStream
             pub name: &'static str,
             pub icon_item_id: i16,
             pub icon_item_aux_value: u32,
+            pub icon_block_state: i32,
             pub icon_nbt_b64: &'static str,
         }
 
@@ -206,6 +257,7 @@ fn creative_tokens(group_tokens: Vec<TokenStream>, entry_tokens: Vec<TokenStream
             pub item_id: i16,
             pub item_aux_value: u32,
             pub group_index: u32,
+            pub block_state: i32,
             pub nbt_b64: &'static str,
         }
 

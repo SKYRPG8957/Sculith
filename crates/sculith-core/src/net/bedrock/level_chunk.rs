@@ -28,7 +28,15 @@ const NETHER_SECTIONS: usize = (NETHER_DIMENSION.logical_height / 16) as usize;
 fn write_block_storage(
     writer: &mut Vec<u8>,
     network_repr: BeNetworkSerialization<u32>,
+    legacy: bool,
 ) -> Result<(), Error> {
+    let network_id = |id| {
+        if legacy {
+            sculith_data::BlockState::legacy_bedrock_network_id(id)
+        } else {
+            id
+        }
+    };
     (network_repr.bits_per_entry << 1 | 1).write(writer)?;
 
     for data in network_repr.packed_data {
@@ -37,11 +45,11 @@ fn write_block_storage(
 
     // Palette entries are block network IDs, which Bedrock serializes as signed varints.
     match network_repr.palette {
-        NetworkPalette::Single(id) => VarInt(id as i32).write(writer)?,
+        NetworkPalette::Single(id) => VarInt(network_id(id) as i32).write(writer)?,
         NetworkPalette::Indirect(palette) => {
             VarInt(palette.len() as i32).write(writer)?;
             for id in palette {
-                VarInt(id as i32).write(writer)?;
+                VarInt(network_id(id) as i32).write(writer)?;
             }
         }
         NetworkPalette::Direct => {}
@@ -197,6 +205,16 @@ impl CLevelChunk<'_> {
         cache_enabled: bool,
         block_actors: &[NbtCompound],
     ) -> Result<EncodedChunk, Error> {
+        Self::encode_chunk_for_protocol(chunk, dimension, cache_enabled, block_actors, false)
+    }
+
+    pub(super) fn encode_chunk_for_protocol(
+        chunk: &ChunkData,
+        dimension: i32,
+        cache_enabled: bool,
+        block_actors: &[NbtCompound],
+        legacy: bool,
+    ) -> Result<EncodedChunk, Error> {
         let mut writer = Vec::new();
         let nether = dimension == bedrock_dimension_id(&NETHER_DIMENSION);
 
@@ -204,33 +222,40 @@ impl CLevelChunk<'_> {
         VarInt(chunk.z).write(&mut writer)?;
 
         VarInt(dimension).write(&mut writer)?;
-        let block_blobs = chunk
-            .section
-            .block_sections
-            .bedrock_blobs(|block_sections| {
-                let sub_chunk_count = block_sections
-                    .iter()
-                    .rposition(|section| !section.has_only_air())
-                    .map_or(0, |i| i + 1);
-                let mut blobs = Vec::with_capacity(sub_chunk_count);
-                let min_y_section = (chunk.section.min_y >> 4) as i8;
-                for (i, block_palette) in block_sections.iter().take(sub_chunk_count).enumerate() {
-                    let mut subchunk_buf = Vec::new();
-                    // Version 9: [version:byte][num_storages:byte][sub_chunk_index:byte]
-                    let y = (i as i8) + min_y_section;
-                    let water_layer = block_palette.convert_be_water_network();
-                    let num_storages = if water_layer.is_some() { 2 } else { 1 };
-                    subchunk_buf.write_all(&[VERSION, num_storages, y as u8])?;
+        let block_blobs =
+            chunk
+                .section
+                .block_sections
+                .bedrock_blobs_for_protocol(legacy, |block_sections| {
+                    let sub_chunk_count = block_sections
+                        .iter()
+                        .rposition(|section| !section.has_only_air())
+                        .map_or(0, |i| i + 1);
+                    let mut blobs = Vec::with_capacity(sub_chunk_count);
+                    let min_y_section = (chunk.section.min_y >> 4) as i8;
+                    for (i, block_palette) in
+                        block_sections.iter().take(sub_chunk_count).enumerate()
+                    {
+                        let mut subchunk_buf = Vec::new();
+                        // Version 9: [version:byte][num_storages:byte][sub_chunk_index:byte]
+                        let y = (i as i8) + min_y_section;
+                        let water_layer = block_palette.convert_be_water_network();
+                        let num_storages = if water_layer.is_some() { 2 } else { 1 };
+                        subchunk_buf.write_all(&[VERSION, num_storages, y as u8])?;
 
-                    write_block_storage(&mut subchunk_buf, block_palette.convert_be_network())?;
-                    if let Some(water_layer) = water_layer {
-                        write_block_storage(&mut subchunk_buf, water_layer)?;
+                        write_block_storage(
+                            &mut subchunk_buf,
+                            block_palette.convert_be_network(),
+                            legacy,
+                        )?;
+                        if let Some(water_layer) = water_layer {
+                            write_block_storage(&mut subchunk_buf, water_layer, legacy)?;
+                        }
+
+                        blobs.push(blob(subchunk_buf));
                     }
-
-                    blobs.push(blob(subchunk_buf));
-                }
-                Ok(blobs)
-            })?;
+                    Ok(blobs)
+                })?;
         let biome_blobs = encode_biomes(chunk)?;
         let (block_count, biomes) = if nether {
             (block_blobs.len().min(NETHER_SECTIONS), biome_blobs.last())

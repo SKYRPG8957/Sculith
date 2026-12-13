@@ -1629,7 +1629,7 @@ impl TrackedEntity {
                             {
                                 let pkt = CMobEquipment {
                                     target_runtime_id: (self.entity_id as u64).into(),
-                                    item: main_hand.into(),
+                                    item: client.inventory_stack(main_hand),
                                     slot: 0,
                                     selected_slot: 0,
                                     container_id: 0,
@@ -1644,7 +1644,7 @@ impl TrackedEntity {
                             {
                                 let pkt = CMobEquipment {
                                     target_runtime_id: (self.entity_id as u64).into(),
-                                    item: off_hand.into(),
+                                    item: client.inventory_stack(off_hand),
                                     slot: 0,
                                     selected_slot: 0,
                                     container_id: 119,
@@ -1654,10 +1654,12 @@ impl TrackedEntity {
                                 }
                             }
                             let get_desc = |slot: &EquipmentSlot| {
-                                equipment_guard.equipment.get(slot).map_or_else(
-                                    NetworkItemStackDescriptor::default,
-                                    NetworkItemStackDescriptor::from,
-                                )
+                                equipment_guard
+                                    .equipment
+                                    .get(slot)
+                                    .map_or_else(NetworkItemStackDescriptor::default, |stack| {
+                                        client.inventory_stack(stack)
+                                    })
                             };
                             let has_armor = [
                                 &EquipmentSlot::HEAD,

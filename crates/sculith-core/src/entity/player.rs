@@ -1630,10 +1630,10 @@ impl Player {
     /// Bedrock remote-player spawn -> the `PlayerList` entry must precede `AddPlayer`.
     #[must_use]
     pub fn bedrock_spawn_packets(&self) -> (CPlayerList, CAddPlayer) {
-        (self.bedrock_player_list(), self.bedrock_add_player())
+        (self.bedrock_player_list(), self.bedrock_add_player(false))
     }
 
-    fn bedrock_add_player(&self) -> CAddPlayer {
+    fn bedrock_add_player(&self, legacy: bool) -> CAddPlayer {
         let entity = self.get_entity();
         let entity_id = i64::from(self.entity_id());
         let profile = &self.gameprofile;
@@ -1659,7 +1659,11 @@ impl Player {
             velocity: entity.velocity.load().to_f32_lossy(),
             rotation: Vector2::new(entity.pitch.load(), entity.yaw.load()),
             y_head_rotation: entity.head_yaw.load(),
-            carried_item: (&self.inventory.held_item()).into(),
+            carried_item:
+                sculith_protocol::bedrock::network_item::NetworkItemStackDescriptor::for_protocol(
+                    &self.inventory.held_item(),
+                    legacy,
+                ),
             player_game_type: self.gamemode.load().into(),
             entity_data,
             synced_properties: PropertySyncData::default(),
@@ -8763,7 +8767,7 @@ impl EntityBase for Player {
 
     fn send_bedrock_spawn_packet(&self, client: &crate::net::bedrock::BedrockClient) {
         client.ensure_listed(self);
-        let mut add_player = self.bedrock_add_player();
+        let mut add_player = self.bedrock_add_player(!client.uses_26_70_layout());
         let nameplate = bedrock_hud::player_nameplate(client, self.entity_id());
         let replay_nameplate = matches!(nameplate, Some(bedrock_hud::SpawnNameplate::AfterPair));
         if let Some(bedrock_hud::SpawnNameplate::Inline(score)) = nameplate {
@@ -8780,14 +8784,14 @@ impl EntityBase for Player {
         }
         let main_hand = sculith_protocol::bedrock::client::CMobEquipment {
             target_runtime_id: (self.entity_id() as u64).into(),
-            item: (&self.inventory.held_item()).into(),
+            item: client.inventory_stack(&self.inventory.held_item()),
             slot: 0,
             selected_slot: 0,
             container_id: 0,
         };
         let off_hand = sculith_protocol::bedrock::client::CMobEquipment {
             target_runtime_id: (self.entity_id() as u64).into(),
-            item: (&self.inventory.get_slot(PlayerInventory::OFF_HAND_SLOT)).into(),
+            item: client.inventory_stack(&self.inventory.get_slot(PlayerInventory::OFF_HAND_SLOT)),
             slot: 0,
             selected_slot: 0,
             container_id: 119,
@@ -9747,7 +9751,7 @@ impl InventoryPlayer for Player {
                         .read()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)
                         .iter()
-                        .map(NetworkItemStackDescriptor::from)
+                        .map(|stack| bedrock.inventory_stack(stack))
                         .collect();
                     let inv_packet = CInventoryContent {
                         container_id: VarUInt(0),
@@ -9765,13 +9769,11 @@ impl InventoryPlayer for Player {
                     let armor_slots = if packet.slot_data.len() >= 9 {
                         packet.slot_data[5..9]
                             .iter()
-                            .map(|stack| NetworkItemStackDescriptor::from(&*stack.0))
+                            .map(|stack| bedrock.inventory_stack(&stack.0))
                             .collect()
                     } else {
                         (0..4)
-                            .map(|i| {
-                                NetworkItemStackDescriptor::from(&self.inventory.get_slot(39 - i))
-                            })
+                            .map(|i| bedrock.inventory_stack(&self.inventory.get_slot(39 - i)))
                             .collect()
                     };
                     let armor_packet = CInventoryContent {
@@ -9788,9 +9790,9 @@ impl InventoryPlayer for Player {
                     }
 
                     let offhand_desc = if packet.slot_data.len() > 45 {
-                        NetworkItemStackDescriptor::from(&*packet.slot_data[45].0)
+                        bedrock.inventory_stack(&packet.slot_data[45].0)
                     } else {
-                        NetworkItemStackDescriptor::from(
+                        bedrock.inventory_stack(
                             &self.inventory.get_slot(PlayerInventory::OFF_HAND_SLOT),
                         )
                     };
@@ -9843,7 +9845,7 @@ impl InventoryPlayer for Player {
                         packet.slot_data.len().saturating_sub(trailing_slots);
                     let slots = packet.slot_data[..container_slot_count]
                         .iter()
-                        .map(|stack| NetworkItemStackDescriptor::from(&*stack.0))
+                        .map(|stack| bedrock.inventory_stack(&stack.0))
                         .collect();
                     let bedrock_packet = CInventoryContent {
                         container_id: VarUInt(window_id),
@@ -9879,7 +9881,7 @@ impl InventoryPlayer for Player {
                                     dynamic_id: None,
                                 }),
                                 storage_item: None,
-                                item: NetworkItemStackDescriptor::from(&*stack.0),
+                                item: bedrock.inventory_stack(&stack.0),
                             };
                             if let Ok(data) = bedrock.serialize_packet(&bedrock_packet) {
                                 bedrock.try_enqueue_packet(data);
@@ -9907,7 +9909,7 @@ impl InventoryPlayer for Player {
             ClientPlatform::Bedrock(bedrock) => {
                 use sculith_protocol::bedrock::{
                     client::inventory_slot::CInventorySlot,
-                    network_item::{ContainerName, FullContainerName, NetworkItemStackDescriptor},
+                    network_item::{ContainerName, FullContainerName},
                 };
                 use sculith_protocol::codec::var_uint::VarUInt;
 
@@ -9918,7 +9920,7 @@ impl InventoryPlayer for Player {
                     }
                 } else {
                     let slot_idx = packet.slot as usize;
-                    let item_desc = NetworkItemStackDescriptor::from(&*packet.slot_data.0);
+                    let item_desc = bedrock.inventory_stack(&packet.slot_data.0);
 
                     let trailing_slots = if window_type == Some(WindowType::Crafter3x3) {
                         PlayerInventory::MAIN_SIZE + 1

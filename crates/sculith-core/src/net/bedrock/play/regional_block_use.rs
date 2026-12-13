@@ -43,9 +43,7 @@ use crate::{
     world::World,
 };
 
-use super::{
-    inventory_action::SIMULATION_TICK_TRIGGER, player_inventory::matches_item_type_and_count,
-};
+use super::inventory_action::SIMULATION_TICK_TRIGGER;
 
 const REGIONAL_BLOCK_USE_BYTES: usize = 512;
 
@@ -271,7 +269,7 @@ impl BedrockClient {
                     if (entity.is_sneaking() && !held.is_empty())
                         || (held.item.id == Item::FISHING_ROD.id
                             && data.trigger_type == SIMULATION_TICK_TRIGGER)
-                        || !matches_item_type_and_count(&data.item_in_hand, held)
+                        || !self.matches_item_type_and_count(&data.item_in_hand, held)
                     {
                         return None;
                     }
@@ -357,7 +355,7 @@ impl BedrockClient {
         let mut main = inventory.main_inventory.try_write().ok()?;
         let held = main.get(slot)?.clone();
         if held.is_empty()
-            || !matches_item_type_and_count(&data.item_in_hand, &held)
+            || !self.matches_item_type_and_count(&data.item_in_hand, &held)
             || held.get_data_component::<BlockStateImpl>().is_some()
             || held.get_data_component::<BlockTransformerImpl>().is_some()
             || server.item_registry.item_behaviour(held.item.id).is_some()

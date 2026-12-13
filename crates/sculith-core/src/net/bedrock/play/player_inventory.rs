@@ -33,8 +33,7 @@ use sculith_protocol::{
     bedrock::{
         client::{inventory_slot::CInventorySlot, item_stack_response::CItemStackResponse},
         network_item::{
-            ContainerName, FullContainerName, NetworkItemDescriptor, NetworkItemStackDescriptor,
-            potion_contents_from_bedrock,
+            ContainerName, FullContainerName, NetworkItemDescriptor, potion_contents_from_bedrock,
         },
         server::{
             cursor_item_drag::{CURSOR_ITEM_DRAG_START, CURSOR_ITEM_DRAG_STOP, SCursorItemDrag},
@@ -597,17 +596,6 @@ impl RegionalInventoryPlan {
         }
         inventory_changed
     }
-}
-
-pub(super) fn matches_item_type_and_count(desc: &NetworkItemDescriptor, stack: &ItemStack) -> bool {
-    if stack.is_empty() {
-        return desc.id.0 == 0 || desc.stack_size == 0;
-    }
-    // Client NBT and runtime state never replace data on the server's stack.
-    let expected = NetworkItemDescriptor::from(stack);
-    desc.id == expected.id
-        && desc.aux_value == expected.aux_value
-        && desc.stack_size == expected.stack_size
 }
 
 const fn player_container(info: &SlotInfo) -> bool {
@@ -1309,6 +1297,21 @@ pub(super) fn can_resume_storage_request(player: &Player) -> bool {
 }
 
 impl BedrockClient {
+    pub(super) fn matches_item_type_and_count(
+        &self,
+        desc: &NetworkItemDescriptor,
+        stack: &ItemStack,
+    ) -> bool {
+        if stack.is_empty() {
+            return desc.id.0 == 0 || desc.stack_size == 0;
+        }
+        // Client NBT and runtime state never replace data on the server's stack.
+        let expected = NetworkItemDescriptor::for_protocol(stack, !self.uses_26_70_layout());
+        desc.id == expected.id
+            && desc.aux_value == expected.aux_value
+            && desc.stack_size == expected.stack_size
+    }
+
     pub(super) fn encode_personal_crafting_input(
         &self,
         index: usize,
@@ -1335,7 +1338,7 @@ impl BedrockClient {
             .serialize_packet(&inventory_content_packet(
                 WINDOW_ID_INVENTORY as u32,
                 ContainerName::Inventory,
-                slots.map(NetworkItemStackDescriptor::from).collect(),
+                slots.map(|stack| self.inventory_stack(stack)).collect(),
             ))
             .ok()?;
         let cursor_packet = self.serialize_inventory_slot(CURSOR_SLOT, cursor).ok()?;
@@ -1693,7 +1696,7 @@ impl BedrockClient {
                         dynamic_id: None,
                     }),
                     storage_item: None,
-                    item: NetworkItemStackDescriptor::from(&slot.get_cloned_stack()),
+                    item: self.inventory_stack(&slot.get_cloned_stack()),
                 });
             }
         }
@@ -1701,6 +1704,7 @@ impl BedrockClient {
     }
 
     pub(super) fn apply_legacy_inventory_drop(
+        &self,
         player: &Arc<Player>,
         actions: &[InventoryAction],
     ) -> Option<Vec<SlotUpdate>> {
@@ -1755,9 +1759,9 @@ impl BedrockClient {
             .position(|slot| player_slot(player, slot.as_ref()) == Some(screen_slot))?;
         let actual = &plan.before[index];
         let remaining = actual.copy_with_count(actual.item_count.checked_sub(count)?);
-        if !matches_item_type_and_count(&source.old_item, actual)
-            || !matches_item_type_and_count(&source.new_item, &remaining)
-            || !matches_item_type_and_count(&dropped.new_item, &actual.copy_with_count(count))
+        if !self.matches_item_type_and_count(&source.old_item, actual)
+            || !self.matches_item_type_and_count(&source.new_item, &remaining)
+            || !self.matches_item_type_and_count(&dropped.new_item, &actual.copy_with_count(count))
         {
             return None;
         }
@@ -1771,7 +1775,7 @@ impl BedrockClient {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
-            .map(NetworkItemStackDescriptor::from)
+            .map(|stack| self.inventory_stack(stack))
             .collect();
         let current = player
             .current_screen_handler
@@ -1795,7 +1799,7 @@ impl BedrockClient {
                         behaviour.sync_id,
                         behaviour.slots[..count]
                             .iter()
-                            .map(|slot| NetworkItemStackDescriptor::from(&slot.get_cloned_stack()))
+                            .map(|slot| self.inventory_stack(&slot.get_cloned_stack()))
                             .collect(),
                     )
                 });

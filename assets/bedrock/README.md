@@ -8,7 +8,7 @@ This directory contains a number of different data files used to help support co
     - See `LICENSE-GOPHERTUNNEL` for the MIT license and copyright notice.
 
 - `block_states.nbt`
-    - converted from [CloudburstMC/Data's 26.60 dump](https://github.com/CloudburstMC/Data) `block_palette.nbt` into concatenated Bedrock network NBT; the same dump supplies `runtime_item_states.json`, `item_components.nbt`, `creative_items.json`, `recipes.json.gz`, `jigsaw_structure_data.nbt`, and `voxel_shapes.json.gz`.
+    - converted from [CloudburstMC/Data's 26.60 dump](https://github.com/CloudburstMC/Data) `block_palette.nbt` into concatenated Bedrock network NBT; the same dump supplies `recipes.json.gz`, `jigsaw_structure_data.nbt`, and `voxel_shapes.json.gz`.
     - Provides a listing of all blocks and block states that exist in Bedrock. Used to build a mapping from Java block states to Bedrock ones by matching (string) identifiers and data components.
 - `recipes.json.gz`
     - minified and gzip-compressed from [CloudburstMC/Data's 26.60 dump](https://github.com/CloudburstMC/Data) `recipes.json` (mined from BDS).
@@ -38,7 +38,7 @@ This directory contains a number of different data files used to help support co
     - Contains the gzip-compressed vanilla biome registry extracted from Bedrock Dedicated Server 1.26.60 (unchanged through 1.26.63).
     - Validated and converted by `sculith-codegen` into the static `BiomeDefinitionList` wire payload used during Bedrock world initialization.
 - `entity_identifiers.dat`
-    - downloaded from [CloudburstMC/Data](https://github.com/CloudburstMC/Data/blob/8754b101680c9235fbf18e6c6072d5e35c5805ff/entity_identifiers.dat), alongside the 26.60 registry data above.
+    - downloaded from [CloudburstMC/Data](https://github.com/CloudburstMC/Data/blob/8754b101680c9235fbf18e6c6072d5e35c5805ff/entity_identifiers.dat), alongside the 26.60 registry data above. The 26.70 snapshot below supplies the `minecraft:frostbite` entry (runtime ID 155).
     - Contains the vanilla `AvailableActorIdentifiers` network NBT. Shared models append their native identifiers to an immutable startup copy; vanilla runtime IDs are preserved.
 - `livestock_geometry.json`
     - Base collision dimensions and baby scale observed in `AddActor` on Bedrock Dedicated Server 1.26.63.1 for chickens, cows, pigs and sheep. Volume selector measurements on the same server confirmed the effective baby and adult collision bounds.
@@ -49,3 +49,7 @@ This directory contains a number of different data files used to help support co
     - See `LICENSE-GEYSER` for the source license and copyright notice.
 
 The Java-to-Bedrock skin conversion also uses Geyser's required-opacity masks under the same license.
+
+### Bedrock 1.26.70
+
+The [CloudburstMC/Data snapshot](https://github.com/CloudburstMC/Data/tree/1e0c2ffd2b6dc5f3c246dc2bd95733d5e06a75e3) supplies the creative inventory, item components, additional item definitions and block palette hashes. See `LICENSE-CLOUDBURST`. Sculith keeps previous server-assigned item IDs and appends new entries. `26_70.json` lists block hashes in Java state order, with `legacy_block` and `legacy` identifying fallback blocks and items for older clients. Existing states whose hashes changed use the previous Bedrock mapping on protocol 2225. Regenerate `block`, `item`, `bedrock_creative` and `entity_type` after registry changes, then rebuild the vanilla pack with `python3 packs/sculith-vanilla/build.py`.

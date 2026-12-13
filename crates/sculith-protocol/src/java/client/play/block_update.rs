@@ -37,7 +37,11 @@ impl ClientPacket for CBlockUpdate {
     ) -> Result<(), WritingError> {
         let mut write = write;
         write.write_block_pos(&self.location, version)?;
-        write.write_var_int(&self.state_id)?;
+        let state = u16::try_from(self.state_id.0)
+            .ok()
+            .and_then(sculith_data::BlockStateId::new)
+            .map_or(self.state_id, |id| VarInt::from(id.java_26_3_id()));
+        write.write_var_int(&state)?;
 
         Ok(())
     }

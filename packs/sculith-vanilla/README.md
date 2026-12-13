@@ -40,7 +40,7 @@ The pack selects registered server content. It does not renumber network or save
 
 ## Current scope
 
-The catalogue covers 161 entity types and 1,658 item IDs in the current engine, including internal entries. Availability does not guarantee complete AI, recipes, generation or visual parity. The underlying terrain generator, block registries and plugin API remain shared. Client versions and newer content are tracked in [compatibility](../../docs/compatibility.md).
+The catalogue covers 163 entity types and 1,686 item IDs in the current engine, including internal entries. Availability does not guarantee complete AI, recipes, generation or visual parity. The underlying terrain generator, block registries and plugin API remain shared. Client versions and newer content are tracked in [compatibility](../../docs/compatibility.md).
 
 ## 한국어
 

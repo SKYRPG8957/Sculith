@@ -365,7 +365,7 @@ pub struct World {
     custom_data_file: custom_data::CustomDataFile,
     /// Persistent custom data for block entities at specific positions
     pub custom_block_entity_data: DashMap<BlockPos, NbtCompound>,
-    pub(crate) bedrock_chunk_frames: crate::net::bedrock::level_chunk::InlineChunkCache,
+    pub(crate) bedrock_chunk_frames: [crate::net::bedrock::level_chunk::InlineChunkCache; 2],
     pub(crate) encoded_chunk_cache: DashMap<Vector2<i32>, crate::net::chunk_sender::EncodedChunk>,
     /// Entity tracker responsible for tracking entity visibility and sending delta/status packets to watchers.
     pub entity_tracker: entity_tracker::EntityTracker,
@@ -599,7 +599,7 @@ impl World {
             custom_data_file,
             custom_block_entity_data: DashMap::new(),
             encoded_chunk_cache: DashMap::new(),
-            bedrock_chunk_frames: crate::net::bedrock::level_chunk::InlineChunkCache::default(),
+            bedrock_chunk_frames: Default::default(),
             entity_tracker: entity_tracker::EntityTracker::new(),
         }
     }
@@ -4424,7 +4424,15 @@ impl World {
             .await;
 
         // Cache per server. Two embedded servers may select different modules.
-        let creative = server.creative_content.get_or_init(|| {
+        let legacy = !client.uses_26_70_layout();
+        let block_hash = |id: i32| {
+            if legacy {
+                sculith_data::BlockState::legacy_bedrock_network_id(id as u32) as i32
+            } else {
+                id
+            }
+        };
+        let creative = server.creative_content[usize::from(legacy)].get_or_init(|| {
             use crate::net::bedrock::play::player_inventory::{
                 creative_item, decode_bedrock_creative_nbt,
             };
@@ -4446,7 +4454,7 @@ impl World {
                             id: VarInt::from(g.icon_item_id),
                             stack_size: 1,
                             aux_value: VarUInt(g.icon_item_aux_value),
-                            block_runtime_id: VarInt(0),
+                            block_runtime_id: VarInt(block_hash(g.icon_block_state)),
                             nbt_data: decode_bedrock_creative_nbt(g.icon_nbt_b64),
                             place_on_blocks: Vec::new(),
                             destroy_blocks: Vec::new(),
@@ -4469,7 +4477,9 @@ impl World {
                 .enumerate()
                 // Network IDs refer to the original table even when entries are omitted.
                 .filter(|(_, entry)| {
-                    creative_item(entry).is_some_and(|item| server.content.item(item))
+                    creative_item(entry).is_some_and(|item| {
+                        server.content.item(item) && (!legacy || item.java_26_3_id() == item.id)
+                    })
                 })
                 .map(|(i, e)| CreativeItemEntryPayload {
                     id: VarUInt((i + 1) as u32),
@@ -4477,7 +4487,7 @@ impl World {
                         id: VarInt::from(e.item_id),
                         stack_size: 1,
                         aux_value: VarUInt(e.item_aux_value),
-                        block_runtime_id: VarInt(0),
+                        block_runtime_id: VarInt(block_hash(e.block_state)),
                         nbt_data: decode_bedrock_creative_nbt(e.nbt_b64),
                         place_on_blocks: Vec::new(),
                         destroy_blocks: Vec::new(),

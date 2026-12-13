@@ -110,7 +110,7 @@ pub type BedrockSectionBlobs = std::sync::Arc<[(u64, bytes::Bytes)]>;
 pub struct SectionPalettes<P> {
     palettes: RwLock<Box<[P]>>,
     revision: AtomicU64,
-    wire: std::sync::Mutex<Option<(u64, BedrockSectionBlobs)>>,
+    wire: [std::sync::Mutex<Option<(u64, BedrockSectionBlobs)>>; 2],
 }
 
 impl<P> SectionPalettes<P> {
@@ -119,7 +119,7 @@ impl<P> SectionPalettes<P> {
         Self {
             palettes: RwLock::new(palettes),
             revision: AtomicU64::new(0),
-            wire: std::sync::Mutex::default(),
+            wire: Default::default(),
         }
     }
 
@@ -158,12 +158,20 @@ impl<P> SectionPalettes<P> {
         &self,
         encode: impl FnOnce(&[P]) -> std::io::Result<Vec<(u64, bytes::Bytes)>>,
     ) -> std::io::Result<BedrockSectionBlobs> {
+        self.bedrock_blobs_for_protocol(false, encode)
+    }
+
+    // A revision can have different palette bytes and blob hashes on each protocol.
+    pub fn bedrock_blobs_for_protocol(
+        &self,
+        legacy: bool,
+        encode: impl FnOnce(&[P]) -> std::io::Result<Vec<(u64, bytes::Bytes)>>,
+    ) -> std::io::Result<BedrockSectionBlobs> {
         let palettes = self
             .read()
             .map_err(|_| std::io::Error::other("palette lock poisoned"))?;
         let revision = self.revision.load(std::sync::atomic::Ordering::Relaxed);
-        let mut cache = self
-            .wire
+        let mut cache = self.wire[usize::from(legacy)]
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         if let Some((saved, bytes)) = cache.as_ref()

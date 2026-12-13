@@ -1195,8 +1195,7 @@ impl BedrockClient {
             let framed = if cache_enabled {
                 None
             } else {
-                world
-                    .bedrock_chunk_frames
+                world.bedrock_chunk_frames[usize::from(!self.uses_26_70_layout())]
                     .get(chunk, bedrock_dimension)
                     .filter(|_| !world.chunk_has_block_entities(chunk))
             };
@@ -1252,6 +1251,7 @@ impl BedrockClient {
         cache_enabled: bool,
         preparation: TerrainPreparation,
     ) -> Option<Vec<(usize, PreparedTerrain<Bytes>)>> {
+        let legacy = !self.uses_26_70_layout();
         let (tx, rx) = oneshot::channel();
         let queued = terrain_trace_start();
         let connection = self.id;
@@ -1277,7 +1277,8 @@ impl BedrockClient {
                 // Other viewers may have encoded this chunk while this job was queued.
                 if !cache_enabled
                     && actors.is_empty()
-                    && let Some(packet) = world.bedrock_chunk_frames.get(&chunk, bedrock_dimension)
+                    && let Some(packet) = world.bedrock_chunk_frames[usize::from(legacy)]
+                        .get(&chunk, bedrock_dimension)
                 {
                     cache_hits += 1;
                     results.push((
@@ -1291,11 +1292,17 @@ impl BedrockClient {
                     ));
                     continue;
                 }
-                match CLevelChunk::encode_chunk(&chunk, bedrock_dimension, cache_enabled, &actors) {
+                match CLevelChunk::encode_chunk_for_protocol(
+                    &chunk,
+                    bedrock_dimension,
+                    cache_enabled,
+                    &actors,
+                    legacy,
+                ) {
                     Ok((payload, blobs)) => {
                         if let Some(packet) = frame_raw_packet(CLevelChunk::PACKET_ID, &payload) {
                             if !cache_enabled && actors.is_empty() {
-                                world.bedrock_chunk_frames.insert(
+                                world.bedrock_chunk_frames[usize::from(legacy)].insert(
                                     &chunk,
                                     bedrock_dimension,
                                     revision,
@@ -3048,7 +3055,12 @@ mod tests {
         player.chunk_send_epoch.fetch_add(1, Ordering::Relaxed);
         release.send(())?;
         assert!(pending.await.is_none());
-        assert!(world.bedrock_chunk_frames.get(&chunk, 0).is_none());
+        assert!(
+            world
+                .bedrock_chunk_frames
+                .iter()
+                .all(|cache| cache.get(&chunk, 0).is_none())
+        );
 
         let current = TerrainPreparation {
             epoch: Some(epoch.wrapping_add(1)),
@@ -3059,7 +3071,13 @@ mod tests {
             .await
             .ok_or("active terrain dispatch was canceled")?;
         assert!(active[0].is_some());
-        assert!(world.bedrock_chunk_frames.get(&chunk, 0).is_some());
+        let slot = usize::from(!client.uses_26_70_layout());
+        assert!(world.bedrock_chunk_frames[slot].get(&chunk, 0).is_some());
+        assert!(
+            world.bedrock_chunk_frames[1 - slot]
+                .get(&chunk, 0)
+                .is_none()
+        );
         world.players.store(Arc::default());
         client.close().await;
         world.level.shutdown().await;

@@ -2,13 +2,16 @@
 //! Only the final recipient knows which optional fields to put on the wire.
 use super::BedrockClient;
 use bytes::Bytes;
-use sculith_data::bedrock_packet::{NETWORK_SETTINGS, PLAY_SOUND, TEXT, TRANSFER};
-use sculith_protocol::{codec::var_uint::VarUInt, serial::PacketRead};
+use sculith_data::bedrock_packet::{NETWORK_SETTINGS, PLAY_SOUND, TEXT, TRANSFER, UPDATE_BLOCK};
+use sculith_protocol::{
+    codec::var_uint::VarUInt,
+    serial::{PacketRead, PacketWrite},
+};
 use sculith_world::{BEDROCK_26_63_PROTOCOL, BEDROCK_26_70_PROTOCOL, CURRENT_BEDROCK_MC_VERSION};
 use std::sync::atomic::Ordering;
 
 impl BedrockClient {
-    pub(super) fn uses_26_70_layout(&self) -> bool {
+    pub(crate) fn uses_26_70_layout(&self) -> bool {
         self.protocol_version.load(Ordering::Relaxed) == BEDROCK_26_70_PROTOCOL
     }
 
@@ -23,8 +26,31 @@ impl BedrockClient {
         if self.uses_26_70_layout() {
             return encode_26_70(packet);
         }
-        packet
+        legacy_block_update(&packet).unwrap_or(packet)
     }
+}
+
+// A broadcast carries current hashes. Translate only the runtime ID, preserving
+// the signed position varints and both update flags and layer verbatim.
+fn legacy_block_update(packet: &[u8]) -> Option<Bytes> {
+    let mut body = packet;
+    if VarUInt::read(&mut body).ok()?.0 != UPDATE_BLOCK as u32 {
+        return None;
+    }
+    for _ in 0..3 {
+        VarUInt::read(&mut body).ok()?;
+    }
+    let offset = packet.len() - body.len();
+    let hash = VarUInt::read(&mut body).ok()?.0;
+    let translated = sculith_data::BlockState::legacy_bedrock_network_id(hash);
+    if hash == translated {
+        return None;
+    }
+    let mut result = Vec::with_capacity(packet.len() + 4);
+    result.extend_from_slice(&packet[..offset]);
+    VarUInt(translated).write(&mut result).ok()?;
+    result.extend_from_slice(body);
+    Some(result.into())
 }
 
 // Protocol 2259 adds Queue after the parameters, before XUID. Only text
@@ -80,6 +106,28 @@ mod tests {
 
     fn frame(id: i32, payload: &[u8]) -> std::io::Result<Bytes> {
         frame_raw_packet(id, payload).ok_or_else(|| std::io::Error::other("invalid packet id"))
+    }
+
+    #[test]
+    fn legacy_updates_match_the_chunk_palette_and_preserve_position_and_layer()
+    -> std::io::Result<()> {
+        use sculith_data::{Block, BlockState};
+
+        let update = |hash| -> std::io::Result<Bytes> {
+            let mut payload = vec![0x81, 1, 3, 4];
+            VarUInt(hash).write(&mut payload)?;
+            payload.extend([3, 1]);
+            frame(UPDATE_BLOCK, &payload)
+        };
+        let current = update(BlockState::to_be_network_id(
+            Block::BRITTLE_ICE.default_state.id,
+        ))?;
+        let older = update(BlockState::to_be_network_id(Block::ICE.default_state.id))?;
+        assert_eq!(legacy_block_update(&current).as_ref(), Some(&older));
+        assert_eq!(encode_26_70(current.clone()), current);
+        assert!(legacy_block_update(&older).is_none());
+        assert!(legacy_block_update(&current[..4]).is_none());
+        Ok(())
     }
 
     #[test]

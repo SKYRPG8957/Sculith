@@ -182,23 +182,37 @@ impl NetworkItemDescriptor {
 
 impl From<&ItemStack> for NetworkItemDescriptor {
     fn from(stack: &ItemStack) -> Self {
+        Self::for_protocol(stack, false)
+    }
+}
+
+impl NetworkItemDescriptor {
+    /// Map the view of a stack without changing the shared inventory or its identity.
+    pub fn for_protocol(stack: &ItemStack, legacy: bool) -> Self {
         if stack.is_empty() {
             Self::default()
         } else {
-            JavaToBedrockItemMapping::from_java_item_id(stack.get_item().id).map_or(
-                Self::default(),
-                |mapping| Self {
+            let item = stack.get_item();
+            let id = if legacy { item.java_26_3_id() } else { item.id };
+            JavaToBedrockItemMapping::from_java_item_id(id).map_or(Self::default(), |mapping| {
+                Self {
                     id: VarInt::from(mapping.bedrock_item.id),
                     stack_size: stack.item_count as u16,
                     aux_value: VarUInt(
                         components::potion_aux(stack, mapping.bedrock_item.id)
                             .unwrap_or(mapping.bedrock_data),
                     ),
-                    block_runtime_id: VarInt::from(mapping.bedrock_block_state),
+                    block_runtime_id: VarInt(if legacy && mapping.bedrock_block_state != 0 {
+                        sculith_data::BlockState::legacy_bedrock_network_id(
+                            mapping.bedrock_block_state as u32,
+                        ) as i32
+                    } else {
+                        mapping.bedrock_block_state
+                    }),
                     nbt_data: components::item_nbt(stack),
                     ..Self::default()
-                },
-            )
+                }
+            })
         }
     }
 }
@@ -394,6 +408,13 @@ impl PacketRead for NetworkItemStackDescriptor {
 }
 
 impl NetworkItemStackDescriptor {
+    pub fn for_protocol(stack: &ItemStack, legacy: bool) -> Self {
+        Self::from_descriptor(
+            &NetworkItemDescriptor::for_protocol(stack, legacy),
+            stack.uid,
+        )
+    }
+
     fn from_descriptor(item: &NetworkItemDescriptor, net_id: NonZero<i32>) -> Self {
         if item.id.0 == 0 {
             return Self::default();
@@ -420,7 +441,7 @@ impl NetworkItemStackDescriptor {
 
 impl From<&ItemStack> for NetworkItemStackDescriptor {
     fn from(stack: &ItemStack) -> Self {
-        Self::from_descriptor(&NetworkItemDescriptor::from(stack), stack.uid)
+        Self::for_protocol(stack, false)
     }
 }
 
@@ -753,6 +774,21 @@ fn read_item_attributes(
 mod tests {
     use super::*;
     use sculith_data::{enchantment::Enchantment, item::Item, potion::Potion};
+
+    #[test]
+    fn legacy_inventory_uses_the_same_substitute_as_terrain() {
+        let stack = ItemStack::new(2, &Item::BRITTLE_ICE);
+        let legacy = NetworkItemDescriptor::for_protocol(&stack, true);
+        let current = NetworkItemDescriptor::from(&stack);
+        let ice = NetworkItemDescriptor::from(&ItemStack::new(2, &Item::ICE));
+        assert_eq!(legacy.id, ice.id);
+        assert_eq!(legacy.block_runtime_id, ice.block_runtime_id);
+        assert_ne!(legacy.block_runtime_id, current.block_runtime_id);
+        assert_eq!(current.id.0, i32::from(BedrockItem::BRITTLE_ICE.id));
+        let slot = NetworkItemStackDescriptor::for_protocol(&stack, true);
+        assert_eq!(slot.stack_size, 2);
+        assert_eq!(slot.net_id, Some(stack.uid));
+    }
 
     #[test]
     fn preserves_potion_variants_in_item_descriptors() {

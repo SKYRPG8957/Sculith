@@ -289,7 +289,11 @@ pub(crate) fn bedrock_actor_spawn_packet<T: EntityBase + ?Sized>(
 ) -> CAddActor {
     let entity = actor.get_entity();
     let runtime_id = entity.entity_id as u64;
-    let identifier = actor.bedrock_identifier();
+    let identifier = if !current_protocol && entity.entity_type.id == EntityType::FROSTBITE.id {
+        "minecraft:stray"
+    } else {
+        actor.bedrock_identifier()
+    };
     let mob = actor.get_mob();
     let mut metadata = entity.bedrock_metadata();
     if let Some(extra_meta) = actor.entity_bedrock_spawn_metadata() {
@@ -4422,10 +4426,16 @@ impl Entity {
 
     pub fn create_spawn_packet(&self) -> CSpawnEntity {
         let spawn = self.spawn_state();
+        // The native Java 777 registry predates the two 26.4 entity types.
+        let type_id = match self.entity_type.id {
+            id if id == EntityType::FROSTBITE.id => EntityType::STRAY.id,
+            id if id == EntityType::ICE_BALL.id => EntityType::SNOWBALL.id,
+            id => id,
+        };
         CSpawnEntity::new_packed(
             VarInt(self.entity_id),
             self.entity_uuid,
-            VarInt(i32::from(self.entity_type.id)),
+            VarInt(i32::from(type_id)),
             spawn.pos,
             spawn.pitch,
             spawn.yaw,
@@ -7123,6 +7133,8 @@ mod tests {
             .get_list("idlist")
             .ok_or_else(|| std::io::Error::other("missing actor registry"))?;
         for (kind, expected) in [
+            (&EntityType::FROSTBITE, "minecraft:frostbite"),
+            (&EntityType::ICE_BALL, "minecraft:ice_ball"),
             (&EntityType::EVOKER, "minecraft:evocation_illager"),
             (&EntityType::ZOMBIFIED_PIGLIN, "minecraft:zombie_pigman"),
             (&EntityType::TROPICAL_FISH, "minecraft:tropicalfish"),

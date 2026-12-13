@@ -161,7 +161,9 @@ pub fn from_type(
         id if id == EntityType::BOGGED.id => BoggedSkeletonEntity::new(entity),
         id if id == EntityType::PARCHED.id => ParchedSkeletonEntity::new(entity),
         id if id == EntityType::WITHER_SKELETON.id => WitherSkeletonEntity::new(entity),
-        id if id == EntityType::STRAY.id => StraySkeletonEntity::new(entity),
+        id if id == EntityType::STRAY.id || id == EntityType::FROSTBITE.id => {
+            StraySkeletonEntity::new(entity)
+        }
 
         id if id == EntityType::BAT.id => BatEntity::new(entity),
         id if id == EntityType::CREEPER.id => CreeperEntity::new(entity),
@@ -263,7 +265,9 @@ pub fn from_type(
         ),
         id if id == EntityType::END_CRYSTAL.id => Arc::new(EndCrystalEntity::new(entity)),
         id if id == EntityType::ENDER_PEARL.id => Arc::new(EnderPearlEntity::new(entity)),
-        id if id == EntityType::SNOWBALL.id => Arc::new(SnowballEntity::new(entity)),
+        id if id == EntityType::SNOWBALL.id || id == EntityType::ICE_BALL.id => {
+            Arc::new(SnowballEntity::new(entity))
+        }
         id if id == EntityType::EGG.id => Arc::new(EggEntity::new(entity)),
         id if id == EntityType::SILVERFISH.id => SilverfishEntity::new(entity),
         id if id == EntityType::SLIME.id => SlimeEntity::new(entity),
@@ -522,7 +526,7 @@ pub fn check_spawn_rules(
     }
 
     // Stray
-    if id == EntityType::STRAY.id {
+    if id == EntityType::STRAY.id || id == EntityType::FROSTBITE.id {
         if !mob::MobEntity::check_monster_spawn_rules(
             entity_type,
             world,

@@ -226,7 +226,7 @@ try {
     Expand-Archive -LiteralPath $archive -DestinationPath $settings
     $rootFiles = @('sculith.exe', 'LICENSE', 'UPSTREAM.md', 'NOTICE.md', 'SOURCE.txt')
     $required = $rootFiles + @(
-        'licenses/assets/bedrock/LICENSE-GEYSER', 'licenses/assets/bedrock/LICENSE-GOPHERTUNNEL'
+        'licenses/assets/bedrock/LICENSE-CLOUDBURST', 'licenses/assets/bedrock/LICENSE-GEYSER', 'licenses/assets/bedrock/LICENSE-GOPHERTUNNEL'
     )
     foreach ($file in $required) {
         if (-not (Test-Path -LiteralPath (Join-Path $settings $file) -PathType Leaf)) {

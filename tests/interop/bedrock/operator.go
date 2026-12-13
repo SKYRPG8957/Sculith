@@ -67,7 +67,12 @@ func commandCatalog(p *packet.AvailableCommands) (string, error) {
 		arity := make([]int, 0, len(cmd.Overloads))
 		for _, overload := range cmd.Overloads {
 			arity = append(arity, len(overload.Parameters))
+			optional := false
 			for _, param := range overload.Parameters {
+				if optional && !param.Optional {
+					return "", fmt.Errorf("required parameter %s after optional argument in %s", param.Name, cmd.Name)
+				}
+				optional = param.Optional
 				index := param.Type & (protocol.CommandArgValid - 1)
 				var size int
 				switch {
@@ -85,6 +90,30 @@ func commandCatalog(p *packet.AvailableCommands) (string, error) {
 				if index >= uint32(size) {
 					return "", fmt.Errorf("invalid index %d for %s %s, table size %d", index, cmd.Name, param.Name, size)
 				}
+			}
+		}
+		if cmd.Name == "execute" {
+			var as, run bool
+			for _, overload := range cmd.Overloads {
+				args := overload.Parameters
+				if !overload.Chaining || len(args) < 2 || args[0].Name != "subcommand" || args[0].Type&protocol.CommandArgEnum == 0 {
+					continue
+				}
+				values := p.Enums[args[0].Type&(protocol.CommandArgValid-1)].ValueIndices
+				if len(values) != 1 {
+					continue
+				}
+				last := args[len(args)-1].Type
+				switch p.EnumValues[values[0]] {
+				case "as":
+					as = len(args) == 3 && last&protocol.CommandArgTypeChainedCommand != 0
+				case "run":
+					// BDS advertises Command as 0x5a on 2225 and 2259. The Go enum still uses 0x57.
+					run = last == protocol.CommandArgValid|0x5a
+				}
+			}
+			if !as || !run {
+				return "", fmt.Errorf("incomplete execute chain: as=%t run=%t", as, run)
 			}
 		}
 		slices.Sort(arity)
@@ -164,6 +193,24 @@ func observeOperator(c *minecraft.Conn, phase string) error {
 			digest, err := commandCatalog(p)
 			if err != nil {
 				return err
+			}
+			if commands {
+				for name, length := range map[string]int{"kill": 1, "gamemode": 2, "give": 3} {
+					found := false
+					for _, cmd := range p.Commands {
+						if cmd.Name == name {
+							for _, overload := range cmd.Overloads {
+								args := overload.Parameters
+								if len(args) >= length && args[length-1].Optional {
+									found = true
+								}
+							}
+						}
+					}
+					if !found {
+						return fmt.Errorf("missing follow-up argument for %s", name)
+					}
+				}
 			}
 			fmt.Printf("OP_CATALOG commands=%d gamemode=%t signature=%s\n", len(p.Commands), commands, digest)
 		case *packet.SetPlayerGameType:

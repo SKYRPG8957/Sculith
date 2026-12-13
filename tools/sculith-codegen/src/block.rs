@@ -1318,6 +1318,20 @@ pub fn build() -> TokenStream {
     let mut block_from_name_entries = Vec::new();
     let mut block_from_item_id_arms = Vec::new();
     let mut block_state_to_bedrock = Vec::new();
+    let updates = crate::content_update();
+    let mut java_fallbacks = Vec::new();
+    let mut legacy_states = Vec::new();
+    let mut legacy_hashes = std::collections::BTreeMap::new();
+    let state_ranges: std::collections::BTreeMap<_, _> = blocks_assets
+        .blocks
+        .iter()
+        .map(|block| {
+            (
+                block.name.clone(),
+                (block.states[0].id.0, block.states.len() as u16),
+            )
+        })
+        .collect();
     // Unmapped Java states fall back to Bedrock air.
     let air_be_network_id = *be_blocks
         .get("air")
@@ -1463,6 +1477,31 @@ pub fn build() -> TokenStream {
             #name_str => BlockId::#const_ident,
         });
 
+        let update = updates.get(name_str);
+        let fallback = update
+            .and_then(|entry| entry.legacy_block.as_ref())
+            .map(|name| state_ranges[name]);
+        if let Some(entry) = update {
+            assert_eq!(
+                entry.states.len(),
+                block.states.len(),
+                "{name_str} state count"
+            );
+        }
+        if let Some((base, count)) = fallback {
+            // Compatible blocks share property order. Extra leading properties repeat that order.
+            let (start, size) = state_ranges[name_str];
+            assert_eq!(size % count, 0, "{name_str} legacy state count");
+            let end = start + size - 1;
+            let mapping = if count == 1 {
+                quote!(#base)
+            } else if count == size {
+                quote!(#base + (id - #start))
+            } else {
+                quote!(#base + (id - #start) % #count)
+            };
+            java_fallbacks.push(quote!(#start..=#end => #mapping,));
+        }
         for (i, state) in block.states.iter().enumerate() {
             if state.has_random_ticks() {
                 let state_id = LitInt::new(&state.id.0.to_string(), Span::call_site());
@@ -1502,6 +1541,13 @@ pub fn build() -> TokenStream {
                 matched_be_id = be_variants.first().map_or(air_be_network_id, |(id, _)| *id);
             }
 
+            legacy_hashes.insert(state.id.0, matched_be_id);
+            if let Some(entry) = update {
+                matched_be_id = entry.states[i];
+                let legacy_id =
+                    fallback.map_or(state.id.0, |(base, count)| base + i as u16 % count);
+                legacy_states.push((matched_be_id, legacy_id));
+            }
             block_state_to_bedrock.push((state.id.0, matched_be_id));
             raw_id_from_state_id_array.push((state.id.0, quote! { BlockId::#const_ident }));
         }
@@ -1591,6 +1637,16 @@ pub fn build() -> TokenStream {
     let max_state_id = raw_id_from_state_id_ordered.len();
     let raw_id_from_state_id = quote! { #(#raw_id_from_state_id_ordered),* };
 
+    let mut replacements = std::collections::BTreeMap::new();
+    for (current, legacy_id) in legacy_states {
+        let legacy = legacy_hashes[&legacy_id];
+        if current != legacy {
+            replacements.entry(current).or_insert(legacy);
+        }
+    }
+    let bedrock_fallbacks = replacements
+        .iter()
+        .map(|(current, old)| quote!((#current, #old)));
     let max_index = block_state_to_bedrock
         .iter()
         .map(|(idx, _)| *idx)
@@ -1807,6 +1863,13 @@ pub fn build() -> TokenStream {
             }
 
             #[must_use]
+            pub fn legacy_bedrock_network_id(hash: u32) -> u32 {
+                const REPLACEMENTS: &[(u32, u32)] = &[#(#bedrock_fallbacks),*];
+                REPLACEMENTS.binary_search_by_key(&hash, |&(current, _)| current)
+                    .map_or(hash, |index| REPLACEMENTS[index].1)
+            }
+
+            #[must_use]
             pub const fn to_be_network_id(id: BlockStateId) -> u32 {
                 // SAFETY: BlockStateId < STATE_COUNT, see layout asserts.
                 unsafe { *lookup(Self::STATE_ID_TO_BEDROCK, id.as_u16()) }
@@ -1814,6 +1877,12 @@ pub fn build() -> TokenStream {
         }
 
         impl BlockStateId {
+            #[must_use]
+            pub const fn java_26_3_id(self) -> u16 {
+                let id = self.as_u16();
+                match id { #(#java_fallbacks)* _ => id }
+            }
+
             pub const AIR: Self = Block::AIR.default_state.id;
 
             pub(crate) const STATE_COUNT: u16 = mappings::BLOCK_STATES.len() as u16;

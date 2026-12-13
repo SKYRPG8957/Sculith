@@ -1955,6 +1955,16 @@ pub fn build() -> TokenStream {
         serde_json::from_str(&fs::read_to_string("../../assets/items.json").unwrap())
             .expect("Failed to parse items.json");
 
+    let java_fallbacks = crate::content_update()
+        .into_iter()
+        .filter_map(|(name, update)| {
+            let old = update.legacy?;
+            let id = items[&name].id;
+            let legacy_id = items[&old].id;
+            Some(quote!(#id => #legacy_id,))
+        })
+        .collect::<Vec<_>>();
+
     let be_item_components: BTreeMap<String, Option<NbtCompound>> = {
         let data = fs::read("../../assets/bedrock/item_components.nbt").unwrap();
         let mut cursor = Cursor::new(data);
@@ -2023,7 +2033,6 @@ pub fn build() -> TokenStream {
                 "magma_block" => "magma".into(),
                 "map" => "empty_map".into(),
                 "melon" => "melon_block".into(),
-                "music_disc_bounce" => "music_disc_13".into(),
                 "nether_brick" => "netherbrick".into(),
                 "nether_bricks" => "nether_brick".into(),
                 "nether_quartz_ore" => "quartz_ore".into(),
@@ -2045,6 +2054,8 @@ pub fn build() -> TokenStream {
                 "snow_block" => "snow".into(),
                 "spawner" => "mob_spawner".into(),
                 "stonecutter" => "stonecutter_block".into(),
+                "stone_slab" => "normal_stone_slab".into(),
+                "straw_bed" => "straw_bed".into(),
                 "stone_stairs" => "normal_stone_stairs".into(),
                 "terracotta" => "hardened_clay".into(),
                 "test_block" => "unknown".into(),
@@ -2052,7 +2063,6 @@ pub fn build() -> TokenStream {
                 "tipped_arrow" | "spectral_arrow" => "arrow".into(),
                 "waxed_copper_block" => "waxed_copper".into(),
                 "zombified_piglin_spawn_egg" => "zombie_pigman_spawn_egg".into(),
-                n if n.contains("sulfur") => "unknown".into(),
                 n => {
                     if n.ends_with("banner") {
                         "banner".into()
@@ -2294,6 +2304,7 @@ pub fn build() -> TokenStream {
     let all_bedrock_items_count_lit =
         LitInt::new(&all_bedrock_items.len().to_string(), Span::call_site());
 
+    let block_states = crate::bedrock_creative::block_states();
     for (java_name, mapping) in &be_item_remaps {
         let java_const_ident = format_ident!("{}", java_name.to_shouty_snake_case());
         let bedrock_const_ident = format_ident!(
@@ -2308,13 +2319,17 @@ pub fn build() -> TokenStream {
 
         let data_lit = LitInt::new(&mapping.data.to_string(), Span::call_site());
 
+        let block_state = block_states
+            .get(&(mapping.identifier.clone(), mapping.data))
+            .copied()
+            .unwrap_or_default();
         mapping_constants.extend(quote! {
             pub const #java_const_ident: Self = Self {
                 java_item: &Item::#java_const_ident,
 
                 bedrock_item: &BedrockItem::#bedrock_const_ident,
                 bedrock_data: #data_lit,
-                bedrock_block_state: 0
+                bedrock_block_state: #block_state
             };
         });
     }
@@ -2439,7 +2454,7 @@ pub fn build() -> TokenStream {
 
             pub bedrock_item: &'static BedrockItem,
             pub bedrock_data: u32,
-            pub bedrock_block_state: u16
+            pub bedrock_block_state: i32
         }
 
         impl Eq for JavaToBedrockItemMapping {}
@@ -2458,6 +2473,11 @@ pub fn build() -> TokenStream {
 
         impl Item {
             #constants
+
+            #[must_use]
+            pub const fn java_26_3_id(&self) -> u16 {
+                match self.id { #(#java_fallbacks)* _ => self.id }
+            }
 
             #[must_use]
             #[allow(deprecated)]

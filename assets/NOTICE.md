@@ -13,6 +13,7 @@ This repository contains data files, protocol mappings, and game assets necessar
 ---
 
 ### 2. Bedrock & Geyser Mappings
+* Bedrock 1.26.70 item and block data are adapted from [CloudburstMC/Data](https://github.com/CloudburstMC/Data/tree/1e0c2ffd2b6dc5f3c246dc2bd95733d5e06a75e3). Modifications include server-assigned IDs, creative entries, state ordering and fallback mappings. See [Apache License 2.0](bedrock/LICENSE-CLOUDBURST).
 * **Files**: `assets/bedrock/`
 * **Copyright**: © 2019-2026 GeyserMC (https://geysermc.org) and contributors.
 * **License**: MIT License (see `assets/bedrock/LICENSE-GEYSER`).

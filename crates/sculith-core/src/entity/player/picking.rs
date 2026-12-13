@@ -151,7 +151,7 @@ impl Player {
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .iter()
-                .map(NetworkItemStackDescriptor::from)
+                .map(|stack| client.inventory_stack(stack))
                 .collect();
             client.try_enqueue_client_packet(&CInventoryContent {
                 container_id: VarUInt(0),

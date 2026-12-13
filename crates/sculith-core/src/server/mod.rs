@@ -172,9 +172,9 @@ fn retain_dimension_strings(mut dimension: Dimension) -> Dimension {
 pub struct Server {
     pub basic_config: BasicConfiguration,
     pub content: Arc<crate::content::Content>,
-    pub(crate) creative_content: std::sync::OnceLock<
+    pub(crate) creative_content: [std::sync::OnceLock<
         sculith_protocol::bedrock::client::creative_content::CCreativeContentPayload,
-    >,
+    >; 2],
     pub advanced_config: AdvancedConfiguration,
     pub shared_resources: Option<Arc<crate::resource_pack::SharedResources>>,
     pub telemetry_config: TelemetryConfig,
@@ -556,7 +556,7 @@ impl Server {
             container_id: 0.into(),
             recipe_manager: Arc::new(recipe::RecipeManager::with_content(content.clone())),
             content,
-            creative_content: std::sync::OnceLock::new(),
+            creative_content: Default::default(),
             datapack_manager: Arc::new(crate::data::datapack::DatapackManager::new()),
             enchantment_manager: Arc::new(enchantment::EnchantmentManager::new()),
             map_id: level_info.load().map_id.into(),

@@ -2,15 +2,15 @@
 
 The source build accepts Bedrock **1.26.70 (2259)** and **1.26.63 (2225)** on one listener. Windows Alpha 4 predates the 2259 changes. The Java listener uses **26.3 (777)**. [Java 26.4 (778) and earlier releases](java-version-compatibility.md) connect through Velocity.
 
-Protocol clients joined a shared world on both Bedrock versions and Java. Automated checks cover terrain delivery, operator promotion and reconnects, first-join form responses and resource pack transfer. These checks cannot confirm how a game app renders the terrain, forms or packs, or how smoothly it runs. New 26.70 blocks, items and gameplay are outside this check.
+Protocol clients joined a shared world on both Bedrock versions and Java. Automated checks cover terrain delivery, operator promotion and reconnects, first-join form responses and resource pack transfer. These checks cannot confirm how a game app renders the terrain, forms or packs, or how smoothly it runs.
 
 Packet observers see the shared packet layout before per-client encoding. Plugins that need the negotiated Bedrock version should use the numeric protocol field. Older plugin version enums report `Unknown` for 2259.
 
 ## Gameplay and data
 
-The engine uses Java 26.3 gameplay registries. The Java 26.4 reports contain 25 additional block IDs, 28 additional item IDs and two additional entity types (`frostbite`, `ice_ball`). These sets overlap. Connecting with a newer client does not add those entries to the server.
+The full pack includes the Java 26.4 additions (28 items, including 25 blocks, plus the frostbite and ice ball entities). Bedrock 1.26.70 receives the new block states and creative entries. Bedrock 1.26.63 uses older block appearances. Java connections through protocol 777 see older equivalents for the new blocks, items and entities, including when connecting through Velocity. The new entities currently share the behavior of the stray and snowball.
 
-[Sculith Vanilla](../packs/sculith-vanilla/README.md) is an optional server-side `.scpack`. With `vanilla-modules=all` the current 161 entity types and 1,658 item IDs are available to the engine. Select individual modules for a smaller server. The catalogue includes internal IDs and does not measure implemented or tested behavior. Optional rules cover snowball knockback and mob immunity to freezing, poison and weakness. The tables below describe engine capabilities with the relevant content enabled.
+[Sculith Vanilla](../packs/sculith-vanilla/README.md) is an optional server-side `.scpack`. With `vanilla-modules=all` the current 163 entity types and 1,686 item IDs are available to the engine. Select individual modules for a smaller server. The catalogue includes internal IDs and does not measure implemented or tested behavior. Optional rules cover snowball knockback and mob immunity to freezing, poison and weakness. The tables below describe engine capabilities with the relevant content enabled.
 
 Saves follow each edition's profile UUID by default, even when the Microsoft account or display name is the same. On a server with direct authentication, both players can opt into [one shared save](player-links.md). The server keeps permissions and profile UUIDs separate. Using the shared save requires signing out of the other edition.
 

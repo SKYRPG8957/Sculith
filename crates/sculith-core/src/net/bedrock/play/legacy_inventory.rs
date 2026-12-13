@@ -14,10 +14,7 @@ use sculith_util::GameMode;
 
 use crate::{entity::player::Player, net::bedrock::BedrockClient};
 
-use super::{
-    item_stack_request::{SlotUpdate, build_stack_response, record_update},
-    player_inventory::matches_item_type_and_count,
-};
+use super::item_stack_request::{SlotUpdate, build_stack_response, record_update};
 
 fn queried_stack(player: &Player, container: u8, slot: u8) -> Option<(ContainerName, ItemStack)> {
     let name = match i32::from(container) {
@@ -96,7 +93,7 @@ impl BedrockClient {
                     if packet.actions.is_empty() {
                         true
                     } else if let Some(changes) =
-                        Self::apply_legacy_inventory_drop(player, &packet.actions)
+                        self.apply_legacy_inventory_drop(player, &packet.actions)
                     {
                         updates = changes;
                         true
@@ -188,7 +185,7 @@ impl BedrockClient {
             PlayerInventory::OFF_HAND_SLOT
         };
         let before = player.inventory.get_slot(index);
-        if !matches_item_type_and_count(held, &before) {
+        if !self.matches_item_type_and_count(held, &before) {
             return false;
         }
         let world = player.world();

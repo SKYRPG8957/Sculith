@@ -15,7 +15,7 @@ pub struct SnowBallItem;
 
 impl ItemMetadata for SnowBallItem {
     fn ids() -> Box<[u16]> {
-        [Item::SNOWBALL.id].into()
+        [Item::SNOWBALL.id, Item::ICE_BALL.id].into()
     }
 }
 
@@ -30,7 +30,7 @@ impl ItemBehaviour for SnowBallItem {
 
     fn normal_use_with_hand(
         &self,
-        _item: &Item,
+        item: &Item,
         player: &Player,
         yaw: f32,
         pitch: f32,
@@ -40,7 +40,7 @@ impl ItemBehaviour for SnowBallItem {
             sculith_util::Hand::Right => player.inventory.held_item(),
             sculith_util::Hand::Left => player.inventory.off_hand_item(),
         };
-        if stack.is_empty() || stack.item.id != Item::SNOWBALL.id {
+        if stack.is_empty() || stack.item.id != item.id {
             return;
         }
 
@@ -53,7 +53,12 @@ impl ItemBehaviour for SnowBallItem {
             THROW_SOUND_VOLUME,
             0.4 / (rng().random::<f32>() * 0.4 + 0.8),
         );
-        let entity = Entity::new(world.clone(), position, &EntityType::SNOWBALL);
+        let kind = if item.id == Item::ICE_BALL.id {
+            &EntityType::ICE_BALL
+        } else {
+            &EntityType::SNOWBALL
+        };
+        let entity = Entity::new(world.clone(), position, kind);
         let snowball = SnowballEntity::new_shot(entity, player.get_entity());
         snowball
             .thrown

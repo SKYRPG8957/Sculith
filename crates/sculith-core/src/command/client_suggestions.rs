@@ -655,12 +655,13 @@ fn build_chained_subcommand(
     let mut relationships: Vec<ChainedSubcommandRelationship> = Vec::new();
     for overload in overloads {
         overload.is_chaining = true;
-        let Some(first) = overload.parameter_data.first() else {
+        let Some(first) = overload.parameter_data.first_mut() else {
             continue;
         };
         let Some(enum_index) = bedrock_literal_enum_index(first, ctx) else {
             continue;
         };
+        first.name = "subcommand".into();
         // Literal parameters map to one fixed enum value. The chain table links
         // each subcommand name to that parameter's enum index.
         let enum_value = ctx.enums[enum_index as usize].values[0];
@@ -694,20 +695,34 @@ fn build_overloads_from_attached_nodes(
     }
 
     let mut overloads = Vec::new();
-    if is_root_executable {
-        overloads.push(OverloadData {
-            is_chaining: false,
-            parameter_data: Vec::new(),
-        });
-    }
     collect_overloads_from_attached(tree, child_ids, &[], &mut overloads, ctx);
-    if overloads.is_empty() {
-        overloads.push(OverloadData {
-            is_chaining: false,
-            parameter_data: Vec::new(),
-        });
+    if is_root_executable || overloads.is_empty() {
+        add_executable_prefix(&mut overloads, 0, Vec::new());
     }
     overloads
+}
+
+// Bedrock can stop completing at a shorter, already executable overload. Advertise
+// its continuations with optional tails, but never make a required suffix skippable.
+fn add_executable_prefix(overloads: &mut Vec<OverloadData>, start: usize, prefix: Vec<ParamData>) {
+    let mut covered = false;
+    for child in &mut overloads[start..] {
+        if let [next, rest @ ..] = &mut child.parameter_data[prefix.len()..]
+            && rest.iter().all(|arg| arg.is_optional)
+        {
+            next.is_optional = true;
+            covered = true;
+        }
+    }
+    if !covered {
+        overloads.insert(
+            start,
+            OverloadData {
+                is_chaining: false,
+                parameter_data: prefix,
+            },
+        );
+    }
 }
 
 fn collect_overloads_from_attached(
@@ -741,19 +756,12 @@ fn collect_overloads_from_attached(
         let redirect = node.redirect();
         let chains = redirect == Some(Redirection::Local(ctx.signature_id))
             && bedrock_literal_enum_index(&params[0], ctx).is_some();
-        if executable && !chains {
-            overloads.push(OverloadData {
-                is_chaining: false,
-                parameter_data: params.clone(),
-            });
-        }
-
         match redirect {
             Some(Redirection::Root) => {
                 params.push(ParamData {
                     name: "command".into(),
                     parse_symbol: arg_flags::ARG_FLAG_VALID | arg_types::ARG_TYPE_COMMAND,
-                    is_optional: false,
+                    is_optional: executable,
                     options: param_options::HAS_SEMANTIC_CONSTRAINT,
                 });
                 overloads.push(OverloadData {
@@ -778,7 +786,11 @@ fn collect_overloads_from_attached(
             }
             _ => {
                 let children: Vec<_> = node.children_ref().values().copied().collect();
+                let start = overloads.len();
                 collect_overloads_from_attached(tree, &children, &params, overloads, ctx);
+                if executable {
+                    add_executable_prefix(overloads, start, params);
+                }
             }
         }
     }
@@ -1095,16 +1107,13 @@ mod tests {
             if let [count] = rest {
                 assert_eq!(count.name, "count");
                 assert_eq!(count.parse_symbol, value | arg_types::ARG_TYPE_INT);
-                assert!(!count.is_optional);
+                assert!(count.is_optional);
             } else {
                 assert!(rest.is_empty());
             }
             assert!(shapes.insert((typed, rest.len())));
         }
-        assert_eq!(
-            shapes,
-            BTreeSet::from([(false, 0), (false, 1), (true, 0), (true, 1)])
-        );
+        assert_eq!(shapes, BTreeSet::from([(false, 1), (true, 1)]));
         assert_eq!(
             stock
                 .enum_data
@@ -1125,7 +1134,8 @@ mod tests {
             let [rotated, yaw, pitch, chain] = overload.parameter_data.as_slice() else {
                 return false;
             };
-            rotated.name == "rotated"
+            rotated.name == "subcommand"
+                && choices(stock, rotated.parse_symbol).contains("rotated")
                 && (yaw.name.as_str(), pitch.name.as_str()) == ("yaw", "pitch")
                 && [yaw, pitch].iter().all(|param| {
                     param.parse_symbol == relative_value && !param.is_optional && param.options == 0
@@ -1194,10 +1204,9 @@ mod tests {
             arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_CHAINED_COMMAND | chain_index;
         let mut axes_symbols = BTreeSet::new();
         for overload in execute.overloads.iter().filter(|overload| {
-            overload
-                .parameter_data
-                .first()
-                .is_some_and(|param| param.name == "align")
+            overload.parameter_data.first().is_some_and(|param| {
+                param.name == "subcommand" && choices(stock, param.parse_symbol).contains("align")
+            })
         }) {
             let [align, axes, chain] = overload.parameter_data.as_slice() else {
                 return Err(io::Error::other("expected align, axes and chained command"));
@@ -1557,7 +1566,7 @@ mod tests {
                 choices(stock, action.parse_symbol),
                 BTreeSet::from([action.name.as_str()])
             );
-            assert!(!criterion.is_optional);
+            assert!(criterion.is_optional);
             assert_eq!(criterion.options, 0);
             assert!(actual.insert((action.name.as_str(), criterion.parse_symbol)));
         }
@@ -1572,7 +1581,7 @@ mod tests {
             .enumerate()
             .find(|(_, data)| data.enum_name == ticking_area_completions::ENUM_NAME);
         assert_eq!(projected_catalog.is_some(), projected);
-        let forms = [("remove", false), ("preload", false), ("preload", true)];
+        let forms = [("remove", false), ("preload", true)];
         let mut expected = BTreeSet::from(forms.map(|(verb, value)| (verb, value, TEXT_PARAMETER)));
         if let Some((index, data)) = projected_catalog {
             assert!(data.enum_options.is_empty());
@@ -1592,6 +1601,7 @@ mod tests {
                 [] => {}
                 [value] => {
                     assert_eq!(value.name, "preload");
+                    assert!(value.is_optional);
                     assert_eq!(
                         choices(stock, value.parse_symbol),
                         BTreeSet::from(["false", "true"])
