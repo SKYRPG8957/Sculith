@@ -188,6 +188,7 @@ impl From<&ItemStack> for NetworkItemDescriptor {
 
 impl NetworkItemDescriptor {
     /// Map the view of a stack without changing the shared inventory or its identity.
+    #[must_use]
     pub fn for_protocol(stack: &ItemStack, legacy: bool) -> Self {
         if stack.is_empty() {
             Self::default()
@@ -408,6 +409,7 @@ impl PacketRead for NetworkItemStackDescriptor {
 }
 
 impl NetworkItemStackDescriptor {
+    #[must_use]
     pub fn for_protocol(stack: &ItemStack, legacy: bool) -> Self {
         Self::from_descriptor(
             &NetworkItemDescriptor::for_protocol(stack, legacy),

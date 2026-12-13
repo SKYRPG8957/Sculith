@@ -122,7 +122,10 @@ mod tests {
         let current = update(BlockState::to_be_network_id(
             Block::BRITTLE_ICE.default_state.id,
         ))?;
-        let older = update(BlockState::to_be_network_id(Block::ICE.default_state.id))?;
+        // The block fallback preserves age. Only the inventory uses the plain ice item.
+        let older = update(BlockState::to_be_network_id(
+            Block::FROSTED_ICE.default_state.id,
+        ))?;
         assert_eq!(legacy_block_update(&current).as_ref(), Some(&older));
         assert_eq!(encode_26_70(current.clone()), current);
         assert!(legacy_block_update(&older).is_none());

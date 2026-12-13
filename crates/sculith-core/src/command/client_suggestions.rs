@@ -1760,7 +1760,10 @@ mod tests {
             if condition.name != "score" {
                 continue;
             }
-            execute_actions.insert((action.name.as_str(), holder.parse_symbol));
+            assert_eq!(action.name, "subcommand");
+            let labels = choices(stock, action.parse_symbol);
+            assert_eq!(labels.len(), 1);
+            execute_actions.extend(labels.into_iter().map(|label| (label, holder.parse_symbol)));
             assert_eq!(holder.name, "target");
             assert_eq!(holder.options, 0);
             for source in rest.iter().filter(|param| param.name == "source") {
