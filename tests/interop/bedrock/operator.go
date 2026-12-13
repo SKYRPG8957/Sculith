@@ -12,30 +12,31 @@ import (
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
-// Exercise the shipped intro fixture, including the wrap from the first page to the last.
-func answerIntro(c *minecraft.Conn, form *packet.ModalFormRequest, stage int) error {
+// Bedrock sends action forms with typed elements. The plugin API's buttons
+// array is converted by CModalFormRequest::encode_plugin_form on the server.
+func introResponse(data []byte, stage int) ([]byte, error) {
 	pages := []int{1, 2, 1, 3}
 	choices := []string{"2", "0", "0", "1"}
 	var definition struct {
-		Type    string
-		Title   string
-		Buttons []struct{ Text string }
+		Type     string
+		Title    string
+		Elements []struct{ Type, Text string }
 	}
-	if err := json.Unmarshal(form.FormData, &definition); err != nil {
-		return err
+	if err := json.Unmarshal(data, &definition); err != nil {
+		return nil, err
 	}
-	if stage >= len(pages) || definition.Type != "form" || len(definition.Buttons) != 3 ||
+	if stage < 0 || stage >= len(pages) || definition.Type != "form" || len(definition.Elements) != 3 ||
 		!strings.Contains(definition.Title, fmt.Sprintf("%d/3", pages[stage])) {
-		return fmt.Errorf("unexpected intro page %q at stage %d", definition.Title, stage)
+		return nil, fmt.Errorf("unexpected intro %q type=%q elements=%d stage=%d",
+			definition.Title, definition.Type, len(definition.Elements), stage)
 	}
 	for index, label := range []string{"이전", "닫기", "다음"} {
-		if !strings.Contains(definition.Buttons[index].Text, label) {
-			return fmt.Errorf("unexpected intro button %d on %q", index, definition.Title)
+		button := definition.Elements[index]
+		if button.Type != "button" || !strings.Contains(button.Text, label) {
+			return nil, fmt.Errorf("unexpected intro button %d on %q", index, definition.Title)
 		}
 	}
-	return c.WritePacket(&packet.ModalFormResponse{
-		FormID: form.FormID, ResponseData: protocol.Option([]byte(choices[stage])),
-	})
+	return []byte(choices[stage]), nil
 }
 
 func observeOperator(c *minecraft.Conn, phase string) error {
@@ -60,10 +61,16 @@ func observeOperator(c *minecraft.Conn, phase string) error {
 		}
 		switch p := incoming.(type) {
 		case *packet.ModalFormRequest:
-			if !first || (forms > 0 && p.FormID <= lastForm) {
+			if !first || p.FormID < 1<<31 || p.FormID <= lastForm {
 				return fmt.Errorf("unexpected intro on %s, id=%d", phase, p.FormID)
 			}
-			if err := answerIntro(c, p, forms); err != nil {
+			response, err := introResponse(p.FormData, forms)
+			if err != nil {
+				return err
+			}
+			if err := c.WritePacket(&packet.ModalFormResponse{
+				FormID: p.FormID, ResponseData: protocol.Option(response),
+			}); err != nil {
 				return err
 			}
 			if err := c.Flush(); err != nil {

@@ -53,9 +53,9 @@ jobs:
       - name: Test Bedrock movement and arrow receipts on both protocols
         working-directory: tests/interop/bedrock
         run: |
-          go test -mod=readonly ./cmd/burst
+          go test -mod=readonly . ./cmd/burst
           cd protocol-2259
-          go test -mod=readonly ../cmd/burst
+          go test -mod=readonly .. ../cmd/burst
       - run: python3 -m unittest discover -s tests/interop -p test_world_ticks.py
       - run: python3 -m unittest discover -s tests/interop -p test_mixed_series.py
       - name: Check shared Java and Bedrock arrow receipts on a temporary server
