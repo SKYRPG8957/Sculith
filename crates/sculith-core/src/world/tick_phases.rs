@@ -3,9 +3,10 @@ use std::fs::File;
 use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{OnceLock, PoisonError, RwLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use crossbeam::queue::ArrayQueue;
 use uuid::Uuid;
 
 const CAPACITY: usize = 8192;
@@ -127,7 +128,8 @@ pub(super) struct Profile {
     tracker_output: Option<PathBuf>,
     player_output: Option<PathBuf>,
     prelude_output: Option<PathBuf>,
-    records: Mutex<Option<Vec<Record>>>,
+    // Producers share the read side. Only shutdown detaches the bounded queue.
+    records: RwLock<Option<ArrayQueue<Record>>>,
     ready_batches: AtomicUsize,
     dropped: AtomicUsize,
 }
@@ -153,22 +155,22 @@ impl Profile {
             tracker_output,
             player_output,
             prelude_output,
-            records: Mutex::new(Some(Vec::with_capacity(CAPACITY))),
+            records: RwLock::new(Some(ArrayQueue::new(CAPACITY))),
             ready_batches: AtomicUsize::new(0),
             dropped: AtomicUsize::new(0),
         }
     }
 
     fn push(&self, record: Record) {
-        // Tick and chunk delivery workers never wait for diagnostics or allocate here.
-        if let Ok(mut pending) = self.records.try_lock()
-            && let Some(records) = pending.as_mut()
-            && records.len() < CAPACITY
+        // Chunk delivery and world ticks often finish together. Give each
+        // producer its own queue slot without waiting for the file writer.
+        if let Ok(pending) = self.records.try_read()
+            && let Some(records) = pending.as_ref()
+            && records.push(record).is_ok()
         {
-            records.push(record);
-        } else {
-            self.dropped.fetch_add(1, Relaxed);
+            return;
         }
+        self.dropped.fetch_add(1, Relaxed);
     }
 
     pub(super) fn record_world(&self, sample: WorldTick) {
@@ -198,12 +200,13 @@ impl Profile {
     fn write(&self) -> io::Result<()> {
         let records = self
             .records
-            .lock()
+            .write()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
         let Some(records) = records else {
             return Ok(());
         };
+        let records: Vec<_> = records.into_iter().collect();
         let dropped = self.dropped.load(Relaxed);
         let mut output = BufWriter::new(File::create(&self.output)?);
         writeln!(
@@ -596,36 +599,85 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn busy_and_full_buffers_drop_samples() -> Result<(), &'static str> {
-        let profile = Profile::new(PathBuf::new(), None, None, None, None);
-        let row = || ReadyChunks {
+    fn ready(start: Instant, tick: u64) -> ReadyChunks {
+        ReadyChunks {
             world: Uuid::nil(),
-            tick: 0,
-            start: profile.anchor,
-            end: profile.anchor,
+            tick,
+            start,
+            end: start,
             snapshot: Duration::ZERO,
             chunks: 0,
             scanned: 0,
             matched: 0,
-        };
-        let mut locked = profile
-            .records
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        profile.record_ready(row());
-        let records = locked.as_mut().ok_or("capture is already closed")?;
-        assert!(records.is_empty());
-        records.resize_with(CAPACITY, || Record::Ready(row()));
-        drop(locked);
+        }
+    }
 
-        profile.record_ready(row());
-        let locked = profile
-            .records
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let records = locked.as_ref().ok_or("capture is already closed")?;
-        assert_eq!(records.len(), CAPACITY);
+    #[test]
+    fn concurrent_tick_samples_keep_their_order() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("concurrent.tsv");
+        let profile = Profile::new(path.clone(), None, None, None, None);
+        // Simulate a worker retaining its read guard while the other workers publish.
+        let pending = profile.records.read().map_err(|_| "capture poisoned")?;
+        std::thread::scope(|scope| {
+            let profile = &profile;
+            for lane in 0..8 {
+                scope.spawn(move || {
+                    for tick in (lane..1024).step_by(8) {
+                        let start = profile.anchor + Duration::from_millis(tick);
+                        if lane == 0 {
+                            profile.record_world(measured_world_tick(start, tick, false, false));
+                        } else {
+                            profile.record_ready(ready(start, tick));
+                        }
+                    }
+                });
+            }
+        });
+        drop(pending);
+        profile.write()?;
+        profile.write()?;
+        let text = std::fs::read_to_string(path)?;
+        let mut lines = text.lines();
+        let header = lines.next().ok_or("missing header")?;
+        assert_eq!(header, format!("meta\t1\t{}\t0\t32", profile.anchor_unix_ns));
+        let mut seen = [false; 1024];
+        let mut world_ticks = Vec::new();
+        for line in lines {
+            let mut fields = line.split('\t');
+            let kind = fields.next().ok_or("missing record kind")?;
+            let tick = fields.nth(1).ok_or("missing tick")?.parse::<usize>()?;
+            assert!(!seen[tick]);
+            seen[tick] = true;
+            if tick.is_multiple_of(8) {
+                assert_eq!(kind, "world");
+                world_ticks.push(tick);
+            } else {
+                assert_eq!(kind, "ready");
+            }
+        }
+        assert!(seen.into_iter().all(|present| present));
+        assert!(world_ticks.into_iter().eq((0..1024).step_by(8)));
+        Ok(())
+    }
+
+    #[test]
+    fn full_and_closed_buffers_count_drops() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("full.tsv");
+        let profile = Profile::new(path.clone(), None, None, None, None);
+        for _ in 0..CAPACITY {
+            profile.record_ready(ready(profile.anchor, 0));
+        }
+        assert_eq!(profile.dropped.load(Relaxed), 0);
+        profile.record_ready(ready(profile.anchor, 1));
+        profile.write()?;
+        let text = std::fs::read_to_string(path)?;
+        let mut lines = text.lines();
+        let header = lines.next().ok_or("missing header")?;
+        assert_eq!(header, format!("meta\t1\t{}\t1\t32", profile.anchor_unix_ns));
+        assert_eq!(lines.count(), CAPACITY);
+        profile.record_ready(ready(profile.anchor, 2));
         assert_eq!(profile.dropped.load(Relaxed), 2);
         Ok(())
     }

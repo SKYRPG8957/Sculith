@@ -106,6 +106,11 @@ as soon as the running step releases the world.
 
 Set `SCULITH_BENCH_TICK_PHASES=1` before starting the server to collect elapsed times for world tick preparation, entity tracking, visibility checks, and packet queuing. Clean shutdown writes the bounded samples to `tick-phases.tsv`. Set `SCULITH_BENCH_TICK_PHASES_OUTPUT` to choose the output path.
 
+The profiler reserves 8,192 slots at startup. World ticks and sampled chunk
+batches can publish concurrently. Field four in the `meta` row counts
+rejected records. A nonzero count invalidates the run. Repeat long
+measurements as separate runs to keep each capture within capacity.
+
 Set `SCULITH_BENCH_ENTITY_PHASES_OUTPUT` to a new path to also record detailed
 entity timings. Match the rows by world UUID and tick. The elapsed times are
 in nanoseconds for entity selection, regional assignment, island planning,
