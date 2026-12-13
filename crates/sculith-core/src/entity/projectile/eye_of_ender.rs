@@ -229,7 +229,7 @@ impl EntityBase for EyeOfEnder {
         );
         let mut data = Vec::new();
         if metadata
-            .write(&mut data, &sculith_data::packet::CURRENT_MC_VERSION)
+            .write(&mut data, &client.version.load().native_codec())
             .is_ok()
         {
             data.push(255);

@@ -923,15 +923,17 @@ impl ItemEntity {
         }
     }
 
-    pub(crate) fn java_item_spawn_metadata(&self, stack: ItemStack) -> Option<CSetEntityMetadata> {
+    pub(crate) fn java_item_spawn_metadata(
+        &self,
+        stack: ItemStack,
+        version: sculith_util::version::JavaMinecraftVersion,
+    ) -> Option<CSetEntityMetadata> {
         let metadata = Metadata::new(
             sculith_data::tracked_data::item::ITEM,
             ItemStackSerializer::from(stack),
         );
         let mut data = Vec::new();
-        metadata
-            .write(&mut data, &sculith_data::packet::CURRENT_MC_VERSION)
-            .ok()?;
+        metadata.write(&mut data, &version).ok()?;
         data.push(255);
         Some(CSetEntityMetadata::new(
             self.entity.entity_id.into(),
@@ -1212,7 +1214,8 @@ impl EntityBase for ItemEntity {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        if let Some(packet) = self.java_item_spawn_metadata(stack)
+        if let Some(packet) =
+            self.java_item_spawn_metadata(stack, client.version.load().native_codec())
             && let Ok(data) = client.serialize_packet(&packet)
         {
             client.try_enqueue_packet(data);

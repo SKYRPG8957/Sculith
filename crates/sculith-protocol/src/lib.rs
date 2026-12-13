@@ -115,6 +115,28 @@ pub struct SoundEvent {
     pub range: Option<f32>,
 }
 
+impl IdOr<SoundEvent> {
+    pub fn write_sound(
+        &self,
+        write: &mut impl ser::NetworkWriteExt,
+        version: JavaMinecraftVersion,
+    ) -> Result<(), ser::WritingError> {
+        if let Self::Id(id) = self {
+            if let Some(wire) = sculith_data::java::sound(*id, version) {
+                return write.write_var_int(&VarInt(i32::from(wire) + 1));
+            }
+            // 26.4 removed the empty sound from the registry. A direct event still has a name.
+            write.write_var_int(&VarInt(0))?;
+            write.write_string("minecraft:intentionally_empty")?;
+            return write.write_bool(false);
+        }
+        self.write(write, |w, event| {
+            w.write_string(&event.sound_name)?;
+            w.write_option(&event.range, |w, range| w.write_f32_be(*range))
+        })
+    }
+}
+
 type Aes128Cfb8Dec = cfb8::Decryptor<aes::Aes128>;
 
 pub struct StreamDecryptor<R: AsyncRead + Unpin> {

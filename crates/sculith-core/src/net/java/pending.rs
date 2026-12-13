@@ -90,6 +90,7 @@ pub struct PendingConnection {
     pub brand: Option<String>,
     pub packet_limiter: PacketRateLimiter,
     pub verify_token: Option<[u8; 4]>,
+    pub(super) negotiation: Option<super::login::key_exchange::Negotiation>,
     pub vine_challenge: Option<[u8; 16]>,
     pub velocity_message_id: Option<i32>,
     /// Whether a login was started. Used to reject a second `SLoginStart`, which
@@ -153,6 +154,7 @@ impl PendingConnection {
             login_started: false,
             login_success_sent: false,
             verify_token: None,
+            negotiation: None,
             vine_challenge: None,
             velocity_message_id: None,
             server,
@@ -294,12 +296,14 @@ impl PendingConnection {
         self.server.upgrade()
     }
 
-    /// Encoded as 26.3. `JavaConnectionPacketSentEvent` can rewrite it.
+    /// Encoded for the negotiated native protocol. `JavaConnectionPacketSentEvent` can rewrite it.
     pub async fn send_packet_now<P: ClientPacket>(&mut self, packet: &P) {
         let mut packet_buf = Vec::new();
-        if let Err(err) =
-            JavaClient::write_packet_for_version(packet, CURRENT_MC_VERSION, &mut packet_buf)
-        {
+        if let Err(err) = JavaClient::write_packet_for_version(
+            packet,
+            self.version.load().native_codec(),
+            &mut packet_buf,
+        ) {
             error!("Failed to write packet: {err:?}");
             return;
         }
@@ -324,7 +328,7 @@ impl PendingConnection {
         Some(framed.into())
     }
 
-    /// `JavaConnectionPacketSentEvent` with the 26.3 packet. `(None, extras)` when cancelled.
+    /// `JavaConnectionPacketSentEvent` with the native packet. `(None, extras)` when cancelled.
     async fn translate_outgoing(&self, packet_data: Bytes) -> (Option<Bytes>, Vec<Bytes>) {
         Self::translate_outgoing_for(
             self.translating_server(),
@@ -566,7 +570,7 @@ impl PendingConnection {
     ) -> Result<Option<PacketHandlerResult>, ReadingError> {
         debug!("Handling status group");
         let mut payload = &packet.payload[..];
-        let version = CURRENT_MC_VERSION;
+        let version = self.version.load().native_codec();
 
         match packet.id {
             id if id == sculith_protocol::java::server::status::SStatusRequest::to_id(version) => {
@@ -597,9 +601,10 @@ impl PendingConnection {
         server: &Arc<Server>,
         packet: &RawPacket,
     ) -> Result<Option<PacketHandlerResult>, ReadingError> {
+        use sculith_protocol::java::server::login::{SKeyExchange, SOptionsApplied};
         debug!("Handling login group");
         let mut payload = &packet.payload[..];
-        let version = CURRENT_MC_VERSION;
+        let version = self.version.load().native_codec();
 
         match packet.id {
             id if id == sculith_protocol::java::server::login::SLoginStart::to_id(version) => {
@@ -612,6 +617,16 @@ impl PendingConnection {
                         )?,
                     )
                     .await)
+            }
+            id if version == JavaMinecraftVersion::V_26_4 && id == SKeyExchange::to_id(version) => {
+                let key = SKeyExchange::read(&mut payload, &version)?;
+                Ok(self.handle_key_exchange(server, &key).await)
+            }
+            id if version == JavaMinecraftVersion::V_26_4
+                && id == SOptionsApplied::to_id(version) =>
+            {
+                SOptionsApplied::read(&mut payload, &version)?;
+                Ok(self.handle_options_applied(server).await)
             }
             id if id
                 == sculith_protocol::java::server::login::SEncryptionResponse::to_id(version) =>
@@ -669,7 +684,7 @@ impl PendingConnection {
     ) -> Result<Option<PacketHandlerResult>, ReadingError> {
         debug!("Handling config group");
         let mut payload = &packet.payload[..];
-        let version = CURRENT_MC_VERSION;
+        let version = self.version.load().native_codec();
 
         match packet.id {
             id if id == SClientInformationConfig::to_id(version) => {
@@ -707,7 +722,12 @@ impl PendingConnection {
             }
             id if id == SKnownPacks::to_id(version) => {
                 if matches!(self.configuration_stage, ConfigurationStage::KnownPacks) {
-                    self.handle_known_packs(server).await;
+                    let reply = SKnownPacks::read(&mut payload, &version)?;
+                    let core = version.native_codec().to_string();
+                    let knows_core = reply.known_packs.iter().any(|pack| {
+                        pack.namespace == "minecraft" && pack.id == "core" && pack.version == core
+                    });
+                    self.handle_known_packs(server, knows_core).await;
                 }
                 Ok(None)
             }

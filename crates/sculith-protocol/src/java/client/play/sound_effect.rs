@@ -48,10 +48,7 @@ impl ClientPacket for CSoundEffect {
         version: &JavaMinecraftVersion,
     ) -> Result<(), WritingError> {
         if *version >= JavaMinecraftVersion::V_1_19_3 {
-            crate::IdOr::<crate::SoundEvent>::write(&self.sound_event, &mut write, |w, e| {
-                w.write_string(&e.sound_name)?;
-                w.write_option(&e.range, |w2, r| w2.write_f32_be(*r))
-            })?;
+            self.sound_event.write_sound(&mut write, *version)?;
         } else if *version >= JavaMinecraftVersion::V_1_9 {
             let sound_id = match &self.sound_event {
                 IdOr::Id(id) => *id,

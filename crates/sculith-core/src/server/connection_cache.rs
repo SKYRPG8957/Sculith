@@ -111,6 +111,9 @@ impl CachedStatus {
             && let Some(version) = &mut response.version
         {
             version.protocol = client_protocol as u32;
+            version.name =
+                sculith_util::version::JavaMinecraftVersion::from_protocol(version.protocol)
+                    .to_string();
         }
 
         response

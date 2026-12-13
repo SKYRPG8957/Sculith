@@ -189,6 +189,8 @@ serde_json = { version = "1.0", default-features = false, features = ["std"] }
 
 tempfile = { version = "3.27.0", default-features = false }
 proc-macro-error2 = { version = "2", default-features = false }
+ring = { version = "0.17.14", default-features = false, features = ["alloc", "dev_urandom_fallback"] }
+data-encoding = "2.11"
 aes = { version = "0.9", default-features = false }
 base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 bitflags = { version = "2.13.2", default-features = false, features = ["std"] }

@@ -41,6 +41,10 @@ def read_nbt(fields, tag=None):
         length, = struct.unpack(">H", fields.take(2))
         text = fields.take(length).replace(b"\xc0\x80", b"\0").decode("utf-8", "surrogatepass")
         return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le")
+    if tag in (7, 11, 12):
+        count, = struct.unpack(">i", fields.take(4))
+        assert 0 <= count <= LIMIT
+        return fields.take(count * {7: 1, 11: 4, 12: 8}[tag])
     if tag == 9:
         child = fields.take(1)[0]
         count, = struct.unpack(">i", fields.take(4))
@@ -99,18 +103,27 @@ class Fields:
 
 
 class Java:
-    def __init__(self, port, name="ResourceJava", *, view_distance=2):
+    def __init__(self, port, name="ResourceJava", *, view_distance=2, protocol=777):
         self.socket = socket.create_connection(("127.0.0.1", port), timeout=10)
         self.socket.settimeout(40)
         self.compression = None
-        self.send(0, varint(777) + string("127.0.0.1") + struct.pack(">H", port) + varint(2))
+        assert protocol in (777, 778)
+        threshold = None
+        self.send(0, varint(protocol) + string("127.0.0.1") + struct.pack(">H", port) + varint(2))
         self.send(0, string(name) + uuid.UUID(int=0).bytes)
         for _ in range(10):
             id_, data = self.receive()
             if id_ == 3:
-                self.compression = data.vi()
+                threshold = data.vi()
+                if protocol == 777:
+                    self.compression = threshold
+            elif id_ == 6 and protocol == 778:
+                assert data.rest() == b"\x02" and threshold is not None
+                self.send(5)
+                self.compression = threshold
             elif id_ == 2:
                 self.send(3)
+                self.compression = threshold
                 self.send(0, string("en_us") + bytes([view_distance, 0, 1, 127, 1, 0, 1, 0]))
                 return
             else:

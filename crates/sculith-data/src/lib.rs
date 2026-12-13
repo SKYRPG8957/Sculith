@@ -33,6 +33,12 @@ pub mod item_stack;
 #[path = "generated/packet.rs"]
 pub mod packet;
 
+pub mod java;
+
+#[rustfmt::skip]
+#[path = "generated/java_ids.rs"]
+mod java_ids;
+
 #[cfg(feature = "packet")]
 #[rustfmt::skip]
 #[path = "generated/bedrock_packet.rs"]
@@ -52,6 +58,9 @@ pub mod translation;
 #[rustfmt::skip]
 #[path = "generated/registry.rs"]
 pub mod registry;
+
+#[cfg(feature = "registry")]
+pub mod java_network;
 
 #[cfg(feature = "screen")]
 #[rustfmt::skip]

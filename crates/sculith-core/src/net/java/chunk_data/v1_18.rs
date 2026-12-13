@@ -95,7 +95,7 @@ pub fn write_chunk_data(
                 blocks_and_biomes_buf.write_i16_be(liquid_count)?;
             }
 
-            let block_network = block_palette.convert_network();
+            let block_network = block_palette.convert_java_network(*version);
             blocks_and_biomes_buf.write_u8(block_network.bits_per_entry)?;
 
             match block_network.palette {

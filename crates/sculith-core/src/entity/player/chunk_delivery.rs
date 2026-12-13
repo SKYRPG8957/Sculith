@@ -3,8 +3,6 @@ use std::sync::{
     atomic::Ordering::{Acquire, Relaxed},
 };
 
-use sculith_data::packet::CURRENT_MC_VERSION;
-
 use crate::{
     entity::EntityBase,
     net::{
@@ -81,7 +79,7 @@ impl Player {
 
     fn tick_java_chunk_delivery(&self, world: &Arc<World>, client: &JavaClient, server: &Server) {
         let version = client.version.load();
-        let budgeted = version == CURRENT_MC_VERSION
+        let budgeted = version.is_native()
             && !server.plugin_manager.has_handlers::<ChunkSend>()
             && !server.plugin_manager.has_handlers::<PacketSentEvent>();
         if budgeted && client.terrain_queue_room() == 0 {
@@ -125,9 +123,11 @@ impl Player {
             }
             _ => Vec::new(),
         };
-        let Some(encoded) =
-            ChunkSender::encode_current_batch_shared(&batch, &world.encoded_chunk_cache, current)
-        else {
+        let Some(encoded) = ChunkSender::encode_current_batch_shared(
+            &batch,
+            world.encoded_chunk_cache.get(version),
+            current,
+        ) else {
             return;
         };
         let current_world = || Arc::ptr_eq(&self.world(), world);

@@ -79,6 +79,7 @@ pub enum JavaMinecraftVersion {
     V_26_2,
     /// 26.3: Wilderness Bound
     V_26_3,
+    V_26_4,
 }
 
 impl JavaMinecraftVersion {
@@ -140,6 +141,7 @@ impl JavaMinecraftVersion {
             Self::V_26_1 => format_ident!("v26_1"),
             Self::V_26_2 => format_ident!("v26_2"),
             Self::V_26_3 => format_ident!("v26_3"),
+            Self::V_26_4 => format_ident!("v26_4"),
         }
     }
 }
@@ -200,6 +202,7 @@ impl ToTokens for JavaMinecraftVersion {
             Self::V_26_1 => quote! { sculith_util::version::JavaMinecraftVersion::V_26_1 },
             Self::V_26_2 => quote! { sculith_util::version::JavaMinecraftVersion::V_26_2 },
             Self::V_26_3 => quote! { sculith_util::version::JavaMinecraftVersion::V_26_3 },
+            Self::V_26_4 => quote! { sculith_util::version::JavaMinecraftVersion::V_26_4 },
         });
     }
 }

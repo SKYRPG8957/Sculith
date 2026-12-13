@@ -20,6 +20,10 @@ impl PendingConnection {
                 .await;
             return Some(PacketHandlerResult::Stop);
         }
+        let compression = &server.advanced_config.networking.java.compression;
+        if self.version.load() == JavaMinecraftVersion::V_26_4 && compression.enabled {
+            self.set_compression(&compression.info);
+        }
         self.connection_state.store(ConnectionState::Config);
         self.send_packet_now(&server.get_branding()).await;
 
@@ -155,14 +159,14 @@ impl PendingConnection {
         } else {
             let features = server.get_enabled_features();
             self.send_packet_now(&CFeatureFlags::new(&features)).await;
-            self.handle_known_packs(server).await;
+            self.handle_known_packs(server, false).await;
         }
     }
 
     pub async fn send_known_packs(&mut self, server: &Server) {
         let features = server.get_enabled_features();
         self.send_packet_now(&CFeatureFlags::new(&features)).await;
-        let version_str = CURRENT_MC_VERSION.to_string();
+        let version_str = self.version.load().native_codec().to_string();
         let loaded_packs = server.datapack_manager.get_loaded_packs();
         let known_packs = server.get_known_packs(&version_str, &loaded_packs);
         self.send_packet_now(&CKnownPacks::new(&known_packs)).await;

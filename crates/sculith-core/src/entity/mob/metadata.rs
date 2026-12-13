@@ -1,11 +1,11 @@
+use crate::entity::synched_entity_data::PublishedMetadata;
 use sculith_data::dye_color::DyeColor;
-use sculith_data::packet::CURRENT_MC_VERSION;
 use sculith_data::tracked_data::{self, TrackedData};
 use sculith_protocol::VarInt;
 use sculith_protocol::bedrock::client::set_actor_data::{
     MetadataValue, SyncedActorDataList, entity_data_flag, entity_data_key,
 };
-use sculith_protocol::java::client::play::{CSetEntityMetadata, Metadata};
+use sculith_protocol::java::client::play::Metadata;
 use sculith_util::version::JavaMinecraftVersion;
 
 use crate::entity::Entity;
@@ -432,8 +432,9 @@ impl MobMetadata {
         if !self.bedrock_data.0.is_empty() {
             entity.send_bedrock_actor_data(&self.bedrock_data);
         }
-        if let Some(java_bytes) = self.to_java_spawn_metadata(CURRENT_MC_VERSION) {
-            let meta_packet = CSetEntityMetadata::new(entity.entity_id.into(), java_bytes);
+        if let Some(meta_packet) = PublishedMetadata::encode(entity.entity_id, |version| {
+            self.to_java_spawn_metadata(version)
+        }) {
             entity
                 .world
                 .load()

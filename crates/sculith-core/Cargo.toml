@@ -72,6 +72,8 @@ rustls.workspace = true
 sha1.workspace = true
 
 # velocity en
+ring.workspace = true
+data-encoding.workspace = true
 hmac.workspace = true
 sha2.workspace = true
 

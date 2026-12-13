@@ -149,6 +149,9 @@ jobs:
             tail -n 40 "$RUNNER_TEMP/flat/prepare.log"
             exit 1
           }
+      - name: Join with both native Java versions and negotiate registry data
+        timeout-minutes: 4
+        run: python3 tests/interop/java_native.py target/release/sculith
       - name: Run six waves and three sustained loads per profile
         timeout-minutes: 90
         run: |

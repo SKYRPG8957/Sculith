@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{PoisonError, RwLock};
 
+#[cfg(test)]
 use sculith_data::packet::CURRENT_MC_VERSION;
 use sculith_util::version::JavaMinecraftVersion;
 
@@ -56,20 +57,20 @@ impl JavaVersions {
         guard.values().any(|set| set.contains(&version))
     }
 
-    /// Checks if a client version is admitted by either the server's current version
+    /// Checks if a client version is admitted by either the native codecs
     /// or any loaded translation plugin.
     #[must_use]
     pub fn admits(&self, version: JavaMinecraftVersion) -> bool {
         if version == JavaMinecraftVersion::Unknown {
             return false;
         }
-        if version == CURRENT_MC_VERSION {
+        if version.is_native() {
             return true;
         }
         self.is_registered(version)
     }
 
-    /// Checks if a client protocol number is admitted by either the server's current version
+    /// Checks if a client protocol number is admitted by either the native codecs
     /// or any loaded translation plugin.
     #[must_use]
     pub fn admits_protocol(&self, protocol: u32) -> bool {
@@ -96,6 +97,9 @@ mod tests {
     fn admits_current_mc_version() {
         let registry = JavaVersions::new();
         assert!(registry.admits(CURRENT_MC_VERSION));
+        assert!(registry.admits_protocol(777));
+        assert!(registry.admits_protocol(778));
+        assert!(!registry.admits_protocol(779));
         assert!(registry.admits_protocol(CURRENT_MC_VERSION.protocol_version() as u32));
     }
 
@@ -124,6 +128,9 @@ mod tests {
         assert!(!registry.admits(JavaMinecraftVersion::V_1_20_2));
         assert!(!registry.admits(JavaMinecraftVersion::V_1_8));
         assert!(registry.admits(CURRENT_MC_VERSION));
+        assert!(registry.admits_protocol(777));
+        assert!(registry.admits_protocol(778));
+        assert!(!registry.admits_protocol(779));
     }
 
     #[test]

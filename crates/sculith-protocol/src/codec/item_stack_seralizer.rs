@@ -49,14 +49,14 @@ fn serialize_item_stack_with_id(
 
             for (id, data) in &stack.patch {
                 if let Some(data) = data {
-                    write.put_var_int(&VarInt(i32::from(id.to_id())))?;
+                    write.put_var_int(&VarInt(i32::from(id.java_id(version))))?;
                     serialize(*id, data.as_ref(), write)?;
                 }
             }
 
             for (id, data) in &stack.patch {
                 if data.is_none() {
-                    write.put_var_int(&VarInt(i32::from(id.to_id())))?;
+                    write.put_var_int(&VarInt(i32::from(id.java_id(version))))?;
                 }
             }
 
@@ -114,7 +114,7 @@ fn serialize_length_prefixed_item_stack_with_id(
 
             for (id, data) in &stack.patch {
                 if let Some(data) = data {
-                    write.put_var_int(&VarInt(i32::from(id.to_id())))?;
+                    write.put_var_int(&VarInt(i32::from(id.java_id(version))))?;
                     let mut comp_buf = Vec::new();
                     serialize(*id, data.as_ref(), &mut comp_buf)?;
                     write.put_var_int(&VarInt::from(comp_buf.len() as i32))?;
@@ -124,7 +124,7 @@ fn serialize_length_prefixed_item_stack_with_id(
 
             for (id, data) in &stack.patch {
                 if data.is_none() {
-                    write.put_var_int(&VarInt(i32::from(id.to_id())))?;
+                    write.put_var_int(&VarInt(i32::from(id.java_id(version))))?;
                 }
             }
 
@@ -138,7 +138,7 @@ fn serialize_length_prefixed_item_stack_with_id(
 fn serialize_item_cost_with_id(
     stack: &ItemStack,
     item_id: u16,
-    _version: JavaMinecraftVersion,
+    version: JavaMinecraftVersion,
     write: &mut impl NetworkWriteExt,
 ) -> Result<(), WritingError> {
     let component_count = stack
@@ -154,19 +154,22 @@ fn serialize_item_cost_with_id(
     write.put_var_int(&VarInt(component_count))?;
     for (id, data) in &stack.patch {
         if let Some(data) = data {
-            write.put_var_int(&VarInt(i32::from(id.to_id())))?;
+            write.put_var_int(&VarInt(i32::from(id.java_id(version))))?;
             serialize(*id, data.as_ref(), write)?;
         }
     }
     Ok(())
 }
 
-fn read_component_id(read: &mut impl NetworkReadExt) -> Result<DataComponent, ReadingError> {
+fn read_component_id(
+    read: &mut impl NetworkReadExt,
+    version: JavaMinecraftVersion,
+) -> Result<DataComponent, ReadingError> {
     let id_val = read.get_var_int()?.0;
     let id_u8 = id_val
         .try_into()
         .map_err(|_| ReadingError::Message(format!("Invalid component ID: {id_val}")))?;
-    DataComponent::try_from_id(id_u8)
+    DataComponent::from_java_id(id_u8, version)
         .ok_or_else(|| ReadingError::Message(format!("Unknown component ID: {id_val}")))
 }
 
@@ -228,8 +231,9 @@ fn decode_component(
 
 fn read_length_prefixed_component(
     read: &mut impl NetworkReadExt,
+    version: JavaMinecraftVersion,
 ) -> Result<(DataComponent, Box<dyn DataComponentImpl>), ReadingError> {
-    let id = read_component_id(read)?;
+    let id = read_component_id(read, version)?;
     let byte_len = read.get_var_int()?.0;
     let byte_len: usize = byte_len
         .try_into()
@@ -255,6 +259,13 @@ fn read_length_prefixed_component(
 impl ItemStackSerializer<'_> {
     pub fn read(
         read: &mut impl NetworkReadExt,
+    ) -> Result<ItemStackSerializer<'static>, ReadingError> {
+        Self::read_stack(read, JavaMinecraftVersion::V_26_3)
+    }
+
+    fn read_stack(
+        read: &mut impl NetworkReadExt,
+        version: JavaMinecraftVersion,
     ) -> Result<ItemStackSerializer<'static>, ReadingError> {
         const MAX_COMPONENTS: i32 = 256;
 
@@ -284,9 +295,7 @@ impl ItemStackSerializer<'_> {
         let mut patch = Vec::with_capacity((num_to_add + num_to_remove) as usize);
 
         for _ in 0..num_to_add {
-            let id_val = read.get_var_int()?.0;
-            let id = DataComponent::try_from_id(id_val as u8)
-                .ok_or_else(|| ReadingError::Message(format!("Unknown component ID: {id_val}")))?;
+            let id = read_component_id(read, version)?;
 
             let component_impl = if id == DataComponent::CustomData {
                 CustomDataImpl::deserialize(read)?.to_dyn()
@@ -297,9 +306,7 @@ impl ItemStackSerializer<'_> {
         }
 
         for _ in 0..num_to_remove {
-            let id_val = read.get_var_int()?.0;
-            let id = DataComponent::try_from_id(id_val as u8)
-                .ok_or_else(|| ReadingError::Message("Unknown component ID".into()))?;
+            let id = read_component_id(read, version)?;
             patch.push((id, None));
         }
 
@@ -311,7 +318,7 @@ impl ItemStackSerializer<'_> {
         Ok(ItemStackSerializer(Cow::Owned(
             ItemStack::new_with_component(
                 item_count.0 as u8,
-                Item::from_id(item_id_u16).unwrap_or(&Item::AIR),
+                Item::from_java_id(item_id_u16, version).unwrap_or(&Item::AIR),
                 patch,
             ),
         )))
@@ -322,7 +329,7 @@ impl ItemStackSerializer<'_> {
         version: &JavaMinecraftVersion,
     ) -> Result<ItemStackSerializer<'static>, ReadingError> {
         if *version >= JavaMinecraftVersion::V_1_20_5 {
-            let serializer = Self::read(read)?;
+            let serializer = Self::read_stack(read, *version)?;
             if *version < JavaMinecraftVersion::V_26_3 {
                 Ok(ItemStackSerializer(Cow::Owned(
                     serializer.to_stack_for_version(version),
@@ -376,7 +383,7 @@ impl ItemStackSerializer<'_> {
         version: &JavaMinecraftVersion,
     ) -> Result<ItemStackSerializer<'static>, ReadingError> {
         if *version >= JavaMinecraftVersion::V_1_21_5 {
-            Self::read_length_prefixed_optional(read)
+            Self::read_prefixed(read, *version)
         } else {
             Self::read_with_version(read, version)
         }
@@ -408,10 +415,11 @@ impl ItemStackSerializer<'_> {
 
     pub fn read_template0(
         read: &mut impl NetworkReadExt,
-        _version: &JavaMinecraftVersion,
+        version: &JavaMinecraftVersion,
     ) -> Result<ItemStackSerializer<'static>, ReadingError> {
         const MAX_COMPONENTS: i32 = 256;
 
+        let version = *version;
         let raw_item_id = read.get_var_int()?;
         let item_count = read.get_var_int()?;
 
@@ -419,7 +427,7 @@ impl ItemStackSerializer<'_> {
             .0
             .try_into()
             .map_err(|_| ReadingError::Message("Invalid item id!".into()))?;
-        let item = Item::from_id(item_id_u16).unwrap_or(&Item::AIR);
+        let item = Item::from_java_id(item_id_u16, version).unwrap_or(&Item::AIR);
 
         let num_to_add = read.get_var_int()?.0;
         let num_to_remove = read.get_var_int()?.0;
@@ -441,9 +449,7 @@ impl ItemStackSerializer<'_> {
         let mut patch = Vec::with_capacity(total_components as usize);
 
         for _ in 0..num_to_add {
-            let id_val = read.get_var_int()?.0;
-            let id = DataComponent::try_from_id(id_val as u8)
-                .ok_or_else(|| ReadingError::Message(format!("Unknown component ID: {id_val}")))?;
+            let id = read_component_id(read, version)?;
 
             let component_impl = if id == DataComponent::CustomData {
                 CustomDataImpl::deserialize(read)?.to_dyn()
@@ -454,9 +460,7 @@ impl ItemStackSerializer<'_> {
         }
 
         for _ in 0..num_to_remove {
-            let id_val = read.get_var_int()?.0;
-            let id = DataComponent::try_from_id(id_val as u8)
-                .ok_or_else(|| ReadingError::Message("Unknown component ID".into()))?;
+            let id = read_component_id(read, version)?;
             patch.push((id, None));
         }
 
@@ -481,6 +485,13 @@ impl ItemStackSerializer<'_> {
 
     pub fn read_length_prefixed_optional(
         read: &mut impl NetworkReadExt,
+    ) -> Result<ItemStackSerializer<'static>, ReadingError> {
+        Self::read_prefixed(read, JavaMinecraftVersion::V_26_3)
+    }
+
+    fn read_prefixed(
+        read: &mut impl NetworkReadExt,
+        version: JavaMinecraftVersion,
     ) -> Result<ItemStackSerializer<'static>, ReadingError> {
         const MAX_COMPONENTS: i32 = 256;
 
@@ -514,12 +525,12 @@ impl ItemStackSerializer<'_> {
         let mut patch = Vec::with_capacity(total_components as usize);
 
         for _ in 0..num_to_add {
-            let (id, component_impl) = read_length_prefixed_component(read)?;
+            let (id, component_impl) = read_length_prefixed_component(read, version)?;
             patch.push((id, Some(component_impl)));
         }
 
         for _ in 0..num_to_remove {
-            patch.push((read_component_id(read)?, None));
+            patch.push((read_component_id(read, version)?, None));
         }
 
         let item_id_u16 = item_id
@@ -530,7 +541,7 @@ impl ItemStackSerializer<'_> {
         Ok(ItemStackSerializer(Cow::Owned(
             ItemStack::new_with_component(
                 item_count_u8,
-                Item::from_id(item_id_u16).unwrap_or(&Item::AIR),
+                Item::from_java_id(item_id_u16, version).unwrap_or(&Item::AIR),
                 patch,
             ),
         )))
@@ -541,7 +552,12 @@ impl ItemStackSerializer<'_> {
         write: &mut impl NetworkWriteExt,
         version: &JavaMinecraftVersion,
     ) -> Result<(), WritingError> {
-        serialize_item_stack_with_id(self.0.as_ref(), self.0.item.java_26_3_id(), *version, write)
+        serialize_item_stack_with_id(
+            self.0.as_ref(),
+            self.0.item.java_id(*version),
+            *version,
+            write,
+        )
     }
 
     pub fn write_length_prefixed_with_version(
@@ -551,7 +567,7 @@ impl ItemStackSerializer<'_> {
     ) -> Result<(), WritingError> {
         serialize_length_prefixed_item_stack_with_id(
             self.0.as_ref(),
-            self.0.item.java_26_3_id(),
+            self.0.item.java_id(*version),
             *version,
             write,
         )
@@ -562,7 +578,12 @@ impl ItemStackSerializer<'_> {
         write: &mut impl NetworkWriteExt,
         version: &JavaMinecraftVersion,
     ) -> Result<(), WritingError> {
-        serialize_item_cost_with_id(self.0.as_ref(), self.0.item.java_26_3_id(), *version, write)
+        serialize_item_cost_with_id(
+            self.0.as_ref(),
+            self.0.item.java_id(*version),
+            *version,
+            write,
+        )
     }
 
     pub fn write_untrusted_with_version(
@@ -607,7 +628,7 @@ impl ItemStackSerializer<'_> {
     pub fn write_template0(
         &self,
         write: &mut impl NetworkWriteExt,
-        _version: &JavaMinecraftVersion,
+        version: &JavaMinecraftVersion,
     ) -> Result<(), WritingError> {
         if self.0.is_empty() {
             return Err(WritingError::Message(
@@ -615,21 +636,21 @@ impl ItemStackSerializer<'_> {
             ));
         }
         let (to_add, to_remove) = item_component_counts(self.0.as_ref());
-        write.put_var_int(&VarInt::from(self.0.item.java_26_3_id()))?;
+        write.put_var_int(&VarInt::from(self.0.item.java_id(*version)))?;
         write.put_var_int(&VarInt::from(self.0.item_count))?;
         write.put_var_int(&VarInt::from(to_add))?;
         write.put_var_int(&VarInt::from(to_remove))?;
 
         for (id, data) in &self.0.patch {
             if let Some(data) = data {
-                write.put_var_int(&VarInt(i32::from(id.to_id())))?;
+                write.put_var_int(&VarInt(i32::from(id.java_id(*version))))?;
                 serialize(*id, data.as_ref(), write)?;
             }
         }
 
         for (id, data) in &self.0.patch {
             if data.is_none() {
-                write.put_var_int(&VarInt(i32::from(id.to_id())))?;
+                write.put_var_int(&VarInt(i32::from(id.java_id(*version))))?;
             }
         }
 
@@ -712,6 +733,7 @@ impl ItemComponentHash {
 
 #[derive(Debug, Clone)]
 pub struct ItemStackHash {
+    pub version: JavaMinecraftVersion,
     item_id: VarInt,
     count: VarInt,
     components: ItemComponentHash,
@@ -722,6 +744,13 @@ pub struct OptionalItemStackHash(pub Option<ItemStackHash>);
 
 impl OptionalItemStackHash {
     pub fn read(read: &mut impl NetworkReadExt) -> Result<Self, ReadingError> {
+        Self::read_with_version(read, JavaMinecraftVersion::V_26_3)
+    }
+
+    pub fn read_with_version(
+        read: &mut impl NetworkReadExt,
+        version: JavaMinecraftVersion,
+    ) -> Result<Self, ReadingError> {
         let is_some = read.get_bool()?;
         if is_some {
             let item_id = read.get_var_int()?;
@@ -729,6 +758,7 @@ impl OptionalItemStackHash {
             let components = ItemComponentHash::read(read)?;
 
             Ok(Self(Some(ItemStackHash {
+                version,
                 item_id,
                 count,
                 components,
@@ -753,7 +783,7 @@ impl OptionalItemStackHash {
     #[must_use]
     pub fn hash_equals(&self, other: &ItemStack) -> bool {
         if let Some(hash) = &self.0 {
-            if hash.item_id != other.item.java_26_3_id().into()
+            if hash.item_id != other.item.java_id(hash.version).into()
                 || hash.count != other.item_count.into()
             {
                 return false;
@@ -779,9 +809,9 @@ impl OptionalItemStackHash {
             for (other_id, data) in &other.patch {
                 if let Some(data) = data {
                     let checksum = data.get_hash();
-                    for (id, hash) in &hash.components.added {
-                        if id == &VarInt::from(other_id.to_id()) {
-                            if hash == &checksum {
+                    for (id, received) in &hash.components.added {
+                        if id == &VarInt::from(other_id.java_id(hash.version)) {
+                            if received == &checksum {
                                 break;
                             }
                             return false;
@@ -790,7 +820,7 @@ impl OptionalItemStackHash {
                 } else if !hash
                     .components
                     .removed
-                    .contains(&VarInt::from(other_id.to_id()))
+                    .contains(&VarInt::from(other_id.java_id(hash.version)))
                 {
                     return false;
                 }

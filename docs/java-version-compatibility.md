@@ -1,8 +1,14 @@
 # Java version compatibility
 
-Sculith's built-in Java listener uses **26.3 (777)**. Bedrock connects directly to Sculith on its own port.
+The source build accepts unmodified **Java 26.4 (778)** and **26.3 (777)** on the same TCP port. Enable `java-enabled=true` in `server.properties` and connect to the Java port, normally 25565. Bedrock uses its own port. Both listeners use the same world.
 
-## Java 26.4
+## Direct connections
+
+Each client gets its own packet IDs, login sequence, synchronized registries, tags, chunks, commands, item IDs and entity metadata. The server keeps a stable inventory and world format. The Sculith Vanilla pack enables new content. A 26.3 client sees alternate items and block appearances when it lacks a 26.4 entry. Joining through a proxy pinned to 777 has the same limitation.
+
+If a 26.4 client disconnects, run `sculith --build-revision` in the server folder and check which port the player used. An Alpha 5 executable still requires the proxy described below. Keep online authentication enabled on public servers.
+
+## Java 26.4 through a 777 backend
 
 For **26.4 (778)**, install Java 25, [Velocity 4.4.0 build 1](https://fill-data.papermc.io/v1/objects/4a0961a649e969fb900b34402d4433dc8dc6e76b17f3b0b8e6c6f984e421c7ea/velocity-4.4.0-1.jar) and [ViaVersion 5.13.0](https://github.com/ViaVersion/ViaVersion/releases/tag/5.13.0). Save the proxy as `velocity.jar` and put one ViaVersion JAR in its `plugins` folder. Follow the forwarding setup below and keep the backend protocol at **777**. Launch Sculith normally. The `--offline` launch option disables proxy forwarding.
 
@@ -70,3 +76,19 @@ With ViaRewind 4.2.0, set `compression-threshold = -1` in the `[advanced]` secti
 The signed forwarding checks on `0927c4fa6` decoded spawn, chunk data, and inventory on Java protocols 4 and 5 (1.7.2–1.7.10), 47 (1.8–1.8.9), 765 (1.20.3–1.20.4), 774 (1.21.11), 775 (26.1), 776 (26.2), and 777 (26.3). The tests also reached the world join packet on protocols 340 (1.12.2) and 393 (1.13). A direct Bedrock 2225 connection played alongside each Java version. The 1.7 and 1.8 checks used a platform at Y=65. Older clients with a fixed world height display terrain within their supported height range. [Sculith revision](https://github.com/SKYRPG8957/Sculith/tree/0927c4fa6ffead3244f7013ac41260fda86607fa)
 
 Shared packs use a separate HTTP(S) origin for Java downloads through Velocity. Bedrock receives the native archive from Sculith. The generated Java archive targets 26.3. [Configure shared pack delivery](resources.md#shared-resources-with-velocity)
+
+## Rebuilding the protocol tables
+
+Use Java 25 and separate local installations of the official 26.3 and 26.4 servers. Set `CP3` and `CP4` to each server's inner JAR and libraries, and `REPORTS4` to the 26.4 generator's `generated/reports` directory. Use empty output directories outside the repository. The collector loads vanilla registries and emits the network representations only.
+
+```sh
+java -cp "$CP3" tools/sculith-codegen/NetworkRegistries.java "$OUT3"
+java -cp "$CP4" tools/sculith-codegen/NetworkRegistries.java "$OUT4"
+python3 tools/sculith-codegen/java_reports.py "$REPORTS4"
+python3 tools/sculith-codegen/java_network.py "$OUT3" "$OUT4"
+(cd tools/sculith-codegen && cargo run --locked -- packet java_ids)
+cargo fmt --all
+python3 tests/interop/java_native.py target/release/sculith
+```
+
+The loopback probe starts an isolated flat world, tests both responses to the known-pack offer and verifies the command tree and chunk delivery. It does not exercise an authenticated session or draw the game screen.

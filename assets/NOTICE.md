@@ -5,7 +5,8 @@ This repository contains data files, protocol mappings, and game assets necessar
 ---
 
 ### 1. Minecraft Assets & Data Packs
-* **Files**: `assets/blocks.json`, `assets/items.json`, `assets/entities.json`, `assets/fluids.json`, `assets/properties.json`, and `assets/en_us_java.json`.
+* **Java interoperability**: The generated Java protocol tables in `crates/sculith-data/src/generated/java_*.rs` include network registry and tag data from Java 26.3 and 26.4. See [regeneration instructions](../docs/java-version-compatibility.md#rebuilding-the-protocol-tables).
+* **Files**: `assets/blocks.json`, `assets/items.json`, `assets/entities.json`, `assets/fluids.json`, `assets/properties.json`, `assets/en_us_java.json`, and `assets/java/` (26.4 protocol and registry IDs from the official server reports).
 * **Copyright**: © Mojang Studios / Microsoft Corporation.
 * **Terms**: These files are extracted or derived from Minecraft client and server releases. They are provided solely for compatibility, server emulation, and interoperability under the terms of the [Minecraft End User License Agreement (EULA)](https://www.minecraft.net/en-us/eula) and [Mojang Brand and Assets Guidelines](https://www.minecraft.net/en-us/usage-guidelines).
 * **Note**: The build and code generator download vanilla data packs and structures directly from Mojang's official release servers on demand. Mojang Studios owns these files, which are governed by the asset terms above.

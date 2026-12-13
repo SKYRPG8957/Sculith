@@ -7,6 +7,7 @@ use std::{io::Write, sync::Arc};
 
 use bytes::Bytes;
 use crossbeam::atomic::AtomicCell;
+#[cfg(test)]
 use sculith_data::packet::CURRENT_MC_VERSION;
 use sculith_data::translation;
 use sculith_protocol::java::server::play::{
@@ -105,7 +106,35 @@ pub(crate) struct PreparedOutgoingPacket {
     extras: Vec<Bytes>,
 }
 
-/// Already encoded for viewers on the current protocol without packet observers.
+/// One lazy value per wire format. Sharing by raw client version would fragment
+/// the cache for protocols translated by plugins.
+#[derive(Default)]
+pub(crate) struct JavaByVersion<T> {
+    previous: T,
+    current: T,
+}
+
+impl<T> JavaByVersion<T> {
+    pub const fn get(&self, version: JavaMinecraftVersion) -> &T {
+        match version.native_codec() {
+            JavaMinecraftVersion::V_26_4 => &self.current,
+            _ => &self.previous,
+        }
+    }
+
+    pub const fn get_mut(&mut self, version: JavaMinecraftVersion) -> &mut T {
+        match version.native_codec() {
+            JavaMinecraftVersion::V_26_4 => &mut self.current,
+            _ => &mut self.previous,
+        }
+    }
+
+    pub const fn values(&self) -> [&T; 2] {
+        [&self.previous, &self.current]
+    }
+}
+
+/// Already encoded for viewers on one native protocol without packet observers.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct SharedJavaPackets {
     frames: Arc<[Bytes]>,
@@ -133,9 +162,8 @@ impl From<Vec<Bytes>> for SharedJavaPackets {
 #[repr(C)]
 pub struct JavaClient {
     pub id: u64,
-    /// The protocol the client speaks. Play packets are always encoded/decoded as
-    /// `CURRENT_MC_VERSION`. Older clients are not admitted; the packet events are the hook
-    /// for a plugin that converts them.
+    /// Native clients use the negotiated layout. Translation plugins receive
+    /// the 26.3 layout for older client versions.
     pub version: AtomicCell<JavaMinecraftVersion>,
     /// The client's game profile information. Direct field (lock-free).
     pub gameprofile: GameProfile,
@@ -417,20 +445,18 @@ impl JavaClient {
             .collect();
 
         let (tx, rx) = oneshot::channel();
+        let version = self.version.load().native_codec();
         server.compute_pool.spawn(move || {
             let mut serialized = Vec::with_capacity(valid_chunks.len());
             for chunk in valid_chunks {
                 let pos = Vector2::new(chunk.x, chunk.z);
                 let mut buf = Vec::with_capacity(32 * 1024);
-                if let Err(err) = buf.write_var_int(&VarInt(CChunkData::to_id(CURRENT_MC_VERSION)))
-                {
+                if let Err(err) = buf.write_var_int(&VarInt(CChunkData::to_id(version))) {
                     error!("Failed to write chunk data id: {err:?}");
                     serialized.push((pos, None));
                     continue;
                 }
-                if let Err(err) =
-                    CChunkData(&chunk).write_packet_data(&mut buf, &CURRENT_MC_VERSION)
-                {
+                if let Err(err) = CChunkData(&chunk).write_packet_data(&mut buf, &version) {
                     error!("Failed to write chunk data: {err:?}");
                     serialized.push((pos, None));
                     continue;
@@ -565,8 +591,8 @@ impl JavaClient {
         }
     }
 
-    /// `PacketSentEvent` for clients the multiversion plugin admitted below
-    /// `CURRENT_MC_VERSION`: it gets the 26.3 id + payload and rewrites both.
+    /// `PacketSentEvent` exposes each native version's ID and payload. A translation
+    /// plugin admitting older clients rewrites both from the 26.3 format.
     /// The packet is `None` when cancelled; the extra packets are sent either way.
     ///
     /// Current-version play packets use the same mutation and cancellation contract.
@@ -577,7 +603,7 @@ impl JavaClient {
         observe: bool,
         observers: Option<&PacketObserverHint<'_>>,
     ) -> (Option<Bytes>, Vec<Bytes>) {
-        let current_version = self.version.load() == CURRENT_MC_VERSION;
+        let current_version = self.version.load().is_native();
         if current_version
             && (!observe || !matches!(self.connection_state.load(), ConnectionState::Play))
         {
@@ -653,7 +679,7 @@ impl JavaClient {
         if self.close_token.is_cancelled() {
             return false;
         }
-        if self.version.load() == CURRENT_MC_VERSION {
+        if self.version.load().is_native() {
             let unobs_current = !matches!(self.connection_state.load(), ConnectionState::Play) || {
                 let player_guard = self.player.load();
                 (**player_guard).as_ref().is_none_or(|player| {
@@ -696,7 +722,7 @@ impl JavaClient {
 
     /// Keep related frames together even if a flush races the enqueue.
     pub(crate) fn try_enqueue_shared_packets(&self, packets: &SharedJavaPackets) -> bool {
-        if self.close_token.is_cancelled() || self.version.load() != CURRENT_MC_VERSION {
+        if self.close_token.is_cancelled() || !self.version.load().is_native() {
             return false;
         }
         let packet = match packets.frames.as_ref() {
@@ -712,7 +738,7 @@ impl JavaClient {
 
     /// Reserve bytes for all current-version packets before queuing any of them.
     pub(crate) fn try_enqueue_current_packet_batch(&self, packets: &[Bytes]) -> bool {
-        if self.close_token.is_cancelled() || self.version.load() != CURRENT_MC_VERSION {
+        if self.close_token.is_cancelled() || !self.version.load().is_native() {
             return false;
         }
         let total = packets.iter().map(Bytes::len).sum();
@@ -729,7 +755,7 @@ impl JavaClient {
     /// Queue one unmodified Java terrain batch. When the writer has no room, its
     /// chunks remain pending and the connection can continue to send play packets.
     pub(crate) fn try_enqueue_current_terrain_batch(&self, packets: &[Bytes]) -> bool {
-        if self.close_token.is_cancelled() || self.version.load() != CURRENT_MC_VERSION {
+        if self.close_token.is_cancelled() || !self.version.load().is_native() {
             return false;
         }
         let total = packets.iter().map(Bytes::len).sum::<usize>();
@@ -931,7 +957,7 @@ impl JavaClient {
     }
 
     pub fn serialize_packet<P: ClientPacket>(&self, packet: &P) -> Result<Bytes, WritingError> {
-        Self::serialize_packet_for_version(packet, CURRENT_MC_VERSION)
+        Self::serialize_packet_for_version(packet, self.version.load().native_codec())
     }
 
     /// `false` when the packet was dropped instead (cancelled, closed, buffer full).
@@ -957,7 +983,7 @@ impl JavaClient {
         packet: &P,
         write: impl Write,
     ) -> Result<(), WritingError> {
-        Self::write_packet_for_version(packet, CURRENT_MC_VERSION, write)
+        Self::write_packet_for_version(packet, self.version.load().native_codec(), write)
     }
 
     /// Handles an incoming packet, routing it to the appropriate handler based on the current connection state.
@@ -985,7 +1011,7 @@ impl JavaClient {
         };
         let id = self.id;
         let suspend_flushing = self.suspend_flushing.clone();
-        let reuse_terrain_frames = self.version.load() == CURRENT_MC_VERSION;
+        let reuse_terrain_frames = self.version.load().is_native();
         self.spawn_task(async move {
             run_outgoing_packet_writer(
                 packet_receiver,
@@ -1036,7 +1062,7 @@ impl JavaClient {
         commands: Option<PlayerCommandIngress<'_>>,
     ) -> Result<(), Box<dyn SculithError>> {
         // The multiversion plugin has converted older clients' packets to 26.3 by now.
-        let version = CURRENT_MC_VERSION;
+        let version = self.version.load().native_codec();
 
         let event_payload;
         let (packet_id, mut payload) = if server

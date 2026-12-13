@@ -65,6 +65,7 @@ mod game_event;
 mod game_rules;
 mod instrument;
 mod item;
+mod java_ids;
 mod jukebox_song;
 pub mod loot_table;
 mod map_color;
@@ -180,6 +181,7 @@ pub fn main() {
         (bedrock_recipe::build, "bedrock_recipe.rs"),
         (bedrock_voxel_shape::build, "bedrock_voxel_shape.rs"),
         (packet::build, "packet.rs"),
+        (java_ids::build, "java_ids.rs"),
         (screen::build, "screen.rs"),
         (particle::build, "particle.rs"),
         (sound::build, "sound.rs"),

@@ -1,5 +1,5 @@
 use arc_swap::ArcSwap;
-use sculith_data::{packet::CURRENT_MC_VERSION, translation};
+use sculith_data::translation;
 use sculith_protocol::{
     ConnectionState, Label, Link, LinkType,
     java::client::{
@@ -32,6 +32,7 @@ use crate::{
 
 pub mod cookie_response;
 pub mod encryption_response;
+pub(super) mod key_exchange;
 pub mod known_packs;
 pub mod login_acknowledged;
 pub mod login_start;

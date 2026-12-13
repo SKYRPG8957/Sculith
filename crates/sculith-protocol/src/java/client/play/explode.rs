@@ -75,26 +75,27 @@ impl ClientPacket for CExplosion {
                 write.write_i32_be(self.block_count)?;
             }
 
-            write.write_option(&self.knockback, |w, k| {
-                w.write_f64_be(k.x)?;
-                w.write_f64_be(k.y)?;
-                w.write_f64_be(k.z)?;
-                Ok(())
-            })?;
+            if *version < JavaMinecraftVersion::V_26_4 {
+                write.write_option(&self.knockback, |w, k| {
+                    w.write_f64_be(k.x)?;
+                    w.write_f64_be(k.y)?;
+                    w.write_f64_be(k.z)?;
+                    Ok(())
+                })?;
+            }
+            write.write_var_int(&VarInt(sculith_data::java::particle(
+                self.particle.0,
+                *version,
+            )))?;
 
-            write.write_var_int(&self.particle)?;
-
-            crate::IdOr::<crate::SoundEvent>::write(&self.sound, &mut write, |w, e| {
-                w.write_string(&e.sound_name)?;
-                w.write_option(&e.range, |w2, r| w2.write_f32_be(*r))
-            })?;
+            self.sound.write_sound(&mut write, *version)?;
 
             if *version >= JavaMinecraftVersion::V_1_21_9 {
                 write.write_var_int(&self.block_particles_pool_size)?;
             }
 
             // Whether the explosion sound is played, added in 26.3
-            if *version >= JavaMinecraftVersion::V_26_3 {
+            if *version == JavaMinecraftVersion::V_26_3 {
                 write.write_bool(true)?;
             }
         } else {
@@ -126,10 +127,7 @@ impl ClientPacket for CExplosion {
                 write.write_var_int(&self.particle)?;
 
                 if *version >= JavaMinecraftVersion::V_1_20_5 {
-                    crate::IdOr::<crate::SoundEvent>::write(&self.sound, &mut write, |w, e| {
-                        w.write_string(&e.sound_name)?;
-                        w.write_option(&e.range, |w2, r| w2.write_f32_be(*r))
-                    })?;
+                    self.sound.write_sound(&mut write, *version)?;
                 } else {
                     let (sound_name, range) = match &self.sound {
                         IdOr::Id(id) => {

@@ -171,13 +171,19 @@ impl ClientPacket for CParticle<'_> {
             write.write_string_bounded(name, 64)?;
         } else if *version < JavaMinecraftVersion::V_1_20_5 {
             if *version >= JavaMinecraftVersion::V_1_19 {
-                write.write_var_int(&self.particle_id)?;
+                write.write_var_int(&VarInt(sculith_data::java::particle(
+                    self.particle_id.0,
+                    *version,
+                )))?;
             } else {
                 write.write_i32_be(self.particle_id.0)?;
             }
         } else if *version >= JavaMinecraftVersion::V_26_3 {
             // The particle moved back to the front of the packet in 26.3
-            write.write_var_int(&self.particle_id)?;
+            write.write_var_int(&VarInt(sculith_data::java::particle(
+                self.particle_id.0,
+                *version,
+            )))?;
             write.write_slice(self.data)?;
         }
 
@@ -215,7 +221,10 @@ impl ClientPacket for CParticle<'_> {
         write.write_i32_be(self.particle_count)?;
 
         if *version >= JavaMinecraftVersion::V_1_20_5 {
-            write.write_var_int(&self.particle_id)?;
+            write.write_var_int(&VarInt(sculith_data::java::particle(
+                self.particle_id.0,
+                *version,
+            )))?;
         }
         write.write_slice(self.data)?;
 

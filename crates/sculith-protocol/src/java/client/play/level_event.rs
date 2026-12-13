@@ -56,7 +56,16 @@ impl ClientPacket for CLevelEvent {
         let mut write = write;
         write.write_i32_be(self.event)?;
         write.write_block_pos(&self.location, version)?;
-        write.write_i32_be(self.data)?;
+        // Block destruction carries a palette state, not a block type.
+        let data = if self.event == 2001 {
+            u16::try_from(self.data)
+                .ok()
+                .and_then(sculith_data::BlockStateId::new)
+                .map_or(self.data, |state| i32::from(state.java_id(*version)))
+        } else {
+            self.data
+        };
+        write.write_i32_be(data)?;
         write.write_bool(self.disable_relative_volume)?;
 
         Ok(())

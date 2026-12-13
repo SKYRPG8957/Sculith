@@ -6,9 +6,53 @@ use bytes::BufMut;
 use sculith_data::meta_data_type::MetaDataType;
 use sculith_data::packet::CURRENT_MC_VERSION;
 use sculith_data::tracked_data::{TrackedData, TrackedId, living_entity};
-use sculith_protocol::java::client::play::{Metadata, MetadataSerializer};
+use sculith_protocol::java::client::play::{CSetEntityMetadata, Metadata, MetadataSerializer};
 use sculith_protocol::ser::WritingError;
+use sculith_protocol::{ClientPacket, MultiVersionJavaPacket};
 use sculith_util::version::JavaMinecraftVersion;
+
+/// A single tracker publication can go to both Java versions. The packet ID alone
+/// cannot translate registry references already serialized inside metadata (e.g. slots).
+pub(crate) struct PublishedMetadata {
+    current: CSetEntityMetadata,
+    previous: Option<CSetEntityMetadata>,
+}
+
+impl PublishedMetadata {
+    pub(crate) fn encode(
+        id: i32,
+        encode: impl Fn(JavaMinecraftVersion) -> Option<Box<[u8]>>,
+    ) -> Option<Self> {
+        let current = encode(CURRENT_MC_VERSION)?;
+        let previous = encode(JavaMinecraftVersion::V_26_3)?;
+        let previous = (previous != current).then(|| CSetEntityMetadata::new(id.into(), previous));
+        Some(Self {
+            current: CSetEntityMetadata::new(id.into(), current),
+            previous,
+        })
+    }
+}
+
+impl MultiVersionJavaPacket for PublishedMetadata {
+    fn to_id(version: JavaMinecraftVersion) -> i32 {
+        CSetEntityMetadata::to_id(version)
+    }
+}
+
+impl ClientPacket for PublishedMetadata {
+    fn write_packet_data(
+        &self,
+        write: impl std::io::Write,
+        version: &JavaMinecraftVersion,
+    ) -> Result<(), WritingError> {
+        let packet = if version.native_codec() == CURRENT_MC_VERSION {
+            &self.current
+        } else {
+            self.previous.as_ref().unwrap_or(&self.current)
+        };
+        packet.write_packet_data(write, version)
+    }
+}
 
 pub trait ErasedSerializer: Send + Sync {
     fn write(
@@ -168,17 +212,19 @@ impl SynchedEntityData {
     }
 
     /// Takes one publication batch and records whether it contains the watched value.
-    pub(super) fn take_dirty_for_version(
+    pub(super) fn take_dirty(
         &self,
-        version: JavaMinecraftVersion,
+        id: i32,
         watched: TrackedData,
-    ) -> (Option<Box<[u8]>>, bool) {
+    ) -> (Option<PublishedMetadata>, bool) {
         let mut items = self
             .items
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let watched_dirty = items.get(&watched).is_some_and(|item| item.dirty);
-        let bytes = Self::pack_values(items.values().filter(|item| item.dirty), version);
+        let bytes = PublishedMetadata::encode(id, |version| {
+            Self::pack_values(items.values().filter(|item| item.dirty), version)
+        });
         self.clear_items(&mut items);
         (bytes, watched_dirty)
     }

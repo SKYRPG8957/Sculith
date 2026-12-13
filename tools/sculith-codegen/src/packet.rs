@@ -6,7 +6,8 @@ use std::{collections::BTreeMap, fs};
 use crate::version::JavaMinecraftVersion;
 
 /// The newest protocol version used as the fallback for unknown versions in `PacketId::to_id`.
-const LATEST_VERSION: JavaMinecraftVersion = JavaMinecraftVersion::V_26_3;
+const LATEST_VERSION: JavaMinecraftVersion = JavaMinecraftVersion::V_26_4;
+const OLDEST_VERSION: JavaMinecraftVersion = JavaMinecraftVersion::V_26_3;
 
 /// Represents the protocol_id object within the JSON.
 #[derive(Deserialize)]
@@ -27,7 +28,7 @@ pub struct PhaseData {
 #[derive(Deserialize)]
 pub struct Packets(pub BTreeMap<String, PhaseData>);
 
-/// Compact dump used by `assets/packets.json` / `26_3_packets.json`.
+/// Compact protocol report, grouped by direction and phase.
 #[derive(Deserialize)]
 struct CompactPackets {
     #[serde(default)]
@@ -94,22 +95,23 @@ fn parse_packets(path: &str, content: &str) -> Packets {
 /// Generates the `TokenStream` for the `PacketId` struct, `CURRENT_MC_VERSION`, and
 /// all `serverbound`/`clientbound` packet ID constants.
 pub(crate) fn build() -> TokenStream {
-    let assets = [(JavaMinecraftVersion::V_26_3, "26_3_packets.json")];
+    let assets = [
+        (OLDEST_VERSION, "../../assets/packets.json"),
+        (LATEST_VERSION, "../../assets/java/26_4_packets.json"),
+    ];
 
     // Parse available packet files into a BTreeMap keyed by JavaMinecraftVersion
     let mut versions = BTreeMap::new();
-    for (ver, file) in assets {
-        let path = "../../assets/packets.json".to_string();
-
-        let content = fs::read_to_string(&path)
+    for (ver, path) in assets {
+        let content = fs::read_to_string(path)
             .unwrap_or_else(|_| panic!("Failed to read packet JSON file: {path}"));
-        let parsed = parse_packets(&path, &content);
+        let parsed = parse_packets(path, &content);
 
         versions.insert(ver, parsed);
     }
 
     // Generate PacketId struct definition and impl blocks dynamically based on versions
-    let packet_id_struct = generate_struct(&versions);
+    let packet_id_struct = generate_struct();
     let serverbound_modules = generate_phase_modules(&versions, true);
     let clientbound_modules = generate_phase_modules(&versions, false);
 
@@ -117,7 +119,7 @@ pub(crate) fn build() -> TokenStream {
         use sculith_util::version::JavaMinecraftVersion;
 
         pub const CURRENT_MC_VERSION: JavaMinecraftVersion = #LATEST_VERSION;
-        pub const LOWEST_SUPPORTED_MC_VERSION: JavaMinecraftVersion = #LATEST_VERSION;
+        pub const LOWEST_SUPPORTED_MC_VERSION: JavaMinecraftVersion = #OLDEST_VERSION;
 
         #packet_id_struct
 
@@ -133,16 +135,19 @@ pub(crate) fn build() -> TokenStream {
 }
 
 /// Generate the `PacketId` struct and impls.
-fn generate_struct<T>(_versions: &BTreeMap<JavaMinecraftVersion, T>) -> TokenStream {
+fn generate_struct() -> TokenStream {
     quote! {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub struct PacketId(pub i32);
+        pub struct PacketId(pub i32, i32);
 
         impl PacketId {
             /// Converts the requested protocol version into the corresponding packet ID.
             #[must_use]
-            pub const fn to_id(&self, _version: JavaMinecraftVersion) -> i32 {
-                self.0
+            pub const fn to_id(&self, version: JavaMinecraftVersion) -> i32 {
+                match version.native_codec() {
+                    JavaMinecraftVersion::V_26_4 => self.0,
+                    _ => self.1,
+                }
             }
         }
 
@@ -166,7 +171,7 @@ fn generate_struct<T>(_versions: &BTreeMap<JavaMinecraftVersion, T>) -> TokenStr
 
         impl From<i32> for PacketId {
             fn from(id: i32) -> Self {
-                Self(id)
+                Self(id, id)
             }
         }
     }
@@ -195,6 +200,12 @@ fn generate_phase_modules(
             };
             for (full_name, info) in packets {
                 let name = full_name.strip_prefix("minecraft:").unwrap_or(full_name);
+                // The login field names changed along with the key exchange in 26.4.
+                let name = match (is_serverbound, phase_module, name) {
+                    (false, "login", "key") => "hello",
+                    (false, "login", "setup_compression") => "login_compression",
+                    _ => name,
+                };
                 let sanitized_name = name.replace(['/', '-'], "_").to_uppercase();
                 phase_packets
                     .entry(phase_module.to_string())
@@ -361,9 +372,10 @@ fn generate_phase_modules(
 
         for (name, values) in packets_in_phase {
             let id = values.get(&LATEST_VERSION).copied().unwrap_or(-1);
+            let previous_id = values.get(&OLDEST_VERSION).copied().unwrap_or(-1);
             let const_name = format_ident!("{}", name);
             consts_ts.extend(quote! {
-                pub const #const_name: super::super::PacketId = super::super::PacketId(#id);
+                pub const #const_name: super::super::PacketId = super::super::PacketId(#id, #previous_id);
             });
         }
 

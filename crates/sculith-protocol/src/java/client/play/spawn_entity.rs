@@ -189,7 +189,10 @@ impl ClientPacket for CSpawnEntity {
         }
 
         if v1_14 {
-            write.write_var_int(&self.r#type)?;
+            let kind = u16::try_from(self.r#type.0).map_or(self.r#type, |id| {
+                VarInt::from(sculith_data::java::entity_type(id, *version))
+            });
+            write.write_var_int(&kind)?;
         } else {
             write.write_u8(self.r#type.0 as u8)?;
         }
@@ -216,6 +219,12 @@ impl ClientPacket for CSpawnEntity {
         }
 
         let mut data = self.data;
+        if self.r#type.0 == i32::from(EntityType::FALLING_BLOCK.id)
+            && let Ok(raw) = u16::try_from(data.0)
+            && let Some(state) = sculith_data::BlockStateId::new(raw)
+        {
+            data = VarInt::from(state.java_id(*version));
+        }
 
         if !v1_14 && data.0 == 0 {
             if self.r#type.0 == i32::from(EntityType::CHEST_MINECART.id) {

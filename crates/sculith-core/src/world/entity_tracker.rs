@@ -1292,7 +1292,7 @@ impl TrackedEntity {
             .ok()?,
         ];
         let metadata = if let Some(item) = item {
-            Some(item.java_item_spawn_metadata(item.try_spawn_stack()?)?)
+            Some(item.java_item_spawn_metadata(item.try_spawn_stack()?, CURRENT_MC_VERSION)?)
         } else {
             actor
                 .java_spawn_metadata(CURRENT_MC_VERSION)
@@ -1311,7 +1311,7 @@ impl TrackedEntity {
                 .ok()?,
             );
         }
-        if let Some(packet) = Self::non_default_java_metadata(base) {
+        if let Some(packet) = Self::non_default_java_metadata(base, CURRENT_MC_VERSION) {
             packets
                 .push(JavaClient::serialize_packet_for_version(&packet, CURRENT_MC_VERSION).ok()?);
         }
@@ -1456,15 +1456,21 @@ impl TrackedEntity {
         )
     }
 
-    fn non_default_java_metadata(base: &Entity) -> Option<CSetEntityMetadata> {
+    fn non_default_java_metadata(
+        base: &Entity,
+        version: sculith_util::version::JavaMinecraftVersion,
+    ) -> Option<CSetEntityMetadata> {
         base.synched_data
-            .get_non_default_values_for_version(&CURRENT_MC_VERSION)
+            .get_non_default_values_for_version(&version)
             .map(|data| CSetEntityMetadata::new(base.entity_id.into(), data))
     }
 
-    fn encode_pairing_java_metadata(&self) -> Option<Bytes> {
-        let packet = Self::non_default_java_metadata(self.entity.get_entity())?;
-        JavaClient::serialize_packet_for_version(&packet, CURRENT_MC_VERSION).ok()
+    fn encode_pairing_java_metadata(
+        &self,
+        version: sculith_util::version::JavaMinecraftVersion,
+    ) -> Option<Bytes> {
+        let packet = Self::non_default_java_metadata(self.entity.get_entity(), version)?;
+        JavaClient::serialize_packet_for_version(&packet, version).ok()
     }
 
     fn attached_java_viewer(player: &Player, client: &JavaClient, server: &Server) -> bool {
@@ -1483,7 +1489,7 @@ impl TrackedEntity {
         shared: Option<(&Server, &mut OnceCell<Option<Bytes>>)>,
     ) -> Option<Bytes> {
         let Some((server, cached)) = shared else {
-            return self.encode_pairing_java_metadata();
+            return self.encode_pairing_java_metadata(client.version.load().native_codec());
         };
         if client.version.load() == CURRENT_MC_VERSION
             && Self::attached_java_viewer(player, client, server)
@@ -1491,11 +1497,13 @@ impl TrackedEntity {
             && !server.plugin_manager.has_handlers::<PacketSentEvent>()
         {
             return cached
-                .get_or_init(|| self.encode_pairing_java_metadata())
+                .get_or_init(|| {
+                    self.encode_pairing_java_metadata(client.version.load().native_codec())
+                })
                 .clone();
         }
         cached.take();
-        self.encode_pairing_java_metadata()
+        self.encode_pairing_java_metadata(client.version.load().native_codec())
     }
 
     pub fn add_pairing(&self, player: &Arc<Player>) {
@@ -1517,7 +1525,7 @@ impl TrackedEntity {
             let target_id = target_entity.entity_id;
 
             if let ClientPlatform::Java(client) = player.client.as_ref() {
-                let version = CURRENT_MC_VERSION;
+                let version = client.version.load().native_codec();
                 let mut buf = Vec::new();
                 for meta in [
                     Metadata::new(
@@ -2728,7 +2736,10 @@ impl EntityTracker {
                     return Some(ArrowPairing::Complete);
                 }
                 let packets = cached.java.get_or_insert_with(|| {
-                    base.java_initial_spawn_packets(entity.java_spawn_metadata(CURRENT_MC_VERSION))
+                    base.java_initial_spawn_packets(
+                        entity.java_spawn_metadata(CURRENT_MC_VERSION),
+                        CURRENT_MC_VERSION,
+                    )
                 });
                 drop(native_free);
                 match packets {
@@ -4198,13 +4209,16 @@ mod tests {
         base.set_has_no_gravity(true);
         let tracked = EntityTracker::new_tracked_entity(&actor);
         let mut expected = base
-            .java_initial_spawn_packets(actor.java_spawn_metadata(CURRENT_MC_VERSION))
+            .java_initial_spawn_packets(
+                actor.java_spawn_metadata(CURRENT_MC_VERSION),
+                CURRENT_MC_VERSION,
+            )
             .into_iter()
             .flatten()
             .collect::<Vec<_>>();
         expected.push(
             tracked
-                .encode_pairing_java_metadata()
+                .encode_pairing_java_metadata(CURRENT_MC_VERSION)
                 .ok_or("missing no-gravity flag")?,
         );
         let spawn = |player: &Player, observed, cache: &mut ArrowSpawnPackets| {
@@ -4310,7 +4324,10 @@ mod tests {
             .pairing_java_metadata(&java, client, Some((&server, &mut cached)))
             .ok_or("missing observer-path metadata")?;
         assert_ne!(first, observed);
-        assert_eq!(Some(observed), tracked.encode_pairing_java_metadata());
+        assert_eq!(
+            Some(observed),
+            tracked.encode_pairing_java_metadata(CURRENT_MC_VERSION)
+        );
         assert!(cached.get().is_none());
 
         client.clear_player();

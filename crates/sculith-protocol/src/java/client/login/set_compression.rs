@@ -6,7 +6,7 @@ use crate::VarInt;
 use crate::ser::NetworkWriteExt;
 use sculith_util::version::JavaMinecraftVersion;
 
-/// Sent by the server to enable network compression for all subsequent packets.
+/// Advertises the threshold. In 26.4 compression starts only after the option is acknowledged.
 ///
 /// Once this packet is sent, both the server and the client must compress any
 /// packet with a size equal to or greater than the specified threshold.

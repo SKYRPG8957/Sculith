@@ -1,0 +1,192 @@
+"""Exercise both native Java codecs via one offline loopback test world."""
+import argparse
+import json
+from pathlib import Path
+import struct
+import tempfile
+
+from prepare_flat import running
+from shared_resources import (
+    Java, PACKETS, ROOT, enable_fixture_modules, free_port, read_nbt, string,
+    varint, write_engine_settings,
+)
+
+
+def check_commands(fields):
+    """Parse 778's tree independently so a missing parser byte fails the probe."""
+    count = fields.vi()
+    assert 0 < count <= 65535
+    parsers = set()
+    for _ in range(count):
+        flags = fields.take(1)[0]
+        assert flags & 3 != 3
+        for _ in range(fields.vi()):
+            assert fields.vi() < count
+        if flags & 8:
+            assert fields.vi() < count
+        if flags & 3:
+            assert fields.text()
+        if flags & 2:
+            parser = fields.vi()
+            assert parser <= 62
+            parsers.add(parser)
+            if parser in (12, 48, 60, 61):
+                fields.take(1)
+            elif parser in (11, 15, 24, 29, 58):
+                mask = fields.take(1)[0]
+                assert mask <= 3
+                fields.take((8 if parser in (11, 29) else 4) * mask.bit_count())
+            elif parser in (43, 45):
+                assert fields.text()
+            elif parser in (7, 8, 30, 31, 32, 50):
+                assert fields.vi() == {7: 6, 8: 6, 30: 4, 31: 3, 32: 2, 50: 5}[parser]
+        if flags & 16:
+            assert fields.vi() in (0, 1, 2)
+    assert fields.vi() < count and not fields.rest()
+    assert {32, 58, 61} <= parsers
+
+
+def check_tags(fields, registries, current):
+    tags = set()
+    for _ in range(fields.vi()):
+        registry = fields.text()
+        for _ in range(fields.vi()):
+            name = fields.text()
+            assert (registry, name) not in tags
+            tags.add((registry, name))
+            for _ in range(fields.vi()):
+                index = fields.vi()
+                if registry in registries:
+                    assert index < len(registries[registry]), (registry, name, index)
+    assert not fields.rest()
+    if current:
+        assert ("minecraft:item", "minecraft:sulfur_cube_archetype/cold") in tags
+        assert any(key == "minecraft:block_sound_set" for key, _ in tags)
+
+
+class NativeJava(Java):
+    def __init__(self, port, protocol, known):
+        super().__init__(port, f"Native{protocol}{int(known)}", protocol=protocol)
+        self.current = protocol == 778
+        self.version = "26.4" if self.current else "26.3"
+        self.profile = json.loads((ROOT / "assets/java/26_4_packets.json").read_text()) if self.current else PACKETS
+        self.known = known
+
+    def configure(self, offer=None):
+        registries = {}
+        received = selected = tagged = False
+        for _ in range(256):
+            packet, fields = self.receive()
+            if packet == 2:
+                raise AssertionError(("configuration disconnect", read_nbt(fields)))
+            if packet == 9:
+                assert not received and offer
+                identifier = fields.take(16)
+                url, digest = fields.text(), fields.text()
+                required = fields.take(1) == b"\x01"
+                if fields.take(1) == b"\x01":
+                    read_nbt(fields)
+                assert not fields.rest()
+                self.send(6, identifier + varint(3))
+                offer(url, digest, required)
+                self.send(6, identifier + varint(4))
+                self.send(6, identifier + varint(0))
+                received = True
+            elif packet == 15:
+                assert not selected
+                packs = [tuple(fields.text() for _ in range(3)) for _ in range(fields.vi())]
+                core = ("minecraft", "core", self.version)
+                assert core in packs and not fields.rest(), packs
+                self.send(7, b"\x01" + b"".join(map(string, core)) if self.known else b"\0")
+                selected = True
+            elif packet == 7:
+                registry = fields.text()
+                assert registry not in registries
+                entries = {}
+                for _ in range(fields.vi()):
+                    key = fields.text()
+                    assert key not in entries
+                    entries[key] = read_nbt(fields) if fields.take(1) == b"\x01" else None
+                assert not fields.rest()
+                registries[registry] = entries
+            elif packet == 14:
+                check_tags(fields, registries, self.current)
+                tagged = True
+            elif packet == 4:
+                self.send(4, fields.rest())
+            elif packet == 3:
+                assert selected and tagged and received == bool(offer)
+                assert ("minecraft:block_sound_set" in registries) == self.current
+                assert ("minecraft:ice_caves" in registries["minecraft:worldgen/biome"]) == self.current
+                if self.current:
+                    assert (registries["minecraft:worldgen/biome"]["minecraft:ice_caves"] is None) == self.known
+                self.send(3)
+                return
+        raise AssertionError("configuration did not finish")
+
+    def join(self):
+        cb = self.profile["clientbound"]["play"]
+        sb = self.profile["serverbound"]["play"]
+        seen = set()
+        for _ in range(2048):
+            packet, fields = self.receive()
+            seen.add(packet)
+            if packet == cb["disconnect"]:
+                raise AssertionError(("play disconnect", read_nbt(fields)))
+            if packet == cb["commands"] and self.current:
+                check_commands(fields)
+            elif packet == cb["keep_alive"]:
+                self.send(sb["keep_alive"], fields.rest())
+            elif packet == cb["player_position"]:
+                self.send(sb["accept_teleportation"], varint(fields.vi()))
+                self.send(sb["player_loaded"])
+            elif packet == cb["chunk_batch_finished"]:
+                self.send(sb["chunk_batch_received"], struct.pack(">f", 10.0))
+            if all(cb[name] in seen for name in ("login", "player_position", "commands", "level_chunk_with_light")):
+                return
+        raise AssertionError(("missing play packets", seen))
+
+
+def setup(root, port, extra):
+    settings = {
+        ("", "allow_nether"): "false", ("", "allow_end"): "false",
+        ("networking.java", "enabled"): "true",
+        ("networking.java", "address"): json.dumps(f"127.0.0.1:{port}"),
+        ("networking.java", "online_mode"): "false",
+        ("networking.java", "encryption"): "false",
+        ("networking.java.authentication", "enabled"): "false",
+        ("networking.java", "view_distance"): "2",
+        ("networking.java", "simulation_distance"): "2",
+        ("networking.bedrock", "enabled"): "false",
+        ("world", "generator"): '"flat"', ("world", "spawn_mobs"): "false",
+        ("update_checker", "enabled"): "false",
+    }
+    write_engine_settings(root / "server.properties", settings | extra)
+    enable_fixture_modules(root, "all")
+
+
+def main():
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("server", type=Path)
+    args = cli.parse_args()
+    with tempfile.TemporaryDirectory(prefix="native-java-") as temp:
+        root = Path(temp)
+        port = free_port()
+        setup(root, port, {})
+        clients = []
+        with running(args.server, root, root / "server.log"):
+            try:
+                for known in (True, False):
+                    for protocol in (777, 778):
+                        client = NativeJava(port, protocol, known)
+                        clients.append(client)
+                        client.configure()
+                        client.join()
+                        print(f"PASS Java {client.version} known_core={known} registry, tags, commands, chunk")
+            finally:
+                for client in clients:
+                    client.socket.close()
+
+
+if __name__ == "__main__":
+    main()

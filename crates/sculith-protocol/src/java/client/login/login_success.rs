@@ -19,6 +19,8 @@ pub struct CLoginSuccess<'a> {
     pub strict_error_handling: bool,
     /// Added in 26.2
     pub session_id: uuid::Uuid,
+    /// Protocol 778 activates the negotiated compression after login acknowledgement.
+    pub enable_compression: bool,
 }
 
 impl<'a> CLoginSuccess<'a> {
@@ -36,6 +38,7 @@ impl<'a> CLoginSuccess<'a> {
             properties,
             strict_error_handling,
             session_id,
+            enable_compression: false,
         }
     }
 }
@@ -67,6 +70,9 @@ impl ClientPacket for CLoginSuccess<'_> {
         }
         if version >= &JavaMinecraftVersion::V_26_2 {
             write.write_uuid(&self.session_id)?;
+        }
+        if *version == JavaMinecraftVersion::V_26_4 {
+            write.write_u8(if self.enable_compression { 2 } else { 0 })?;
         }
         if version >= &JavaMinecraftVersion::V_1_20_5 && version < &JavaMinecraftVersion::V_1_21_2 {
             write.write_bool(self.strict_error_handling)?;

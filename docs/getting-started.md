@@ -4,7 +4,7 @@
 
 [Windows x64 Alpha 5](https://github.com/SKYRPG8957/Sculith/releases/tag/v0.2.2-alpha.5) accepts **Bedrock 1.26.70 and 1.26.63** and **Java 26.3**. Start in an empty folder with a new world or a copy of an existing one. Check the [compatibility matrix](compatibility.md) for gameplay limitations.
 
-Both Bedrock versions use the same port. The startup log shows `Bedrock 1.26.70 (protocol 2259)`. For Java 26.4, set up [Velocity and ViaVersion 5.13.0](java-version-compatibility.md) and start Sculith without `--offline` to enable forwarding.
+Both Bedrock versions use the same port. The startup log shows `Bedrock 1.26.70 (protocol 2259)`. Source builds accept Java 26.4 and 26.3 on the same Java port. For Java 26.4 on Alpha 5, see [proxy setup](java-version-compatibility.md).
 
 ## 1. Download and extract
 

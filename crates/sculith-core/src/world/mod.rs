@@ -96,7 +96,7 @@ use crate::{
     net::{
         ClientPlatform, PacketObserverHint,
         bedrock::BedrockClient,
-        java::{JavaClient, SharedJavaPackets},
+        java::{JavaByVersion, JavaClient, SharedJavaPackets},
     },
     plugin::{
         block::block_break::BlockBreakEvent,
@@ -366,7 +366,8 @@ pub struct World {
     /// Persistent custom data for block entities at specific positions
     pub custom_block_entity_data: DashMap<BlockPos, NbtCompound>,
     pub(crate) bedrock_chunk_frames: [crate::net::bedrock::level_chunk::InlineChunkCache; 2],
-    pub(crate) encoded_chunk_cache: DashMap<Vector2<i32>, crate::net::chunk_sender::EncodedChunk>,
+    pub(crate) encoded_chunk_cache:
+        JavaByVersion<DashMap<Vector2<i32>, crate::net::chunk_sender::EncodedChunk>>,
     /// Entity tracker responsible for tracking entity visibility and sending delta/status packets to watchers.
     pub entity_tracker: entity_tracker::EntityTracker,
 }
@@ -598,7 +599,7 @@ impl World {
             custom_data: std::sync::Mutex::new(custom_data),
             custom_data_file,
             custom_block_entity_data: DashMap::new(),
-            encoded_chunk_cache: DashMap::new(),
+            encoded_chunk_cache: JavaByVersion::default(),
             bedrock_chunk_frames: Default::default(),
             entity_tracker: entity_tracker::EntityTracker::new(),
         }
@@ -1379,87 +1380,61 @@ impl World {
         Self::broadcast_java_clients_with_server(packet, recipients, None);
     }
 
-    fn broadcast_java_clients_with_server<'a, P: ClientPacket>(
+    fn encode_broadcast<P: ClientPacket>(
         packet: &P,
-        mut recipients: impl Iterator<Item = &'a JavaClient>,
-        server: Option<&Weak<Server>>,
-    ) {
-        let Some(first) = recipients.next() else {
-            return;
-        };
-        let data = match JavaClient::serialize_packet_for_version(packet, CURRENT_MC_VERSION) {
-            Ok(data) => data,
-            Err(sculith_protocol::ser::WritingError::UnsupportedVersion(_)) => return,
+        version: JavaMinecraftVersion,
+    ) -> Option<bytes::Bytes> {
+        match JavaClient::serialize_packet_for_version(packet, version) {
+            Ok(data) => Some(data),
+            Err(sculith_protocol::ser::WritingError::UnsupportedVersion(_)) => None,
             Err(err) => {
                 error!(
-                    "Failed to serialize packet {} for version {:?}: {}",
-                    std::any::type_name::<P>(),
-                    CURRENT_MC_VERSION,
-                    err
+                    "Failed to serialize {} for {version:?}: {err}",
+                    std::any::type_name::<P>()
                 );
-                return;
+                None
             }
-        };
+        }
+    }
+
+    fn broadcast_java_clients_with_server<'a, P: ClientPacket>(
+        packet: &P,
+        recipients: impl Iterator<Item = &'a JavaClient>,
+        server: Option<&Weak<Server>>,
+    ) {
+        let mut encoded = JavaByVersion::<Option<_>>::default();
         let observers = server.and_then(PacketObserverHint::capture);
-        first.try_enqueue_packet_data_with_observer_hint(data.clone(), observers.as_ref());
         for recipient in recipients {
-            recipient.try_enqueue_packet_data_with_observer_hint(data.clone(), observers.as_ref());
+            let version = recipient.version.load().native_codec();
+            if let Some(data) = encoded
+                .get_mut(version)
+                .get_or_insert_with(|| Self::encode_broadcast(packet, version))
+            {
+                recipient
+                    .try_enqueue_packet_data_with_observer_hint(data.clone(), observers.as_ref());
+            }
         }
     }
 
     fn broadcast_java_clients_pair_with_server<'a, P1: ClientPacket, P2: ClientPacket>(
         primary: &P1,
         followup: &P2,
-        mut recipients: impl Iterator<Item = &'a JavaClient>,
+        recipients: impl Iterator<Item = &'a JavaClient>,
         server: Option<&Weak<Server>>,
     ) {
-        let Some(first) = recipients.next() else {
-            return;
-        };
-        let primary_data =
-            match JavaClient::serialize_packet_for_version(primary, CURRENT_MC_VERSION) {
-                Ok(data) => data,
-                Err(sculith_protocol::ser::WritingError::UnsupportedVersion(_)) => return,
-                Err(err) => {
-                    error!(
-                        "Failed to serialize packet {} for version {:?}: {}",
-                        std::any::type_name::<P1>(),
-                        CURRENT_MC_VERSION,
-                        err
-                    );
-                    return;
-                }
-            };
-        let followup_data =
-            match JavaClient::serialize_packet_for_version(followup, CURRENT_MC_VERSION) {
-                Ok(data) => Some(data),
-                Err(sculith_protocol::ser::WritingError::UnsupportedVersion(_)) => None,
-                Err(err) => {
-                    error!(
-                        "Failed to serialize packet {} for version {:?}: {}",
-                        std::any::type_name::<P2>(),
-                        CURRENT_MC_VERSION,
-                        err
-                    );
-                    None
-                }
-            };
+        let mut encoded = JavaByVersion::<Option<_>>::default();
         let observers = server.and_then(PacketObserverHint::capture);
-        if let Some(followup_data) = followup_data {
-            let pair = SharedJavaPackets::from([primary_data, followup_data]);
-            for recipient in std::iter::once(first).chain(recipients) {
-                recipient.try_enqueue_shared_with_observer_hint(&pair, observers.as_ref());
-            }
-        } else {
-            first.try_enqueue_packet_data_with_observer_hint(
-                primary_data.clone(),
-                observers.as_ref(),
-            );
-            for recipient in recipients {
-                recipient.try_enqueue_packet_data_with_observer_hint(
-                    primary_data.clone(),
-                    observers.as_ref(),
-                );
+        for recipient in recipients {
+            let version = recipient.version.load().native_codec();
+            let packets = encoded.get_mut(version).get_or_insert_with(|| {
+                let primary = Self::encode_broadcast(primary, version)?;
+                Some(match Self::encode_broadcast(followup, version) {
+                    Some(next) => SharedJavaPackets::from([primary, next]),
+                    None => SharedJavaPackets::from([primary]),
+                })
+            });
+            if let Some(packets) = packets {
+                recipient.try_enqueue_shared_with_observer_hint(packets, observers.as_ref());
             }
         }
     }
@@ -2257,7 +2232,9 @@ impl World {
             .filter(|player| player.can_simulate_in(self))
             .for_each(|player| player.tick_with_deadline(server, deadline));
         let simulation_done = sample_player_phase();
-        self.encoded_chunk_cache.clear();
+        for cache in self.encoded_chunk_cache.values() {
+            cache.clear();
+        }
         let cache_clear_done = sample_player_phase();
         // The networking-only tick never enters world simulation.
         for player in players.iter().filter(|player| player.can_simulate_in(self)) {

@@ -80,6 +80,7 @@ pub enum JavaMinecraftVersion {
     V_26_2,
     /// 26.3: Wilderness Bound
     V_26_3,
+    V_26_4,
     /// Fallback for unrecognized protocol versions.
     Unknown,
 }
@@ -143,6 +144,7 @@ impl JavaMinecraftVersion {
             Self::V_26_1 => 775,
             Self::V_26_2 => 776,
             Self::V_26_3 => 777,
+            Self::V_26_4 => 778,
             Self::Unknown => -1,
         }
     }
@@ -205,7 +207,23 @@ impl JavaMinecraftVersion {
             775 => Self::V_26_1,
             776 => Self::V_26_2,
             777 => Self::V_26_3,
+            778 => Self::V_26_4,
             _ => Self::Unknown,
+        }
+    }
+
+    #[inline]
+    #[must_use]
+    pub const fn is_native(self) -> bool {
+        matches!(self, Self::V_26_3 | Self::V_26_4)
+    }
+
+    /// Translation plugins consume the original 26.3 wire format.
+    #[must_use]
+    pub const fn native_codec(self) -> Self {
+        match self {
+            Self::V_26_4 => Self::V_26_4,
+            _ => Self::V_26_3,
         }
     }
 
@@ -283,6 +301,7 @@ impl std::fmt::Display for JavaMinecraftVersion {
             Self::V_26_1 => write!(f, "26.1"),
             Self::V_26_2 => write!(f, "26.2"),
             Self::V_26_3 => write!(f, "26.3"),
+            Self::V_26_4 => write!(f, "26.4"),
             Self::Unknown => write!(f, "unknown"),
         }
     }

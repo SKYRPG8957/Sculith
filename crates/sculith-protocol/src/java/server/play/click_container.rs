@@ -56,11 +56,11 @@ impl<'a> ServerPacket<'a> for SClickSlot {
         for _ in 0..length_of_array.0 {
             array_of_changed_slots.push((
                 bytebuf.get_i16_be()?,
-                OptionalItemStackHash::read(&mut bytebuf)?,
+                OptionalItemStackHash::read_with_version(&mut bytebuf, *version)?,
             ));
         }
 
-        let carried_item = OptionalItemStackHash::read(&mut bytebuf)?;
+        let carried_item = OptionalItemStackHash::read_with_version(&mut bytebuf, *version)?;
 
         Ok(Self {
             sync_id,

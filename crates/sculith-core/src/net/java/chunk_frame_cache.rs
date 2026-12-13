@@ -1,7 +1,7 @@
 use std::sync::{Mutex, PoisonError};
 
 use bytes::Bytes;
-use sculith_data::packet::CURRENT_MC_VERSION;
+use sculith_data::packet::{CURRENT_MC_VERSION, LOWEST_SUPPORTED_MC_VERSION};
 use sculith_protocol::{
     CompressionLevel, CompressionThreshold, PacketEncodeError, codec::var_int::VarInt,
     java::packet_encoder::TCPNetworkEncoder, packet::MultiVersionJavaPacket,
@@ -83,8 +83,10 @@ pub(super) fn frame_packet<W: AsyncWrite + Unpin>(
 ) -> Result<(), PacketEncodeError> {
     if !(MIN_CHUNK_BYTES..=MAX_CHUNK_BYTES).contains(&packet.len())
         || packet.len() < compression.0
-        || !VarInt::decode(&mut packet.as_ref())
-            .is_ok_and(|id| id.0 == CChunkData::to_id(CURRENT_MC_VERSION))
+        || !VarInt::decode(&mut packet.as_ref()).is_ok_and(|id| {
+            id.0 == CChunkData::to_id(CURRENT_MC_VERSION)
+                || id.0 == CChunkData::to_id(LOWEST_SUPPORTED_MC_VERSION)
+        })
     {
         return writer.frame_packet(packet, out);
     }

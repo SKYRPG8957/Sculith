@@ -84,6 +84,9 @@ impl ClientPacket for CEntityPositionSync {
             }
             write.write_f32_be(self.yaw)?;
             write.write_f32_be(self.pitch)?;
+            if *version == JavaMinecraftVersion::V_26_4 {
+                write.write_f32_be(self.yaw)?;
+            }
         } else {
             write.write_u8((self.yaw.rem_euclid(360.0) * 256.0 / 360.0).floor() as u8)?;
             write.write_u8((self.pitch.rem_euclid(360.0) * 256.0 / 360.0).floor() as u8)?;

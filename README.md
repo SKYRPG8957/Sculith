@@ -8,7 +8,7 @@
 
 [![CI](https://img.shields.io/github/actions/workflow/status/SKYRPG8957/Sculith/rust.yml?branch=main&style=flat-square&label=CI)](https://github.com/SKYRPG8957/Sculith/actions/workflows/rust.yml)
 [![Bedrock](https://img.shields.io/badge/Bedrock-1.26.70_(v2259)-2ea44f?style=flat-square)](docs/compatibility.md)
-[![Java](https://img.shields.io/badge/Java-26.3-orange?style=flat-square)](docs/compatibility.md)
+[![Java](https://img.shields.io/badge/Java-26.4%20%7C%2026.3-orange?style=flat-square)](docs/compatibility.md)
 [![Rust](https://img.shields.io/badge/Rust-1.97%2B-dea584?style=flat-square&logo=rust&logoColor=white)](rust-toolchain.toml)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square)](LICENSE)
 [![Plugin SDK](https://img.shields.io/badge/Plugin_SDK-MIT_%2F_Apache--2.0-lightgrey?style=flat-square)](UPSTREAM.md)
@@ -26,9 +26,9 @@ Sculith runs Bedrock and Java players in one world. Build a custom server with t
 | Build | Direct Bedrock | Direct Java | Optional gameplay |
 | --- | --- | --- | --- |
 | [Windows Alpha 5](https://github.com/SKYRPG8957/Sculith/releases/tag/v0.2.2-alpha.5) | 1.26.70 and 1.26.63 | 26.3 | [Sculith Vanilla pack](https://raw.githubusercontent.com/SKYRPG8957/Sculith/v0.2.2-alpha.5/packs/sculith-vanilla/sculith-vanilla.scpack) |
-| This source tree | 1.26.70 and 1.26.63 | 26.3 | [Sculith Vanilla](packs/sculith-vanilla/README.md) |
+| This source tree | 1.26.70 and 1.26.63 | 26.4 and 26.3 | [Sculith Vanilla](packs/sculith-vanilla/README.md) |
 
-Java 26.4 clients can connect through [Velocity and ViaVersion](docs/java-version-compatibility.md). See [compatibility](docs/compatibility.md) for the available gameplay, client versions and remaining limitations.
+Both Java versions use the same port on a source build. For older clients and Alpha 5, see [Java version compatibility](docs/java-version-compatibility.md). See [compatibility](docs/compatibility.md) for the available gameplay, client versions and remaining limitations.
 
 ## Features
 

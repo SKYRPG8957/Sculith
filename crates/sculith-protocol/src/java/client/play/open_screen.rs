@@ -49,7 +49,10 @@ impl ClientPacket for COpenScreen<'_> {
         version: &JavaMinecraftVersion,
     ) -> Result<(), crate::ser::WritingError> {
         write.write_var_int(&self.sync_id)?;
-        write.write_var_int(&self.window_type)?;
+        write.write_var_int(&VarInt(sculith_data::java::menu(
+            self.window_type.0,
+            *version,
+        )))?;
         write.write_component(self.window_title, version)
     }
 }

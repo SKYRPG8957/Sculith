@@ -1,3 +1,4 @@
+use self::synched_entity_data::PublishedMetadata;
 use crate::block::blocks::bubble_column;
 use crate::{
     entity::{
@@ -26,7 +27,6 @@ use sculith_data::dimension::Dimension;
 use sculith_data::entity::{EntityAttachments, EntityStatus};
 use sculith_data::fluid::Fluid;
 use sculith_data::item_stack::ItemStack;
-use sculith_data::packet::CURRENT_MC_VERSION;
 use sculith_data::tag::{self, Taggable};
 use sculith_data::tracked_data;
 use sculith_data::{Block, BlockDirection};
@@ -1010,8 +1010,8 @@ pub trait EntityBase: Send + Sync + std::any::Any {
             return;
         }
         let entity = self.get_entity();
-        let packets =
-            entity.java_initial_spawn_packets(self.java_spawn_metadata(CURRENT_MC_VERSION));
+        let version = client.version.load().native_codec();
+        let packets = entity.java_initial_spawn_packets(self.java_spawn_metadata(version), version);
         for data in packets.into_iter().flatten() {
             client.try_enqueue_packet(data);
         }
@@ -4426,16 +4426,10 @@ impl Entity {
 
     pub fn create_spawn_packet(&self) -> CSpawnEntity {
         let spawn = self.spawn_state();
-        // The native Java 777 registry predates the two 26.4 entity types.
-        let type_id = match self.entity_type.id {
-            id if id == EntityType::FROSTBITE.id => EntityType::STRAY.id,
-            id if id == EntityType::ICE_BALL.id => EntityType::SNOWBALL.id,
-            id => id,
-        };
         CSpawnEntity::new_packed(
             VarInt(self.entity_id),
             self.entity_uuid,
-            VarInt(i32::from(type_id)),
+            VarInt(i32::from(self.entity_type.id)),
             spawn.pos,
             spawn.pitch,
             spawn.yaw,
@@ -4448,15 +4442,13 @@ impl Entity {
     pub(crate) fn java_initial_spawn_packets(
         &self,
         metadata: Option<Box<[u8]>>,
+        version: JavaMinecraftVersion,
     ) -> [Option<Bytes>; 2] {
-        let spawn = JavaClient::serialize_packet_for_version(
-            &self.create_spawn_packet(),
-            CURRENT_MC_VERSION,
-        );
+        let spawn = JavaClient::serialize_packet_for_version(&self.create_spawn_packet(), version);
         let metadata = metadata.and_then(|data| {
             JavaClient::serialize_packet_for_version(
                 &CSetEntityMetadata::new(self.entity_id.into(), data),
-                CURRENT_MC_VERSION,
+                version,
             )
             .ok()
         });
@@ -4930,7 +4922,7 @@ impl Entity {
         }
     }
 
-    fn send_java_metadata_packet(&self, world: &World, packet: &CSetEntityMetadata) {
+    fn send_java_metadata_packet(&self, world: &World, packet: &PublishedMetadata) {
         if let Some(tracked) = world.entity_tracker.get_tracked_entity(self.entity_id) {
             tracked.send_to_tracking_players(packet, world);
             if let Some(player) = tracked.entity.get_player() {
@@ -4964,14 +4956,17 @@ impl Entity {
         bedrock_meta: Option<&SyncedActorDataList>,
     ) {
         let world = self.world.load();
-        let version = CURRENT_MC_VERSION;
-        let mut buf = Vec::new();
-        for m in meta {
-            let _ = m.write(&mut buf, &version);
-        }
-        if !buf.is_empty() {
+        if let Some(packet) = PublishedMetadata::encode(self.entity_id, |version| {
+            let mut buf = Vec::new();
+            for m in meta {
+                m.write(&mut buf, &version).ok()?;
+            }
+            if buf.is_empty() {
+                return None;
+            }
             buf.put_u8(255);
-            let packet = CSetEntityMetadata::new(self.entity_id.into(), buf.into());
+            Some(buf.into())
+        }) {
             self.send_java_metadata_packet(&world, &packet);
         }
 
@@ -5006,10 +5001,9 @@ impl Entity {
         }
 
         // Edits made by packet callbacks belong to the next publication.
-        let (bytes, health_changed) = self.synched_data.take_dirty_for_version(
-            CURRENT_MC_VERSION,
-            tracked_data::living_entity::DATA_HEALTH_ID,
-        );
+        let (bytes, health_changed) = self
+            .synched_data
+            .take_dirty(self.entity_id, tracked_data::living_entity::DATA_HEALTH_ID);
         let bedrock_health = tracked
             .as_ref()
             .filter(|tracked| {
@@ -5023,8 +5017,7 @@ impl Entity {
                     .get_living_entity()
                     .map(|living| (tracked, attributes::bedrock_horse_health_update(living)))
             });
-        if let Some(buf) = bytes {
-            let packet = CSetEntityMetadata::new(self.entity_id.into(), buf);
+        if let Some(packet) = bytes {
             self.send_java_metadata_packet(&world, &packet);
         }
         if let Some((tracked, packet)) = bedrock_health {
@@ -5041,12 +5034,10 @@ impl Entity {
     /// again even though nothing became dirty on our side.
     pub fn refresh_synced_data(&self) {
         let world = self.world.load();
-        let version = CURRENT_MC_VERSION;
-        if let Some(buf) = self
-            .synched_data
-            .get_non_default_values_for_version(&version)
-        {
-            let packet = CSetEntityMetadata::new(self.entity_id.into(), buf);
+        if let Some(packet) = PublishedMetadata::encode(self.entity_id, |version| {
+            self.synched_data
+                .get_non_default_values_for_version(&version)
+        }) {
             self.send_java_metadata_packet(&world, &packet);
         }
         self.synched_data.clear_dirty();

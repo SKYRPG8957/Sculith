@@ -170,7 +170,16 @@ impl ProtoNode<'_> {
                     let suggestion_type = override_suggestion_type.as_ref().ok_or_else(|| {
                         WritingError::Message("ProtoNode::FLAG_HAS_SUGGESTION_TYPE set but override_suggestion_type is None".into())
                     })?;
-                    write.write_string(suggestion_type.resource_location())?;
+                    if *version == JavaMinecraftVersion::V_26_4 {
+                        let id = match suggestion_type {
+                            SuggestionProviders::AskServer | SuggestionProviders::AllRecipes => 0,
+                            SuggestionProviders::AvailableSounds => 1,
+                            SuggestionProviders::SummonableEntities => 2,
+                        };
+                        write.write_var_int(&VarInt(id))?;
+                    } else {
+                        write.write_string(suggestion_type.resource_location())?;
+                    }
                 }
                 _ => return Err(WritingError::Message(
                     "`ProtoNode::FLAG_HAS_SUGGESTION_TYPE` is only implemented for `ProtoNodeType::Argument`".into()
@@ -256,7 +265,74 @@ impl ArgumentType {
     pub const SCORE_HOLDER_FLAG_ALLOW_MULTIPLE: u8 = 1;
 
     #[must_use]
-    pub const fn to_id(&self, _version: &JavaMinecraftVersion) -> i32 {
+    pub const fn to_id(&self, version: &JavaMinecraftVersion) -> i32 {
+        // 26.4 orders the parser registry by name and assigns each string behavior a distinct ID.
+        if matches!(version, JavaMinecraftVersion::V_26_4) {
+            return match self {
+                Self::Angle => 0,
+                Self::BlockPos => 1,
+                Self::BlockPredicate => 2,
+                Self::BlockState => 3,
+                Self::Bool => 4,
+                Self::ColumnPos => 5,
+                Self::Component => 6,
+                Self::ContextFloatProvider => 7,
+                Self::ContextIntProvider => 8,
+                Self::Dialog => 9,
+                Self::Dimension => 10,
+                Self::Double { .. } => 11,
+                Self::Entity { .. } => 12,
+                Self::EntityAnchor => 13,
+                Self::Feature => 14,
+                Self::Float { .. } => 15,
+                Self::FloatRange => 16,
+                Self::Function => 17,
+                Self::GameProfile => 18,
+                Self::Gamemode => 19,
+                Self::String(StringProtoArgBehavior::GreedyPhrase) => 20,
+                Self::Heightmap => 21,
+                Self::HexColor => 22,
+                Self::IntRange => 23,
+                Self::Integer { .. } => 24,
+                Self::ItemPredicate => 25,
+                Self::ItemSlot => 26,
+                Self::ItemSlots => 27,
+                Self::ItemStack => 28,
+                Self::Long { .. } => 29,
+                Self::LootModifier => 30,
+                Self::LootPredicate => 31,
+                Self::LootTable => 32,
+                Self::Message => 33,
+                Self::NbtCompound => 34,
+                Self::NbtPath => 35,
+                Self::NbtTag => 36,
+                Self::Objective => 37,
+                Self::ObjectiveCriteria => 38,
+                Self::Operation => 39,
+                Self::Particle => 40,
+                Self::String(StringProtoArgBehavior::QuotablePhrase) => 42,
+                Self::Resource { .. } | Self::ResourceKey { .. } => 43,
+                Self::ResourceLocation => 44,
+                Self::ResourceOrTag { .. } | Self::ResourceOrTagKey { .. } => 45,
+                Self::ResourceSelector => 46,
+                Self::Rotation => 47,
+                Self::ScoreHolder { .. } => 48,
+                Self::ScoreboardSlot => 49,
+                Self::SlotSource => 50,
+                Self::Style => 51,
+                Self::SwingAnimation => 52,
+                Self::Swizzle => 53,
+                Self::Team => 54,
+                Self::Color => 55,
+                Self::TemplateMirror => 56,
+                Self::TemplateRotation => 57,
+                Self::Time { .. } => 58,
+                Self::Uuid => 59,
+                Self::Vec2 => 60,
+                Self::Vec3 => 61,
+                Self::String(StringProtoArgBehavior::SingleWord) => 62,
+            };
+        }
         // SAFETY: Since Self is repr(u32), it is guaranteed to hold the discriminant in the first 4 bytes
         // See https://doc.rust-lang.org/reference/items/enumerations.html#pointer-casting
         unsafe { *std::ptr::from_ref::<Self>(self).cast::<u32>() as i32 }
@@ -379,7 +455,7 @@ impl ArgumentType {
         if *version >= JavaMinecraftVersion::V_1_19 {
             let id = self.to_id(version);
             write.write_var_int(&(id).into())?;
-            if id == 5 {
+            if *version < JavaMinecraftVersion::V_26_4 && id == 5 {
                 let behavior_val = match self {
                     Self::String(StringProtoArgBehavior::SingleWord) => 0,
                     Self::String(StringProtoArgBehavior::QuotablePhrase) => 1,
@@ -396,6 +472,32 @@ impl ArgumentType {
                 Self::Long { min, max } => Self::write_number_arg(*min, *max, write),
                 Self::Entity { flags } => Self::write_with_flags(*flags, write),
                 Self::ScoreHolder { flags } => Self::write_with_flags(*flags, write),
+                // Validatable parsers in protocol 778 carry a context_key_set registry ID.
+                // Without it the client consumes the next node's flags as parser data.
+                Self::LootTable if *version == JavaMinecraftVersion::V_26_4 => {
+                    write.write_var_int(&VarInt(2))
+                } // chest
+                Self::LootPredicate if *version == JavaMinecraftVersion::V_26_4 => {
+                    write.write_var_int(&VarInt(3))
+                }
+                Self::LootModifier if *version == JavaMinecraftVersion::V_26_4 => {
+                    write.write_var_int(&VarInt(4))
+                }
+                Self::SlotSource if *version == JavaMinecraftVersion::V_26_4 => {
+                    write.write_var_int(&VarInt(5))
+                }
+                Self::ContextFloatProvider | Self::ContextIntProvider
+                    if *version == JavaMinecraftVersion::V_26_4 =>
+                {
+                    write.write_var_int(&VarInt(6))
+                } // command_compute_default
+                // Protocol 778 serializes the coordinate centering flag and time bounds.
+                Self::Vec2 | Self::Vec3 if *version == JavaMinecraftVersion::V_26_4 => {
+                    write.write_bool(true)
+                }
+                Self::Time { min } if *version == JavaMinecraftVersion::V_26_4 => {
+                    Self::write_number_arg(Some(*min), None, write)
+                }
                 Self::Time { min } => {
                     if *version >= JavaMinecraftVersion::V_1_19_4 {
                         write.write_i32_be(*min)
@@ -556,5 +658,30 @@ mod argument_type_id_tests {
         assert_eq!(ArgumentType::Feature.to_id(&v), 59);
         assert_eq!(ArgumentType::SwingAnimation.to_id(&v), 60);
         assert_eq!(ArgumentType::Uuid.to_id(&v), 61);
+    }
+
+    #[test]
+    fn parser_payloads_follow_the_negotiated_command_tree() -> Result<(), super::WritingError> {
+        for (argument, expected) in [
+            (ArgumentType::ContextFloatProvider, [7, 6]),
+            (ArgumentType::ContextIntProvider, [8, 6]),
+            (ArgumentType::LootModifier, [30, 4]),
+            (ArgumentType::LootPredicate, [31, 3]),
+            (ArgumentType::LootTable, [32, 2]),
+            (ArgumentType::SlotSource, [50, 5]),
+            (ArgumentType::Vec2, [60, 1]),
+            (ArgumentType::Vec3, [61, 1]),
+        ] {
+            let mut buf = Vec::new();
+            argument.write_to_buffer(&mut buf, &JavaMinecraftVersion::V_26_4)?;
+            assert_eq!(buf, expected);
+            buf.clear();
+            argument.write_to_buffer(&mut buf, &JavaMinecraftVersion::V_26_3)?;
+            assert_eq!(buf.len(), 1);
+        }
+        let mut time = Vec::new();
+        ArgumentType::Time { min: 15 }.write_to_buffer(&mut time, &JavaMinecraftVersion::V_26_4)?;
+        assert_eq!(time, [58, 1, 0, 0, 0, 15]);
+        Ok(())
     }
 }

@@ -50,6 +50,16 @@ impl PendingConnection {
             return Some(PacketHandlerResult::Stop);
         }
 
+        let hash = server.digest_secret(&shared_secret);
+        self.verify_profile(server, &hash, None).await
+    }
+
+    pub(super) async fn verify_profile(
+        &mut self,
+        server: &Arc<Server>,
+        hash: &str,
+        keys: Option<super::key_exchange::StreamKeys>,
+    ) -> Option<PacketHandlerResult> {
         let profile_name = {
             let Some(profile) = self.gameprofile.as_ref() else {
                 self.kick(TextComponent::text("No `GameProfile`")).await;
@@ -59,10 +69,7 @@ impl PendingConnection {
         };
 
         if server.advanced_config.networking.java.online_mode {
-            match self
-                .authenticate(server, &shared_secret, &profile_name)
-                .await
-            {
+            match self.authenticate(server, hash, &profile_name).await {
                 Ok(new_profile) => self.gameprofile = Some(new_profile),
                 Err(error) => {
                     self.kick(match error {
@@ -116,6 +123,10 @@ impl PendingConnection {
             return Some(PacketHandlerResult::Stop);
         }
 
+        if let Some(keys) = keys {
+            self.request_encryption(keys).await;
+            return None;
+        }
         self.finish_login(server, &profile).await
     }
 
@@ -134,7 +145,9 @@ impl PendingConnection {
             sculith_protocol::codec::var_int::VarInt(compression.threshold as i32),
         ))
         .await;
-        self.set_compression(&compression);
+        if self.version.load() != JavaMinecraftVersion::V_26_4 {
+            self.set_compression(&compression);
+        }
     }
 
     pub(super) async fn finish_login(
@@ -159,14 +172,20 @@ impl PendingConnection {
             return Some(PacketHandlerResult::Stop);
         }
 
+        let defer_compression = self.version.load() == JavaMinecraftVersion::V_26_4
+            && server.advanced_config.networking.java.compression.enabled;
+        if defer_compression {
+            self.enable_compression(server).await;
+        }
         let props = profile.properties.load();
-        let packet = CLoginSuccess::new(
+        let mut packet = CLoginSuccess::new(
             &profile.id,
             &profile.name,
             &props,
             false,
             uuid::Uuid::new_v4(),
         );
+        packet.enable_compression = defer_compression;
         self.send_packet_now(&packet).await;
         self.login_success_sent = true;
         // Clients before 1.20.2 have no configuration state and enter play right away.
@@ -187,14 +206,13 @@ impl PendingConnection {
     async fn authenticate(
         &self,
         server: &Server,
-        shared_secret: &[u8],
+        hash: &str,
         username: &str,
     ) -> Result<GameProfile, AuthError> {
-        let hash = server.digest_secret(shared_secret);
         let ip = self.address.ip();
         let profile = authentication::authenticate(
             username,
-            &hash,
+            hash,
             &ip,
             &server.advanced_config.networking.java.authentication,
         )

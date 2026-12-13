@@ -12,6 +12,7 @@ use tracing::warn;
 
 use crate::net::java::chunk_data::CChunkData;
 use sculith_data::chunk_view_lut::MAX_VIEW_DISTANCE;
+#[cfg(test)]
 use sculith_data::packet::CURRENT_MC_VERSION;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_protocol::java::client::play::{CChunkBatchEnd, CChunkBatchStart, CUnloadChunk};
@@ -94,12 +95,13 @@ impl ChunkSendOutcome {
 pub struct PreparedBatch {
     pub chunks: Vec<PreparedChunk>,
     pub epoch_snapshot: u32,
-    /// Client protocol, only for batch flow -> chunks are always encoded as `CURRENT_MC_VERSION`.
+    /// The negotiated version fixes both batch framing and block palette IDs.
     pub target_version: JavaMinecraftVersion,
 }
 
 #[derive(Clone)]
 pub struct EncodedChunk {
+    version: JavaMinecraftVersion,
     pub position: Vector2<i32>,
     pub payload: Bytes,
     pub chunk_ref: Weak<ChunkData>,
@@ -108,19 +110,20 @@ pub struct EncodedChunk {
 }
 
 impl EncodedChunk {
-    fn encode(candidate: &PreparedChunk) -> Option<Self> {
+    fn encode(candidate: &PreparedChunk, version: JavaMinecraftVersion) -> Option<Self> {
         let chunk = &candidate.chunk;
         let terrain_revision = chunk.section.terrain_revision();
         // The Java column contains block entity NBT even when both palettes are unchanged.
         let block_actor_revision = chunk.block_actor_revision();
         let mut buffer = Vec::with_capacity(32 * 1024);
         buffer
-            .write_var_int(&VarInt(CChunkData::to_id(CURRENT_MC_VERSION)))
+            .write_var_int(&VarInt(CChunkData::to_id(version)))
             .ok()?;
         CChunkData(chunk)
-            .write_packet_data(&mut buffer, &CURRENT_MC_VERSION)
+            .write_packet_data(&mut buffer, &version)
             .ok()?;
         Some(Self {
+            version,
             position: candidate.position,
             payload: Bytes::from(buffer),
             chunk_ref: Arc::downgrade(chunk),
@@ -662,12 +665,13 @@ impl ChunkSender {
             .map(|candidate| {
                 let pos = candidate.position;
                 if let Some(cached) = cached_map.get(&pos)
+                    && cached.version == batch.target_version.native_codec()
                     && cached.is_fresh_for(candidate)
                 {
                     return Some(cached.clone());
                 }
 
-                EncodedChunk::encode(candidate)
+                EncodedChunk::encode(candidate, batch.target_version.native_codec())
             })
             .collect();
 
@@ -707,6 +711,7 @@ impl ChunkSender {
                 }
                 let pos = candidate.position;
                 if let Some(cached) = cache.get(&pos)
+                    && cached.version == batch.target_version.native_codec()
                     && cached.is_fresh_for(candidate)
                 {
                     if started.is_some() {
@@ -715,7 +720,7 @@ impl ChunkSender {
                     return Some(cached.value().clone());
                 }
 
-                let encoded = EncodedChunk::encode(candidate)?;
+                let encoded = EncodedChunk::encode(candidate, batch.target_version.native_codec())?;
                 if !current() {
                     return None;
                 }

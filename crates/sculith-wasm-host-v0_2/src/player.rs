@@ -162,7 +162,10 @@ pub(crate) const fn to_wasm_java_version(
         JavaMinecraftVersion::V_26_1 => sculith::plugin::player::JavaMinecraftVersion::V261,
         JavaMinecraftVersion::V_26_2 => sculith::plugin::player::JavaMinecraftVersion::V262,
         JavaMinecraftVersion::V_26_3 => sculith::plugin::player::JavaMinecraftVersion::V263,
-        JavaMinecraftVersion::Unknown => sculith::plugin::player::JavaMinecraftVersion::Unknown,
+        // Published WIT enums are closed. Keep existing components loadable.
+        JavaMinecraftVersion::V_26_4 | JavaMinecraftVersion::Unknown => {
+            sculith::plugin::player::JavaMinecraftVersion::Unknown
+        }
     }
 }
 

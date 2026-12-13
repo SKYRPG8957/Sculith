@@ -40,7 +40,7 @@ impl ClientPacket for CBlockUpdate {
         let state = u16::try_from(self.state_id.0)
             .ok()
             .and_then(sculith_data::BlockStateId::new)
-            .map_or(self.state_id, |id| VarInt::from(id.java_26_3_id()));
+            .map_or(self.state_id, |id| VarInt::from(id.java_id(*version)));
         write.write_var_int(&state)?;
 
         Ok(())

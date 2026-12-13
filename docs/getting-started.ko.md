@@ -4,7 +4,7 @@
 
 [Windows x64 Alpha 5](https://github.com/SKYRPG8957/Sculith/releases/tag/v0.2.2-alpha.5)는 **Bedrock 1.26.70과 1.26.63**, **Java 26.3** 접속을 지원합니다. 빈 폴더에서 새 월드나 기존 월드의 복사본으로 시작하세요. 지원 범위와 제한은 [호환성 표](compatibility.md)에서 확인할 수 있습니다.
 
-두 Bedrock 버전은 같은 포트로 접속합니다. 서버 시작 로그에는 `Bedrock 1.26.70 (protocol 2259)`가 표시됩니다. Java 26.4는 [Velocity와 ViaVersion 5.13.0](java-version-compatibility.md)을 거쳐 접속하세요. 프록시를 사용할 때는 서버를 `--offline` 옵션 없이 실행하세요.
+두 Bedrock 버전은 같은 포트로 접속합니다. 서버 시작 로그에는 `Bedrock 1.26.70 (protocol 2259)`가 표시됩니다. 최신 소스 빌드에서는 Java 26.4와 26.3 모두 같은 Java 포트로 직접 접속합니다. Alpha 5에서 Java 26.4를 사용하려면 [프록시 설정](java-version-compatibility.md)을 따르세요.
 
 ## 1. 배포 파일 받기
 

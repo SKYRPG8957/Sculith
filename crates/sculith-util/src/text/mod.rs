@@ -18,6 +18,7 @@ use style::Style;
 pub mod click;
 pub mod color;
 pub mod hover;
+mod item_fallback;
 pub mod legacy;
 mod nbt_de;
 mod short_form;
@@ -266,7 +267,12 @@ impl TextComponentBase {
                         components,
                     } => {
                         hover_tag.put_string("action", "show_item".to_string());
-                        hover_tag.put_string("id", id.to_string());
+                        let item = if *version < JavaMinecraftVersion::V_26_4 {
+                            item_fallback::legacy_item(id)
+                        } else {
+                            id.as_ref()
+                        };
+                        hover_tag.put_string("id", item.to_owned());
                         if let Some(cnt) = count {
                             hover_tag.put_int("count", *cnt);
                         }
@@ -276,7 +282,14 @@ impl TextComponentBase {
                     }
                     HoverEvent::ShowEntity { id, uuid, name } => {
                         hover_tag.put_string("action", "show_entity".to_string());
-                        hover_tag.put_string("id", id.to_string());
+                        let entity = if *version < JavaMinecraftVersion::V_26_4
+                            && matches!(id.as_ref(), "ice_ball" | "minecraft:ice_ball")
+                        {
+                            "minecraft:snowball"
+                        } else {
+                            id.as_ref()
+                        };
+                        hover_tag.put_string("id", entity.to_owned());
                         hover_tag.put_string("uuid", uuid.to_string());
                         if let Some(n) = name {
                             if n.len() == 1 {

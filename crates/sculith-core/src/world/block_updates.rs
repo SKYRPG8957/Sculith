@@ -3,8 +3,9 @@ use std::{
     sync::{Arc, Mutex, MutexGuard, PoisonError, TryLockError, atomic::Ordering::Relaxed},
 };
 
+use crate::net::java::JavaByVersion;
 use bytes::Bytes;
-use sculith_data::{BlockState, BlockStateId, packet::CURRENT_MC_VERSION};
+use sculith_data::{BlockState, BlockStateId};
 use sculith_protocol::{
     bedrock::client::CUpdateBlock,
     java::client::play::{CBlockUpdate, CMultiBlockUpdate},
@@ -14,6 +15,7 @@ use sculith_util::math::{
     vector2::Vector2,
     vector3::Vector3,
 };
+use sculith_util::version::JavaMinecraftVersion;
 use sculith_world::chunk::palette::bedrock_water_state;
 
 use crate::{
@@ -309,7 +311,7 @@ impl World {
         let players = self.players.load();
         let mut remaining = false;
         let mut sent = Vec::new();
-        let mut java = None;
+        let mut java = JavaByVersion::<Option<_>>::default();
         let mut bedrock = None;
         for player in players.iter() {
             if !player
@@ -343,8 +345,12 @@ impl World {
             }
             let recipient = (player.entity_id(), player.chunk_send_epoch.load(Relaxed));
             match player.client.as_ref() {
-                ClientPlatform::Java(client) if client.version.load() == CURRENT_MC_VERSION => {
-                    let Ok(bytes) = java.get_or_insert_with(|| encode_java_updates(updates)) else {
+                ClientPlatform::Java(client) if client.version.load().is_native() => {
+                    let version = client.version.load();
+                    let Ok(bytes) = java
+                        .get_mut(version)
+                        .get_or_insert_with(|| encode_java_updates(updates, version))
+                    else {
                         remaining = true;
                         continue;
                     };
@@ -376,15 +382,13 @@ impl World {
 
 fn encode_java_updates(
     updates: &[(BlockPos, BlockStateId)],
+    version: JavaMinecraftVersion,
 ) -> Result<Bytes, sculith_protocol::ser::WritingError> {
     if let [(pos, state)] = updates {
         let packet = CBlockUpdate::new(*pos, i32::from(state.as_u16()).into());
-        JavaClient::serialize_packet_for_version(&packet, CURRENT_MC_VERSION)
+        JavaClient::serialize_packet_for_version(&packet, version)
     } else {
-        JavaClient::serialize_packet_for_version(
-            &CMultiBlockUpdate::new(updates),
-            CURRENT_MC_VERSION,
-        )
+        JavaClient::serialize_packet_for_version(&CMultiBlockUpdate::new(updates), version)
     }
 }
 

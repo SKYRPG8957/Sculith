@@ -72,7 +72,9 @@ impl PendingConnection {
                 profile_actions: None,
             };
 
-            if server.advanced_config.networking.java.compression.enabled {
+            let options =
+                self.version.load() == sculith_util::version::JavaMinecraftVersion::V_26_4;
+            if !options && server.advanced_config.networking.java.compression.enabled {
                 self.enable_compression(server).await;
             }
 
@@ -85,6 +87,9 @@ impl PendingConnection {
                 && (online_mode
                     || self.version.load() >= sculith_util::version::JavaMinecraftVersion::V_1_20_5)
             {
+                if options {
+                    return self.start_key_exchange(online_mode).await;
+                }
                 let verify_token: [u8; 4] = rand::random();
                 self.verify_token = Some(verify_token);
                 self.send_packet_now(&server.encryption_request(&verify_token, online_mode).await)

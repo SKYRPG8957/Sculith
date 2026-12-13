@@ -2,11 +2,11 @@
 use super::*;
 
 impl PendingConnection {
-    /// Registries and tags are sent in the 26.3 format; for older clients the multiversion
-    /// plugin rewrites them in `JavaConnectionPacketSentEvent`.
-    pub async fn handle_known_packs(&mut self, server: &Server) {
-        let version = CURRENT_MC_VERSION;
-        let synced = server.datapack_manager.get_all_synced_registries();
+    /// Registry IDs in tags follow the negotiated codec, including plugin translation.
+    pub async fn handle_known_packs(&mut self, server: &Server, known_core: bool) {
+        let version = self.version.load().native_codec();
+        let mut synced = server.datapack_manager.get_all_synced_registries();
+        sculith_data::java_network::prepare(&mut synced, version, known_core);
         for reg in &synced {
             self.send_packet_now(&CRegistryData::new(&reg.registry_id, &reg.registry_entries))
                 .await;
@@ -19,7 +19,8 @@ impl PendingConnection {
                 tags.push(key);
             }
         }
-        self.send_packet_now(&CUpdateTags::new(&tags)).await;
+        self.send_packet_now(&CUpdateTags::new(&tags).with_registries(&synced))
+            .await;
         self.send_packet_now(&CFinishConfig).await;
         self.configuration_stage = crate::net::java::pending::ConfigurationStage::Finished;
     }

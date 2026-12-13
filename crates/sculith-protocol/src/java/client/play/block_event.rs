@@ -50,7 +50,10 @@ impl ClientPacket for CBlockEvent {
         write.write_block_pos(&self.location, version)?;
         write.write_u8(self.action_id)?;
         write.write_u8(self.action_parameter)?;
-        write.write_var_int(&self.block_type)?;
+        let id = u16::try_from(self.block_type.0).map_or(self.block_type, |id| {
+            VarInt::from(sculith_data::java::block(id, *version))
+        });
+        write.write_var_int(&id)?;
         Ok(())
     }
 }
