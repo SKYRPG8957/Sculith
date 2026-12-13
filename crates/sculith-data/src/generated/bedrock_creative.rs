@@ -6899,14 +6899,14 @@ pub const CREATIVE_ENTRIES: &[CreativeEntry; 2016usize] = &[
         nbt_b64: "",
     },
     CreativeEntry {
-        item_id: -1247i16,
+        item_id: 888i16,
         item_aux_value: 0u32,
         group_index: 41u32,
         block_state: 0i32,
         nbt_b64: "",
     },
     CreativeEntry {
-        item_id: -1248i16,
+        item_id: 887i16,
         item_aux_value: 0u32,
         group_index: 41u32,
         block_state: 0i32,

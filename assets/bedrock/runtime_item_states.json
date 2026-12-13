@@ -5737,15 +5737,15 @@
     },
     {
         "name": "minecraft:ice_crystal",
-        "id": -1248,
-        "version": 2,
-        "componentBased": false
+        "id": 887,
+        "version": 1,
+        "componentBased": true
     },
     {
         "name": "minecraft:icicle",
-        "id": -1247,
-        "version": 2,
-        "componentBased": false
+        "id": 888,
+        "version": 1,
+        "componentBased": true
     },
     {
         "name": "minecraft:infested_chiseled_stone_bricks",

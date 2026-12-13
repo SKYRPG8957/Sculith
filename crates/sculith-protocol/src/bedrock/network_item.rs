@@ -778,6 +778,27 @@ mod tests {
     use sculith_data::{enchantment::Enchantment, item::Item, potion::Potion};
 
     #[test]
+    fn ice_placers_use_component_items_without_a_block_runtime_id() {
+        use sculith_data::item::BedrockItemVersion;
+
+        for (item, bedrock) in [
+            (&Item::ICICLE, &BedrockItem::ICICLE),
+            (&Item::ICE_CRYSTAL, &BedrockItem::ICE_CRYSTAL),
+        ] {
+            let stack = ItemStack::new(1, item);
+            let current = NetworkItemDescriptor::from(&stack);
+            assert!(bedrock.id > 0 && bedrock.component_based);
+            assert!(matches!(bedrock.version, BedrockItemVersion::DataDriven));
+            assert_eq!(current.id.0, i32::from(bedrock.id));
+            assert_eq!(current.block_runtime_id.0, 0);
+            assert_ne!(
+                NetworkItemDescriptor::for_protocol(&stack, true).id,
+                current.id
+            );
+        }
+    }
+
+    #[test]
     fn legacy_inventory_uses_the_same_substitute_as_terrain() {
         let stack = ItemStack::new(2, &Item::BRITTLE_ICE);
         let legacy = NetworkItemDescriptor::for_protocol(&stack, true);

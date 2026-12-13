@@ -12,7 +12,7 @@ A separate local test used modern forwarding and two offline protocol clients, o
 
 ## Earlier Java clients
 
-The earlier signed forwarding check used Velocity 4.3.1 build 45 and ViaVersion and ViaBackwards 5.12.3. Install Java 25, save the proxy JAR as `velocity.jar`, and put the translator JARs in Velocity's `plugins` directory. Add ViaRewind 4.2.0 for 1.7 and 1.8. [Velocity build 45](https://fill-data.papermc.io/v1/objects/4a0961a649e969fb900b34402d4433dc8dc6e76b17f3b0b8e6c6f984e421c7ea/velocity-4.4.0-1.jar) · [ViaVersion](https://github.com/ViaVersion/ViaVersion/releases/tag/5.12.3) · [ViaBackwards](https://github.com/ViaVersion/ViaBackwards/releases/tag/5.12.3) · [ViaRewind](https://github.com/ViaVersion/ViaRewind/releases/tag/4.2.0)
+The earlier signed forwarding check used Velocity 4.3.1 build 45 and ViaVersion and ViaBackwards 5.12.3. Install Java 25, save the proxy JAR as `velocity.jar`, and put the translator JARs in Velocity's `plugins` directory. Add ViaRewind 4.2.0 for 1.7 and 1.8. [Velocity build 45](https://fill-data.papermc.io/v1/objects/0844bcabdcdb4f5b875906fd4c3365bc1bb76918e42bc595ed88ad195258dd75/velocity-4.3.1-45.jar) · [ViaVersion](https://github.com/ViaVersion/ViaVersion/releases/tag/5.12.3) · [ViaBackwards](https://github.com/ViaVersion/ViaBackwards/releases/tag/5.12.3) · [ViaRewind](https://github.com/ViaVersion/ViaRewind/releases/tag/4.2.0)
 
 ## Connect Velocity to Sculith
 

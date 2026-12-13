@@ -139047,8 +139047,8 @@ impl BedrockItem {
         component_based: false,
         definition_components: b"\n\0\0",
     };
-    pub const ICE_CRYSTAL : Self = Self { id : - 1248 , registry_key : "minecraft:ice_crystal" , version : BedrockItemVersion :: None , component_based : false , definition_components : b"\n\0\n\ncomponents\n\x0Fitem_properties\x03\x06damage\0\n\x0Eminecraft:icon\n\x08textures\x08\x07default\x0Bice_crystal\0\0\x01\x0Eshould_despawn\x01\x01\x0Fstacked_by_data\0\x01\x0Eallow_off_hand\0\x03\ruse_animation\0\x01\x12hidden_in_commands\x02\x05\x0Cmining_speed\0\0\x80?\x03\x11creative_category\x04\x01\x04foil\0\x03\x0Emax_stack_size\x80\x01\x03\x0Cuse_duration\0\x08\x0Ecreative_group\0\x08\x10enchantable_slot\x04none\x03\x11enchantable_value\0\x01\x0Eliquid_clipped\0\x01\x17can_destroy_in_creative\x01\x01\rhand_equipped\0\x03\x0Bframe_count\x02\0\n\x16minecraft:display_name\x08\x05value\x15tile.ice_crystal.name\0\n\x1Dminecraft:publisher_on_use_on\x01\x13autoSucceedOnClient\0\0\n\x16minecraft:block_placer\x08\x05block\x15minecraft:ice_crystal\x01\x11canUseBlockAsIcon\x01\x01\x10alignedPlacement\0\x01\x10replaceBlockItem\x01\t\x06use_on\0\0\0\t\titem_tags\x08\x02&minecraft:is_pickaxe_item_destructible\0\0" } ;
-    pub const ICICLE : Self = Self { id : - 1247 , registry_key : "minecraft:icicle" , version : BedrockItemVersion :: None , component_based : false , definition_components : b"\n\0\n\ncomponents\n\x16minecraft:block_placer\x01\x10replaceBlockItem\x01\x01\x11canUseBlockAsIcon\x01\t\x06use_on\0\0\x01\x10alignedPlacement\0\x08\x05block\x10minecraft:icicle\0\n\x1Dminecraft:publisher_on_use_on\x01\x13autoSucceedOnClient\0\0\t\titem_tags\x08\x02&minecraft:is_pickaxe_item_destructible\n\x0Fitem_properties\x05\x0Cmining_speed\0\0\x80?\x01\x0Fstacked_by_data\0\x03\x11enchantable_value\0\x03\ruse_animation\0\x01\x17can_destroy_in_creative\x01\x03\x0Emax_stack_size\x80\x01\x03\x0Bframe_count\x02\x08\x10enchantable_slot\x04none\x03\x06damage\0\x03\x11creative_category\x04\x01\x04foil\0\x03\x0Cuse_duration\0\x01\x0Eallow_off_hand\0\n\x0Eminecraft:icon\n\x08textures\x08\x07default\x06icicle\0\0\x01\x0Eliquid_clipped\0\x08\x0Ecreative_group\0\x01\x0Eshould_despawn\x01\x01\rhand_equipped\0\x01\x12hidden_in_commands\x02\0\n\x16minecraft:display_name\x08\x05value\x10tile.icicle.name\0\0\0" } ;
+    pub const ICE_CRYSTAL : Self = Self { id : 887 , registry_key : "minecraft:ice_crystal" , version : BedrockItemVersion :: DataDriven , component_based : true , definition_components : b"\n\0\n\ncomponents\n\x1Dminecraft:publisher_on_use_on\x01\x13autoSucceedOnClient\0\0\n\x0Fitem_properties\x03\ruse_animation\0\x01\x0Eshould_despawn\x01\x03\x0Cuse_duration\0\x08\x0Ecreative_group\0\x01\rhand_equipped\0\n\x0Eminecraft:icon\n\x08textures\x08\x07default\x0Bice_crystal\0\0\x01\x12hidden_in_commands\x02\x01\x0Eallow_off_hand\0\x01\x17can_destroy_in_creative\x01\x03\x11creative_category\x04\x01\x04foil\0\x01\x0Fstacked_by_data\0\x01\x0Eliquid_clipped\0\x05\x0Cmining_speed\0\0\x80?\x03\x0Bframe_count\x02\x03\x0Emax_stack_size\x80\x01\x03\x06damage\0\x08\x10enchantable_slot\x04none\x03\x11enchantable_value\0\0\n\x16minecraft:display_name\x08\x05value\x15tile.ice_crystal.name\0\n\x16minecraft:block_placer\x01\x11canUseBlockAsIcon\x01\x01\x10alignedPlacement\0\t\x06use_on\0\0\x08\x05block\x15minecraft:ice_crystal\x01\x10replaceBlockItem\x01\0\t\titem_tags\x08\x02&minecraft:is_pickaxe_item_destructible\0\0" } ;
+    pub const ICICLE : Self = Self { id : 888 , registry_key : "minecraft:icicle" , version : BedrockItemVersion :: DataDriven , component_based : true , definition_components : b"\n\0\n\ncomponents\n\x16minecraft:display_name\x08\x05value\x10tile.icicle.name\0\n\x16minecraft:block_placer\x01\x10replaceBlockItem\x01\x01\x11canUseBlockAsIcon\x01\x01\x10alignedPlacement\0\t\x06use_on\0\0\x08\x05block\x10minecraft:icicle\0\n\x0Fitem_properties\x01\x0Eallow_off_hand\0\x08\x10enchantable_slot\x04none\x08\x0Ecreative_group\0\x03\x0Cuse_duration\0\x01\x04foil\0\x03\x0Bframe_count\x02\x03\ruse_animation\0\x01\x0Eliquid_clipped\0\x03\x0Emax_stack_size\x80\x01\x01\x12hidden_in_commands\x02\x01\x17can_destroy_in_creative\x01\x03\x11enchantable_value\0\x01\rhand_equipped\0\x05\x0Cmining_speed\0\0\x80?\x03\x11creative_category\x04\n\x0Eminecraft:icon\n\x08textures\x08\x07default\x06icicle\0\0\x01\x0Eshould_despawn\x01\x03\x06damage\0\x01\x0Fstacked_by_data\0\0\t\titem_tags\x08\x02&minecraft:is_pickaxe_item_destructible\n\x1Dminecraft:publisher_on_use_on\x01\x13autoSucceedOnClient\0\0\0\0" } ;
     pub const INFESTED_CHISELED_STONE_BRICKS: Self = Self {
         id: -862,
         registry_key: "minecraft:infested_chiseled_stone_bricks",
@@ -161476,8 +161476,8 @@ impl JavaToBedrockItemMapping {
             (468, 0) => Some(&Self::HUSK_SPAWN_EGG),
             (79, 0) => Some(&Self::ICE),
             (885, 0) => Some(&Self::ICE_BALL),
-            (-1248, 0) => Some(&Self::ICE_CRYSTAL),
-            (-1247, 0) => Some(&Self::ICICLE),
+            (887, 0) => Some(&Self::ICE_CRYSTAL),
+            (888, 0) => Some(&Self::ICICLE),
             (-862, 0) => Some(&Self::INFESTED_CHISELED_STONE_BRICKS),
             (-858, 0) => Some(&Self::INFESTED_COBBLESTONE),
             (-861, 0) => Some(&Self::INFESTED_CRACKED_STONE_BRICKS),
@@ -163131,8 +163131,8 @@ impl JavaToBedrockItemMapping {
                 468 => Some(&Self::HUSK_SPAWN_EGG),
                 79 => Some(&Self::ICE),
                 885 => Some(&Self::ICE_BALL),
-                -1248 => Some(&Self::ICE_CRYSTAL),
-                -1247 => Some(&Self::ICICLE),
+                887 => Some(&Self::ICE_CRYSTAL),
+                888 => Some(&Self::ICICLE),
                 -862 => Some(&Self::INFESTED_CHISELED_STONE_BRICKS),
                 -858 => Some(&Self::INFESTED_COBBLESTONE),
                 -861 => Some(&Self::INFESTED_CRACKED_STONE_BRICKS),
