@@ -278,10 +278,11 @@ mod tests {
         let mut frames = Vec::new();
         tokio::time::timeout(Duration::from_secs(5), async {
             while rx.recv_many(&mut frames, 61).await != 0 {
-                for (id, seq) in frames.drain(..) {
+                for &(id, seq) in &frames {
                     assert_eq!(seq, next[id]);
                     next[id] += 1;
                 }
+                frames.clear();
             }
         })
         .await?;
