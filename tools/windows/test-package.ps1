@@ -251,6 +251,10 @@ try {
     }
 
     $executable = Join-Path $settings 'sculith.exe'
+    $reported = (& $executable --build-revision | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $reported -cne $Revision) {
+        throw "Packaged executable did not report revision $Revision"
+    }
     # CLI check mode uses the caller's directory without creating server files.
     Invoke-SmokeCommand $executable '--check --offline' $work
     foreach ($dir in @($settings, $work)) {

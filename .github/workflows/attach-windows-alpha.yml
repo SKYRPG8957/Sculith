@@ -99,36 +99,13 @@ jobs:
               throw 'Original Windows archive or checksum filename did not match.'
           }
 
-          $binary = Join-Path $env:RUNNER_TEMP 'sculith.exe'
-          $zip = [IO.Compression.ZipFile]::OpenRead($archive)
-          try {
-              $source = @($zip.Entries | Where-Object { $_.FullName -ieq 'SOURCE.txt' })
-              $executable = @($zip.Entries | Where-Object { $_.FullName -ieq 'sculith.exe' })
-              if ($source.Count -ne 1 -or $source[0].FullName -cne 'SOURCE.txt' -or
-                  $source[0].Length -gt 4096 -or $executable.Count -ne 1 -or
-                  $executable[0].FullName -cne 'sculith.exe' -or $executable[0].Length -le 0) {
-                  throw 'Expected unique root SOURCE.txt and sculith.exe.'
-              }
-              $reader = [IO.StreamReader]::new($source[0].Open())
-              try {
-                  $sourceLines = $reader.ReadToEnd() -split '\r?\n'
-              }
-              finally {
-                  $reader.Dispose()
-              }
-              if ($sourceLines -cnotcontains "Source revision $revision" -or
-                  $sourceLines -cnotcontains "Source archive https://github.com/$env:GITHUB_REPOSITORY/archive/$revision.zip") {
-                  throw 'Archive source metadata did not match the successful run.'
-              }
-              [IO.Compression.ZipFileExtensions]::ExtractToFile($executable[0], $binary, $false)
+          $verified = Join-Path $env:RUNNER_TEMP 'verified'
+          & 'packaged-source/tools/windows/package.ps1' -SourceArchive $archive -Revision $revision -OutputDirectory $verified
+          $checked = Join-Path $verified $name
+          if ((Get-FileHash -LiteralPath $checked -Algorithm SHA256).Hash.ToLowerInvariant() -cne $hash -or
+              (Get-FileHash -LiteralPath "$checked.sha256").Hash -cne (Get-FileHash -LiteralPath "$archive.sha256").Hash) {
+              throw 'The verified ZIP or checksum changed after the package run.'
           }
-          finally {
-              $zip.Dispose()
-          }
-
-          $packager = 'packaged-source/tools/windows'
-          & (Join-Path $packager 'package.ps1') -BinaryPath $binary -Revision $revision `
-            -OutputDirectory (Join-Path $env:RUNNER_TEMP 'verified')
 
       - name: Attach the verified ZIP and checksum to the draft
         env:

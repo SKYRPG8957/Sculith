@@ -95,6 +95,20 @@ jobs:
               }
             }
           }
+      - name: Check that draft verification preserves both artifacts
+        if: ${{ inputs.verify_only }}
+        shell: pwsh
+        run: |
+          $name = "sculith-windows-x64-$($env:GITHUB_SHA.Substring(0, 12)).zip"
+          $archive = Join-Path $env:RUNNER_TEMP "sculith-package/$name"
+          $output = Join-Path $env:RUNNER_TEMP 'verified'
+          ./tools/windows/package.ps1 -SourceArchive $archive -Revision $env:GITHUB_SHA -OutputDirectory $output
+          foreach ($file in @($name, "$name.sha256")) {
+              $original = Join-Path $env:RUNNER_TEMP "sculith-package/$file"
+              if ((Get-FileHash -LiteralPath $original).Hash -cne (Get-FileHash -LiteralPath (Join-Path $output $file)).Hash) {
+                  throw "Draft verification changed $file"
+              }
+          }
       - uses: actions/upload-artifact@v7.0.2
         if: ${{ github.event_name == 'workflow_dispatch' && !inputs.verify_only }}
         with:
