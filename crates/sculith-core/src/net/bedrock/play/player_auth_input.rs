@@ -95,7 +95,8 @@ impl BedrockClient {
                 })
             }
         });
-        let accepted = player.try_accept_regional_client_move(region, movement, input, inventory)?;
+        let accepted =
+            player.try_accept_regional_client_move(region, movement, input, inventory)?;
         self.store_input_state(packet);
         Some(accepted)
     }
