@@ -35,7 +35,9 @@ jobs:
       - run: cargo fmt --manifest-path tests/interop/plugin/Cargo.toml --check
       - run: cargo clippy --locked -p sculith-packs -p sculith-codegen -p sculith-protocol -p sculith-config -p sculith-inventory -p sculith-world -p sculith-core -p sculith -p sculith-interop-connections -p sculith-command --features sculith/plugin-v0_2 --all-targets -- -D warnings
       - run: cargo test --locked -p sculith-packs -p sculith-protocol -p sculith-config -p sculith-util -p sculith-data -p sculith-inventory -p sculith-world -p sculith-gametest -p sculith-core -p sculith-command --lib
-      - run: cargo test --locked -p sculith-protocol --test bedrock_controls
+      - run: cargo test --locked -p sculith-protocol --test bedrock_controls --test java_26_4
+      - run: cargo test --locked -p sculith-packs --test delivery
+      - run: cargo test --locked -p sculith --bin sculith properties::tests::shared_pack_options_are_opt_in_and_keep_java_separate
       - run: cargo test --locked -p sculith-wasm-host-v0_1 -p sculith-wasm-host-v0_2 -p sculith-plugin-runtime --lib
       - run: cargo clippy --locked -p sculith-plugin-utils --all-targets -- -D warnings
       - run: cargo test --locked -p sculith-plugin-utils --lib --test licensing_test
@@ -65,7 +67,7 @@ jobs:
           go build -mod=readonly -o "$RUNNER_TEMP/bedrock-burst" ../cmd/burst
           cd "$GITHUB_WORKSPACE"
           python3 tests/interop/bedrock_burst.py --server target/debug/sculith \
-            --empty-flat --client "$RUNNER_TEMP/bedrock-burst" --players 2 --java-players 1 \
+            --empty-flat --client "$RUNNER_TEMP/bedrock-burst" --players 2 --java-players 2 --java-protocol 777 778 \
             --play 16 --arrow-wave 256 --output "$RUNNER_TEMP/mixed.json" || {
             for log in "$RUNNER_TEMP"/mixed.*.log; do
               echo "${log##*/}"
@@ -80,11 +82,12 @@ jobs:
           from mixed_report import load_trial
           from mixed_series import result_row
           record, results = load_trial(Path(sys.argv[1]))
-          assert record["players"] == 2 and record["shared_players"] == 3
+          assert record["players"] == 2 and record["shared_players"] == 4
+          assert sorted(v["protocol"] for v in record["java"]["viewers"]) == [777, 778]
           assert record["arrow_wave"]["live_arrow_count"] == 512
           row = result_row("smoke", record, "play", results["play"])
           assert row["arrow_ids"] == 256 and row["java_min_inputs"] >= 304
-          print("Shared world and both client protocols verified", results["play"])
+          print("Shared world, Bedrock and both Java protocols verified", results["play"])
           PY
       - run: python3 tests/interop/content_pack.py target/debug/sculith
       - run: python3 tests/interop/player_links.py target/debug/sculith

@@ -15,7 +15,7 @@
 
 [Quick start](#quick-start) · [Vanilla pack](packs/sculith-vanilla/README.md) · [Documentation](docs/README.md) · [Contributing](#contributing)
 
-**[Windows Alpha 5](https://github.com/SKYRPG8957/Sculith/releases/tag/v0.2.2-alpha.5) · [Getting started](docs/getting-started.md) · [한국어 시작 가이드](docs/getting-started.ko.md) · [Share your first run](https://github.com/SKYRPG8957/Sculith/issues/new?template=first_run.yml)**
+**[Windows x64](https://github.com/SKYRPG8957/Sculith/releases) · [Getting started](docs/getting-started.md) · [한국어 시작 가이드](docs/getting-started.ko.md) · [Share your first run](https://github.com/SKYRPG8957/Sculith/issues/new?template=first_run.yml)**
 
 </div>
 
@@ -25,10 +25,11 @@ Sculith runs Bedrock and Java players in one world. Build a custom server with t
 
 | Build | Direct Bedrock | Direct Java | Optional gameplay |
 | --- | --- | --- | --- |
+| [Windows Alpha 6](https://github.com/SKYRPG8957/Sculith/releases) | 1.26.70 and 1.26.63 | 26.4 and 26.3 | `sculith-vanilla.scpack` under Assets |
 | [Windows Alpha 5](https://github.com/SKYRPG8957/Sculith/releases/tag/v0.2.2-alpha.5) | 1.26.70 and 1.26.63 | 26.3 | [Sculith Vanilla pack](https://raw.githubusercontent.com/SKYRPG8957/Sculith/v0.2.2-alpha.5/packs/sculith-vanilla/sculith-vanilla.scpack) |
 | This source tree | 1.26.70 and 1.26.63 | 26.4 and 26.3 | [Sculith Vanilla](packs/sculith-vanilla/README.md) |
 
-Both Java versions use the same port on a source build. For older clients and Alpha 5, see [Java version compatibility](docs/java-version-compatibility.md). See [compatibility](docs/compatibility.md) for the available gameplay, client versions and remaining limitations.
+Alpha 6 and source builds use the same Java port for both versions. For older clients and Alpha 5, see [Java version compatibility](docs/java-version-compatibility.md). See [compatibility](docs/compatibility.md) for the available gameplay, client versions and remaining limitations.
 
 ## Features
 
@@ -41,7 +42,7 @@ Both Java versions use the same port on a source build. For older clients and Al
 
 ### Windows Package
 
-1. Open [Windows Alpha 5](https://github.com/SKYRPG8957/Sculith/releases/tag/v0.2.2-alpha.5) and download the x64 `.zip` and its matching `.zip.sha256` under **Assets**. Start with a new world or a backup copy.
+1. Open [Windows releases](https://github.com/SKYRPG8957/Sculith/releases) and download the x64 `.zip` and its matching `.zip.sha256` under **Assets**. Start with a new world or a backup copy.
 2. Verify the checksum, extract the ZIP into an empty folder and double-click `sculith.exe`. On first start Sculith creates `server.properties` and the world. If a newer version is available at startup, enter `Y` to update or press Enter to keep your version.
 3. To enable Java crossplay, run `stop` in the console, wait for the server to exit, set `java-enabled=true` in `server.properties` and reopen `sculith.exe`.
 4. Join with a supported game version. Use port `19132` for Bedrock and `localhost:25565` for Java on the server PC. For another device, use the server PC's local network address.

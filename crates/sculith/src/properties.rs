@@ -368,6 +368,24 @@ pub const fn level_type(preset: WorldPreset) -> &'static str {
     }
 }
 
+fn resource_pack_options(settings: &mut String, config: &SculithConfig) {
+    let packs = &config.advanced.resource_pack;
+    if packs.shared.is_none() && !packs.bedrock.enabled {
+        settings.push_str(
+            "\n# Resource packs. Uncomment source to serve a Bedrock folder or .mcpack.\n\
+             # engine.resource_pack.shared.source=\"resource_packs/bedrock\"\n\
+             # engine.resource_pack.shared.required=true\n\
+             # engine.resource_pack.shared.encrypt=true\n",
+        );
+        if !packs.java.enabled {
+            settings.push_str(
+                "# Java uses automatic conversion unless a separate ZIP is set.\n\
+                 # engine.resource_pack.shared.java_pack=\"resource_packs/java.zip\"\n",
+            );
+        }
+    }
+}
+
 fn template(config: &SculithConfig) -> String {
     let basic = &config.basic;
     let net = &config.advanced.networking;
@@ -417,6 +435,7 @@ fn template(config: &SculithConfig) -> String {
         java.online_mode, java.max_players, java.view_distance, java.simulation_distance,
     );
 
+    resource_pack_options(&mut settings, config);
     settings.push_str(
         "\n# Shared world and gameplay. Choose a new level-name to use a new level-type or seed.\n",
     );
@@ -486,6 +505,34 @@ mod tests {
             .collect();
         assert_eq!(backups.len(), 1);
         fs::read(backups[0].path()).unwrap()
+    }
+
+    #[test]
+    fn shared_pack_options_are_opt_in_and_keep_java_separate() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let config = load(dir.path(), LoadMode::InitializeProperties)?;
+        assert!(config.advanced.resource_pack.shared.is_none());
+        let path = dir.path().join(FILE_NAME);
+        let settings = fs::read_to_string(&path)?;
+        fs::write(
+            &path,
+            settings.replace(
+                "# engine.resource_pack.shared.",
+                "engine.resource_pack.shared.",
+            ),
+        )?;
+        let config = load(dir.path(), LoadMode::Check)?;
+        let pack = config
+            .advanced
+            .resource_pack
+            .shared
+            .as_ref()
+            .ok_or_else(|| io::Error::other("missing shared pack options"))?;
+        assert!(pack.encrypt && pack.required);
+        assert_eq!(pack.source, Path::new("resource_packs/bedrock"));
+        assert_eq!(pack.java_pack, Path::new("resource_packs/java.zip"));
+        assert!(!template(&config).contains("# engine.resource_pack.shared."));
+        Ok(())
     }
 
     #[test]

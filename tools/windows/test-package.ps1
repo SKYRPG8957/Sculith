@@ -275,6 +275,13 @@ try {
         (Test-Path -LiteralPath (Join-Path $settings 'world'))) {
         throw 'Initializing properties did not create the expected Windows settings without starting a world.'
     }
+    foreach ($packSetting in @('source', 'encrypt', 'required', 'java_pack')) {
+        $prefix = "engine.resource_pack.shared.$packSetting="
+        $notes = @($initialized | Where-Object { $_.StartsWith("# $prefix") })
+        if ($notes.Count -ne 1 -or @($initialized | Where-Object { $_.StartsWith($prefix) }).Count -ne 0) {
+            throw "Expected an inactive resource pack setting for $packSetting."
+        }
+    }
     Test-UpdateSmoke $archive $settings $work
     $windowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $updateCheck = Join-Path $PSScriptRoot 'test-update-check.ps1'

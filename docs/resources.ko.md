@@ -1,7 +1,8 @@
 # 리소스팩 설정
 
-서버 폴더의 `resource_packs/bedrock` 안에 `manifest.json`이 있는 팩을 넣고
-`server.properties`에 아래 설정을 추가합니다. `source`에 `.mcpack` 경로를
+`resource_packs/bedrock/manifest.json`이 되도록 서버 폴더에 팩을 풉니다.
+새 `server.properties`의 Resource packs 구역에서 사용할 설정 앞의 `#`을 지웁니다.
+기존 설정 파일에 이 구역이 없으면 아래 줄을 추가합니다. `source`에 `.mcpack` 경로를
 지정해도 됩니다. 수동 Bedrock 배포 설정인 `engine.resource_pack.bedrock.enabled`는
 `false`로 둡니다.
 
