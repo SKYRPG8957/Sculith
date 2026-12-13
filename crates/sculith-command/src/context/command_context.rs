@@ -334,7 +334,28 @@ impl<'a, S: CommandSource> ContextChain<'a, S> {
 
         let mut context = self.execute.as_ref().clone();
         let mut result = 0;
-        for execution_source in current_sources {
+        let mut remaining = current_sources.into_iter();
+        if forked_mode
+            && result_consumer.accepts_grouped_results()
+            && let Some(command) = &context.command
+        {
+            // Limit both temporary storage and the time before completion
+            // callbacks. A declined group resumes at its first source.
+            while remaining.len() > 1 {
+                let count = remaining.len().min(crate::node::MAX_FORK_GROUP);
+                let group = &remaining.as_slice()[..count];
+                context.source.clone_from(&group[0]);
+                let Some(value) = command.try_execute_group(&context, group) else {
+                    break;
+                };
+                for execution_source in remaining.by_ref().take(count) {
+                    context.source = execution_source;
+                    result_consumer.on_command_completion(&context, ReturnValue::Success(value));
+                    result += 1;
+                }
+            }
+        }
+        for execution_source in remaining {
             context.source = execution_source;
             result += Self::run_prepared_executable(&context, result_consumer, forked_mode)?;
         }
@@ -831,6 +852,96 @@ mod test {
                 (4.0, ReturnValue::Success(7)),
             ]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn fork_groups_preserve_completions_and_resume_at_the_first_declined_source()
+    -> Result<(), CommandSyntaxError> {
+        #[derive(Default)]
+        struct Recorder {
+            allow: bool,
+            calls: Mutex<Vec<(f64, ReturnValue)>>,
+        }
+        impl ResultConsumer for Recorder {
+            fn accepts_grouped_results(&self) -> bool {
+                self.allow
+            }
+            fn on_command_completion(&self, context: &CommandContext, result: ReturnValue) {
+                self.calls
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((context.source.position.x, result));
+            }
+        }
+
+        struct Grouped;
+        impl CommandExecutor for Grouped {
+            fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
+                if context.source.position == Vector3::new(10.0, 0.0, 0.0) {
+                    return Err(DISPATCHER_PARSE_EXCEPTION
+                        .create_without_context(TextComponent::text("Rejected branch")));
+                }
+                Ok(4)
+            }
+
+            fn try_execute_group(
+                &self,
+                context: &CommandContext,
+                sources: &[Arc<DummySource>],
+            ) -> Option<i32> {
+                assert!(Arc::ptr_eq(&context.source, &sources[0]));
+                (sources.len() == 8).then_some(7)
+            }
+        }
+
+        for allow in [false, true] {
+            let consumer = Arc::new(Recorder {
+                allow,
+                ..Recorder::default()
+            });
+            let mut dispatcher = CommandDispatcher::new();
+            dispatcher.consumer = consumer.clone();
+            dispatcher.register(
+                CommandArgumentBuilder::new("split", "Fork into ten sources").fork(
+                    Redirection::Root,
+                    RedirectModifier::Custom(Arc::new(|context: &CommandContext| {
+                        Ok((1..=10)
+                            .map(|index| {
+                                Arc::new(DummySource {
+                                    position: Vector3::new(f64::from(index), 0.0, 0.0),
+                                    ..context.source.as_ref().clone()
+                                })
+                            })
+                            .collect())
+                    })),
+                ),
+            );
+            dispatcher.register(
+                CommandArgumentBuilder::new("run", "Finish each branch").executes(Grouped),
+            );
+            assert_eq!(
+                dispatcher.execute_input("split run", &DummySource::dummy())?,
+                9
+            );
+            let expected: Vec<_> = (1..=10)
+                .map(|index| {
+                    let result = match index {
+                        10 => ReturnValue::Failure,
+                        1..=8 if allow => ReturnValue::Success(7),
+                        _ => ReturnValue::Success(4),
+                    };
+                    (f64::from(index), result)
+                })
+                .collect();
+            assert_eq!(
+                *consumer
+                    .calls
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner),
+                expected
+            );
+        }
         Ok(())
     }
 }

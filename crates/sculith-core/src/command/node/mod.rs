@@ -51,6 +51,15 @@ pub type RedirectModifierExecutor = sculith_command::node::RedirectModifierExecu
 pub trait CommandExecutor: Sync + Send {
     /// Executes this executor for a command.
     fn execute(&self, context: &CommandContext) -> sculith_command::node::CommandExecutorResult;
+
+    /// The command must rule out any observable intermediate result callbacks.
+    fn try_execute_group(
+        &self,
+        _context: &CommandContext,
+        _sources: &[std::sync::Arc<CommandSource>],
+    ) -> Option<i32> {
+        None
+    }
 }
 
 pub struct CommandExecutorAdapter<T>(pub T);
@@ -64,6 +73,14 @@ impl<T: CommandExecutor> sculith_command::node::CommandExecutor<CommandSource>
     ) -> sculith_command::node::CommandExecutorResult {
         self.0.execute(context)
     }
+
+    fn try_execute_group(
+        &self,
+        context: &CommandContext,
+        sources: &[std::sync::Arc<CommandSource>],
+    ) -> Option<i32> {
+        self.0.try_execute_group(context, sources)
+    }
 }
 
 pub struct ArcCommandExecutorAdapter(pub std::sync::Arc<dyn CommandExecutor>);
@@ -74,5 +91,13 @@ impl sculith_command::node::CommandExecutor<CommandSource> for ArcCommandExecuto
         context: &sculith_command::context::command_context::CommandContext<'_, CommandSource>,
     ) -> sculith_command::node::CommandExecutorResult {
         self.0.execute(context)
+    }
+
+    fn try_execute_group(
+        &self,
+        context: &CommandContext,
+        sources: &[std::sync::Arc<CommandSource>],
+    ) -> Option<i32> {
+        self.0.try_execute_group(context, sources)
     }
 }

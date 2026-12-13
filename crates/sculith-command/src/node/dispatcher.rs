@@ -45,12 +45,21 @@ pub struct ParsingResult<'a, S: CommandSource = DummySource> {
 /// Structs implementing this trait are able to execute upon command completion.
 pub trait ResultConsumer<S: CommandSource = DummySource>: Sync + Send {
     fn on_command_completion(&self, context: &CommandContext<S>, result: ReturnValue);
+
+    /// Opt in only when the executor may complete adjacent branches together.
+    fn accepts_grouped_results(&self) -> bool {
+        false
+    }
 }
 
 /// A [`ResultConsumer`] which does nothing.
 pub struct EmptyResultConsumer;
 
 impl<S: CommandSource> ResultConsumer<S> for EmptyResultConsumer {
+    fn accepts_grouped_results(&self) -> bool {
+        true
+    }
+
     fn on_command_completion(&self, _context: &CommandContext<S>, _result: ReturnValue) {}
 }
 
@@ -58,6 +67,10 @@ impl<S: CommandSource> ResultConsumer<S> for EmptyResultConsumer {
 pub struct ResultDeferrer;
 
 impl<S: CommandSource> ResultConsumer<S> for ResultDeferrer {
+    fn accepts_grouped_results(&self) -> bool {
+        true
+    }
+
     fn on_command_completion(&self, context: &CommandContext<S>, result: ReturnValue) {
         context.source.call_result(result);
     }

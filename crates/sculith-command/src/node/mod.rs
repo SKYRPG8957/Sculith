@@ -29,10 +29,20 @@ use std::sync::Arc;
 /// that led to this result.
 pub type CommandExecutorResult = Result<i32, CommandSyntaxError>;
 
+/// Maximum number of independent branches dispatched together.
+pub const MAX_FORK_GROUP: usize = 8;
+
 /// A struct implementing this trait is able to run with a given context.
 pub trait CommandExecutor<S: CommandSource = DummySource>: Sync + Send {
     /// Executes this executor for a command.
     fn execute(&self, context: &CommandContext<S>) -> CommandExecutorResult;
+
+    /// Optional fast path for consecutive, independent branches of one fork.
+    /// Return the common success value for every source, or decline before
+    /// producing any effects. Source callbacks must tolerate deferred delivery.
+    fn try_execute_group(&self, _context: &CommandContext<S>, _sources: &[Arc<S>]) -> Option<i32> {
+        None
+    }
 }
 
 impl<F, S: CommandSource> CommandExecutor<S> for F
