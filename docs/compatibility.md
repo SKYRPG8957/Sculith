@@ -1,6 +1,6 @@
 # Compatibility
 
-The source build accepts Bedrock **1.26.70 (2259)** and **1.26.63 (2225)** on one listener. Windows Alpha 4 predates the 2259 changes. The Java listener accepts **26.4 (778)** and **26.3 (777)** directly. See [earlier releases and proxy setup](java-version-compatibility.md).
+Alpha 6 and the source build accept Bedrock **1.26.70 (2259)** and **1.26.63 (2225)** on one listener. The Java listener accepts **26.4 (778)** and **26.3 (777)** directly. See [earlier releases and proxy setup](java-version-compatibility.md).
 
 Protocol clients joined a shared world on both Bedrock versions and Java. Automated checks cover terrain delivery, operator promotion and reconnects, first-join form responses and resource pack transfer. These checks cannot confirm how a game app renders the terrain, forms or packs, or how smoothly it runs.
 
@@ -9,6 +9,8 @@ Packet observers see the shared packet layout before per-client encoding. Plugin
 ## Gameplay and data
 
 The full pack includes the Java 26.4 additions (28 items, including 25 blocks, plus the frostbite and ice ball entities). Bedrock 1.26.70 receives the new block states and creative entries. Bedrock 1.26.63 uses older block appearances. Java 26.4 receives the new IDs on a direct connection. Clients routed through a 777 backend and direct 26.3 clients receive older equivalents for the new blocks, items and entities. The new entities currently share the behavior of the stray and snowball.
+
+In the source build, each Bedrock version receives its own item registry and creative catalogue. A 1.26.63 client sees the earlier block definitions for icicles and ice crystals. The newer double slabs and freezing potion variants stay out of its creative list. Scaffolding uses version-specific block states in chunks, updates and inventory icons. Switching clients preserves the server's item IDs.
 
 [Sculith Vanilla](../packs/sculith-vanilla/README.md) is an optional server-side `.scpack`. With `vanilla-modules=all` the current 163 entity types and 1,686 item IDs are available to the engine. Select individual modules for a smaller server. The catalogue includes internal IDs and does not measure implemented or tested behavior. Optional rules cover snowball knockback and mob immunity to freezing, poison and weakness. The tables below describe engine capabilities with the relevant content enabled.
 

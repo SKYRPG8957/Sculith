@@ -26,6 +26,11 @@ pub use loot_table as chest_loot_table;
 pub mod item;
 
 #[cfg(feature = "item")]
+#[rustfmt::skip]
+#[path = "generated/bedrock_registry.rs"]
+mod bedrock_registry;
+
+#[cfg(feature = "item")]
 pub mod item_stack;
 
 #[cfg(feature = "packet")]

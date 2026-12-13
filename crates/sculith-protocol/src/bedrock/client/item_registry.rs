@@ -1,3 +1,4 @@
+use sculith_data::item::{BedrockItem, BedrockItemVersion};
 use sculith_macros::packet;
 use sculith_nbt::NbtCompound;
 
@@ -13,6 +14,29 @@ pub struct CItemRegistry {
     // https://mojang.github.io/bedrock-protocol-docs/docs/ItemRegistryPacket.html
     /// List of registered item definitions and their component NBT data.
     pub items: Vec<ItemData>,
+}
+
+impl CItemRegistry {
+    /// The client negotiates the runtime IDs in this packet before inventory sync.
+    #[must_use]
+    pub fn vanilla(legacy: bool) -> Self {
+        let items = BedrockItem::ALL_BEDROCK_ITEMS
+            .iter()
+            .filter_map(|item| item.registry_entry(legacy))
+            .map(|item| ItemData {
+                item_name: item.registry_key.into(),
+                item_id: item.id,
+                is_component_based: item.component_based,
+                item_version: VarInt(match item.version {
+                    BedrockItemVersion::Legacy => 0,
+                    BedrockItemVersion::DataDriven => 1,
+                    BedrockItemVersion::None => 2,
+                }),
+                component_data: item.definition_components.into(),
+            })
+            .collect();
+        Self { items }
+    }
 }
 
 /// Registration data for a single item type in the network item registry.
@@ -56,6 +80,50 @@ mod tests {
     use sculith_nbt::Nbt;
 
     use super::*;
+
+    #[test]
+    fn registry_round_trip_matches_each_bedrock_layout() -> std::io::Result<()> {
+        use std::collections::HashSet;
+
+        for (legacy, count) in [(true, 2080), (false, 2109)] {
+            let mut bytes = Vec::new();
+            CItemRegistry::vanilla(legacy).write(&mut bytes)?;
+            let mut body = bytes.as_slice();
+            let decoded = CItemRegistryPayload::read(&mut body)?;
+            assert!(body.is_empty());
+            assert_eq!(decoded.items.len(), count);
+            let mut names = HashSet::new();
+            let mut ids = HashSet::new();
+            for item in &decoded.items {
+                assert!(names.insert(item.item_name.as_str()));
+                assert!(ids.insert(item.item_id));
+            }
+            assert_eq!(names.contains("minecraft:disc_press"), legacy);
+            for name in ["ice_ball", "calcite_double_slab", "chiseled_soulshale"] {
+                assert_eq!(
+                    names.contains(format!("minecraft:{name}").as_str()),
+                    !legacy
+                );
+            }
+            for (name, old_id) in [
+                ("minecraft:icicle", -1247),
+                ("minecraft:ice_crystal", -1248),
+            ] {
+                let entry = decoded
+                    .items
+                    .iter()
+                    .find(|item| item.item_name == name)
+                    .ok_or_else(|| std::io::Error::other("missing ice definition"))?;
+                assert_eq!(entry.is_component_based, !legacy);
+                assert_eq!(entry.item_version.0, if legacy { 2 } else { 1 });
+                assert_eq!(entry.components.child_tags.is_empty(), legacy);
+                if legacy {
+                    assert_eq!(entry.item_id, old_id);
+                }
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn reads_multiple_items_with_an_nbt_document_each() {

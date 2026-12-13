@@ -335,7 +335,7 @@ fn full_pack_exports_the_26_4_catalogue() -> io::Result<()> {
             .ok_or_else(|| io::Error::other(format!("missing Bedrock item {id}")))?;
         assert!(
             CREATIVE_ENTRIES.iter().any(|entry| {
-                creative_item(entry).is_some_and(|choice| choice.id == item.id)
+                creative_item(entry, false).is_some_and(|choice| choice.id == item.id)
                     && entry.block_state == mapping.bedrock_block_state
             }),
             "{}",
@@ -354,7 +354,7 @@ fn full_pack_exports_the_26_4_catalogue() -> io::Result<()> {
         assert_eq!(mapping.bedrock_item.registry_key, expected);
         assert!(
             CREATIVE_ENTRIES.iter().any(|entry| {
-                creative_item(entry).is_some_and(|choice| choice.id == item.id)
+                creative_item(entry, false).is_some_and(|choice| choice.id == item.id)
                     && entry.block_state == mapping.bedrock_block_state
             }),
             "{expected}"

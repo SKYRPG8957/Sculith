@@ -1945,6 +1945,70 @@ pub struct BedrockItem {
     components: Nbt,
 }
 
+fn bedrock_runtime_items() -> Vec<BedrockRuntimeItemState> {
+    serde_json::from_str(include_str!(
+        "../../../assets/bedrock/runtime_item_states.json"
+    ))
+    .unwrap_or_else(|error| {
+        eprintln!("Invalid Bedrock runtime items: {error}");
+        std::process::exit(1)
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RegistryChanges {
+    added: Vec<String>,
+    removed: Vec<String>,
+    former_blocks: BTreeMap<String, i16>,
+}
+
+/// Keep a single ID space for storage. Only the registry advertised to a client
+/// changes, including the two former block entries promoted to component items.
+pub(crate) fn build_registry() -> TokenStream {
+    let ids: BTreeMap<_, _> = bedrock_runtime_items()
+        .into_iter()
+        .map(|entry| (entry.name, entry.id))
+        .collect();
+    let changes: RegistryChanges =
+        serde_json::from_str(include_str!("../../../assets/bedrock/26_70_registry.json"))
+            .unwrap_or_else(|error| {
+                eprintln!("Invalid Bedrock registry changes: {error}");
+                std::process::exit(1)
+            });
+    let id = |key: &String| ids[&format!("minecraft:{key}")];
+    let added = changes.added.iter().map(id);
+    let removed = changes.removed.iter().map(id);
+    let empty = LitByteStr::new(&Nbt::default().write_bedrock(), Span::call_site());
+    let blocks = changes.former_blocks.iter().map(|(key, old_id)| {
+        let current = id(key);
+        let name = format!("minecraft:{key}");
+        quote! {
+            (true, #current) => Some(&Self {
+                id: #old_id,
+                registry_key: #name,
+                component_based: false,
+                version: BedrockItemVersion::None,
+                definition_components: #empty,
+            }),
+        }
+    });
+    quote! {
+        use crate::item::{BedrockItem, BedrockItemVersion};
+        impl BedrockItem {
+            /// Return this entry's wire definition without renumbering shared stacks.
+            #[must_use]
+            pub fn registry_entry(&'static self, legacy: bool) -> Option<&'static Self> {
+                match (legacy, self.id) {
+                    (true, #(#added)|*) | (false, #(#removed)|*) => None,
+                    #(#blocks)*
+                    _ => Some(self),
+                }
+            }
+        }
+    }
+}
+
 /// Reads `items.json` and generates the complete item registry `TokenStream`.
 pub fn build() -> TokenStream {
     let blocks_assets: BlockAssets =
@@ -1982,10 +2046,7 @@ pub fn build() -> TokenStream {
             .collect()
     };
 
-    let be_runtime_item_states: Vec<BedrockRuntimeItemState> = serde_json::from_str(
-        &fs::read_to_string("../../assets/bedrock/runtime_item_states.json").unwrap(),
-    )
-    .expect("Failed to parse bedrock/runtime_item_states.json");
+    let be_runtime_item_states = bedrock_runtime_items();
 
     let be_item_data_overrides: BTreeMap<String, u32> = serde_json::from_str(
         &fs::read_to_string("../../assets/bedrock/item_data_overrides.json").unwrap(),

@@ -1,0 +1,41 @@
+{
+    "added": [
+        "brittle_ice",
+        "calcite_double_slab",
+        "calcite_pillar",
+        "calcite_slab",
+        "calcite_stairs",
+        "calcite_wall",
+        "chiseled_packed_ice",
+        "chiseled_soulshale",
+        "ice_ball",
+        "music_disc_flurry",
+        "packed_ice_brick_double_slab",
+        "packed_ice_brick_slab",
+        "packed_ice_brick_stairs",
+        "packed_ice_brick_wall",
+        "packed_ice_bricks",
+        "polished_calcite",
+        "polished_calcite_brick_double_slab",
+        "polished_calcite_brick_slab",
+        "polished_calcite_brick_stairs",
+        "polished_calcite_brick_wall",
+        "polished_calcite_bricks",
+        "polished_calcite_double_slab",
+        "polished_calcite_slab",
+        "polished_calcite_stairs",
+        "polished_calcite_wall",
+        "snow_brick_double_slab",
+        "snow_brick_slab",
+        "snow_brick_stairs",
+        "snow_brick_wall",
+        "snow_bricks"
+    ],
+    "removed": [
+        "disc_press"
+    ],
+    "former_blocks": {
+        "ice_crystal": -1248,
+        "icicle": -1247
+    }
+}

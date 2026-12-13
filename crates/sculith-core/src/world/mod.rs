@@ -7,10 +7,8 @@ use crossbeam::channel::Receiver;
 use dashmap::DashMap;
 use rayon::prelude::*;
 use sculith_data::chunk::Biome;
-use sculith_data::item::{BedrockItem, BedrockItemVersion};
 use sculith_data::packet::CURRENT_MC_VERSION;
 use sculith_data::poi_type::PoiType;
-use sculith_protocol::bedrock::client::item_registry::{CItemRegistry, ItemData};
 use sculith_protocol::bedrock::client::level_event::{CLevelEvent, LevelEvent};
 use sculith_protocol::bedrock::client::{
     CAvailableActorIdentifiers, CBiomeDefinitionList, CJigsawStructureData, CVoxelShapes,
@@ -4376,25 +4374,7 @@ impl World {
         };
         client.send_packet(&actors).await;
 
-        let item_registry = CItemRegistry {
-            items: BedrockItem::ALL_BEDROCK_ITEMS
-                .iter()
-                .map(|b| ItemData {
-                    item_name: b.registry_key.into(),
-                    item_id: b.id,
-                    is_component_based: b.component_based,
-                    item_version: VarInt::from(match b.version {
-                        BedrockItemVersion::Legacy => 0,
-                        BedrockItemVersion::DataDriven => 1,
-                        BedrockItemVersion::None => 2,
-                    }),
-                    component_data: b.definition_components.into(),
-                })
-                .collect::<Vec<_>>(),
-        };
-        if let Ok(data) = client.serialize_packet(&item_registry) {
-            client.send_game_packet(data).await;
-        }
+        client.send_vanilla_item_registry().await;
 
         client
             .send_packet(&sculith_protocol::bedrock::client::CTrimData)
@@ -4454,9 +4434,7 @@ impl World {
                 .enumerate()
                 // Network IDs refer to the original table even when entries are omitted.
                 .filter(|(_, entry)| {
-                    creative_item(entry).is_some_and(|item| {
-                        server.content.item(item) && (!legacy || item.java_26_3_id() == item.id)
-                    })
+                    creative_item(entry, legacy).is_some_and(|item| server.content.item(item))
                 })
                 .map(|(i, e)| CreativeItemEntryPayload {
                     id: VarUInt((i + 1) as u32),

@@ -15,6 +15,22 @@ impl BedrockClient {
         self.protocol_version.load(Ordering::Relaxed) == BEDROCK_26_70_PROTOCOL
     }
 
+    pub(crate) async fn send_vanilla_item_registry(&self) {
+        use sculith_protocol::bedrock::client::item_registry::CItemRegistry;
+        use std::sync::OnceLock;
+
+        // Share immutable wire bytes, never per-client compression, encryption
+        // or packet observer results. Each protocol has its own item layouts.
+        static REGISTRIES: [OnceLock<std::io::Result<Bytes>>; 2] = [const { OnceLock::new() }; 2];
+        let legacy = !self.uses_26_70_layout();
+        match REGISTRIES[usize::from(legacy)]
+            .get_or_init(|| self.serialize_packet(&CItemRegistry::vanilla(legacy)))
+        {
+            Ok(data) => self.send_game_packet(data.clone()).await,
+            Err(err) => tracing::error!(%err, "Failed to serialize Bedrock item registry"),
+        }
+    }
+
     pub(crate) fn base_game_version(&self) -> &'static str {
         match self.protocol_version.load(Ordering::Relaxed) {
             BEDROCK_26_63_PROTOCOL => "1.26.63",

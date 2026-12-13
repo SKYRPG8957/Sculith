@@ -2284,5 +2284,15 @@ fn parse_geyser_entry(
         }
     }
 
+    // The old Geyser palette marks every scaffold as needing recalculation.
+    // BDS uses a stable state for a supported scaffold, including the item icon.
+    // Project the current distance rule while dropping the newer bottom bit.
+    if bedrock_identifier == "scaffolding"
+        && let Some(distance) = properties.get("stability")
+    {
+        let check = distance == "7";
+        properties.insert("stability_check".into(), check.to_string());
+    }
+
     (bedrock_identifier, properties)
 }

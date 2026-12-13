@@ -179,6 +179,7 @@ pub fn main() {
         (bedrock_jigsaw::build, "bedrock_jigsaw.rs"),
         (bedrock_packet::build, "bedrock_packet.rs"),
         (bedrock_recipe::build, "bedrock_recipe.rs"),
+        (item::build_registry, "bedrock_registry.rs"),
         (bedrock_voxel_shape::build, "bedrock_voxel_shape.rs"),
         (packet::build, "packet.rs"),
         (java_ids::build, "java_ids.rs"),

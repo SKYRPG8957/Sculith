@@ -660,19 +660,30 @@ pub fn decode_bedrock_creative_nbt(nbt_b64: &str) -> sculith_nbt::Nbt {
 #[must_use]
 pub fn creative_item(
     entry: &sculith_data::bedrock_creative::CreativeEntry,
+    legacy: bool,
 ) -> Option<&'static Item> {
-    if bedrock::is_tipped_arrow(entry.item_id, entry.item_aux_value) {
-        Some(&Item::TIPPED_ARROW)
-    } else {
-        Some(JavaToBedrockItemMapping::from_bedrock(entry.item_id, entry.item_aux_value)?.java_item)
+    // Both advertising an entry and fulfilling its network ID must use the
+    // same rules. Freezing potions (47, 48) and their arrows arrived in 26.70.
+    if legacy
+        && ((bedrock::uses_potion_aux(entry.item_id) && entry.item_aux_value >= 47)
+            || (entry.item_id == sculith_data::item::BedrockItem::ARROW.id
+                && entry.item_aux_value >= 48))
+    {
+        return None;
     }
+    let item = if bedrock::is_tipped_arrow(entry.item_id, entry.item_aux_value) {
+        &Item::TIPPED_ARROW
+    } else {
+        JavaToBedrockItemMapping::from_bedrock(entry.item_id, entry.item_aux_value)?.java_item
+    };
+    (!legacy || item.java_26_3_id() == item.id).then_some(item)
 }
 
-fn creative_stack(network_id: u32) -> Option<ItemStack> {
+fn creative_stack(network_id: u32, legacy: bool) -> Option<ItemStack> {
     let index = network_id.checked_sub(1)? as usize;
     let entry = sculith_data::bedrock_creative::CREATIVE_ENTRIES.get(index)?;
+    let item = creative_item(entry, legacy)?;
     let contents = potion_contents_from_bedrock(entry.item_id, entry.item_aux_value);
-    let item = creative_item(entry)?;
     let limit = ItemStack::static_new_java(1, item).get_max_stack_size();
     let mut stack = ItemStack::new(limit, item);
     if let Some(contents) = contents {
@@ -842,7 +853,11 @@ impl InventoryPlan {
                     if created {
                         return Err(());
                     }
-                    self.created = creative_stack(creative_item_id.0).ok_or(())?;
+                    let legacy = player
+                        .client
+                        .bedrock()
+                        .is_some_and(|client| !client.uses_26_70_layout());
+                    self.created = creative_stack(creative_item_id.0, legacy).ok_or(())?;
                     let server = player.world().server.upgrade().ok_or(())?;
                     if !server.content.item(self.created.item) {
                         return Err(());
@@ -1844,43 +1859,77 @@ mod tests {
     use sculith_inventory::{build_equipment_slots, entity_equipment::EntityEquipment};
 
     #[test]
-    fn creative_bedrock_arrows_keep_their_tipped_effects() {
-        let arrow = |aux| {
+    fn creative_ids_require_the_same_layout_as_the_sent_entry() -> std::io::Result<()> {
+        use sculith_data::{BlockState, bedrock_creative::CREATIVE_ENTRIES};
+
+        for (item, aux, shared) in [
+            (BedrockItem::SCAFFOLDING.id, 0, true),
+            (BedrockItem::ICICLE.id, 0, false),
+            (BedrockItem::ICE_BALL.id, 0, false),
+            (BedrockItem::POTION.id, 46, true),
+            (BedrockItem::POTION.id, 47, false),
+            (BedrockItem::ARROW.id, 47, true),
+            (BedrockItem::ARROW.id, 48, false),
+        ] {
+            let (index, entry) = CREATIVE_ENTRIES
+                .iter()
+                .enumerate()
+                .find(|(_, e)| e.item_id == item && e.item_aux_value == aux)
+                .ok_or_else(|| std::io::Error::other("missing creative entry"))?;
+            let id = (index + 1) as u32;
+            assert!(creative_stack(id, false).is_some());
+            assert_eq!(creative_stack(id, true).is_some(), shared);
+            if item == BedrockItem::SCAFFOLDING.id {
+                assert_eq!(entry.block_state, 418_442_961);
+                assert_eq!(
+                    BlockState::legacy_bedrock_network_id(entry.block_state as u32),
+                    2_498_125_071
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn creative_bedrock_arrows_keep_their_tipped_effects() -> std::io::Result<()> {
+        let arrow = |aux| -> std::io::Result<ItemStack> {
             let index = sculith_data::bedrock_creative::CREATIVE_ENTRIES
                 .iter()
                 .position(|entry| {
                     entry.item_id == BedrockItem::ARROW.id && entry.item_aux_value == aux
                 })
-                .unwrap();
-            creative_stack(u32::try_from(index + 1).unwrap()).unwrap()
+                .ok_or_else(|| std::io::Error::other("creative arrow entry missing"))?;
+            creative_stack((index + 1) as u32, false)
+                .ok_or_else(|| std::io::Error::other("missing arrow stack"))
         };
-        assert_eq!(arrow(0).item, &Item::ARROW);
+        assert_eq!(arrow(0)?.item, &Item::ARROW);
         for (aux, effect, amplifier, duration) in [
             (26, &StatusEffect::POISON, 0, 112),
             (37, &StatusEffect::WITHER, 1, 100),
         ] {
-            let stack = arrow(aux);
+            let stack = arrow(aux)?;
             assert_eq!(stack.item, &Item::TIPPED_ARROW);
             assert_eq!(NetworkItemDescriptor::from(&stack).aux_value, VarUInt(aux));
             let scale = stack
                 .get_data_component::<PotionDurationScaleImpl>()
-                .unwrap();
+                .ok_or_else(|| std::io::Error::other("missing arrow duration scale"))?;
             let effects = crate::item::potion::PotionContents::read_potion_effects(&stack);
             assert_eq!(effects.len(), 1);
             assert_eq!(effects[0].0, effect);
             assert_eq!(effects[0].2, amplifier);
             assert_eq!((effects[0].1 as f32 * scale.scale) as i32, duration);
         }
+        Ok(())
     }
 
     #[test]
-    fn creative_bedrock_enchanted_books_keep_stored_enchantments() {
+    fn creative_bedrock_enchanted_books_keep_stored_enchantments() -> std::io::Result<()> {
         use sculith_data::enchantment::Enchantment;
 
         let group = sculith_data::bedrock_creative::CREATIVE_GROUPS
             .iter()
             .find(|group| group.name == "itemGroup.name.enchantedBook")
-            .unwrap();
+            .ok_or_else(|| std::io::Error::other("missing enchanted book group"))?;
         let group_nbt = decode_bedrock_creative_nbt(group.icon_nbt_b64);
         assert!(bedrock::enchantments_from_nbt(&group_nbt) == [(&Enchantment::PROTECTION, 1)]);
 
@@ -1893,18 +1942,20 @@ mod tests {
                 let nbt = decode_bedrock_creative_nbt(entry.nbt_b64);
                 bedrock::enchantments_from_nbt(&nbt) == [(&Enchantment::PROTECTION, 4)]
             })
-            .unwrap();
-        let stack = creative_stack(u32::try_from(prot4_index + 1).unwrap()).unwrap();
+            .ok_or_else(|| std::io::Error::other("missing protection IV entry"))?;
+        let stack = creative_stack((prot4_index + 1) as u32, false)
+            .ok_or_else(|| std::io::Error::other("missing book stack"))?;
         assert_eq!(stack.item, &Item::ENCHANTED_BOOK);
         let stored = stack
             .get_data_component::<StoredEnchantmentsImpl>()
-            .unwrap();
+            .ok_or_else(|| std::io::Error::other("missing stored enchantments"))?;
         assert!(stored.enchantment.as_ref() == [(&Enchantment::PROTECTION, 4)]);
 
         let descriptor = NetworkItemDescriptor::from(&stack);
         assert!(
             bedrock::enchantments_from_nbt(&descriptor.nbt_data) == [(&Enchantment::PROTECTION, 4)]
         );
+        Ok(())
     }
 
     #[test]
