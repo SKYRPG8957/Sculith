@@ -314,6 +314,13 @@ python3 tests/interop/mixed_series.py --server target/release/sculith \
   --output "$root/results"
 ```
 
+Add `--profile` for a separate 60-second base run after the scored trials.
+The `MIXED_PROFILE` record reports mean, P95 and command tick times in ms
+for each phase. Bedrock and Java input times are part of total input time.
+The detailed traces stay in `diagnostic.*.tsv`. A missing trace or a clock
+mismatch produces `MIXED_PROFILE_INVALID`. Neither result changes the
+27 trials or their release scores.
+
 The six wave rounds cover all permutations of base, full and base with the
 RPG plugin. Three further rounds hold 2,048 arrows for 60 seconds. Every
 run has 75 Bedrock players on 2259 and 25 Java players on 777, view distance

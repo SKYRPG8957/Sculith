@@ -8,10 +8,39 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from mixed_profile import COLUMNS, diagnostic_outputs, read_detail, summarize
 from mixed_series import command, failure_detail, schedule, validate, world_hash
 
 
 class MixedSeriesTests(unittest.TestCase):
+    def test_diagnostic_phases_match_the_same_world_and_clock(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "diagnostic.json"
+            path.with_suffix(".ticks.tsv").write_text("meta\t1\t4000\t0\t16\n")
+            outputs = diagnostic_outputs(path)
+            for kind, (width, _) in COLUMNS.items():
+                trace = Path(outputs[f"SCULITH_BENCH_{kind.upper()}_PHASES_OUTPUT"])
+                with trace.open("w") as stream:
+                    print("meta", 1, 4000, 0, sep="\t", file=stream)
+                    for tick in range(2, 22):
+                        values = [tick * 1_000_000] * (width - 3)
+                        for world in ("arena", "other"):
+                            print(kind, world, tick, *values, sep="\t", file=stream)
+            metrics = {"first_tick": 2, "last_tick": 21, "completed_ticks": 20}
+            wave = {"world": "arena", "command_block_tick": 7}
+            result = summarize(path, wave, metrics)
+            for key in ("java_input", "touch", "execution", "moved_players", "block_updates"):
+                self.assertEqual(result["details"][key], [11.5, 20.0, 7.0])
+            player = path.with_suffix(".player.tsv")
+            with self.assertRaisesRegex(ValueError, "wrong clock"):
+                read_detail(player, "player", "0", "arena", 2, 21)
+            with self.assertRaisesRegex(ValueError, "missing ticks"):
+                read_detail(player, "player", "4000", "arena", 1, 21)
+            with player.open("a") as stream:
+                print("player", "arena", 2, *([0] * 13), sep="\t", file=stream)
+            with self.assertRaisesRegex(ValueError, "repeated tick"):
+                summarize(path, wave, metrics)
+
     def test_order_is_balanced_between_profiles(self):
         trials = list(schedule(6, 3))
         self.assertEqual(len(trials), 27)

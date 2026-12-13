@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 
+from mixed_profile import diagnostic_outputs, summarize
 from mixed_report import load_trial
 from world_ticks import read_world, timing_breakdown
 
@@ -52,11 +53,11 @@ def command(args, result, kind, hold):
     ]
 
 
-def run_once(cmd, path):
+def run_once(cmd, path, *, env=None):
     # Each trial owns a server, a Go client and the Python supervisor.
     # A timeout must not leave a process competing with a later trial.
     with path.with_suffix(".run.log").open("x") as output, subprocess.Popen(
-        cmd, stdout=output, stderr=subprocess.STDOUT, start_new_session=True,
+        cmd, stdout=output, stderr=subprocess.STDOUT, start_new_session=True, env=env,
     ) as process:
         try:
             return process.wait(timeout=360)
@@ -169,6 +170,7 @@ def main():
         parser.add_argument("--" + key, required=True, type=Path)
     parser.add_argument("--rounds", type=int, default=6, help="wave runs per profile")
     parser.add_argument("--holds", type=int, default=3, help="additional 60-second holds per profile")
+    parser.add_argument("--profile", action="store_true", help="record a separate base run with detailed tick timings")
     args = parser.parse_args()
     if os.name != "posix":
         parser.error("run the series on a POSIX host with process group support")
@@ -216,6 +218,19 @@ def main():
                         print(log.name, line[:240], flush=True)
             if len(failures) >= 3 and not seen:
                 raise RuntimeError("three invalid trials in a row, check setup before continuing") from exc
+    if args.profile and seen:
+        path = args.output / "diagnostic.json"
+        env = {**os.environ, **diagnostic_outputs(path)}
+        try:
+            status = run_once(command(args, path, "base", False), path, env=env)
+            if status:
+                raise ValueError(f"diagnostic workload exited with status {status}")
+            record, phases = validate(path, "base", False, hashes)
+            if record["ticks_sha256"] in seen:
+                raise ValueError("reused a scored run for diagnostics")
+            emit("MIXED_PROFILE", summarize(path, record["arrow_wave"], phases["play"]))
+        except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
+            emit("MIXED_PROFILE_INVALID", {"reason": str(exc), **failure_detail(path)})
     if world_hash(args.world) != hashes["world"] or digest(args.rpg) != hashes["rpg"]:
         raise ValueError("input world or plugin changed")
     emit("MIXED_SUMMARY", {"valid": len(seen), "invalid": failures, "passed": passed and not failures})

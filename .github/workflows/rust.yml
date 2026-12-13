@@ -157,7 +157,7 @@ jobs:
           python3 tests/interop/mixed_series.py --server target/release/sculith \
             --world "$RUNNER_TEMP/flat/world" --client "$RUNNER_TEMP/bedrock-burst" \
             --rpg examples/sculith-rpg/target/wasm32-wasip2/release/sculith_rpg.wasm \
-            --output "$RUNNER_TEMP/mixed-series" --rounds 6 --holds 3
+            --output "$RUNNER_TEMP/mixed-series" --rounds 6 --holds 3 --profile
       - name: Check native world saves, reconnection and the shared resource pack
         if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
         timeout-minutes: 16
