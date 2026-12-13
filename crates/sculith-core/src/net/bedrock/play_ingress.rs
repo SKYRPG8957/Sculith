@@ -26,7 +26,9 @@ use crate::{
         EntityBase,
         player::{
             Player,
-            client_move::{CommittedPlayerMove, RegionalClientMove, RegionalMoveStamp},
+            client_move::{
+                CommittedPlayerMove, RegionalClientMove, RegionalMoveContext, RegionalMoveStamp,
+            },
         },
     },
     plugin::server::packet::{PacketReceivedEvent, PacketSentEvent},
@@ -537,22 +539,22 @@ impl BedrockClient {
     fn route_move(
         &self,
         player: &Arc<Player>,
-        server: &Server,
-        extent: &RegionChunks,
+        region: &mut RegionalMoveContext<'_>,
         deadline: TickDeadline,
         queued: &mut QueuedPlayInput,
         owns: &impl Fn(Vector2<i32>) -> bool,
     ) -> RegionalMovePreparation {
+        let server = region.server;
         if !player.get_entity().on_ground.load(Relaxed) && !player.is_flying() {
             return RegionalMovePreparation::Unprepared;
         }
         let Some(mut prepared) =
-            Self::prepare_movement(player, &queued.packet.payload, extent, owns)
+            Self::prepare_movement(player, &queued.packet.payload, region.extent, owns)
         else {
             return RegionalMovePreparation::Unprepared;
         };
         if prepared.fully_read {
-            match self.try_accept_regional_auth_move(player, server, extent, &prepared.input) {
+            match self.try_accept_regional_auth_move(player, region, &prepared.input) {
                 Some(RegionalClientMove::Complete {
                     position_changed,
                     rotation_changed,
@@ -690,12 +692,13 @@ impl BedrockClient {
     pub(crate) fn drain_regional_input(
         &self,
         player: &Arc<Player>,
-        server: &Server,
-        extent: &RegionChunks,
+        region: &mut RegionalMoveContext<'_>,
         deadline: TickDeadline,
         owns: impl Fn(Vector2<i32>) -> bool,
         mut chunk_entered: impl FnMut(Vector2<i32>),
     ) -> bool {
+        let server = region.server;
+        let extent = region.extent;
         let Ok(mut head) = self.activity.inbound_head.try_lock() else {
             return true;
         };
@@ -752,8 +755,7 @@ impl BedrockClient {
 
                     let entity = player.get_entity();
                     let previous = entity.chunk_pos.load();
-                    let result =
-                        self.route_move(player, server, extent, deadline, &mut queued, &owns);
+                    let result = self.route_move(player, region, deadline, &mut queued, &owns);
                     let current = entity.chunk_pos.load();
                     if previous != current && matches!(result, Consumed | DeferredAction) {
                         chunk_entered(current);
@@ -3528,8 +3530,11 @@ pub(super) mod tests {
         let mut entered = None;
         assert!(!client.drain_regional_input(
             player,
-            &server,
-            extent,
+            &mut RegionalMoveContext {
+                server: &server,
+                extent,
+                java_recipients: &mut rustc_hash::FxHashMap::default(),
+            },
             TickDeadline {
                 at: Instant::now(),
                 period: TICK_PERIOD
@@ -4434,11 +4439,11 @@ pub(super) mod tests {
         let directory = tempfile::tempdir()?;
         let (server, world, [bedrock, java], bedrock_client) =
             mixed_block_session(&directory).await;
-        java.client
+        let java_client = java
+            .client
             .java()
-            .ok_or_else(|| Error::other("missing Java viewer"))?
-            .version
-            .store(CURRENT_MC_VERSION);
+            .ok_or_else(|| Error::other("missing Java viewer"))?;
+        java_client.version.store(CURRENT_MC_VERSION);
         bedrock_client.set_player(bedrock.clone());
 
         let chunk = Vector2::new(0, 0);
@@ -4501,9 +4506,19 @@ pub(super) mod tests {
             0,
             VarULong(0),
         );
-        let publish = || -> Result<_, Error> {
-            let (received, all) = tracker
-                .try_publish_regional_player_move(&world, subject, &rotation, None, &movement);
+        let pending = java_client
+            .queued_packets_for_test()
+            .ok_or_else(|| Error::other("missing Java queue"))?;
+        let mut recipients = rustc_hash::FxHashMap::default();
+        let mut publish = || -> Result<_, Error> {
+            let (received, all) = tracker.try_publish_regional_player_move(
+                &world,
+                subject,
+                &rotation,
+                None,
+                &movement,
+                &mut recipients,
+            );
             Ok((
                 received.ok_or_else(|| Error::other("no movement viewer received a packet"))?,
                 all,
@@ -4547,6 +4562,12 @@ pub(super) mod tests {
             }
         }
         assert_eq!(positions, [movement.position; 4]);
+        assert_eq!(recipients.len(), 1);
+        assert!(recipients.contains_key(&java_client.id));
+        // Four successful poses, no packet for the locked viewer and one barrier.
+        assert_eq!(java_client.queued_packets_for_test(), Some(pending + 4));
+        crate::world::entity_tracker::EntityTracker::flush_regional_java_packets(recipients);
+        assert_eq!(java_client.queued_packets_for_test(), Some(pending + 5));
         drop(queued);
         bedrock_client.clear_player();
         world.level.shutdown().await;

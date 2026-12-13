@@ -242,6 +242,13 @@ impl JavaClient {
         self.suspend_flushing.store(false, Ordering::Release);
     }
 
+    #[cfg(test)]
+    pub(crate) fn queued_packets_for_test(&self) -> Option<usize> {
+        self.outgoing_packet_queue_recv
+            .as_ref()
+            .map(UnboundedReceiver::len)
+    }
+
     /// Flushes Channel even while suspended.
     pub fn flush_channel(&self) {
         if self

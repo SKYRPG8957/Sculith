@@ -14,7 +14,8 @@ use sculith_util::math::vector3::Vector3;
 
 use crate::entity::EntityBase;
 use crate::entity::player::{
-    ClientMove, ClientMoveOutcome, PlayerInput, client_move::RegionalClientMove,
+    ClientMove, ClientMoveOutcome, PlayerInput,
+    client_move::{RegionalClientMove, RegionalMoveContext},
 };
 use crate::entity::vehicle::boat::BEDROCK_YAW_OFFSET;
 use crate::world::RegionChunks;
@@ -25,8 +26,7 @@ impl BedrockClient {
     pub(in crate::net::bedrock) fn try_accept_regional_auth_move(
         &self,
         player: &Player,
-        server: &Server,
-        extent: &RegionChunks,
+        region: &mut RegionalMoveContext<'_>,
         packet: &SPlayerAuthInput,
     ) -> Option<RegionalClientMove> {
         let flags = &packet.input_data;
@@ -87,6 +87,7 @@ impl BedrockClient {
                 && self.client_delta.load().y < 0.0,
             horizontal_collision: false,
         };
+        let server = region.server;
         let inventory = packet.item_stack_request.as_ref().map(|request| {
             move || {
                 self.try_apply_regional_inventory_request(player, server, request, || {
@@ -94,8 +95,7 @@ impl BedrockClient {
                 })
             }
         });
-        let accepted =
-            player.try_accept_regional_client_move(server, extent, movement, input, inventory)?;
+        let accepted = player.try_accept_regional_client_move(region, movement, input, inventory)?;
         self.store_input_state(packet);
         Some(accepted)
     }

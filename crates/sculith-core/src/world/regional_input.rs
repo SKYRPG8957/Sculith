@@ -4,6 +4,7 @@ use rustc_hash::FxHashMap;
 use sculith_data::game_event::GameEvent;
 use sculith_util::math::{position::BlockPos, vector2::Vector2};
 
+use crate::entity::player::client_move::RegionalMoveContext;
 use crate::{
     entity::{
         Entity, EntityBase, breath::BreathManager, living::RegionalFoodUseFinish, player::Player,
@@ -144,9 +145,19 @@ impl RegionalInput {
             let mut pending = RegionalWork::empty();
             let mut area_changed = work.contains(RegionalWork::ACTIVE_AREA);
             if work.contains(RegionalWork::INPUT)
-                && client.drain_regional_input(&player, server, extent, deadline, owns, |_| {
-                    area_changed = true;
-                })
+                && client.drain_regional_input(
+                    &player,
+                    &mut RegionalMoveContext {
+                        server,
+                        extent,
+                        java_recipients: &mut java_recipients,
+                    },
+                    deadline,
+                    owns,
+                    |_| {
+                        area_changed = true;
+                    },
+                )
             {
                 pending |= RegionalWork::INPUT;
             }

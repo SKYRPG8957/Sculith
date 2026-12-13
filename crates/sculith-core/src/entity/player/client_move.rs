@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use dashmap::try_result::TryResult;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use sculith_data::data_component_impl::{EnchantmentsImpl, EquipmentSlot};
 use sculith_data::{Block, BlockStateId, entity::EntityPose, tag::Taggable, translation};
 use sculith_protocol::bedrock::client::CMovePlayer;
@@ -60,6 +60,14 @@ pub enum ClientMoveOutcome {
     Applied,
     Rejected,
     Ignored,
+}
+
+/// A region queues each accepted pose immediately and flushes each Java connection
+/// once when it finishes processing the ready players.
+pub(crate) struct RegionalMoveContext<'a> {
+    pub server: &'a Server,
+    pub extent: &'a RegionChunks,
+    pub java_recipients: &'a mut FxHashMap<u64, Arc<ClientPlatform>>,
 }
 
 #[derive(Clone, Copy)]
@@ -645,12 +653,12 @@ impl Player {
 
     pub(crate) fn try_accept_regional_client_move(
         &self,
-        server: &Server,
-        extent: &RegionChunks,
+        region: &mut RegionalMoveContext<'_>,
         movement: ClientMove,
         input: PlayerInput,
         stationary_action: Option<impl FnOnce() -> Option<()>>,
     ) -> Option<RegionalClientMove> {
+        let (server, extent) = (region.server, region.extent);
         let entity = self.get_entity();
         let from = entity.pos.load();
         let to = movement.position?;
@@ -723,7 +731,8 @@ impl Player {
             && stamp.is_current(self, &world)
             && !server.plugin_manager.has_handlers::<PacketSentEvent>()
         {
-            self.try_publish_regional_pose(&world, to, movement.on_ground, pose)
+            let recipients = &mut *region.java_recipients;
+            self.try_publish_regional_pose(&world, to, movement.on_ground, pose, recipients)
         } else {
             (None, false)
         };
@@ -847,6 +856,7 @@ impl Player {
         position: Vector3<f64>,
         on_ground: bool,
         pose: RegionalPose,
+        java_recipients: &mut FxHashMap<u64, Arc<ClientPlatform>>,
     ) -> (Option<Arc<FxHashSet<i32>>>, bool) {
         let entity = self.get_entity();
         let head = pose.rotation_changed.then(|| self.head_rotation_packet());
@@ -859,6 +869,7 @@ impl Player {
                 &self.rotation_packet(on_ground),
                 head.as_ref(),
                 &bedrock,
+                java_recipients,
             )
         } else {
             tracker.try_publish_regional_player_move(
@@ -867,6 +878,7 @@ impl Player {
                 &self.absolute_position_packet(position, on_ground),
                 head.as_ref(),
                 &bedrock,
+                java_recipients,
             )
         }
     }

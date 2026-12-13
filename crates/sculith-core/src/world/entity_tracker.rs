@@ -3399,6 +3399,7 @@ impl EntityTracker {
         movement: &J,
         head: Option<&CHeadRot>,
         bedrock_move: &CMovePlayer,
+        java_recipients: &mut FxHashMap<u64, Arc<ClientPlatform>>,
     ) -> (Option<Arc<FxHashSet<i32>>>, bool) {
         let TryResult::Present(entry) = self.entity_map.try_get(&entity.entity_id) else {
             return (None, false);
@@ -3423,34 +3424,33 @@ impl EntityTracker {
             };
             match viewer.client.as_ref() {
                 ClientPlatform::Java(client) if client.version.load() == CURRENT_MC_VERSION => {
-                    let Some((packets, count)) = java_packet
+                    let Some(packets) = java_packet
                         .get_or_insert_with(|| {
                             let movement = JavaClient::serialize_packet_for_version(
                                 movement,
                                 CURRENT_MC_VERSION,
                             )
                             .ok()?;
-                            let (head, count) = if let Some(head) = head {
-                                (
-                                    JavaClient::serialize_packet_for_version(
-                                        head,
-                                        CURRENT_MC_VERSION,
-                                    )
-                                    .ok()?,
-                                    2,
+                            Some(if let Some(head) = head {
+                                let head = JavaClient::serialize_packet_for_version(
+                                    head,
+                                    CURRENT_MC_VERSION,
                                 )
+                                .ok()?;
+                                SharedJavaPackets::from([movement, head])
                             } else {
-                                (Bytes::new(), 1)
-                            };
-                            Some(([movement, head], count))
+                                SharedJavaPackets::from([movement])
+                            })
                         })
                         .as_ref()
                     else {
                         return false;
                     };
-                    let queued = client.try_enqueue_current_packet_batch(&packets[..*count]);
+                    let queued = client.try_enqueue_shared_packets(packets);
                     if queued {
-                        client.flush_channel();
+                        java_recipients
+                            .entry(client.id)
+                            .or_insert_with(|| viewer.client.clone());
                     }
                     queued
                 }
@@ -3463,7 +3463,7 @@ impl EntityTracker {
         })
     }
 
-    pub(super) fn flush_regional_java_packets(
+    pub(crate) fn flush_regional_java_packets(
         java_recipients: FxHashMap<u64, Arc<ClientPlatform>>,
     ) {
         // The world may still have Java's ordinary tick flush suspended.
