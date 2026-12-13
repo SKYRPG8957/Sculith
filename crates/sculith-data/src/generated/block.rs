@@ -606643,11 +606643,6 @@ impl Block {
                 max_horizontal: 0.25f32,
                 max_vertical: 0.2f32,
             }),
-            BlockId::ICICLE => Some(ShapeOffset {
-                offset_type: ShapeOffsetType::Xz,
-                max_horizontal: 0.125f32,
-                max_vertical: 0.2f32,
-            }),
             _ => None,
         }
     }
