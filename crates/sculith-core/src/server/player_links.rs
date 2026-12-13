@@ -3,7 +3,7 @@ use std::{
     fs::{self, File},
     io::{self, Read},
     path::Path,
-    sync::{Arc, PoisonError},
+    sync::{Arc, Mutex, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -13,6 +13,7 @@ use sculith_nbt::compound::NbtCompound;
 use sculith_util::text::TextComponent;
 use sculith_world::data::player_data::{PlayerDataError, PlayerDataStorage};
 use serde::{Deserialize, Serialize};
+use tokio::sync::Notify;
 use uuid::Uuid;
 
 use super::Server;
@@ -108,6 +109,7 @@ struct Offer {
 #[derive(Default)]
 pub(super) struct Sessions {
     active: FxHashSet<Uuid>,
+    saving: FxHashMap<Uuid, Arc<Notify>>,
     links: FxHashMap<Uuid, Link>,
     shared: FxHashSet<Uuid>,
     offers: FxHashMap<Uuid, Offer>,
@@ -211,8 +213,61 @@ impl Sessions {
         Ok(link)
     }
 
+    pub(super) fn begin_save(&mut self, id: Uuid) {
+        if self.active.contains(&id) {
+            self.saving.entry(id).or_default();
+        }
+    }
+
+    /// A leave event can be visible before the final world phase and disk writes finish.
+    /// Only wait for detached owners. A live connection still rejects duplicates immediately.
+    pub(super) async fn reserve(
+        sessions: &Mutex<Self>,
+        id: Uuid,
+        edition: Edition,
+    ) -> Result<Option<Link>, ()> {
+        let pending = {
+            let mut state = sessions.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Ok(link) = state.acquire(id, edition) {
+                return Ok(link);
+            }
+            if state.writing.contains(&id) || state.shared.contains(&id) {
+                return Err(());
+            }
+            let owners = match state.links.get(&id) {
+                Some(link) if link.profile(edition) != id => return Err(()),
+                Some(link) => [Some(link.java), Some(link.bedrock)],
+                None => [Some(id), None],
+            };
+            // Subscribe under the lock so even a release before the first poll wakes us.
+            let mut pending = Vec::with_capacity(2);
+            for owner in owners.into_iter().flatten() {
+                if state.active.contains(&owner) {
+                    pending.push(state.saving.get(&owner).ok_or(())?.clone().notified_owned());
+                }
+            }
+            pending
+        };
+        tokio::time::timeout(Duration::from_secs(2), async {
+            for saved in pending {
+                saved.await;
+            }
+        })
+        .await
+        .map_err(|_| ())?;
+
+        // Multiple reconnects may have woken together. Make a fresh exclusive reservation.
+        sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .acquire(id, edition)
+    }
+
     pub(super) fn release(&mut self, id: Uuid) {
         self.active.remove(&id);
+        if let Some(saved) = self.saving.remove(&id) {
+            saved.notify_waiters();
+        }
         self.offers.remove(&id);
         self.offers.retain(|_, offer| offer.to != id);
     }

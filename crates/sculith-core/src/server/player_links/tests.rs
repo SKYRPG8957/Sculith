@@ -71,6 +71,90 @@ fn reservations_expire_and_reject_unapproved_or_overlapping_sessions() -> io::Re
     Ok(())
 }
 
+#[tokio::test]
+async fn only_a_detached_writer_can_delay_a_reconnect() {
+    let id = Uuid::new_v4();
+    let sessions = Mutex::new(Sessions::default());
+    let reserve = || Sessions::reserve(&sessions, id, Edition::Java);
+    assert_eq!(reserve().await, Ok(None));
+    let mut duplicate = std::pin::pin!(reserve());
+    assert!(matches!(
+        futures::poll!(duplicate.as_mut()),
+        std::task::Poll::Ready(Err(()))
+    ));
+    sessions
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .begin_save(id);
+    let mut first = std::pin::pin!(reserve());
+    let mut second = std::pin::pin!(reserve());
+    assert!(futures::poll!(first.as_mut()).is_pending());
+    assert!(futures::poll!(second.as_mut()).is_pending());
+    assert_eq!(
+        Sessions::reserve(&sessions, Uuid::new_v4(), Edition::Bedrock).await,
+        Ok(None)
+    );
+    sessions
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .release(id);
+    assert_eq!(first.await, Ok(None));
+    assert!(second.await.is_err());
+}
+
+#[tokio::test(start_paused = true)]
+async fn slow_saves_keep_the_reservation_after_a_reconnect_times_out() {
+    let id = Uuid::new_v4();
+    let mut state = Sessions::default();
+    assert_eq!(state.acquire(id, Edition::Bedrock), Ok(None));
+    state.begin_save(id);
+    let sessions = Mutex::new(state);
+    let mut attempt = std::pin::pin!(Sessions::reserve(&sessions, id, Edition::Bedrock));
+    assert!(futures::poll!(attempt.as_mut()).is_pending());
+    tokio::time::advance(Duration::from_secs(3)).await;
+    assert!(attempt.await.is_err());
+    let mut state = sessions.lock().unwrap_or_else(PoisonError::into_inner);
+    assert!(state.acquire(id, Edition::Bedrock).is_err());
+    state.release(id);
+    assert_eq!(state.acquire(id, Edition::Bedrock), Ok(None));
+}
+
+#[tokio::test]
+async fn linked_reconnect_waits_for_both_departures() -> io::Result<()> {
+    let link = pair();
+    let mut state = Sessions::default();
+    assert_eq!(state.acquire(link.java, Edition::Java), Ok(None));
+    assert_eq!(state.acquire(link.bedrock, Edition::Bedrock), Ok(None));
+    state.insert(link)?;
+    state.begin_save(link.java);
+    let sessions = Mutex::new(state);
+    let reserve = || Sessions::reserve(&sessions, link.java, Edition::Java);
+    // This pair still has one live player.
+    assert!(reserve().await.is_err());
+    sessions
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .begin_save(link.bedrock);
+    assert!(
+        Sessions::reserve(&sessions, link.java, Edition::Bedrock)
+            .await
+            .is_err()
+    );
+    let mut waiting = std::pin::pin!(reserve());
+    assert!(futures::poll!(waiting.as_mut()).is_pending());
+    sessions
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .release(link.java);
+    assert!(futures::poll!(waiting.as_mut()).is_pending());
+    sessions
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .release(link.bedrock);
+    assert_eq!(waiting.await, Ok(Some(link)));
+    Ok(())
+}
+
 #[test]
 fn links_require_direct_authentication_and_unique_profiles() -> io::Result<()> {
     let root = tempfile::tempdir()?;

@@ -5,7 +5,8 @@ from pathlib import Path
 import struct
 import tempfile
 
-from prepare_flat import running
+from prepare_flat import running, wait
+from teleport_chunks import confirm_position
 from shared_resources import (
     Java, PACKETS, ROOT, enable_fixture_modules, free_port, read_nbt, string,
     varint, write_engine_settings,
@@ -66,7 +67,8 @@ def check_tags(fields, registries, current):
 
 class NativeJava(Java):
     def __init__(self, port, protocol, known):
-        super().__init__(port, f"Native{protocol}{int(known)}", protocol=protocol)
+        self.name = f"Native{protocol}{int(known)}"
+        super().__init__(port, self.name, protocol=protocol)
         self.current = protocol == 778
         self.version = "26.4" if self.current else "26.3"
         self.profile = json.loads((ROOT / "assets/java/26_4_packets.json").read_text()) if self.current else PACKETS
@@ -128,6 +130,7 @@ class NativeJava(Java):
         cb = self.profile["clientbound"]["play"]
         sb = self.profile["serverbound"]["play"]
         seen = set()
+        ping = None
         for _ in range(2048):
             packet, fields = self.receive()
             seen.add(packet)
@@ -138,12 +141,17 @@ class NativeJava(Java):
             elif packet == cb["keep_alive"]:
                 self.send(sb["keep_alive"], fields.rest())
             elif packet == cb["player_position"]:
-                self.send(sb["accept_teleportation"], varint(fields.vi()))
+                confirm_position(self, fields)
                 self.send(sb["player_loaded"])
             elif packet == cb["chunk_batch_finished"]:
                 self.send(sb["chunk_batch_received"], struct.pack(">f", 10.0))
-            if all(cb[name] in seen for name in ("login", "player_position", "commands", "level_chunk_with_light")):
+            elif packet == cb["pong_response"] and ping is not None and fields.rest() == ping:
                 return
+            if ping is None and all(cb[name] in seen for name in (
+                "login", "player_position", "commands", "level_chunk_with_light"
+            )):
+                ping = struct.pack(">q", 778 if self.current else 777)
+                self.send(sb["ping_request"], ping)
         raise AssertionError(("missing play packets", seen))
 
 
@@ -174,7 +182,8 @@ def main():
         port = free_port()
         setup(root, port, {})
         clients = []
-        with running(args.server, root, root / "server.log"):
+        log = root / "server.log"
+        with running(args.server, root, log) as process:
             try:
                 for known in (True, False):
                     for protocol in (777, 778):
@@ -183,6 +192,16 @@ def main():
                         client.configure()
                         client.join()
                         print(f"PASS Java {client.version} known_core={known} registry, tags, commands, chunk")
+                # Close and rejoin each identity without a login retry or a file-save delay.
+                for prior in tuple(clients):
+                    offset = log.stat().st_size
+                    prior.socket.close()
+                    wait(process, log, f"{prior.name} left the game", offset)
+                    client = NativeJava(port, 778 if prior.current else 777, prior.known)
+                    clients.append(client)
+                    client.configure()
+                    client.join()
+                    print(f"PASS Java {client.version} known_core={client.known} reconnect and pong")
             finally:
                 for client in clients:
                     client.socket.close()

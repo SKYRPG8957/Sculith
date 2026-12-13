@@ -76,11 +76,8 @@ impl Server {
         config: PlayerConfig,
     ) -> Option<(Arc<Player>, Arc<World>, NetworkPlayerSession)> {
         let uuid = profile.id;
-        let Ok(link) = self
-            .network_sessions
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .acquire(uuid, Edition::of(client.as_ref()))
+        let Ok(link) =
+            Sessions::reserve(&self.network_sessions, uuid, Edition::of(client.as_ref())).await
         else {
             let (reason, message) = JoinRejection::Duplicate.disconnect();
             client.try_kick(reason, &message);
@@ -134,6 +131,10 @@ impl Server {
 
         // Leave listeners can wait for other world work while this world stays loaded.
         let world = &departure.0;
+        self.network_sessions
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .begin_save(player.gameprofile.id);
         world.send_player_leave(player).await;
         let session = player.clone();
         let Some(snapshot) = self

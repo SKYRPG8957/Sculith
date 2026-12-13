@@ -272,15 +272,15 @@ def run_case(edition, name, profile, connect, java_port, server, log, root, fenc
     finally:
         original.close()
     log_has(log, leave_marker, offset)
-    before = wait_for(lambda: save.read_bytes() if save.is_file() else None, f"primary save for {name}")
-    prior_progress = wait_for(lambda: progress.read_bytes() if progress.is_file() else None,
-                              f"primary advancement save for {name}")
-
+    # A real client reconnects as soon as the leave is visible. No file polling or login retries.
     gate = fence_dir / str(profile)
-    moving = retry_login(connect)
+    moving = connect()
     try:
+        before, prior_progress = save.read_bytes(), progress.read_bytes()
+        assert before and prior_progress, f"missing primary save for {name}"
         assert matching(moving.initial, primary), (edition, moving.initial, primary)
         moving.expect_inventory(2)
+        print(f"RECONNECT_FIRST_TRY edition={edition} uuid={profile} emeralds=2", flush=True)
         console(server, f"reconnect_arena {edition}")
         moving.expect_position(ARENA)
         console(server, f"give {name} minecraft:emerald 5")
