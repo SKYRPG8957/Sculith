@@ -2,18 +2,18 @@
 
 [English](getting-started.md) · [호환성 표](compatibility.md) · [업데이트와 복구](distribution.md)
 
-이 가이드는 **Windows x64 배포 파일**, **Bedrock 1.26.63**, **Java 26.3**을 기준으로 합니다. 현재 Sculith는 알파 단계이므로 처음에는 빈 폴더와 새 월드로 시작하세요. 아직 일부만 구현된 게임 기능과 제한은 [호환성 표](compatibility.md)에서 확인할 수 있습니다.
+[Windows x64 Alpha 5](https://github.com/SKYRPG8957/Sculith/releases/tag/v0.2.2-alpha.5)는 **Bedrock 1.26.70과 1.26.63**, **Java 26.3** 접속을 지원합니다. 빈 폴더에서 새 월드나 기존 월드의 복사본으로 시작하세요. 지원 범위와 제한은 [호환성 표](compatibility.md)에서 확인할 수 있습니다.
 
-**신버전으로 접속할 때** Windows Alpha 4에는 Bedrock 1.26.70 지원이 없습니다. 이 변경을 포함한 서버 빌드는 시작할 때 `Bedrock 1.26.70 (protocol 2259)`를 표시하고 1.26.63 접속도 받습니다. Java 26.4는 [Velocity와 ViaVersion 5.13.0](java-version-compatibility.md)을 거쳐 접속하세요. 프록시를 사용할 때는 서버를 `--offline` 옵션 없이 실행하세요.
+두 Bedrock 버전은 같은 포트로 접속합니다. 서버 시작 로그에는 `Bedrock 1.26.70 (protocol 2259)`가 표시됩니다. Java 26.4는 [Velocity와 ViaVersion 5.13.0](java-version-compatibility.md)을 거쳐 접속하세요. 프록시를 사용할 때는 서버를 `--offline` 옵션 없이 실행하세요.
 
 ## 1. 배포 파일 받기
 
-1. [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases)에서 테스트할 Windows 알파 버전을 고르고 **Assets**를 펼칩니다.
-2. `sculith-windows-x64-<리비전>.zip`과 이름이 같은 `.zip.sha256` 파일을 받습니다. 별도로 보이는 **Source code**는 직접 빌드할 때 쓰는 소스 코드입니다. 이 가이드에서는 Windows 패키지를 사용합니다.
-3. ZIP을 내려받은 폴더에서 PowerShell을 열고 SHA-256 해시를 확인합니다. 아래 파일명을 실제로 받은 이름으로 바꾸고, 결과의 전체 해시를 `.sha256` 파일 내용과 비교합니다.
+1. [Alpha 5 배포 페이지](https://github.com/SKYRPG8957/Sculith/releases/tag/v0.2.2-alpha.5)에서 **Assets**를 펼칩니다.
+2. `sculith-windows-x64-2a25fc0f5d12.zip`과 이름이 같은 `.zip.sha256` 파일을 받습니다. 별도로 보이는 **Source code**는 직접 빌드할 때 쓰는 소스 코드입니다. 이 가이드에서는 Windows 패키지를 사용합니다.
+3. ZIP을 내려받은 폴더에서 PowerShell을 열고 SHA-256 해시를 확인합니다. 출력된 전체 해시를 `.sha256` 파일 내용과 비교합니다.
 
    ```powershell
-   Get-FileHash -Algorithm SHA256 -LiteralPath 'sculith-windows-x64-<리비전>.zip'
+   Get-FileHash -Algorithm SHA256 -LiteralPath 'sculith-windows-x64-2a25fc0f5d12.zip'
    ```
 
 4. ZIP의 모든 파일을 쓰기 가능한 새 서버 폴더에 풉니다. 파일 탐색기에서 `sculith.exe`가 있는 폴더를 열고, 주소창에 `powershell`을 입력한 뒤 Enter를 누르면 해당 폴더에서 터미널을 열 수 있습니다. 배포된 실행 파일을 사용할 때는 Rust를 설치하지 않아도 됩니다.
@@ -56,7 +56,7 @@ Windows에서 `sculith.exe`를 실행하면 새 버전이 있을 때 설치 여�
 | --- | --- |
 | 서버와 같은 PC의 Java 26.3 | 멀티플레이 → 직접 연결 → `127.0.0.1:25565` |
 | 다른 기기의 Java 26.3 | 서버 PC의 로컬 IPv4 주소 뒤에 `:25565`를 붙임 |
-| 서버 추가가 가능한 다른 기기의 Bedrock 1.26.63 | 주소는 서버 PC의 로컬 IPv4, 포트는 `19132` |
+| 서버 추가가 가능한 다른 기기의 Bedrock 1.26.70 또는 1.26.63 | 주소는 서버 PC의 로컬 IPv4, 포트는 `19132` |
 
 예를 들어 서버 PC가 `192.168.1.20`이면 다른 Java 클라이언트에서는 `192.168.1.20:25565`로 접속합니다. Bedrock에서는 주소에 `192.168.1.20`, 포트에 `19132`를 입력합니다. 예시 주소를 자신의 서버 PC 주소로 바꾸세요. 설정에서 포트를 변경했다면 변경한 값을 사용합니다.
 
@@ -99,4 +99,4 @@ Windows에서 `sculith.exe`를 실행하면 새 버전이 있을 때 설치 여�
 
 ## 다음 단계
 
-[서버 운영 안내](README.md)에서 백업, 업데이트, 복구 절차를 확인하세요. 몹, 아이템, 주민 거래 등을 추가하려면 [Sculith Vanilla 설치 안내](../packs/sculith-vanilla/README.md#한국어)를 따르세요. Windows Alpha 4는 이 팩을 지원하지 않습니다.
+[서버 운영 안내](README.md)에서 백업, 업데이트, 복구 절차를 확인하세요. 몹, 아이템, 주민 거래 등을 추가하려면 [Sculith Vanilla 설치 안내](../packs/sculith-vanilla/README.md#한국어)를 따르세요. [Alpha 5용 팩 파일](https://raw.githubusercontent.com/SKYRPG8957/Sculith/v0.2.2-alpha.5/packs/sculith-vanilla/sculith-vanilla.scpack)은 별도로 받으세요.

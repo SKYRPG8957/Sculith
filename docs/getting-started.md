@@ -2,18 +2,18 @@
 
 [한국어](getting-started.ko.md) · [Compatibility](compatibility.md) · [Updates and recovery](distribution.md)
 
-This guide uses the Windows x64 test release with **Bedrock 1.26.63** and **Java 26.3**. Sculith is currently an alpha: start in a new folder with a new world. Check the [compatibility matrix](compatibility.md) for partial gameplay and other limitations.
+[Windows x64 Alpha 5](https://github.com/SKYRPG8957/Sculith/releases/tag/v0.2.2-alpha.5) accepts **Bedrock 1.26.70 and 1.26.63** and **Java 26.3**. Start in an empty folder with a new world or a copy of an existing one. Check the [compatibility matrix](compatibility.md) for gameplay limitations.
 
-**Newer clients** require a few changes. Windows Alpha 4 predates Bedrock 1.26.70 support. A build that logs `Bedrock 1.26.70 (protocol 2259)` on startup accepts both 1.26.70 and 1.26.63. For Java 26.4, set up [Velocity and ViaVersion 5.13.0](java-version-compatibility.md) and start Sculith without `--offline` to enable forwarding.
+Both Bedrock versions use the same port. The startup log shows `Bedrock 1.26.70 (protocol 2259)`. For Java 26.4, set up [Velocity and ViaVersion 5.13.0](java-version-compatibility.md) and start Sculith without `--offline` to enable forwarding.
 
 ## 1. Download and extract
 
-1. Open [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases). Choose the Windows alpha you want to test and expand **Assets**.
-2. Download `sculith-windows-x64-<revision>.zip` and its matching `.zip.sha256` file. The separate **Source code** downloads are for building the project yourself; use the Windows package for this guide.
-3. Open PowerShell in the folder containing the downloaded ZIP and check its SHA-256 hash. Replace the filename below with the file you downloaded, and compare the full hash with the matching `.sha256` file.
+1. Open [Windows Alpha 5](https://github.com/SKYRPG8957/Sculith/releases/tag/v0.2.2-alpha.5) and expand **Assets**.
+2. Download `sculith-windows-x64-2a25fc0f5d12.zip` and its matching `.zip.sha256` file. The **Source code** links are for building from source.
+3. Open PowerShell in the folder containing the downloaded ZIP and check its SHA-256 hash. Compare the full hash with the matching `.sha256` file.
 
    ```powershell
-   Get-FileHash -Algorithm SHA256 -LiteralPath 'sculith-windows-x64-<revision>.zip'
+   Get-FileHash -Algorithm SHA256 -LiteralPath 'sculith-windows-x64-2a25fc0f5d12.zip'
    ```
 
 4. Extract the whole ZIP into a new writable server folder. In File Explorer, open that folder, type `powershell` in the address bar, and press Enter. The terminal should open where `sculith.exe` is located. The prebuilt package does not require a Rust toolchain.
@@ -54,7 +54,7 @@ For the first crossplay test, keep the server PC and the other device on the sam
 | --- | --- |
 | Java 26.3 on the server PC | Multiplayer → Direct Connection → `127.0.0.1:25565` |
 | Java 26.3 on another device | The server PC's local IPv4 address followed by `:25565` |
-| Bedrock 1.26.63 on another device with Add Server available | The server PC's local IPv4 address; port `19132` |
+| Bedrock 1.26.70 or 1.26.63 on another device with Add Server available | The server PC's local IPv4 address; port `19132` |
 
 For example, if the server PC is `192.168.1.20`, another Java client uses `192.168.1.20:25565`. A Bedrock client uses address `192.168.1.20` and port `19132`. Replace that example address with your own. If you changed either port, use the configured value.
 
@@ -97,4 +97,4 @@ Include the Minecraft client version, Windows version, relevant console output, 
 
 ## Next steps
 
-See the [server handbook](README.md) for backup, update and recovery steps. To enable more entities, items or trading on a compatible build, follow the [Sculith Vanilla guide](../packs/sculith-vanilla/README.md). Windows Alpha 4 predates this feature.
+See the [server handbook](README.md) for backup, update and recovery steps. To enable more entities, items or trading on a compatible build, follow the [Sculith Vanilla guide](../packs/sculith-vanilla/README.md). Download the [pack for Alpha 5](https://raw.githubusercontent.com/SKYRPG8957/Sculith/v0.2.2-alpha.5/packs/sculith-vanilla/sculith-vanilla.scpack) separately.
