@@ -20,7 +20,7 @@ Keep `packs/sculith-vanilla.scpack` and `server.properties` with your [Sculith V
 
 Update checks are on by default for fresh Windows installations. A published build with the built-in updater checks for updates when `sculith.exe` starts interactively. Stable installations receive newer stable releases. Alpha installations receive a newer stable release when one is available, or the newest eligible alpha. A stable release supersedes numbered alphas of the same version.
 
-Enter `Y` to accept an update. Sculith verifies the downloaded ZIP, saves the current executable as `sculith-previous-<id>.exe`, and starts the updated executable. Press Enter to start the installed version. If the update check fails, the installed version starts.
+Press Enter to start the installed version or type `Y` to update. Sculith verifies the downloaded ZIP and checks that the new executable reports the release's full commit ID. It runs `--check` with your current settings and packs before replacing anything. If a check fails, the installed executable stays in place. On success Sculith saves the old executable as `sculith-previous-<id>.exe` and starts the new one.
 
 Run `.\sculith.exe --build-revision` in the server directory to see the installed executable's revision. Each release ZIP includes the corresponding source link and license notices. [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases)
 

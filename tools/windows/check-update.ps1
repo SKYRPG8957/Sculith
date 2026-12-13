@@ -117,7 +117,11 @@ function Find-OfficialUpdate([object[]] $Releases, [string] $InstalledRevision) 
         $checksumLength = 64 + 2 + $name.Length
         if ($badAssets.Count -eq 0 -and $archive[0].size -gt 0 -and $archive[0].size -le 256MB -and
             $checksum[0].size -ge $checksumLength -and $checksum[0].size -le ($checksumLength + 2)) {
-            return [pscustomobject] @{ Tag = $release.tag_name; Assets = $assets }
+            return [pscustomobject] @{
+                Tag = $release.tag_name
+                Revision = $release.target_commitish
+                Assets = $assets
+            }
         }
     }
 }
@@ -194,14 +198,14 @@ function Invoke-LaunchUpdate(
 
         if ($OriginalProcessId -eq 0) {
             & (Join-Path $PSScriptRoot 'update.ps1') -ArchivePath $paths[0] -ChecksumPath $paths[1] `
-                -ServerDirectory $ServerDirectory
+                -ServerDirectory $ServerDirectory -ExpectedRevision $update.Revision
             return
         }
 
         $startTicks = Get-OriginalStartTicks $ServerDirectory $OriginalProcessId
         $installedSha256 = Get-UpdateFileHash (Join-Path $ServerDirectory 'sculith.exe')
         $staged = & (Join-Path $PSScriptRoot 'update.ps1') -ArchivePath $paths[0] -ChecksumPath $paths[1] `
-            -ServerDirectory $ServerDirectory -StageOnly
+            -ServerDirectory $ServerDirectory -ExpectedRevision $update.Revision -StageOnly
         $stagedName = [IO.Path]::GetFileName($staged)
         $stagedSha256 = Get-UpdateFileHash $staged
         [IO.File]::WriteAllLines(

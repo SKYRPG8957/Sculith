@@ -47,7 +47,8 @@ $newer = [pscustomobject] @{
 }
 $script:releases = @($newer, $older)
 $selected = Find-OfficialUpdate $script:releases $old
-if ($null -eq $selected -or $selected.Tag -cne $tag -or $selected.Assets[0].name -cne $name) {
+if ($null -eq $selected -or $selected.Tag -cne $tag -or $selected.Assets[0].name -cne $name -or
+    $selected.Revision -cne $Revision) {
     throw 'Expected to select alpha.10 over installed alpha.9 and the exact archive.'
 }
 if ($null -ne (Find-OfficialUpdate $script:releases $Revision) -or
@@ -176,6 +177,44 @@ if (-not $rejected -or (Get-UpdateFileHash $exe) -cne $oldDigest) {
     throw 'A failed download damaged the current executable.'
 }
 $newer.assets[0].digest = $metadataDigest
+
+# A verified archive may still contain the wrong build, or require a pack the
+# operator has not installed. Neither case may reach the replacement step.
+function Test-RejectedCandidate([string] $Kind, [string] $Expected, [string] $Settings, [string] $Message) {
+    $target = Join-Path $Work "unusable candidate $Kind"
+    [void] [IO.Directory]::CreateDirectory((Join-Path $target 'world'))
+    $files = @{
+        'sculith.exe' = 'keep installed server'
+        'server.properties' = $Settings
+        'world/level.dat' = 'keep saved world'
+    }
+    $before = @{}
+    foreach ($path in $files.Keys) {
+        $item = Join-Path $target $path
+        [IO.File]::WriteAllText($item, $files[$path], [Text.Encoding]::ASCII)
+        $before[$path] = Get-UpdateFileHash $item
+    }
+    $failed = $false
+    try {
+        & (Join-Path $PSScriptRoot 'update.ps1') -ServerDirectory $target -ExpectedRevision $Expected `
+            -ArchivePath (Join-Path $assets $name) -ChecksumPath (Join-Path $assets "$name.sha256") -StageOnly
+    }
+    catch {
+        if (-not $_.Exception.Message.StartsWith($Message)) { throw }
+        $failed = $true
+    }
+    if (-not $failed -or @(Get-ChildItem -Force -Recurse -LiteralPath $target).Count -ne 4) {
+        throw "Failed to reject or clean up the $Kind candidate."
+    }
+    foreach ($path in $files.Keys) {
+        if ((Get-UpdateFileHash (Join-Path $target $path)) -cne $before[$path]) {
+            throw "The $Kind candidate modified $path."
+        }
+    }
+}
+Test-RejectedCandidate 'revision' $old 'level-name=world' 'Unexpected Sculith build revision'
+Test-RejectedCandidate 'pack' $Revision 'vanilla-modules=all' 'Sculith update settings check failed'
+
 $script:downloadCount = 0
 
 Invoke-LaunchUpdate $server

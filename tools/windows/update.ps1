@@ -4,11 +4,52 @@ param(
     [Parameter(Mandatory)] [string] $ArchivePath,
     [Parameter(Mandatory)] [string] $ChecksumPath,
     [string] $ServerDirectory = $PSScriptRoot,
+    [ValidatePattern('\A[0-9a-f]{40}\z')] [string] $ExpectedRevision,
     [switch] $StageOnly
 )
 
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+
+function Test-UpdateExecutable([string] $Path, [string] $Directory, [string] $Revision) {
+    # --build-revision exits immediately. Run --check separately against the
+    # installed settings and packs, before replacing the working server.
+    foreach ($argument in @('--build-revision', '--check')) {
+        $info = [Diagnostics.ProcessStartInfo]::new($Path, $argument)
+        $info.WorkingDirectory = $Directory
+        $info.UseShellExecute = $false
+        $info.CreateNoWindow = $true
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+        $process = [Diagnostics.Process]::Start($info)
+        if ($null -eq $process) {
+            throw "Could not run the staged Sculith executable ($argument)."
+        }
+        try {
+            $output = $process.StandardOutput.ReadToEndAsync()
+            $errors = $process.StandardError.ReadToEndAsync()
+            if (-not $process.WaitForExit(30000)) {
+                $process.Kill()
+                [void] $process.WaitForExit(5000)
+                throw "Sculith update validation timed out ($argument)."
+            }
+            if (-not $output.Wait(2000) -or -not $errors.Wait(2000)) {
+                throw "Could not read Sculith update validation output ($argument)."
+            }
+            if ($argument -eq '--build-revision') {
+                if ($process.ExitCode -ne 0 -or $output.Result.TrimEnd("`r", "`n") -cne $Revision) {
+                    throw "Unexpected Sculith build revision. Expected $Revision."
+                }
+            }
+            elseif ($process.ExitCode -ne 0) {
+                throw "Sculith update settings check failed. $($errors.Result.Trim())"
+            }
+        }
+        finally {
+            $process.Dispose()
+        }
+    }
+}
 
 $archive = Get-Item -LiteralPath $ArchivePath
 if ($archive -isnot [IO.FileInfo] -or $archive.Extension -ne '.zip') {
@@ -105,6 +146,11 @@ try {
         $archiveStream.Dispose()
     }
 
+    # Only the startup checker supplies a revision from the verified release.
+    # Extracting a manually supplied archive must never launch its contents.
+    if ($ExpectedRevision) {
+        Test-UpdateExecutable $temporary $server.FullName $ExpectedRevision
+    }
     if ($StageOnly) {
         $leaveStaged = $true
         return $temporary
