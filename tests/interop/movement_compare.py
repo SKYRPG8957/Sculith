@@ -12,7 +12,7 @@ import tempfile
 
 from prepare_flat import wait
 from shared_resources import free_port, stop_server, write_engine_settings
-from world_ticks import WorldTick, measure, read_world
+from world_ticks import WorldTick, measure, read_world, timing_breakdown
 
 ROOT = Path(__file__).resolve().parent
 DURATION = 60
@@ -158,7 +158,9 @@ def run(kind, binary, client, directory, name):
         raise ValueError("incomplete admission, view distance or movement")
     start, = (int(line.split()[1]) for line in trace.read_text().splitlines() if line.startswith("PLAY "))
     # Keep three seconds of identical active play before and after the measured interval.
-    row = measure(profile(kind, log, ticks), start + EDGE * 1_000_000_000, DURATION, 100)
+    records = profile(kind, log, ticks)
+    row = measure(records, start + EDGE * 1_000_000_000, DURATION, 100)
+    row["timing"] = timing_breakdown(records, row)
     row.update(name=name, min_peer_updates=data["minimum_peer_motion_changes"],
                input_percent=data["minimum_input_rate_percent"],
                matched_percent=data.get("minimum_matched_peer_inputs_percent"),

@@ -11,6 +11,7 @@ import subprocess
 import sys
 
 from mixed_report import load_trial
+from world_ticks import read_world, timing_breakdown
 
 
 def schedule(rounds, holds):
@@ -193,9 +194,14 @@ def main():
             record, phases = validate(path, kind, hold, hashes)
             if record["ticks_sha256"] in seen:
                 raise ValueError("a previous tick profile was reused")
+            wave = record["arrow_wave"]
+            profile = read_world(path.with_suffix(".ticks.tsv"), wave["world"])
+            details = {key: timing_breakdown(profile, metrics, wave["command_block_tick"])
+                       for key, metrics in phases.items()}
             seen.add(record["ticks_sha256"])
             for phase, metrics in phases.items():
                 row = result_row(name, record, phase, metrics)
+                row["timing"] = details[phase]
                 emit("MIXED_RESULT", row)
                 with rows.open("a") as output:
                     print(json.dumps(row), file=output)

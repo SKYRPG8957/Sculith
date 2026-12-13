@@ -5,7 +5,7 @@ from pathlib import Path
 from unittest.mock import Mock
 
 from mixed_viewers import JavaViewer, id_hash, match_receipts
-from world_ticks import TICK, WorldTick, measure, read_world, world_report
+from world_ticks import TICK, WorldTick, measure, read_world, timing_breakdown, world_report
 
 
 def fixture():
@@ -63,6 +63,23 @@ class WorldTimingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, f"end_margin_ns={-TICK}"):
             measure(ticks[:121], TICK, 6, 100)
         self.assertEqual(measure(ticks, TICK, 6, 100), measure(ticks[:122], TICK, 6, 100))
+
+    def test_timing_separates_late_starts_from_endpoint_work(self):
+        ticks = [replace(t, phases_ns=(10, 20, 15, 5)) for t in fixture()]
+        ticks[120] = replace(ticks[120], start_ns=ticks[120].start_ns + 1000, end_ns=ticks[120].end_ns + 1020)
+        result = measure(ticks, TICK, 6, 100)
+        info = timing_breakdown(ticks, result, 120)
+        self.assertFalse(result["passed"])
+        self.assertEqual(info["start_delta_ns"], 1000)
+        self.assertEqual(info["work_delta_ns"], 20)
+        self.assertEqual(info["max_completion_gap_ms"], 50.00102)
+        self.assertEqual(info["command_tick_ms"]["remaining"], 70 / 1e6)
+        self.assertEqual(info["mean_ms"]["visibility"], 15 / 1e6)
+        self.assertNotIn("command_tick_ms", timing_breakdown(ticks, result, 121))
+        with self.assertRaises(ValueError):
+            timing_breakdown(ticks[2:], result)
+        with self.assertRaises(ValueError):
+            timing_breakdown(ticks, dict(result, completion_delta_ns=0))
 
     def test_exact_rate_is_not_rounded(self):
         ticks = fixture()

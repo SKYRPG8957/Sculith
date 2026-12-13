@@ -17,6 +17,7 @@ class WorldTick:
     players: int
     entities: int
     coordinated: bool
+    phases_ns: tuple[int, int, int, int] | None = None
 
     @property
     def work_ns(self):
@@ -42,6 +43,7 @@ def read_world(path, world):
             ticks.append(WorldTick(
                 int(row[2]), anchor + int(row[3]), anchor + int(row[4]),
                 int(row[9]), int(row[10]), row[11] == "1",
+                (int(row[5]), int(row[6]), int(row[7]), int(row[8])),
             ))
     if not ticks:
         raise ValueError("the command's world is absent from the tick profile")
@@ -106,6 +108,37 @@ def measure(ticks, start_ns, seconds, players, *, entities=None, wave_tick=None)
         "p95_passed": worst_ns <= TICK,
         "passed": rate_ok and worst_ns <= TICK,
     }
+
+
+def timing_breakdown(ticks, metrics, command_tick=None):
+    """Explain the measured interval without changing its endpoints or pass criteria."""
+    selected = [t for t in ticks if metrics["first_tick"] <= t.number <= metrics["last_tick"]]
+    if len(selected) != metrics["completed_ticks"] or len(selected) < 2:
+        raise ValueError("world timing details are incomplete")
+    first, last = selected[0], selected[-1]
+    start_delta = last.start_ns - first.start_ns - (len(selected) - 1) * TICK
+    work_delta = last.work_ns - first.work_ns
+    if start_delta + work_delta != metrics["completion_delta_ns"]:
+        raise ValueError("world timing details do not match the measured interval")
+
+    detail = {
+        "start_delta_ns": start_delta,
+        "work_delta_ns": work_delta,
+        "max_completion_gap_ms": max(b.end_ns - a.end_ns for a, b in zip(selected, selected[1:])) / 1e6,
+    }
+    if all(t.phases_ns is not None for t in selected):
+        names = ("prelude", "snapshot", "visibility", "packets", "remaining")
+        totals = [0] * len(names)
+        for tick in selected:
+            phases = (*tick.phases_ns, tick.work_ns - sum(tick.phases_ns))
+            if min(phases) < 0:
+                raise ValueError(f"invalid phase duration in tick {tick.number}")
+            for index, ns in enumerate(phases):
+                totals[index] += ns
+            if tick.number == command_tick:
+                detail["command_tick_ms"] = dict(zip(names, (ns / 1e6 for ns in phases), strict=True))
+        detail["mean_ms"] = {name: ns / len(selected) / 1e6 for name, ns in zip(names, totals, strict=True)}
+    return detail
 
 
 def world_report(path, wave, start_ns, seconds, players, hold_seconds=0):
