@@ -640,7 +640,10 @@ mod tests {
         let text = std::fs::read_to_string(path)?;
         let mut lines = text.lines();
         let header = lines.next().ok_or("missing header")?;
-        assert_eq!(header, format!("meta\t1\t{}\t0\t32", profile.anchor_unix_ns));
+        assert_eq!(
+            header,
+            format!("meta\t1\t{}\t0\t32", profile.anchor_unix_ns)
+        );
         let mut seen = [false; 1024];
         let mut world_ticks = Vec::new();
         for line in lines {
@@ -675,7 +678,10 @@ mod tests {
         let text = std::fs::read_to_string(path)?;
         let mut lines = text.lines();
         let header = lines.next().ok_or("missing header")?;
-        assert_eq!(header, format!("meta\t1\t{}\t1\t32", profile.anchor_unix_ns));
+        assert_eq!(
+            header,
+            format!("meta\t1\t{}\t1\t32", profile.anchor_unix_ns)
+        );
         assert_eq!(lines.count(), CAPACITY);
         profile.record_ready(ready(profile.anchor, 2));
         assert_eq!(profile.dropped.load(Relaxed), 2);
