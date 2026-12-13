@@ -75,6 +75,8 @@ impl<T> Drop for PacketSender<T> {
     }
 }
 
+// A second pending receive would replace the only registered waker.
+#[expect(clippy::needless_pass_by_ref_mut, reason = "receiving is exclusive")]
 impl<T> PacketReceiver<T> {
     pub(super) fn is_empty(&self) -> bool {
         self.0.lock().frames.is_empty()
@@ -119,6 +121,13 @@ impl<T> PacketReceiver<T> {
             Poll::Ready(n)
         }))
         .await
+    }
+
+    #[cfg(test)]
+    pub(super) async fn recv(&mut self) -> Option<T> {
+        let mut frame = Vec::with_capacity(1);
+        self.recv_many(&mut frame, 1).await;
+        frame.pop()
     }
 
     #[cfg(test)]
