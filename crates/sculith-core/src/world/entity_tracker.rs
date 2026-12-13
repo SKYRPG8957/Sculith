@@ -3942,6 +3942,112 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn grouped_summons_keep_distinct_actors_and_only_pair_ready_viewers()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::block::entities::command_block::CommandBlockEntity;
+        use crate::command::{CommandSender, CommandSource};
+        use crate::net::bedrock::mixed_block_session;
+        use sculith_command::node::MAX_FORK_GROUP;
+        use sculith_util::{
+            math::position::BlockPos, permission::PermissionLvl, text::TextComponent,
+        };
+        use std::num::NonZeroU8;
+
+        let folder = tempfile::tempdir()?;
+        let (server, world, players, bedrock) = mixed_block_session(&folder).await;
+        let [first, second] = &players;
+        let java = second.client.java().ok_or("missing Java client")?;
+        java.set_player(second.clone());
+        java.version.store(CURRENT_MC_VERSION);
+        let position = Vector3::new(10.5, 100.0, 10.5);
+        let mut roster = players.to_vec();
+        add_dense_viewers(&mut roster, first, &world, position);
+        let chunk = Vector2::new(0, 0);
+        let radius = NonZeroU8::new(4).ok_or("invalid radius")?;
+        for player in &roster {
+            player.permission_lvl.store(PermissionLvl::Zero);
+            player
+                .watched_section
+                .store(Cylindrical::new(chunk, radius));
+        }
+        mark_viewer_terrain_sent(first, chunk);
+        mark_viewer_terrain_sent(second, chunk);
+        world.players.store(Arc::new(roster));
+
+        let block = Arc::new(CommandBlockEntity::new(
+            BlockPos::new(10, 100, 10),
+            true,
+            false,
+        ));
+        let source = Arc::new(CommandSource::new(
+            CommandSender::CommandBlock(block.clone(), world.clone()),
+            world.clone(),
+            None,
+            position,
+            Vector2::new(0.0, 0.0),
+            "@".into(),
+            TextComponent::text("@"),
+            server.clone(),
+        ));
+        let dispatcher = server.command_dispatcher.load();
+        let sources = vec![source.clone(); MAX_FORK_GROUP];
+        let grouped = |input: &str| -> Option<i32> {
+            let parsed = dispatcher.parse_input(input, &source);
+            let context = parsed.context.build(input);
+            context
+                .command
+                .as_ref()?
+                .try_execute_group(&context, &sources)
+        };
+        let input = r#"summon minecraft:arrow 11 100 8 {Tags:["group"],NoGravity:1b}"#;
+        let before = world.entities.load().len();
+        assert_eq!(grouped(input), None);
+        block.set_track_output(false);
+        assert_eq!(
+            grouped("summon minecraft:arrow 11 100 8 {Motion:[1d,0d,0d]}"),
+            None
+        );
+        assert_eq!(world.entities.load().len(), before);
+
+        let be_bytes = bedrock.pending_bytes.load(Relaxed);
+        let java_packets = java.queued_packets_for_test().ok_or("missing Java queue")?;
+        assert_eq!(grouped(input), Some(1));
+        let mut expected_bytes = 0;
+        let mut identities = std::collections::HashSet::new();
+        let entities = world.entities.load_full();
+        assert_eq!(entities.len(), before + MAX_FORK_GROUP);
+        for arrow in &entities[before..] {
+            let base = arrow.get_entity();
+            assert!(identities.insert(base.entity_uuid));
+            assert!(base.has_scoreboard_tag("group"));
+            let tracked = world
+                .entity_tracker
+                .get_tracked_entity(base.entity_id)
+                .ok_or("missing arrow tracker")?;
+            assert_eq!(tracked.viewers().len(), 2);
+            for player in &players {
+                assert!(tracked.is_seen_by(&player.gameprofile.id));
+            }
+            expected_bytes += TrackedEntity::encode_restored_bedrock_actor(arrow.as_ref(), None)
+                .ok_or("missing Bedrock spawn")?
+                .len();
+        }
+        assert_eq!(
+            bedrock.pending_bytes.load(Relaxed) - be_bytes,
+            expected_bytes
+        );
+        assert_eq!(
+            java.queued_packets_for_test(),
+            Some(java_packets + MAX_FORK_GROUP)
+        );
+        java.clear_player();
+        world.players.store(Arc::default());
+        bedrock.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn initial_arrow_pairing_certifies_only_a_complete_live_roster()
     -> Result<(), Box<dyn std::error::Error>> {
         use crate::net::bedrock::mixed_block_session;
