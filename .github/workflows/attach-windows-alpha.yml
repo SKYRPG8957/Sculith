@@ -65,6 +65,10 @@ jobs:
           ref: ${{ steps.package.outputs.revision }}
           path: packaged-source
           persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.100.0
+      - name: Prepare the trade registry for the Vanilla catalogue check
+        working-directory: packaged-source
+        run: cargo check --locked -p sculith-data
       - uses: actions/setup-java@v6.3.0
         with:
           distribution: temurin
