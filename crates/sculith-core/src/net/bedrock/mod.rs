@@ -71,7 +71,6 @@ use tokio_util::task::TaskTracker;
 pub mod blob_cache;
 mod camera;
 mod chunk_delivery;
-mod close_signal;
 mod compatibility;
 pub mod distant_terrain;
 mod experience_pickup;
@@ -90,7 +89,6 @@ pub(crate) use play_ingress::tests::{
     mixed_block_session, mixed_content_session, mixed_session_with_links, play_input_session,
 };
 pub mod versions;
-use self::close_signal::CloseSignal;
 use self::level_chunk::CLevelChunk;
 use self::nethernet::NetherNetSession;
 use self::packet_queue::{PacketReceiver, PacketSender};
@@ -100,7 +98,9 @@ use crate::{
         ChunkSender, DisconnectReason, MAX_PENDING_BYTES, PacketHandlerResult, PacketObserverHint,
         PacketRateLimiter, TERRAIN_QUEUE_BYTES,
         chunk_sender::{ChunkSendOutcome, DeliveryFailure, terrain_trace_start},
-        decrement_pending_bytes, try_reserve_pending_bytes,
+        decrement_pending_bytes,
+        lifecycle::CloseSignal,
+        try_reserve_pending_bytes,
     },
     plugin::{
         api::events::world::chunk_send::ChunkSend,

@@ -47,7 +47,6 @@ use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender},
     task::JoinHandle,
 };
-use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 use tracing::{debug, error, warn};
 
@@ -76,6 +75,7 @@ use arc_swap::ArcSwap;
 use pending::PendingConnection;
 
 use crate::entity::player::Player;
+use crate::net::ConnectionClose;
 use crate::net::chunk_sender::{ChunkSendOutcome, DeliveryFailure};
 use crate::net::{
     ClientPlatform, GameProfile, MAX_PENDING_BYTES, PacketObserverHint, PacketRateLimiter,
@@ -155,7 +155,7 @@ pub struct JavaClient {
     tasks: TaskTracker,
     rt_handle: tokio::runtime::Handle,
     /// An notifier that is triggered when this client is closed.
-    close_token: CancellationToken,
+    close_token: ConnectionClose,
     /// Per-connection FIFO of serialized packets (vanilla Netty eventLoop).
     /// Unbounded like vanilla; `MAX_PENDING_BYTES` is the limit.
     outgoing_packet_queue_send: UnboundedSender<OutgoingPacket>,

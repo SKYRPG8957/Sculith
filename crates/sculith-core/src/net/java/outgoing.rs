@@ -19,11 +19,10 @@ use tokio::sync::{
     oneshot,
 };
 use tokio::time::{Instant, MissedTickBehavior};
-use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use super::chunk_frame_cache;
-use crate::net::decrement_pending_bytes;
+use crate::net::{ConnectionClose, decrement_pending_bytes};
 
 /// Max wait for the disconnect flush (`kick_explicit`, writer drain on close).
 pub const DISCONNECT_FLUSH_TIMEOUT: Duration = Duration::from_secs(5);
@@ -209,7 +208,7 @@ async fn frame_batch_maybe_offload<W: AsyncWrite + Unpin + Send + 'static>(
 
 /// Shared, never mutated by the writer loop.
 struct WriterCtx {
-    close_token: CancellationToken,
+    close_token: ConnectionClose,
     suspend_flushing: Arc<AtomicBool>,
     pending_bytes: Arc<AtomicUsize>,
     id: u64,
@@ -468,7 +467,7 @@ async fn write_or_close<W: AsyncWrite + Unpin + Send + 'static>(
 pub async fn run_outgoing_packet_writer<W: AsyncWrite + Unpin + Send + 'static>(
     mut packet_receiver: UnboundedReceiver<OutgoingPacket>,
     mut writer: TCPNetworkEncoder<W>,
-    close_token: CancellationToken,
+    close_token: ConnectionClose,
     suspend_flushing: Arc<AtomicBool>,
     pending_bytes: Arc<AtomicUsize>,
     id: u64,
@@ -712,7 +711,7 @@ mod tests {
         writes: Arc<std::sync::Mutex<Vec<u8>>>,
         flushes: Arc<AtomicUsize>,
         suspend: Arc<AtomicBool>,
-        close: CancellationToken,
+        close: ConnectionClose,
     ) {
         run_outgoing_packet_writer(
             rx,
@@ -730,7 +729,7 @@ mod tests {
         rx: UnboundedReceiver<OutgoingPacket>,
         writes: Arc<std::sync::Mutex<Vec<u8>>>,
         gate: Arc<SocketGate>,
-        close: CancellationToken,
+        close: ConnectionClose,
     ) -> tokio::task::JoinHandle<()> {
         tokio::spawn(run_outgoing_packet_writer(
             rx,
@@ -748,7 +747,7 @@ mod tests {
         writes: Arc<std::sync::Mutex<Vec<u8>>>,
         flushes: Arc<AtomicUsize>,
         suspend: Arc<AtomicBool>,
-        close: CancellationToken,
+        close: ConnectionClose,
     ) -> tokio::task::JoinHandle<()> {
         tokio::spawn(run_writer(rx, writes, flushes, suspend, close))
     }
@@ -763,7 +762,7 @@ mod tests {
         });
         let large_len = RETAINED_FRAME_CAPACITY + 1;
         let ctx = WriterCtx {
-            close_token: CancellationToken::new(),
+            close_token: ConnectionClose::new(),
             suspend_flushing: Arc::new(AtomicBool::new(true)),
             pending_bytes: Arc::new(AtomicUsize::new(4 + large_len)),
             id: 0,
@@ -829,7 +828,7 @@ mod tests {
             flushes: Arc::new(AtomicUsize::new(0)),
         });
         let ctx = WriterCtx {
-            close_token: CancellationToken::new(),
+            close_token: ConnectionClose::new(),
             suspend_flushing: Arc::new(AtomicBool::new(true)),
             pending_bytes: Arc::new(AtomicUsize::new(5)),
             id: 0,
@@ -855,7 +854,7 @@ mod tests {
         let writes = Arc::new(std::sync::Mutex::new(Vec::new()));
         let flushes = Arc::new(AtomicUsize::new(0));
         let suspend = Arc::new(AtomicBool::new(false));
-        let close = CancellationToken::new();
+        let close = ConnectionClose::new();
 
         let writer = spawn_writer(rx, writes, flushes.clone(), suspend, close.clone());
 
@@ -882,7 +881,7 @@ mod tests {
         let writes = Arc::new(std::sync::Mutex::new(Vec::new()));
         let flushes = Arc::new(AtomicUsize::new(0));
         let suspend = Arc::new(AtomicBool::new(false));
-        let close = CancellationToken::new();
+        let close = ConnectionClose::new();
 
         let writer = spawn_writer(rx, writes, flushes.clone(), suspend, close.clone());
 
@@ -905,7 +904,7 @@ mod tests {
         let writes = Arc::new(std::sync::Mutex::new(Vec::new()));
         let flushes = Arc::new(AtomicUsize::new(0));
         let suspend = Arc::new(AtomicBool::new(true));
-        let close = CancellationToken::new();
+        let close = ConnectionClose::new();
 
         let writer = spawn_writer(rx, writes, flushes.clone(), suspend.clone(), close.clone());
 
@@ -933,7 +932,7 @@ mod tests {
         let writes = Arc::new(std::sync::Mutex::new(Vec::new()));
         let flushes = Arc::new(AtomicUsize::new(0));
         let suspend = Arc::new(AtomicBool::new(true));
-        let close = CancellationToken::new();
+        let close = ConnectionClose::new();
 
         let writer = spawn_writer(rx, writes, flushes.clone(), suspend, close.clone());
 
@@ -970,7 +969,7 @@ mod tests {
     async fn send_packet_now_completes_before_the_tcp_flush() {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let flush_polls = Arc::new(AtomicUsize::new(0));
-        let close = CancellationToken::new();
+        let close = ConnectionClose::new();
 
         let writer = tokio::spawn(run_outgoing_packet_writer(
             rx,
@@ -1012,7 +1011,7 @@ mod tests {
     async fn disconnect_completes_only_after_the_tcp_flush() {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let flush_polls = Arc::new(AtomicUsize::new(0));
-        let close = CancellationToken::new();
+        let close = ConnectionClose::new();
 
         let writer = tokio::spawn(run_outgoing_packet_writer(
             rx,
@@ -1051,7 +1050,7 @@ mod tests {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let writes = Arc::new(std::sync::Mutex::new(Vec::new()));
         let gate = SocketGate::stalled_flush();
-        let close = CancellationToken::new();
+        let close = ConnectionClose::new();
         let writer = spawn_gated_writer(rx, writes.clone(), gate.clone(), close.clone());
 
         tx.send(packet(1)).unwrap();
@@ -1084,7 +1083,7 @@ mod tests {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let writes = Arc::new(std::sync::Mutex::new(Vec::new()));
         let gate = SocketGate::stalled_write();
-        let close = CancellationToken::new();
+        let close = ConnectionClose::new();
         let writer = spawn_gated_writer(rx, writes.clone(), gate.clone(), close.clone());
 
         tx.send(packet(1)).unwrap();
@@ -1114,7 +1113,7 @@ mod tests {
     async fn close_bounds_a_stalled_write() {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let writes = Arc::new(std::sync::Mutex::new(Vec::new()));
-        let close = CancellationToken::new();
+        let close = ConnectionClose::new();
         let writer = spawn_gated_writer(rx, writes, SocketGate::stalled_write(), close.clone());
 
         tx.send(packet(1)).unwrap();
@@ -1134,7 +1133,7 @@ mod tests {
         let writes = Arc::new(std::sync::Mutex::new(Vec::new()));
         let flushes = Arc::new(AtomicUsize::new(0));
         let suspend = Arc::new(AtomicBool::new(true));
-        let close = CancellationToken::new();
+        let close = ConnectionClose::new();
 
         let writer = spawn_writer(rx, writes.clone(), flushes.clone(), suspend, close.clone());
         tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1163,7 +1162,7 @@ mod tests {
         let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let writes = Arc::new(std::sync::Mutex::new(Vec::new()));
         let flushes = Arc::new(AtomicUsize::new(0));
-        let close = CancellationToken::new();
+        let close = ConnectionClose::new();
 
         for i in 1..=3 {
             tx.send(packet(i)).unwrap();
@@ -1196,7 +1195,7 @@ mod tests {
         let writes = Arc::new(std::sync::Mutex::new(Vec::new()));
         let flushes = Arc::new(AtomicUsize::new(0));
         let suspend = Arc::new(AtomicBool::new(true));
-        let close = CancellationToken::new();
+        let close = ConnectionClose::new();
 
         let writer = spawn_writer(rx, writes.clone(), flushes, suspend, close.clone());
 
@@ -1234,7 +1233,7 @@ mod tests {
         let writes = Arc::new(std::sync::Mutex::new(Vec::new()));
         let flushes = Arc::new(AtomicUsize::new(0));
         let suspend = Arc::new(AtomicBool::new(true));
-        let close = CancellationToken::new();
+        let close = ConnectionClose::new();
 
         let writer = spawn_writer(rx, writes, flushes.clone(), suspend, close.clone());
 

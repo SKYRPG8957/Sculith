@@ -37,6 +37,8 @@ pub mod chunk_sender;
 pub use chunk_sender::{ChunkSendOutcome, ChunkSender};
 pub mod java;
 pub mod lan_broadcast;
+pub(crate) mod lifecycle;
+pub use lifecycle::ConnectionClose;
 pub mod packet_limiter;
 pub use packet_limiter::PacketRateLimiter;
 pub mod management;

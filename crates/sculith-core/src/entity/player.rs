@@ -870,7 +870,7 @@ pub struct Player {
     pub held_chunk_tickets: Mutex<HeldChunkTickets>,
     pub chunk_send_epoch: AtomicU32,
     pub has_played_before: AtomicBool,
-    pub(crate) initial_spawn_complete: AtomicBool,
+    pub(crate) initial_spawn_complete: crate::net::lifecycle::InitialSpawn,
     root_vehicle_uuid: AtomicCell<Option<Uuid>>,
     pub chat_session: Arc<Mutex<ChatSession>>,
     pub signature_cache: Mutex<MessageCache>,
@@ -1233,7 +1233,7 @@ impl Player {
             last_food_saturation: AtomicBool::new(true),
             subscribed_debug_sample: AtomicBool::new(false),
             has_played_before: AtomicBool::new(false),
-            initial_spawn_complete: AtomicBool::new(false),
+            initial_spawn_complete: crate::net::lifecycle::InitialSpawn::default(),
             root_vehicle_uuid: AtomicCell::new(None),
             chat_session: Arc::new(Mutex::new(ChatSession::default())), // Placeholder value until the player actually sets their session id
             signature_cache: Mutex::new(MessageCache::default()),

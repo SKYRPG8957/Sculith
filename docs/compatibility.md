@@ -72,7 +72,7 @@ or stops tracking the entity. [Bedrock camera command reference](https://learn.m
 
 ## Plugin & Protocol Support
 
-- **Native Rust plugins**: Build against the deployed server revision.
+- **Native Rust plugins**: Build against the deployed server revision. Code that uses `net::java::pending::PendingConnection::close_token` directly now receives `net::ConnectionClose`. Clones share `cancel`, `cancelled` and `is_cancelled`. Child tokens are unavailable. This change is internal to the Rust server and leaves the Wasm interface unchanged.
 - **Wasm plugins**: SDK bindings use `sculith:plugin@0.1.0` and `sculith:plugin@0.2.0`. Existing binaries built with the previous package namespace continue to load. Both versions read the player's saved personal spawn through `get-respawn-location`. `set-respawn-location` records a forced spawn in the player's current world and persists it with player data. Stable v0.1 exposes shared forms, sounds, models, and packet events. Experimental v0.2 (`--features plugin-v0_2`) adds typed decoders for implemented Bedrock protocol 2225 packets. See [Packet Events](packets.md) and [Shared Resources](resources.md).
 
 ## Terrain Diagnostics

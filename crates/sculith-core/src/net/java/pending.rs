@@ -31,9 +31,9 @@ use tokio::{
     io::{BufReader, BufWriter},
     net::TcpStream,
 };
-use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, warn};
 
+use crate::net::ConnectionClose;
 use crate::{
     entity::player::ChatMode,
     net::{
@@ -82,7 +82,7 @@ pub struct PendingConnection {
     next_config_keepalive: std::time::Instant,
     pub version: AtomicCell<JavaMinecraftVersion>,
     pub connection_state: AtomicCell<ConnectionState>,
-    pub close_token: CancellationToken,
+    pub close_token: ConnectionClose,
     pub network_writer: TCPNetworkEncoder<BufWriter<JavaWriteHalf>>,
     pub network_reader: TCPNetworkDecoder<BufReader<JavaReadHalf>>,
     pub gameprofile: Option<GameProfile>,
@@ -143,7 +143,7 @@ impl PendingConnection {
             next_config_keepalive: std::time::Instant::now() + CONFIG_KEEPALIVE_INTERVAL,
             version: AtomicCell::new(CURRENT_MC_VERSION),
             connection_state: AtomicCell::new(ConnectionState::HandShake),
-            close_token: CancellationToken::new(),
+            close_token: ConnectionClose::new(),
             network_writer: TCPNetworkEncoder::new(BufWriter::new(write)),
             network_reader: TCPNetworkDecoder::new(BufReader::new(read)),
             gameprofile: None,

@@ -122,6 +122,7 @@ struct PlayerViews<'a> {
     index: OnceLock<Option<PlayerViewIndex>>,
     chunks: OnceLock<ChunkViews>,
     bounds: OnceLock<Option<ViewBounds>>,
+    ready_at: OnceLock<Option<u64>>,
 }
 
 impl<'a> PlayerViews<'a> {
@@ -132,6 +133,7 @@ impl<'a> PlayerViews<'a> {
             index: OnceLock::new(),
             chunks: OnceLock::new(),
             bounds: OnceLock::new(),
+            ready_at: OnceLock::new(),
         }
     }
 
@@ -172,6 +174,20 @@ impl<'a> PlayerViews<'a> {
         let mut subset = Self::new(self.players.iter().copied().filter(moved).collect());
         subset.roster = self.roster;
         Some(subset)
+    }
+
+    fn all_ready(&self) -> bool {
+        // Check the generation on both sides of the first scan. A concurrent
+        // disconnect or spawn reset forces live checks for the rest of this pass.
+        self.ready_at
+            .get_or_init(|| {
+                let before = crate::net::lifecycle::viewer_changes();
+                self.players
+                    .iter()
+                    .all(|view| TrackedEntity::viewer_ready(view.player))
+                    .then_some(before)
+            })
+            .is_some_and(|before| before == crate::net::lifecycle::viewer_changes())
     }
 
     fn index(&self) -> Option<&PlayerViewIndex> {
@@ -1206,8 +1222,9 @@ impl TrackedEntity {
             .roster
             .is_some_and(|roster| viewers.is_roster_paired(roster));
         if roster_paired && renderable && !spectator && all_in_range && coverage.all_watched() {
-            // The snapshot already bounds visibility for every paired viewer.
-            // Readiness can still change during this scan.
+            if snapshots.all_ready() {
+                return None;
+            }
             return snapshots.players.iter().position(|view| {
                 view.entity_id != self.entity_id && !Self::viewer_ready(view.player)
             });
@@ -3769,7 +3786,10 @@ mod tests {
         let rebuilt_roster = Arc::new(players.as_ref().clone());
         assert!(!roster_is_paired(&rebuilt_roster));
 
+        tracked.update_players_from_snapshots(&moved_views, false);
+        assert!(moved_views.ready_at.get().is_some_and(Option::is_some));
         java.initial_spawn_complete.store(false, Ordering::Release);
+        assert!(!moved_views.all_ready());
         tracked.update_players_from_snapshots(&moved_views, false);
         assert!(!tracked.is_seen_by(&java.gameprofile.id));
         assert!(tracked.is_seen_by(&stationary.gameprofile.id));
@@ -3782,6 +3802,14 @@ mod tests {
         assert!(!roster_is_paired(&players));
         tracked.update_players_from_snapshots(&snapshots, false);
         assert!(roster_is_paired(&players));
+
+        let live = PlayerViews::capture(&players);
+        tracked.update_players_from_snapshots(&live, false);
+        assert!(live.ready_at.get().is_some_and(Option::is_some));
+        java_client.close();
+        tracked.update_players_from_snapshots(&live, false);
+        assert!(!tracked.is_seen_by(&java.gameprofile.id));
+        assert!(tracked.is_seen_by(&bedrock.gameprofile.id));
 
         world.players.store(Arc::default());
         client.close().await;
