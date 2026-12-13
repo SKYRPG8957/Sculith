@@ -11,6 +11,7 @@ import (
 // IDs than the requested number, even if the command block fires repeatedly.
 type childArrows struct {
 	ids        map[uint64]struct{}
+	order      []uint64
 	duplicates int
 	zero       int
 	overflow   int
@@ -42,8 +43,10 @@ func (r *run) recordArrow(a *childArrows, p *packet.AddActor) {
 	}
 	if a.ids == nil {
 		a.ids = make(map[uint64]struct{}, r.arrowWave)
+		a.order = make([]uint64, 0, r.arrowWave)
 	}
 	a.ids[id] = struct{}{}
+	a.order = append(a.order, id)
 }
 
 type receiptSummary struct {
@@ -54,6 +57,7 @@ type receiptSummary struct {
 	Duplicates int      `json:"duplicates"`
 	Overflow   int      `json:"overflow"`
 	IDs        []uint64 `json:"common_runtime_ids,omitempty"`
+	Order      []uint64 `json:"common_arrival_order,omitempty"`
 }
 
 func (r *run) arrowReceipts() receiptSummary {
@@ -69,11 +73,13 @@ func (r *run) arrowReceipts() receiptSummary {
 		}
 		out.Complete++
 		if i == 0 {
-			for id := range a.ids {
-				out.IDs = append(out.IDs, id)
-			}
+			out.Order = a.order
+			out.IDs = slices.Clone(a.order)
 			slices.Sort(out.IDs)
 			continue
+		}
+		if !slices.Equal(a.order, out.Order) {
+			out.Order = nil
 		}
 		for _, id := range out.IDs {
 			if _, ok := a.ids[id]; !ok {
@@ -84,6 +90,7 @@ func (r *run) arrowReceipts() receiptSummary {
 	}
 	if !out.Identical {
 		out.IDs = nil
+		out.Order = nil
 	}
 	return out
 }

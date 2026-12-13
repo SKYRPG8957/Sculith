@@ -4,7 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock
 
-from mixed_viewers import JavaViewer, id_hash, match_receipts
+from mixed_viewers import JavaViewer, id_hash, match_order, match_receipts, order_hash
 from world_ticks import TICK, WorldTick, measure, read_world, timing_breakdown, world_report
 
 
@@ -48,6 +48,14 @@ class JavaReadTests(unittest.TestCase):
 
 
 class WorldTimingTests(unittest.TestCase):
+    def test_arrival_order_is_separate_from_id_equality(self):
+        row = {"order_sha256": order_hash([9, 4])}
+        self.assertTrue(match_order([row, row], [9, 4], 2))
+        self.assertFalse(match_order([row], [4, 9], 2))
+        self.assertFalse(match_order([row], None, 2))
+        self.assertFalse(match_order([row, {}], [9, 4], 2))
+        self.assertFalse(match_order([row], [9, 4], 3))
+
     def test_arrow_ids_have_to_match_across_protocols(self):
         row = dict(count=2, duplicates=0, invalid=0, sha256=id_hash([9, 4]))
         self.assertTrue(match_receipts([row, row], [4, 9], 2))

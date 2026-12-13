@@ -18,8 +18,19 @@ ARROWS = {p: wire_id(p, "entity_type", ARROW) for p in PROFILES}
 STEP = 50_000_000
 
 
+def order_hash(ids):
+    return hashlib.sha256(",".join(map(str, ids)).encode("ascii")).hexdigest()
+
+
 def id_hash(ids):
-    return hashlib.sha256(",".join(map(str, sorted(ids))).encode("ascii")).hexdigest()
+    return order_hash(sorted(ids))
+
+
+def match_order(results, ordered_ids, expected_count):
+    if not results or not ordered_ids or len(ordered_ids) != expected_count:
+        return False
+    digest = order_hash(ordered_ids)
+    return all(row.get("order_sha256") == digest for row in results)
 
 
 def match_receipts(results, expected_ids, expected_count):
@@ -44,7 +55,7 @@ class JavaViewer(Java):
         self.position = None
         self.child = child
         self.wave = wave
-        self.ids = set()
+        self.ids = {}  # Preserve delivery order while detecting duplicate IDs.
         self.duplicates = self.invalid = self.corrections = self.sent = 0
         self.first = self.complete = None
         self.moves = 0
@@ -120,7 +131,7 @@ class JavaViewer(Java):
             elif len(self.ids) >= self.wave or entity_id == 0:
                 self.invalid += 1
             else:
-                self.ids.add(entity_id)
+                self.ids[entity_id] = None
                 if len(self.ids) == 1:
                     self.first = time.time_ns()
                 if len(self.ids) == self.wave:
@@ -198,7 +209,8 @@ class JavaCohort:
                 index=index, sent=viewer.sent, corrections=viewer.corrections,
                 observed_moves=viewer.moves - origin, cpu_ns=time.thread_time_ns() - cpu,
                 count=len(viewer.ids), duplicates=viewer.duplicates, invalid=viewer.invalid,
-                sha256=id_hash(viewer.ids), first_unix_ns=viewer.first, complete_unix_ns=viewer.complete,
+                sha256=id_hash(viewer.ids), order_sha256=order_hash(viewer.ids),
+                first_unix_ns=viewer.first, complete_unix_ns=viewer.complete,
             )
         except Exception as error:
             row["error"] = str(error)
@@ -230,4 +242,7 @@ class JavaCohort:
                 r["sent"] >= 0.95 * 20 * self.seconds and r["observed_moves"] > 0 for r in self.rows
             ),
             "ids_match_bedrock": bool(verified),
+            "order_matches_bedrock": bool(verified) and match_order(
+                self.rows, bedrock.get("common_arrival_order"), self.wave,
+            ),
         }

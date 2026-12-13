@@ -244,6 +244,9 @@ number of spawned arrows and timings for the matching world tick. Rebuild
 the client after updating the driver. Each viewer must receive the same child
 actor IDs exactly once. `arrow_receipts` reports missing or excess IDs,
 duplicates and invalid zero IDs. Only new arrows at the child position count.
+When the Bedrock viewers agree on the order too, the report includes
+`common_arrival_order`. Mixed runs compare the unsorted sequence against every
+Java viewer and report `same_arrow_order` independently of ID equality and TPS.
 
 The driver timestamps JOIN, PLAY and FINISHED on its monotonic clock. It aligns
 the server's cadence trace using the shortest observed output delay. It checks

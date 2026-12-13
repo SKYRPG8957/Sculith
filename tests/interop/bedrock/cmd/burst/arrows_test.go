@@ -31,14 +31,20 @@ func TestArrowReceipts(t *testing.T) {
 	r.results[1].arrows = childArrows{}
 	add(1, 7, -21.5, "minecraft:arrow")
 	add(1, 10, -21.5, "minecraft:arrow")
-	if got := r.arrowReceipts(); !got.Identical || !slices.Equal(got.IDs, []uint64{7, 10}) {
+	if got := r.arrowReceipts(); got.Order != nil || !got.Identical || !slices.Equal(got.IDs, []uint64{7, 10}) {
 		t.Fatalf("same IDs, different order: %+v", got)
+	}
+	r.results[1].arrows = childArrows{}
+	add(1, 10, -21.5, "arrow")
+	add(1, 7, -21.5, "arrow")
+	if got := r.arrowReceipts(); !got.Identical || !slices.Equal(got.Order, []uint64{10, 7}) || !slices.Equal(got.IDs, []uint64{7, 10}) {
+		t.Fatalf("same IDs in matching order: %+v", got)
 	}
 	for _, id := range []uint64{0, 10, 11} {
 		add(1, id, -21.5, "arrow")
 	}
 	got := r.arrowReceipts()
-	if got.Identical || got.Zero != 1 || got.Duplicates != 1 || got.Overflow != 1 || len(r.results[1].arrows.ids) != 2 {
+	if got.Identical || got.Order != nil || got.Zero != 1 || got.Duplicates != 1 || got.Overflow != 1 || len(r.results[1].arrows.ids) != 2 {
 		t.Fatalf("invalid wave: %+v", got)
 	}
 }

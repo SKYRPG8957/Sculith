@@ -35,6 +35,14 @@ def load_trial(path):
             or not viewers or any(v["sha256"] != digest or v["count"] != len(ids)
                                   or v["duplicates"] or v["invalid"] for v in viewers)):
         raise ValueError(f"{path.name}: the two editions disagree on arrow IDs")
+    if "order_matches_bedrock" in record["java"]:
+        order = common.get("common_arrival_order", [])
+        sequence = hashlib.sha256(",".join(map(str, order)).encode("ascii")).hexdigest()
+        same_order = sorted(order) == sorted(ids) and all(
+            v.get("order_sha256") == sequence for v in viewers
+        )
+        if record["java"]["order_matches_bedrock"] is not same_order:
+            raise ValueError(f"{path.name}: inconsistent arrow arrival order report")
     if not all(checks.get(key) for key in (
         "everyone_spawned_and_alive", "everyone_java_connected_and_moving",
         "every_client_sent_at_least_95_percent_of_inputs",

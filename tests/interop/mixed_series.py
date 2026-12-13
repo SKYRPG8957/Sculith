@@ -157,6 +157,7 @@ def result_row(name, record, phase, metrics):
         "min_matched_percent": record.get("minimum_matched_peer_inputs_percent"),
         "peer_worst_p95_ms": record["per_viewer_motion_p95"].get("max_ms"),
         "arrow_ids": len(record["arrow_receipts"]["common_runtime_ids"]),
+        "same_arrow_order": record["java"].get("order_matches_bedrock"),
         "tick_delta_ns": metrics["completion_delta_ns"],
         "motion_gap_ms_play": record["per_viewer_max_motion_gap"].get("max_ms"),
         "failed_checks_play": [key for key, ok in record["checks"].items() if not ok],
