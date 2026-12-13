@@ -3199,20 +3199,18 @@ mod tests {
         let own = motion(1)?;
         let delay = Duration::from_millis(5);
         let mut packets = vec![OutgoingPacket::normal(remote.clone())];
-        {
-            let gather = gather_outgoing_packets(&mut rx, &mut packets, delay, Some(1));
-            let mut waiting = std::pin::pin!(gather);
-            assert!(
-                waiting
-                    .as_mut()
-                    .poll(&mut Context::from_waker(Waker::noop()))
-                    .is_pending()
-            );
-            tx.send_classified(OutgoingPacket::normal(remote.clone()), ordinary_pose)
-                .map_err(|_| "queue closed")?;
-            tokio::time::advance(delay).await;
-            waiting.await
-        };
+        let gather = gather_outgoing_packets(&mut rx, &mut packets, delay, Some(1));
+        let mut waiting = Box::pin(gather);
+        assert!(
+            waiting
+                .as_mut()
+                .poll(&mut Context::from_waker(Waker::noop()))
+                .is_pending()
+        );
+        tx.send_classified(OutgoingPacket::normal(remote.clone()), ordinary_pose)
+            .map_err(|_| "queue closed")?;
+        tokio::time::advance(delay).await;
+        waiting.await;
         assert_eq!(packets.len(), 2);
         assert!(rx.is_empty());
         assert_eq!(packets[1].data, remote);
