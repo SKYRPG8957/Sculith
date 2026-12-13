@@ -3211,8 +3211,8 @@ mod tests {
             tx.send_classified(OutgoingPacket::normal(remote.clone()), ordinary_pose)
                 .map_err(|_| "queue closed")?;
             tokio::time::advance(delay).await;
-            waiting.await;
-        }
+            waiting.await
+        };
         assert_eq!(packets.len(), 2);
         assert!(rx.is_empty());
         assert_eq!(packets[1].data, remote);

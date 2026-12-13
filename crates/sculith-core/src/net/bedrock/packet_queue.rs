@@ -348,16 +348,16 @@ mod tests {
             assert_eq!(counter.0.load(Ordering::Relaxed), 0);
             tx.send_classified(4, remote)?;
             assert_eq!(counter.0.load(Ordering::Relaxed), 1);
-            assert_eq!(wait.as_mut().poll(&mut cx), Poll::Ready(4));
-        }
+            assert_eq!(wait.as_mut().poll(&mut cx), Poll::Ready(4))
+        };
         {
             let mut wait = pin!(rx.recv_motion(&mut out, 4, Some(9)));
             assert!(wait.as_mut().poll(&mut cx).is_pending());
             tx.send_classified(5, remote)?;
             tx.send_classified(9, remote)?;
             assert_eq!(counter.0.load(Ordering::Relaxed), 2);
-            assert_eq!(wait.as_mut().poll(&mut cx), Poll::Ready(2));
-        }
+            assert_eq!(wait.as_mut().poll(&mut cx), Poll::Ready(2))
+        };
         assert!(
             pin!(rx.recv_motion(&mut out, 4, Some(9)))
                 .poll(&mut cx)
@@ -368,16 +368,16 @@ mod tests {
             assert!(immediate.as_mut().poll(&mut cx).is_pending());
             tx.send_classified(6, remote)?;
             assert_eq!(counter.0.load(Ordering::Relaxed), 3);
-            assert_eq!(immediate.as_mut().poll(&mut cx), Poll::Ready(1));
-        }
+            assert_eq!(immediate.as_mut().poll(&mut cx), Poll::Ready(1))
+        };
         {
             let mut wait = pin!(rx.recv_motion(&mut out, 4, Some(9)));
             assert!(wait.as_mut().poll(&mut cx).is_pending());
             tx.send_classified(7, remote)?;
             drop(tx);
             assert_eq!(counter.0.load(Ordering::Relaxed), 4);
-            assert_eq!(wait.as_mut().poll(&mut cx), Poll::Ready(1));
-        }
+            assert_eq!(wait.as_mut().poll(&mut cx), Poll::Ready(1))
+        };
         assert_eq!(out, [1, 2, 3, 4, 5, 9, 6, 7]);
         Ok(())
     }
@@ -406,8 +406,8 @@ mod tests {
                 assert_eq!(
                     wait.as_mut().poll(&mut cx),
                     Poll::Ready(usize::from(ACTORS_PER_BATCH))
-                );
-            }
+                )
+            };
             assert!(pin!(rx.recv_many(&mut out, 32)).poll(&mut cx).is_pending());
             with_command_spawns(|| tx.send_actor(10, &mut ActorDelivery::begin()))?;
             assert_eq!(counter.0.load(Ordering::Relaxed), 1);
@@ -438,8 +438,8 @@ mod tests {
                 tx.send_actor(1, &mut ActorDelivery::begin())?;
                 tx.send(2)?;
                 assert_eq!(counter.0.load(Ordering::Relaxed), 1);
-                assert_eq!(wait.as_mut().poll(&mut cx), Poll::Ready(2));
-            }
+                assert_eq!(wait.as_mut().poll(&mut cx), Poll::Ready(2))
+            };
             let mut wait = pin!(rx.recv_many(&mut out, 32));
             assert!(wait.as_mut().poll(&mut cx).is_pending());
             tx.send_actor(3, &mut ActorDelivery::begin())?;
