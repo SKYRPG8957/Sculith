@@ -1,4 +1,4 @@
-"""Exercise the same-UUID logout guard through Java 26.3 and Bedrock 2225.
+"""Exercise the same-UUID logout guard through Java 26.3 and Bedrock 2225 or 2259.
 
 Build the server and plugin in one `cargo build --locked -p sculith
 -p sculith-interop-connections` invocation, using the release profile for both
@@ -123,13 +123,13 @@ class JavaPlayer(PickJava):
 
 
 class BedrockPlayer:
-    def __init__(self, probe, port, log):
+    def __init__(self, probe, port, log, protocol=2225):
         self.log = log
         with log.open("w") as output:
             self.child = subprocess.Popen([probe, f"http://127.0.0.1:{port}", "--reconnect"],
                                           stdin=subprocess.PIPE, stdout=output, stderr=subprocess.STDOUT, text=True)
         try:
-            self.initial = wait_for(lambda: self.position("RECONNECT_BEDROCK_READY protocol=2225"),
+            self.initial = wait_for(lambda: self.position(f"RECONNECT_BEDROCK_READY protocol={protocol}"),
                                     f"Bedrock spawn from {log}", timeout=10)
         except BaseException:
             self.stop()
@@ -205,7 +205,32 @@ def retry_login(connect):
     return wait_for(try_connect, "same UUID admission after the old save")
 
 
-def run_case(edition, name, profile, connect, java_port, server, log, root, fence_dir):
+def assert_level(server, log, name, level):
+    offset = len(log.read_text())
+    console(server, f"experience query {name} levels")
+    response = re.compile(rf"{name} has {level} experience levels\b")
+    wait_for(lambda: response.search(log.read_text()[offset:]), f"level {level} for {name} in {log}")
+
+
+def verify_saved_player(edition, name, profile, connect, server, log, root, level, restart):
+    offset = len(log.read_text())
+    player = retry_login(connect)
+    try:
+        log_has(log, f"PROBE_RECONNECT_JOIN player={name} uuid={profile} world=arena dimension=minecraft:overworld",
+                offset)
+        assert matching(player.initial, ARENA), (edition, player.initial, ARENA)
+        player.expect_inventory(7)
+        assert_level(server, log, name, level)
+        progress = root / "world/players/advancements" / f"{profile}.json"
+        assert json.loads(progress.read_text())[ADVANCEMENT][CRITERION], progress
+        print(f"RECONNECT_RESTORED edition={edition} restart={restart} world=arena xyz={player.initial} "
+              f"emeralds=7 level={level}", flush=True)
+    finally:
+        player.close()
+    log_has(log, f"{name} left the game", offset)
+
+
+def run_case(edition, name, profile, connect, java_port, server, log, root, fence_dir, level):
     save = root / "world/players/data" / f"{profile}.dat"
     progress = root / "world/players/advancements" / f"{profile}.json"
     assert not save.exists() and not progress.exists(), name
@@ -235,6 +260,8 @@ def run_case(edition, name, profile, connect, java_port, server, log, root, fenc
         moving.expect_position(ARENA)
         console(server, f"give {name} minecraft:emerald 5")
         moving.expect_inventory(7)
+        console(server, f"experience set {name} {level} levels")
+        assert_level(server, log, name, level)
         offset = len(log.read_text())
         console(server, f"advancement grant {name} only {ADVANCEMENT} {CRITERION}")
         log_has(log, f"Granted criterion '{CRITERION}'", offset)
@@ -266,17 +293,7 @@ def run_case(edition, name, profile, connect, java_port, server, log, root, fenc
     log_has(log, f"PROBE_RECONNECT_DEPARTURE_RELEASED player={name} released=true", offset)
     log_has(log, leave_marker, offset)
     wait_for(lambda: save.is_file() and save.read_bytes() != before, f"arena save for {name}")
-    restored = retry_login(connect)
-    try:
-        log_has(log, join_marker + "arena dimension=minecraft:overworld", offset)
-        assert matching(restored.initial, ARENA), (edition, restored.initial, ARENA)
-        restored.expect_inventory(7)
-        advancement = json.loads(progress.read_text())
-        assert advancement[ADVANCEMENT][CRITERION], advancement
-        print(f"RECONNECT_RESTORED edition={edition} uuid={profile} world=arena xyz={restored.initial} emeralds=7",
-              flush=True)
-    finally:
-        restored.close()
+    verify_saved_player(edition, name, profile, connect, server, log, root, level, 0)
 
 
 def both_transports_port(java_port):
@@ -298,6 +315,8 @@ def main():
     parser.add_argument("server", type=Path)
     parser.add_argument("connections_plugin", type=Path, help="native fixture built alongside the server")
     parser.add_argument("bedrock_probe", type=Path, help="Go executable from tests/interop/bedrock")
+    parser.add_argument("--bedrock-protocol", type=int, choices=(2225, 2259), default=2225)
+    parser.add_argument("--restarts", type=int, choices=(0, 1, 2), default=0)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--sha256", required=True, help="archived server SHA-256")
     parser.add_argument("--connections-sha256", required=True, help="archived native fixture SHA-256")
@@ -347,29 +366,39 @@ def main():
     })
     environment = dict(os.environ, NO_COLOR="1", RUST_LOG="info", RAYON_NUM_THREADS="2",
                        SCULITH_INTEROP_RECONNECT_FENCE=str(fence_dir))
-    server_log = root / "server.log"
-    with server_log.open("w") as output:
-        server = subprocess.Popen([binary, "--offline"], cwd=root, env=environment, stdin=subprocess.PIPE,
-                                  stdout=output, stderr=subprocess.STDOUT, text=True)
-        try:
-            wait_for(lambda: all(marker in server_log.read_text() for marker in
-                                 ("PROBE_RECONNECT_FENCE_READY", "Server is now running")),
-                     "isolated server and reconnect fixture", timeout=30)
-            run_case("java", JAVA_NAME, java_id(JAVA_NAME), lambda: JavaPlayer(java_port, JAVA_NAME),
-                     java_port, server, server_log, root, fence_dir)
-            bedrock_logs = count()
-            run_case("bedrock", BEDROCK_NAME, BEDROCK_UUID,
-                     lambda: BedrockPlayer(probe, bedrock_port, root / f"bedrock-{next(bedrock_logs)}.log"),
-                     java_port, server, server_log, root, fence_dir)
-        finally:
-            for marker in fence_dir.iterdir():
-                marker.unlink()
-            stop_server(server)
-    transcript = server_log.read_text()
-    assert server.returncode == 0 and "The server has stopped." in transcript, server_log
-    assert "Saved the game" not in transcript, server_log
+    bedrock_logs = count()
+
+    def bedrock():
+        return BedrockPlayer(probe, bedrock_port, root / f"bedrock-{next(bedrock_logs)}.log", args.bedrock_protocol)
+
+    cases = [
+        ("java", JAVA_NAME, java_id(JAVA_NAME), lambda: JavaPlayer(java_port, JAVA_NAME), 13),
+        ("bedrock", BEDROCK_NAME, BEDROCK_UUID, bedrock, 17),
+    ]
+    for restart in range(args.restarts + 1):
+        server_log = root / (f"server-restart-{restart}.log" if restart else "server.log")
+        with server_log.open("w") as output:
+            server = subprocess.Popen([binary, "--offline"], cwd=root, env=environment, stdin=subprocess.PIPE,
+                                      stdout=output, stderr=subprocess.STDOUT, text=True)
+            try:
+                wait_for(lambda: all(marker in server_log.read_text() for marker in
+                                     ("PROBE_RECONNECT_FENCE_READY", "Server is now running")),
+                         "isolated server and reconnect fixture", timeout=30)
+                for edition, name, profile, connect, level in cases:
+                    if restart:
+                        verify_saved_player(edition, name, profile, connect, server, server_log, root, level, restart)
+                    else:
+                        run_case(edition, name, profile, connect, java_port, server, server_log, root, fence_dir, level)
+            finally:
+                for marker in fence_dir.iterdir():
+                    marker.unlink()
+                stop_server(server)
+        transcript = server_log.read_text()
+        assert server.returncode == 0 and "The server has stopped." in transcript, server_log
+        assert "Saved the game" not in transcript, server_log
     assert (digest(binary), digest(plugin)) == (args.sha256, args.connections_sha256), (binary, plugin)
-    print("PLAYER_RECONNECT_WIRE_PASS editions=java,bedrock world=arena independent_uuid=true no_save_all=true", flush=True)
+    print("PLAYER_RECONNECT_WIRE_PASS editions=java,bedrock world=arena independent_uuid=true no_save_all=true "
+          f"protocol={args.bedrock_protocol} restarts={args.restarts}", flush=True)
 
 
 if __name__ == "__main__":
