@@ -175,7 +175,7 @@ jobs:
             probe="$RUNNER_TEMP/probe-$protocol"
             echo "Bedrock $protocol and Java 777"
             python3 tests/interop/player_reconnect.py "$server" "$native" "$probe" \
-              --bedrock-protocol "$protocol" --restarts 2 \
+              --bedrock-protocol "$protocol" --restarts 2 --world-respawn \
               --revision "$GITHUB_SHA" --world "$world" --sha256 "$(sha256sum "$server" | cut -d ' ' -f1)" \
               --connections-sha256 "$(sha256sum "$native" | cut -d ' ' -f1)" || failure=1
             python3 tests/interop/shared_resources.py "$server" "$probe" --world "$world" \

@@ -38,6 +38,7 @@ func observeReconnect(c *minecraft.Conn) error {
 	}
 	input := protocol.NewInputFlagsFromIDs(packet.InputFlagCount, []int32{packet.InputFlagHandledTeleport})
 	var tick uint64
+	pendingRespawn := false
 	for {
 		incoming, err := c.ReadPacket()
 		if err != nil {
@@ -60,6 +61,27 @@ func observeReconnect(c *minecraft.Conn) error {
 			position = p.Position
 			fmt.Printf("RECONNECT_BEDROCK_MOVED xyz=%.3f,%.3f,%.3f\n", position[0], position[1], position[2])
 			reply = &packet.PlayerAuthInput{Position: position, Tick: tick, InputMode: packet.InputModeMouse, PlayMode: packet.PlayModeScreen, InputData: input}
+		case *packet.Respawn:
+			if p.EntityRuntimeID != data.EntityRuntimeID {
+				return fmt.Errorf("unexpected respawn target %d", p.EntityRuntimeID)
+			}
+			switch p.State {
+			case packet.RespawnStateSearchingForSpawn:
+				if pendingRespawn {
+					return fmt.Errorf("duplicate respawn search")
+				}
+				pendingRespawn = true
+				reply = &packet.Respawn{Position: p.Position, State: packet.RespawnStateClientReadyToSpawn, EntityRuntimeID: data.EntityRuntimeID}
+			case packet.RespawnStateReadyToSpawn:
+				if !pendingRespawn {
+					return fmt.Errorf("respawn ready before search")
+				}
+				pendingRespawn = false
+				fmt.Println("RECONNECT_BEDROCK_RESPAWN_READY")
+				reply = &packet.PlayerAction{EntityRuntimeID: data.EntityRuntimeID, ActionType: protocol.PlayerActionRespawn}
+			default:
+				return fmt.Errorf("unexpected respawn state %d", p.State)
+			}
 		case *packet.InventoryContent:
 			if p.WindowID == 0 && len(p.Content) > 0 {
 				reportStack(p.Content[0].Stack)

@@ -10,6 +10,7 @@ storage root through its normal named-world entry.
 """
 
 import argparse
+from contextlib import ExitStack, closing
 import hashlib
 from itertools import count
 import json
@@ -115,6 +116,26 @@ class JavaPlayer(PickJava):
             if packet == CB["player_position"]:
                 self.position = confirm_position(self, fields)
 
+    def expect_respawn(self, position):
+        deadline = time.monotonic() + 8
+        dead = ready = False
+        while time.monotonic() < deadline:
+            packet, fields = self.event()
+            if packet == CB["player_combat_kill"]:
+                assert not dead, "duplicate combat death"
+                dead = True
+                self.send(SB["client_command"], b"\x00")
+            elif packet == CB["respawn"]:
+                assert dead and not ready, "unexpected Java respawn"
+                ready = True
+                self.send(SB["player_loaded"])
+            elif packet == CB["player_position"]:
+                self.position = confirm_position(self, fields)
+                if ready:
+                    assert matching(self.position, position), ("Java respawn", self.position, position)
+                    return
+        raise AssertionError(("incomplete Java respawn", dead, ready, self.position))
+
     def expect_position(self, position):
         self.wait(lambda: matching(self.position, position), f"Java position {position}")
 
@@ -152,6 +173,10 @@ class BedrockPlayer:
             # StartGame and MovePlayer carry the standing player's eye position.
             return x, y - 1.62, z
         return None
+
+    def expect_respawn(self, position):
+        wait_for(lambda: "RECONNECT_BEDROCK_RESPAWN_READY" in self.transcript(), "Bedrock respawn response")
+        self.expect_position(position)
 
     def expect_position(self, position):
         wait_for(lambda: matching(self.position("RECONNECT_BEDROCK_MOVED"), position),
@@ -296,6 +321,67 @@ def run_case(edition, name, profile, connect, java_port, server, log, root, fenc
     verify_saved_player(edition, name, profile, connect, server, log, root, level, 0)
 
 
+def verify_world_locations(cases, java_port, server, log, restart, final):
+    """Check command scope, saved personal spawns and inventory rules in two Overworlds."""
+    witness = "ReconnectGuard"
+    marker = "14 -58 10"
+    spawn_x = {"java": 10, "bedrock": 11}
+
+    def assert_block(name, block):
+        offset = len(log.read_text())
+        console(server, f"execute at {name} if block {marker} minecraft:{block} run time query daytime")
+        try:
+            log_has(log, "The time is ", offset)
+        except AssertionError as exc:
+            raise AssertionError((name, marker, block, log.read_text()[offset:][-600:])) from exc
+
+    with ExitStack() as clients:
+        offset = len(log.read_text())
+        peer = clients.enter_context(closing(retry_login(lambda: JavaPlayer(java_port, witness))))
+        log_has(log, f"PROBE_RECONNECT_JOIN player={witness} uuid={java_id(witness)} world=world ", offset)
+        console(server, f"tp {witness} 12.5 -60 9.5")
+        peer.expect_position(ARENA)
+        players = {}
+        for edition, name, profile, connect, level in cases:
+            player = clients.enter_context(closing(retry_login(connect)))
+            log_has(log, f"PROBE_RECONNECT_JOIN player={name} uuid={profile} world=arena ", offset)
+            assert matching(player.initial, ARENA), (edition, player.initial)
+            player.expect_inventory(7)
+            players[edition] = player
+
+        if restart == 0:
+            console(server, f"execute at {witness} run setblock {marker} minecraft:stone")
+            assert_block(witness, "stone")
+            console(server, f"execute at {JAVA_NAME} run setblock {marker} minecraft:dirt")
+            assert_block(BEDROCK_NAME, "dirt")
+            console(server, f"execute at {BEDROCK_NAME} run setblock {marker} minecraft:cobblestone")
+            console(server, f"execute at {JAVA_NAME} run gamerule keep_inventory true")
+            for edition, name, *_ in cases:
+                console(server, f"execute at {name} run spawnpoint {name} {spawn_x[edition]} -60 12")
+
+        assert_block(witness, "stone")
+        assert_block(JAVA_NAME, "cobblestone")
+        assert_block(BEDROCK_NAME, "cobblestone")
+        print(f"WORLD_COMMAND_PASS restart={restart} primary=stone arena=cobblestone xyz={marker}", flush=True)
+
+        if final:
+            for edition, name, _, _, level in cases:
+                player = players[edition]
+                position = (spawn_x[edition] + .5, -59.9, 12.5)
+                console(server, f"execute at {name} run kill {name}")
+                player.expect_respawn(position)
+                assert_block(name, "cobblestone")
+                assert_block(witness, "stone")
+                assert_level(server, log, name, level)
+                # Require a new slot update. A pre-death stack in the probe cannot pass.
+                console(server, f"give {name} minecraft:emerald 1")
+                player.expect_inventory(8)
+                print(f"WORLD_RESPAWN_PASS edition={edition} world=arena xyz={position} "
+                      f"level={level} emeralds=8", flush=True)
+    for name in (witness, JAVA_NAME, BEDROCK_NAME):
+        log_has(log, f"{name} left the game", offset)
+
+
 def both_transports_port(java_port):
     for _ in range(8):
         port = free_port()
@@ -317,6 +403,7 @@ def main():
     parser.add_argument("bedrock_probe", type=Path, help="Go executable from tests/interop/bedrock")
     parser.add_argument("--bedrock-protocol", type=int, choices=(2225, 2259), default=2225)
     parser.add_argument("--restarts", type=int, choices=(0, 1, 2), default=0)
+    parser.add_argument("--world-respawn", action="store_true", help="verify commands and saved spawns after restart")
     parser.add_argument("--revision", required=True)
     parser.add_argument("--sha256", required=True, help="archived server SHA-256")
     parser.add_argument("--connections-sha256", required=True, help="archived native fixture SHA-256")
@@ -324,6 +411,8 @@ def main():
     parser.add_argument("--external-arena", action="store_true", help="open the arena through a symlink to a sibling root")
     parser.add_argument("--evidence-dir", type=Path, default=Path(tempfile.gettempdir()))
     args = parser.parse_args()
+    if args.world_respawn and not args.restarts:
+        parser.error("--world-respawn requires at least one restart")
     binary, plugin, probe = (path.resolve(strict=True) for path in (args.server, args.connections_plugin, args.bedrock_probe))
     embedded = subprocess.check_output([binary, "--build-revision"], text=True, timeout=8).strip()
     assert re.fullmatch(r"[0-9a-f]{40}", args.revision) and embedded == args.revision, embedded
@@ -389,6 +478,8 @@ def main():
                         verify_saved_player(edition, name, profile, connect, server, server_log, root, level, restart)
                     else:
                         run_case(edition, name, profile, connect, java_port, server, server_log, root, fence_dir, level)
+                if args.world_respawn:
+                    verify_world_locations(cases, java_port, server, server_log, restart, restart == args.restarts)
             finally:
                 for marker in fence_dir.iterdir():
                     marker.unlink()
