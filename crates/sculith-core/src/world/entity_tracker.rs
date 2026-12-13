@@ -406,6 +406,20 @@ impl Viewers {
             .is_some_and(|paired| std::ptr::eq(paired.as_ptr(), Arc::as_ptr(roster)))
     }
 
+    // Call only while the initial pairing still holds the exclusive guard.
+    // We started empty and added at most one entry per player, so equal
+    // lengths prove every player was paired, including the last one.
+    fn remember_initial_roster(&self, world: &World, players: &[Arc<Player>]) {
+        if self.players.len() == players.len() {
+            let roster = world.players.load();
+            if std::ptr::eq(roster.as_slice(), players) {
+                self.cache()
+                    .paired_roster
+                    .get_or_init(|| Arc::downgrade(&roster));
+            }
+        }
+    }
+
     fn publish_movement(
         &self,
         mut send: impl FnMut(&Player) -> bool,
@@ -1422,6 +1436,7 @@ impl TrackedEntity {
             }
             slot.insert(player.clone());
         }
+        viewers.remember_initial_roster(world, players);
         players.len()
     }
 
@@ -3998,6 +4013,77 @@ mod tests {
 
         world.players.store(Arc::default());
         client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn initial_arrow_pairing_certifies_only_a_complete_live_roster()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::net::bedrock::mixed_block_session;
+        use std::num::NonZeroU8;
+
+        let folder = tempfile::tempdir()?;
+        let (server, world, players, bedrock) = mixed_block_session(&folder).await;
+        let [first, second] = &players;
+        let java = second.client.java().ok_or("missing Java client")?;
+        java.set_player(second.clone());
+        java.version.store(CURRENT_MC_VERSION);
+        let roster = Arc::new(players.to_vec());
+        world.players.store(roster.clone());
+        let chunk = Vector2::new(0, 0);
+        let radius = NonZeroU8::new(4).ok_or("invalid radius")?;
+        for player in &players {
+            player
+                .watched_section
+                .store(Cylindrical::new(chunk, radius));
+        }
+        let actor = crate::entity::r#type::from_type(
+            &EntityType::ARROW,
+            Vector3::new(10.5, 100.0, 10.5),
+            &world,
+            Uuid::new_v4(),
+        );
+        actor.get_entity().set_has_no_gravity(true);
+        let tracked = EntityTracker::new_tracked_entity(&actor);
+        let paired = || {
+            tracked
+                .seen_by
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_roster_paired(&roster)
+        };
+        mark_viewer_terrain_sent(first, chunk);
+        assert_eq!(tracked.pair_stationary_arrow(&world, &server, &roster), 2);
+        assert!(tracked.is_seen_by(&first.gameprofile.id));
+        assert!(!tracked.is_seen_by(&second.gameprofile.id));
+        assert!(!paired());
+        tracked.forget_player(first);
+
+        mark_viewer_terrain_sent(second, chunk);
+        assert_eq!(tracked.pair_stationary_arrow(&world, &server, &players), 2);
+        assert!(!paired());
+        for player in &players {
+            assert!(tracked.is_seen_by(&player.gameprofile.id));
+            tracked.forget_player(player);
+        }
+
+        assert_eq!(tracked.pair_stationary_arrow(&world, &server, &roster), 2);
+        assert!(paired());
+        let rejoined = Arc::new(players.to_vec());
+        world.players.store(rejoined.clone());
+        assert!(
+            !tracked
+                .seen_by
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_roster_paired(&rejoined)
+        );
+        tracked.forget_player(first);
+        assert!(!paired());
+        java.clear_player();
+        world.players.store(Arc::default());
+        bedrock.close().await;
         world.level.shutdown().await;
         Ok(())
     }
