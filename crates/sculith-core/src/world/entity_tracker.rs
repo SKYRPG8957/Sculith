@@ -41,6 +41,7 @@ use sculith_util::GameMode;
 use sculith_util::math::vector2::Vector2;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::math::{pack_degrees, position::chunk_section_from_pos};
+use sculith_util::version::JavaMinecraftVersion;
 use sculith_world::cylindrical_chunk_iterator::Cylindrical;
 use uuid::Uuid;
 
@@ -53,7 +54,7 @@ use crate::entity::{Entity, EntityBase, bedrock_actor_spawn_packet, item::ItemEn
 use crate::net::ClientPlatform;
 use crate::net::bedrock::BedrockClient;
 use crate::net::chunk_sender::ChunkSender;
-use crate::net::java::{JavaClient, SharedJavaPackets};
+use crate::net::java::{JavaByVersion, JavaClient, SharedJavaPackets};
 use crate::plugin::api::events::entity::entity_regain_health::EntityRegainHealthEvent;
 use crate::plugin::server::packet::{BedrockConnectionPacketSentEvent, PacketSentEvent};
 use crate::server::Server;
@@ -293,10 +294,17 @@ struct RegionalActorPackets {
 #[derive(Default)]
 struct ArrowSpawnPackets {
     bedrock: OnceCell<Option<Bytes>>,
-    java: Option<[Option<Bytes>; 2]>,
-    stationary_java: OnceCell<Option<SharedJavaPackets>>,
-    java_metadata: OnceCell<Option<Bytes>>,
+    java: JavaByVersion<JavaArrowSpawn>,
+    java_metadata: JavaPairingMetadata,
 }
+
+#[derive(Default)]
+struct JavaArrowSpawn {
+    initial: Option<[Option<Bytes>; 2]>,
+    stationary: OnceCell<Option<SharedJavaPackets>>,
+}
+
+type JavaPairingMetadata = JavaByVersion<OnceCell<Option<Bytes>>>;
 
 #[derive(Debug, PartialEq, Eq)]
 enum ArrowPairing {
@@ -515,7 +523,11 @@ impl RestoredMobSpawn {
         Some(Self {
             // The tracker initializes the Java pose baseline used by the spawn packet.
             tracked: EntityTracker::new_tracked_entity(actor),
-            java: TrackedEntity::encode_restored_java_actor(actor.as_ref(), None)?,
+            java: TrackedEntity::encode_restored_java_actor(
+                actor.as_ref(),
+                None,
+                CURRENT_MC_VERSION,
+            )?,
             bedrock: TrackedEntity::encode_restored_bedrock_actor(actor.as_ref(), None)?,
             position: base.pos.load(),
             rotation: base.bedrock_rotation(),
@@ -1282,38 +1294,33 @@ impl TrackedEntity {
     fn encode_restored_java_actor(
         actor: &dyn EntityBase,
         item: Option<&ItemEntity>,
+        version: JavaMinecraftVersion,
     ) -> Option<SharedJavaPackets> {
         let base = actor.get_entity();
         let mut packets = vec![
-            JavaClient::serialize_packet_for_version(
-                &base.create_spawn_packet(),
-                CURRENT_MC_VERSION,
-            )
-            .ok()?,
+            JavaClient::serialize_packet_for_version(&base.create_spawn_packet(), version).ok()?,
         ];
         let metadata = if let Some(item) = item {
-            Some(item.java_item_spawn_metadata(item.try_spawn_stack()?, CURRENT_MC_VERSION)?)
+            Some(item.java_item_spawn_metadata(item.try_spawn_stack()?, version)?)
         } else {
             actor
-                .java_spawn_metadata(CURRENT_MC_VERSION)
+                .java_spawn_metadata(version)
                 .map(|data| CSetEntityMetadata::new(base.entity_id.into(), data))
         };
         if let Some(packet) = metadata {
-            packets
-                .push(JavaClient::serialize_packet_for_version(&packet, CURRENT_MC_VERSION).ok()?);
+            packets.push(JavaClient::serialize_packet_for_version(&packet, version).ok()?);
         }
         if actor.get_living_entity().is_some() {
             packets.push(
                 JavaClient::serialize_packet_for_version(
                     &Self::initial_head_rotation(base),
-                    CURRENT_MC_VERSION,
+                    version,
                 )
                 .ok()?,
             );
         }
-        if let Some(packet) = Self::non_default_java_metadata(base, CURRENT_MC_VERSION) {
-            packets
-                .push(JavaClient::serialize_packet_for_version(&packet, CURRENT_MC_VERSION).ok()?);
+        if let Some(packet) = Self::non_default_java_metadata(base, version) {
+            packets.push(JavaClient::serialize_packet_for_version(&packet, version).ok()?);
         }
         Some(packets.into())
     }
@@ -1352,7 +1359,8 @@ impl TrackedEntity {
         {
             return 0;
         }
-        let Some(arrow) = arrow_group::InitialArrow::prepare(self, players) else {
+        let formats = arrow_group::ArrowRecipients::new(players);
+        let Some(arrow) = arrow_group::InitialArrow::prepare(self, &formats) else {
             return 0;
         };
         arrow_group::deliver(&mut [arrow], world, server, players)
@@ -1409,7 +1417,11 @@ impl TrackedEntity {
                     let packets = mob.map_or_else(
                         || {
                             java.get_or_insert_with(|| {
-                                Self::encode_restored_java_actor(self.entity.as_ref(), item)
+                                Self::encode_restored_java_actor(
+                                    self.entity.as_ref(),
+                                    item,
+                                    CURRENT_MC_VERSION,
+                                )
                             })
                             .as_ref()
                         },
@@ -1458,17 +1470,14 @@ impl TrackedEntity {
 
     fn non_default_java_metadata(
         base: &Entity,
-        version: sculith_util::version::JavaMinecraftVersion,
+        version: JavaMinecraftVersion,
     ) -> Option<CSetEntityMetadata> {
         base.synched_data
             .get_non_default_values_for_version(&version)
             .map(|data| CSetEntityMetadata::new(base.entity_id.into(), data))
     }
 
-    fn encode_pairing_java_metadata(
-        &self,
-        version: sculith_util::version::JavaMinecraftVersion,
-    ) -> Option<Bytes> {
+    fn encode_pairing_java_metadata(&self, version: JavaMinecraftVersion) -> Option<Bytes> {
         let packet = Self::non_default_java_metadata(self.entity.get_entity(), version)?;
         JavaClient::serialize_packet_for_version(&packet, version).ok()
     }
@@ -1486,24 +1495,24 @@ impl TrackedEntity {
         &self,
         player: &Player,
         client: &JavaClient,
-        shared: Option<(&Server, &mut OnceCell<Option<Bytes>>)>,
+        shared: Option<(&Server, &mut JavaPairingMetadata)>,
     ) -> Option<Bytes> {
+        let version = client.version.load();
         let Some((server, cached)) = shared else {
-            return self.encode_pairing_java_metadata(client.version.load().native_codec());
+            return self.encode_pairing_java_metadata(version.native_codec());
         };
-        if client.version.load() == CURRENT_MC_VERSION
+        if version.is_native()
             && Self::attached_java_viewer(player, client, server)
             && let Some(_native_free) = server.plugin_manager.try_without_native_code()
             && !server.plugin_manager.has_handlers::<PacketSentEvent>()
         {
             return cached
-                .get_or_init(|| {
-                    self.encode_pairing_java_metadata(client.version.load().native_codec())
-                })
+                .get_mut(version)
+                .get_or_init(|| self.encode_pairing_java_metadata(version))
                 .clone();
         }
-        cached.take();
-        self.encode_pairing_java_metadata(client.version.load().native_codec())
+        *cached = JavaPairingMetadata::default();
+        self.encode_pairing_java_metadata(version.native_codec())
     }
 
     pub fn add_pairing(&self, player: &Arc<Player>) {
@@ -1516,7 +1525,7 @@ impl TrackedEntity {
     fn finish_pairing(
         &self,
         player: &Arc<Player>,
-        java_metadata: Option<(&Server, &mut OnceCell<Option<Bytes>>)>,
+        java_metadata: Option<(&Server, &mut JavaPairingMetadata)>,
     ) {
         let target_player = self.entity.get_player();
         if let Some(target_player) = target_player {
@@ -2714,32 +2723,38 @@ impl EntityTracker {
                 Some(ArrowPairing::SpawnOnly)
             }
             ClientPlatform::Java(client)
-                if client.version.load() == CURRENT_MC_VERSION
-                    && !server.plugin_manager.has_handlers::<PacketSentEvent>()
-                    && (cached.java.is_some()
-                        || cached.stationary_java.get().is_some()
-                        || Self::has_no_actor_links(base)) =>
+                if client.version.load().is_native()
+                    && !server.plugin_manager.has_handlers::<PacketSentEvent>() =>
             {
+                let version = client.version.load();
+                let frames = cached.java.get_mut(version);
+                if frames.initial.is_none()
+                    && frames.stationary.get().is_none()
+                    && !Self::has_no_actor_links(base)
+                {
+                    return None;
+                }
                 if base.velocity.load().length_squared() <= 1e-4
                     && TrackedEntity::attached_java_viewer(player, client, server)
                 {
                     // Reserve the complete sequence once per viewer, preserving
                     // spawn, projectile metadata and non-default entity data order.
-                    let packets = cached
-                        .stationary_java
+                    let packets = frames
+                        .stationary
                         .get_or_init(|| {
-                            TrackedEntity::encode_restored_java_actor(entity.as_ref(), None)
+                            TrackedEntity::encode_restored_java_actor(
+                                entity.as_ref(),
+                                None,
+                                version,
+                            )
                         })
                         .as_ref()?;
                     drop(native_free);
                     client.try_enqueue_shared_packets(packets);
                     return Some(ArrowPairing::Complete);
                 }
-                let packets = cached.java.get_or_insert_with(|| {
-                    base.java_initial_spawn_packets(
-                        entity.java_spawn_metadata(CURRENT_MC_VERSION),
-                        CURRENT_MC_VERSION,
-                    )
+                let packets = frames.initial.get_or_insert_with(|| {
+                    base.java_initial_spawn_packets(entity.java_spawn_metadata(version), version)
                 });
                 drop(native_free);
                 match packets {
@@ -4208,37 +4223,46 @@ mod tests {
         let base = actor.get_entity();
         base.set_has_no_gravity(true);
         let tracked = EntityTracker::new_tracked_entity(&actor);
-        let mut expected = base
-            .java_initial_spawn_packets(
-                actor.java_spawn_metadata(CURRENT_MC_VERSION),
-                CURRENT_MC_VERSION,
-            )
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>();
-        expected.push(
-            tracked
-                .encode_pairing_java_metadata(CURRENT_MC_VERSION)
-                .ok_or("missing no-gravity flag")?,
-        );
         let spawn = |player: &Player, observed, cache: &mut ArrowSpawnPackets| {
             EntityTracker::enqueue_shared_arrow_spawn(&actor, player, &server, observed, cache)
         };
         let mut cache = ArrowSpawnPackets::default();
-        let before = client.pending_bytes.load(Relaxed);
-        for _ in 0..2 {
-            assert_eq!(
-                spawn(&java, false, &mut cache),
-                Some(ArrowPairing::Complete)
+        let previous = JavaMinecraftVersion::V_26_3;
+        for version in [CURRENT_MC_VERSION, previous] {
+            client.version.store(version);
+            assert!(cache.java.get(version).stationary.get().is_none());
+            let mut expected = base
+                .java_initial_spawn_packets(actor.java_spawn_metadata(version), version)
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>();
+            expected.push(
+                tracked
+                    .encode_pairing_java_metadata(version)
+                    .ok_or("missing no-gravity flag")?,
             );
+            let before = client.pending_bytes.load(Relaxed);
+            for _ in 0..2 {
+                assert_eq!(
+                    spawn(&java, false, &mut cache),
+                    Some(ArrowPairing::Complete)
+                );
+                assert_eq!(
+                    cache.java.get(version).stationary.get(),
+                    Some(&Some(expected.clone().into()))
+                );
+            }
             assert_eq!(
-                cache.stationary_java.get(),
-                Some(&Some(expected.clone().into()))
+                client.pending_bytes.load(Relaxed) - before,
+                2 * expected.iter().map(Bytes::len).sum::<usize>()
             );
         }
-        assert_eq!(
-            client.pending_bytes.load(Relaxed) - before,
-            2 * expected.iter().map(Bytes::len).sum::<usize>()
+        assert!(
+            cache
+                .java
+                .values()
+                .iter()
+                .all(|frames| frames.stationary.get().is_some())
         );
         assert_eq!(
             spawn(&bedrock, false, &mut cache),
@@ -4258,7 +4282,14 @@ mod tests {
                 Some(ArrowPairing::SpawnOnly)
             );
         }
-        assert!(moving.stationary_java.get().is_none());
+        assert!(moving.java.get(previous).initial.is_some());
+        assert!(
+            moving
+                .java
+                .values()
+                .iter()
+                .all(|v| v.stationary.get().is_none())
+        );
         client.clear_player();
         world.players.store(Arc::default());
         bedrock_client.close().await;
@@ -4294,7 +4325,7 @@ mod tests {
             .get_tracked_entity(base.entity_id)
             .ok_or("missing unpublished arrow tracker")?;
         assert!(world.get_entity_by_id(base.entity_id).is_none());
-        let mut cached = OnceCell::new();
+        let mut cached = JavaPairingMetadata::default();
         let mut packets = ArrowSpawnPackets::default();
         assert_eq!(
             EntityTracker::enqueue_shared_arrow_spawn(&actor, &java, &server, false, &mut packets),
@@ -4328,7 +4359,7 @@ mod tests {
             Some(observed),
             tracked.encode_pairing_java_metadata(CURRENT_MC_VERSION)
         );
-        assert!(cached.get().is_none());
+        assert!(cached.values().iter().all(|v| v.get().is_none()));
 
         client.clear_player();
         world.players.store(Arc::default());

@@ -221,7 +221,9 @@ parser.add_argument("--client", type=Path, required=True, help="built cmd/burst 
 parser.add_argument("--rpg", type=Path, help="RPG Wasm plugin. Omit for a run without plugins")
 parser.add_argument("--full-pack", action="store_true", help="install all Sculith Vanilla modules")
 parser.add_argument("--players", type=int, default=100, help="Bedrock clients")
-parser.add_argument("--java-players", type=int, default=0, help="additional Java 26.3 viewers in the same arena")
+parser.add_argument("--java-players", type=int, default=0, help="additional Java viewers in the same arena")
+parser.add_argument("--java-protocol", type=int, nargs="+", choices=(777, 778), default=[777],
+                    help="distribute Java viewers across these protocols in order")
 parser.add_argument("--hold-seconds", type=int, default=0, help="keep both groups of arrows alive for a timed window")
 parser.add_argument("--play", type=int, default=60)
 parser.add_argument("--pigs", type=int, default=0, help="load the pigs module and summon this many pigs (default 0)")
@@ -247,6 +249,8 @@ if (args.rpg_smoke or args.encounter) and not args.rpg:
     parser.error("--rpg-smoke and --encounter require --rpg")
 if args.java_players < 0 or args.players + args.java_players > 250:
     parser.error("use at most 250 clients in total")
+if args.java_players and (len(set(args.java_protocol)) != len(args.java_protocol) or len(args.java_protocol) > args.java_players):
+    parser.error("each requested Java protocol needs at least one viewer and may only be listed once")
 if args.java_players and (not args.arrow_wave or args.required_pack or args.encounter):
     parser.error("mixed load needs --arrow-wave and runs without --required-pack or --encounter")
 if args.hold_seconds and (
@@ -305,7 +309,7 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
             ("networking.java", "encryption"): "false",
             ("networking.java.authentication", "enabled"): "false",
         })
-        java = JavaCohort(port, args.java_players, args.arena, args.arrow_wave, args.play)
+        java = JavaCohort(port, args.java_players, args.arena, args.arrow_wave, args.play, args.java_protocol)
     pack_settings = {}
     pack_test_bytes = 2_304_000
     if args.required_pack:

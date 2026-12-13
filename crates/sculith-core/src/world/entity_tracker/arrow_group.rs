@@ -1,37 +1,65 @@
 //! Initial delivery of co-located, unpublished stationary arrows. The terrain
 //! guard covers one viewer at a time, including the last frame of the group.
 use super::{
-    Arc, ArrowEntity, BedrockConnectionPacketSentEvent, Bytes, CURRENT_MC_VERSION, ClientPlatform,
-    EntityBase, EntityTracker, MIN_INDEXED_PLAYER_VIEWS, Ordering, PacketSentEvent, Player,
-    Relaxed, Server, SharedJavaPackets, TrackedEntity, Viewers, World, capped_view_distance,
-    in_tracking_range,
+    Arc, ArrowEntity, BedrockConnectionPacketSentEvent, Bytes, ClientPlatform, EntityBase,
+    EntityTracker, JavaByVersion, JavaMinecraftVersion, MIN_INDEXED_PLAYER_VIEWS, Ordering,
+    PacketSentEvent, Player, Relaxed, Server, SharedJavaPackets, TrackedEntity, Viewers, World,
+    capped_view_distance, in_tracking_range,
 };
 use crate::plugin::api::events::entity::entity_spawn::EntitySpawnEvent;
 use std::sync::RwLockWriteGuard;
 
+/// Determine the required encodings once before taking any terrain or viewer locks.
+#[derive(Default)]
+pub(super) struct ArrowRecipients {
+    java: JavaByVersion<Option<JavaMinecraftVersion>>,
+    bedrock: bool,
+    count: usize,
+}
+
+impl ArrowRecipients {
+    pub(super) fn new(players: &[Arc<Player>]) -> Self {
+        let mut formats = Self {
+            count: players.len(),
+            ..Self::default()
+        };
+        for player in players {
+            match player.client.as_ref() {
+                ClientPlatform::Java(client) => {
+                    let version = client.version.load();
+                    if version.is_native() {
+                        *formats.java.get_mut(version) = Some(version);
+                    }
+                }
+                ClientPlatform::Bedrock(_) => formats.bedrock = true,
+            }
+        }
+        formats
+    }
+}
+
 pub(super) struct InitialArrow<'a> {
     tracker: &'a TrackedEntity,
     viewers: RwLockWriteGuard<'a, Viewers>,
-    java: Option<SharedJavaPackets>,
+    java: JavaByVersion<Option<SharedJavaPackets>>,
     bedrock: Option<Bytes>,
 }
 
 impl<'a> InitialArrow<'a> {
-    pub(super) fn prepare(tracker: &'a TrackedEntity, players: &[Arc<Player>]) -> Option<Self> {
+    pub(super) fn prepare(tracker: &'a TrackedEntity, formats: &ArrowRecipients) -> Option<Self> {
         let actor = tracker.entity.as_ref();
         let base = actor.get_entity();
         let stationary = base.velocity.load().length_squared() <= 1e-4;
         if !stationary || !EntityTracker::has_no_actor_links(base) || !tracker.can_render() {
             return None;
         }
-        let java = players
-            .iter()
-            .any(|p| p.client.java().is_some())
-            .then(|| TrackedEntity::encode_restored_java_actor(actor, None))
-            .flatten();
-        let bedrock = players
-            .iter()
-            .any(|p| p.client.bedrock().is_some())
+        let mut java = JavaByVersion::default();
+        for &version in formats.java.values().into_iter().flatten() {
+            *java.get_mut(version) =
+                TrackedEntity::encode_restored_java_actor(actor, None, version);
+        }
+        let bedrock = formats
+            .bedrock
             .then(|| TrackedEntity::encode_restored_bedrock_actor(actor, None))
             .flatten();
 
@@ -40,7 +68,7 @@ impl<'a> InitialArrow<'a> {
             return None;
         }
         viewers.invalidate_snapshots();
-        viewers.players.reserve(players.len());
+        viewers.players.reserve(formats.count);
         Some(Self {
             tracker,
             viewers,
@@ -67,6 +95,7 @@ impl<'a> InitialArrow<'a> {
             ClientPlatform::Java(client) => {
                 if !self
                     .java
+                    .get(client.version.load())
                     .as_ref()
                     .is_some_and(|packets| client.try_enqueue_shared_packets(packets))
                 {
@@ -134,7 +163,7 @@ pub(super) fn deliver(
         }
         let attached = match player.client.as_ref() {
             ClientPlatform::Java(client) => {
-                client.version.load() == CURRENT_MC_VERSION
+                client.version.load().is_native()
                     && TrackedEntity::attached_java_viewer(player, client, server)
             }
             ClientPlatform::Bedrock(client) => {
@@ -204,9 +233,10 @@ impl World {
             trackers.push(tracker);
         }
         let served = if fresh {
+            let formats = ArrowRecipients::new(&players);
             trackers
                 .iter()
-                .map(|tracked| InitialArrow::prepare(tracked, &players))
+                .map(|tracked| InitialArrow::prepare(tracked, &formats))
                 .collect::<Option<Vec<_>>>()
                 .map_or(0, |mut group| deliver(&mut group, self, server, &players))
         } else {

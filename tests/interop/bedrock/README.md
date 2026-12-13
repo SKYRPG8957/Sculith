@@ -262,8 +262,12 @@ separately. Repeat with the same world, client, CPU allocation and settings.
 Run the driver with Python 3.11+ from the repository root. Use a copy of
 the same stopped flat world for each run. The driver stages one temporary
 server and gives it a loopback Java listener for the additional viewers.
-The Java 26.3 clients join before the Bedrock group and start moving at
-the Bedrock play marker. Each client sends movement at 20 Hz.
+Java clients join before the Bedrock group and start moving at the Bedrock
+play marker. Each client sends movement at 20 Hz. The repeatable candidate
+series uses Java 26.3 (777). For additional trials, use `--java-protocol 778`
+for Java 26.4 or `--java-protocol 777 778` to alternate clients in one world.
+With 25 Java viewers that gives 13 on 26.3 and 12 on 26.4. Each viewer records
+its protocol and the IDs of the arrows it received. Compare like cohorts.
 
 ```sh
 python3 tests/interop/bedrock_burst.py --server target/release/sculith \

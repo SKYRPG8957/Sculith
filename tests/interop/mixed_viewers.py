@@ -1,4 +1,4 @@
-"""Loopback Java 26.3 viewers for the Bedrock burst driver's shared-world checks."""
+"""Loopback Java 26.3 and 26.4 viewers for the Bedrock burst driver's shared-world checks."""
 
 import hashlib
 import json
@@ -13,10 +13,14 @@ from pathlib import Path
 from shared_resources import Java, PACKETS
 from teleport_chunks import confirm_position
 
-CB = PACKETS["clientbound"]["play"]
-SB = PACKETS["serverbound"]["play"]
 ROOT = Path(__file__).resolve().parents[2]
 ARROW = json.loads((ROOT / "assets/entities.json").read_text(encoding="utf-8"))["arrow"]["id"]
+PROFILES = {
+    777: PACKETS,
+    778: json.loads((ROOT / "assets/java/26_4_packets.json").read_text(encoding="utf-8")),
+}
+ENTITIES = json.loads((ROOT / "assets/java/26_4_registries.json").read_text(encoding="utf-8"))["entity_type"]
+ARROWS = {777: ARROW, 778: next(dst + ARROW - lo for lo, hi, dst in ENTITIES if lo <= ARROW <= hi)}
 STEP = 50_000_000
 
 
@@ -38,7 +42,11 @@ def match_receipts(results, expected_ids, expected_count):
 
 
 class JavaViewer(Java):
-    def __init__(self, port, name, child, wave):
+    def __init__(self, port, name, child, wave, protocol):
+        profile = PROFILES[protocol]
+        self.cb = profile["clientbound"]["play"]
+        self.sb = profile["serverbound"]["play"]
+        self.arrow = ARROWS[protocol]
         self.position = None
         self.child = child
         self.wave = wave
@@ -47,12 +55,12 @@ class JavaViewer(Java):
         self.first = self.complete = None
         self.moves = 0
         self._inbox = bytearray()
-        super().__init__(port, name, view_distance=16)
+        super().__init__(port, name, view_distance=16, protocol=protocol)
         try:
             self.socket.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             self.socket.settimeout(15)
-            incoming = PACKETS["clientbound"]["config"]
-            outgoing = PACKETS["serverbound"]["config"]
+            incoming = profile["clientbound"]["config"]
+            outgoing = profile["serverbound"]["config"]
             for _ in range(256):
                 packet, fields = self.receive()
                 if packet == incoming["select_known_packs"]:
@@ -66,7 +74,7 @@ class JavaViewer(Java):
                     raise RuntimeError("Java configuration disconnected")
             else:
                 raise RuntimeError("Java configuration incomplete")
-            self.send(SB["player_loaded"])
+            self.send(self.sb["player_loaded"])
             deadline = time.monotonic() + 40
             while self.position is None:
                 self.event()
@@ -93,22 +101,22 @@ class JavaViewer(Java):
 
     def event(self):
         packet, fields = self.receive()
-        if packet == CB["keep_alive"]:
-            self.send(SB["keep_alive"], fields.take(8))
-        elif packet == CB["chunk_batch_finished"]:
-            self.send(SB["chunk_batch_received"], struct.pack(">f", 8.0))
-        elif packet == CB["disconnect"]:
+        if packet == self.cb["keep_alive"]:
+            self.send(self.sb["keep_alive"], fields.take(8))
+        elif packet == self.cb["chunk_batch_finished"]:
+            self.send(self.sb["chunk_batch_received"], struct.pack(">f", 8.0))
+        elif packet == self.cb["disconnect"]:
             raise RuntimeError("Java client disconnected during play")
-        elif packet == CB["player_position"]:
+        elif packet == self.cb["player_position"]:
             if self.position is not None:
                 self.corrections += 1
             self.position = confirm_position(self, fields)
-        elif packet in (CB["move_entity_pos"], CB["move_entity_pos_rot"], CB["entity_position_sync"]):
+        elif packet in (self.cb["move_entity_pos"], self.cb["move_entity_pos_rot"], self.cb["entity_position_sync"]):
             self.moves += 1
-        elif packet == CB["add_entity"]:
+        elif packet == self.cb["add_entity"]:
             entity_id = fields.vi()
             fields.take(16)
-            if fields.vi() != ARROW:
+            if fields.vi() != self.arrow:
                 return
             pos = tuple(map(math.floor, struct.unpack(">ddd", fields.take(24))))
             if pos != self.child:
@@ -130,8 +138,8 @@ class JavaViewer(Java):
         x += 0.75 * math.sin(n / 10 + index / 4)
         z += 0.60 * math.sin(n / 12 + index / 8)
         self.socket.sendall(
-            self.frame(SB["move_player_pos"], struct.pack(">dddB", x, y, z, 1))
-            + self.frame(SB["client_tick_end"])
+            self.frame(self.sb["move_player_pos"], struct.pack(">dddB", x, y, z, 1))
+            + self.frame(self.sb["client_tick_end"])
         )
         self.sent = n
 
@@ -139,7 +147,10 @@ class JavaViewer(Java):
 class JavaCohort:
     """Join before the Bedrock login burst. Start movement at the common PLAY marker."""
 
-    def __init__(self, port, count, arena, wave, seconds):
+    def __init__(self, port, count, arena, wave, seconds, protocols=(777,)):
+        if not protocols or len(protocols) > count or len(set(protocols)) != len(protocols):
+            raise ValueError("each requested Java version must have a distinct viewer")
+        self.protocols = protocols
         x, y, z = arena
         self.child = (x + 11, y + 4, z + 8)
         self.port, self.wave, self.seconds = port, wave, seconds
@@ -168,7 +179,9 @@ class JavaCohort:
         row = self.rows[index]
         viewer = None
         try:
-            viewer = JavaViewer(self.port, f"BenchJ{index:03}", self.child, self.wave)
+            protocol = self.protocols[index % len(self.protocols)]
+            row["protocol"] = protocol
+            viewer = JavaViewer(self.port, f"BenchJ{index:03}", self.child, self.wave, protocol)
             self.ready[index].set()
             origin = viewer.moves
             cpu = time.thread_time_ns()
@@ -216,7 +229,8 @@ class JavaCohort:
             and all(play_unix_ns <= r["first_unix_ns"] <= r["complete_unix_ns"] <= end for r in self.rows)
         )
         return {
-            "protocol": 777, "viewers": self.rows,
+            "protocol": self.protocols[0] if len(self.protocols) == 1 else list(self.protocols),
+            "viewers": self.rows,
             "complete": all_present,
             "moving": all_present and all(
                 r["sent"] >= 0.95 * 20 * self.seconds and r["observed_moves"] > 0 for r in self.rows
