@@ -77,7 +77,81 @@ func (r *creativeRegistry) item(c *minecraft.Conn, name string) (protocol.Creati
 	return protocol.CreativeItem{}, fmt.Errorf("missing creative entry %s", name)
 }
 
+// The full pack uses stable creative network IDs even when a previous client
+// cannot display an entry. Check the decoded catalogue against its own registry.
+func (r *creativeRegistry) checkCatalogue(c *minecraft.Conn) error {
+	legacy := protocol.CurrentProtocol == 2225
+	wantRegistry, wantCreative := 2109, 2016
+	if legacy {
+		wantRegistry, wantCreative = 2080, 1980
+	}
+	items := c.GameData().Items
+	if len(items) != wantRegistry {
+		return fmt.Errorf("protocol %d registry has %d items, expected %d", protocol.CurrentProtocol, len(items), wantRegistry)
+	}
+	byID := make(map[int32]string, len(items))
+	byName := make(map[string]protocol.ItemEntry, len(items))
+	for _, item := range items {
+		id := int32(item.RuntimeID)
+		if byID[id] != "" || byName[item.Name].Name != "" {
+			return fmt.Errorf("duplicate item %s or runtime ID %d", item.Name, id)
+		}
+		byID[id], byName[item.Name] = item.Name, item
+	}
+	for _, name := range []string{"ice_ball", "calcite_double_slab", "music_disc_flurry", "chiseled_soulshale"} {
+		if _, present := byName["minecraft:"+name]; present == legacy {
+			return fmt.Errorf("wrong registry layout for %s", name)
+		}
+	}
+	for name, oldID := range map[string]int16{"minecraft:icicle": -1247, "minecraft:ice_crystal": -1248} {
+		entry, ok := byName[name]
+		if !ok || entry.ComponentBased == legacy ||
+			(legacy && (entry.RuntimeID != oldID || entry.Version != 2 || len(entry.Data) != 0)) ||
+			(!legacy && (entry.Version != 1 || len(entry.Data) == 0)) {
+			return fmt.Errorf("wrong component definition for %s", name)
+		}
+	}
+	r.Lock()
+	defer r.Unlock()
+	if r.err != nil {
+		return r.err
+	}
+	if len(r.items) != wantCreative {
+		return fmt.Errorf("protocol %d creative list has %d entries, expected %d", protocol.CurrentProtocol, len(r.items), wantCreative)
+	}
+	seen := make(map[uint32]bool, len(r.items))
+	foundScaffold, foundIce := false, false
+	for _, entry := range r.items {
+		id, stack := entry.CreativeItemNetworkID, entry.Item
+		name := byID[stack.NetworkID]
+		if id == 0 || seen[id] || name == "" {
+			return fmt.Errorf("invalid creative ID %d or unregistered item %d", id, stack.NetworkID)
+		}
+		seen[id] = true
+		switch name {
+		case "minecraft:scaffolding":
+			want := uint32(418442961)
+			if legacy {
+				want = 2498125071
+			}
+			if uint32(stack.BlockRuntimeID) != want {
+				return fmt.Errorf("scaffolding hash %d, expected %d", uint32(stack.BlockRuntimeID), want)
+			}
+			foundScaffold = true
+		case "minecraft:icicle", "minecraft:ice_crystal":
+			foundIce = true
+		}
+	}
+	if !foundScaffold || foundIce == legacy {
+		return fmt.Errorf("unexpected creative entries for protocol %d", protocol.CurrentProtocol)
+	}
+	return nil
+}
+
 func checkCreativeInventory(c *minecraft.Conn, registry *creativeRegistry, creative bool) error {
+	if err := registry.checkCatalogue(c); err != nil {
+		return err
+	}
 	wantMode := int32(0)
 	if creative {
 		wantMode = 1

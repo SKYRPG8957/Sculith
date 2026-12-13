@@ -252,7 +252,7 @@ jobs:
           for protocol in 2225 2259; do
             verify_clients --plugin "$wasm" --particles --models
             verify_clients --connections-plugin "$native" --teleport-chunks --tracking-events --pick-events
-            verify_clients --connections-plugin "$native" --inventory-requests --inventory-events \
+            verify_clients --connections-plugin "$native" --creative-inventory --inventory-requests --inventory-events \
               --item-use-events --close-events --drag-events --craft-events
             verify_clients --connections-plugin "$native" --storage-inventory
             verify_clients --connections-plugin "$native" --storage-contention running
