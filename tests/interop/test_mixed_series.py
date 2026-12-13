@@ -51,13 +51,15 @@ class MixedSeriesTests(unittest.TestCase):
         self.assertEqual([hold for _, _, hold in trials], [False] * 18 + [True] * 9)
 
     def test_same_arena_and_distinct_plugin_selection(self):
-        args = SimpleNamespace(server="bin", client="probe", world="fixture", rpg="game.wasm")
+        args = SimpleNamespace(server="bin", client="probe", world="fixture", rpg="game.wasm", java_protocol=[777, 778])
         for _, kind, hold in schedule(1, 1):
             cmd = command(args, Path("run.json"), kind, hold)
             self.assertEqual(cmd[cmd.index("--world") + 1], "fixture")
             self.assertIn("--flat-copy", cmd)
             self.assertEqual(cmd[cmd.index("--players") + 1], "75")
             self.assertEqual(cmd[cmd.index("--java-players") + 1], "25")
+            index = cmd.index("--java-protocol")
+            self.assertEqual(cmd[index + 1:index + 3], ["777", "778"])
             self.assertEqual(cmd[cmd.index("--arrow-wave") + 1], "1024")
             self.assertEqual(cmd[cmd.index("--play") + 1], "112" if hold else "60")
             self.assertEqual(cmd[cmd.index("--hold-seconds") + 1], "60" if hold else "0")
@@ -68,7 +70,7 @@ class MixedSeriesTests(unittest.TestCase):
         record = {
             "checks": {}, "server_content": "12 entities, 40 items, 0 modules", "rpg_loaded": False,
             "server_sha256": "a", "client_sha256": "b", "world_preparation": "flat copy",
-            "bedrock_protocol": 2259, "java": {"protocol": 777}, "players": 75,
+            "bedrock_protocol": 2259, "java": {"protocol": 777, "viewers": [{"protocol": 777}] * 25}, "players": 75,
             "shared_players": 100, "duration_s": 60, "hold_seconds": 0, "pigs_requested": 0,
             "view_chunks": 16, "simulation_chunks": 4, "arrow_wave": {
                 "seed_count": 1024, "child_count": 1024, "live_arrow_count": 2048,
@@ -78,6 +80,14 @@ class MixedSeriesTests(unittest.TestCase):
         hashes = {"server": "a", "client": "b"}
         with patch("mixed_series.load_trial", return_value=(record, {})):
             self.assertIs(validate(None, "base", False, hashes)[0], record)
+            for versions in [(778,), (777, 778), (778, 777)]:
+                viewers = [{"protocol": versions[i % len(versions)]} for i in range(25)]
+                declared = versions[0] if len(versions) == 1 else list(versions)
+                with patch.dict(record["java"], protocol=declared, viewers=viewers):
+                    self.assertIs(validate(None, "base", False, hashes, versions)[0], record)
+                    viewers[-1]["protocol"] = 778 if versions[0] == 777 else 777
+                    with self.assertRaisesRegex(ValueError, "Java client versions"):
+                        validate(None, "base", False, hashes, versions)
             for mode in ("full", "rpg"):
                 with self.assertRaises(ValueError):
                     validate(None, mode, False, hashes)

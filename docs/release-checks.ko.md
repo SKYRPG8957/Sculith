@@ -44,8 +44,11 @@ Companion을 설치한 경우의 플레이어 동작을 각각 기록한다.
 
 ### 100명 부하 판정
 
-반복 시험은 Bedrock 2259 75명과 Java 777 25명이 한 월드에서 움직인다.
-별도 비교 회차에서는 `bedrock_burst.py`에 `--java-protocol 778`을 지정해 26.4만 사용하거나
+반복 시험은 Bedrock 2259 75명과 Java 25명이 한 월드에서 움직인다.
+Actions의 `java_clients`에서 Java 프로토콜을 선택한다. 기본값은 777이다.
+`MIXED_INPUT.java_protocols`에 요청한 버전이 기록되며, 25명 각각의 버전과 순서가
+요청과 다르면 해당 회차를 무효로 처리한다.
+로컬에서는 `mixed_series.py` 또는 `bedrock_burst.py`에 `--java-protocol 778`을 지정해 26.4만 사용하거나
 `--java-protocol 777 778`을 지정해 26.3 13명과 26.4 12명을 함께 연결한다.
 구성이 다른 회차는 구분해서 기록한다. 시야는 16청크,
 시뮬레이션 거리는 4청크로 맞춘다. 기존 화살 1,024개에 명령 블록으로

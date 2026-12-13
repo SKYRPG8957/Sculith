@@ -48,6 +48,7 @@ def command(args, result, kind, hold):
         sys.executable, str(Path(__file__).with_name("bedrock_burst.py")),
         "--server", str(args.server), "--world", str(args.world), "--flat-copy", "--client", str(args.client),
         "--output", str(result), "--players", "75", "--java-players", "25",
+        "--java-protocol", *map(str, args.java_protocol),
         "--arrow-wave", "1024", "--play", "112" if hold else "60",
         "--hold-seconds", "60" if hold else "0", *flags[kind],
     ]
@@ -67,7 +68,7 @@ def run_once(cmd, path, *, env=None):
                 process.wait()
 
 
-def validate(path, kind, hold, hashes):
+def validate(path, kind, hold, hashes, protocols=(777,)):
     record, phases = load_trial(path)
     wave = record["arrow_wave"]
     checks = record["checks"]
@@ -81,7 +82,12 @@ def validate(path, kind, hold, hashes):
         for index, key in enumerate(("entities", "items"), 1):
             if int(content[index]) != len(json.loads((assets / f"{key}.json").read_bytes())):
                 raise ValueError("full profile is missing entries in " + key)
-    if (record["bedrock_protocol"] != 2259 or record["java"]["protocol"] != 777
+    java = record["java"]
+    declared = protocols[0] if len(protocols) == 1 else list(protocols)
+    viewers = [row["protocol"] for row in java["viewers"]]
+    if java["protocol"] != declared or viewers != [protocols[i % len(protocols)] for i in range(25)]:
+        raise ValueError("Java client versions do not match the requested workload")
+    if (record["bedrock_protocol"] != 2259
             or record["world_preparation"] != "flat copy"
             or record["server_sha256"] != hashes["server"] or record["client_sha256"] != hashes["client"]
             or record["players"] != 75 or record["shared_players"] != 100
@@ -169,12 +175,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("server", "world", "client", "rpg", "output"):
         parser.add_argument("--" + key, required=True, type=Path)
+    parser.add_argument("--java-protocol", type=int, nargs="+", choices=(777, 778), default=[777],
+                        help="Java play protocols in viewer order, alternating if both are given")
     parser.add_argument("--rounds", type=int, default=6, help="wave runs per profile")
     parser.add_argument("--holds", type=int, default=3, help="additional 60-second holds per profile")
     parser.add_argument("--profile", action="store_true", help="record a separate base run with detailed tick timings")
     args = parser.parse_args()
     if os.name != "posix":
         parser.error("run the series on a POSIX host with process group support")
+    if len(set(args.java_protocol)) != len(args.java_protocol):
+        parser.error("choose each Java protocol at most once")
     if min(args.rounds, args.holds) < 0 or not args.rounds + args.holds:
         parser.error("choose non-negative counts with at least one round")
     if (not (args.world / "level.dat").is_file()
@@ -184,7 +194,8 @@ def main():
     hashes = {key: digest(getattr(args, key)) for key in ("server", "client", "rpg")}
     hashes["world"] = world_hash(args.world)
     revision = subprocess.check_output([args.server.resolve(), "--build-revision"], text=True).strip()
-    emit("MIXED_INPUT", dict(hashes, revision=revision, rounds=args.rounds, holds=args.holds))
+    emit("MIXED_INPUT", dict(hashes, revision=revision, rounds=args.rounds, holds=args.holds,
+                             java_protocols=args.java_protocol))
     failures, seen, passed = [], set(), True
     rows = args.output / "results.jsonl"
     for name, kind, hold in schedule(args.rounds, args.holds):
@@ -194,7 +205,7 @@ def main():
             status = run_once(command(args, path, kind, hold), path)
             if status:
                 raise ValueError(f"workload exited with status {status}")
-            record, phases = validate(path, kind, hold, hashes)
+            record, phases = validate(path, kind, hold, hashes, args.java_protocol)
             if record["ticks_sha256"] in seen:
                 raise ValueError("a previous tick profile was reused")
             wave = record["arrow_wave"]
@@ -226,7 +237,7 @@ def main():
             status = run_once(command(args, path, "base", False), path, env=env)
             if status:
                 raise ValueError(f"diagnostic workload exited with status {status}")
-            record, phases = validate(path, "base", False, hashes)
+            record, phases = validate(path, "base", False, hashes, args.java_protocol)
             if record["ticks_sha256"] in seen:
                 raise ValueError("reused a scored run for diagnostics")
             emit("MIXED_PROFILE", summarize(path, record["arrow_wave"], phases["play"]))

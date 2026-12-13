@@ -10,6 +10,15 @@ on:
         description: Run the release build, repeated mixed load and Windows verification without uploads
         type: boolean
         default: false
+      java_clients:
+        description: Java protocols for the 25 viewers in each mixed run
+        type: choice
+        default: '777'
+        options:
+          - '777'
+          - '778'
+          - '777 778'
+          - '778 777'
 
 permissions:
   contents: read
@@ -162,13 +171,16 @@ jobs:
             "$RUNNER_TEMP/probe-2225" "$RUNNER_TEMP/probe-2259"
       - name: Run six waves and three sustained loads per profile
         timeout-minutes: 90
+        env:
+          JAVA_CLIENTS: ${{ inputs.java_clients || '777' }}
         run: |
+          read -ra protocols <<< "$JAVA_CLIENTS"
           nproc
           lscpu | grep -E 'Model name|Thread|Socket|Core'
           python3 tests/interop/mixed_series.py --server target/release/sculith \
             --world "$RUNNER_TEMP/flat/world" --client "$RUNNER_TEMP/bedrock-burst" \
             --rpg examples/sculith-rpg/target/wasm32-wasip2/release/sculith_rpg.wasm \
-            --output "$RUNNER_TEMP/mixed-series" --rounds 6 --holds 3 --profile
+            --output "$RUNNER_TEMP/mixed-series" --rounds 6 --holds 3 --profile --java-protocol "${protocols[@]}"
       - name: Check native world saves, reconnection and the shared resource pack
         if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
         timeout-minutes: 16

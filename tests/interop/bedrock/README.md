@@ -328,9 +328,14 @@ The detailed traces stay in `diagnostic.*.tsv`. A missing trace or a clock
 mismatch produces `MIXED_PROFILE_INVALID`. Neither result changes the
 27 trials or their release scores.
 
+Pass `--java-protocol 778` or `--java-protocol 777 778` to `mixed_series.py` to
+run every profile with the same selection. The Rust workflow exposes this as
+`java_clients`. The first version gets the extra viewer in a 13/12 split.
+The series verifies all 25 viewer versions before accepting a measurement.
+
 The six wave rounds cover all permutations of base, full and base with the
 RPG plugin. Three further rounds hold 2,048 arrows for 60 seconds. Every
-run has 75 Bedrock players on 2259 and 25 Java players on 777, view distance
+run has 75 Bedrock players on 2259 and 25 Java players (777 by default), view distance
 16 and simulation distance 4. Each server exits before the next starts.
 A nonzero exit status preserves the failed trials. Code 1 means a run was
 invalid. Code 2 means all runs were valid and at least one missed a timing
