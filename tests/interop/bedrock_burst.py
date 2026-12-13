@@ -14,7 +14,8 @@ import time
 from uuid import uuid4
 
 from burst_ticks import BurstTicks, within_tick_budget
-from shared_resources import configure, enable_fixture_modules, stop_server, write_engine_settings
+from shared_resources import configure, enable_fixture_modules, free_port, stop_server, write_engine_settings
+from world_ticks import world_report
 
 
 CPU_QUOTA_COUNTERS = {
@@ -143,7 +144,22 @@ class ArrowWave:
                 self.command(seed)
             self.entity_count(feed, seed_tag, self.size)
 
-    def run(self, play_seconds, expected_players):
+    def hold(self, feed, seconds):
+        # Count only the tagged wave and use the world trace to check every tick in between.
+        counts = []
+        if self.finished.wait(1):
+            raise RuntimeError("play ended before the hold")
+        target = time.monotonic()
+        self.report["hold_start_unix_ns"] = time.time_ns()
+        self.report["hold_counts"] = counts
+        for i in range(6):
+            if self.finished.wait(max(0, target + i * seconds / 6 - time.monotonic())):
+                raise RuntimeError("play ended during the hold")
+            counts.append(self.entity_count(feed, self.tag, 2 * self.size))
+        if self.finished.wait(max(0, target + seconds + 0.1 - time.monotonic())):
+            raise RuntimeError("play ended before clearing the arrows")
+
+    def run(self, play_seconds, expected_players, hold_seconds=0):
         try:
             # Keep the wave away from the Go client's quarter-interval block updates.
             if self.finished.wait(play_seconds * 0.4):
@@ -171,6 +187,8 @@ class ArrowWave:
                 self.expect(feed, self.changed_block)
                 self.report["child_count"] = self.entity_count(feed, f"{self.tag}_child", self.size)
                 self.report["live_arrow_count"] = self.entity_count(feed, self.tag, 2 * self.size)
+                if hold_seconds:
+                    self.hold(feed, hold_seconds)
                 self.command(f"kill {self.selector(self.tag)}")
                 self.expect(feed, rf"Killed {2 * self.size} entities\b")
                 if int(successes) != self.size or self.report["success_count"] != self.size:
@@ -194,11 +212,16 @@ class ArrowWave:
 parser = argparse.ArgumentParser()
 parser.add_argument("--server", type=Path, required=True)
 parser.add_argument("--wine", type=Path)
-parser.add_argument("--world", type=Path, required=True, help="stopped test world to copy")
+source = parser.add_mutually_exclusive_group(required=True)
+source.add_argument("--world", type=Path, help="stopped test world to copy")
+source.add_argument("--empty-flat", action="store_true", help="generate an isolated flat world for a smoke test")
 parser.add_argument("--arena", nargs=3, type=int, metavar=("X","Y","Z"), default=(0,-59,0), help="arena centre at player foot height")
 parser.add_argument("--client", type=Path, required=True, help="built cmd/burst executable")
-parser.add_argument("--rpg", type=Path, required=True)
-parser.add_argument("--players", type=int, default=100)
+parser.add_argument("--rpg", type=Path, help="RPG Wasm plugin. Omit for a run without plugins")
+parser.add_argument("--full-pack", action="store_true", help="install all Sculith Vanilla modules")
+parser.add_argument("--players", type=int, default=100, help="Bedrock clients")
+parser.add_argument("--java-players", type=int, default=0, help="additional Java 26.3 viewers in the same arena")
+parser.add_argument("--hold-seconds", type=int, default=0, help="keep both groups of arrows alive for a timed window")
 parser.add_argument("--play", type=int, default=60)
 parser.add_argument("--pigs", type=int, default=0, help="load the pigs module and summon this many pigs (default 0)")
 parser.add_argument("--port", type=int, default=19132)
@@ -217,6 +240,18 @@ if args.distant_terrain and not args.required_pack:
     parser.error("--distant-terrain needs --required-pack")
 if not 2 <= args.players <= 250 or args.play < 4 or not 0 <= args.pigs <= 256:
     parser.error("players 2–250, play at least four seconds, pigs 0–256")
+if (args.rpg_smoke or args.encounter) and not args.rpg:
+    parser.error("--rpg-smoke and --encounter require --rpg")
+if args.java_players < 0 or args.players + args.java_players > 250:
+    parser.error("use at most 250 clients in total")
+if args.java_players and (not args.arrow_wave or args.required_pack or args.encounter):
+    parser.error("mixed load needs --arrow-wave and runs without --required-pack or --encounter")
+if args.hold_seconds and (
+    not args.arrow_wave or args.pigs or args.hold_seconds < 5 or args.hold_seconds + 3 > args.play * 0.6
+):
+    parser.error("hold at least 5 seconds, allow 3 seconds for checks after the wave, and use no pigs")
+if args.world and args.world.resolve() in args.output.resolve().parents:
+    parser.error("write reports outside the source world")
 cx, cy, cz = args.arena
 # Change the floor material. A new solid block at foot height can suffocate a mob.
 marker_x, marker_y, marker_z = cx + 3, cy - 1, cz + 4
@@ -230,11 +265,15 @@ out = args.output.resolve()
 out.parent.mkdir(parents=True, exist_ok=True)
 with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
     root = Path(tmp)
-    shutil.copytree(args.world.resolve(), root / "world")
+    if args.world:
+        if not (args.world / "level.dat").is_file():
+            parser.error("--world must point to a stopped playable test world")
+        shutil.copytree(args.world.resolve(strict=True), root / "world")
     (root / "plugins").mkdir()
-    shutil.copy2(args.rpg, root / "plugins/sculith-rpg.wasm")
+    if args.rpg:
+        shutil.copy2(args.rpg, root / "plugins/sculith-rpg.wasm")
     server_cmd = ([str(args.wine.resolve())] if args.wine else []) + [str(args.server.resolve())]
-    env = dict(os.environ, RUST_LOG="info", NO_COLOR="1", RUST_BACKTRACE="1")
+    env = dict(os.environ, RUST_LOG="info", NO_COLOR="1", RUST_BACKTRACE="1", SCULITH_NO_UPDATE="1")
     env["RUST_LOG"] += ",sculith::benchmark=trace"
     subprocess.run(server_cmd + ["--init-settings"], cwd=root, env=env, check=True, stdout=subprocess.DEVNULL, timeout=90)
     changes = {
@@ -248,6 +287,20 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
         ("networking.bedrock.compression","level"): str(args.compression_level),
         ("networking.lan_broadcast","enabled"): "false",
     }
+    if args.empty_flat:
+        changes[("world", "generator")] = '"flat"'
+    java = None
+    if args.java_players:
+        from mixed_viewers import JavaCohort
+        port = free_port()
+        changes.update({
+            ("networking.java", "enabled"): "true",
+            ("networking.java", "address"): f'"127.0.0.1:{port}"',
+            ("networking.java", "online_mode"): "false",
+            ("networking.java", "encryption"): "false",
+            ("networking.java.authentication", "enabled"): "false",
+        })
+        java = JavaCohort(port, args.java_players, args.arena, args.arrow_wave, args.play)
     pack_settings = {}
     pack_test_bytes = 2_304_000
     if args.required_pack:
@@ -273,9 +326,13 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
         write_engine_settings(properties, changes)
         with properties.open("a", encoding="utf-8") as config:
             config.write("spawn-mobs=false\nspawn-monsters=false\n")
-        if args.pigs:
-            enable_fixture_modules(root, "pigs")
+            if java:
+                config.write("view-distance=16\ntick-distance=4\n")
+        if args.full_pack or args.pigs:
+            enable_fixture_modules(root, "all" if args.full_pack else "pigs")
     else:
+        if args.full_pack or java or args.empty_flat:
+            raise RuntimeError("the selected mode requires server.properties with config-version=1")
         # The benchmark also compares older binaries with legacy TOML settings.
         cfg = root / "sculith.toml"
         if not cfg.exists():
@@ -289,10 +346,22 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
                 for key, value in pack_settings.items():
                     config.write(f"{key}={value}\n")
     log_path = out.with_suffix(".server.log")
+    profile = out.with_suffix(".ticks.tsv")
+    measure_world = bool(java or args.hold_seconds)
+    play_start_ns = None
+    if measure_world:
+        if profile.exists():
+            parser.error(f"use a fresh output path to preserve the previous profile: {profile}")
+        env.update(SCULITH_BENCH_TICK_PHASES="1", SCULITH_BENCH_TICK_PHASES_OUTPUT="tick-phases.tsv")
     ticks = BurstTicks()
     started = threading.Event()
     built = threading.Event()
     loaded = threading.Event()
+    if measure_world:
+        with args.server.open("rb") as binary:
+            server_digest = hashlib.file_digest(binary, "sha256").hexdigest()
+        with args.client.open("rb") as probe:
+            client_digest = hashlib.file_digest(probe, "sha256").hexdigest()
     phase = "setup"
     setup = {"server_content": None, "pig_summon_replies": 0}
     with log_path.open("w") as log:
@@ -427,9 +496,13 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
             if args.arrow_wave:
                 arrow_wave = ArrowWave(args.arrow_wave, args.arena, command, server, log_path, fin)
                 arrow_wave.stage()
+            if java:
+                java.join()
             time.sleep(1)
             phase = "join"
             wave_flags = ["-arrow-wave", str(args.arrow_wave)] if args.arrow_wave else []
+            if not args.rpg:
+                wave_flags.append("-movement-only")
             client=subprocess.Popen([str(args.client.resolve()),"-address",f"127.0.0.1:{args.port}","-players",str(args.players),
                 "-marker-x",str(marker_x),"-marker-y",str(marker_y),"-marker-z",str(marker_z),
                 "-output",str(out),"-play",f"{args.play}s"] + wave_flags + (["-encounter"] if args.encounter else []),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
@@ -443,11 +516,18 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
                         if line.strip() == "JOIN" or line.startswith("PLAY ") or line.strip() == "FINISHED":
                             marker = line.split()[0]
                             ticks.mark(marker, observed)
+                            if marker == "PLAY":
+                                play_start_ns = int(line.split()[1])
+                                if java:
+                                    java.start(play_start_ns)
                             counters[marker] = host_counters(server.pid, client.pid)
                         if line.startswith("PLAY "):
                             phase="play"
                             if arrow_wave:
-                                arrow_worker = threading.Thread(target=arrow_wave.run, args=(args.play, args.players))
+                                arrow_worker = threading.Thread(
+                                    target=arrow_wave.run,
+                                    args=(args.play, args.players + args.java_players, args.hold_seconds),
+                                )
                                 arrow_worker.start()
                         if arrow_wave and line.strip() == "FINISHED":
                             fin.set()
@@ -461,6 +541,8 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
             finally:
                 if client.poll() is None: client.kill(); client.wait()
                 fin.set()
+                if java:
+                    java.close()
                 if arrow_worker:
                     arrow_worker.join()
             if not out.exists():
@@ -477,7 +559,10 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
             if hasattr(os, "sched_getaffinity"):
                 report["cohost_cpu_affinity"] = sorted(os.sched_getaffinity(0))
             report["clients_and_server_on_same_host"]=True
-            report["world_preparation"]="World copy with one preparation client disconnected before the simultaneous start."
+            report["world_preparation"] = "fresh flat" if args.empty_flat else "copy"
+            report["rpg_loaded"] = bool(args.rpg)
+            report["play_start_unix_ns"] = play_start_ns
+            report["shared_players"] = args.players + args.java_players
             report["arena_centre"] = [cx, cy, cz]
             report["marker_y"] = marker_y
             report.update(setup)
@@ -508,11 +593,12 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
                 "everyone_saw_three_world_edits": report["viewers_receiving_three_markers"]==args.players,
                 "pig_summons_confirmed": setup["pig_summon_replies"] == args.pigs,
                 "expected_pig_viewers": report["viewers_receiving_pigs"] == (args.players if args.pigs else 0),
-                "everyone_received_rpg_reply": report["rpg_replies"]==args.players,
                 "tick_p95_within_50_ms_during_join_and_play": within_tick_budget(report["tick_phases"]),
                 "remote_motion_p95_within_150_ms_for_every_viewer": report["per_viewer_motion_p95"].get("max_ms",float("inf"))<=150,
                 "world_edits_p95_within_150_ms": report["world_block_to_visible_update"].get("p95_ms",float("inf"))<=150,
             }
+            if args.rpg:
+                report["checks"]["everyone_received_rpg_reply"] = report["rpg_replies"] == args.players
             if args.encounter:
                 report["checks"]["everyone_healed"]=report["rpg_heal_feedback"]["samples"]==args.players
                 report["checks"]["rpg_heal_p95_within_150_ms"]=report["rpg_heal_feedback"].get("p95_ms",float("inf"))<=150
@@ -543,17 +629,45 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
                 report["checks"]["arrow_wave_world_tick_within_50_ms"] = (
                     wave_verified and arrow_wave.report["world_tick_ns"] <= 50_000_000
                 )
+            if java:
+                peers = java.report(report.get("arrow_receipts", {}), play_start_ns)
+                report["java"] = peers
+                report["checks"]["everyone_java_connected_and_moving"] = peers["complete"] and peers["moving"]
+                report["checks"]["everyone_matched_cross_edition_arrows"] = peers["ids_match_bedrock"]
+            if measure_world:
+                stop_server(server)
+                reader.join(timeout=10)
+                report["server_sha256"] = server_digest
+                report["client_sha256"] = client_digest
+                report["hold_seconds"] = args.hold_seconds
+                report["source_kind"] = "fresh" if args.empty_flat else "copy"
+                try:
+                    if server.returncode != 0 or not wave_verified or play_start_ns is None:
+                        raise ValueError("server shutdown, command wave or start marker incomplete")
+                    shutil.copyfile(root / "tick-phases.tsv", profile)
+                    report["ticks_sha256"] = hashlib.sha256(profile.read_bytes()).hexdigest()
+                    windows = world_report(
+                        profile, report["arrow_wave"], play_start_ns, args.play,
+                        report["shared_players"], args.hold_seconds,
+                    )
+                    report["shared_world"] = windows
+                    report["checks"]["shared_world_tps_and_p95"] = all(v["passed"] for v in windows.values())
+                except (ValueError, OSError, KeyError) as exc:
+                    report["shared_world_error"] = str(exc)
+                    report["checks"]["shared_world_tps_and_p95"] = None
             report["all_budgets_met"]=all(report["checks"].values())
             out.write_text(json.dumps(report,indent=2)+"\n")
-            print(json.dumps({k:v for k,v in report.items() if k not in ("tick_windows","client_errors","arrow_receipts")},ensure_ascii=False), flush=True)
+            print(json.dumps({k:v for k,v in report.items() if k not in ("tick_windows","client_errors","arrow_receipts","java")},ensure_ascii=False), flush=True)
             functional_checks = [value for key, value in report["checks"].items()
                                  if key.startswith("everyone_") or key == "compression_threshold_negotiated"]
-            if result or not wave_verified or not all(functional_checks):
+            if result or not wave_verified or not all(functional_checks) or "shared_world_error" in report:
                 raise SystemExit(1)
             if args.require_budgets and not report["all_budgets_met"]:
                 raise SystemExit(2)
         finally:
             fin.set()
+            if java:
+                java.close()
             if builder is not None and builder.poll() is None:
                 builder.kill()
                 builder.wait()

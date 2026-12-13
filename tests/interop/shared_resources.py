@@ -99,7 +99,7 @@ class Fields:
 
 
 class Java:
-    def __init__(self, port, name="ResourceJava"):
+    def __init__(self, port, name="ResourceJava", *, view_distance=2):
         self.socket = socket.create_connection(("127.0.0.1", port), timeout=10)
         self.socket.settimeout(40)
         self.compression = None
@@ -111,7 +111,7 @@ class Java:
                 self.compression = data.vi()
             elif id_ == 2:
                 self.send(3)
-                self.send(0, string("en_us") + bytes([2, 0, 1, 127, 1, 0, 1, 0]))
+                self.send(0, string("en_us") + bytes([view_distance, 0, 1, 127, 1, 0, 1, 0]))
                 return
             else:
                 raise AssertionError(("login", id_, data.rest()))

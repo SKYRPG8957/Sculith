@@ -1,0 +1,118 @@
+"""Read the measured world's completion timestamps from Sculith's tick profile."""
+
+import csv
+from dataclasses import dataclass
+from pathlib import Path
+
+SECOND = 1_000_000_000
+TICK = SECOND // 20
+WINDOW = 100
+
+
+@dataclass(frozen=True)
+class WorldTick:
+    number: int
+    start_ns: int
+    end_ns: int
+    players: int
+    entities: int
+    coordinated: bool
+
+    @property
+    def work_ns(self):
+        return self.end_ns - self.start_ns
+
+
+def read_world(path, world):
+    """Align monotonic tick times to the profile's single Unix time anchor."""
+    ticks = []
+    with Path(path).open(encoding="utf-8", newline="") as stream:
+        rows = csv.reader(stream, delimiter="\t")
+        meta = next(rows, [])
+        if len(meta) != 5 or meta[:2] != ["meta", "1"]:
+            raise ValueError("missing v1 tick profile header")
+        if int(meta[3]) != 0:
+            raise ValueError(f"tick profiler dropped {meta[3]} records")
+        anchor = int(meta[2])
+        for row in rows:
+            if row[:2] != ["world", world]:
+                continue
+            if len(row) != 12 or row[11] not in ("0", "1"):
+                raise ValueError("unsupported world tick record")
+            ticks.append(WorldTick(
+                int(row[2]), anchor + int(row[3]), anchor + int(row[4]),
+                int(row[9]), int(row[10]), row[11] == "1",
+            ))
+    if not ticks:
+        raise ValueError("the command's world is absent from the tick profile")
+    return ticks
+
+
+def measure(ticks, start_ns, seconds, players, *, entities=None, wave_tick=None):
+    """Check every complete 100-tick window during the specified wall-clock interval."""
+    end_ns = start_ns + seconds * SECOND
+    if not ticks or ticks[0].end_ns > start_ns or ticks[-1].end_ns < end_ns:
+        raise ValueError("the profile does not span the whole measurement")
+    # Check both adjacent records too. Losing an edge tick must not shorten the test.
+    start = next(i for i, tick in enumerate(ticks) if tick.end_ns >= start_ns)
+    stop = next(i for i, tick in enumerate(ticks) if tick.end_ns >= end_ns)
+    selected = ticks[start:stop]
+    if len(selected) < WINDOW:
+        raise ValueError("fewer than 100 measured ticks")
+    for i in range(max(1, start), stop + 1):
+        prev, tick = ticks[i - 1], ticks[i]
+        if tick.number != prev.number + 1 or tick.end_ns <= prev.end_ns:
+            raise ValueError(f"missing or unordered tick before {tick.number}")
+    if any(t.players != players or t.work_ns < 0 for t in selected):
+        raise ValueError("player count changed or a tick has negative duration")
+    if entities is not None and any(t.entities != entities for t in selected):
+        raise ValueError("entity population changed during the hold")
+    if wave_tick is not None and not any(t.number == wave_tick for t in selected):
+        raise ValueError("the command block ran outside the measured interval")
+
+    durations = [t.work_ns for t in selected]
+    worst_ns, index = max(
+        (sorted(durations[i:i + WINDOW])[94], i)
+        for i in range(len(durations) - WINDOW + 1)
+    )
+    span = selected[-1].end_ns - selected[0].end_ns
+    numerator = (len(selected) - 1) * SECOND
+    rate_ok = numerator >= 20 * span
+    return {
+        "start_unix_ns": start_ns,
+        "duration_seconds": seconds,
+        "players": players,
+        "first_tick": selected[0].number,
+        "last_tick": selected[-1].number,
+        "completed_ticks": len(selected),
+        "completed_per_second": len(selected) / seconds,
+        "completion_span_ns": span,
+        "completion_tps": numerator / span,
+        "completion_delta_ns": span - (len(selected) - 1) * TICK,
+        "worst_100_p95_ms": worst_ns / 1e6,
+        "worst_window_first": selected[index].number,
+        "worst_window_last": selected[index + WINDOW - 1].number,
+        "maximum_ms": max(durations) / 1e6,
+        "ticks_above_50_ms": sum(x > TICK for x in durations),
+        "coordinated_ticks": sum(t.coordinated for t in selected),
+        "min_entities": min(t.entities for t in selected),
+        "max_entities": max(t.entities for t in selected),
+        "tps_passed": rate_ok,
+        "p95_passed": worst_ns <= TICK,
+        "passed": rate_ok and worst_ns <= TICK,
+    }
+
+
+def world_report(path, wave, start_ns, seconds, players, hold_seconds=0):
+    ticks = read_world(path, wave["world"])
+    result = {"play": measure(
+        ticks, start_ns, seconds, players, wave_tick=wave["command_block_tick"],
+    )}
+    if hold_seconds:
+        hold_start = wave["hold_start_unix_ns"]
+        if hold_start < start_ns or hold_start + hold_seconds * SECOND > start_ns + seconds * SECOND:
+            raise ValueError("hold interval fell outside play")
+        result["hold"] = measure(
+            ticks, hold_start, hold_seconds, players, entities=wave["live_arrow_count"],
+        )
+    return result

@@ -257,6 +257,45 @@ The server cadence trace measures server work. For release tests also record
 the shared world's completed ticks and work time. Mark real-client FPS
 separately. Repeat with the same world, client, CPU allocation and settings.
 
+### Shared Bedrock and Java load
+
+Run the driver with Python 3.11+ from the repository root. Use a copy of
+the same stopped flat world for each run. The driver stages one temporary
+server and gives it a loopback Java listener for the additional viewers.
+The Java 26.3 clients join before the Bedrock group and start moving at
+the Bedrock play marker. Each client sends movement at 20 Hz.
+
+```sh
+python3 tests/interop/bedrock_burst.py --server target/release/sculith \
+  --world /tmp/flat --client /tmp/travel-2259 --players 75 --java-players 25 \
+  --play 60 --arrow-wave 1024 --output /tmp/sculith-qa/base-1.json
+```
+
+Use a new output file for each run. Repeat with `--full-pack` for all
+Sculith Vanilla modules and separately with `--rpg /path/to/sculith_rpg.wasm`
+for a Wasm workload. Keep the pig count at zero in all three runs.
+Use `--play 112 --hold-seconds 60` to keep both groups of 1,024 arrows alive.
+In that mode the driver also checks the tagged population six times and the
+number of entities on every tick of the hold. Each Java viewer's sorted IDs
+must match the Bedrock viewers' common IDs. Missing IDs, duplicates, early
+disconnects and the wrong number of players in the measured world fail the run.
+
+The JSON report and its sibling `.ticks.tsv` file belong together.
+Recompute per-run results from the command block's world with the following
+command. Supply the JSON files for one server binary. Never mix profiling
+and non-profiling runs in a comparison.
+
+```sh
+python3 tests/interop/mixed_report.py /tmp/sculith-qa/*.json > /tmp/sculith-qa.csv
+```
+
+The first-to-last completion rate is the number of complete tick intervals
+divided by their duration. The gate requires at least 20 TPS and a P95 of at
+most 50 ms in every sliding window of 100 consecutive world ticks. The CSV
+keeps failed trials. Exit code 2 reports a timing miss. Inspect every trial
+and check player FPS separately on the official clients. For a quick protocol
+check, replace `--world` with `--empty-flat` and reduce the client count.
+
 ### Windows
 
 Run the following from the repository root in PowerShell with Python 3.11+
