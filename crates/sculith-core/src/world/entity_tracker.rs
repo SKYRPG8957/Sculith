@@ -53,7 +53,7 @@ use crate::entity::{Entity, EntityBase, bedrock_actor_spawn_packet, item::ItemEn
 use crate::net::ClientPlatform;
 use crate::net::bedrock::BedrockClient;
 use crate::net::chunk_sender::ChunkSender;
-use crate::net::java::JavaClient;
+use crate::net::java::{JavaClient, SharedJavaPackets};
 use crate::plugin::api::events::entity::entity_regain_health::EntityRegainHealthEvent;
 use crate::plugin::server::packet::{BedrockConnectionPacketSentEvent, PacketSentEvent};
 use crate::server::Server;
@@ -277,7 +277,7 @@ struct RegionalActorPackets {
 struct ArrowSpawnPackets {
     bedrock: OnceCell<Option<Bytes>>,
     java: Option<[Option<Bytes>; 2]>,
-    stationary_java: OnceCell<Option<Vec<Bytes>>>,
+    stationary_java: OnceCell<Option<SharedJavaPackets>>,
     java_metadata: OnceCell<Option<Bytes>>,
 }
 
@@ -456,7 +456,7 @@ fn in_tracking_range(
 /// Spawn data prepared while a restored livestock actor is still private.
 pub(super) struct RestoredMobSpawn {
     tracked: Arc<TrackedEntity>,
-    java: Vec<Bytes>,
+    java: SharedJavaPackets,
     bedrock: Bytes,
     position: Vector3<f64>,
     rotation: [f32; 4],
@@ -1250,7 +1250,7 @@ impl TrackedEntity {
     fn encode_restored_java_actor(
         actor: &dyn EntityBase,
         item: Option<&ItemEntity>,
-    ) -> Option<Vec<Bytes>> {
+    ) -> Option<SharedJavaPackets> {
         let base = actor.get_entity();
         let mut packets = vec![
             JavaClient::serialize_packet_for_version(
@@ -1283,7 +1283,7 @@ impl TrackedEntity {
             packets
                 .push(JavaClient::serialize_packet_for_version(&packet, CURRENT_MC_VERSION).ok()?);
         }
-        Some(packets)
+        Some(packets.into())
     }
 
     fn encode_restored_bedrock_actor(
@@ -1361,8 +1361,8 @@ impl TrackedEntity {
                         },
                         |mob| Some(&mob.java),
                     );
-                    let queued = packets
-                        .is_some_and(|packets| client.try_enqueue_current_packet_batch(packets));
+                    let queued =
+                        packets.is_some_and(|packets| client.try_enqueue_shared_packets(packets));
                     if queued {
                         java_recipients.insert(client.id, player.client.clone());
                     }
@@ -2650,9 +2650,9 @@ impl EntityTracker {
                         .get_or_init(|| {
                             TrackedEntity::encode_restored_java_actor(entity.as_ref(), None)
                         })
-                        .as_deref()?;
+                        .as_ref()?;
                     drop(native_free);
-                    client.try_enqueue_current_packet_batch(packets);
+                    client.try_enqueue_shared_packets(packets);
                     return Some(ArrowPairing::Complete);
                 }
                 let packets = cached.java.get_or_insert_with(|| {
@@ -3890,7 +3890,10 @@ mod tests {
                 spawn(&java, false, &mut cache),
                 Some(ArrowPairing::Complete)
             );
-            assert_eq!(cache.stationary_java.get(), Some(&Some(expected.clone())));
+            assert_eq!(
+                cache.stationary_java.get(),
+                Some(&Some(expected.clone().into()))
+            );
         }
         assert_eq!(
             client.pending_bytes.load(Relaxed) - before,

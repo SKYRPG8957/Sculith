@@ -109,6 +109,22 @@ pub(crate) struct PreparedOutgoingPacket {
     extras: Vec<Bytes>,
 }
 
+/// Already encoded for viewers on the current protocol without packet observers.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct SharedJavaPackets {
+    frames: Arc<[Bytes]>,
+    byte_len: usize,
+}
+
+impl From<Vec<Bytes>> for SharedJavaPackets {
+    fn from(frames: Vec<Bytes>) -> Self {
+        Self {
+            byte_len: frames.iter().map(Bytes::len).sum(),
+            frames: frames.into(),
+        }
+    }
+}
+
 /// The sending world's live handler map without retaining ownership of its server.
 pub(crate) struct PacketObserverHint<'a> {
     server: &'a Weak<Server>,
@@ -684,6 +700,22 @@ impl JavaClient {
             self.queue_extra_packets(extras);
         }
         queued
+    }
+
+    /// Keep actor creation and its metadata together even if a flush races the enqueue.
+    pub(crate) fn try_enqueue_shared_packets(&self, packets: &SharedJavaPackets) -> bool {
+        if self.close_token.is_cancelled() || self.version.load() != CURRENT_MC_VERSION {
+            return false;
+        }
+        let packet = match packets.frames.as_ref() {
+            [] => return true,
+            [single] => OutgoingPacket::normal(single.clone()),
+            _ => OutgoingPacket::Shared(packets.frames.clone()),
+        };
+        let Some(reserved) = self.reserve_bytes(packets.byte_len) else {
+            return false;
+        };
+        self.queue_outgoing(packet, reserved)
     }
 
     /// Reserve bytes for all current-version packets before queuing any of them.
@@ -1613,11 +1645,39 @@ mod tests {
     fn packet_test_frames(queue: &mut UnboundedReceiver<OutgoingPacket>) -> Vec<Bytes> {
         let mut frames = Vec::new();
         while let Ok(packet) = queue.try_recv() {
-            if let OutgoingPacket::Data { data, .. } = packet {
-                frames.push(data);
+            match packet {
+                OutgoingPacket::Data { data, .. } => frames.push(data),
+                OutgoingPacket::Shared(batch) => frames.extend(batch.iter().cloned()),
+                OutgoingPacket::Flush => {}
             }
         }
         frames
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shared_actor_packets_reserve_and_enqueue_as_one_unit()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = packet_test_server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (player, mut queue) = packet_test_viewer(&server, &world, 1)?;
+        let client = player.client.java().ok_or("missing viewer")?;
+        drop(packet_test_frames(&mut queue));
+        let before = client.pending_bytes.load(Ordering::Relaxed);
+        let frames = vec![Bytes::from_static(&[1, 2]), Bytes::from_static(&[3])];
+        let batch = SharedJavaPackets::from(frames.clone());
+        assert!(client.try_enqueue_shared_packets(&batch));
+        assert_eq!(queue.len(), 1);
+        assert_eq!(client.pending_bytes.load(Ordering::Relaxed), before + 3);
+        assert_eq!(packet_test_frames(&mut queue), frames);
+
+        // A closed writer must release only the new reservation.
+        drop(queue);
+        assert!(!client.try_enqueue_shared_packets(&batch));
+        assert_eq!(client.pending_bytes.load(Ordering::Relaxed), before + 3);
+        assert!(client.is_closed());
+        server.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1825,12 +1885,10 @@ mod tests {
             server.tick();
             for queue in &mut queues {
                 let mut clock_packets = Vec::new();
-                while let Ok(packet) = queue.try_recv() {
-                    if let OutgoingPacket::Data { data, .. } = packet {
-                        let mut payload = data.as_ref();
-                        if payload.get_var_int()?.0 == CUpdateTime::to_id(CURRENT_MC_VERSION) {
-                            clock_packets.push((payload.get_i64_be()?, payload.get_var_int()?.0));
-                        }
+                for data in packet_test_frames(queue) {
+                    let mut payload = data.as_ref();
+                    if payload.get_var_int()?.0 == CUpdateTime::to_id(CURRENT_MC_VERSION) {
+                        clock_packets.push((payload.get_i64_be()?, payload.get_var_int()?.0));
                     }
                 }
                 updates.push(clock_packets);

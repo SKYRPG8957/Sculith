@@ -73,6 +73,8 @@ pub enum OutgoingPacket {
         data: Bytes,
         completion: Option<Completion>,
     },
+    /// One queue entry per viewer, with a separate wire frame per packet.
+    Shared(Arc<[Bytes]>),
     /// End-of-tick barrier (`Connection.flushChannel`).
     Flush,
 }
@@ -107,6 +109,13 @@ impl OutgoingPacket {
     fn ingest(self, flush_request: &mut FlushRequest, packets: &mut VecDeque<FramePacket>) {
         match self {
             Self::Flush => *flush_request = flush_request.merge(FlushRequest::Always),
+            Self::Shared(batch) => {
+                *flush_request = flush_request.merge(FlushRequest::IfNotSuspended);
+                packets.extend(batch.iter().cloned().map(|data| FramePacket {
+                    data,
+                    completion: None,
+                }));
+            }
             Self::Data { data, completion } => {
                 *flush_request = flush_request.merge(match completion {
                     Some(Completion::Flushed(_)) => FlushRequest::Always,
@@ -339,7 +348,7 @@ fn drain_until_barrier(
     let mut disconnected = false;
     match first {
         OutgoingPacket::Flush => flush_request = FlushRequest::Always,
-        data @ OutgoingPacket::Data { .. } => {
+        data @ (OutgoingPacket::Data { .. } | OutgoingPacket::Shared(_)) => {
             data.ingest(&mut flush_request, &mut packets);
             loop {
                 match packet_receiver.try_recv() {
@@ -798,6 +807,45 @@ mod tests {
         .ok_or("large frame write failed")?;
         assert_eq!(state.frame_buffer.capacity(), 0);
         assert_eq!(ctx.pending_bytes.load(Ordering::Relaxed), 0);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn shared_packets_keep_frame_boundaries_and_flush_order()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        let batch = Arc::from([Bytes::from_static(&[1, 2]), Bytes::from_static(&[3])]);
+        tx.send(OutgoingPacket::Shared(batch))?;
+        tx.send(packet(4))?;
+        tx.send(OutgoingPacket::Flush)?;
+        tx.send(packet(5))?;
+        let (flush, frames, disconnected) = drain_until_barrier(rx.try_recv()?, &mut rx);
+        assert!(flush == FlushRequest::Always);
+        assert!(!disconnected);
+        assert_eq!(rx.len(), 1);
+        let writes = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let writer = TCPNetworkEncoder::new(RecordingWriter {
+            writes: writes.clone(),
+            flushes: Arc::new(AtomicUsize::new(0)),
+        });
+        let ctx = WriterCtx {
+            close_token: CancellationToken::new(),
+            suspend_flushing: Arc::new(AtomicBool::new(true)),
+            pending_bytes: Arc::new(AtomicUsize::new(5)),
+            id: 0,
+            reuse_terrain_frames: false,
+        };
+        let mut state = FlushState::new();
+        write_queued_frames(writer, frames, &mut state, &ctx)
+            .await
+            .ok_or("shared frame write failed")?;
+        assert_eq!(ctx.pending_bytes.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            *writes
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            [2, 1, 2, 1, 3, 1, 4]
+        );
         Ok(())
     }
 
