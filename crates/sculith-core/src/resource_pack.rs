@@ -129,6 +129,40 @@ fn validate_external_java(
     Ok(())
 }
 
+async fn filter_optional_packs(
+    bedrock: &mut sculith_config::resource_pack::BedrockResourcePackConfig,
+) -> io::Result<()> {
+    if bedrock.enabled && !bedrock.force && !bedrock.packs.is_empty() {
+        // Pack info, downloads, and the stack must use the same offer list.
+        let mut packs = std::mem::take(&mut bedrock.packs);
+        bedrock.packs = tokio::task::spawn_blocking(move || {
+            packs.retain_mut(|pack| {
+                if !pack.download_url.is_empty() {
+                    return true;
+                }
+                match open_local_bedrock_pack(pack) {
+                    Ok((path, _)) => {
+                        // Do not substitute another fallback after the offer is made.
+                        pack.path = Some(path);
+                        true
+                    }
+                    Err(error) => {
+                        tracing::warn!(
+                            pack_id = %pack.uuid, version = %pack.version, %error,
+                            "Skipping unavailable optional Bedrock resource pack"
+                        );
+                        false
+                    }
+                }
+            });
+            packs
+        })
+        .await
+        .map_err(io::Error::other)?;
+    }
+    Ok(())
+}
+
 /// Prepare Bedrock offers and compile shared packs before listeners or worlds are opened.
 ///
 /// # Errors
@@ -138,35 +172,7 @@ pub async fn prepare(
     config: &mut AdvancedConfiguration,
 ) -> io::Result<Option<Arc<SharedResources>>> {
     let Some(shared) = config.resource_pack.shared.clone() else {
-        let bedrock = &mut config.resource_pack.bedrock;
-        if bedrock.enabled && !bedrock.force && !bedrock.packs.is_empty() {
-            // Pack info, downloads, and the stack must use the same offer list.
-            let mut packs = std::mem::take(&mut bedrock.packs);
-            bedrock.packs = tokio::task::spawn_blocking(move || {
-                packs.retain_mut(|pack| {
-                    if !pack.download_url.is_empty() {
-                        return true;
-                    }
-                    match open_local_bedrock_pack(pack) {
-                        Ok((path, _)) => {
-                            // Do not substitute another fallback after the offer is made.
-                            pack.path = Some(path);
-                            true
-                        }
-                        Err(error) => {
-                            tracing::warn!(
-                                pack_id = %pack.uuid, version = %pack.version, %error,
-                                "Skipping unavailable optional Bedrock resource pack"
-                            );
-                            false
-                        }
-                    }
-                });
-                packs
-            })
-            .await
-            .map_err(io::Error::other)?;
-        }
+        filter_optional_packs(&mut config.resource_pack.bedrock).await?;
         return Ok(None);
     };
     if config.resource_pack.bedrock.enabled {

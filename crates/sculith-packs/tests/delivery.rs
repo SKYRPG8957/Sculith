@@ -138,7 +138,10 @@ fn encrypted_bedrock_revision_round_trips_without_changing_source() -> Result<()
     }])?;
     let changed = edit.compile_for_delivery(Some(&reopened))?;
     assert_ne!(pack.bedrock_id, changed.bedrock_id);
-    assert!(pack.bedrock_content_key() != changed.bedrock_content_key());
+    ensure!(
+        pack.bedrock_content_key() != changed.bedrock_content_key(),
+        "content key did not rotate"
+    );
     let other = BedrockEncryption::open_or_create(&dir.path().join("other.key"))?;
     let different = input.compile_for_delivery(Some(&other))?;
     assert_ne!(pack.bedrock_id, different.bedrock_id);
