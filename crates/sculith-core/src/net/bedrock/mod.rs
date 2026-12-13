@@ -95,8 +95,8 @@ use self::nethernet::NetherNetSession;
 use crate::{
     entity::player::Player,
     net::{
-        ChunkSender, DisconnectReason, MAX_PENDING_BYTES, PacketHandlerResult, PacketRateLimiter,
-        TERRAIN_QUEUE_BYTES,
+        ChunkSender, DisconnectReason, MAX_PENDING_BYTES, PacketHandlerResult, PacketObserverHint,
+        PacketRateLimiter, TERRAIN_QUEUE_BYTES,
         chunk_sender::{ChunkSendOutcome, DeliveryFailure, terrain_trace_start},
         decrement_pending_bytes, try_reserve_pending_bytes,
     },
@@ -1872,6 +1872,30 @@ impl BedrockClient {
         self.queue_play_translation(translated) && has_spawn
     }
 
+    pub(crate) fn packet_observer_hint(&self) -> Option<PacketObserverHint<'_>> {
+        PacketObserverHint::capture(&self.server)
+    }
+
+    pub(crate) fn try_enqueue_broadcast(
+        &self,
+        packet: Bytes,
+        hint: Option<&PacketObserverHint<'_>>,
+    ) -> bool {
+        // A stale audience may contain a player that already changed worlds.
+        // Only bypass hooks for a live owner with the same current handler map.
+        if self.is_current_protocol()
+            && let Some(hint) = hint
+            && self.player.load().as_deref().is_some_and(|player| {
+                let world = player.living_entity.entity.world.load();
+                world.server.strong_count() != 0
+                    && hint.has_packet_observers(&world.server) == Some(false)
+            })
+        {
+            return self.queue_translated_packet(packet, Vec::new());
+        }
+        self.try_enqueue_packet_data(packet)
+    }
+
     /// `false` when the packet was dropped instead of queued.
     pub fn try_enqueue_packet_data(&self, packet_data: Bytes) -> bool {
         self.try_enqueue_packet_data_inner(packet_data, true)
@@ -2578,6 +2602,75 @@ impl BedrockClient {
 mod tests {
     use super::*;
     use sculith_protocol::bedrock::client::biome_definition_list::CBiomeDefinitionList;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn broadcasts_follow_the_receiving_players_packet_handlers()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::plugin::{BoxFuture, EventHandler, EventPriority};
+        use sculith_protocol::bedrock::client::set_time::CSetTime;
+
+        struct CancelTime;
+        impl EventHandler<PacketSentEvent> for CancelTime {
+            fn handle_blocking<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a mut PacketSentEvent,
+            ) -> BoxFuture<'a, ()> {
+                Box::pin(async move {
+                    if event.packet_id == sculith_data::bedrock_packet::SET_TIME {
+                        event.cancelled = true;
+                    }
+                })
+            }
+        }
+
+        let a = tempfile::tempdir()?;
+        let b = tempfile::tempdir()?;
+        let (source, world, player, first) = play_input_session(&a).await;
+        let (destination, next, moved, later) = play_input_session(&b).await;
+        first.set_player(player.clone());
+        later.set_player(moved.clone());
+        // The source still holds the old audience during a transfer.
+        world.players.store(Arc::new(vec![player, moved]));
+        let mut first_queue = first
+            .outgoing_packet_queue_recv
+            .lock()
+            .await
+            .take()
+            .ok_or("missing first queue")?;
+        let mut later_queue = later
+            .outgoing_packet_queue_recv
+            .lock()
+            .await
+            .take()
+            .ok_or("missing later queue")?;
+        let time = CSetTime::new(1234);
+        let encoded = first.serialize_packet(&time)?;
+        let drain = |queue: &mut UnboundedReceiver<OutgoingPacket>| {
+            std::iter::from_fn(|| queue.try_recv().ok())
+                .map(|packet| packet.data)
+                .collect::<Vec<_>>()
+        };
+        drop(drain(&mut first_queue));
+        drop(drain(&mut later_queue));
+        world.broadcast_bedrock_all(&time);
+        assert_eq!(drain(&mut first_queue), std::slice::from_ref(&encoded));
+        assert_eq!(drain(&mut later_queue), std::slice::from_ref(&encoded));
+
+        destination
+            .plugin_manager
+            .register(Arc::new(CancelTime), EventPriority::Normal, true);
+        world.broadcast_bedrock_all(&time);
+        assert_eq!(drain(&mut first_queue), [encoded]);
+        assert!(drain(&mut later_queue).is_empty());
+        world.players.store(Arc::default());
+        next.players.store(Arc::default());
+        first.clear_player();
+        later.clear_player();
+        source.shutdown().await;
+        destination.shutdown().await;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn spawn_observer_lookup_checks_server_identity_and_current_handlers()

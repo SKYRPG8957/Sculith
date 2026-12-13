@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicI32, AtomicUsize, Ordering};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use std::{
     io::Write,
-    sync::{Arc, Weak},
+    sync::Arc,
 };
 
 use bytes::Bytes;
@@ -81,13 +81,12 @@ use pending::PendingConnection;
 use crate::entity::player::Player;
 use crate::net::chunk_sender::{ChunkSendOutcome, DeliveryFailure};
 use crate::net::{
-    ClientPlatform, GameProfile, MAX_PENDING_BYTES, PacketRateLimiter, PlayerConfig,
-    TERRAIN_QUEUE_BYTES, decrement_pending_bytes, try_reserve_pending_bytes,
+    ClientPlatform, GameProfile, MAX_PENDING_BYTES, PacketObserverHint, PacketRateLimiter,
+    PlayerConfig, TERRAIN_QUEUE_BYTES, decrement_pending_bytes, try_reserve_pending_bytes,
 };
 use crate::plugin::api::events::world::chunk_send::ChunkSend;
 use crate::plugin::player::player_custom_payload::PlayerCustomPayloadEvent;
 use crate::plugin::server::packet::PacketSentEvent;
-use crate::plugin::{HandlerMap, Payload};
 use crate::{
     error::SculithError,
     server::{
@@ -122,28 +121,6 @@ impl From<Vec<Bytes>> for SharedJavaPackets {
             byte_len: frames.iter().map(Bytes::len).sum(),
             frames: frames.into(),
         }
-    }
-}
-
-/// The sending world's live handler map without retaining ownership of its server.
-pub(crate) struct PacketObserverHint<'a> {
-    server: &'a Weak<Server>,
-    handlers: Arc<ArcSwap<HandlerMap>>,
-}
-
-impl<'a> PacketObserverHint<'a> {
-    pub(crate) fn capture(server: &'a Weak<Server>) -> Option<Self> {
-        let handlers = Arc::clone(&server.upgrade()?.plugin_manager.handlers);
-        Some(Self { server, handlers })
-    }
-
-    fn has_packet_observers(&self, server: &Weak<Server>) -> Option<bool> {
-        Weak::ptr_eq(self.server, server).then(|| {
-            self.handlers
-                .load()
-                .get(PacketSentEvent::get_name_static())
-                .is_some_and(|handlers| !handlers.is_empty())
-        })
     }
 }
 

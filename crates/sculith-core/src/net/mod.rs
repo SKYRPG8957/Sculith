@@ -1,6 +1,7 @@
 use crate::{
     entity::player::{ChatMode, Player},
     net::{bedrock::BedrockClient, java::JavaClient},
+    plugin::{HandlerMap, Payload, server::packet::PacketSentEvent},
     server::Server,
 };
 use arc_swap::ArcSwap;
@@ -10,7 +11,7 @@ use std::{
     net::SocketAddr,
     num::NonZero,
     sync::{
-        Arc,
+        Arc, Weak,
         atomic::{AtomicUsize, Ordering},
     },
 };
@@ -41,6 +42,28 @@ pub use packet_limiter::PacketRateLimiter;
 pub mod management;
 mod proxy;
 pub mod query;
+
+/// The sending world's live handler map without retaining ownership of its server.
+pub(crate) struct PacketObserverHint<'a> {
+    server: &'a Weak<Server>,
+    handlers: Arc<ArcSwap<HandlerMap>>,
+}
+
+impl<'a> PacketObserverHint<'a> {
+    pub(crate) fn capture(server: &'a Weak<Server>) -> Option<Self> {
+        let handlers = Arc::clone(&server.upgrade()?.plugin_manager.handlers);
+        Some(Self { server, handlers })
+    }
+
+    fn has_packet_observers(&self, server: &Weak<Server>) -> Option<bool> {
+        Weak::ptr_eq(self.server, server).then(|| {
+            self.handlers
+                .load()
+                .get(PacketSentEvent::get_name_static())
+                .is_some_and(|handlers| !handlers.is_empty())
+        })
+    }
+}
 
 #[derive(Deserialize, Debug)]
 pub struct GameProfile {

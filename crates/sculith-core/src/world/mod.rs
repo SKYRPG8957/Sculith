@@ -94,14 +94,11 @@ use crate::{
     },
     error::SculithError,
     net::{
-        ClientPlatform,
-        bedrock::BedrockClient,
-        java::{JavaClient, PacketObserverHint},
+        ClientPlatform, PacketObserverHint, bedrock::BedrockClient, java::JavaClient,
     },
     plugin::{
         block::block_break::BlockBreakEvent,
         player::{player_join::PlayerJoinEvent, player_leave::PlayerLeaveEvent},
-        server::packet::{BedrockConnectionPacketSentEvent, PacketSentEvent},
     },
     server::{Server, TickDeadline, player_commands::PlayerCommands},
 };
@@ -1525,29 +1522,18 @@ impl World {
         let Some(first) = recipients.peek() else {
             return;
         };
-        let server = server.and_then(Weak::upgrade);
-        let has_play_observers = observe
-            && server.as_ref().map_or_else(
-                || first.observes_play_packets(),
-                |s| first.observes_play_packets_with_server(Some(s)),
-            );
-        let fast_server = (!observe || !has_play_observers)
-            .then_some(server.as_deref())
-            .flatten()
-            .filter(|s| {
-                !s.plugin_manager.has_handlers::<PacketSentEvent>()
-                    && !s
-                        .plugin_manager
-                        .has_handlers::<BedrockConnectionPacketSentEvent>()
-            });
+        let observers = if observe {
+            server
+                .and_then(PacketObserverHint::capture)
+                .or_else(|| first.packet_observer_hint())
+        } else {
+            None
+        };
         match first.serialize_packet(packet) {
             Ok(bytes) => {
-                // Translation and packet events still run separately for each recipient.
                 for recipient in recipients {
-                    if fast_server.is_some_and(|s| recipient.belongs_to_server(s)) {
-                        recipient.try_enqueue_play_packet_unobserved(bytes.clone());
-                    } else if observe && has_play_observers {
-                        recipient.try_enqueue_packet(bytes.clone());
+                    if observe {
+                        recipient.try_enqueue_broadcast(bytes.clone(), observers.as_ref());
                     } else {
                         recipient.try_enqueue_packet_data_unobserved(bytes.clone());
                     }
