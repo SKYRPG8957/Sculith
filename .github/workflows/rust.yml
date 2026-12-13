@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      verify_candidate:
+        description: Run the release build, repeated mixed load and Windows verification without uploads
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -52,6 +57,7 @@ jobs:
           cd protocol-2259
           go test -mod=readonly ../cmd/burst
       - run: python3 -m unittest discover -s tests/interop -p test_world_ticks.py
+      - run: python3 -m unittest discover -s tests/interop -p test_mixed_series.py
       - name: Check shared Java and Bedrock arrow receipts on a temporary server
         timeout-minutes: 6
         run: |
@@ -81,3 +87,128 @@ jobs:
       - run: python3 tests/interop/player_links.py target/debug/sculith
       - run: python3 tests/interop/world_guard.py target/debug/sculith
       - run: python3 tests/interop/native_world.py target/debug/sculith target/debug/libsculith_interop_connections.so
+
+  # Explicit candidate checks only. Regular pushes and PRs use the short smoke test.
+  candidate:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.verify_candidate) ||
+      (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'test(release): verify candidate '))
+    runs-on: ubuntu-latest
+    timeout-minutes: 165
+    env:
+      CARGO_BUILD_JOBS: 2
+      SCULITH_NO_UPDATE: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.100.0
+        with:
+          targets: wasm32-wasip2
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: candidate
+          cache-on-failure: true
+          workspaces: |
+            .
+            examples/sculith-rpg
+            tests/interop/plugin
+            examples/bedrock-intro/plugin
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: tests/interop/bedrock/go.mod
+          cache-dependency-path: |
+            tests/interop/bedrock/go.sum
+            tests/interop/bedrock/protocol-2259/go.work.sum
+      - name: Build the server and test plugins from the same revision
+        run: |
+          cargo build --release --locked -p sculith -p sculith-interop-connections
+          test "$(target/release/sculith --build-revision)" = "$GITHUB_SHA"
+          cargo build --release --locked --target wasm32-wasip2 --manifest-path tests/interop/plugin/Cargo.toml
+          cargo build --release --locked --target wasm32-wasip2 --manifest-path examples/sculith-rpg/Cargo.toml
+          cargo build --release --locked --target wasm32-wasip2 --manifest-path examples/bedrock-intro/plugin/Cargo.toml
+          sha256sum target/release/sculith target/release/libsculith_interop_connections.so \
+            examples/sculith-rpg/target/wasm32-wasip2/release/sculith_rpg.wasm \
+            examples/bedrock-intro/plugin/target/wasm32-wasip2/release/sculith_intro.wasm \
+            tests/interop/plugin/target/wasm32-wasip2/release/sculith_wasm_audio_probe.wasm
+      - name: Build both Bedrock probes and the 2259 load client
+        working-directory: tests/interop/bedrock
+        run: |
+          go build -mod=readonly -o "$RUNNER_TEMP/probe-2225" .
+          go build -mod=readonly -o "$RUNNER_TEMP/travel-2225" ./cmd/burst
+          cd protocol-2259
+          go build -mod=readonly -o "$RUNNER_TEMP/probe-2259" ..
+          go build -mod=readonly -o "$RUNNER_TEMP/bedrock-burst" ../cmd/burst
+      - name: Create one stopped world for all runs
+        id: fixture
+        run: |
+          python3 tests/interop/prepare_flat.py target/release/sculith "$RUNNER_TEMP/flat" || {
+            tail -n 40 "$RUNNER_TEMP/flat/prepare.log"
+            exit 1
+          }
+      - name: Run six waves and three sustained loads per profile
+        timeout-minutes: 90
+        run: |
+          nproc
+          lscpu | grep -E 'Model name|Thread|Socket|Core'
+          python3 tests/interop/mixed_series.py --server target/release/sculith \
+            --world "$RUNNER_TEMP/flat/world" --client "$RUNNER_TEMP/bedrock-burst" \
+            --rpg examples/sculith-rpg/target/wasm32-wasip2/release/sculith_rpg.wasm \
+            --output "$RUNNER_TEMP/mixed-series" --rounds 6 --holds 3
+      - name: Check native world saves, reconnection and the shared resource pack
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        timeout-minutes: 16
+        run: |
+          server=target/release/sculith
+          native=target/release/libsculith_interop_connections.so
+          wasm=tests/interop/plugin/target/wasm32-wasip2/release/sculith_wasm_audio_probe.wasm
+          world="$RUNNER_TEMP/flat/world"
+          failure=0
+          python3 tests/interop/content_pack.py "$server" || failure=1
+          python3 tests/interop/native_world.py "$server" "$native" || failure=1
+          python3 tests/interop/player_links.py "$server" || failure=1
+          python3 tests/interop/world_guard.py "$server" || failure=1
+          for protocol in 2225 2259; do
+            probe="$RUNNER_TEMP/probe-$protocol"
+            echo "Bedrock $protocol and Java 777"
+            python3 tests/interop/player_reconnect.py "$server" "$native" "$probe" \
+              --revision "$GITHUB_SHA" --world "$world" --sha256 "$(sha256sum "$server" | cut -d ' ' -f1)" \
+              --connections-sha256 "$(sha256sum "$native" | cut -d ' ' -f1)" || failure=1
+            python3 tests/interop/shared_resources.py "$server" "$probe" --world "$world" \
+              --dialog-replies --forms --packet-edits --plugin "$wasm" || failure=1
+          done
+          exit "$failure"
+      - name: Grant OP during play, reconnect and restore after a restart
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        timeout-minutes: 12
+        run: |
+          intro=examples/bedrock-intro/plugin/target/wasm32-wasip2/release/sculith_intro.wasm
+          failure=0
+          for protocol in 2225 2259; do
+            for flags in '' '--full-pack'; do
+              echo "Bedrock $protocol $flags"
+              python3 tests/interop/operator_intro.py target/release/sculith "$RUNNER_TEMP/probe-$protocol" \
+                "$intro" --world "$RUNNER_TEMP/flat/world" $flags || failure=1
+            done
+          done
+          exit "$failure"
+
+      - name: Follow both Bedrock clients across positive and negative chunk boundaries
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        timeout-minutes: 35
+        run: |
+          failure=0
+          for client in travel-2225 bedrock-burst; do
+            echo "Flight using $client"
+            python3 tests/interop/paired_travel.py target/release/sculith "$RUNNER_TEMP/$client" \
+              --world "$RUNNER_TEMP/flat/world" || failure=1
+          done
+          exit "$failure"
+
+  windows:
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.verify_candidate) ||
+      (github.event_name == 'push' && startsWith(github.event.head_commit.message, 'test(release): verify candidate '))
+    uses: ./.github/workflows/package-windows.yml
+    with:
+      verify_only: true
