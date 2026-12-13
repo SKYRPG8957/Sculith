@@ -11,10 +11,30 @@ use std::{
 
 use tokio::{sync::mpsc::error::SendError, task::coop};
 
+#[derive(Clone, Copy)]
+struct MotionBatch {
+    room: usize,
+    own_id: Option<u64>,
+}
+
 struct State<T> {
     frames: VecDeque<T>,
     closed: bool,
     reader: Option<Waker>,
+    motion: Option<MotionBatch>,
+}
+
+impl<T> State<T> {
+    fn drain(&mut self, out: &mut Vec<T>, limit: usize) -> (usize, Option<Waker>) {
+        let n = self.frames.len().min(limit);
+        out.extend(self.frames.drain(..n));
+        // Release space for exceptional spawn bursts before disconnect.
+        if self.frames.is_empty() && self.frames.capacity() > 4 * super::MAX_BATCH_PACKETS {
+            self.frames = VecDeque::new();
+        }
+        self.motion = None;
+        (n, self.reader.take())
+    }
 }
 
 struct Shared<T> {
@@ -45,20 +65,36 @@ pub(super) fn channel<T>() -> (PacketSender<T>, PacketReceiver<T>) {
             frames: VecDeque::new(),
             closed: false,
             reader: None,
+            motion: None,
         }),
     });
     (PacketSender(Arc::clone(&shared)), PacketReceiver(shared))
 }
 
 impl<T> PacketSender<T> {
+    #[cfg(test)]
     pub(super) fn send(&self, packet: T) -> Result<(), SendError<T>> {
+        self.send_classified(packet, |_, _| false)
+    }
+
+    pub(super) fn send_classified(
+        &self,
+        packet: T,
+        ordinary: impl FnOnce(&T, Option<u64>) -> bool,
+    ) -> Result<(), SendError<T>> {
         let wake = {
             let mut state = self.0.lock();
             if state.closed {
                 return Err(SendError(packet));
             }
+            // The receiver already has a timer for this batch. Keep a parked
+            // writer asleep only for poses that fit before its existing deadline.
+            let gathering = state.reader.is_some()
+                && state.motion.is_some_and(|batch| {
+                    state.frames.len() + 1 < batch.room && ordinary(&packet, batch.own_id)
+                });
             state.frames.push_back(packet);
-            state.reader.take()
+            if gathering { None } else { state.reader.take() }
         };
         if let Some(reader) = wake {
             reader.wake();
@@ -96,12 +132,38 @@ impl<T> PacketReceiver<T> {
     }
 
     pub(super) async fn recv_many(&mut self, out: &mut Vec<T>, limit: usize) -> usize {
+        self.receive(out, limit, None).await
+    }
+
+    pub(super) async fn recv_motion(
+        &mut self,
+        out: &mut Vec<T>,
+        room: usize,
+        own_id: Option<u64>,
+    ) -> usize {
+        self.receive(out, room, Some(MotionBatch { room, own_id }))
+            .await
+    }
+
+    /// Collect frames accumulated by the deadline, even if the receive future
+    /// lost the select. A new receive must never inherit the old wake policy.
+    pub(super) fn finish_motion(&mut self, out: &mut Vec<T>, room: usize) {
+        let (_, old) = self.0.lock().drain(out, room);
+        drop(old);
+    }
+
+    async fn receive(
+        &mut self,
+        out: &mut Vec<T>,
+        limit: usize,
+        motion: Option<MotionBatch>,
+    ) -> usize {
         // Register under the same lock the sender uses to append. A cancelled
         // select branch consumes no frames. Another task may poll next.
         coop::cooperative(poll_fn(|cx| {
             let mut state = self.0.lock();
-            let n = state.frames.len().min(limit);
-            if n == 0 && limit != 0 && !state.closed {
+            if state.frames.is_empty() && limit != 0 && !state.closed {
+                state.motion = motion;
                 if state
                     .reader
                     .as_ref()
@@ -113,11 +175,9 @@ impl<T> PacketReceiver<T> {
                 }
                 return Poll::Pending;
             }
-            out.extend(state.frames.drain(..n));
-            // Release the space for exceptional spawn bursts before disconnect.
-            if state.frames.is_empty() && state.frames.capacity() > 4 * super::MAX_BATCH_PACKETS {
-                state.frames = VecDeque::new();
-            }
+            let (n, old) = state.drain(out, limit);
+            drop(state);
+            drop(old);
             Poll::Ready(n)
         }))
         .await
@@ -158,7 +218,18 @@ impl<T> Drop for PacketReceiver<T> {
 mod tests {
     use super::channel;
     use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::task::Wake;
     use std::time::Duration;
+
+    #[derive(Default)]
+    struct Counter(AtomicUsize);
+
+    impl Wake for Counter {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
 
     #[tokio::test]
     async fn closed_queue_drains_in_order_and_rejects_new_frames()
@@ -212,16 +283,8 @@ mod tests {
     #[test]
     fn a_burst_wakes_only_the_latest_parked_reader() -> Result<(), Box<dyn std::error::Error>> {
         use std::pin::pin;
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        use std::task::{Context, Wake, Waker};
+        use std::task::{Context, Waker};
 
-        #[derive(Default)]
-        struct Counter(AtomicUsize);
-        impl Wake for Counter {
-            fn wake(self: Arc<Self>) {
-                self.0.fetch_add(1, Ordering::Relaxed);
-            }
-        }
         let (tx, mut rx) = channel();
         let mut out = Vec::new();
         let first = Arc::new(Counter::default());
@@ -240,6 +303,61 @@ mod tests {
         assert_eq!(first.0.load(Ordering::Relaxed), 0);
         assert_eq!(current.0.load(Ordering::Relaxed), 1);
         assert_eq!(rx.len(), 128);
+        Ok(())
+    }
+
+    #[test]
+    fn motion_wakes_at_capacity_on_urgent_frames_and_after_a_cancelled_wait()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::pin::pin;
+        use std::task::{Context, Poll, Waker};
+
+        let (tx, mut rx) = channel();
+        let counter = Arc::new(Counter::default());
+        let waker = Waker::from(counter.clone());
+        let mut cx = Context::from_waker(&waker);
+        let mut out = Vec::new();
+        let remote = |id: &u64, own| Some(*id) != own;
+        {
+            let mut wait = pin!(rx.recv_motion(&mut out, 4, Some(9)));
+            assert!(wait.as_mut().poll(&mut cx).is_pending());
+            for id in 1..4 {
+                tx.send_classified(id, remote)?;
+            }
+            assert_eq!(counter.0.load(Ordering::Relaxed), 0);
+            tx.send_classified(4, remote)?;
+            assert_eq!(counter.0.load(Ordering::Relaxed), 1);
+            assert_eq!(wait.as_mut().poll(&mut cx), Poll::Ready(4));
+        }
+        {
+            let mut wait = pin!(rx.recv_motion(&mut out, 4, Some(9)));
+            assert!(wait.as_mut().poll(&mut cx).is_pending());
+            tx.send_classified(5, remote)?;
+            tx.send_classified(9, remote)?;
+            assert_eq!(counter.0.load(Ordering::Relaxed), 2);
+            assert_eq!(wait.as_mut().poll(&mut cx), Poll::Ready(2));
+        }
+        assert!(
+            pin!(rx.recv_motion(&mut out, 4, Some(9)))
+                .poll(&mut cx)
+                .is_pending()
+        );
+        {
+            let mut immediate = pin!(rx.recv_many(&mut out, 4));
+            assert!(immediate.as_mut().poll(&mut cx).is_pending());
+            tx.send_classified(6, remote)?;
+            assert_eq!(counter.0.load(Ordering::Relaxed), 3);
+            assert_eq!(immediate.as_mut().poll(&mut cx), Poll::Ready(1));
+        }
+        {
+            let mut wait = pin!(rx.recv_motion(&mut out, 4, Some(9)));
+            assert!(wait.as_mut().poll(&mut cx).is_pending());
+            tx.send_classified(7, remote)?;
+            drop(tx);
+            assert_eq!(counter.0.load(Ordering::Relaxed), 4);
+            assert_eq!(wait.as_mut().poll(&mut cx), Poll::Ready(1));
+        }
+        assert_eq!(out, [1, 2, 3, 4, 5, 9, 6, 7]);
         Ok(())
     }
 

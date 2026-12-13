@@ -208,7 +208,7 @@ async fn gather_outgoing_packets(
     receiver: &mut PacketReceiver<OutgoingPacket>,
     packets: &mut Vec<OutgoingPacket>,
     wait: Duration,
-    mut can_keep_waiting: impl FnMut(&[OutgoingPacket]) -> bool,
+    own_id: Option<u64>,
 ) {
     let deadline = tokio::time::sleep(wait);
     tokio::pin!(deadline);
@@ -216,9 +216,12 @@ async fn gather_outgoing_packets(
         let start = packets.len();
         tokio::select! {
             biased;
-            () = &mut deadline => break,
-            count = receiver.recv_many(packets, MAX_BATCH_PACKETS - start) => {
-                if count == 0 || !can_keep_waiting(&packets[start..]) {
+            () = &mut deadline => {
+                receiver.finish_motion(packets, MAX_BATCH_PACKETS - start);
+                break;
+            },
+            count = receiver.recv_motion(packets, MAX_BATCH_PACKETS - start, own_id) => {
+                if count == 0 || !packets[start..].iter().all(|p| ordinary_pose(p, own_id)) {
                     break;
                 }
             }
@@ -724,8 +727,7 @@ impl BedrockClient {
                 let can_wait = |packet: &OutgoingPacket| ordinary_pose(packet, own_id);
                 if count < MAX_BATCH_PACKETS && packets.iter().all(can_wait) {
                     gather_outgoing_packets(
-                        &mut receiver, &mut packets, Duration::from_millis(5),
-                        |incoming| incoming.iter().all(can_wait),
+                        &mut receiver, &mut packets, Duration::from_millis(5), own_id,
                     ).await;
                 }
                 let mut next = 0;
@@ -1719,7 +1721,10 @@ impl BedrockClient {
     }
 
     fn publish_outgoing(&self, packet: OutgoingPacket, packet_len: usize) -> bool {
-        if let Err(err) = self.outgoing_packet_queue_send.send(packet) {
+        if let Err(err) = self
+            .outgoing_packet_queue_send
+            .send_classified(packet, ordinary_pose)
+        {
             self.rollback_outgoing(packet_len, err);
             return false;
         }
@@ -3148,6 +3153,53 @@ mod tests {
             &OutgoingPacket::normal(timed.into()),
             Some(12)
         ));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn remote_poses_flush_at_the_original_deadline_and_own_velocity_breaks_the_wait()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_data::bedrock_packet::SET_ACTOR_MOTION;
+        use std::task::{Context, Waker};
+
+        let motion = |id: u8| {
+            let mut payload = [0; 14];
+            payload[0] = id;
+            frame_raw_packet(SET_ACTOR_MOTION, &payload).ok_or("invalid velocity")
+        };
+        let (tx, mut rx) = packet_queue::channel();
+        let remote = motion(2)?;
+        let own = motion(1)?;
+        let delay = Duration::from_millis(5);
+        let mut packets = vec![OutgoingPacket::normal(remote.clone())];
+        {
+            let gather = gather_outgoing_packets(&mut rx, &mut packets, delay, Some(1));
+            let mut waiting = std::pin::pin!(gather);
+            assert!(
+                waiting
+                    .as_mut()
+                    .poll(&mut Context::from_waker(Waker::noop()))
+                    .is_pending()
+            );
+            tx.send_classified(OutgoingPacket::normal(remote.clone()), ordinary_pose)
+                .map_err(|_| "queue closed")?;
+            tokio::time::advance(delay).await;
+            waiting.await;
+        }
+        assert_eq!(packets.len(), 2);
+        assert!(rx.is_empty());
+        assert_eq!(packets[1].data, remote);
+
+        let start = tokio::time::Instant::now();
+        tx.send_classified(OutgoingPacket::normal(remote.clone()), ordinary_pose)
+            .map_err(|_| "queue closed")?;
+        tx.send_classified(OutgoingPacket::normal(own.clone()), ordinary_pose)
+            .map_err(|_| "queue closed")?;
+        gather_outgoing_packets(&mut rx, &mut packets, delay, Some(1)).await;
+        assert_eq!(tokio::time::Instant::now(), start);
+        assert_eq!(packets.len(), 4);
+        assert_eq!(packets[2].data, remote);
+        assert_eq!(packets[3].data, own);
+        Ok(())
     }
 
     #[tokio::test(start_paused = true)]
