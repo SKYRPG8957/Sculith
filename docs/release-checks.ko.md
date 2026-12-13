@@ -12,6 +12,10 @@ Java 777·778에서 기본 레지스트리를 아는 경우와 모르는 경우�
 잘못된 ZIP 교체 시 이전 파일 유지를 검증한다. 실제 앱에서는 두 Java 버전의 기본 텍스처와
 Companion을 설치한 경우의 플레이어 동작을 각각 기록한다.
 
+서버를 두 번 재시작하면서 같은 Java 캐릭터로 26.3 → 26.4 → 26.3과 그 반대 순서로
+접속한다. 각 회차에서 이름이 다른 두 오버월드의 좌표, 명령 결과, 인벤토리와 리스폰 위치를
+확인한다. Bedrock 2225와 2259를 각각 함께 실행한다. 실계정 연결 여부는 공식 앱에서 별도로 확인한다.
+
 [GitHub Actions의 Rust 검사](https://github.com/SKYRPG8957/Sculith/actions/workflows/rust.yml)에서
 검증할 커밋의 브랜치를 선택하고 `verify_candidate`를 켠다. `main`에
 `test(release): verify candidate` 다음에 공백과 설명을 넣은 커밋을 푸시해도 같은 검사를 실행한다.

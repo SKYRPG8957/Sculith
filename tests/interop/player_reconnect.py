@@ -1,4 +1,4 @@
-"""Exercise the same-UUID logout guard through Java 26.3 and Bedrock 2225 or 2259.
+"""Exercise the same-UUID logout guard through Java 26.3/26.4 and Bedrock 2225 or 2259.
 
 Build the server and plugin in one `cargo build --locked -p sculith
 -p sculith-interop-connections` invocation, using the release profile for both
@@ -25,12 +25,12 @@ import tempfile
 import time
 from uuid import UUID
 
+from java_profiles import PROFILES
 from pick_events import PickJava
-from shared_resources import PACKETS, free_port, stop_server, write_engine_settings
+from shared_resources import free_port, stop_server, write_engine_settings
 from teleport_chunks import confirm_position
 
 
-CB, SB = PACKETS["clientbound"]["play"], PACKETS["serverbound"]["play"]
 JAVA_NAME, BEDROCK_NAME = "HandoffJava", "HandoffBedrock"
 BEDROCK_UUID = UUID("ef537841-7e70-4cdc-873c-7ec4d56a6de4")
 ARENA = (12.5, -60.0, 9.5)
@@ -75,11 +75,11 @@ def wait_for(check, label, timeout=8):
 
 
 class JavaPlayer(PickJava):
-    def __init__(self, port, name):
+    def __init__(self, port, name, protocol=777):
         try:
-            super().__init__(port, name)
+            super().__init__(port, name, protocol=protocol)
             self.socket.settimeout(4)
-            incoming, outgoing = PACKETS["clientbound"]["config"], PACKETS["serverbound"]["config"]
+            incoming, outgoing = self.profile["clientbound"]["config"], self.profile["serverbound"]["config"]
             for _ in range(256):
                 packet, fields = self.receive()
                 if packet == incoming["select_known_packs"]:
@@ -94,7 +94,7 @@ class JavaPlayer(PickJava):
             else:
                 raise AssertionError("Java configuration did not finish")
             self.position = None
-            self.send(SB["player_loaded"])
+            self.send(self.sb["player_loaded"])
             self.wait(lambda: self.position is not None, "first Java position")
             self.initial = self.position
         except BaseException as error:
@@ -113,7 +113,7 @@ class JavaPlayer(PickJava):
             readable, _, _ = select.select([self.socket], [], [], max(0, deadline - time.monotonic()))
             assert readable and time.monotonic() < deadline, (label, self.position, self.contents)
             packet, fields = self.event()
-            if packet == CB["player_position"]:
+            if packet == self.cb["player_position"]:
                 self.position = confirm_position(self, fields)
 
     def expect_respawn(self, position):
@@ -121,15 +121,15 @@ class JavaPlayer(PickJava):
         dead = ready = False
         while time.monotonic() < deadline:
             packet, fields = self.event()
-            if packet == CB["player_combat_kill"]:
+            if packet == self.cb["player_combat_kill"]:
                 assert not dead, "duplicate combat death"
                 dead = True
-                self.send(SB["client_command"], b"\x00")
-            elif packet == CB["respawn"]:
+                self.send(self.sb["client_command"], b"\x00")
+            elif packet == self.cb["respawn"]:
                 assert dead and not ready, "unexpected Java respawn"
                 ready = True
-                self.send(SB["player_loaded"])
-            elif packet == CB["player_position"]:
+                self.send(self.sb["player_loaded"])
+            elif packet == self.cb["player_position"]:
                 self.position = confirm_position(self, fields)
                 if ready:
                     assert matching(self.position, position), ("Java respawn", self.position, position)
@@ -401,6 +401,8 @@ def main():
     parser.add_argument("server", type=Path)
     parser.add_argument("connections_plugin", type=Path, help="native fixture built alongside the server")
     parser.add_argument("bedrock_probe", type=Path, help="Go executable from tests/interop/bedrock")
+    parser.add_argument("--java-protocol", type=int, choices=tuple(PROFILES), nargs="+", default=[777],
+                        help="cycle the same Java profile through these versions across restarts")
     parser.add_argument("--bedrock-protocol", type=int, choices=(2225, 2259), default=2225)
     parser.add_argument("--restarts", type=int, choices=(0, 1, 2), default=0)
     parser.add_argument("--world-respawn", action="store_true", help="verify commands and saved spawns after restart")
@@ -460,11 +462,14 @@ def main():
     def bedrock():
         return BedrockPlayer(probe, bedrock_port, root / f"bedrock-{next(bedrock_logs)}.log", args.bedrock_protocol)
 
-    cases = [
-        ("java", JAVA_NAME, java_id(JAVA_NAME), lambda: JavaPlayer(java_port, JAVA_NAME), 13),
-        ("bedrock", BEDROCK_NAME, BEDROCK_UUID, bedrock, 17),
-    ]
+    versions = []
     for restart in range(args.restarts + 1):
+        protocol = args.java_protocol[restart % len(args.java_protocol)]
+        versions.append(str(protocol))
+        cases = [
+            ("java", JAVA_NAME, java_id(JAVA_NAME), lambda p=protocol: JavaPlayer(java_port, JAVA_NAME, p), 13),
+            ("bedrock", BEDROCK_NAME, BEDROCK_UUID, bedrock, 17),
+        ]
         server_log = root / (f"server-restart-{restart}.log" if restart else "server.log")
         with server_log.open("w") as output:
             server = subprocess.Popen([binary, "--offline"], cwd=root, env=environment, stdin=subprocess.PIPE,
@@ -489,7 +494,7 @@ def main():
         assert "Saved the game" not in transcript, server_log
     assert (digest(binary), digest(plugin)) == (args.sha256, args.connections_sha256), (binary, plugin)
     print("PLAYER_RECONNECT_WIRE_PASS editions=java,bedrock world=arena independent_uuid=true no_save_all=true "
-          f"protocol={args.bedrock_protocol} restarts={args.restarts}", flush=True)
+          f"protocol={args.bedrock_protocol} restarts={args.restarts} java={','.join(versions)}", flush=True)
 
 
 if __name__ == "__main__":

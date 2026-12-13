@@ -5,10 +5,11 @@ from pathlib import Path
 import struct
 import tempfile
 
+from java_profiles import PROFILES
 from prepare_flat import running, wait
 from teleport_chunks import confirm_position
 from shared_resources import (
-    Java, PACKETS, ROOT, enable_fixture_modules, free_port, read_nbt, string,
+    Java, enable_fixture_modules, free_port, read_nbt, string,
     varint, write_engine_settings,
 )
 
@@ -71,7 +72,7 @@ class NativeJava(Java):
         super().__init__(port, self.name, protocol=protocol)
         self.current = protocol == 778
         self.version = "26.4" if self.current else "26.3"
-        self.profile = json.loads((ROOT / "assets/java/26_4_packets.json").read_text()) if self.current else PACKETS
+        self.profile = PROFILES[protocol]
         self.known = known
 
     def configure(self, offer=None):

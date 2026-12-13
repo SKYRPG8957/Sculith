@@ -184,11 +184,14 @@ jobs:
           python3 tests/interop/world_guard.py "$server" || failure=1
           for protocol in 2225 2259; do
             probe="$RUNNER_TEMP/probe-$protocol"
-            echo "Bedrock $protocol and Java 777"
-            python3 tests/interop/player_reconnect.py "$server" "$native" "$probe" \
-              --bedrock-protocol "$protocol" --restarts 2 --world-respawn \
-              --revision "$GITHUB_SHA" --world "$world" --sha256 "$(sha256sum "$server" | cut -d ' ' -f1)" \
-              --connections-sha256 "$(sha256sum "$native" | cut -d ' ' -f1)" || failure=1
+            for versions in "777 778" "778 777"; do
+              read -r first second <<< "$versions"
+              echo "Bedrock $protocol and Java $first -> $second -> $first"
+              python3 tests/interop/player_reconnect.py "$server" "$native" "$probe" \
+                --bedrock-protocol "$protocol" --java-protocol "$first" "$second" --restarts 2 --world-respawn \
+                --revision "$GITHUB_SHA" --world "$world" --sha256 "$(sha256sum "$server" | cut -d ' ' -f1)" \
+                --connections-sha256 "$(sha256sum "$native" | cut -d ' ' -f1)" || failure=1
+            done
             python3 tests/interop/shared_resources.py "$server" "$probe" --world "$world" \
               --dialog-replies --forms --packet-edits --plugin "$wasm" || failure=1
           done

@@ -8,19 +8,13 @@ import socket
 import struct
 import threading
 import time
-from pathlib import Path
 
-from shared_resources import Java, PACKETS
+from java_profiles import PROFILES, wire_id
+from shared_resources import Java, ROOT
 from teleport_chunks import confirm_position
 
-ROOT = Path(__file__).resolve().parents[2]
 ARROW = json.loads((ROOT / "assets/entities.json").read_text(encoding="utf-8"))["arrow"]["id"]
-PROFILES = {
-    777: PACKETS,
-    778: json.loads((ROOT / "assets/java/26_4_packets.json").read_text(encoding="utf-8")),
-}
-ENTITIES = json.loads((ROOT / "assets/java/26_4_registries.json").read_text(encoding="utf-8"))["entity_type"]
-ARROWS = {777: ARROW, 778: next(dst + ARROW - lo for lo, hi, dst in ENTITIES if lo <= ARROW <= hi)}
+ARROWS = {p: wire_id(p, "entity_type", ARROW) for p in PROFILES}
 STEP = 50_000_000
 
 
