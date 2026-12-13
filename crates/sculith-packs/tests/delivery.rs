@@ -1,0 +1,350 @@
+use aes::{Aes256, cipher::KeyIvInit};
+use anyhow::{Context, Result, ensure};
+use sculith_packs::{
+    bundle::{Archive, PackEdit, PackSource},
+    protection::BedrockEncryption,
+};
+use serde_json::{Value, json};
+use sha1::{Digest, Sha1};
+use sha2::Sha256;
+use std::{
+    fs,
+    io::{Cursor, Read, Write},
+    path::{Path, PathBuf},
+};
+use tempfile::TempDir;
+use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+fn fixture() -> Result<(TempDir, PathBuf)> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("source");
+    fs::create_dir_all(root.join("textures/blocks"))?;
+    fs::create_dir(root.join("animations"))?;
+    fs::write(
+        root.join("manifest.json"),
+        include_bytes!("fixtures/pack/manifest.json"),
+    )?;
+    let mut image = Vec::new();
+    let mut encoder = png::Encoder::new(&mut image, 2, 4);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder.write_header()?.write_image_data(&[0x78; 32])?;
+    fs::write(root.join("textures/blocks/grass_top.png"), image)?;
+    fs::write(
+        root.join("textures/flipbook_textures.json"),
+        serde_json::to_vec(&json!([{
+            "flipbook_texture": "textures/blocks/grass_top", "atlas_tile": "grass_top",
+            "frames": [1, 0, 1], "ticks_per_frame": 3, "blend_frames": true
+        }]))?,
+    )?;
+    fs::write(
+        root.join("animations/player.animation.json"),
+        serde_json::to_vec(&json!({
+            "animations": {
+                "animation.player.walk": {
+                    "loop": true, "animation_length": 1,
+                    "bones": {"right_arm": {"rotation": {"1": [90, 0, 0], "0.0": [0, 0, 0]}}}
+                },
+                "animation.player.idle": {"bones": {"body": {"rotation": ["q.life_time", 0, 0]}}},
+                "animation.sculith.wave": {"loop": "hold_on_last_frame",
+                    "bones": {"head": {"scale": 1.25, "position": [2, 3, 4]}}}
+            }
+        }))?,
+    )?;
+    Ok((dir, root))
+}
+
+fn source(root: &Path) -> Result<PackSource> {
+    PackSource::read(root, Path::new(""))
+}
+
+fn member(pack: &Archive, path: &str) -> Result<Vec<u8>> {
+    let mut zip = ZipArchive::new(Cursor::new(&pack.bytes[..]))?;
+    let mut data = Vec::new();
+    zip.by_name(path)?.read_to_end(&mut data)?;
+    Ok(data)
+}
+
+fn decrypt(key: &str, bytes: &mut [u8]) -> Result<()> {
+    ensure!(key.is_ascii() && key.len() == 32, "invalid content key");
+    let mut cipher =
+        cfb8::Decryptor::<Aes256>::new_from_slices(key.as_bytes(), &key.as_bytes()[..16])
+            .ok()
+            .context("invalid cipher")?;
+    cipher.decrypt(bytes);
+    Ok(())
+}
+
+#[test]
+fn encrypted_bedrock_revision_round_trips_without_changing_source() -> Result<()> {
+    let (dir, root) = fixture()?;
+    let key_path = dir.path().join("keys/bedrock-pack.key");
+    let key = BedrockEncryption::open_or_create(&key_path)?;
+    let input = source(&root)?;
+    let pack = input.compile_for_delivery(Some(&key))?;
+    let clear = input.compile()?;
+    assert!(clear.bedrock_content_key().is_empty());
+    assert_ne!(pack.bedrock_id, clear.bedrock_id);
+    assert_eq!(
+        pack.bedrock.sha256,
+        <[u8; 32]>::from(Sha256::digest(&pack.bedrock.bytes))
+    );
+    assert!(pack.write(&dir.path().join("export")).is_err());
+    let mut contents = member(&pack.bedrock, "contents.json")?;
+    ensure!(contents.len() > 256);
+    assert_eq!(&contents[..8], &[0, 0, 0, 0, 0xfc, 0xb9, 0xcf, 0x9b]);
+    assert_eq!(contents[16], 36);
+    assert_eq!(&contents[17..53], pack.bedrock_id.to_string().as_bytes());
+    decrypt(pack.bedrock_content_key(), &mut contents[256..])?;
+    let index: Value = serde_json::from_slice(&contents[256..])?;
+    assert_eq!(index["version"], 1);
+    let mut count = 0;
+    for entry in index["content"].as_array().context("content list")? {
+        let path = entry["path"].as_str().context("entry path")?;
+        let mut bytes = member(&pack.bedrock, path)?;
+        if path == "manifest.json" {
+            assert!(entry.get("key").is_none());
+            let manifest: Value = serde_json::from_slice(&bytes)?;
+            assert_eq!(manifest["header"]["uuid"], pack.bedrock_id.to_string());
+        } else {
+            let original = fs::read(root.join(path))?;
+            assert_ne!(bytes, original);
+            decrypt(
+                entry["key"].as_str().context("missing member key")?,
+                &mut bytes,
+            )?;
+            assert_eq!(bytes, original);
+            count += 1;
+        }
+    }
+    assert_eq!(count, 3);
+    let installation_key = fs::read(&key_path)?;
+    for archive in [&pack.bedrock, &pack.java] {
+        assert!(
+            !archive
+                .bytes
+                .windows(32)
+                .any(|w| w == installation_key || w == pack.bedrock_content_key().as_bytes())
+        );
+    }
+    assert!(!root.join("contents.json").exists());
+    let reopened = BedrockEncryption::open_or_create(&key_path)?;
+    let again = source(&root)?.compile_for_delivery(Some(&reopened))?;
+    assert_eq!(pack.bedrock_id, again.bedrock_id);
+    assert_eq!(pack.bedrock.bytes, again.bedrock.bytes);
+    let edit = input.with_edits(vec![PackEdit::Put {
+        path: "new.txt".into(),
+        bytes: b"revision".to_vec(),
+    }])?;
+    let changed = edit.compile_for_delivery(Some(&reopened))?;
+    assert_ne!(pack.bedrock_id, changed.bedrock_id);
+    assert!(pack.bedrock_content_key() != changed.bedrock_content_key());
+    let other = BedrockEncryption::open_or_create(&dir.path().join("other.key"))?;
+    let different = input.compile_for_delivery(Some(&other))?;
+    assert_ne!(pack.bedrock_id, different.bedrock_id);
+    Ok(())
+}
+
+#[test]
+fn encryption_rejects_reserved_index_and_invalid_key() -> Result<()> {
+    let (dir, root) = fixture()?;
+    let path = dir.path().join("pack.key");
+    let key = BedrockEncryption::open_or_create(&path)?;
+    fs::write(root.join("Contents.json"), "{}")?;
+    assert!(source(&root)?.compile_for_delivery(Some(&key)).is_err());
+    fs::write(&path, [5; 12])?;
+    assert!(BedrockEncryption::open_or_create(&path).is_err());
+    assert_eq!(fs::read(path)?, [5; 12]);
+    Ok(())
+}
+
+#[test]
+fn automatic_migration_produces_native_flipbooks_and_numeric_player_tracks() -> Result<()> {
+    let (_dir, root) = fixture()?;
+    let bundle = source(&root)?.compile()?;
+    let pack = &bundle.java;
+    let meta: Value = serde_json::from_slice(&member(pack, "pack.mcmeta")?)?;
+    assert_eq!(meta["pack"]["min_format"], json!([97, 1]));
+    assert_eq!(meta["pack"]["max_format"], json!([104, 0]));
+    let png = "assets/minecraft/textures/block/grass_block_top.png";
+    assert_eq!(
+        member(pack, png)?,
+        fs::read(root.join("textures/blocks/grass_top.png"))?
+    );
+    let animation: Value = serde_json::from_slice(&member(pack, &format!("{png}.mcmeta"))?)?;
+    assert_eq!(
+        animation["animation"],
+        json!({"frames": [1, 0, 1], "frametime": 3, "interpolate": true})
+    );
+    let player: Value =
+        serde_json::from_slice(&member(pack, "assets/sculith/player_animations.json")?)?;
+    let clip = &player["clips"][0];
+    assert_eq!(clip["condition"], "moving");
+    assert_eq!(clip["playback"], "loop");
+    assert_eq!(clip["channels"][0]["bone"], "rightArm");
+    assert_eq!(
+        clip["channels"][0]["keys"],
+        json!([[0.0, 0.0, 0.0, 0.0], [1.0, 90.0, 0.0, 0.0]])
+    );
+    assert_eq!(
+        bundle.report.animations.player_clips,
+        ["animation.player.walk"]
+    );
+    assert_eq!(bundle.report.animations.skipped.len(), 1);
+    assert!(!player.to_string().contains("life_time"));
+    Ok(())
+}
+
+#[test]
+fn authored_bindings_win_and_invalid_tracks_stay_on_bedrock() -> Result<()> {
+    let (_dir, root) = fixture()?;
+    fs::create_dir(root.join("entity"))?;
+    fs::write(
+        root.join("entity/player.entity.json"),
+        serde_json::to_vec(&json!({
+            "minecraft:client_entity": {"description": {
+                "identifier": "minecraft:player",
+                "animations": {"wave":"animation.sculith.wave","walk":"animation.player.walk"},
+                "scripts": {"animate":[{"wave": "q.is_sneaking"},{"walk":"q.life_time > 2"}]}
+            }}
+        }))?,
+    )?;
+    fs::write(
+        root.join("textures/flipbook_textures.json"),
+        br#"[{"flipbook_texture":"textures/blocks/grass_top","frames":[2]}]"#,
+    )?;
+    let bundle = source(&root)?.compile()?;
+    assert_eq!(bundle.report.animations.skipped.len(), 2);
+    assert!(bundle.report.animations.flipbooks.is_empty());
+    let player: Value = serde_json::from_slice(&member(
+        &bundle.java,
+        "assets/sculith/player_animations.json",
+    )?)?;
+    assert_eq!(player["clips"][0]["condition"], "crouching");
+    assert_eq!(player["clips"][0]["playback"], "hold");
+    assert_eq!(
+        player["clips"][0]["channels"][1]["keys"][0],
+        json!([0.0, 1.25, 1.25, 1.25])
+    );
+    assert_eq!(
+        bundle.report.animations.player_clips,
+        ["animation.sculith.wave"]
+    );
+    assert!(member(&bundle.bedrock, "entity/player.entity.json").is_ok());
+    Ok(())
+}
+
+fn java_zip(name: &str, metadata: &[u8]) -> Result<Vec<u8>> {
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file(name, SimpleFileOptions::default())?;
+    zip.write_all(metadata)?;
+    Ok(zip.finish()?.into_inner())
+}
+
+#[test]
+fn explicit_java_zip_is_frozen_and_independent_of_bedrock_encryption() -> Result<()> {
+    let (dir, root) = fixture()?;
+    let path = dir.path().join("java.zip");
+    let original = java_zip(
+        "pack.mcmeta",
+        br#"{"pack":{"description":"Separate","min_format":[97,1],"max_format":[104,0]}}"#,
+    )?;
+    fs::write(&path, &original)?;
+    let input = source(&root)?.with_java_pack(&path)?;
+    let key = BedrockEncryption::open_or_create(&dir.path().join("pack.key"))?;
+    fs::write(&path, b"replaced after snapshot")?;
+    let bundle = input.compile_for_delivery(Some(&key))?;
+    assert_eq!(&bundle.java.bytes[..], &original);
+    assert_eq!(bundle.java.sha1, hex::encode(Sha1::digest(&original)));
+    assert!(bundle.report.java_override && bundle.report.animations.player_clips.is_empty());
+    assert!(!bundle.bedrock_content_key().is_empty());
+    assert!(source(&root)?.with_java_pack(&path).is_err());
+    for (name, body) in [
+        ("nested/pack.mcmeta", "{}"),
+        ("pack.mcmeta", "invalid"),
+        ("pack.mcmeta", r#"{"pack":{}}"#),
+        (
+            "pack.mcmeta",
+            r#"{"pack":{"description":"broken","pack_format":null}}"#,
+        ),
+        (
+            "pack.mcmeta",
+            r#"{"pack":{"description":"broken","min_format":[104,0],"max_format":[97,1]}}"#,
+        ),
+        (
+            "pack.mcmeta",
+            r#"{"pack":{"description":"broken","min_format":0,"max_format":104}}"#,
+        ),
+    ] {
+        fs::write(&path, java_zip(name, body.as_bytes())?)?;
+        assert!(source(&root)?.with_java_pack(&path).is_err());
+    }
+    Ok(())
+}
+
+#[test]
+fn player_controller_only_flattens_reversible_transitions() -> Result<()> {
+    let (_dir, root) = fixture()?;
+    fs::create_dir(root.join("entity"))?;
+    fs::create_dir(root.join("animation_controllers"))?;
+    fs::write(
+        root.join("entity/player.entity.json"),
+        serde_json::to_vec(&json!({
+            "minecraft:client_entity": {"description": {
+                "identifier":"minecraft:player",
+                "animations":{"main":"controller.animation.test","stand":"animation.sculith.wave","stride":"animation.player.walk"},
+                "scripts":{"animate":["main"]}
+            }}
+        }))?,
+    )?;
+    let path = root.join("animation_controllers/player.controller.json");
+    let mut control = json!({"animation_controllers":{"controller.animation.test":{"states":{
+        "default":{"animations":["stand"],"transitions":[{"walk":"query.ground_speed > 0.0"}]},
+        "walk":{"animations":["stride"],"transitions":[{"default":"q.ground_speed == 0.0"}]}
+    }}}});
+    fs::write(&path, serde_json::to_vec(&control)?)?;
+    let bundle = source(&root)?.compile()?;
+    let data: Value = serde_json::from_slice(&member(
+        &bundle.java,
+        "assets/sculith/player_animations.json",
+    )?)?;
+    assert_eq!(data["clips"][0]["condition"], "moving");
+    assert_eq!(data["clips"][1]["condition"], "idle");
+    assert!(bundle.report.animations.skipped.is_empty());
+    control["animation_controllers"]["controller.animation.test"]["states"]["walk"]["transitions"]
+        [0]["default"] = json!("q.is_sneaking");
+    fs::write(&path, serde_json::to_vec(&control)?)?;
+    let unsupported = source(&root)?.compile()?;
+    assert!(unsupported.report.animations.player_clips.is_empty());
+    assert_eq!(unsupported.report.animations.skipped.len(), 1);
+    assert_eq!(
+        member(
+            &unsupported.bedrock,
+            "animation_controllers/player.controller.json"
+        )?,
+        fs::read(path)?
+    );
+    Ok(())
+}
+
+#[test]
+fn automatic_migration_is_identical_for_a_directory_and_mcpack() -> Result<()> {
+    let (dir, root) = fixture()?;
+    let input = dir.path().join("source.mcpack");
+    let mut packed = ZipWriter::new(fs::File::create(&input)?);
+    for name in [
+        "manifest.json",
+        "textures/blocks/grass_top.png",
+        "textures/flipbook_textures.json",
+        "animations/player.animation.json",
+    ] {
+        packed.start_file(name, SimpleFileOptions::default())?;
+        packed.write_all(&fs::read(root.join(name))?)?;
+    }
+    packed.finish()?;
+    let expected = source(&root)?.compile()?;
+    let actual = source(&input)?.compile()?;
+    assert_eq!(actual.java.sha256, expected.java.sha256);
+    assert_eq!(actual.bedrock.sha256, expected.bedrock.sha256);
+    Ok(())
+}

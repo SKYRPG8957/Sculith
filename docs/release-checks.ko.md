@@ -6,6 +6,12 @@
 
 ## 서버와 테스트 클라이언트
 
+같은 서버 실행 파일로 `tests/interop/java_native.py`와 `tests/interop/edition_packs.py`도 실행한다.
+Java 777·778에서 기본 레지스트리를 아는 경우와 모르는 경우를 모두 검증하고, Bedrock 2225·2259에서
+암호화한 파일을 받은 뒤 원본 이미지 해시와 비교한다. Java는 자동 변환, 전용 ZIP, 외부 URL과
+잘못된 ZIP 교체 시 이전 파일 유지를 검증한다. 실제 앱에서는 두 Java 버전의 기본 텍스처와
+Companion을 설치한 경우의 플레이어 동작을 각각 기록한다.
+
 [GitHub Actions의 Rust 검사](https://github.com/SKYRPG8957/Sculith/actions/workflows/rust.yml)에서
 검증할 커밋의 브랜치를 선택하고 `verify_candidate`를 켠다. `main`에
 `test(release): verify candidate` 다음에 공백과 설명을 넣은 커밋을 푸시해도 같은 검사를 실행한다.

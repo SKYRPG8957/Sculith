@@ -5,7 +5,7 @@ use std::{
     fs::File,
     io,
     net::IpAddr,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex, RwLock, TryLockError, Weak},
     time::Duration,
 };
@@ -17,6 +17,7 @@ pub use sculith_packs::bundle::PackEdit;
 use sculith_packs::{
     ModelMapping, SoundMapping,
     bundle::{Bundle, PackSource},
+    protection::BedrockEncryption,
 };
 use sculith_protocol::bedrock::{
     SubClient, client::VANILLA_ACTOR_IDENTIFIERS, packet_encoder::BedrockBatchEncoder,
@@ -59,6 +60,8 @@ struct Revisions {
 }
 
 pub struct SharedResources {
+    encryption: Option<BedrockEncryption>,
+    pub(crate) external_java: bool,
     revisions: RwLock<Revisions>,
     editing: Mutex<()>,
     // The authored files can change. Bindings stay stable for clients with older packs.
@@ -67,6 +70,63 @@ pub struct SharedResources {
     form_icons: BTreeMap<String, String>,
     pub actor_identifiers: Bytes,
     http_slots: Semaphore,
+}
+
+const BEDROCK_KEY_FILE: &str = "data/bedrock-pack.key";
+
+fn load_shared_source(
+    shared: &sculith_config::resource_pack::SharedResourcePackConfig,
+    external_java: bool,
+) -> io::Result<PackSource> {
+    let root = shared.source.canonicalize()?;
+    if shared.encrypt {
+        std::fs::create_dir_all("data")?;
+    }
+    // Switching encryption off must never publish a key left by a previous run.
+    if (shared.encrypt || Path::new(BEDROCK_KEY_FILE).try_exists()?)
+        && Path::new("data").canonicalize()?.starts_with(&root)
+    {
+        return Err(io::Error::other(
+            "pack source cannot contain the server data directory",
+        ));
+    }
+    if !shared.java_pack.as_os_str().is_empty()
+        && shared.java_pack.canonicalize()?.starts_with(&root)
+    {
+        return Err(io::Error::other(
+            "place the Java ZIP outside the Bedrock pack directory",
+        ));
+    }
+    let source = PackSource::read(&root, &shared.mapping).map_err(invalid_pack)?;
+    if external_java {
+        Ok(source.with_external_java())
+    } else {
+        source
+            .with_java_pack(&shared.java_pack)
+            .map_err(invalid_pack)
+    }
+}
+
+fn validate_external_java(
+    java: &sculith_config::resource_pack::JavaResourcePackConfig,
+    local_pack: &Path,
+) -> io::Result<()> {
+    if !local_pack.as_os_str().is_empty() {
+        return Err(io::Error::other(
+            "choose a local Java ZIP or an external Java URL",
+        ));
+    }
+    let url = reqwest::Url::parse(&java.url).map_err(invalid_pack)?;
+    if !matches!(url.scheme(), "http" | "https")
+        || !url.has_host()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || (!java.sha1.is_empty()
+            && (java.sha1.len() != 40 || !java.sha1.bytes().all(|b| b.is_ascii_hexdigit())))
+    {
+        return Err(io::Error::other("invalid external Java pack URL or SHA-1"));
+    }
+    Ok(())
 }
 
 /// Prepare Bedrock offers and compile shared packs before listeners or worlds are opened.
@@ -109,41 +169,63 @@ pub async fn prepare(
         }
         return Ok(None);
     };
-    if config.resource_pack.java.enabled || config.resource_pack.bedrock.enabled {
+    if config.resource_pack.bedrock.enabled {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "shared resource packs cannot be combined with edition-specific packs",
+            "choose either shared or manual Bedrock resource packs",
         ));
     }
-    if config.networking.proxy.enabled && config.networking.java.enabled {
-        proxy_java_pack_origin(&config.resource_pack.java.url)?;
+    let java = &mut config.resource_pack.java;
+    let external_java = java.enabled;
+    if external_java {
+        validate_external_java(java, &shared.java_pack)?;
+    } else if config.networking.proxy.enabled && config.networking.java.enabled {
+        proxy_java_pack_origin(&java.url)?;
     }
     let required = shared.required;
-    let (source, bundle) = tokio::task::spawn_blocking(move || {
-        let source = PackSource::read(&shared.source, &shared.mapping)?;
-        source.compile().map(|bundle| (source, bundle))
+    let (source, bundle, encryption) = tokio::task::spawn_blocking(move || {
+        let source = load_shared_source(&shared, external_java)?;
+        let encryption = shared
+            .encrypt
+            .then(|| BedrockEncryption::open_or_create(Path::new(BEDROCK_KEY_FILE)))
+            .transpose()
+            .map_err(invalid_pack)?;
+        let bundle = source
+            .compile_for_delivery(encryption.as_ref())
+            .map_err(invalid_pack)?;
+        Ok::<_, io::Error>((source, bundle, encryption))
     })
     .await
-    .map_err(io::Error::other)?
-    .map_err(invalid_pack)?;
+    .map_err(io::Error::other)??;
     let pack = Arc::new(SharedPack::new(bundle));
-    let java = &mut config.resource_pack.java;
-    java.enabled = true;
-    java.force = required;
-    java.sha1.clone_from(&pack.bundle.java.sha1);
+    if !external_java {
+        java.enabled = true;
+        java.force = required;
+        java.sha1.clone_from(&pack.bundle.java.sha1);
+    }
     let bedrock = &mut config.resource_pack.bedrock;
     bedrock.enabled = true;
     bedrock.force = required;
     bedrock.packs = vec![pack.bedrock.clone()];
     let report = &pack.bundle.report;
     tracing::info!(
+        encrypted = encryption.is_some(),
+        java_override = report.java_override,
+        player_animations = report.animations.player_clips.len(),
+        flipbooks = report.animations.flipbooks.len(),
+        skipped_animations = report.animations.skipped.len(),
         textures = report.converted_textures,
         sounds = report.converted_sounds.len(),
         models = report.converted_models.len(),
         "Loaded shared resource pack"
     );
+    for reason in &report.animations.skipped {
+        tracing::warn!("Resource pack conversion: {reason}");
+    }
     let actor_identifiers = actor_identifiers(&report.converted_models)?;
     Ok(Some(Arc::new(SharedResources {
+        encryption,
+        external_java,
         models: report.converted_models.clone(),
         sounds: report.converted_sounds.clone(),
         form_icons: report.form_icons.clone(),
@@ -329,7 +411,9 @@ impl SharedResources {
             }
         };
         let source = load()?;
-        let bundle = source.compile().map_err(invalid_pack)?;
+        let bundle = source
+            .compile_for_delivery(self.encryption.as_ref())
+            .map_err(invalid_pack)?;
         if bundle.report.converted_models != self.models
             || bundle.report.converted_sounds != self.sounds
             || bundle.report.form_icons != self.form_icons
@@ -402,10 +486,8 @@ impl Server {
         };
         self.runtime
             .spawn_blocking(move || {
-                resources.replace_source(|| {
-                    PackSource::read(&configuration.source, &configuration.mapping)
-                        .map_err(invalid_pack)
-                })
+                resources
+                    .replace_source(|| load_shared_source(&configuration, resources.external_java))
             })
             .await
             .map_err(io::Error::other)?
@@ -442,9 +524,13 @@ impl SharedPack {
                 size: bundle.bedrock.bytes.len() as u64,
                 download_url: String::new(),
                 path: None,
-                content_key: String::new(),
+                content_key: bundle.bedrock_content_key().to_owned(),
                 sub_pack_name: String::new(),
-                content_id: String::new(),
+                content_id: if bundle.bedrock_content_key().is_empty() {
+                    String::new()
+                } else {
+                    bundle.bedrock_id.to_string()
+                },
                 has_scripts: false,
                 addon_pack: false,
                 rtx_enabled: false,
@@ -547,6 +633,9 @@ impl SharedPack {
 
 impl SharedResources {
     fn pack_for_path(&self, path: &str) -> Option<Arc<SharedPack>> {
+        if self.external_java {
+            return None;
+        }
         let revisions = self
             .revisions
             .read()
@@ -720,6 +809,8 @@ mod tests {
             Some(sculith_config::resource_pack::SharedResourcePackConfig {
                 source: root.join("pack"),
                 mapping: root.join("textures.json"),
+                encrypt: false,
+                java_pack: PathBuf::new(),
                 required: true,
             });
         config
@@ -740,6 +831,57 @@ mod tests {
             pack.bundle.bedrock.bytes.len() as u64
         );
         prepared
+    }
+
+    #[tokio::test]
+    async fn external_java_pack_preserves_the_operators_offer() -> io::Result<()> {
+        let mut config = fixture_config();
+        let java = &mut config.resource_pack.java;
+        java.enabled = true;
+        java.url = "https://packs.example.org/game.zip".into();
+        java.sha1 = "a".repeat(40);
+        java.force = false;
+        let prepared = prepare(&mut config)
+            .await?
+            .ok_or_else(|| io::Error::other("missing shared pack"))?;
+        assert!(prepared.external_java);
+        assert_eq!(
+            config.resource_pack.java.url,
+            "https://packs.example.org/game.zip"
+        );
+        assert_eq!(config.resource_pack.java.sha1, "a".repeat(40));
+        assert!(config.resource_pack.bedrock.force && !config.resource_pack.java.force);
+        assert!(
+            prepared
+                .pack_for_path(&prepared.snapshot().java_path)
+                .is_none()
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn invalid_or_ambiguous_java_sources_fail_before_publication() {
+        let mut config = fixture_config();
+        config.resource_pack.java.enabled = true;
+        for url in [
+            "",
+            "file:///test.zip",
+            "https://user@packs.example.org/test.zip",
+        ] {
+            config.resource_pack.java.url = url.to_owned();
+            assert!(prepare(&mut config).await.is_err());
+        }
+        config.resource_pack.java.url = "https://packs.example.org/test.zip".into();
+        config.resource_pack.java.sha1 = "g".repeat(40);
+        assert!(prepare(&mut config).await.is_err());
+        config.resource_pack.java.sha1.clear();
+        if let Some(shared) = &mut config.resource_pack.shared {
+            shared.java_pack = shared.source.join("manifest.json");
+        }
+        assert!(prepare(&mut config).await.is_err());
+        config.resource_pack.java.enabled = false;
+        assert!(prepare(&mut config).await.is_err());
+        assert!(!config.resource_pack.bedrock.enabled);
     }
 
     #[test]

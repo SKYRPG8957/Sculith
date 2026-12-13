@@ -293,7 +293,7 @@ func run() error {
 		return nil
 	}
 
-	if len(os.Args) >= 4 && os.Args[2] == "--pack-output" {
+	if len(os.Args) >= 4 && (os.Args[2] == "--pack-output" || os.Args[2] == "--encrypted-fixture") {
 		packs := c.ResourcePacks()
 		if len(packs) != 1 {
 			return fmt.Errorf("expected one shared pack, received %d", len(packs))
@@ -301,6 +301,9 @@ func run() error {
 		data := make([]byte, packs[0].Len())
 		if n, err := packs[0].ReadAt(data, 0); err != nil || n != len(data) {
 			return fmt.Errorf("read shared archive: %d bytes, %v", n, err)
+		}
+		if os.Args[2] == "--encrypted-fixture" {
+			return checkEncryptedFixture(data, packs[0].UUID().String(), packs[0].ContentKey(), os.Args[3])
 		}
 		if err := os.WriteFile(os.Args[3], data, 0600); err != nil {
 			return err

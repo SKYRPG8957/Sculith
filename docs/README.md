@@ -10,7 +10,7 @@ Use one Sculith installation for either setup. An existing installation keeps it
 | --- | --- |
 | Build a custom server | Run the base engine and add [plugins](../examples/README.md) for commands, forms and game rules. |
 | Choose mobs, items and trading | Install [Sculith Vanilla](../packs/sculith-vanilla/README.md) and select modules in `server.properties`. |
-| Change textures, sounds or models | Configure [shared resources](resources.md) for both clients. |
+| Share or encrypt resource packs | [Java ZIP, Bedrock encryption and player animations](resources.md) · [한국어](resources.ko.md) |
 
 ## Install and connect
 

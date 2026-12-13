@@ -90,7 +90,11 @@ impl PendingConnection {
 
         let resource_config = &server.advanced_config.resource_pack.java;
         if resource_config.enabled {
-            let (uuid, url, sha1) = if let Some(shared) = &server.shared_resources {
+            let (uuid, url, sha1) = if let Some(shared) = server
+                .shared_resources
+                .as_ref()
+                .filter(|shared| !shared.external_java)
+            {
                 let pack = shared.snapshot();
                 let url = if server.advanced_config.networking.proxy.enabled {
                     pack.java_proxy_url(&resource_config.url)

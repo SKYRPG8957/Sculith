@@ -1,30 +1,94 @@
-# Shared Resources
+# Shared resources
 
-Sculith can compile one authored Bedrock resource pack for both editions at
-startup. No pack or server-specific content is enabled by default.
+[한국어 설정 안내](resources.ko.md)
 
-Configure the pack in `server.properties`.
+Put a Bedrock resource pack in `resource_packs/bedrock` and set these keys in
+`server.properties`. Paths are relative to the server directory. The source
+may also be a `.mcpack` or ZIP. Leave `engine.resource_pack.bedrock.enabled`
+off so the server can prepare the Bedrock offer from the shared source.
 
 ```properties
-engine.resource_pack.shared.source="resource_packs/authored"
-engine.resource_pack.shared.mapping="resource_packs/mapping.json"
+engine.resource_pack.shared.source="resource_packs/bedrock"
 engine.resource_pack.shared.required=true
+engine.resource_pack.shared.encrypt=true
 ```
 
-Use a Bedrock `.mcpack` as the source with the same mapping file. A ZIP that
-contains `bedrock/manifest.json` and `mapping.json` can carry the mapping.
-Set `source` to that ZIP and omit `mapping` to use its embedded copy.
+Both editions can join with unmodified clients. Bedrock gets the native assets.
+Java gets a standard ZIP assembled from the same snapshot. The [optional
+Companion](../companion/README.md) plays converted player bone animations.
+Without it, Java keeps its normal player animations.
 
-Paths are relative to the server's working directory. Keep
-`engine.resource_pack.java.enabled` and `engine.resource_pack.bedrock.enabled`
-set to `false` when using `shared`. Source validation finishes before worlds are
-opened. Run `reload resourcepack` from the console to reread the configured
-files and publish both archives for future joins. A successful reload replaces
-in-memory edits with the disk snapshot. Invalid files leave the current pack
-available. Changes to registered model, sound or form icon bindings require a
-restart.
+## Encryption
 
-The mapping names the resources to expose to vanilla Java. For example:
+`encrypt` defaults to `false`. When enabled, Sculith encrypts the generated
+Bedrock pack using AES-256-CFB8. The manifest and pack icon stay readable.
+The server supplies the content key during pack negotiation. A player who can
+load the pack can also recover its assets. Encryption protects against casual
+extraction, with no guarantee against copying.
+
+Keep `data/bedrock-pack.key` private and outside the source directory. Back it
+up with the server. An unchanged source and key reproduce the same Bedrock
+archive after a restart. Changing the key invalidates the cached pack.
+The Java client expects an ordinary ZIP. For encrypted transport to Java,
+use HTTPS with the external URL or the reverse proxy below.
+
+## Choosing the Java pack
+
+Choose **one** of the following sources.
+
+| Java source | Setting | Result |
+| --- | --- | --- |
+| Automatic conversion | Omit `shared.java_pack` and leave `java.enabled=false` | The compiler converts the Bedrock source at startup and reload. |
+| Local ZIP | `engine.resource_pack.shared.java_pack="resource_packs/java.zip"` | Sculith checks the ZIP, computes SHA-1 and serves the exact bytes on the Java port. |
+| Hosted ZIP | Enable the external URL below | Java downloads directly from your host. The Bedrock offer stays local. |
+
+Keep the local ZIP outside the Bedrock directory with `pack.mcmeta` at the
+archive root. Use a compatible pack version for all Java clients you admit.
+External URLs have their own prompt and acceptance policy. Set
+`engine.resource_pack.java.sha1` to the 40-digit SHA-1 of the hosted ZIP
+and update it whenever that file changes.
+
+```properties
+engine.resource_pack.java.enabled=true
+engine.resource_pack.java.url="https://packs.example.org/java.zip"
+engine.resource_pack.java.force=true
+```
+
+Restart after changing settings. Run `reload resourcepack` after replacing
+local assets. It updates future joins and preserves ongoing downloads.
+If validation fails the previous revision stays available. A successful
+reload replaces in-memory edits. Restart to change registered sound, model
+or form icon bindings.
+
+## Automatic migration
+
+With no mapping, `textures/blocks/` and `textures/items/` PNGs use the Java
+block and item paths. Known aliases include `grass_top` and `planks_oak`.
+A compatible vertical strip listed in `textures/flipbook_textures.json`
+gets a Java `.png.mcmeta` with its frame order, duration and blending.
+
+The compiler reads `entity/player.entity.json`, `animations/` and
+`animation_controllers/`. It converts linear numeric rotation, position
+and scale tracks on the head, torso, arms and legs. Direct scripts can
+select movement, sprinting, crouching, swimming, gliding, sleeping, item
+use, riding and ground contact. A single-state controller or a reversible
+idle/moving or grounded/airborne pair can be mapped without a script engine.
+When the pack has no player script, conventional names such as
+`animation.player.walk` and `animation.player.idle` supply triggers.
+
+Companion reads `assets/sculith/player_animations.json` from the generated
+Java ZIP. It accepts up to 64 clips, 4,096 total keyframes and 600 seconds
+per clip. Review `animations` in `sculith-conversion.json` for exported
+and skipped tracks. Arbitrary Molang, nested controllers, non-linear curves
+and custom skeletons remain available only on Bedrock.
+
+## Explicit mappings
+
+Set `engine.resource_pack.shared.mapping="resource_packs/mapping.json"`
+for exact texture destinations, sound and model bindings or fonts. A pack can
+also include `mapping.json` next to the manifest or at the root of a ZIP
+containing `bedrock/manifest.json`. An explicit mapping replaces automatic
+texture discovery. Its mapped textures can still use flipbooks.
 
 ```json
 {
@@ -77,7 +141,7 @@ Configure a reverse proxy on that origin to forward GET and HEAD requests for
 on the backend hop, without a PROXY protocol header. Java gameplay uses
 Velocity's address. Bedrock downloads still use Sculith's Bedrock listener.
 
-The generated Java archive uses pack format 97.1 for Java 26.3. If older Java
+The generated archive declares formats 97.1 (Java 26.3) through 104.0 (26.4). If older Java
 clients need to join with text dialogs, set `engine.resource_pack.shared.required=false`
 so they can decline the pack. [Velocity and client versions](java-version-compatibility.md)
 
@@ -85,7 +149,7 @@ so they can decline the pack. [Velocity and client versions](java-version-compat
 
 The supported conversion is explicit PNG texture overrides, Ogg Vorbis sound
 events and static cuboid entity geometry with a direct texture and render
-controller. Java 26.3 uses pack format 97.1. A mapped player-category sound
+controller. A mapped player-category sound
 event can list clip paths and objects in Bedrock format 1.14.0 or 1.20.20.
 Set its mapping's `file` to the first clip, including `.ogg`. Java receives
 the same choices, with positive scalar `volume` and `pitch`, positive
@@ -98,9 +162,7 @@ dialog text component selects the font using the mapping's Java ID.
 Shared form text passed through the Wasm API keeps its top-level font on
 Java titles, messages, button captions and labeled inputs.
 Explicit texture overrides can also target `minecraft:gui/sprites/dialog/`.
-Arbitrary Bedrock UI JSON, behavior packs, scripts, animation and Molang are not
-converted. Unsupported mapped features fail validation. Unmapped native assets
-remain in the Bedrock archive and are not automatically translated for Java.
+Unsupported mapped features fail validation. Unmapped native assets and custom UI JSON stay in the Bedrock archive. Behavior packs and script modules require a separate implementation.
 
 Single-pack delivery currently limits the source to 32 MiB, 512 files, 16 levels
 of directories and 16 MiB per file. Symlinks, dependencies and subpack selection

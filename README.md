@@ -34,7 +34,7 @@ Both Java versions use the same port on a source build. For older clients and Al
 
 - Bedrock and Java share blocks, entities, combat rules and server-side inventory logic. Each profile has its own save.
 - Independent world clocks and region scheduling handle eligible work in parallel. Active worlds share terrain workers.
-- [Rust and Wasm plugins](examples/README.md) can add commands, forms and packet hooks. [Shared resources](docs/resources.md) supply textures, fonts, sounds and models to both editions.
+- [Rust and Wasm plugins](examples/README.md) can add commands, forms and packet hooks. [Shared resources](docs/resources.md) support Bedrock encryption, Java ZIP overrides and animation conversion.
 - [World storage](docs/worlds.md) supports Anvil, Linear and Pump, with import tools for Bedrock LevelDB and `.mcworld` files.
 
 ## Quick Start

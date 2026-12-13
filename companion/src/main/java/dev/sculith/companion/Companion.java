@@ -6,14 +6,12 @@ import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.AbstractButton;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.dialog.DialogControlSet;
 import net.minecraft.client.gui.screens.dialog.DialogScreen;
 import net.minecraft.client.input.InputWithModifiers;
-import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.dialog.MultiActionDialog;
@@ -33,6 +31,7 @@ public final class Companion implements ClientModInitializer {
     @Override
     public void onInitializeClient() {
         ScreenEvents.AFTER_INIT.register(this::install);
+        PlayerAnimations.register();
     }
 
     private void install(Minecraft game, Screen screen, int width, int height) {
@@ -74,7 +73,7 @@ public final class Companion implements ClientModInitializer {
             widgets.add(button);
         }
         if (active.put(screen, layout) == null) {
-            ScreenEvents.afterBackground(screen).register((current, graphics, mouseX, mouseY, tick) -> {
+            ScreenBridge.afterBackground(screen, (current, graphics) -> {
                 var latest = active.get(current);
                 if (latest == null) return;
                 var area = new Area(current, latest.size());
@@ -98,12 +97,12 @@ public final class Companion implements ClientModInitializer {
         void blit(GuiGraphicsExtractor graphics, BedrockLayout.Picture picture) {
             var box = picture.box();
             int w = box.size().w(), h = box.size().h();
-            graphics.blit(RenderPipelines.GUI_TEXTURED, picture.texture(), x(box.x()), y(box.y()), 0f, 0f,
-                    x(box.x() + w) - x(box.x()), y(box.y() + h) - y(box.y()), w, h, w, h);
+            ScreenBridge.blit(graphics, picture.texture(), x(box.x()), y(box.y()),
+                    x(box.x() + w) - x(box.x()), y(box.y() + h) - y(box.y()), w, h);
         }
     }
 
-    private static final class ImageButton extends AbstractButton {
+    private static final class ImageButton extends ScreenBridge {
         private final Screen screen;
         private final BedrockLayout.Size canvas;
         private final BedrockLayout.ButtonArt art;
@@ -113,7 +112,7 @@ public final class Companion implements ClientModInitializer {
 
         ImageButton(Screen screen, BedrockLayout.Size canvas, BedrockLayout.ButtonArt art,
                     Component label, DialogScreen<?> dialog, ClickEvent event) {
-            super(0, 0, 1, 1, label);
+            super(label);
             this.screen = screen;
             this.canvas = canvas;
             this.art = art;
@@ -127,11 +126,11 @@ public final class Companion implements ClientModInitializer {
                     area.y(box.y() + box.size().h()) - area.y(box.y()), area.x(box.x()), area.y(box.y()));
         }
         @Override
-        protected void extractContents(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float tick) {
+        protected void draw(GuiGraphicsExtractor graphics, int mouseX, int mouseY) {
             arrange();
             boolean pointed = mouseX >= getX() && mouseY >= getY()
                     && mouseX < getX() + getWidth() && mouseY < getY() + getHeight();
-            var image = System.nanoTime() < pressedUntil ? art.pressed() : pointed || isHoveredOrFocused() ? art.hover() : art.normal();
+            var image = System.nanoTime() < pressedUntil ? art.pressed() : pointed || isFocused() ? art.hover() : art.normal();
             new Area(screen, canvas).blit(graphics, image);
         }
         @Override

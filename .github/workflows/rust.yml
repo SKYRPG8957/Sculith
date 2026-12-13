@@ -152,6 +152,11 @@ jobs:
       - name: Join with both native Java versions and negotiate registry data
         timeout-minutes: 4
         run: python3 tests/interop/java_native.py target/release/sculith
+      - name: Verify Bedrock encryption, Java pack selection and live reload
+        timeout-minutes: 5
+        run: |
+          python3 tests/interop/edition_packs.py target/release/sculith \
+            "$RUNNER_TEMP/probe-2225" "$RUNNER_TEMP/probe-2259"
       - name: Run six waves and three sustained loads per profile
         timeout-minutes: 90
         run: |

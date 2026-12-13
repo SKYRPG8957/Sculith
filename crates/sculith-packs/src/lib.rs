@@ -4,7 +4,9 @@
 //! Selected content is compiled explicitly; behaviors and animation remain separate.
 
 pub mod bundle;
+mod migration;
 mod models;
+pub mod protection;
 mod sounds;
 
 use std::{
@@ -42,7 +44,7 @@ pub struct Module {
     pub kind: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TextureMap {
     /// Carry the authored Bedrock action-form layout for Sculith Companion.
@@ -71,7 +73,7 @@ pub struct BitmapFontMapping {
     pub chars: Vec<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TextureMapping {
     /// Relative PNG path in the Bedrock pack, e.g. textures/blocks/stone.png.
@@ -115,6 +117,10 @@ pub struct ConversionReport {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub form_icons: BTreeMap<String, String>,
     pub converted_textures: usize,
+    #[serde(default)]
+    pub java_override: bool,
+    #[serde(default)]
+    pub animations: migration::AnimationReport,
     pub converted_sounds: Vec<SoundMapping>,
     pub converted_models: Vec<ModelMapping>,
     pub scope: String,
@@ -139,7 +145,14 @@ pub fn convert(
     pack_format_minor: u32,
 ) -> Result<ConversionReport> {
     let mapping = read_json(mapping)?;
-    convert_with_mapping(input, &mapping, output, pack_format, pack_format_minor)
+    convert_with_mapping(
+        input,
+        &mapping,
+        output,
+        pack_format,
+        pack_format_minor,
+        false,
+    )
 }
 
 #[expect(clippy::too_many_lines, reason = "one bounded conversion transaction")]
@@ -149,6 +162,7 @@ fn convert_with_mapping(
     output: &Path,
     pack_format: u32,
     pack_format_minor: u32,
+    java_override: bool,
 ) -> Result<ConversionReport> {
     ensure!(pack_format > 0, "Java pack format must be positive");
     let root = input
@@ -197,7 +211,10 @@ fn convert_with_mapping(
         "only resource packs can be converted; behavior/script modules are unsupported"
     );
     ensure!(
-        mapping.companion_forms
+        java_override
+            || root.join("entity/player.entity.json").is_file()
+            || root.join("animations").is_dir()
+            || mapping.companion_forms
             || !mapping.form_fonts.is_empty()
             || !mapping.bitmap_fonts.is_empty()
             || !mapping.textures.is_empty()
@@ -270,7 +287,14 @@ fn convert_with_mapping(
     sounds::convert(&root, &mapping.sounds, stage.path(), &mut total_bytes)?;
 
     models::convert(&root, &mapping.models, stage.path(), &mut total_bytes)?;
+    let animations = if java_override {
+        migration::AnimationReport::default()
+    } else {
+        migration::convert(&root, mapping, stage.path())?
+    };
     let report = ConversionReport {
+        java_override,
+        animations,
         bedrock_pack_uuid: manifest.header.uuid,
         bedrock_pack_version: manifest.header.version,
         java_pack_format: pack_format,
@@ -280,7 +304,9 @@ fn convert_with_mapping(
         converted_textures: mapping.textures.len(),
         converted_sounds: mapping.sounds.clone(),
         converted_models: mapping.models.clone(),
-        scope: if !mapping.form_fonts.is_empty() || !mapping.bitmap_fonts.is_empty() {
+        scope: if java_override {
+            "authored Java pack with separate Bedrock delivery"
+        } else if !mapping.form_fonts.is_empty() || !mapping.bitmap_fonts.is_empty() {
             "mapped textures, bitmap form fonts, sounds and static models for stock Java"
         } else if mapping.companion_forms {
             "mapped textures, sounds, static models and an authored Bedrock form for Sculith Companion"
@@ -294,9 +320,9 @@ fn convert_with_mapping(
             .chain(mapping.bitmap_fonts.iter().map(|font| font.java.clone()))
             .collect(),
         limitations: vec![
-            "Only explicitly mapped PNG, OGG and static geometry definitions are converted; unmapped assets are not included.".into(),
+            "Block and item PNGs use automatic paths unless an explicit mapping is present. Sounds and static geometry require mappings.".into(),
             "PNG overrides target existing textures; custom sound events and presentation-only item models are registered by the pack.".into(),
-            "Form fonts support bitmap and spacing providers. Arbitrary UI, animated geometry, custom materials and behavior packs are unsupported.".into(),
+            "Java reads flipbook textures directly. Player bone tracks require Sculith Companion. Arbitrary Molang and custom skeletons stay on Bedrock.".into(),
             "Sound clips support positive scalar volume and pitch, positive integer weights and streaming.".into(),
             "Asset conversion does not register new gameplay blocks/items; archive delivery is configured separately.".into(),
         ],
@@ -305,7 +331,11 @@ fn convert_with_mapping(
         "description": format!("{} — Sculith content conversion", manifest.header.name),
         "pack_format": pack_format,
         "min_format": [pack_format, pack_format_minor],
-        "max_format": [pack_format, pack_format_minor]
+        "max_format": if (pack_format, pack_format_minor) == (97, 1) {
+            [104, 0]
+        } else {
+            [pack_format, pack_format_minor]
+        }
     }});
     fs::write(
         stage.path().join("pack.mcmeta"),

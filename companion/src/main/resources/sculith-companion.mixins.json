@@ -2,5 +2,5 @@
   "required": true,
   "package": "dev.sculith.companion.mixin",
   "compatibilityLevel": "JAVA_25",
-  "client": ["DialogAccess"]
+  "client": ["DialogAccess", "PlayerAnimationMixin"]
 }

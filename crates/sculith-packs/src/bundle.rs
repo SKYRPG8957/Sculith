@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 use zip::ZipArchive;
 
-use crate::{BedrockManifest, ConversionReport, TextureMap};
+use crate::{BedrockManifest, ConversionReport, TextureMap, protection::BedrockEncryption};
 
 pub const MAX_PACK_BYTES: usize = 32 * 1_048_576;
 const MAX_FILES: usize = 512;
@@ -32,6 +32,7 @@ pub struct Bundle {
     pub bedrock: Archive,
     pub java: Archive,
     pub report: ConversionReport,
+    content_key: String,
 }
 
 /// A change to a member of the authored Bedrock pack.
@@ -44,7 +45,9 @@ pub enum PackEdit {
 #[derive(Clone)]
 pub struct PackSource {
     files: BTreeMap<String, Arc<[u8]>>,
-    mapping: Arc<TextureMap>,
+    mapping: Option<Arc<TextureMap>>,
+    java_override: Option<Archive>,
+    external_java: bool,
 }
 
 impl PackSource {
@@ -53,14 +56,26 @@ impl PackSource {
             .canonicalize()
             .context("missing Bedrock pack source")?;
         if root.is_dir() {
-            ensure!(
-                !mapping.as_os_str().is_empty(),
-                "a directory source needs a mapping file"
-            );
-            let mapping = Arc::new(crate::read_json(mapping)?);
+            let mut files = snapshot(&root)?;
+            let embedded = files.remove("mapping.json");
+            let mapping = if mapping.as_os_str().is_empty() {
+                embedded
+                    .map(|bytes| {
+                        ensure!(
+                            bytes.len() as u64 <= crate::MAX_JSON_BYTES,
+                            "mapping.json exceeds 1 MiB"
+                        );
+                        crate::parse_json(&bytes).context("invalid mapping.json")
+                    })
+                    .transpose()?
+            } else {
+                Some(crate::read_json(mapping)?)
+            };
             return Ok(Self {
-                files: snapshot(&root)?,
-                mapping,
+                files,
+                mapping: mapping.map(Arc::new),
+                java_override: None,
+                external_java: false,
             });
         }
         ensure!(
@@ -120,7 +135,7 @@ impl PackSource {
             if bundle && directory && name == "bedrock" {
                 continue;
             }
-            if !directory && name == "mapping.json" && (bundle || use_embedded) {
+            if !directory && name == "mapping.json" {
                 if use_embedded {
                     let data = read_archive_member(&mut member, crate::MAX_JSON_BYTES)
                         .context("cannot read mapping.json from pack")?;
@@ -148,13 +163,15 @@ impl PackSource {
             files.insert(name, data.into());
         }
         let mapping = if use_embedded {
-            embedded_mapping.context("archive needs mapping.json or a configured mapping file")?
+            embedded_mapping
         } else {
-            crate::read_json(mapping)?
+            Some(crate::read_json(mapping)?)
         };
         Ok(Self {
             files,
-            mapping: Arc::new(mapping),
+            mapping: mapping.map(Arc::new),
+            java_override: None,
+            external_java: false,
         })
     }
 
@@ -195,7 +212,26 @@ impl PackSource {
         Ok(candidate)
     }
 
+    /// Freeze a Java pack alongside this Bedrock revision. Never rewrite operator ZIPs.
+    pub fn with_java_pack(mut self, path: &Path) -> Result<Self> {
+        if !path.as_os_str().is_empty() {
+            self.java_override = Some(Archive::read_java(path)?);
+        }
+        Ok(self)
+    }
+
+    /// The server will offer an external Java URL. Do not auto-convert Bedrock files.
+    #[must_use]
+    pub const fn with_external_java(mut self) -> Self {
+        self.external_java = true;
+        self
+    }
+
     pub fn compile(&self) -> Result<Bundle> {
+        self.compile_for_delivery(None)
+    }
+
+    pub fn compile_for_delivery(&self, encryption: Option<&BedrockEncryption>) -> Result<Bundle> {
         let manifest_bytes = self
             .files
             .get("manifest.json")
@@ -214,50 +250,17 @@ impl PackSource {
             .map(|part| part.to_string())
             .join(".");
         let source_hash = snapshot_hash(&self.files);
-        let bedrock_id = content_uuid(original, &source_hash);
+        let revision =
+            encryption.map_or(Ok(source_hash), |cipher| cipher.revision(&source_hash))?;
+        let bedrock_id = content_uuid(original, &revision);
 
         let stage = tempfile::tempdir()?;
         let frozen = stage.path().join("bedrock");
         fs::create_dir(&frozen)?;
-        let mut normalized: Value = crate::parse_json(manifest_bytes)?;
-        ensure!(
-            normalized
-                .get("dependencies")
-                .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty)),
-            "pack dependencies are not supported by the single-pack delivery"
-        );
-        ensure!(
-            normalized
-                .get("subpacks")
-                .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty)),
-            "subpack selection is not supported"
-        );
         let mut native = self.files.clone();
-        normalized
-            .get_mut("header")
-            .and_then(Value::as_object_mut)
-            .context("missing pack header")?
-            .insert("uuid".into(), Value::String(bedrock_id.to_string()));
-        let modules = normalized
-            .get_mut("modules")
-            .and_then(Value::as_array_mut)
-            .context("missing pack modules")?;
-        for (index, module) in modules.iter_mut().enumerate() {
-            // Generated module IDs belong to this immutable generated pack;
-            // authored manifests on disk are never rewritten.
-            module
-                .as_object_mut()
-                .context("invalid pack module")?
-                .insert(
-                    "uuid".into(),
-                    Value::String(
-                        content_uuid(bedrock_id, &(index as u64).to_be_bytes()).to_string(),
-                    ),
-                );
-        }
         native.insert(
             "manifest.json".into(),
-            serde_json::to_vec_pretty(&normalized)?.into(),
+            delivery_manifest(manifest_bytes, bedrock_id)?.into(),
         );
         for (name, bytes) in &native {
             let path = frozen.join(name);
@@ -265,12 +268,34 @@ impl PackSource {
             fs::write(path, bytes)?;
         }
         let java_root = stage.path().join("java");
-        let report = crate::convert_with_mapping(&frozen, &self.mapping, &java_root, 97, 1)?;
+        let override_java = self.external_java || self.java_override.is_some();
+        let auto;
+        let mapping = if let Some(mapping) = &self.mapping {
+            mapping.as_ref()
+        } else {
+            auto = if override_java {
+                TextureMap::default()
+            } else {
+                crate::migration::discover_textures(native.keys())?
+            };
+            &auto
+        };
+        let report =
+            crate::convert_with_mapping(&frozen, mapping, &java_root, 97, 1, override_java)?;
+        let java = match &self.java_override {
+            Some(archive) => archive.clone(),
+            None => archive(&snapshot(&java_root)?)?,
+        };
+        let content_key = if let Some(cipher) = encryption {
+            cipher.protect(bedrock_id, &mut native)?
+        } else {
+            String::new()
+        };
         let bedrock = archive(&native)?;
-        let java = archive(&snapshot(&java_root)?)?;
         let java_id = content_uuid(original, &java.sha256);
         Ok(Bundle {
             bedrock_id,
+            content_key,
             bedrock_version: version,
             java_id,
             bedrock,
@@ -280,7 +305,49 @@ impl PackSource {
     }
 }
 
+fn delivery_manifest(manifest_bytes: &[u8], bedrock_id: Uuid) -> Result<Vec<u8>> {
+    let mut normalized: Value = crate::parse_json(manifest_bytes)?;
+    ensure!(
+        normalized
+            .get("dependencies")
+            .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty)),
+        "pack dependencies are not supported by the single-pack delivery"
+    );
+    ensure!(
+        normalized
+            .get("subpacks")
+            .is_none_or(|value| value.as_array().is_some_and(Vec::is_empty)),
+        "subpack selection is not supported"
+    );
+    normalized
+        .get_mut("header")
+        .and_then(Value::as_object_mut)
+        .context("missing pack header")?
+        .insert("uuid".into(), Value::String(bedrock_id.to_string()));
+    let modules = normalized
+        .get_mut("modules")
+        .and_then(Value::as_array_mut)
+        .context("missing pack modules")?;
+    for (index, module) in modules.iter_mut().enumerate() {
+        // Generated module IDs belong to this immutable generated pack;
+        // authored manifests on disk are never rewritten.
+        module
+            .as_object_mut()
+            .context("invalid pack module")?
+            .insert(
+                "uuid".into(),
+                Value::String(content_uuid(bedrock_id, &(index as u64).to_be_bytes()).to_string()),
+            );
+    }
+    Ok(serde_json::to_vec_pretty(&normalized)?)
+}
+
 impl Bundle {
+    #[must_use]
+    pub fn bedrock_content_key(&self) -> &str {
+        &self.content_key
+    }
+
     /// Freeze the disk source and compile both editions from that snapshot.
     pub fn prepare(input: &Path, mapping: &Path) -> Result<Self> {
         PackSource::read(input, mapping)?.compile()
@@ -288,6 +355,10 @@ impl Bundle {
 
     /// Export inspectable artifacts into a new directory without changing source.
     pub fn write(&self, output: &Path) -> Result<()> {
+        ensure!(
+            self.content_key.is_empty(),
+            "encrypted packs require negotiated Bedrock delivery"
+        );
         ensure!(!output.try_exists()?, "bundle output already exists");
         let parent = output
             .parent()
@@ -312,6 +383,112 @@ impl Bundle {
         fs::rename(stage.path(), output).context("cannot commit pack bundle")?;
         Ok(())
     }
+}
+
+impl Archive {
+    fn from_bytes(bytes: Vec<u8>) -> Self {
+        Self {
+            sha1: hex::encode(Sha1::digest(&bytes)),
+            sha256: Sha256::digest(&bytes).into(),
+            bytes: bytes.into(),
+        }
+    }
+
+    fn read_java(path: &Path) -> Result<Self> {
+        let bytes = crate::read_bounded(path, MAX_PACK_BYTES as u64)?;
+        let mut archive =
+            ZipArchive::new(std::io::Cursor::new(&bytes)).context("invalid Java ZIP")?;
+        ensure!(
+            archive.len() <= MAX_ENTRIES && !archive.has_duplicate_names(),
+            "invalid Java pack entries"
+        );
+        let mut metadata = false;
+        let mut total = 0u64;
+        for index in 0..archive.len() {
+            let mut file = archive.by_index(index)?;
+            ensure!(
+                !file.encrypted() && !file.is_symlink(),
+                "encrypted or linked Java ZIP member"
+            );
+            let name = std::str::from_utf8(file.name_raw())?;
+            let name = name.strip_suffix('/').unwrap_or(name);
+            validate_member_path(name)?;
+            if file.is_dir() {
+                continue;
+            }
+            let is_metadata = name == "pack.mcmeta";
+            let limit = if is_metadata {
+                crate::MAX_JSON_BYTES
+            } else {
+                MAX_FILE_BYTES
+            };
+            total = total.saturating_add(file.size());
+            ensure!(
+                total <= crate::MAX_TOTAL_BYTES as u64,
+                "Java pack exceeds extracted size limit"
+            );
+            let data = read_archive_member(&mut file, limit)?;
+            if is_metadata {
+                let meta: Value = crate::parse_json(&data).context("invalid Java pack.mcmeta")?;
+                let pack = meta["pack"]
+                    .as_object()
+                    .context("missing pack section in pack.mcmeta")?;
+                let description = pack.get("description");
+                ensure!(
+                    matches!(
+                        description,
+                        Some(Value::String(_) | Value::Object(_) | Value::Array(_))
+                    ),
+                    "Java pack must declare a description"
+                );
+                validate_java_format(pack)?;
+                metadata = true;
+            }
+        }
+        ensure!(metadata, "Java ZIP needs pack.mcmeta at its root");
+        drop(archive);
+        Ok(Self::from_bytes(bytes))
+    }
+}
+
+fn format_version(value: &Value, default_minor: u64) -> Option<(u64, u64)> {
+    let pair = match value {
+        Value::Number(n) => (n.as_u64()?, default_minor),
+        Value::Array(parts) => match parts.as_slice() {
+            [major] => (major.as_u64()?, default_minor),
+            [major, minor] => (major.as_u64()?, minor.as_u64()?),
+            _ => return None,
+        },
+        _ => return None,
+    };
+    (pair.0 > 0 && i32::try_from(pair.0).is_ok() && i32::try_from(pair.1).is_ok()).then_some(pair)
+}
+
+fn validate_java_format(pack: &serde_json::Map<String, Value>) -> Result<()> {
+    if let Some(old) = pack.get("pack_format") {
+        ensure!(
+            old.as_u64()
+                .is_some_and(|n| (1..=i32::MAX as u64).contains(&n)),
+            "invalid Java pack_format"
+        );
+    }
+    if pack.contains_key("min_format") || pack.contains_key("max_format") {
+        let min = pack
+            .get("min_format")
+            .and_then(|v| format_version(v, 0))
+            .context("invalid Java min_format")?;
+        let max = pack
+            .get("max_format")
+            .and_then(|v| format_version(v, i32::MAX as u64))
+            .context("invalid Java max_format")?;
+        ensure!(min <= max, "reversed Java pack format range");
+    } else {
+        ensure!(
+            pack.contains_key("pack_format"),
+            "Java pack must declare its format"
+        );
+    }
+    Ok(())
 }
 
 fn read_archive_member<R: Read>(
@@ -480,11 +657,7 @@ fn archive(files: &BTreeMap<String, Arc<[u8]>>) -> Result<Archive> {
         out.extend_from_slice(&value.to_le_bytes());
     }
     out.extend_from_slice(&0u16.to_le_bytes());
-    Ok(Archive {
-        sha1: hex::encode(Sha1::digest(&out)),
-        sha256: Sha256::digest(&out).into(),
-        bytes: out.into(),
-    })
+    Ok(Archive::from_bytes(out))
 }
 
 #[cfg(test)]

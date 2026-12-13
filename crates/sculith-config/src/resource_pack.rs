@@ -19,9 +19,15 @@ pub struct ResourcePackConfig {
 pub struct SharedResourcePackConfig {
     /// Authored Bedrock resource pack directory or ZIP archive.
     pub source: std::path::PathBuf,
-    /// Java compatibility mappings. An archive can carry mapping.json internally.
+    /// Optional explicit bindings. Without them the compiler discovers compatible resources.
     #[serde(default)]
     pub mapping: std::path::PathBuf,
+    /// Encrypt the generated Bedrock archive and offer its per-revision content key.
+    #[serde(default)]
+    pub encrypt: bool,
+    /// Optional Java ZIP served verbatim instead of the generated conversion.
+    #[serde(default)]
+    pub java_pack: std::path::PathBuf,
     /// Require clients to accept the shared resources before joining.
     #[serde(default = "required_by_default")]
     pub required: bool,

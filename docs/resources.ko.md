@@ -1,0 +1,63 @@
+# 리소스팩 설정
+
+서버 폴더의 `resource_packs/bedrock` 안에 `manifest.json`이 있는 팩을 넣고
+`server.properties`에 아래 설정을 추가합니다. `source`에 `.mcpack` 경로를
+지정해도 됩니다. 수동 Bedrock 배포 설정인 `engine.resource_pack.bedrock.enabled`는
+`false`로 둡니다.
+
+```properties
+engine.resource_pack.shared.source="resource_packs/bedrock"
+engine.resource_pack.shared.required=true
+engine.resource_pack.shared.encrypt=true
+```
+
+`required=true`면 팩을 거부한 플레이어는 입장할 수 없습니다. `encrypt`의 기본값은
+`false`입니다. 켜면 Bedrock 배포본의 파일을 AES-256-CFB8로 암호화합니다.
+매니페스트와 팩 아이콘은 그대로 두며 원본 파일도 변경하지 않습니다.
+
+서버가 처음 생성하는 `data/bedrock-pack.key`는 팩 폴더 밖에 보관하고 서버와
+함께 백업하세요. 키와 원본이 그대로면 재시작 후에도 같은 배포본을 씁니다.
+접속한 클라이언트에 팩을 여는 키가 전달되므로 복제를 완전히 막을 수는 없습니다.
+기본 Java 앱에는 일반 ZIP을 보냅니다. Java 전송 구간도 암호화하려면 HTTPS를 쓰세요.
+
+## Java 전용 팩 쓰기
+
+자동 변환을 쓰려면 아래 두 설정을 생략합니다. 별도 팩은 한 가지 방식만 선택합니다.
+
+**서버 폴더에 ZIP을 둘 때** 아래 한 줄을 추가합니다. ZIP 최상위에 `pack.mcmeta`가
+있어야 합니다. Bedrock 원본 폴더 밖에 저장하세요. 구동기가 SHA-1을 계산하고 Java
+포트로 파일을 그대로 보냅니다.
+
+```properties
+engine.resource_pack.shared.java_pack="resource_packs/java.zip"
+```
+
+**웹에서 받을 때** 아래처럼 설정합니다. `engine.resource_pack.java.sha1`에 ZIP의
+SHA-1 값 40자리를 지정하고 파일을 교체할 때 함께 갱신하세요. Java 쪽 적용 의무는
+`force`로 따로 정합니다.
+
+```properties
+engine.resource_pack.java.enabled=true
+engine.resource_pack.java.url="https://packs.example.org/java.zip"
+engine.resource_pack.java.force=true
+```
+
+설정을 바꾸면 서버를 재시작합니다. 로컬 파일만 바꿨다면 콘솔에서
+`reload resourcepack`을 실행합니다. 검증에 성공하면 다음 접속부터 새 팩을
+받습니다. 파일이 잘못되면 기존 팩을 계속 씁니다.
+
+## 자동 변환 범위
+
+| 대상 | 기본 Java 앱 | Sculith Companion 설치 시 |
+| --- | --- | --- |
+| 블록·아이템 PNG | 이름과 경로를 맞춰 변환 | 동일 |
+| 세로형 텍스처 애니메이션 | 프레임 순서·간격·보간 적용 | 동일 |
+| 플레이어 애니메이션 | 기본 동작 유지 | 머리·몸·양팔·양다리의 이동, 회전, 크기 키프레임 재생 |
+| 임의 Molang, 중첩 상태 제어, 커스텀 뼈대 | Bedrock에서만 사용 | Bedrock에서만 사용 |
+
+플레이어의 `scripts.animate`와 단순한 대기·이동, 지상·공중 전환을 읽습니다.
+스크립트가 없으면 `animation.player.walk` 등 알려진 이름을 사용합니다.
+Java ZIP 안의 `sculith-conversion.json`에서 변환 결과와 제외 이유를 확인할 수
+있습니다. Java 전용 ZIP을 지정하면 그 파일을 그대로 보내므로 자동으로 합치지 않습니다.
+
+[세부 매핑과 프록시 설정](resources.md) · [Companion 설치 및 빌드](../companion/README.md)
