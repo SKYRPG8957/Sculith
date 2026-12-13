@@ -84,10 +84,12 @@ mod packet_observers;
 mod packet_queue;
 mod play_ingress;
 pub(crate) mod rejoin_respawn;
+mod spawn_wakes;
 #[cfg(test)]
 pub(crate) use play_ingress::tests::{
     mixed_block_session, mixed_content_session, mixed_session_with_links, play_input_session,
 };
+pub(crate) use spawn_wakes::{ActorDelivery, with_command_spawns};
 pub mod versions;
 use self::level_chunk::CLevelChunk;
 use self::nethernet::NetherNetSession;
@@ -1989,6 +1991,32 @@ impl BedrockClient {
 
     pub(crate) fn belongs_to_server(&self, server: &Server) -> bool {
         std::ptr::eq(self.server.as_ptr(), server)
+    }
+
+    /// The tracker has checked both packet event paths for this actor.
+    pub(crate) fn try_enqueue_initial_actor(
+        &self,
+        data: Bytes,
+        delivery: &mut ActorDelivery,
+    ) -> bool {
+        if !self.is_current_protocol()
+            || !is_actor_spawn(&data)
+            || outgoing_timing::enabled(self.id)
+        {
+            return self.try_enqueue_play_packet_unobserved(data);
+        }
+        let packet = self.encode_native_frame(data);
+        let Some(bytes) = self.reserve_bytes(packet.len()) else {
+            return false;
+        };
+        if let Err(err) = self
+            .outgoing_packet_queue_send
+            .send_actor(OutgoingPacket::normal(packet), delivery)
+        {
+            self.rollback_outgoing(bytes, err);
+            return false;
+        }
+        true
     }
 
     /// Direct enqueue for current-version Play packets when the caller already verified no

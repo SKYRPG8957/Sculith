@@ -468,7 +468,7 @@ impl CommandBlock {
                     .handle_command(&source, command);
             };
             if server.plugin_manager.try_without_native_code().is_some() {
-                with_registry_reuse_scope(dispatch);
+                crate::net::bedrock::with_command_spawns(|| with_registry_reuse_scope(dispatch));
             } else {
                 dispatch();
             }

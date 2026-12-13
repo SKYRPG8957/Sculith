@@ -1372,6 +1372,7 @@ impl TrackedEntity {
             None
         };
 
+        let mut delivery = crate::net::bedrock::ActorDelivery::begin();
         // Encode first. With no callbacks, one guard can order the initial
         // packets before all later movement and removal for this tracker.
         let Ok(mut viewers) = self.seen_by.try_write() else {
@@ -1427,7 +1428,7 @@ impl TrackedEntity {
                     let Some(data) = bedrock.as_ref() else {
                         return index;
                     };
-                    if !client.try_enqueue_play_packet_unobserved(data.clone()) {
+                    if !client.try_enqueue_initial_actor(data.clone(), &mut delivery) {
                         return index;
                     }
                     self.bedrock_watchers.fetch_add(1, Relaxed);

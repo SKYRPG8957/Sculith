@@ -82,17 +82,38 @@ impl<T> PacketSender<T> {
         packet: T,
         ordinary: impl FnOnce(&T, Option<u64>) -> bool,
     ) -> Result<(), SendError<T>> {
+        self.append(packet, |state, _, frame| {
+            // A motion timer is already armed. Wake immediately on other input.
+            state.motion.is_some_and(|batch| {
+                state.frames.len() + 1 < batch.room && ordinary(frame, batch.own_id)
+            })
+        })
+    }
+
+    pub(super) fn send_actor(
+        &self,
+        packet: T,
+        delivery: &mut super::ActorDelivery,
+    ) -> Result<(), SendError<T>> {
+        self.append(packet, |state, reader, _| {
+            state.motion.is_none() && delivery.defer(reader, state.frames.is_empty())
+        })
+    }
+
+    fn append(
+        &self,
+        packet: T,
+        defer: impl FnOnce(&State<T>, &Waker, &T) -> bool,
+    ) -> Result<(), SendError<T>> {
         let wake = {
             let mut state = self.0.lock();
             if state.closed {
                 return Err(SendError(packet));
             }
-            // The receiver already has a timer for this batch. Keep a parked
-            // writer asleep only for poses that fit before its existing deadline.
-            let gathering = state.reader.is_some()
-                && state.motion.is_some_and(|batch| {
-                    state.frames.len() + 1 < batch.room && ordinary(&packet, batch.own_id)
-                });
+            let gathering = state
+                .reader
+                .as_ref()
+                .is_some_and(|reader| defer(&state, reader, &packet));
             state.frames.push_back(packet);
             if gathering { None } else { state.reader.take() }
         };
@@ -358,6 +379,76 @@ mod tests {
             assert_eq!(wait.as_mut().poll(&mut cx), Poll::Ready(1));
         }
         assert_eq!(out, [1, 2, 3, 4, 5, 9, 6, 7]);
+        Ok(())
+    }
+
+    #[test]
+    fn actor_delivery_wakes_at_capacity_and_at_command_exit()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use super::super::spawn_wakes::{ACTORS_PER_BATCH, ActorDelivery, with_command_spawns};
+        use std::pin::pin;
+        use std::task::{Context, Poll, Waker};
+
+        let (tx, mut rx) = channel();
+        let counter = Arc::new(Counter::default());
+        let waker = Waker::from(counter.clone());
+        let mut cx = Context::from_waker(&waker);
+        let mut out = Vec::new();
+        with_command_spawns(|| {
+            {
+                let mut wait = pin!(rx.recv_many(&mut out, 32));
+                assert!(wait.as_mut().poll(&mut cx).is_pending());
+                for id in 0..ACTORS_PER_BATCH {
+                    assert_eq!(counter.0.load(Ordering::Relaxed), 0);
+                    tx.send_actor(id, &mut ActorDelivery::begin())?;
+                }
+                assert_eq!(counter.0.load(Ordering::Relaxed), 1);
+                assert_eq!(
+                    wait.as_mut().poll(&mut cx),
+                    Poll::Ready(usize::from(ACTORS_PER_BATCH))
+                );
+            }
+            assert!(pin!(rx.recv_many(&mut out, 32)).poll(&mut cx).is_pending());
+            with_command_spawns(|| tx.send_actor(10, &mut ActorDelivery::begin()))?;
+            assert_eq!(counter.0.load(Ordering::Relaxed), 1);
+            Ok::<_, Box<dyn std::error::Error>>(())
+        })?;
+        assert_eq!(counter.0.load(Ordering::Relaxed), 2);
+        assert_eq!(rx.try_recv()?, 10);
+        assert!(out.iter().copied().eq(0..ACTORS_PER_BATCH));
+        Ok(())
+    }
+
+    #[test]
+    fn other_frames_and_close_interrupt_pending_actor_delivery()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use super::super::spawn_wakes::{ActorDelivery, with_command_spawns};
+        use std::pin::pin;
+        use std::task::{Context, Poll, Waker};
+
+        let (tx, mut rx) = channel();
+        let counter = Arc::new(Counter::default());
+        let waker = Waker::from(counter.clone());
+        let mut cx = Context::from_waker(&waker);
+        let mut out = Vec::new();
+        with_command_spawns(|| {
+            {
+                let mut wait = pin!(rx.recv_many(&mut out, 32));
+                assert!(wait.as_mut().poll(&mut cx).is_pending());
+                tx.send_actor(1, &mut ActorDelivery::begin())?;
+                tx.send(2)?;
+                assert_eq!(counter.0.load(Ordering::Relaxed), 1);
+                assert_eq!(wait.as_mut().poll(&mut cx), Poll::Ready(2));
+            }
+            let mut wait = pin!(rx.recv_many(&mut out, 32));
+            assert!(wait.as_mut().poll(&mut cx).is_pending());
+            tx.send_actor(3, &mut ActorDelivery::begin())?;
+            drop(tx);
+            assert_eq!(counter.0.load(Ordering::Relaxed), 2);
+            assert_eq!(wait.as_mut().poll(&mut cx), Poll::Ready(1));
+            Ok::<_, Box<dyn std::error::Error>>(())
+        })?;
+        assert_eq!(out, [1, 2, 3]);
         Ok(())
     }
 
