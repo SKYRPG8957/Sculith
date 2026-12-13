@@ -38,6 +38,19 @@ jobs:
       - run: cargo build --locked --release --target wasm32-wasip2 --manifest-path tests/interop/plugin/Cargo.toml
       - run: cargo build --locked -p sculith -p sculith-interop-connections
       - run: python3 packs/sculith-vanilla/build.py --check
+      - run: python3 -m unittest discover -s tests/interop -p test_burst_ticks.py
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: tests/interop/bedrock/go.mod
+          cache-dependency-path: |
+            tests/interop/bedrock/go.sum
+            tests/interop/bedrock/protocol-2259/go.work.sum
+      - name: Test Bedrock movement and arrow receipts on both protocols
+        working-directory: tests/interop/bedrock
+        run: |
+          go test -mod=readonly ./cmd/burst
+          cd protocol-2259
+          go test -mod=readonly ../cmd/burst
       - run: python3 tests/interop/content_pack.py target/debug/sculith
       - run: python3 tests/interop/player_links.py target/debug/sculith
       - run: python3 tests/interop/world_guard.py target/debug/sculith

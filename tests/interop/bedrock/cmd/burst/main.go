@@ -60,6 +60,7 @@ func (t *trace) stamp(p mgl32.Vec3) (time.Time, bool) {
 }
 
 type playerResult struct {
+	arrows                       childArrows
 	LODAdds, LODPeak, LODInvalid int
 	LODScales                    [3]bool
 	OrderedPeer                  bool
@@ -101,6 +102,7 @@ func (g *motionGap) record(start, prev, now, prevInput, input time.Time, boundar
 }
 
 type run struct {
+	arrowWave                 int
 	markerX, markerY, markerZ int
 	encounter                 bool
 	configured                sync.WaitGroup
@@ -221,6 +223,7 @@ func (r *run) client(i int) {
 	var active atomic.Bool
 	var healSent atomic.Int64
 	type sample struct {
+		arrows                             childArrows
 		echo, motion, blocks               []float64
 		deaths, pigs, chunks, uniqueChunks int
 		missingInitialChunks               int
@@ -321,6 +324,9 @@ func (r *run) client(i int) {
 					}
 				}
 			case *packet.AddActor:
+				if r.arrowWave > 0 {
+					r.recordArrow(&s.arrows, v)
+				}
 				if strings.HasPrefix(v.EntityType, "sculith:lod_") {
 					id := v.EntityRuntimeID
 					width, ok := v.EntityMetadata[protocol.EntityDataKeyScale].(float32)
@@ -458,6 +464,7 @@ wait:
 	result.Motion = s.motion
 	result.Blocks = s.blocks
 	result.Pigs = s.pigs
+	result.arrows = s.arrows
 	result.LODScales = s.lodScales
 	result.LODAdds, result.LODPeak, result.LODInvalid = s.lodAdds, s.lodPeak, s.lodInvalid
 	result.Chunks = s.chunks
@@ -647,7 +654,12 @@ func main() {
 	flag.IntVar(&r.markerX, "marker-x", 3, "first edited block X")
 	flag.IntVar(&r.markerY, "marker-y", -59, "edited block Y")
 	flag.IntVar(&r.markerZ, "marker-z", 4, "edited block Z")
+	flag.IntVar(&r.arrowWave, "arrow-wave", 0, "verify the child arrows from one server command wave")
 	flag.Parse()
+	if r.arrowWave != 0 && r.arrowWave != 256 && r.arrowWave != 1024 {
+		fmt.Fprintln(os.Stderr, "-arrow-wave must be 0, 256 or 1024")
+		os.Exit(2)
+	}
 	outputExplicit := false
 	flag.Visit(func(f *flag.Flag) {
 		if f.Name == "output" {
@@ -860,6 +872,9 @@ func main() {
 	report["lod_tile_spawns"] = lodAdds
 	report["lod_peak_per_viewer"] = lodPeak
 	report["lod_invalid_sequences"] = lodInvalid
+	if r.arrowWave > 0 {
+		report["arrow_receipts"] = r.arrowReceipts()
+	}
 	report["per_viewer_motion_p95"] = stats(viewerP95)
 	report["rpg_heal_feedback"] = stats(heals)
 	report["known_peer_before_actor_spawn"] = ordered

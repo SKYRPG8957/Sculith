@@ -240,9 +240,41 @@ circle cannot stand in for missing terrain.
 
 Set `--arrow-wave` to `256` or `1024` to fire one repeating command
 block while everyone is playing. The report records its success count, the
-number of spawned arrows and timings for the matching world tick. The rolling
-server tick P95 and viewer motion statistics cover the entire run. Repeat with
-the same world, client, CPU allocation and settings to compare server builds.
+number of spawned arrows and timings for the matching world tick. Rebuild
+the client after updating the driver. Each viewer must receive the same child
+actor IDs exactly once. `arrow_receipts` reports missing or excess IDs,
+duplicates and invalid zero IDs. Only new arrows at the child position count.
+
+The driver timestamps JOIN, PLAY and FINISHED on its monotonic clock. It aligns
+the server's cadence trace using the shortest observed output delay. It checks
+every consecutive 100-tick window separately for join and play. A shorter phase
+uses all ticks in that phase. Missing markers, an incomplete trace or a phase
+with no completed ticks leave the corresponding timing check unverified.
+`--require-budgets` requires both phases to be measured. Check `tick_phases`
+for the reason when `tick_summary` contains a null value.
+
+The server cadence trace measures server work. For release tests also record
+the shared world's completed ticks and work time. Mark real-client FPS
+separately. Repeat with the same world, client, CPU allocation and settings.
+
+### Windows
+
+Run the following from the repository root in PowerShell with Python 3.11+
+and Go installed. Use a stopped, flat test world. Build the RPG Wasm plugin
+separately and supply its path. Reports and logs go in a new directory for
+each run. The server ZIP only needs to provide `sculith.exe`.
+
+```powershell
+Push-Location tests/interop/bedrock
+go build -o ../windows/bedrock-test-client.exe ./cmd/burst
+Pop-Location
+py -3 tests/interop/windows/run-test.py C:\Sculith\sculith.exe --world C:\QA\flat --rpg C:\QA\sculith_rpg.wasm --output-dir C:\QA\reports --quick
+```
+
+The quick check runs two clients for eight seconds. Omit `--quick` for
+100 Bedrock clients and a 60-second play phase. Both modes use the pigs
+module, 64 pigs, a required resource pack and RPG healing. Use `--client`
+to select a different test client.
 
 ### Compare movement on local servers
 

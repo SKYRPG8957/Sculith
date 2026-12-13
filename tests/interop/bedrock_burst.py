@@ -13,6 +13,7 @@ import threading
 import time
 from uuid import uuid4
 
+from burst_ticks import BurstTicks, within_tick_budget
 from shared_resources import configure, enable_fixture_modules, stop_server, write_engine_settings
 
 
@@ -234,8 +235,7 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
     shutil.copy2(args.rpg, root / "plugins/sculith-rpg.wasm")
     server_cmd = ([str(args.wine.resolve())] if args.wine else []) + [str(args.server.resolve())]
     env = dict(os.environ, RUST_LOG="info", NO_COLOR="1", RUST_BACKTRACE="1")
-    if args.arrow_wave:
-        env["RUST_LOG"] += ",sculith::benchmark=trace"
+    env["RUST_LOG"] += ",sculith::benchmark=trace"
     subprocess.run(server_cmd + ["--init-settings"], cwd=root, env=env, check=True, stdout=subprocess.DEVNULL, timeout=90)
     changes = {
         ("", "allow_nether"): "false", ("", "allow_end"): "false", ("", "default_gamemode"): '"Survival"',
@@ -289,7 +289,7 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
                 for key, value in pack_settings.items():
                     config.write(f"{key}={value}\n")
     log_path = out.with_suffix(".server.log")
-    samples = []
+    ticks = BurstTicks()
     started = threading.Event()
     built = threading.Event()
     loaded = threading.Event()
@@ -300,6 +300,7 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
                                   stderr=subprocess.STDOUT, text=True, errors="replace", bufsize=1)
         def capture():
             for line in server.stdout:
+                ticks.record(line)
                 log.write(line)
                 log.flush()
                 if phase == "setup":
@@ -312,9 +313,6 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
                 if "The time is " in line: loaded.set()
                 if "players online" in line:
                     built.set()
-                m = re.search(r"SCULITH_TICK sample=(\d+) p50=([.\d]+) p95=([.\d]+) p99=([.\d]+) max=([.\d]+)", line)
-                if m and phase in ("join","play"):
-                    samples.append(dict(phase=phase,n=int(m[1]),p50_ms=float(m[2]),p95_ms=float(m[3]),p99_ms=float(m[4]),max_ms=float(m[5])))
         reader = threading.Thread(target=capture,daemon=True)
         reader.start()
         lock = threading.Lock()
@@ -430,23 +428,22 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
                 arrow_wave = ArrowWave(args.arrow_wave, args.arena, command, server, log_path, fin)
                 arrow_wave.stage()
             time.sleep(1)
-            def tick_samples():
-                while not fin.wait(1):
-                    command("sculith performance")
-            meter=threading.Thread(target=tick_samples,daemon=True)
-            phase="join"
-            meter.start()
+            phase = "join"
+            wave_flags = ["-arrow-wave", str(args.arrow_wave)] if args.arrow_wave else []
             client=subprocess.Popen([str(args.client.resolve()),"-address",f"127.0.0.1:{args.port}","-players",str(args.players),
                 "-marker-x",str(marker_x),"-marker-y",str(marker_y),"-marker-z",str(marker_z),
-                "-output",str(out),"-play",f"{args.play}s"]+(["-encounter"] if args.encounter else []),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
+                "-output",str(out),"-play",f"{args.play}s"] + wave_flags + (["-encounter"] if args.encounter else []),stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
             counters = {}
             try:
                 with out.with_suffix(".clients.log").open("w") as client_log:
                     for line in client.stdout:
+                        observed = time.monotonic_ns()
                         client_log.write(line)
                         client_log.flush()
                         if line.strip() == "JOIN" or line.startswith("PLAY ") or line.strip() == "FINISHED":
-                            counters[line.split()[0]] = host_counters(server.pid, client.pid)
+                            marker = line.split()[0]
+                            ticks.mark(marker, observed)
+                            counters[marker] = host_counters(server.pid, client.pid)
                         if line.startswith("PLAY "):
                             phase="play"
                             if arrow_wave:
@@ -464,13 +461,13 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
             finally:
                 if client.poll() is None: client.kill(); client.wait()
                 fin.set()
-                meter.join()
                 if arrow_worker:
                     arrow_worker.join()
             if not out.exists():
                 raise RuntimeError(f"No client report. See {out.with_suffix('.clients.log')}")
             report=json.loads(out.read_text())
-            report.update(tick_windows=samples, view_chunks=16,simulation_chunks=4,pigs_requested=args.pigs,
+            report.update(ticks.report())
+            report.update(view_chunks=16,simulation_chunks=4,pigs_requested=args.pigs,
                 compression_threshold=args.threshold,execution="Windows x64 under Wine" if args.wine else "native",
                 motion_budget_ms=150,tick_budget_ms=50)
             report["advertised_compression_threshold"] = advertised_threshold
@@ -499,10 +496,6 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
                 role: max(values[f"{role}_peak_rss_mib"] for values in counters.values() if f"{role}_peak_rss_mib" in values)
                 for role in ("server", "client") if any(f"{role}_peak_rss_mib" in values for values in counters.values())
             }
-            report["tick_summary"]={
-                label: max((sample["p95_ms"] for sample in samples if sample["phase"]==label),default=None)
-                for label in ("join","play")
-            }
             report["checks"]={
                 "compression_threshold_negotiated": advertised_threshold == min(args.threshold, 65535),
                 "everyone_spawned_and_alive": report["spawned"]==args.players==report["survived"],
@@ -516,7 +509,7 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
                 "pig_summons_confirmed": setup["pig_summon_replies"] == args.pigs,
                 "expected_pig_viewers": report["viewers_receiving_pigs"] == (args.players if args.pigs else 0),
                 "everyone_received_rpg_reply": report["rpg_replies"]==args.players,
-                "tick_p95_within_50_ms_during_join_and_play": all(v is not None and v<=50 for v in report["tick_summary"].values()),
+                "tick_p95_within_50_ms_during_join_and_play": within_tick_budget(report["tick_phases"]),
                 "remote_motion_p95_within_150_ms_for_every_viewer": report["per_viewer_motion_p95"].get("max_ms",float("inf"))<=150,
                 "world_edits_p95_within_150_ms": report["world_block_to_visible_update"].get("p95_ms",float("inf"))<=150,
             }
@@ -539,12 +532,20 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
                 wave_verified = arrow_wave.verify()
                 report["arrow_wave"] = arrow_wave.report
                 report["checks"]["arrow_wave_verified_during_play"] = wave_verified
+                receipts = report.get("arrow_receipts", {})
+                report["checks"]["everyone_received_identical_child_arrows"] = (
+                    receipts.get("expected_per_viewer") == args.arrow_wave
+                    and receipts.get("complete_viewers") == args.players
+                    and receipts.get("identical_ids") is True
+                    and all(receipts.get(key) == 0 for key in ("zero_ids", "duplicates", "overflow"))
+                    and len(set(receipts.get("common_runtime_ids", []))) == args.arrow_wave
+                )
                 report["checks"]["arrow_wave_world_tick_within_50_ms"] = (
                     wave_verified and arrow_wave.report["world_tick_ns"] <= 50_000_000
                 )
             report["all_budgets_met"]=all(report["checks"].values())
             out.write_text(json.dumps(report,indent=2)+"\n")
-            print(json.dumps({k:v for k,v in report.items() if k not in ("tick_windows","client_errors")},ensure_ascii=False), flush=True)
+            print(json.dumps({k:v for k,v in report.items() if k not in ("tick_windows","client_errors","arrow_receipts")},ensure_ascii=False), flush=True)
             functional_checks = [value for key, value in report["checks"].items()
                                  if key.startswith("everyone_") or key == "compression_threshold_negotiated"]
             if result or not wave_verified or not all(functional_checks):
