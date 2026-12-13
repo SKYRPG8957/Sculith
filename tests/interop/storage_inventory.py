@@ -17,10 +17,12 @@ def check(server, port, root, probe, callbacks):
         ))
         if callbacks:
             # The next viewer must load the saved chunk, not reuse the live chest.
+            log = root / "server.log"
+            offset = log.stat().st_size
             deadline = time.monotonic() + 12
-            while "Test passed" not in (root / "server.log").read_text():
+            while b"The time is " not in log.read_bytes()[offset:]:
                 assert server.poll() is None and time.monotonic() < deadline, "storage chunk did not unload"
-                server.stdin.write("execute unless loaded 3 -60 0\n")
+                server.stdin.write("execute unless loaded 3 -60 0 run time query daytime\n")
                 server.stdin.flush()
                 time.sleep(.2)
             native(server, port, root, probe, "--storage-click-deny", "StoreClickDeny")

@@ -484,7 +484,8 @@ def main():
         shutil.copy2(args.plugin, root / "plugins/resource-probe.wasm")
     if args.connections_plugin:
         shutil.copy2(args.connections_plugin, root / "plugins" / args.connections_plugin.name)
-    env = dict(os.environ, RUST_LOG=os.environ.get("SCULITH_INTEROP_LOG", "info"), NO_COLOR="1")
+    env = dict(os.environ, RUST_LOG=os.environ.get("SCULITH_INTEROP_LOG", "info"),
+               NO_COLOR="1", SCULITH_NO_UPDATE="1")
     java, bedrock = free_port(), free_port()
     changes = {
         ("", "allow_nether"): "false", ("", "allow_end"): "false",
@@ -497,6 +498,7 @@ def main():
         ("networking.bedrock.authentication", "enabled"): "false",
         ("networking.bedrock.nethernet", "address"): json.dumps(f"127.0.0.1:{bedrock}"),
         ("world.chunk", "type"): '"anvil"',
+        ("world", "generator"): '"flat"',
         ("resource_pack.shared", "source"): '"source"',
         ("resource_pack.shared", "mapping"): '"mapping.json"',
         ("resource_pack.shared", "required"): "true",

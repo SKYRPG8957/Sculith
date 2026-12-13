@@ -209,6 +209,31 @@ jobs:
           done
           exit "$failure"
 
+      - name: Check inventory, tracking and chunk delivery with both plugin formats
+        if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
+        timeout-minutes: 20
+        run: |
+          server=target/release/sculith
+          native=target/release/libsculith_interop_connections.so
+          wasm=tests/interop/plugin/target/wasm32-wasip2/release/sculith_wasm_audio_probe.wasm
+          world="$RUNNER_TEMP/flat/world"
+          failure=0
+          verify_clients() {
+            echo "Bedrock $protocol and Java 777 using $*"
+            python3 tests/interop/shared_resources.py "$server" "$RUNNER_TEMP/probe-$protocol" \
+              --world "$world" "$@" || failure=1
+          }
+          for protocol in 2225 2259; do
+            verify_clients --plugin "$wasm" --particles --models
+            verify_clients --connections-plugin "$native" --teleport-chunks --tracking-events --pick-events
+            verify_clients --connections-plugin "$native" --inventory-requests --inventory-events \
+              --item-use-events --close-events --drag-events --craft-events
+            verify_clients --connections-plugin "$native" --storage-inventory
+            verify_clients --connections-plugin "$native" --storage-contention running
+            verify_clients --connections-plugin "$native" --storage-contention frozen
+          done
+          exit "$failure"
+
       - name: Compare 100 Bedrock players moving on Sculith and Dragonfly
         if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
         timeout-minutes: 23
