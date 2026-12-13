@@ -5,6 +5,7 @@ import threading
 import time
 
 _CADENCE = re.compile(r"SCULITH_BENCH_SERVER_CADENCE tick=(\d+) elapsed_ns=(\d+) work_ns=(\d+)")
+_WORLD = re.compile(r"SCULITH_BENCH_WORLD_CADENCE world=(\S+) command_block_tick=\d+ elapsed_ns=(\d+)")
 _LIMIT_NS = 50_000_000
 
 
@@ -23,11 +24,20 @@ class BurstTicks:
         self._lock = threading.Condition()
         self._ticks = []
         self._markers = {}
+        self._world_ends = {}
         self._offset = None
 
     def record(self, line, observed_ns=None):
         match = _CADENCE.search(line)
         if match is None:
+            if world := _WORLD.search(line):
+                name, elapsed = world[1], int(world[2])
+                with self._lock:
+                    _, last = self._world_ends.get(name, (None, None))
+                    if last is None or elapsed > last:
+                        self._world_ends[name] = last, elapsed
+                        if "FINISHED" in self._markers:
+                            self._lock.notify_all()
             return
         observed = time.monotonic_ns() if observed_ns is None else observed_ns
         number, elapsed, work = map(int, match.groups())
@@ -44,6 +54,20 @@ class BurstTicks:
     def mark(self, name, observed_ns=None):
         with self._lock:
             self._markers[name] = time.monotonic_ns() if observed_ns is None else observed_ns
+
+    def wait_for_world_tail(self, world, timeout=3):
+        """Keep the server alive until the measured world has finished a follow-up tick."""
+        def covered():
+            # Both cadence events use the same monotonic origin. The scheduler
+            # can finish before its world worker. Wait for one more completion
+            # in case the first post-play trace was delayed after sampling.
+            previous, _ = self._world_ends.get(world, (None, None))
+            finish = self._markers.get("FINISHED")
+            return (previous is not None and finish is not None and self._offset is not None
+                    and previous + self._offset >= finish)
+
+        with self._lock:
+            return self._lock.wait_for(covered, timeout=timeout)
 
     def report(self, timeout=2):
         with self._lock:

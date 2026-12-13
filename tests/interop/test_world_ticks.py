@@ -56,6 +56,14 @@ class WorldTimingTests(unittest.TestCase):
         for key in ("duplicates", "invalid"):
             self.assertFalse(match_receipts([row, {**row, key: 1}], [4, 9], 2))
 
+    def test_report_which_edge_of_the_profile_is_missing(self):
+        ticks = fixture()
+        with self.assertRaisesRegex(ValueError, f"start_margin_ns={-TICK}"):
+            measure(ticks[2:], TICK, 6, 100)
+        with self.assertRaisesRegex(ValueError, f"end_margin_ns={-TICK}"):
+            measure(ticks[:121], TICK, 6, 100)
+        self.assertEqual(measure(ticks, TICK, 6, 100), measure(ticks[:122], TICK, 6, 100))
+
     def test_exact_rate_is_not_rounded(self):
         ticks = fixture()
         result = measure(ticks, TICK, 6, 100)

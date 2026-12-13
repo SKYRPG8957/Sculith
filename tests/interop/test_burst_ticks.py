@@ -19,6 +19,27 @@ def session(join=1, play=4, finish=105):
 
 
 class TickTests(unittest.TestCase):
+    def test_world_tail_requires_later_completions_in_the_measured_world(self):
+        ticks = session()
+        sample(ticks, 0)
+        sample(ticks, 105)
+
+        def complete(name, number):
+            ticks.record(f"TRACE SCULITH_BENCH_WORLD_CADENCE world={name} "
+                         f"command_block_tick={number} elapsed_ns={number * 50_000_000}")
+
+        complete("arena", 104)
+        complete("lobby", 106)
+        complete("lobby", 107)
+        self.assertTrue(ticks.wait_for_world_tail("lobby", timeout=0))
+        self.assertFalse(ticks.wait_for_world_tail("arena", timeout=0))
+        complete("arena", 105)
+        complete("arena", 105)
+        complete("arena", 102)
+        self.assertFalse(ticks.wait_for_world_tail("arena", timeout=0))
+        complete("arena", 106)
+        self.assertTrue(ticks.wait_for_world_tail("arena", timeout=0))
+
     def test_short_join_excludes_setup_and_delayed_output(self):
         ticks = session()
         sample(ticks, 0, 600, 200_000_000)

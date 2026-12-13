@@ -641,6 +641,8 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
                 report["checks"]["everyone_java_connected_and_moving"] = peers["complete"] and peers["moving"]
                 report["checks"]["everyone_matched_cross_edition_arrows"] = peers["ids_match_bedrock"]
             if measure_world:
+                if wave_verified and server.poll() is None:
+                    report["world_tail_observed"] = ticks.wait_for_world_tail(arrow_wave.report["world"])
                 stop_server(server)
                 reader.join(timeout=10)
                 report["server_sha256"] = server_digest

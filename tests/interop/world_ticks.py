@@ -51,8 +51,13 @@ def read_world(path, world):
 def measure(ticks, start_ns, seconds, players, *, entities=None, wave_tick=None):
     """Check every complete 100-tick window during the specified wall-clock interval."""
     end_ns = start_ns + seconds * SECOND
-    if not ticks or ticks[0].end_ns > start_ns or ticks[-1].end_ns < end_ns:
-        raise ValueError("the profile does not span the whole measurement")
+    if not ticks:
+        raise ValueError("empty world profile")
+    if ticks[0].end_ns > start_ns or ticks[-1].end_ns < end_ns:
+        raise ValueError(
+            "the profile does not span the whole measurement: "
+            f"start_margin_ns={start_ns - ticks[0].end_ns} end_margin_ns={ticks[-1].end_ns - end_ns}"
+        )
     # Check both adjacent records too. Losing an edge tick must not shorten the test.
     start = next(i for i, tick in enumerate(ticks) if tick.end_ns >= start_ns)
     stop = next(i for i, tick in enumerate(ticks) if tick.end_ns >= end_ns)
