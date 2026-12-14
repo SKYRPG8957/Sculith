@@ -289,11 +289,7 @@ pub(crate) fn bedrock_actor_spawn_packet<T: EntityBase + ?Sized>(
 ) -> CAddActor {
     let entity = actor.get_entity();
     let runtime_id = entity.entity_id as u64;
-    let identifier = if !current_protocol && entity.entity_type.id == EntityType::FROSTBITE.id {
-        "minecraft:stray"
-    } else {
-        actor.bedrock_identifier()
-    };
+    let identifier = actor.bedrock_identifier();
     let mob = actor.get_mob();
     let mut metadata = entity.bedrock_metadata();
     if let Some(extra_meta) = actor.entity_bedrock_spawn_metadata() {

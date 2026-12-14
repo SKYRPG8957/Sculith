@@ -69,7 +69,7 @@ pub fn entity_type(id: u16, version: JavaMinecraftVersion) -> u16 {
             .get(usize::from(id))
             .copied()
             .unwrap_or(id),
-        (_, x) if x == EntityType::FROSTBITE.id => EntityType::STRAY.id,
+        (_, x) if x == EntityType::FROSTBITE.id => EntityType::ZOMBIE.id,
         (_, x) if x == EntityType::ICE_BALL.id => EntityType::SNOWBALL.id,
         _ => id,
     }

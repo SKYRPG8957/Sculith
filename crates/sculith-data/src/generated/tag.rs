@@ -20292,9 +20292,10 @@ pub mod EntityType {
             "drowned",
             "zombie_nautilus",
             "phantom",
+            "frostbite",
         ],
         &[
-            118u16, 131u16, 150u16, 16u16, 154u16, 155u16, 157u16, 39u16, 156u16, 100u16,
+            118u16, 131u16, 150u16, 16u16, 154u16, 155u16, 157u16, 39u16, 156u16, 100u16, 161u16,
         ],
     );
     pub const MINECRAFT_CAN_BREATHE_UNDER_WATER: Tag = (
@@ -20314,6 +20315,7 @@ pub mod EntityType {
             "drowned",
             "husk",
             "zombie_nautilus",
+            "frostbite",
             "wither",
             "phantom",
             "axolotl",
@@ -20334,8 +20336,8 @@ pub mod EntityType {
         ],
         &[
             118u16, 131u16, 150u16, 119u16, 16u16, 98u16, 155u16, 20u16, 154u16, 157u16, 158u16,
-            153u16, 39u16, 68u16, 156u16, 149u16, 100u16, 7u16, 56u16, 64u16, 41u16, 141u16, 62u16,
-            27u16, 110u16, 113u16, 130u16, 140u16, 134u16, 5u16, 28u16, 89u16,
+            153u16, 39u16, 68u16, 156u16, 161u16, 149u16, 100u16, 7u16, 56u16, 64u16, 41u16,
+            141u16, 62u16, 27u16, 110u16, 113u16, 130u16, 140u16, 134u16, 5u16, 28u16, 89u16,
         ],
     );
     pub const MINECRAFT_CAN_EQUIP_HARNESS: Tag = (&["happy_ghast"], &[59u16]);
@@ -20507,12 +20509,13 @@ pub mod EntityType {
             "drowned",
             "husk",
             "zombie_nautilus",
+            "frostbite",
             "wither",
             "phantom",
         ],
         &[
             118u16, 131u16, 150u16, 119u16, 16u16, 98u16, 155u16, 20u16, 154u16, 157u16, 158u16,
-            153u16, 39u16, 68u16, 156u16, 149u16, 100u16,
+            153u16, 39u16, 68u16, 156u16, 161u16, 149u16, 100u16,
         ],
     );
     pub const MINECRAFT_ILLAGER: Tag = (
@@ -20561,12 +20564,13 @@ pub mod EntityType {
             "drowned",
             "husk",
             "zombie_nautilus",
+            "frostbite",
             "wither",
             "phantom",
         ],
         &[
             118u16, 131u16, 150u16, 119u16, 16u16, 98u16, 155u16, 20u16, 154u16, 157u16, 158u16,
-            153u16, 39u16, 68u16, 156u16, 149u16, 100u16,
+            153u16, 39u16, 68u16, 156u16, 161u16, 149u16, 100u16,
         ],
     );
     pub const MINECRAFT_NAUTILUS_HOSTILES: Tag = (&["pufferfish"], &[110u16]);
@@ -20581,9 +20585,10 @@ pub mod EntityType {
             "spider",
             "cave_spider",
             "slime",
+            "frostbite",
         ],
         &[
-            17u16, 118u16, 16u16, 131u16, 154u16, 68u16, 127u16, 22u16, 120u16,
+            17u16, 118u16, 16u16, 131u16, 154u16, 68u16, 127u16, 22u16, 120u16, 161u16,
         ],
     );
     pub const MINECRAFT_NON_CONTROLLING_RIDER: Tag = (
@@ -20614,8 +20619,8 @@ pub mod EntityType {
         ],
     );
     pub const MINECRAFT_POWDER_SNOW_WALKABLE_MOBS: Tag = (
-        &["rabbit", "endermite", "silverfish", "fox"],
-        &[111u16, 43u16, 117u16, 55u16],
+        &["rabbit", "endermite", "silverfish", "fox", "frostbite"],
+        &[111u16, 43u16, 117u16, 55u16, 161u16],
     );
     pub const MINECRAFT_RAIDERS: Tag = (
         &[
@@ -20675,12 +20680,13 @@ pub mod EntityType {
             "drowned",
             "husk",
             "zombie_nautilus",
+            "frostbite",
             "wither",
             "phantom",
         ],
         &[
             118u16, 131u16, 150u16, 119u16, 16u16, 98u16, 155u16, 20u16, 154u16, 157u16, 158u16,
-            153u16, 39u16, 68u16, 156u16, 149u16, 100u16,
+            153u16, 39u16, 68u16, 156u16, 161u16, 149u16, 100u16,
         ],
     );
     pub const MINECRAFT_SKELETONS: Tag = (
@@ -20711,12 +20717,13 @@ pub mod EntityType {
             "drowned",
             "husk",
             "zombie_nautilus",
+            "frostbite",
             "wither",
             "phantom",
         ],
         &[
             118u16, 131u16, 150u16, 119u16, 16u16, 98u16, 155u16, 20u16, 154u16, 157u16, 158u16,
-            153u16, 39u16, 68u16, 156u16, 149u16, 100u16,
+            153u16, 39u16, 68u16, 156u16, 161u16, 149u16, 100u16,
         ],
     );
     pub const MINECRAFT_WITHER_FRIENDS: Tag = (
@@ -20736,12 +20743,13 @@ pub mod EntityType {
             "drowned",
             "husk",
             "zombie_nautilus",
+            "frostbite",
             "wither",
             "phantom",
         ],
         &[
             118u16, 131u16, 150u16, 119u16, 16u16, 98u16, 155u16, 20u16, 154u16, 157u16, 158u16,
-            153u16, 39u16, 68u16, 156u16, 149u16, 100u16,
+            153u16, 39u16, 68u16, 156u16, 161u16, 149u16, 100u16,
         ],
     );
     pub const MINECRAFT_ZOMBIES: Tag = (
@@ -20755,9 +20763,10 @@ pub mod EntityType {
             "drowned",
             "husk",
             "zombie_nautilus",
+            "frostbite",
         ],
         &[
-            155u16, 20u16, 154u16, 157u16, 158u16, 153u16, 39u16, 68u16, 156u16,
+            155u16, 20u16, 154u16, 157u16, 158u16, 153u16, 39u16, 68u16, 156u16, 161u16,
         ],
     );
 }
@@ -30570,6 +30579,7 @@ pub mod WorldgenWorldPreset {
     );
 }
 static WORLDGENWORLDPRESET_TAGS: phf::Map<&'static str, &'static Tag> = phf::phf_map! { "minecraft:extended" => & WorldgenWorldPreset :: MINECRAFT_EXTENDED , "minecraft:normal" => & WorldgenWorldPreset :: MINECRAFT_NORMAL };
+static ENTITY_TYPE_TAGS_26_3: phf::Map<&'static str, &'static Tag> = phf::phf_map! { "c:boats" => & EntityType :: C_BOATS , "c:bosses" => & EntityType :: C_BOSSES , "c:capturing_not_supported" => & EntityType :: C_CAPTURING_NOT_SUPPORTED , "c:item_frames" => & EntityType :: C_ITEM_FRAMES , "c:minecarts" => & EntityType :: C_MINECARTS , "c:teleporting_not_supported" => & EntityType :: C_TELEPORTING_NOT_SUPPORTED , "minecraft:accepts_iron_golem_gift" => & EntityType :: MINECRAFT_ACCEPTS_IRON_GOLEM_GIFT , "minecraft:aquatic" => & EntityType :: MINECRAFT_AQUATIC , "minecraft:arrows" => & EntityType :: MINECRAFT_ARROWS , "minecraft:arthropod" => & EntityType :: MINECRAFT_ARTHROPOD , "minecraft:axolotl_always_hostiles" => & EntityType :: MINECRAFT_AXOLOTL_ALWAYS_HOSTILES , "minecraft:axolotl_hunt_targets" => & EntityType :: MINECRAFT_AXOLOTL_HUNT_TARGETS , "minecraft:beehive_inhabitors" => & EntityType :: MINECRAFT_BEEHIVE_INHABITORS , "minecraft:boat" => & EntityType :: MINECRAFT_BOAT , "minecraft:burn_in_daylight" => & (& ["skeleton" , "stray" , "wither_skeleton" , "bogged" , "zombie" , "zombie_horse" , "zombie_villager" , "drowned" , "zombie_nautilus" , "phantom"] , & [118u16 , 131u16 , 150u16 , 16u16 , 154u16 , 155u16 , 157u16 , 39u16 , 156u16 , 100u16]) , "minecraft:can_breathe_under_water" => & (& ["skeleton" , "stray" , "wither_skeleton" , "skeleton_horse" , "bogged" , "parched" , "zombie_horse" , "camel_husk" , "zombie" , "zombie_villager" , "zombified_piglin" , "zoglin" , "drowned" , "husk" , "zombie_nautilus" , "wither" , "phantom" , "axolotl" , "frog" , "guardian" , "elder_guardian" , "turtle" , "glow_squid" , "cod" , "pufferfish" , "salmon" , "squid" , "tropical_fish" , "tadpole" , "armor_stand" , "copper_golem" , "nautilus"] , & [118u16 , 131u16 , 150u16 , 119u16 , 16u16 , 98u16 , 155u16 , 20u16 , 154u16 , 157u16 , 158u16 , 153u16 , 39u16 , 68u16 , 156u16 , 149u16 , 100u16 , 7u16 , 56u16 , 64u16 , 41u16 , 141u16 , 62u16 , 27u16 , 110u16 , 113u16 , 130u16 , 140u16 , 134u16 , 5u16 , 28u16 , 89u16]) , "minecraft:can_equip_harness" => & EntityType :: MINECRAFT_CAN_EQUIP_HARNESS , "minecraft:can_equip_saddle" => & EntityType :: MINECRAFT_CAN_EQUIP_SADDLE , "minecraft:can_float_while_ridden" => & EntityType :: MINECRAFT_CAN_FLOAT_WHILE_RIDDEN , "minecraft:can_turn_in_boats" => & EntityType :: MINECRAFT_CAN_TURN_IN_BOATS , "minecraft:can_wear_horse_armor" => & EntityType :: MINECRAFT_CAN_WEAR_HORSE_ARMOR , "minecraft:can_wear_nautilus_armor" => & EntityType :: MINECRAFT_CAN_WEAR_NAUTILUS_ARMOR , "minecraft:candidate_for_iron_golem_gift" => & EntityType :: MINECRAFT_CANDIDATE_FOR_IRON_GOLEM_GIFT , "minecraft:cannot_be_age_locked" => & EntityType :: MINECRAFT_CANNOT_BE_AGE_LOCKED , "minecraft:cannot_be_dismounted_by_item_usage" => & EntityType :: MINECRAFT_CANNOT_BE_DISMOUNTED_BY_ITEM_USAGE , "minecraft:cannot_be_pushed_onto_boats" => & EntityType :: MINECRAFT_CANNOT_BE_PUSHED_ONTO_BOATS , "minecraft:deflects_projectiles" => & EntityType :: MINECRAFT_DEFLECTS_PROJECTILES , "minecraft:dismounts_underwater" => & EntityType :: MINECRAFT_DISMOUNTS_UNDERWATER , "minecraft:fall_damage_immune" => & EntityType :: MINECRAFT_FALL_DAMAGE_IMMUNE , "minecraft:followable_friendly_mobs" => & EntityType :: MINECRAFT_FOLLOWABLE_FRIENDLY_MOBS , "minecraft:freeze_hurts_extra_types" => & EntityType :: MINECRAFT_FREEZE_HURTS_EXTRA_TYPES , "minecraft:freeze_immune_entity_types" => & EntityType :: MINECRAFT_FREEZE_IMMUNE_ENTITY_TYPES , "minecraft:frog_food" => & EntityType :: MINECRAFT_FROG_FOOD , "minecraft:ignores_poison_and_regen" => & (& ["skeleton" , "stray" , "wither_skeleton" , "skeleton_horse" , "bogged" , "parched" , "zombie_horse" , "camel_husk" , "zombie" , "zombie_villager" , "zombified_piglin" , "zoglin" , "drowned" , "husk" , "zombie_nautilus" , "wither" , "phantom"] , & [118u16 , 131u16 , 150u16 , 119u16 , 16u16 , 98u16 , 155u16 , 20u16 , 154u16 , 157u16 , 158u16 , 153u16 , 39u16 , 68u16 , 156u16 , 149u16 , 100u16]) , "minecraft:illager" => & EntityType :: MINECRAFT_ILLAGER , "minecraft:illager_friends" => & EntityType :: MINECRAFT_ILLAGER_FRIENDS , "minecraft:immune_to_infested" => & EntityType :: MINECRAFT_IMMUNE_TO_INFESTED , "minecraft:immune_to_oozing" => & EntityType :: MINECRAFT_IMMUNE_TO_OOZING , "minecraft:impact_projectiles" => & EntityType :: MINECRAFT_IMPACT_PROJECTILES , "minecraft:inverted_healing_and_harm" => & (& ["skeleton" , "stray" , "wither_skeleton" , "skeleton_horse" , "bogged" , "parched" , "zombie_horse" , "camel_husk" , "zombie" , "zombie_villager" , "zombified_piglin" , "zoglin" , "drowned" , "husk" , "zombie_nautilus" , "wither" , "phantom"] , & [118u16 , 131u16 , 150u16 , 119u16 , 16u16 , 98u16 , 155u16 , 20u16 , 154u16 , 157u16 , 158u16 , 153u16 , 39u16 , 68u16 , 156u16 , 149u16 , 100u16]) , "minecraft:nautilus_hostiles" => & EntityType :: MINECRAFT_NAUTILUS_HOSTILES , "minecraft:no_anger_from_wind_charge" => & (& ["breeze" , "skeleton" , "bogged" , "stray" , "zombie" , "husk" , "spider" , "cave_spider" , "slime"] , & [17u16 , 118u16 , 16u16 , 131u16 , 154u16 , 68u16 , 127u16 , 22u16 , 120u16]) , "minecraft:non_controlling_rider" => & EntityType :: MINECRAFT_NON_CONTROLLING_RIDER , "minecraft:not_affected_by_geysers" => & EntityType :: MINECRAFT_NOT_AFFECTED_BY_GEYSERS , "minecraft:not_scary_for_pufferfish" => & EntityType :: MINECRAFT_NOT_SCARY_FOR_PUFFERFISH , "minecraft:powder_snow_walkable_mobs" => & (& ["rabbit" , "endermite" , "silverfish" , "fox"] , & [111u16 , 43u16 , 117u16 , 55u16]) , "minecraft:raiders" => & EntityType :: MINECRAFT_RAIDERS , "minecraft:redirectable_projectile" => & EntityType :: MINECRAFT_REDIRECTABLE_PROJECTILE , "minecraft:sensitive_to_bane_of_arthropods" => & EntityType :: MINECRAFT_SENSITIVE_TO_BANE_OF_ARTHROPODS , "minecraft:sensitive_to_impaling" => & EntityType :: MINECRAFT_SENSITIVE_TO_IMPALING , "minecraft:sensitive_to_smite" => & (& ["skeleton" , "stray" , "wither_skeleton" , "skeleton_horse" , "bogged" , "parched" , "zombie_horse" , "camel_husk" , "zombie" , "zombie_villager" , "zombified_piglin" , "zoglin" , "drowned" , "husk" , "zombie_nautilus" , "wither" , "phantom"] , & [118u16 , 131u16 , 150u16 , 119u16 , 16u16 , 98u16 , 155u16 , 20u16 , 154u16 , 157u16 , 158u16 , 153u16 , 39u16 , 68u16 , 156u16 , 149u16 , 100u16]) , "minecraft:skeletons" => & EntityType :: MINECRAFT_SKELETONS , "minecraft:undead" => & (& ["skeleton" , "stray" , "wither_skeleton" , "skeleton_horse" , "bogged" , "parched" , "zombie_horse" , "camel_husk" , "zombie" , "zombie_villager" , "zombified_piglin" , "zoglin" , "drowned" , "husk" , "zombie_nautilus" , "wither" , "phantom"] , & [118u16 , 131u16 , 150u16 , 119u16 , 16u16 , 98u16 , 155u16 , 20u16 , 154u16 , 157u16 , 158u16 , 153u16 , 39u16 , 68u16 , 156u16 , 149u16 , 100u16]) , "minecraft:wither_friends" => & (& ["skeleton" , "stray" , "wither_skeleton" , "skeleton_horse" , "bogged" , "parched" , "zombie_horse" , "camel_husk" , "zombie" , "zombie_villager" , "zombified_piglin" , "zoglin" , "drowned" , "husk" , "zombie_nautilus" , "wither" , "phantom"] , & [118u16 , 131u16 , 150u16 , 119u16 , 16u16 , 98u16 , 155u16 , 20u16 , 154u16 , 157u16 , 158u16 , 153u16 , 39u16 , 68u16 , 156u16 , 149u16 , 100u16]) , "minecraft:zombies" => & (& ["zombie_horse" , "camel_husk" , "zombie" , "zombie_villager" , "zombified_piglin" , "zoglin" , "drowned" , "husk" , "zombie_nautilus"] , & [155u16 , 20u16 , 154u16 , 157u16 , 158u16 , 153u16 , 39u16 , 68u16 , 156u16]) };
 #[must_use]
 pub const fn get_latest_map(key: RegistryKey) -> &'static phf::Map<&'static str, &'static Tag> {
     match key {
@@ -30610,6 +30620,11 @@ pub const fn get_registry_key_tags(
 ) -> Option<&'static phf::Map<&'static str, &'static Tag>> {
     if !tag_category.is_valid_for_version(version) {
         return None;
+    }
+    if matches!(tag_category, RegistryKey::EntityType)
+        && !matches!(version, JavaMinecraftVersion::V_26_4)
+    {
+        return Some(&ENTITY_TYPE_TAGS_26_3);
     }
     Some(get_latest_map(tag_category))
 }

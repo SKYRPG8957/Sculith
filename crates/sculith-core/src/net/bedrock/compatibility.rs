@@ -2,9 +2,11 @@
 //! Only the final recipient knows which optional fields to put on the wire.
 use super::BedrockClient;
 use bytes::Bytes;
-use sculith_data::bedrock_packet::{NETWORK_SETTINGS, PLAY_SOUND, TEXT, TRANSFER, UPDATE_BLOCK};
+use sculith_data::bedrock_packet::{
+    ADD_ACTOR, NETWORK_SETTINGS, PLAY_SOUND, TEXT, TRANSFER, UPDATE_BLOCK,
+};
 use sculith_protocol::{
-    codec::var_uint::VarUInt,
+    codec::{var_long::VarLong, var_uint::VarUInt, var_ulong::VarULong},
     serial::{PacketRead, PacketWrite},
 };
 use sculith_world::{BEDROCK_26_63_PROTOCOL, BEDROCK_26_70_PROTOCOL, CURRENT_BEDROCK_MC_VERSION};
@@ -42,16 +44,35 @@ impl BedrockClient {
         if self.uses_26_70_layout() {
             return encode_26_70(packet);
         }
-        legacy_block_update(&packet).unwrap_or(packet)
+        legacy_frame(&packet).unwrap_or(packet)
     }
 }
 
-// A broadcast carries current hashes. Translate only the runtime ID, preserving
-// the signed position varints and both update flags and layer verbatim.
-fn legacy_block_update(packet: &[u8]) -> Option<Bytes> {
+// A broadcast may be shared by both generations. Rewrite only the field
+// the older peer cannot represent. Preserve actor IDs, metadata and layers.
+fn legacy_frame(packet: &[u8]) -> Option<Bytes> {
     let mut body = packet;
-    if VarUInt::read(&mut body).ok()?.0 != UPDATE_BLOCK as u32 {
-        return None;
+    match i32::try_from(VarUInt::read(&mut body).ok()?.0).ok()? {
+        ADD_ACTOR => {
+            VarLong::read(&mut body).ok()?;
+            VarULong::read(&mut body).ok()?;
+            let offset = packet.len() - body.len();
+            let len = VarUInt::read(&mut body).ok()?.0 as usize;
+            let (identifier, tail) = body.split_at_checked(len)?;
+            let fallback = match identifier {
+                b"minecraft:frostbite" => "minecraft:zombie",
+                b"minecraft:ice_ball" => "minecraft:snowball",
+                _ => return None,
+            };
+            let mut result = Vec::with_capacity(packet.len());
+            result.extend_from_slice(&packet[..offset]);
+            VarUInt(fallback.len() as u32).write(&mut result).ok()?;
+            result.extend_from_slice(fallback.as_bytes());
+            result.extend_from_slice(tail);
+            return Some(result.into());
+        }
+        UPDATE_BLOCK => {}
+        _ => return None,
     }
     for _ in 0..3 {
         VarUInt::read(&mut body).ok()?;
@@ -125,6 +146,34 @@ mod tests {
     }
 
     #[test]
+    fn legacy_actor_names_are_per_viewer_and_leave_the_rest_of_the_spawn_intact()
+    -> std::io::Result<()> {
+        let spawn = |name: &str| -> std::io::Result<Bytes> {
+            let mut payload = Vec::new();
+            VarLong(-18_000).write(&mut payload)?;
+            VarULong(987_654).write(&mut payload)?;
+            VarUInt(name.len() as u32).write(&mut payload)?;
+            payload.extend_from_slice(name.as_bytes());
+            payload.extend_from_slice(&[0xff, 0, 1, 13]);
+            frame(ADD_ACTOR, &payload)
+        };
+        for (name, fallback) in [
+            ("minecraft:frostbite", "minecraft:zombie"),
+            ("minecraft:ice_ball", "minecraft:snowball"),
+        ] {
+            let current = spawn(name)?;
+            let older = spawn(fallback)?;
+            assert_eq!(legacy_frame(&current).as_ref(), Some(&older));
+            assert_eq!(encode_26_70(current.clone()), spawn(name)?);
+            assert!(legacy_frame(&older).is_none());
+            for len in 0..current.len() - 4 {
+                assert!(legacy_frame(&current[..len]).is_none());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn legacy_updates_match_the_chunk_palette_and_preserve_position_and_layer()
     -> std::io::Result<()> {
         use sculith_data::{Block, BlockState};
@@ -142,10 +191,10 @@ mod tests {
         let older = update(BlockState::to_be_network_id(
             Block::FROSTED_ICE.default_state.id,
         ))?;
-        assert_eq!(legacy_block_update(&current).as_ref(), Some(&older));
+        assert_eq!(legacy_frame(&current).as_ref(), Some(&older));
         assert_eq!(encode_26_70(current.clone()), current);
-        assert!(legacy_block_update(&older).is_none());
-        assert!(legacy_block_update(&current[..4]).is_none());
+        assert!(legacy_frame(&older).is_none());
+        assert!(legacy_frame(&current[..4]).is_none());
         Ok(())
     }
 

@@ -1,7 +1,10 @@
 use sculith_data::{
+    entity::EntityType,
     item::Item,
+    java::entity_type,
     java_network::{NETWORK_TAGS, prepare},
     registry::{Registry, RegistryEntryData},
+    tag::{self, RegistryKey, Taggable, get_registry_key_tags},
 };
 use sculith_protocol::{
     ServerPacket,
@@ -25,6 +28,50 @@ fn login_messages_have_exact_phase_boundaries() {
     assert!(input.is_empty());
     assert!(SOptionsApplied::read(&mut &[1][..], &V_26_4).is_err());
     assert!(SOptionsApplied::read(&mut &[][..], &V_26_4).is_ok());
+}
+
+#[test]
+fn winter_mobs_keep_one_identity_with_compatible_legacy_views() {
+    assert_eq!(
+        entity_type(EntityType::FROSTBITE.id, V_26_3),
+        EntityType::ZOMBIE.id
+    );
+    assert_eq!(
+        entity_type(EntityType::ICE_BALL.id, V_26_3),
+        EntityType::SNOWBALL.id
+    );
+    assert_ne!(
+        entity_type(EntityType::FROSTBITE.id, V_26_4),
+        entity_type(EntityType::ZOMBIE.id, V_26_4)
+    );
+    assert_ne!(
+        entity_type(EntityType::ICE_BALL.id, V_26_4),
+        entity_type(EntityType::SNOWBALL.id, V_26_4)
+    );
+    assert_eq!(
+        Item::FROSTBITE_SPAWN_EGG.java_id(V_26_3),
+        Item::ZOMBIE_SPAWN_EGG.id
+    );
+}
+
+#[test]
+fn frostbite_uses_zombie_tags_without_leaking_into_older_registries() -> Result<(), &'static str> {
+    for group in [
+        &tag::EntityType::MINECRAFT_ZOMBIES,
+        &tag::EntityType::MINECRAFT_UNDEAD,
+        &tag::EntityType::MINECRAFT_BURN_IN_DAYLIGHT,
+        &tag::EntityType::MINECRAFT_POWDER_SNOW_WALKABLE_MOBS,
+    ] {
+        assert!(EntityType::FROSTBITE.has_tag(group));
+    }
+    let old =
+        get_registry_key_tags(V_26_3, RegistryKey::EntityType).ok_or("missing entity tags")?;
+    assert!(
+        old.values()
+            .all(|tag| !tag.1.contains(&EntityType::FROSTBITE.id))
+    );
+    assert!(old["minecraft:zombies"].1.contains(&EntityType::ZOMBIE.id));
+    Ok(())
 }
 
 #[test]

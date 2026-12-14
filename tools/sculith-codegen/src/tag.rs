@@ -234,6 +234,21 @@ fn load_datapack_tags(
         }
     }
 
+    // The bundled datapack is 26.3. Resolve 26.4 additions before references
+    // so #zombies also feeds #undead, smite, and the pack's freeze immunity.
+    if let Some(entities) = raw_categories.get_mut("entity_type") {
+        for key in [
+            "zombies",
+            "burn_in_daylight",
+            "powder_snow_walkable_mobs",
+            "no_anger_from_wind_charge",
+        ] {
+            if let Some(members) = entities.get_mut(&format!("minecraft:{key}")) {
+                members.push("minecraft:frostbite".to_owned());
+            }
+        }
+    }
+
     // Recursively resolve references for each category
     let mut resolved_categories: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
 
@@ -363,6 +378,7 @@ pub(crate) fn build() -> TokenStream {
     let mut datapack_id_maps: BTreeMap<String, BTreeMap<String, u16>> = BTreeMap::new();
     let mut all_registry_keys = HashSet::new();
 
+    let mut legacy_entity_tags = Vec::new();
     let mut latest_tag_modules = Vec::new();
     let mut latest_match_arms = Vec::new();
     let mut all_version_code = Vec::new();
@@ -422,6 +438,22 @@ pub(crate) fn build() -> TokenStream {
                 );
 
                 if is_latest {
+                    // Keep 26.3 registry packets free of unknown IDs. The
+                    // unchanged tags share their slices with the simulation.
+                    if key == "entity_type" {
+                        if values.iter().any(|name| name == "frostbite") {
+                            let old = values
+                                .iter()
+                                .filter(|name| *name != "frostbite")
+                                .collect::<Vec<_>>();
+                            let old_ids = old.iter().filter_map(|name| entity_id_map.get(*name));
+                            legacy_entity_tags
+                                .push(quote! { #tag_name => &(&[#(#old),*], &[#(#old_ids),*]) });
+                        } else {
+                            legacy_entity_tags
+                                .push(quote! { #tag_name => &#key_pascal::#tag_const_name });
+                        }
+                    }
                     tag_entries.push(quote! {
                         pub const #tag_const_name: Tag = (&[#(#values),*], &[#(#ids),*]);
                     });
@@ -496,6 +528,9 @@ pub(crate) fn build() -> TokenStream {
 
         #(#latest_tag_modules)*
 
+        static ENTITY_TYPE_TAGS_26_3: phf::Map<&'static str, &'static Tag> = phf::phf_map! {
+            #(#legacy_entity_tags),*
+        };
         #(#all_version_code)*
 
         #[must_use]
@@ -519,6 +554,9 @@ pub(crate) fn build() -> TokenStream {
         pub const fn get_registry_key_tags(version: JavaMinecraftVersion, tag_category: RegistryKey) -> Option<&'static phf::Map<&'static str, &'static Tag>> {
             if !tag_category.is_valid_for_version(version) {
                 return None;
+            }
+            if matches!(tag_category, RegistryKey::EntityType) && !matches!(version, JavaMinecraftVersion::V_26_4) {
+                return Some(&ENTITY_TYPE_TAGS_26_3);
             }
             Some(get_latest_map(tag_category))
         }

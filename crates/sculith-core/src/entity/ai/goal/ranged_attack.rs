@@ -16,6 +16,7 @@ pub struct RangedAttackGoal {
     attack_interval_max: i32,
     attack_radius: f32,
     attack_radius_sqr: f64,
+    stop_in_range: bool,
     see_time: i32,
     attack_time: i32,
     target: Option<Weak<dyn EntityBase>>,
@@ -53,6 +54,7 @@ impl RangedAttackGoal {
             attack_interval_max,
             attack_radius,
             attack_radius_sqr: (attack_radius * attack_radius) as f64,
+            stop_in_range: true,
             see_time: 0,
             attack_time: -1,
             target: None,
@@ -61,6 +63,18 @@ impl RangedAttackGoal {
 }
 
 impl RangedAttackGoal {
+    /// Ranged zombies close the gap while throwing instead of standing still.
+    #[must_use]
+    pub(crate) const fn while_pursuing(mut self) -> Self {
+        self.stop_in_range = false;
+        self
+    }
+
+    pub(crate) const fn set_interval(&mut self, min: i32, max: i32) {
+        self.attack_interval_min = min;
+        self.attack_interval_max = max;
+    }
+
     /// The target picked when the goal started is still alive.
     #[must_use]
     pub fn target_alive(&self) -> bool {
@@ -89,7 +103,9 @@ impl Goal for RangedAttackGoal {
             if !target.get_entity().is_alive() {
                 return false;
             }
-            mob.get_mob_entity().get_target().is_some()
+            mob.get_mob_entity()
+                .get_target()
+                .is_some_and(|current| Arc::ptr_eq(&current, &target))
         } else {
             false
         }
@@ -133,7 +149,8 @@ impl Goal for RangedAttackGoal {
         {
             let steered = mob.get_mob_entity().steered();
             let mut navigator = steered.navigator();
-            if target_dist_sq <= self.attack_radius_sqr && self.see_time >= 5 {
+            if self.stop_in_range && target_dist_sq <= self.attack_radius_sqr && self.see_time >= 5
+            {
                 navigator.stop();
             } else {
                 navigator.set_progress(NavigatorGoal {

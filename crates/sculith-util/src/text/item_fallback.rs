@@ -20,7 +20,7 @@ pub(super) fn legacy_item(id: &str) -> &str {
         | "snow_brick_wall" => "minecraft:stone_brick_wall",
         "chiseled_packed_ice" | "packed_ice_bricks" => "minecraft:packed_ice",
         "chiseled_soulshale" => "minecraft:chiseled_deepslate",
-        "frostbite_spawn_egg" => "minecraft:stray_spawn_egg",
+        "frostbite_spawn_egg" => "minecraft:zombie_spawn_egg",
         "ice_ball" => "minecraft:snowball",
         "ice_crystal" => "minecraft:amethyst_cluster",
         "icicle" => "minecraft:pointed_dripstone",

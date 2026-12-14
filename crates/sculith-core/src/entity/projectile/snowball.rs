@@ -38,6 +38,17 @@ impl SnowballEntity {
     }
 }
 
+fn impact_damage(kind: &EntityType, target: &EntityType, speed: f32) -> f32 {
+    if kind == &EntityType::ICE_BALL {
+        // The game uses the impact velocity, not the original launch speed.
+        (speed * 1.3).clamp(0.0, i32::MAX as f32).ceil() as i32 as f32
+    } else if target == &EntityType::BLAZE {
+        3.0
+    } else {
+        0.0
+    }
+}
+
 impl EntityBase for SnowballEntity {
     fn get_projectile_owner(&self) -> Option<&ProjectileOwner> {
         Some(&self.thrown.owner)
@@ -71,8 +82,12 @@ impl EntityBase for SnowballEntity {
             ..
         } = hit
         {
-            let is_blaze = entity.get_entity().entity_type.id == EntityType::BLAZE.id;
-            let damage = if is_blaze { 3.0 } else { 0.0 };
+            let projectile = self.get_entity();
+            let damage = impact_damage(
+                projectile.entity_type,
+                entity.get_entity().entity_type,
+                projectile.velocity.load().length() as f32,
+            );
             let owner = self.thrown.owner.get(&world);
             entity.damage_with_context(
                 entity.as_ref(),
@@ -92,6 +107,26 @@ mod tests {
     use crate::net::bedrock::mixed_block_session;
     use sculith_data::game_rules::{GameRule, GameRuleValue};
     use std::sync::atomic::Ordering::Relaxed;
+
+    #[test]
+    fn ice_ball_uses_impact_speed_while_snowball_keeps_the_blaze_exception() {
+        for (speed, expected) in [(0.0, 0.0), (0.6, 1.0), (1.45, 2.0), (1.6, 3.0), (2.4, 4.0)] {
+            for target in [&EntityType::BLAZE, &EntityType::ZOMBIE] {
+                assert_eq!(
+                    impact_damage(&EntityType::ICE_BALL, target, speed),
+                    expected
+                );
+            }
+        }
+        assert_eq!(
+            impact_damage(&EntityType::SNOWBALL, &EntityType::BLAZE, 0.5),
+            3.0
+        );
+        assert_eq!(
+            impact_damage(&EntityType::SNOWBALL, &EntityType::ZOMBIE, 2.5),
+            0.0
+        );
+    }
 
     #[tokio::test]
     async fn vanilla_pack_controls_snowball_hits_on_both_editions()

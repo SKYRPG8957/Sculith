@@ -41,6 +41,7 @@ use std::sync::{Arc, Weak};
 use uuid::Uuid;
 
 pub mod drowned;
+pub mod frostbite;
 pub mod husk;
 #[allow(clippy::module_inception)]
 pub mod zombie;
