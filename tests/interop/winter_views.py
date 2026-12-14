@@ -1,0 +1,119 @@
+"""Check live and late observers of the same entity with both Bedrock registries."""
+import argparse
+from contextlib import ExitStack
+import json
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+from java_native import setup
+from prepare_flat import command, running, wait
+from shared_resources import ROOT, free_port
+
+
+def verify_blocks(log, blocks, protocol):
+    states = {}
+    for line in log.read_text().splitlines():
+        if line.startswith("BLOCK "):
+            x, y, z, state = map(int, line.split()[1:])
+            states[x, y, z] = state
+    if len(states) != 50:
+        raise RuntimeError(f"{log.name} received {len(states)}/50 distinct positions")
+    errors = []
+    for index, (name, data) in enumerate(blocks):
+        x, z = 2 + index % 5, 2 + index // 5
+        actual = states[x, -61, z]
+        control = states[x + 7, -61, z]
+        expected = [control] if protocol == 2225 else data["states"]
+        if not control or not actual or actual not in expected or control in data["states"]:
+            errors.append((name, actual, control, expected))
+    if errors:
+        raise RuntimeError(f"wrong block views in {log.name}: {errors}")
+    print(f"WINTER_VIEW_PASS protocol={protocol} log={log.name} hands=2 drops=6 blocks={len(blocks)}")
+
+
+def check(root, server, probes):
+    catalog = json.loads((ROOT / "assets/bedrock/26_70.json").read_text())
+    blocks = [(name, entry) for name, entry in catalog.items() if "legacy_block" in entry]
+    if len(blocks) != 25:
+        raise RuntimeError("update the two 5x5 winter grids with the block catalogue")
+    port = free_port()
+    setup(root, port, {
+        ("networking.java", "enabled"): "false",
+        ("networking.bedrock", "enabled"): "true",
+        ("networking.bedrock", "online_mode"): "false",
+        ("networking.bedrock.authentication", "enabled"): "false",
+        ("networking.bedrock.nethernet", "address"): json.dumps(f"127.0.0.1:{port}"),
+        ("networking.bedrock", "view_distance"): "2",
+        ("networking.bedrock", "simulation_distance"): "2",
+    })
+    logs = []
+    with running(server, root, root / "server.log") as service, ExitStack() as stack:
+        def pair(stage):
+            clients = []
+            for protocol, probe in probes:
+                log = root / f"{stage}-{protocol}.log"
+                output = stack.enter_context(log.open("w"))
+                client = stack.enter_context(subprocess.Popen(
+                    [str(probe.resolve()), f"http://127.0.0.1:{port}", f"--winter-{stage}"],
+                    cwd=root, stdout=output, stderr=subprocess.STDOUT,
+                ))
+                stack.callback(client.terminate)
+                logs.append(log)
+                clients.append((client, log, protocol))
+            for client, log, _ in clients:
+                wait(client, log, "SPAWN ", seconds=20)
+            return clients
+
+        def ready(clients):
+            for client, log, protocol in clients:
+                wait(client, log, f"WINTER_ITEMS_READY protocol={protocol} ", seconds=12)
+
+        try:
+            command(service, "time set midnight")
+            command(service, "defaultgamemode creative")
+            live = pair("live")
+            command(service, "tp @a 0 -60 0")
+            command(service, "summon minecraft:frostbite 6 -60 0 {NoAI:1b}")
+            for client, log, _ in live:
+                wait(client, log, "WINTER_ACTOR ", seconds=12)
+            target = "item replace entity @e[type=minecraft:frostbite]"
+            command(service, f"{target} weapon.mainhand with minecraft:ice_ball")
+            command(service, f"{target} weapon.offhand with minecraft:frostbite_spawn_egg")
+            items = ("ice_ball", "frostbite_spawn_egg", "snowball", "zombie_spawn_egg",
+                     "calcite_slab", "stone_brick_slab")
+            for count, item in enumerate(items, 2):
+                command(service, f'summon minecraft:item {count} -59 4 '
+                        f'{{Item:{{id:"minecraft:{item}",count:{count}}},PickupDelay:600s}}')
+            ready(live)
+            late = pair("late")
+            ready(late)
+            actors = [line for log in logs for line in log.read_text().splitlines()
+                      if line.startswith("WINTER_ACTOR ")]
+            if len(actors) != 4 or len({line.split()[1] for line in actors}) != 1:
+                raise RuntimeError(f"observers did not see one shared actor: {actors}")
+            for index, (name, data) in enumerate(blocks):
+                x, z = 2 + index % 5, 2 + index // 5
+                command(service, f"setblock {x} -61 {z} minecraft:{name}")
+                command(service, f"setblock {x + 7} -61 {z} minecraft:{data['legacy_block']}")
+            for client, log, protocol in live + late:
+                if client.wait(timeout=18):
+                    raise RuntimeError(f"invalid view in {log.name}")
+                verify_blocks(log, blocks, protocol)
+        except Exception:
+            for log in logs:
+                print(log.name, log.read_text(errors="replace")[-1700:], flush=True)
+            raise
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for name in ("server", "legacy", "current"):
+        parser.add_argument(name, type=Path)
+    args = parser.parse_args()
+    with TemporaryDirectory(prefix="sculith-item-views-") as tmp:
+        check(Path(tmp), args.server, [(2225, args.legacy), (2259, args.current)])
+
+
+if __name__ == "__main__":
+    main()

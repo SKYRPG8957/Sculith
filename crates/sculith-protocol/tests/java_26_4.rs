@@ -1,7 +1,8 @@
 use sculith_data::{
+    Block,
     entity::EntityType,
     item::Item,
-    java::entity_type,
+    java::{entity_type, tag_entry},
     java_network::{NETWORK_TAGS, prepare},
     registry::{Registry, RegistryEntryData},
     tag::{self, RegistryKey, Taggable, get_registry_key_tags},
@@ -52,6 +53,55 @@ fn winter_mobs_keep_one_identity_with_compatible_legacy_views() {
         Item::FROSTBITE_SPAWN_EGG.java_id(V_26_3),
         Item::ZOMBIE_SPAWN_EGG.id
     );
+}
+
+#[test]
+fn winter_blocks_use_placement_and_mining_rules_across_editions() {
+    for wall in [
+        Block::CALCITE_WALL,
+        Block::PACKED_ICE_BRICK_WALL,
+        Block::POLISHED_CALCITE_BRICK_WALL,
+        Block::POLISHED_CALCITE_WALL,
+        Block::SNOW_BRICK_WALL,
+    ] {
+        assert!(wall.has_tag(&tag::Block::MINECRAFT_WALLS), "{}", wall.name);
+    }
+    assert!(Block::SNOW_BRICK_WALL.has_tag(&tag::Block::MINECRAFT_MINEABLE_SHOVEL));
+    assert!(Block::CALCITE_WALL.has_tag(&tag::Block::MINECRAFT_MINEABLE_PICKAXE));
+    assert!(Block::PACKED_ICE_BRICK_SLAB.has_tag(&tag::Block::MINECRAFT_SLABS));
+    assert!(Block::POLISHED_CALCITE_STAIRS.has_tag(&tag::Block::MINECRAFT_STAIRS));
+    assert!(Item::CALCITE_WALL.has_tag(&tag::Item::MINECRAFT_WALLS));
+}
+
+#[test]
+fn simulation_tags_round_trip_current_ids_and_isolate_previous_memberships()
+-> Result<(), &'static str> {
+    for (key, previous_len) in [
+        (RegistryKey::Block, 1286),
+        (RegistryKey::Item, 1658),
+        (RegistryKey::EntityType, 161),
+    ] {
+        let legacy = get_registry_key_tags(V_26_3, key).ok_or("missing legacy tag set")?;
+        assert!(
+            legacy
+                .values()
+                .all(|tag| tag.1.iter().all(|&id| id < previous_len)),
+            "{key:?}"
+        );
+        let table = NETWORK_TAGS
+            .iter()
+            .find(|table| table.id.strip_prefix("minecraft:") == Some(key.identifier_string()))
+            .ok_or("missing current network table")?;
+        for &(tag, expected) in table.tags {
+            let ids = tag::get_tag_ids(key, tag).ok_or("missing simulation tag")?;
+            let wire = ids
+                .iter()
+                .map(|&id| tag_entry(key, id, V_26_4))
+                .collect::<Vec<_>>();
+            assert_eq!(wire, expected, "{key:?} {tag}");
+        }
+    }
+    Ok(())
 }
 
 #[test]

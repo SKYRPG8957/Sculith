@@ -39,6 +39,21 @@ go test ./cmd/burst
 
 ## Gameplay checks
 
+Run the four-observer winter test from the repository root. It starts a temporary
+flat world with the full pack. Both protocols join before and after a mob is
+equipped. Each observer checks the two hand slots, six drops and two adjacent
+grids of 25 blocks against its own registry and the earlier block shapes.
+
+```sh
+(cd tests/interop/bedrock && go build -mod=readonly -o /tmp/probe-2225 .)
+(cd tests/interop/bedrock/protocol-2259 && go build -mod=readonly -o /tmp/probe-2259 ..)
+python3 tests/interop/winter_views.py target/release/sculith /tmp/probe-2225 /tmp/probe-2259
+```
+
+The script requires four `WINTER_VIEW_PASS` records. A missing update or a
+different actor ID fails the run. Check how those states render in the app
+separately.
+
 `--pick-check` also checks hotbar selection against the pick behavior in
 Dragonfly `0f9a3a573626`: select an existing hotbar stack without moving it,
 or create a new Creative item in the first empty hotbar slot. The check sends

@@ -53,6 +53,14 @@ func run() error {
 	modelMode := len(os.Args) == 3 && (os.Args[2] == "--models-check" || os.Args[2] == "--model-snapshot" || os.Args[2] == "--model-unavailable")
 	d.IdentityData.DisplayName = "ForkProbe"
 	operatorCheck := len(os.Args) == 3 && (os.Args[2] == "--op-first" || os.Args[2] == "--op-rejoin" || os.Args[2] == "--op-restart")
+	if len(os.Args) == 3 {
+		switch os.Args[2] {
+		case "--winter-live":
+			d.IdentityData.DisplayName = fmt.Sprintf("Live%d", protocol.CurrentProtocol)
+		case "--winter-late":
+			d.IdentityData.DisplayName = fmt.Sprintf("Late%d", protocol.CurrentProtocol)
+		}
+	}
 	if operatorCheck {
 		d.IdentityData.DisplayName = "OpVerifier"
 		d.IdentityData.Identity = "150869ea-419a-4689-81e3-3dbceedaac2a"
@@ -168,6 +176,8 @@ func run() error {
 	fmt.Printf("SPAWN id=%d position=%v hashed=%v\n", g.EntityRuntimeID, g.PlayerPosition, g.UseBlockNetworkIDHashes)
 	if len(os.Args) == 3 {
 		switch os.Args[2] {
+		case "--winter-live", "--winter-late":
+			return checkWinterViews(c)
 		case "--storage-inventory", "--storage-click-deny", "--storage-mutate", "--storage-drop-deny", "--storage-race":
 			return checkStorageInventory(&inventory, os.Args[2])
 		case "--drag-allow", "--drag-veto", "--drag-edit":

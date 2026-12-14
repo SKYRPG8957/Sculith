@@ -6,19 +6,10 @@ use sculith_util::version::JavaMinecraftVersion;
 #[path = "generated/java_network.rs"]
 mod wire;
 
-#[rustfmt::skip]
-#[path = "generated/java_tags.rs"]
+#[path = "java_network_tags.rs"]
 mod tags;
 
-pub use tags::TABLES as NETWORK_TAGS;
-
-/// Static registry IDs are final. Dynamic IDs are positions in the vanilla order,
-/// which may differ from the order already synchronized with this connection.
-pub struct NetworkTags {
-    pub id: &'static str,
-    pub order: &'static [&'static str],
-    pub tags: &'static [(&'static str, &'static [u16])],
-}
+pub use tags::{NETWORK_TAGS, NetworkTags};
 
 impl NetworkTags {
     #[must_use]

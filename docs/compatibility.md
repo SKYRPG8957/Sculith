@@ -8,7 +8,11 @@ Packet observers see the shared packet layout before per-client encoding. Plugin
 
 ## Gameplay and data
 
-The full pack includes the Java 26.4 additions (28 items, including 25 blocks, plus the frostbite and ice ball entities). Bedrock 1.26.70 receives the new block states and creative entries. Bedrock 1.26.63 uses older block appearances. Java 26.4 receives the new IDs on a direct connection. Clients routed through a 777 backend and direct 26.3 clients receive older equivalents for the new blocks, items and entities. The new entities currently share the behavior of the stray and snowball.
+The full pack includes the Java 26.4 additions (28 items, including 25 blocks, plus the frostbite and ice ball entities). Bedrock 1.26.70 receives the new block states and creative entries. Bedrock 1.26.63 uses older block appearances. Java 26.4 receives the new IDs on a direct connection. Clients routed through a 777 backend and direct 26.3 clients receive older equivalents for the new blocks, items and entities. In Alpha 6 the new entities share the behavior of the stray and snowball.
+
+The source build gives Frostbite zombie movement, ranged ice ball attacks and a three-second Freezing effect on melee hits. Ice ball damage depends on impact speed. A 1.26.63 observer sees a zombie and snowballs. Held and dropped items use the receiving player's registry, including when the player starts tracking an existing entity.
+
+Block placement and mining use the 26.4 tags for walls, stairs, slabs and tools. The server keeps a separate 26.3 tag list for older Java clients.
 
 In the source build, each Bedrock version receives its own item registry and creative catalogue. A 1.26.63 client sees the earlier block definitions for icicles and ice crystals. The newer double slabs and freezing potion variants stay out of its creative list. Scaffolding uses version-specific block states in chunks, updates and inventory icons. Switching clients preserves the server's item IDs.
 

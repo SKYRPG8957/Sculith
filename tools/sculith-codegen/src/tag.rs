@@ -234,21 +234,6 @@ fn load_datapack_tags(
         }
     }
 
-    // The bundled datapack is 26.3. Resolve 26.4 additions before references
-    // so #zombies also feeds #undead, smite, and the pack's freeze immunity.
-    if let Some(entities) = raw_categories.get_mut("entity_type") {
-        for key in [
-            "zombies",
-            "burn_in_daylight",
-            "powder_snow_walkable_mobs",
-            "no_anger_from_wind_charge",
-        ] {
-            if let Some(members) = entities.get_mut(&format!("minecraft:{key}")) {
-                members.push("minecraft:frostbite".to_owned());
-            }
-        }
-    }
-
     // Recursively resolve references for each category
     let mut resolved_categories: BTreeMap<String, BTreeMap<String, Vec<String>>> = BTreeMap::new();
 
@@ -302,13 +287,61 @@ fn load_datapack_tags(
     resolved_categories
 }
 
+// java_network.py extracts this snapshot independently of the Rust generators.
+// Reuse its resolved memberships, but never put a connection's IDs in simulation tags.
+#[path = "../../../crates/sculith-data/src/java_network_tags.rs"]
+mod java_network_tags;
+
+type TagMap = BTreeMap<String, Vec<String>>;
+
+fn static_tags(
+    key: &str,
+    table: &java_network_tags::NetworkTags,
+    ranges: &crate::java_ids::Ranges,
+    local_ids: &BTreeMap<String, u16>,
+) -> Result<TagMap, String> {
+    let mut names = BTreeMap::new();
+    let group = ranges
+        .get(key)
+        .ok_or_else(|| format!("missing {key} ranges"))?;
+    let local_names: BTreeMap<_, _> = local_ids
+        .iter()
+        .filter(|(name, _)| !name.contains(':'))
+        .map(|(name, id)| (*id, name))
+        .collect();
+    for &[start, end, wire] in group {
+        for id in start..=end {
+            let name = local_names
+                .get(&id)
+                .ok_or_else(|| format!("unknown local {key} ID {id}"))?;
+            let id = wire
+                .checked_add(id - start)
+                .ok_or_else(|| format!("overflow in {key} ranges"))?;
+            if names.insert(id, *name).is_some() {
+                return Err(format!("duplicate {key} ID {id} in 26.4"));
+            }
+        }
+    }
+    let mut entries = TagMap::new();
+    for &(name, members) in table.tags {
+        let values = members
+            .iter()
+            .map(|id| {
+                names
+                    .get(id)
+                    .copied()
+                    .cloned()
+                    .ok_or_else(|| format!("unknown {key} ID {id} in {name}"))
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        entries.insert(name.to_owned(), values);
+    }
+    Ok(entries)
+}
+
 /// Generates the `TokenStream` for the `Tag` type, `RegistryKey` enum, tag
 /// modules, and the `Taggable` trait with its lookup helpers.
 pub(crate) fn build() -> TokenStream {
-    let versions = [("26_3", "V_26_3")];
-
-    let version_mapping = [("V_26_3", "V_26_3")];
-
     // --- Load Global Assets ---
     let blocks_assets: BlockAssets =
         serde_json::from_str(&fs::read_to_string("../../assets/blocks.json").unwrap())
@@ -375,140 +408,96 @@ pub(crate) fn build() -> TokenStream {
         poi_id_map.insert(format!("minecraft:{name}"), u16::from(definition.id()));
     }
 
-    let mut datapack_id_maps: BTreeMap<String, BTreeMap<String, u16>> = BTreeMap::new();
-    let mut all_registry_keys = HashSet::new();
-
-    let mut legacy_entity_tags = Vec::new();
+    let data_dir = std::path::Path::new("../../assets/datapack/data");
+    let legacy = load_datapack_tags(data_dir);
+    let Ok(ranges) = crate::java_ids::ranges() else {
+        return quote! { compile_error!("Invalid Java 26.4 registry ranges"); };
+    };
+    let mut all_registry_keys = BTreeSet::new();
     let mut latest_tag_modules = Vec::new();
     let mut latest_match_arms = Vec::new();
-    let mut all_version_code = Vec::new();
-    let mut version_fn_match_arms = Vec::new();
-
-    for (ver_folder, ver_ident_str) in versions {
-        let datapack_data_dir = std::path::Path::new("../../assets/datapack/data");
-        let datapack_base = datapack_data_dir.join("minecraft");
-
-        let tags = load_datapack_tags(&datapack_data_dir);
-        let is_latest = ver_folder == "26_3";
-
-        let mut ver_cat_match_arms = Vec::new();
-        let fn_name = format_ident!("get_tags_{}", ver_ident_str);
-
-        for (key, tag_map) in tags {
-            all_registry_keys.insert(key.clone());
-            let key_pascal = format_ident!("{}", key.to_pascal_case());
-            let dict_name = if is_latest {
-                format_ident!("{}_TAGS", key.to_pascal_case().to_uppercase())
-            } else {
-                format_ident!(
-                    "TAGS_{}_{}",
-                    ver_ident_str,
-                    key.replace(['/', '.', '-'], "_").to_uppercase()
-                )
-            };
-
-            let mut tag_entries = Vec::new();
-            let mut tag_map_entries = Vec::new();
-
-            if !datapack_id_maps.contains_key(&key) {
-                let dir = std::path::Path::new("../../assets/datapack/data/minecraft").join(&key);
-                if dir.is_dir() {
-                    datapack_id_maps.insert(key.clone(), load_datapack_registry_ids(&dir));
-                }
-            }
-
-            for (tag_name, values) in tag_map {
-                let ids: Vec<u16> = values
-                    .iter()
-                    .filter_map(|v| match key.as_str() {
-                        "block" => block_id_map.get(v).copied(),
-                        "item" => item_id_map.get(v).copied(),
-                        "fluid" => fluid_id_map.get(v).copied(),
-                        "entity_type" => entity_id_map.get(v).copied(),
-                        "game_event" => game_event_id_map.get(v).copied(),
-                        "potion" => potion_id_map.get(v).copied(),
-                        "point_of_interest_type" => poi_id_map.get(v).copied(),
-                        _ => datapack_id_maps.get(&key).and_then(|m| m.get(v).copied()),
-                    })
-                    .collect();
-
-                let tag_const_name = format_ident!(
-                    "{}",
-                    tag_name.replace([':', '/', '.', '-'], "_").to_uppercase()
-                );
-
-                if is_latest {
-                    // Keep 26.3 registry packets free of unknown IDs. The
-                    // unchanged tags share their slices with the simulation.
-                    if key == "entity_type" {
-                        if values.iter().any(|name| name == "frostbite") {
-                            let old = values
-                                .iter()
-                                .filter(|name| *name != "frostbite")
-                                .collect::<Vec<_>>();
-                            let old_ids = old.iter().filter_map(|name| entity_id_map.get(*name));
-                            legacy_entity_tags
-                                .push(quote! { #tag_name => &(&[#(#old),*], &[#(#old_ids),*]) });
-                        } else {
-                            legacy_entity_tags
-                                .push(quote! { #tag_name => &#key_pascal::#tag_const_name });
-                        }
-                    }
-                    tag_entries.push(quote! {
-                        pub const #tag_const_name: Tag = (&[#(#values),*], &[#(#ids),*]);
-                    });
-                    tag_map_entries.push(quote! { #tag_name => &#key_pascal::#tag_const_name });
+    let mut legacy_match_arms = Vec::new();
+    for (key, previous) in legacy {
+        all_registry_keys.insert(key.clone());
+        let key_pascal = format_ident!("{}", key.to_pascal_case());
+        let dict_name = format_ident!("{}_TAGS", key.to_pascal_case().to_uppercase());
+        let dynamic;
+        let ids = match key.as_str() {
+            "block" => &block_id_map,
+            "item" => &item_id_map,
+            "fluid" => &fluid_id_map,
+            "entity_type" => &entity_id_map,
+            "game_event" => &game_event_id_map,
+            "potion" => &potion_id_map,
+            "point_of_interest_type" => &poi_id_map,
+            _ => {
+                let dir = data_dir.join("minecraft").join(&key);
+                dynamic = if dir.is_dir() {
+                    load_datapack_registry_ids(&dir)
                 } else {
-                    tag_map_entries.push(quote! { #tag_name => &(&[#(#values),*], &[#(#ids),*]) });
-                }
+                    BTreeMap::new()
+                };
+                &dynamic
             }
-
-            if is_latest {
-                latest_tag_modules.push(quote! {
-                    #[allow(non_snake_case)]
-                    pub mod #key_pascal {
-                        use super::Tag;
-                        #(#tag_entries)*
-                    }
-                    static #dict_name: phf::Map<&'static str, &'static Tag> = phf::phf_map! {
-                        #(#tag_map_entries),*
-                    };
-                });
-                latest_match_arms.push(quote! { RegistryKey::#key_pascal => &#dict_name });
-            } else {
-                all_version_code.push(quote! {
-                    static #dict_name: phf::Map<&'static str, &'static Tag> = phf::phf_map! {
-                        #(#tag_map_entries),*
-                    };
-                });
-                ver_cat_match_arms.push(quote! { RegistryKey::#key_pascal => Some(&#dict_name) });
+        };
+        let mut current = previous.clone();
+        let versioned = matches!(key.as_str(), "block" | "item" | "entity_type");
+        if versioned {
+            let Some(table) = java_network_tags::NETWORK_TAGS.iter().find(|table| {
+                table.id.strip_prefix("minecraft:") == Some(&key) && table.order.is_empty()
+            }) else {
+                let message = format!("missing static Java 26.4 tags for {key}");
+                return quote! { compile_error!(#message); };
+            };
+            match static_tags(&key, table, &ranges, ids) {
+                Ok(tags) => current.extend(tags),
+                Err(message) => return quote! { compile_error!(#message); },
             }
         }
-
-        if !is_latest {
-            all_version_code.push(quote! {
-                #[allow(non_snake_case, unreachable_patterns)]
-                const fn #fn_name(key: RegistryKey) -> Option<&'static phf::Map<&'static str, &'static Tag>> {
-                    match key {
-                        #(#ver_cat_match_arms,)*
-                        _ => None,
-                    }
+        let mut tag_entries = Vec::new();
+        let mut tag_map_entries = Vec::new();
+        let mut old_entries = Vec::new();
+        for (tag_name, values) in current {
+            let tag_const_name = format_ident!(
+                "{}",
+                tag_name.replace([':', '/', '.', '-'], "_").to_uppercase()
+            );
+            let constant = quote! { &#key_pascal::#tag_const_name };
+            let current_ids = values.iter().filter_map(|name| ids.get(name));
+            tag_entries.push(quote! {
+                pub const #tag_const_name: Tag = (&[#(#values),*], &[#(#current_ids),*]);
+            });
+            tag_map_entries.push(quote! { #tag_name => #constant });
+            // Keep the exact 26.3 tag set and member order for old connections.
+            // Identical lists reference the same static slice.
+            if versioned && let Some(old) = previous.get(&tag_name) {
+                if old == &values {
+                    old_entries.push(quote! { #tag_name => #constant });
+                } else {
+                    let old_ids = old.iter().filter_map(|name| ids.get(name));
+                    old_entries.push(quote! { #tag_name => &(&[#(#old),*], &[#(#old_ids),*]) });
                 }
-            });
+            }
         }
-    }
-
-    for (ver_variant, ver_ident_str) in version_mapping {
-        let ver_ident = format_ident!("{ver_variant}");
-        if ver_ident_str == "V_26_3" {
-            version_fn_match_arms.push(quote! {
-                JavaMinecraftVersion::#ver_ident => get_latest_map(tag_category)
+        latest_tag_modules.push(quote! {
+            #[allow(non_snake_case)]
+            pub mod #key_pascal {
+                use super::Tag;
+                #(#tag_entries)*
+            }
+            static #dict_name: phf::Map<&'static str, &'static Tag> = phf::phf_map! {
+                #(#tag_map_entries),*
+            };
+        });
+        latest_match_arms.push(quote! { RegistryKey::#key_pascal => &#dict_name });
+        if versioned {
+            let old_name = format_ident!("{dict_name}_26_3");
+            latest_tag_modules.push(quote! {
+                static #old_name: phf::Map<&'static str, &'static Tag> = phf::phf_map! {
+                    #(#old_entries),*
+                };
             });
-        } else {
-            let fn_name = format_ident!("get_tags_{}", ver_ident_str);
-            version_fn_match_arms.push(quote! {
-                JavaMinecraftVersion::#ver_ident => #fn_name(tag_category)
-            });
+            legacy_match_arms.push(quote! { RegistryKey::#key_pascal => return Some(&#old_name) });
         }
     }
 
@@ -527,11 +516,6 @@ pub(crate) fn build() -> TokenStream {
         #registry_key_enum
 
         #(#latest_tag_modules)*
-
-        static ENTITY_TYPE_TAGS_26_3: phf::Map<&'static str, &'static Tag> = phf::phf_map! {
-            #(#legacy_entity_tags),*
-        };
-        #(#all_version_code)*
 
         #[must_use]
         pub const fn get_latest_map(key: RegistryKey) -> &'static phf::Map<&'static str, &'static Tag> {
@@ -555,8 +539,11 @@ pub(crate) fn build() -> TokenStream {
             if !tag_category.is_valid_for_version(version) {
                 return None;
             }
-            if matches!(tag_category, RegistryKey::EntityType) && !matches!(version, JavaMinecraftVersion::V_26_4) {
-                return Some(&ENTITY_TYPE_TAGS_26_3);
+            if !matches!(version, JavaMinecraftVersion::V_26_4) {
+                match tag_category {
+                    #(#legacy_match_arms,)*
+                    _ => {}
+                }
             }
             Some(get_latest_map(tag_category))
         }

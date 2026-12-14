@@ -2,10 +2,15 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use std::collections::BTreeMap;
 
+pub(super) type Ranges = BTreeMap<String, Vec<[u16; 3]>>;
+
+pub(super) fn ranges() -> serde_json::Result<Ranges> {
+    serde_json::from_str(include_str!("../../../assets/java/26_4_registries.json"))
+}
+
 /// The server's stable IDs are independent of the order of a client's registries.
 pub fn build() -> TokenStream {
-    let reports = include_str!("../../../assets/java/26_4_registries.json");
-    let Ok(tables) = serde_json::from_str::<BTreeMap<String, Vec<[u16; 3]>>>(reports) else {
+    let Ok(tables) = ranges() else {
         return quote! { compile_error!("Invalid Java 26.4 registry ranges"); };
     };
     let mut output = TokenStream::new();

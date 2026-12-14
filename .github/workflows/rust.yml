@@ -194,6 +194,8 @@ jobs:
           python3 tests/interop/native_world.py "$server" "$native" || failure=1
           python3 tests/interop/player_links.py "$server" || failure=1
           python3 tests/interop/world_guard.py "$server" || failure=1
+          python3 tests/interop/winter_views.py "$server" \
+            "$RUNNER_TEMP/probe-2225" "$RUNNER_TEMP/probe-2259" || failure=1
           for protocol in 2225 2259; do
             probe="$RUNNER_TEMP/probe-$protocol"
             for versions in "777 778" "778 777"; do
