@@ -123,9 +123,57 @@ fn toward_direction(
 ) -> Option<BlockPos> {
     let pos =
         random_pos::generate_random_pos_toward_direction(mob, horizontal_dist, rng, direction);
-    (!goal_utils::is_outside_limits(&pos, world)
-        && !goal_utils::is_restricted(restrict, mob, &pos)
-        && !goal_utils::is_not_stable(mob, world, &pos)
-        && !goal_utils::has_malus(mob, context, &pos))
-    .then_some(pos)
+    valid_destination(mob, world, context, restrict, &pos).then_some(pos)
+}
+
+fn valid_destination(
+    mob: &dyn Mob,
+    world: &World,
+    context: &mut PathfindingContext,
+    restrict: bool,
+    pos: &BlockPos,
+) -> bool {
+    !goal_utils::is_outside_limits(pos, world)
+        && !goal_utils::is_restricted(restrict, mob, pos)
+        && !goal_utils::is_not_stable(mob, world, pos)
+        && !goal_utils::has_malus(mob, context, pos)
+}
+
+/// All ten random heights can miss a flat floor. Try progressively nearer
+/// destinations on this level before abandoning a ground mob's escape.
+/// Path creation and steering still go through the normal navigator.
+pub(in crate::entity::ai) fn level_escape(
+    mob: &dyn Mob,
+    horizontal_dist: i32,
+    threat: Vector3<f64>,
+) -> Option<Vector3<f64>> {
+    let entity = mob.get_entity();
+    if !entity.on_ground.load(std::sync::atomic::Ordering::Relaxed) {
+        return None;
+    }
+    let pos = entity.pos.load();
+    let away = pos - threat;
+    let distance = away.x.hypot(away.z);
+    if !distance.is_finite() || distance <= f64::EPSILON {
+        return None;
+    }
+    let world = entity.world.load_full();
+    let restrict = goal_utils::mob_restricted(mob, f64::from(horizontal_dist));
+    let mut context = new_context(mob, &world);
+    let mut steps = horizontal_dist.min(8);
+    while steps >= 2 {
+        let scale = f64::from(steps) / distance;
+        let target = BlockPos::new(
+            away.x.mul_add(scale, pos.x).floor() as i32,
+            pos.y.floor() as i32,
+            away.z.mul_add(scale, pos.z).floor() as i32,
+        );
+        if valid_destination(mob, &world, &mut context, restrict, &target)
+            && mob.get_walk_target_value(&target) > f32::NEG_INFINITY
+        {
+            return Some(target.to_f64());
+        }
+        steps /= 2;
+    }
+    None
 }

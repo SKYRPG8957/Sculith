@@ -204,19 +204,14 @@ impl Goal for AvoidEntityGoal {
         }
 
         let threat_pos = target.get_entity().pos.load();
+        let current_distance = threat_pos.squared_distance_to_vec(&mob.get_entity().pos.load());
         let Some(flee_pos) =
             default_random_pos::get_pos_away(mob, HORIZONTAL_RANGE, VERTICAL_RANGE, threat_pos)
+                .filter(|pos| threat_pos.squared_distance_to_vec(pos) > current_distance)
+                .or_else(|| default_random_pos::level_escape(mob, HORIZONTAL_RANGE, threat_pos))
         else {
             return false;
         };
-
-        // Give up when the escape route does not gain any distance.
-        let mob_pos = mob.get_entity().pos.load();
-        if threat_pos.squared_distance_to_vec(&flee_pos)
-            < threat_pos.squared_distance_to_vec(&mob_pos)
-        {
-            return false;
-        }
 
         // Vanilla `createPath(pos, 0)`, no route, no flee, so the current goal keeps running.
         // A rider plans for the mob it steers, like vanilla `getNavigation`.
@@ -319,6 +314,51 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn ground_escape_shortens_before_a_gap_and_rejects_unsafe_landings() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        stone_floor(&world);
+        let creeper = CreeperEntity::new(Entity::new(
+            world.clone(),
+            Vector3::new(0.5, 64.0, 0.5),
+            &EntityType::CREEPER,
+        ));
+        let threat = Vector3::new(2.5, 64.0, 0.5);
+        let escape = || default_random_pos::level_escape(&*creeper, HORIZONTAL_RANGE, threat);
+        creeper
+            .get_entity()
+            .on_ground
+            .store(false, Ordering::Relaxed);
+        assert!(escape().is_none());
+        creeper
+            .get_entity()
+            .on_ground
+            .store(true, Ordering::Relaxed);
+        for distance in [8, 4, 2] {
+            assert_eq!(
+                escape(),
+                Some(Vector3::new(0.5 - f64::from(distance), 64.0, 0.5))
+            );
+            world.set_block_state(
+                &BlockPos::new(-distance, 63, 0),
+                Block::AIR.default_state.id,
+                BlockFlags::SKIP_BLOCK_ADDED_CALLBACK | BlockFlags::UPDATE_KNOWN_SHAPE,
+            );
+        }
+        assert!(escape().is_none());
+        assert!(
+            default_random_pos::level_escape(
+                &*creeper,
+                HORIZONTAL_RANGE,
+                Vector3::new(0.5, 67.0, 0.5)
+            )
+            .is_none()
+        );
+        world.level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]
