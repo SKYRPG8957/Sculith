@@ -2,9 +2,9 @@
 
 [English](getting-started.md) · [호환성 표](compatibility.md) · [업데이트와 복구](distribution.md)
 
-[Windows x64 Alpha 6](https://github.com/SKYRPG8957/Sculith/releases)는 **Bedrock 1.26.70과 1.26.63**, **Java 26.4와 26.3** 접속을 지원합니다. 빈 폴더에서 새 월드나 기존 월드의 복사본으로 시작하세요. 지원 범위와 제한은 [호환성 표](compatibility.md)에서 확인할 수 있습니다.
+[Sculith Windows x64](https://github.com/SKYRPG8957/Sculith/releases)는 **Bedrock 1.26.70과 1.26.63**, **Java 26.4와 26.3** 접속을 지원합니다. 빈 폴더에서 새 월드나 기존 월드의 복사본으로 시작하세요. 지원 범위와 제한은 [호환성 표](compatibility.md)에서 확인할 수 있습니다.
 
-두 Bedrock 버전은 같은 포트로 접속합니다. 서버 시작 로그에는 `Bedrock 1.26.70 (protocol 2259)`가 표시됩니다. Alpha 6에서는 Java 26.4와 26.3 모두 같은 Java 포트로 직접 접속합니다. Alpha 5에서 Java 26.4를 사용하려면 [프록시 설정](java-version-compatibility.md)을 따르세요.
+두 Bedrock 버전은 같은 포트로 접속합니다. 서버 시작 로그에는 `Bedrock 1.26.70 (protocol 2259)`가 표시됩니다. Alpha 6부터 Java 26.4와 26.3 모두 같은 Java 포트로 직접 접속합니다. Alpha 5에서 Java 26.4를 사용하려면 [프록시 설정](java-version-compatibility.md)을 따르세요.
 
 ## 1. 배포 파일 받기
 

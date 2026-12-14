@@ -12,6 +12,8 @@ version. Put only the matching Companion JAR in the client's `mods` folder.
 Accept the server pack on join. When the pack unloads, the extra player
 tracks are cleared. Use Companion 0.2.1 or later to play Catmull–Rom
 curves from Bedrock packs. Earlier builds play those tracks linearly.
+Use 0.2.2 or later for layers with multiple simultaneous conditions, such
+as walking without sprinting. Older versions skip these layers.
 
 ## Build
 

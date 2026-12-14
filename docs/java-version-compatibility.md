@@ -1,6 +1,6 @@
 # Java version compatibility
 
-Alpha 6 and source builds accept unmodified **Java 26.4 (778)** and **26.3 (777)** on the same TCP port. Enable `java-enabled=true` in `server.properties` and connect to the Java port, normally 25565. Bedrock uses its own port. Both listeners use the same world.
+Since Alpha 6, Sculith accepts unmodified **Java 26.4 (778)** and **26.3 (777)** on the same TCP port. Enable `java-enabled=true` in `server.properties` and connect to the Java port, normally 25565. Bedrock uses its own port. Both listeners use the same world.
 
 ## Direct connections
 

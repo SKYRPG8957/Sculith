@@ -401,7 +401,77 @@ fn player_controllers_keep_reused_actions_and_simple_outer_conditions() -> Resul
             ["animation.sculith.wave", "crouching"]
         ])
     );
-    assert_eq!(bundle.report.animations.skipped.len(), 1);
+    assert!(bundle.report.animations.skipped.is_empty());
+    let gated = &data["guarded"][0];
+    assert_eq!(gated["at"], 4);
+    assert_eq!(gated["require"], json!(["swimming", "sprinting"]));
+    assert_eq!(gated["exclude"], json!([]));
+    assert_eq!(gated["id"], "animation.sculith.wave");
+    Ok(())
+}
+
+#[test]
+fn guarded_layers_preserve_order_and_skip_unhandled_conditions_entirely() -> Result<()> {
+    let (_dir, root) = fixture()?;
+    fs::create_dir(root.join("entity"))?;
+    fs::create_dir(root.join("animation_controllers"))?;
+    fs::write(
+        root.join("entity/player.entity.json"),
+        serde_json::to_vec(&json!({"minecraft:client_entity":{"description":{
+            "identifier":"minecraft:player",
+            "animations":{"pose":"controller.animation.pose",
+                 "walk":"animation.player.walk","wave":"animation.sculith.wave"},
+            "scripts":{"animate":[
+                {"walk":"q.ground_speed > 0.0 && !q.is_sprinting"},
+                {"wave":"q.is_sneaking"},
+                {"pose":"q.is_on_ground"},
+                {"wave":"q.is_moving == false"},
+                {"walk":"!query.is_riding"},
+                {"walk":"q.is_sprinting && q.life_time > 2"},
+                {"walk":"q.is_sprinting || q.is_swimming"},
+                {"walk":"q.is_on_ground && !q.is_on_ground"},
+                {"walk":"q.is_moving &&"},
+                {"walk":"q.is_moving && q.is_moving == 1"}
+            ]}
+        }}}))?,
+    )?;
+    fs::write(
+        root.join("animation_controllers/poses.json"),
+        serde_json::to_vec(&json!({"animation_controllers":{
+            "controller.animation.pose":{"states":{"default":{"animations":[
+                {"wave":"query.is_using_item && query.is_sneaking == 0"}
+            ]}}}
+        }}))?,
+    )?;
+    let bundle = source(&root)?.compile()?;
+    let data: Value = serde_json::from_slice(&member(
+        &bundle.java,
+        "assets/sculith/player_animations.json",
+    )?)?;
+    let plain = data["clips"].as_array().context("plain clips missing")?;
+    let conditions: Vec<_> = plain.iter().map(|clip| &clip["condition"]).collect();
+    assert_eq!(conditions, vec!["crouching", "idle", "moving"]);
+    let guarded = data["guarded"]
+        .as_array()
+        .context("guarded clips missing")?;
+    assert_eq!(guarded.len(), 3);
+    for (gate, at, require, exclude) in [
+        (&guarded[0], 0, json!(["moving"]), json!(["sprinting"])),
+        (
+            &guarded[1],
+            2,
+            json!(["grounded", "using"]),
+            json!(["crouching"]),
+        ),
+        (&guarded[2], 4, json!([]), json!(["riding"])),
+    ] {
+        assert_eq!(gate["at"], at);
+        assert_eq!(gate["require"], require);
+        assert_eq!(gate["exclude"], exclude);
+        assert!(gate.get("condition").is_none());
+    }
+    assert_eq!(bundle.report.animations.player_clips.len(), 6);
+    assert_eq!(bundle.report.animations.skipped.len(), 4);
     Ok(())
 }
 

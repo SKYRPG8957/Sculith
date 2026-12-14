@@ -51,7 +51,12 @@ def add_layers(pack):
         "minecraft:client_entity": {"description": {
             "identifier": "minecraft:player",
             "animations": {"base": "animation.z.base", "over": "animation.a.replace"},
-            "scripts": {"animate": [{"base": "q.is_moving"}, "over", {"base": "q.is_swimming"}]},
+            "scripts": {"animate": [
+                {"base": "q.is_moving"},
+                {"base": "q.is_moving && q.is_on_ground && !q.is_sprinting"},
+                "over",
+                {"base": "q.is_swimming"},
+            ]},
         }},
     }))
     layers = {
@@ -87,18 +92,23 @@ def check_java(port, protocol, mode, png, exact, external, export):
                 assert archive.read(name) == png
                 assert json.loads(archive.read(name + ".mcmeta"))["animation"]["frames"] == [0, 1]
                 clips = archive.read("assets/sculith/player_animations.json")
-                tracks = json.loads(clips)["clips"]
+                sequence = json.loads(clips)
+                tracks = sequence["clips"]
                 assert tracks[0]["condition"] == "moving"
                 if mode == "layers":
                     assert [(c["condition"], c["replace"], c["channels"][0]["keys"][0][1])
                             for c in tracks] == [("moving", False, 15), ("always", True, 75), ("swimming", False, 15)]
+                    guarded, = sequence["guarded"]
+                    assert guarded["at"] == 1 and "condition" not in guarded
+                    assert guarded["require"] == ["moving", "grounded"] and guarded["exclude"] == ["sprinting"]
+                    assert guarded["channels"] == tracks[0]["channels"]
                     keys = tracks[0]["channels"][0]["keys"]
                     assert [row[1] for row in keys] == [15, 15, 33, 51]
                     assert 0.49999 < keys[1][0] < keys[2][0] == 0.5
                     curve = tracks[1]["channels"][1]
                     assert curve["property"] == "position" and curve["catmullrom"] == [False, True, True, False]
                 else:
-                    assert len(tracks) == 1
+                    assert len(tracks) == 1 and "guarded" not in sequence
                 if export:
                     export.write_bytes(clips)
         else:

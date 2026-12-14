@@ -6,10 +6,10 @@ use std::{collections::BTreeMap, path::Path};
 use anyhow::{Result, ensure};
 use serde_json::Value;
 
-use super::{AnimationReport, player};
+use super::{AnimationReport, condition::Condition, player};
 use crate::{MAX_JSON_BYTES, bedrock_json};
 
-type Rules = Vec<(String, &'static str)>;
+type Rules = Vec<(String, Condition)>;
 
 #[derive(Default)]
 pub(super) struct Controllers(BTreeMap<String, Option<Rules>>);
@@ -48,7 +48,7 @@ impl Controllers {
         Ok(controllers)
     }
 
-    pub(super) fn bindings(&self, id: &str) -> Option<&[(String, &'static str)]> {
+    pub(super) fn bindings(&self, id: &str) -> Option<&[(String, Condition)]> {
         self.0.get(id)?.as_deref()
     }
 }
@@ -64,7 +64,7 @@ fn transition<'a>(state: &'a Value, target: &str) -> Option<&'a str> {
     test.get(target)?.as_str()
 }
 
-fn append(out: &mut Rules, state: &Value, trigger: &'static str) -> Option<()> {
+fn append(out: &mut Rules, state: &Value, trigger: &Condition) -> Option<()> {
     if state
         .as_object()?
         .keys()
@@ -77,7 +77,7 @@ fn append(out: &mut Rules, state: &Value, trigger: &'static str) -> Option<()> {
     };
     for action in actions.as_array()? {
         let (alias, condition) = player::action(action)?;
-        let rule = player::combined(trigger, condition?)?;
+        let rule = trigger.and(&condition?)?;
         if alias.len() > 192 || out.len() >= 64 {
             return None;
         }
@@ -94,22 +94,18 @@ fn flatten(controller: &Value) -> Option<Rules> {
     let initial = states.get(start)?;
     let mut rules = Vec::new();
     match states.len() {
-        1 if initial.get("transitions").is_none() => append(&mut rules, initial, "always")?,
+        1 if initial.get("transitions").is_none() => {
+            append(&mut rules, initial, &Condition::default())?;
+        }
         2 => {
             let (other, next) = states.iter().find(|(key, _)| key.as_str() != start)?;
-            let enter = player::condition(transition(initial, other)?)?;
-            let leave = player::condition(transition(next, start)?)?;
-            if !matches!(
-                (enter, leave),
-                ("moving", "idle")
-                    | ("idle", "moving")
-                    | ("grounded", "airborne")
-                    | ("airborne", "grounded")
-            ) {
+            let enter = Condition::parse(transition(initial, other)?)?;
+            let leave = Condition::parse(transition(next, start)?)?;
+            if !enter.inverse_of(&leave) {
                 return None;
             }
-            append(&mut rules, initial, leave)?;
-            append(&mut rules, next, enter)?;
+            append(&mut rules, initial, &leave)?;
+            append(&mut rules, next, &enter)?;
         }
         _ => return None,
     }

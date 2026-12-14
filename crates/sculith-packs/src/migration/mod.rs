@@ -1,4 +1,5 @@
 //! Project compatible Bedrock resources into the shared Java pack.
+mod condition;
 mod controller;
 mod player;
 

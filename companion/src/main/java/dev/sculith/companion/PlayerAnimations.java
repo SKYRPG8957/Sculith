@@ -29,6 +29,7 @@ public final class PlayerAnimations {
     private static final int LIMIT = 1_048_576;
     private static final WeakHashMap<Entity, Clock> CLOCKS = new WeakHashMap<>();
     private static List<Clip> clips = List.of();
+    private static Trigger[] used = {};
 
     private PlayerAnimations() {}
 
@@ -45,7 +46,12 @@ public final class PlayerAnimations {
         try (var input = file.get().open()) {
             byte[] data = input.readNBytes(LIMIT + 1);
             check(data.length <= LIMIT);
-            clips = parse(new String(data, StandardCharsets.UTF_8));
+            var loaded = parse(new String(data, StandardCharsets.UTF_8));
+            int active = 0;
+            for (var clip : loaded) active |= clip.condition().require() | clip.condition().exclude();
+            final int mask = active;
+            used = Arrays.stream(Trigger.values()).filter(t -> (mask & t.bit()) != 0).toArray(Trigger[]::new);
+            clips = loaded;
         } catch (IOException | RuntimeException error) {
             LoggerFactory.getLogger("Sculith Companion").warn("Cannot load player animations", error);
         }
@@ -70,6 +76,8 @@ public final class PlayerAnimations {
         ALWAYS, MOVING, IDLE, SPRINTING, CROUCHING, SWIMMING, GLIDING, SLEEPING, USING,
         GROUNDED, AIRBORNE, RIDING, ATTACKING;
 
+        int bit() { return 1 << ordinal(); }
+
         boolean matches(Entity entity, AvatarRenderState state) {
             return switch (this) {
                 case ALWAYS -> true;
@@ -89,7 +97,39 @@ public final class PlayerAnimations {
         }
     }
 
-    record Clip(Trigger condition, Playback playback, float length, boolean replace, List<Channel> channels) {
+    record Condition(int require, int exclude) {
+        boolean matches(int active) {
+            return (active & require) == require && (active & exclude) == 0;
+        }
+
+        private static int flags(JsonObject layer, String field) {
+            var list = layer.getAsJsonArray(field);
+            check(list != null && list.size() <= 9);
+            int bits = 0;
+            for (var element : list) {
+                check(element.isJsonPrimitive() && element.getAsJsonPrimitive().isString());
+                var flag = Trigger.valueOf(element.getAsString().toUpperCase(Locale.ROOT));
+                check(flag != Trigger.ALWAYS && flag != Trigger.IDLE && flag != Trigger.AIRBORNE
+                        && flag != Trigger.ATTACKING && (bits & flag.bit()) == 0);
+                bits |= flag.bit();
+            }
+            return bits;
+        }
+
+        static Condition read(JsonObject layer) {
+            if (!layer.has("at")) {
+                check(!layer.has("require") && !layer.has("exclude"));
+                return new Condition(Trigger.valueOf(name(layer, "condition")).bit(), 0);
+            }
+            check(!layer.has("condition"));
+            int require = flags(layer, "require");
+            int exclude = flags(layer, "exclude");
+            check((require | exclude) != 0 && (require & exclude) == 0);
+            return new Condition(require, exclude);
+        }
+    }
+
+    record Clip(Condition condition, Playback playback, float length, boolean replace, List<Channel> channels) {
         float phase(float elapsed) {
             return switch (playback) {
                 case LOOP -> elapsed % length;
@@ -169,15 +209,40 @@ public final class PlayerAnimations {
         return object.get(key).getAsString().toUpperCase(Locale.ROOT);
     }
 
+    // A v1 client sees plain clips only. Merge the guarded layers before
+    // applying the common key budget and before evaluating any overrides.
+    private static List<JsonObject> layers(JsonObject root) {
+        var plain = root.getAsJsonArray("clips");
+        check(plain.size() <= 64);
+        var result = new ArrayList<JsonObject>();
+        for (var item : plain) {
+            var layer = item.getAsJsonObject();
+            check(!layer.has("at"));
+            result.add(layer);
+        }
+        if (!root.has("guarded")) return result;
+        var guarded = root.getAsJsonArray("guarded");
+        check(result.size() + guarded.size() <= 64);
+        int previous = -1;
+        for (var item : guarded) {
+            var layer = item.getAsJsonObject();
+            var index = layer.get("at");
+            check(index != null && index.isJsonPrimitive() && index.getAsJsonPrimitive().isNumber()
+                    && index.getAsString().matches("[0-9]{1,2}"));
+            int at = index.getAsInt();
+            check(at > previous && at <= result.size());
+            result.add(at, layer);
+            previous = at;
+        }
+        return result;
+    }
+
     static List<Clip> parse(String json) {
         var root = JsonParser.parseString(json).getAsJsonObject();
         check(root.get("version").getAsInt() == 1);
-        var sequence = root.getAsJsonArray("clips");
-        check(sequence.size() <= 64);
         int remaining = 4096;
         var result = new ArrayList<Clip>();
-        for (var item : sequence) {
-            var clip = item.getAsJsonObject();
+        for (var clip : layers(root)) {
             float length = number(clip.get("length"), 600);
             var tracks = clip.getAsJsonArray("channels");
             check(length > 0 && !tracks.isEmpty() && tracks.size() <= 18);
@@ -213,7 +278,7 @@ public final class PlayerAnimations {
                 }
                 channels.add(new Channel(bone, property, keys, smooth));
             }
-            result.add(new Clip(Trigger.valueOf(name(clip, "condition")), Playback.valueOf(name(clip, "playback")),
+            result.add(new Clip(Condition.read(clip), Playback.valueOf(name(clip, "playback")),
                     length, clip.get("replace").getAsBoolean(), List.copyOf(channels)));
         }
         return List.copyOf(result);
@@ -232,14 +297,18 @@ public final class PlayerAnimations {
         var entity = level.getEntity(state.id);
         if (entity == null) return;
         var clock = CLOCKS.computeIfAbsent(entity, ignored -> new Clock());
+        int active = 0;
+        for (var flag : used) {
+            if (flag.matches(entity, state)) active |= flag.bit();
+        }
         for (int i = 0; i < clips.size(); i++) {
             var clip = clips.get(i);
-            if (!clip.condition().matches(entity, state)) {
+            if (!clip.condition().matches(active)) {
                 clock.start[i] = Float.NaN;
                 continue;
             }
             if (Float.isNaN(clock.start[i]) || state.ageInTicks < clock.start[i]
-                    || (clip.condition() == Trigger.ATTACKING && state.swingAnimation < clock.lastSwing)) {
+                    || (clip.condition().require() == Trigger.ATTACKING.bit() && state.swingAnimation < clock.lastSwing)) {
                 clock.start[i] = state.ageInTicks;
             }
             float time = clip.phase((state.ageInTicks - clock.start[i]) / 20f);

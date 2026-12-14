@@ -86,8 +86,15 @@ repeated references to a clip with different conditions. A check such as
 `q.is_on_ground == 0` selects airborne players. The compiler skips a layer
 when it cannot represent the full condition. Direct scripts can
 select movement, sprinting, crouching, swimming, gliding, sleeping, item
-use, riding and ground contact. A single-state controller or a reversible
-idle/moving or grounded/airborne pair can be mapped without a script engine.
+use, riding and ground contact. Controllers may have one state or two
+states with opposite single-query transitions.
+
+Companion 0.2.2 supports conjunctions such as `q.is_moving && !q.is_sprinting`.
+The layer plays only while the player moves without sprinting. Each expression
+may contain up to ten terms joined by `&&`. A parent controller's conditions
+also apply to its actions. Unsupported terms, parentheses, `||` or contradictory
+checks skip the affected layer. Earlier clients ignore layers that need the
+new conditions and keep the original order of the other layers.
 When the pack has no player script, conventional names such as
 `animation.player.walk` and `animation.player.idle` supply triggers.
 

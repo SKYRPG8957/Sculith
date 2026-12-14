@@ -1,6 +1,6 @@
 # Compatibility
 
-Alpha 6 and the source build accept Bedrock **1.26.70 (2259)** and **1.26.63 (2225)** on one listener. The Java listener accepts **26.4 (778)** and **26.3 (777)** directly. See [earlier releases and proxy setup](java-version-compatibility.md).
+Since Alpha 6, Sculith accepts Bedrock **1.26.70 (2259)** and **1.26.63 (2225)** on one listener. The Java listener accepts **26.4 (778)** and **26.3 (777)** directly. See [earlier releases and proxy setup](java-version-compatibility.md).
 
 Protocol clients joined a shared world on both Bedrock versions and Java. Automated checks cover terrain delivery, operator promotion and reconnects, first-join form responses and resource pack transfer. These checks cannot confirm how a game app renders the terrain, forms or packs, or how smoothly it runs.
 

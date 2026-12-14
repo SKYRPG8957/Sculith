@@ -48,9 +48,16 @@ public final class PlayerAnimationsTest {
 
     private static void layers(Path file) throws Exception {
         var sequence = PlayerAnimations.parse(Files.readString(file));
-        if (sequence.size() != 3) throw new AssertionError("layer count");
+        if (sequence.size() != 4) throw new AssertionError("layer count");
+        var gate = sequence.get(1).condition();
+        int walking = PlayerAnimations.Trigger.MOVING.bit();
+        int onFoot = walking | PlayerAnimations.Trigger.GROUNDED.bit();
+        if (!gate.matches(onFoot) || gate.matches(walking)
+                || gate.matches(onFoot | PlayerAnimations.Trigger.SPRINTING.bit())) {
+            throw new AssertionError("delivered player conditions");
+        }
         var arm = new ModelPart(List.of(), Map.of());
-        float[] expected = {15f, 75f, 90f};
+        float[] expected = {15f, 30f, 75f, 90f};
         for (int i = 0; i < sequence.size(); i++) {
             var layer = sequence.get(i);
             var channel = layer.channels().getFirst();
@@ -65,10 +72,46 @@ public final class PlayerAnimationsTest {
         near(arm.xRot, -(float) Math.toRadians(33));
         step.sample(arm, 0.75f, true);
         near(arm.xRot, -(float) Math.toRadians(42));
-        var curve = sequence.get(1).channels().get(1);
+        var curve = sequence.get(2).channels().get(1);
         curve.sample(arm, 0.375f, true);
         near(arm.y, -9f);
         System.out.println("PASS Companion script order / override / repeated clip / delivered curve");
+    }
+
+    private static void guards() {
+        String pose = """
+                "playback":"hold","length":1,"replace":false,"channels":[
+                {"bone":"body","property":"rotation","keys":[[0,0,0,0]]}]""";
+        String gated = """
+                {"at":0,"require":["moving","grounded"],"exclude":["sprinting"],"""
+                + pose + "}";
+        String plain = "{\"condition\":\"riding\"," + pose + "}";
+        String prefix = "{\"version\":1,\"clips\":[" + plain + "],\"guarded\":[";
+        String second = "{\"at\":2,\"require\":[],\"exclude\":[\"riding\"]," + pose + "}";
+        var layers = PlayerAnimations.parse(prefix + gated + "," + second + "]}");
+        var first = layers.getFirst().condition();
+        int moving = PlayerAnimations.Trigger.MOVING.bit();
+        int both = moving | PlayerAnimations.Trigger.GROUNDED.bit();
+        int sprint = PlayerAnimations.Trigger.SPRINTING.bit();
+        int riding = PlayerAnimations.Trigger.RIDING.bit();
+        if (layers.size() != 3 || first.matches(moving) || !first.matches(both) || first.matches(both | sprint)
+                || !layers.get(1).condition().matches(riding) || layers.getLast().condition().matches(riding)
+                || !layers.getLast().condition().matches(0)) {
+            throw new AssertionError("player condition or order");
+        }
+        for (String bad : List.of(gated.replace(":0,", ":2,"), gated.replace(":0,", ":0.1,"),
+                gated.replace("sprinting", "moving"), gated.replace("sprinting", "q.is_unknown"),
+                gated.replace("grounded", "moving"), gated.replace("moving", "always"),
+                gated.replace("sprinting", "idle"), gated + "," + gated,
+                gated.replace("\"moving\",\"grounded\"", "").replace("\"sprinting\"", ""))) {
+            try {
+                PlayerAnimations.parse(prefix + bad + "]}");
+                throw new AssertionError("invalid guarded layer");
+            } catch (IllegalArgumentException expected) {
+                // An invalid flag or insertion point must invalidate the whole sequence.
+            }
+        }
+        System.out.println("PASS Companion guarded layers / predicates / invalid masks");
     }
 
     public static void main(String[] args) throws Exception {
@@ -80,7 +123,7 @@ public final class PlayerAnimationsTest {
         var clips = PlayerAnimations.parse(data);
         if (clips.size() != 1) throw new AssertionError("clip count");
         var clip = clips.getFirst();
-        if (clip.condition() != PlayerAnimations.Trigger.MOVING) throw new AssertionError("walk trigger");
+        if (!clip.condition().matches(PlayerAnimations.Trigger.MOVING.bit()) || clip.condition().matches(0)) throw new AssertionError("walk trigger");
         near(clip.phase(2.5f), 0.5f);
         var track = clip.channels().getFirst();
         if (track.bone() != PlayerAnimations.Bone.RIGHTARM) throw new AssertionError("right arm");
@@ -103,6 +146,7 @@ public final class PlayerAnimationsTest {
         }
         System.out.println("PASS Companion walk / loop / interpolation / additive / invalid data");
         curves();
+        guards();
         if (args.length > 1) layers(Path.of(args[1]));
     }
 }

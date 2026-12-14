@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use crate::{MAX_JSON_BYTES, bedrock_json, confined};
 
-use super::{AnimationReport, controller::Controllers};
+use super::{AnimationReport, condition::Condition, controller::Controllers};
 
 const MAX_CLIPS: usize = 64;
 const MAX_KEYS: usize = 4096;
@@ -20,7 +20,6 @@ const MAX_LENGTH: f32 = 600.0;
 #[derive(Serialize)]
 struct Clip<'a> {
     id: &'a str,
-    condition: &'static str,
     playback: &'static str,
     length: f32,
     replace: bool,
@@ -34,72 +33,6 @@ struct Channel {
     keys: Vec<[f32; 4]>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     catmullrom: Vec<bool>,
-}
-
-pub(super) fn condition(value: &str) -> Option<&'static str> {
-    if value.len() > 128 {
-        return None;
-    }
-    let compact: String = value
-        .trim()
-        .trim_end_matches(';')
-        .split_ascii_whitespace()
-        .collect();
-    let lower = compact.to_ascii_lowercase();
-    let key = lower.as_str();
-    if matches!(key, "1" | "1.0" | "true") {
-        return Some("always");
-    }
-    let (key, negative) = key
-        .strip_prefix('!')
-        .map_or((key, false), |rest| (rest, true));
-    let key = key
-        .strip_prefix("query.")
-        .or_else(|| key.strip_prefix("q."))
-        .unwrap_or(key);
-    if !negative {
-        match key {
-            "ground_speed>0"
-            | "ground_speed>0.0"
-            | "modified_move_speed>0"
-            | "modified_move_speed>0.0" => return Some("moving"),
-            "ground_speed==0"
-            | "ground_speed==0.0"
-            | "modified_move_speed==0"
-            | "modified_move_speed==0.0" => return Some("idle"),
-            _ => {}
-        }
-    }
-    // Accept comparisons only for known boolean queries. Do not evaluate
-    // Molang expressions or convert a partial predicate to an unconditional one.
-    let (query, inverted) = match key.split_once("==") {
-        None => (key, negative),
-        Some((query, "1" | "1.0" | "true")) => (query, negative),
-        Some((query, "0" | "0.0" | "false")) => (query, !negative),
-        _ => return None,
-    };
-    Some(match (query, inverted) {
-        ("is_moving", true) => "idle",
-        ("is_on_ground", true) => "airborne",
-        ("is_moving", false) => "moving",
-        ("is_on_ground", false) => "grounded",
-        ("is_sprinting", false) => "sprinting",
-        ("is_sneaking", false) => "crouching",
-        ("is_swimming", false) => "swimming",
-        ("is_gliding", false) => "gliding",
-        ("is_sleeping", false) => "sleeping",
-        ("is_using_item", false) => "using",
-        ("is_riding", false) => "riding",
-        _ => return None,
-    })
-}
-
-pub(super) fn combined(left: &'static str, right: &'static str) -> Option<&'static str> {
-    match (left, right) {
-        ("always", other) | (other, "always") => Some(other),
-        (a, b) if a == b => Some(a),
-        _ => None,
-    }
 }
 
 fn inferred_condition(id: &str) -> Option<&'static str> {
@@ -117,21 +50,21 @@ fn inferred_condition(id: &str) -> Option<&'static str> {
     })
 }
 
-pub(super) fn action(value: &Value) -> Option<(&str, Option<&'static str>)> {
+pub(super) fn action(value: &Value) -> Option<(&str, Option<Condition>)> {
     if let Some(alias) = value.as_str() {
-        return Some((alias, Some("always")));
+        return Some((alias, Some(Condition::default())));
     }
     let (alias, query) = value
         .as_object()
         .filter(|map| map.len() == 1)?
         .iter()
         .next()?;
-    Some((alias, query.as_str().and_then(condition)))
+    Some((alias, query.as_str().and_then(Condition::parse)))
 }
 
 struct Binding {
     order: usize,
-    trigger: &'static str,
+    trigger: Condition,
 }
 
 #[derive(Default)]
@@ -141,7 +74,7 @@ struct Bindings {
 }
 
 impl Bindings {
-    fn add(&mut self, id: &str, trigger: &'static str) -> Result<()> {
+    fn add(&mut self, id: &str, trigger: Condition) -> Result<()> {
         ensure!(self.count < 512, "too many player animation bindings");
         self.clips.entry(id.to_owned()).or_default().push(Binding {
             order: self.count,
@@ -239,8 +172,8 @@ fn player_bindings(
                     report.skip(name, "unknown animation or nested controller");
                     continue;
                 };
-                let Some(condition) = combined(trigger, condition) else {
-                    report.skip(name, "multiple simultaneous animation conditions");
+                let Some(condition) = trigger.and(condition) else {
+                    report.skip(name, "contradictory animation conditions");
                     continue;
                 };
                 bindings.add(clip, condition)?;
@@ -373,7 +306,7 @@ fn channel(
     })
 }
 
-fn clip<'a>(id: &'a str, data: &Value, condition: &'static str, budget: usize) -> Option<Clip<'a>> {
+fn clip<'a>(id: &'a str, data: &Value, budget: usize) -> Option<Clip<'a>> {
     let playback = match data.get("loop") {
         Some(Value::Bool(true)) => "loop",
         Some(Value::Bool(false)) | None => "once",
@@ -426,7 +359,6 @@ fn clip<'a>(id: &'a str, data: &Value, condition: &'static str, budget: usize) -
         .map_or(Some(false), Value::as_bool)?;
     Some(Clip {
         id,
-        condition,
         playback,
         length,
         replace,
@@ -483,7 +415,10 @@ pub(super) fn convert(root: &Path, output: &Path, report: &mut AnimationReport) 
             continue;
         };
         for (id, data) in animations {
-            let inferred = inferred_condition(id).map(|trigger| Binding { order: 0, trigger });
+            let inferred = inferred_condition(id).map(|trigger| Binding {
+                order: 0,
+                trigger: Condition::single(trigger),
+            });
             let rules = bindings.as_ref().map_or(inferred.as_slice(), |map| {
                 map.clips.get(id).map_or(&[][..], Vec::as_slice)
             });
@@ -502,7 +437,7 @@ pub(super) fn convert(root: &Path, output: &Path, report: &mut AnimationReport) 
                     report.skip(id, "clip limit reached");
                     break;
                 }
-                let Some(track) = clip(id, data, rule.trigger, budget) else {
+                let Some(track) = clip(id, data, budget) else {
                     report.skip(
                         id,
                         "requires bounded numeric linear or Catmull-Rom keys on the six player bones",
@@ -510,23 +445,41 @@ pub(super) fn convert(root: &Path, output: &Path, report: &mut AnimationReport) 
                     break;
                 };
                 budget -= track.channels.iter().map(|c| c.keys.len()).sum::<usize>();
-                clips.insert((rule.order, id.clone()), serde_json::to_value(track)?);
+                clips.insert(
+                    (rule.order, id.clone()),
+                    (rule.trigger.clone(), serde_json::to_value(track)?),
+                );
             }
         }
     }
     if !clips.is_empty() {
-        let (names, tracks): (Vec<_>, Vec<_>) = clips
-            .into_iter()
-            .map(|((_, name), track)| (name, track))
-            .unzip();
-        report.player_clips = names;
+        let mut tracks = Vec::new();
+        let mut guarded = Vec::new();
+        // Keep guarded layers out of v1's plain list. Older clients skip them
+        // instead of animating unconditionally or rejecting the entire pack.
+        for (at, ((_, name), (trigger, mut track))) in clips.into_iter().enumerate() {
+            report.player_clips.push(name);
+            if let Some(simple) = trigger.simple() {
+                track["condition"] = simple.into();
+                tracks.push(track);
+            } else {
+                track["at"] = at.into();
+                track["require"] = trigger.terms(true).into();
+                track["exclude"] = trigger.terms(false).into();
+                guarded.push(track);
+            }
+        }
+        let mut sequence = serde_json::json!({"version": 1, "clips": tracks});
+        if !guarded.is_empty() {
+            sequence["guarded"] = guarded.into();
+        }
         let destination = output.join("assets/sculith/player_animations.json");
         fs::create_dir_all(
             destination
                 .parent()
                 .context("missing player pack directory")?,
         )?;
-        let bytes = serde_json::to_vec(&serde_json::json!({"version":1, "clips":tracks}))?;
+        let bytes = serde_json::to_vec(&sequence)?;
         ensure!(
             bytes.len() as u64 <= MAX_JSON_BYTES,
             "player animation export exceeds 1 MiB"
