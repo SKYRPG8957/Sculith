@@ -15944,6 +15944,126 @@ static LOOT_PREDICATE_582: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
+static LOOT_PREDICATE_583: std::sync::LazyLock<LootPredicateValue> =
+    std::sync::LazyLock::new(|| {
+        LootPredicateValue::Object(
+            [
+                (
+                    "blocks".to_owned(),
+                    LootPredicateValue::String("minecraft:calcite_slab".to_owned()),
+                ),
+                (
+                    "state".to_owned(),
+                    LootPredicateValue::Object(
+                        [(
+                            "type".to_owned(),
+                            LootPredicateValue::String("double".to_owned()),
+                        )]
+                        .into_iter()
+                        .collect(),
+                    ),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        )
+    });
+static LOOT_PREDICATE_584: std::sync::LazyLock<LootPredicateValue> =
+    std::sync::LazyLock::new(|| {
+        LootPredicateValue::Object(
+            [
+                (
+                    "blocks".to_owned(),
+                    LootPredicateValue::String("minecraft:packed_ice_brick_slab".to_owned()),
+                ),
+                (
+                    "state".to_owned(),
+                    LootPredicateValue::Object(
+                        [(
+                            "type".to_owned(),
+                            LootPredicateValue::String("double".to_owned()),
+                        )]
+                        .into_iter()
+                        .collect(),
+                    ),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        )
+    });
+static LOOT_PREDICATE_585: std::sync::LazyLock<LootPredicateValue> =
+    std::sync::LazyLock::new(|| {
+        LootPredicateValue::Object(
+            [
+                (
+                    "blocks".to_owned(),
+                    LootPredicateValue::String("minecraft:polished_calcite_brick_slab".to_owned()),
+                ),
+                (
+                    "state".to_owned(),
+                    LootPredicateValue::Object(
+                        [(
+                            "type".to_owned(),
+                            LootPredicateValue::String("double".to_owned()),
+                        )]
+                        .into_iter()
+                        .collect(),
+                    ),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        )
+    });
+static LOOT_PREDICATE_586: std::sync::LazyLock<LootPredicateValue> =
+    std::sync::LazyLock::new(|| {
+        LootPredicateValue::Object(
+            [
+                (
+                    "blocks".to_owned(),
+                    LootPredicateValue::String("minecraft:polished_calcite_slab".to_owned()),
+                ),
+                (
+                    "state".to_owned(),
+                    LootPredicateValue::Object(
+                        [(
+                            "type".to_owned(),
+                            LootPredicateValue::String("double".to_owned()),
+                        )]
+                        .into_iter()
+                        .collect(),
+                    ),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        )
+    });
+static LOOT_PREDICATE_587: std::sync::LazyLock<LootPredicateValue> =
+    std::sync::LazyLock::new(|| {
+        LootPredicateValue::Object(
+            [
+                (
+                    "blocks".to_owned(),
+                    LootPredicateValue::String("minecraft:snow_brick_slab".to_owned()),
+                ),
+                (
+                    "state".to_owned(),
+                    LootPredicateValue::Object(
+                        [(
+                            "type".to_owned(),
+                            LootPredicateValue::String("double".to_owned()),
+                        )]
+                        .into_iter()
+                        .collect(),
+                    ),
+                ),
+            ]
+            .into_iter()
+            .collect(),
+        )
+    });
 pub static ARCHAEOLOGY_DESERT_PYRAMID: LootTable = LootTable {
     pools: &[LootPool {
         entries: &[
@@ -61881,6 +62001,553 @@ pub static TILL_ROOTED_DIRT: LootTable = LootTable {
     }],
     functions: &[],
 };
+pub static BLOCKS_BRITTLE_ICE: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:brittle_ice"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::SilkTouch,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_CALCITE_PILLAR: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:calcite_pillar"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::SurvivesExplosion,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_CALCITE_SLAB: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:calcite_slab"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[
+                LootFunction {
+                    kind: LootFunctionKind::SetCount {
+                        count: LootNumberProvider::Constant(2f64),
+                        add: false,
+                    },
+                    enchantment: None,
+                    condition: LootCondition::MatchBlock(&LOOT_PREDICATE_583),
+                },
+                LootFunction {
+                    kind: LootFunctionKind::ExplosionDecay,
+                    enchantment: None,
+                    condition: LootCondition::None,
+                },
+            ],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::None,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_CALCITE_STAIRS: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:calcite_stairs"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::SurvivesExplosion,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_CALCITE_WALL: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:calcite_wall"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::SurvivesExplosion,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_CHISELED_PACKED_ICE: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:chiseled_packed_ice"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::SurvivesExplosion,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_CHISELED_SOULSHALE: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:chiseled_soulshale"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::SurvivesExplosion,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_ICE_CRYSTAL: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:ice_crystal"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::SurvivesExplosion,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_ICICLE: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:icicle"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::SurvivesExplosion,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_PACKED_ICE_BRICK_SLAB: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:packed_ice_brick_slab"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[
+                LootFunction {
+                    kind: LootFunctionKind::SetCount {
+                        count: LootNumberProvider::Constant(2f64),
+                        add: false,
+                    },
+                    enchantment: None,
+                    condition: LootCondition::MatchBlock(&LOOT_PREDICATE_584),
+                },
+                LootFunction {
+                    kind: LootFunctionKind::ExplosionDecay,
+                    enchantment: None,
+                    condition: LootCondition::None,
+                },
+            ],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::None,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_PACKED_ICE_BRICK_STAIRS: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:packed_ice_brick_stairs"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::SurvivesExplosion,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_PACKED_ICE_BRICK_WALL: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:packed_ice_brick_wall"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::SurvivesExplosion,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_PACKED_ICE_BRICKS: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:packed_ice_bricks"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::SurvivesExplosion,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_POLISHED_CALCITE: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:polished_calcite"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::SurvivesExplosion,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_POLISHED_CALCITE_BRICK_SLAB: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:polished_calcite_brick_slab"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[
+                LootFunction {
+                    kind: LootFunctionKind::SetCount {
+                        count: LootNumberProvider::Constant(2f64),
+                        add: false,
+                    },
+                    enchantment: None,
+                    condition: LootCondition::MatchBlock(&LOOT_PREDICATE_585),
+                },
+                LootFunction {
+                    kind: LootFunctionKind::ExplosionDecay,
+                    enchantment: None,
+                    condition: LootCondition::None,
+                },
+            ],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::None,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_POLISHED_CALCITE_BRICK_STAIRS: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:polished_calcite_brick_stairs"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::SurvivesExplosion,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_POLISHED_CALCITE_BRICK_WALL: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:polished_calcite_brick_wall"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::SurvivesExplosion,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_POLISHED_CALCITE_BRICKS: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:polished_calcite_bricks"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::SurvivesExplosion,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_POLISHED_CALCITE_SLAB: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:polished_calcite_slab"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[
+                LootFunction {
+                    kind: LootFunctionKind::SetCount {
+                        count: LootNumberProvider::Constant(2f64),
+                        add: false,
+                    },
+                    enchantment: None,
+                    condition: LootCondition::MatchBlock(&LOOT_PREDICATE_586),
+                },
+                LootFunction {
+                    kind: LootFunctionKind::ExplosionDecay,
+                    enchantment: None,
+                    condition: LootCondition::None,
+                },
+            ],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::None,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_POLISHED_CALCITE_STAIRS: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:polished_calcite_stairs"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::SurvivesExplosion,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_POLISHED_CALCITE_WALL: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:polished_calcite_wall"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::SurvivesExplosion,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_SNOW_BRICK_SLAB: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:snow_brick_slab"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[
+                LootFunction {
+                    kind: LootFunctionKind::SetCount {
+                        count: LootNumberProvider::Constant(2f64),
+                        add: false,
+                    },
+                    enchantment: None,
+                    condition: LootCondition::MatchBlock(&LOOT_PREDICATE_587),
+                },
+                LootFunction {
+                    kind: LootFunctionKind::ExplosionDecay,
+                    enchantment: None,
+                    condition: LootCondition::None,
+                },
+            ],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::None,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_SNOW_BRICK_STAIRS: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:snow_brick_stairs"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::SurvivesExplosion,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_SNOW_BRICK_WALL: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:snow_brick_wall"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::SurvivesExplosion,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static BLOCKS_SNOW_BRICKS: LootTable = LootTable {
+    pools: &[LootPool {
+        entries: &[LootEntry {
+            kind: LootEntryKind::Item("minecraft:snow_bricks"),
+            weight: 1i32,
+            quality: 0i32,
+            condition: LootCondition::None,
+            functions: &[],
+        }],
+        rolls: LootNumberProvider::Constant(1f64),
+        bonus_rolls: LootNumberProvider::Constant(0f64),
+        condition: LootCondition::SurvivesExplosion,
+        functions: &[],
+    }],
+    functions: &[],
+};
+pub static ENTITIES_FROSTBITE: LootTable = LootTable {
+    pools: &[
+        LootPool {
+            entries: &[LootEntry {
+                kind: LootEntryKind::Item("minecraft:rotten_flesh"),
+                weight: 1i32,
+                quality: 0i32,
+                condition: LootCondition::None,
+                functions: &[
+                    LootFunction {
+                        kind: LootFunctionKind::SetCount {
+                            count: LootNumberProvider::Uniform {
+                                min: 0f64,
+                                max: 2f64,
+                            },
+                            add: false,
+                        },
+                        enchantment: None,
+                        condition: LootCondition::None,
+                    },
+                    LootFunction {
+                        kind: LootFunctionKind::EnchantedCountIncrease {
+                            count: LootNumberProvider::Uniform {
+                                min: 0f64,
+                                max: 1f64,
+                            },
+                            limit: 0i32,
+                        },
+                        enchantment: Some("minecraft:looting"),
+                        condition: LootCondition::None,
+                    },
+                ],
+            }],
+            rolls: LootNumberProvider::Constant(1f64),
+            bonus_rolls: LootNumberProvider::Constant(0f64),
+            condition: LootCondition::None,
+            functions: &[],
+        },
+        LootPool {
+            entries: &[LootEntry {
+                kind: LootEntryKind::Item("minecraft:ice_ball"),
+                weight: 1i32,
+                quality: 0i32,
+                condition: LootCondition::None,
+                functions: &[
+                    LootFunction {
+                        kind: LootFunctionKind::SetCount {
+                            count: LootNumberProvider::Uniform {
+                                min: 0f64,
+                                max: 3f64,
+                            },
+                            add: false,
+                        },
+                        enchantment: None,
+                        condition: LootCondition::None,
+                    },
+                    LootFunction {
+                        kind: LootFunctionKind::EnchantedCountIncrease {
+                            count: LootNumberProvider::Uniform {
+                                min: 0f64,
+                                max: 1f64,
+                            },
+                            limit: 0i32,
+                        },
+                        enchantment: Some("minecraft:looting"),
+                        condition: LootCondition::None,
+                    },
+                ],
+            }],
+            rolls: LootNumberProvider::Constant(1f64),
+            bonus_rolls: LootNumberProvider::Constant(0f64),
+            condition: LootCondition::None,
+            functions: &[],
+        },
+    ],
+    functions: &[],
+};
 static LOOT_NAMED_PREDICATE_0: std::sync::LazyLock<LootPredicateValue> =
     std::sync::LazyLock::new(|| {
         LootPredicateValue::Object(
@@ -61978,7 +62645,7 @@ static LOOT_NAMED_PREDICATE_2: std::sync::LazyLock<LootPredicateValue> =
             .collect(),
         )
     });
-static LOOT_TABLES_BY_KEY: [(&str, &LootTable); 2894usize] = [
+static LOOT_TABLES_BY_KEY: [(&str, &LootTable); 2946usize] = [
     ("archaeology/desert_pyramid", &ARCHAEOLOGY_DESERT_PYRAMID),
     ("archaeology/desert_well", &ARCHAEOLOGY_DESERT_WELL),
     ("archaeology/ocean_ruin_cold", &ARCHAEOLOGY_OCEAN_RUIN_COLD),
@@ -62147,6 +62814,7 @@ static LOOT_TABLES_BY_KEY: [(&str, &LootTable); 2894usize] = [
     ("blocks/brick_stairs", &BLOCKS_BRICK_STAIRS),
     ("blocks/brick_wall", &BLOCKS_BRICK_WALL),
     ("blocks/bricks", &BLOCKS_BRICKS),
+    ("blocks/brittle_ice", &BLOCKS_BRITTLE_ICE),
     ("blocks/brown_banner", &BLOCKS_BROWN_BANNER),
     ("blocks/brown_bed", &BLOCKS_BROWN_BED),
     ("blocks/brown_candle", &BLOCKS_BROWN_CANDLE),
@@ -62187,6 +62855,10 @@ static LOOT_TABLES_BY_KEY: [(&str, &LootTable); 2894usize] = [
     ("blocks/cactus_flower", &BLOCKS_CACTUS_FLOWER),
     ("blocks/cake", &BLOCKS_CAKE),
     ("blocks/calcite", &BLOCKS_CALCITE),
+    ("blocks/calcite_pillar", &BLOCKS_CALCITE_PILLAR),
+    ("blocks/calcite_slab", &BLOCKS_CALCITE_SLAB),
+    ("blocks/calcite_stairs", &BLOCKS_CALCITE_STAIRS),
+    ("blocks/calcite_wall", &BLOCKS_CALCITE_WALL),
     (
         "blocks/calibrated_sculk_sensor",
         &BLOCKS_CALIBRATED_SCULK_SENSOR,
@@ -62229,6 +62901,7 @@ static LOOT_TABLES_BY_KEY: [(&str, &LootTable); 2894usize] = [
         "blocks/chiseled_nether_bricks",
         &BLOCKS_CHISELED_NETHER_BRICKS,
     ),
+    ("blocks/chiseled_packed_ice", &BLOCKS_CHISELED_PACKED_ICE),
     (
         "blocks/chiseled_polished_blackstone",
         &BLOCKS_CHISELED_POLISHED_BLACKSTONE,
@@ -62246,6 +62919,7 @@ static LOOT_TABLES_BY_KEY: [(&str, &LootTable); 2894usize] = [
         &BLOCKS_CHISELED_RESIN_BRICKS,
     ),
     ("blocks/chiseled_sandstone", &BLOCKS_CHISELED_SANDSTONE),
+    ("blocks/chiseled_soulshale", &BLOCKS_CHISELED_SOULSHALE),
     (
         "blocks/chiseled_stone_bricks",
         &BLOCKS_CHISELED_STONE_BRICKS,
@@ -62642,6 +63316,8 @@ static LOOT_TABLES_BY_KEY: [(&str, &LootTable); 2894usize] = [
     ("blocks/horn_coral_block", &BLOCKS_HORN_CORAL_BLOCK),
     ("blocks/horn_coral_fan", &BLOCKS_HORN_CORAL_FAN),
     ("blocks/ice", &BLOCKS_ICE),
+    ("blocks/ice_crystal", &BLOCKS_ICE_CRYSTAL),
+    ("blocks/icicle", &BLOCKS_ICICLE),
     (
         "blocks/infested_chiseled_stone_bricks",
         &BLOCKS_INFESTED_CHISELED_STONE_BRICKS,
@@ -63037,6 +63713,19 @@ static LOOT_TABLES_BY_KEY: [(&str, &LootTable); 2894usize] = [
         &BLOCKS_OXIDIZED_LIGHTNING_ROD,
     ),
     ("blocks/packed_ice", &BLOCKS_PACKED_ICE),
+    (
+        "blocks/packed_ice_brick_slab",
+        &BLOCKS_PACKED_ICE_BRICK_SLAB,
+    ),
+    (
+        "blocks/packed_ice_brick_stairs",
+        &BLOCKS_PACKED_ICE_BRICK_STAIRS,
+    ),
+    (
+        "blocks/packed_ice_brick_wall",
+        &BLOCKS_PACKED_ICE_BRICK_WALL,
+    ),
+    ("blocks/packed_ice_bricks", &BLOCKS_PACKED_ICE_BRICKS),
     ("blocks/packed_mud", &BLOCKS_PACKED_MUD),
     ("blocks/pale_hanging_moss", &BLOCKS_PALE_HANGING_MOSS),
     ("blocks/pale_moss_block", &BLOCKS_PALE_MOSS_BLOCK),
@@ -63147,6 +63836,35 @@ static LOOT_TABLES_BY_KEY: [(&str, &LootTable); 2894usize] = [
     (
         "blocks/polished_blackstone_wall",
         &BLOCKS_POLISHED_BLACKSTONE_WALL,
+    ),
+    ("blocks/polished_calcite", &BLOCKS_POLISHED_CALCITE),
+    (
+        "blocks/polished_calcite_brick_slab",
+        &BLOCKS_POLISHED_CALCITE_BRICK_SLAB,
+    ),
+    (
+        "blocks/polished_calcite_brick_stairs",
+        &BLOCKS_POLISHED_CALCITE_BRICK_STAIRS,
+    ),
+    (
+        "blocks/polished_calcite_brick_wall",
+        &BLOCKS_POLISHED_CALCITE_BRICK_WALL,
+    ),
+    (
+        "blocks/polished_calcite_bricks",
+        &BLOCKS_POLISHED_CALCITE_BRICKS,
+    ),
+    (
+        "blocks/polished_calcite_slab",
+        &BLOCKS_POLISHED_CALCITE_SLAB,
+    ),
+    (
+        "blocks/polished_calcite_stairs",
+        &BLOCKS_POLISHED_CALCITE_STAIRS,
+    ),
+    (
+        "blocks/polished_calcite_wall",
+        &BLOCKS_POLISHED_CALCITE_WALL,
     ),
     ("blocks/polished_cinnabar", &BLOCKS_POLISHED_CINNABAR),
     (
@@ -63482,6 +64200,10 @@ static LOOT_TABLES_BY_KEY: [(&str, &LootTable); 2894usize] = [
     ("blocks/sniffer_egg", &BLOCKS_SNIFFER_EGG),
     ("blocks/snow", &BLOCKS_SNOW),
     ("blocks/snow_block", &BLOCKS_SNOW_BLOCK),
+    ("blocks/snow_brick_slab", &BLOCKS_SNOW_BRICK_SLAB),
+    ("blocks/snow_brick_stairs", &BLOCKS_SNOW_BRICK_STAIRS),
+    ("blocks/snow_brick_wall", &BLOCKS_SNOW_BRICK_WALL),
+    ("blocks/snow_bricks", &BLOCKS_SNOW_BRICKS),
     ("blocks/soul_campfire", &BLOCKS_SOUL_CAMPFIRE),
     ("blocks/soul_fire", &BLOCKS_SOUL_FIRE),
     ("blocks/soul_lantern", &BLOCKS_SOUL_LANTERN),
@@ -64188,6 +64910,7 @@ static LOOT_TABLES_BY_KEY: [(&str, &LootTable); 2894usize] = [
     ("entities/evoker", &ENTITIES_EVOKER),
     ("entities/fox", &ENTITIES_FOX),
     ("entities/frog", &ENTITIES_FROG),
+    ("entities/frostbite", &ENTITIES_FROSTBITE),
     ("entities/ghast", &ENTITIES_GHAST),
     ("entities/giant", &ENTITIES_GIANT),
     ("entities/glow_squid", &ENTITIES_GLOW_SQUID),
@@ -64612,6 +65335,7 @@ static LOOT_TABLES_BY_KEY: [(&str, &LootTable); 2894usize] = [
     ("minecraft:blocks/brick_stairs", &BLOCKS_BRICK_STAIRS),
     ("minecraft:blocks/brick_wall", &BLOCKS_BRICK_WALL),
     ("minecraft:blocks/bricks", &BLOCKS_BRICKS),
+    ("minecraft:blocks/brittle_ice", &BLOCKS_BRITTLE_ICE),
     ("minecraft:blocks/brown_banner", &BLOCKS_BROWN_BANNER),
     ("minecraft:blocks/brown_bed", &BLOCKS_BROWN_BED),
     ("minecraft:blocks/brown_candle", &BLOCKS_BROWN_CANDLE),
@@ -64682,6 +65406,10 @@ static LOOT_TABLES_BY_KEY: [(&str, &LootTable); 2894usize] = [
     ("minecraft:blocks/cactus_flower", &BLOCKS_CACTUS_FLOWER),
     ("minecraft:blocks/cake", &BLOCKS_CAKE),
     ("minecraft:blocks/calcite", &BLOCKS_CALCITE),
+    ("minecraft:blocks/calcite_pillar", &BLOCKS_CALCITE_PILLAR),
+    ("minecraft:blocks/calcite_slab", &BLOCKS_CALCITE_SLAB),
+    ("minecraft:blocks/calcite_stairs", &BLOCKS_CALCITE_STAIRS),
+    ("minecraft:blocks/calcite_wall", &BLOCKS_CALCITE_WALL),
     (
         "minecraft:blocks/calibrated_sculk_sensor",
         &BLOCKS_CALIBRATED_SCULK_SENSOR,
@@ -64746,6 +65474,10 @@ static LOOT_TABLES_BY_KEY: [(&str, &LootTable); 2894usize] = [
         &BLOCKS_CHISELED_NETHER_BRICKS,
     ),
     (
+        "minecraft:blocks/chiseled_packed_ice",
+        &BLOCKS_CHISELED_PACKED_ICE,
+    ),
+    (
         "minecraft:blocks/chiseled_polished_blackstone",
         &BLOCKS_CHISELED_POLISHED_BLACKSTONE,
     ),
@@ -64764,6 +65496,10 @@ static LOOT_TABLES_BY_KEY: [(&str, &LootTable); 2894usize] = [
     (
         "minecraft:blocks/chiseled_sandstone",
         &BLOCKS_CHISELED_SANDSTONE,
+    ),
+    (
+        "minecraft:blocks/chiseled_soulshale",
+        &BLOCKS_CHISELED_SOULSHALE,
     ),
     (
         "minecraft:blocks/chiseled_stone_bricks",
@@ -65383,6 +66119,8 @@ static LOOT_TABLES_BY_KEY: [(&str, &LootTable); 2894usize] = [
     ),
     ("minecraft:blocks/horn_coral_fan", &BLOCKS_HORN_CORAL_FAN),
     ("minecraft:blocks/ice", &BLOCKS_ICE),
+    ("minecraft:blocks/ice_crystal", &BLOCKS_ICE_CRYSTAL),
+    ("minecraft:blocks/icicle", &BLOCKS_ICICLE),
     (
         "minecraft:blocks/infested_chiseled_stone_bricks",
         &BLOCKS_INFESTED_CHISELED_STONE_BRICKS,
@@ -65949,6 +66687,22 @@ static LOOT_TABLES_BY_KEY: [(&str, &LootTable); 2894usize] = [
         &BLOCKS_OXIDIZED_LIGHTNING_ROD,
     ),
     ("minecraft:blocks/packed_ice", &BLOCKS_PACKED_ICE),
+    (
+        "minecraft:blocks/packed_ice_brick_slab",
+        &BLOCKS_PACKED_ICE_BRICK_SLAB,
+    ),
+    (
+        "minecraft:blocks/packed_ice_brick_stairs",
+        &BLOCKS_PACKED_ICE_BRICK_STAIRS,
+    ),
+    (
+        "minecraft:blocks/packed_ice_brick_wall",
+        &BLOCKS_PACKED_ICE_BRICK_WALL,
+    ),
+    (
+        "minecraft:blocks/packed_ice_bricks",
+        &BLOCKS_PACKED_ICE_BRICKS,
+    ),
     ("minecraft:blocks/packed_mud", &BLOCKS_PACKED_MUD),
     (
         "minecraft:blocks/pale_hanging_moss",
@@ -66107,6 +66861,38 @@ static LOOT_TABLES_BY_KEY: [(&str, &LootTable); 2894usize] = [
     (
         "minecraft:blocks/polished_blackstone_wall",
         &BLOCKS_POLISHED_BLACKSTONE_WALL,
+    ),
+    (
+        "minecraft:blocks/polished_calcite",
+        &BLOCKS_POLISHED_CALCITE,
+    ),
+    (
+        "minecraft:blocks/polished_calcite_brick_slab",
+        &BLOCKS_POLISHED_CALCITE_BRICK_SLAB,
+    ),
+    (
+        "minecraft:blocks/polished_calcite_brick_stairs",
+        &BLOCKS_POLISHED_CALCITE_BRICK_STAIRS,
+    ),
+    (
+        "minecraft:blocks/polished_calcite_brick_wall",
+        &BLOCKS_POLISHED_CALCITE_BRICK_WALL,
+    ),
+    (
+        "minecraft:blocks/polished_calcite_bricks",
+        &BLOCKS_POLISHED_CALCITE_BRICKS,
+    ),
+    (
+        "minecraft:blocks/polished_calcite_slab",
+        &BLOCKS_POLISHED_CALCITE_SLAB,
+    ),
+    (
+        "minecraft:blocks/polished_calcite_stairs",
+        &BLOCKS_POLISHED_CALCITE_STAIRS,
+    ),
+    (
+        "minecraft:blocks/polished_calcite_wall",
+        &BLOCKS_POLISHED_CALCITE_WALL,
     ),
     (
         "minecraft:blocks/polished_cinnabar",
@@ -66628,6 +67414,13 @@ static LOOT_TABLES_BY_KEY: [(&str, &LootTable); 2894usize] = [
     ("minecraft:blocks/sniffer_egg", &BLOCKS_SNIFFER_EGG),
     ("minecraft:blocks/snow", &BLOCKS_SNOW),
     ("minecraft:blocks/snow_block", &BLOCKS_SNOW_BLOCK),
+    ("minecraft:blocks/snow_brick_slab", &BLOCKS_SNOW_BRICK_SLAB),
+    (
+        "minecraft:blocks/snow_brick_stairs",
+        &BLOCKS_SNOW_BRICK_STAIRS,
+    ),
+    ("minecraft:blocks/snow_brick_wall", &BLOCKS_SNOW_BRICK_WALL),
+    ("minecraft:blocks/snow_bricks", &BLOCKS_SNOW_BRICKS),
     ("minecraft:blocks/soul_campfire", &BLOCKS_SOUL_CAMPFIRE),
     ("minecraft:blocks/soul_fire", &BLOCKS_SOUL_FIRE),
     ("minecraft:blocks/soul_lantern", &BLOCKS_SOUL_LANTERN),
@@ -67568,6 +68361,7 @@ static LOOT_TABLES_BY_KEY: [(&str, &LootTable); 2894usize] = [
     ("minecraft:entities/evoker", &ENTITIES_EVOKER),
     ("minecraft:entities/fox", &ENTITIES_FOX),
     ("minecraft:entities/frog", &ENTITIES_FROG),
+    ("minecraft:entities/frostbite", &ENTITIES_FROSTBITE),
     ("minecraft:entities/ghast", &ENTITIES_GHAST),
     ("minecraft:entities/giant", &ENTITIES_GIANT),
     ("minecraft:entities/glow_squid", &ENTITIES_GLOW_SQUID),

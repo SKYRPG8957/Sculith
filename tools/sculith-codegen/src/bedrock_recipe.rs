@@ -380,12 +380,12 @@ fn write_ingredient<W: Write>(writer: &mut W, ingredient: &IngredientJson) -> Re
     }
 }
 
-fn write_item_instance<W: Write>(
-    writer: &mut W,
+fn write_item_instance(
+    writer: &mut Vec<u8>,
     item: &OutputItemJson,
     runtime_items: &HashMap<String, i16>,
     block_runtime_ids: &HashMap<String, i32>,
-) -> Result<(), Error> {
+) -> Result<std::ops::Range<usize>, Error> {
     let expected_id = *runtime_items
         .get(&item.id)
         .unwrap_or_else(|| panic!("Missing runtime item state for {}", item.id));
@@ -397,7 +397,7 @@ fn write_item_instance<W: Write>(
 
     VarInt(i32::from(item.legacy_id)).write(writer)?;
     if item.legacy_id == 0 {
-        return Ok(());
+        return Ok(0..0);
     }
 
     item.count.write(writer)?;
@@ -405,7 +405,9 @@ fn write_item_instance<W: Write>(
     let block_runtime_id = *block_runtime_ids
         .get(&item.id)
         .unwrap_or_else(|| panic!("Missing creative item block runtime lookup for {}", item.id));
+    let start = writer.len();
     VarInt(block_runtime_id).write(writer)?;
+    let state = start..writer.len();
 
     let mut user_data = Vec::new();
     if let Some(nbt_b64) = &item.nbt_b64 {
@@ -427,7 +429,8 @@ fn write_item_instance<W: Write>(
 
     VarUInt(u32::try_from(user_data.len()).expect("userDataBuf length fits in u32"))
         .write(writer)?;
-    writer.write_all(&user_data)
+    writer.write_all(&user_data)?;
+    Ok(state)
 }
 
 fn write_always_unlocked<W: Write>(writer: &mut W) -> Result<(), Error> {
@@ -445,8 +448,8 @@ fn recipe_uuid(net_id: u32, block: &str, id: &str) -> Uuid {
     )
 }
 
-fn write_shapeless_entry<W: Write>(
-    writer: &mut W,
+fn write_shapeless_entry(
+    writer: &mut Vec<u8>,
     recipe: &ShapelessRecipeJson,
     net_id: u32,
     runtime_items: &HashMap<String, i16>,
@@ -471,8 +474,9 @@ fn write_shapeless_entry<W: Write>(
     VarUInt(net_id).write(writer)
 }
 
-fn write_shaped_entry<W: Write>(
-    writer: &mut W,
+fn write_shaped_entry(
+    writer: &mut Vec<u8>,
+    states: &mut Vec<(std::ops::Range<usize>, u32)>,
     recipe: &ShapedRecipeJson,
     net_id: u32,
     runtime_items: &HashMap<String, i16>,
@@ -515,7 +519,13 @@ fn write_shaped_entry<W: Write>(
     VarUInt(u32::try_from(recipe.output.len()).expect("shaped output count fits in u32"))
         .write(writer)?;
     for output in &recipe.output {
-        write_item_instance(writer, output, runtime_items, block_runtime_ids)?;
+        let state = write_item_instance(writer, output, runtime_items, block_runtime_ids)?;
+        if let Some(id) = block_runtime_ids.get(&output.id)
+            && *id != 0
+            && !state.is_empty()
+        {
+            states.push((state, id.cast_unsigned()));
+        }
     }
     UuidLe(recipe_uuid(net_id, &recipe.block, &recipe.id)).write(writer)?;
     recipe.block.as_str().write(writer)?;
@@ -627,11 +637,13 @@ pub fn build() -> TokenStream {
 
     let shaped_count = u32::try_from(shaped_entries.len()).expect("shaped count fits in u32");
     let mut shaped_bytes = Vec::new();
+    let mut shaped_states = Vec::new();
     for recipe in &shaped_entries {
         let net_id = next_net_id;
         next_net_id += 1;
         write_shaped_entry(
             &mut shaped_bytes,
+            &mut shaped_states,
             recipe,
             net_id,
             &runtime_items,
@@ -784,11 +796,13 @@ pub fn build() -> TokenStream {
     }
 
     // [8] potion_mixes
+    let potion_count_offset = tail_bytes.len();
     let potion_mix_count =
         u32::try_from(doc.potion_mixes.len()).expect("potion_mix count fits in u32");
     VarUInt(potion_mix_count)
         .write(&mut tail_bytes)
         .expect("Failed to write potion_mix count");
+    let potion_data_offset = tail_bytes.len();
     for mix in &doc.potion_mixes {
         let input_id = *runtime_items
             .get(&mix.input_id)
@@ -818,6 +832,8 @@ pub fn build() -> TokenStream {
             .write(&mut tail_bytes)
             .expect("Failed to write potion output_meta");
     }
+
+    let container_count_offset = tail_bytes.len();
 
     // [9] container_mixes
     let container_mix_count =
@@ -851,6 +867,19 @@ pub fn build() -> TokenStream {
         .write(&mut tail_bytes)
         .expect("Failed to write material_reducers count");
 
+    // Mark only states affected by a palette update. Keep the serialized
+    // ranges so older clients can receive a differently sized VarInt.
+    let changed: std::collections::BTreeSet<_> = crate::content_update()
+        .into_values()
+        .flat_map(|entry| entry.states)
+        .collect();
+    let projections = shaped_states
+        .into_iter()
+        .filter(|(_, state)| changed.contains(state))
+        .map(|(range, state)| {
+            let (start, end) = (range.start, range.end);
+            quote! { (#start, #end, #state) }
+        });
     let shaped_len = shaped_bytes.len();
     let shaped_lit = Literal::byte_string(&shaped_bytes);
     let shapeless_len = shapeless_bytes.len();
@@ -894,8 +923,12 @@ pub fn build() -> TokenStream {
             #(#stonecutter_tokens),*
         ];
 
+        pub const VERSIONED_SHAPED_STATES: &[(usize, usize, u32)] = &[#(#projections),*];
         pub const SHAPED_RECIPES: &[u8; #shaped_len] = #shaped_lit;
         pub const SHAPELESS_RECIPES: &[u8; #shapeless_len] = #shapeless_lit;
+        pub const POTION_COUNT_OFFSET: usize = #potion_count_offset;
+        pub const POTION_DATA_OFFSET: usize = #potion_data_offset;
+        pub const CONTAINER_COUNT_OFFSET: usize = #container_count_offset;
         pub const TAIL_SECTIONS: &[u8; #tail_len] = #tail_lit;
     }
 }

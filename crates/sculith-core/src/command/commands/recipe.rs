@@ -85,7 +85,8 @@ impl CommandExecutor for RecipeGiveExecutor {
         }
 
         let recipe_count = matching_recipes.len();
-        let packet = CRecipeBookAdd::new(false, &matching_recipes);
+        let packet = CRecipeBookAdd::new(false, &matching_recipes)
+            .with_items(|item| server.content.item(item));
         for player in &targets {
             player.try_send_client_packet(&packet);
         }

@@ -99,7 +99,8 @@ impl ItemBehaviour for KnowledgeBookItem {
             }
         }
 
-        let packet = CRecipeBookAdd::new(false, &matching_recipes);
+        let packet = CRecipeBookAdd::new(false, &matching_recipes)
+            .with_items(|item| server.content.item(item));
         player.try_send_client_packet(&packet);
         player.increment_stat(
             StatisticCategory::Used,

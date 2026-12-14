@@ -956,7 +956,8 @@ impl Server {
                     let add_packet = sculith_protocol::java::client::play::CRecipeBookAdd::new(
                         true,
                         &dynamic_recipes,
-                    );
+                    )
+                    .with_items(|item| self.content.item(item));
                     if let Ok(data) = java_client.serialize_packet(&add_packet) {
                         java_client.try_enqueue_packet(data);
                     }

@@ -345,11 +345,112 @@ fn collect_tables(base: &Path, dir: &Path, tables: &mut Vec<(String, DynamicLoot
     }
 }
 
+fn item_pool(
+    name: &str,
+    condition: DynamicLootCondition,
+    functions: Vec<DynamicLootFunction>,
+) -> DynamicLootPool {
+    DynamicLootPool {
+        entries: vec![DynamicLootEntry {
+            kind: DynamicLootEntryKind::Item(format!("minecraft:{name}")),
+            weight: 1,
+            quality: 0,
+            condition: DynamicLootCondition::None,
+            functions,
+        }],
+        condition,
+        rolls: LootNumberProvider::Constant(1.0),
+        bonus_rolls: LootNumberProvider::Constant(0.0),
+        functions: Vec::new(),
+    }
+}
+
+fn set_count(count: LootNumberProvider, condition: DynamicLootCondition) -> DynamicLootFunction {
+    DynamicLootFunction {
+        kind: LootFunctionKind::SetCount { count, add: false },
+        condition,
+        enchantment: None,
+    }
+}
+
+// The base datapack predates these blocks. Generate ordinary built-ins so
+// world datapacks can override them through the same lookup as older drops.
+fn winter_tables() -> impl Iterator<Item = (String, DynamicLootTable)> {
+    use DynamicLootCondition as Condition;
+    use LootNumberProvider as Count;
+
+    let blocks = crate::content_update()
+        .into_iter()
+        .filter_map(|(name, data)| {
+            data.legacy_block.as_ref()?;
+            let pool = if name.ends_with("_slab") {
+                let double = Condition::MatchBlock(serde_json::json!({
+                    "blocks": format!("minecraft:{name}"), "state": {"type": "double"}
+                }));
+                item_pool(
+                    &name,
+                    Condition::None,
+                    vec![
+                        set_count(Count::Constant(2.0), double),
+                        DynamicLootFunction {
+                            kind: LootFunctionKind::ExplosionDecay,
+                            condition: Condition::None,
+                            enchantment: None,
+                        },
+                    ],
+                )
+            } else if name == "brittle_ice" {
+                item_pool(&name, Condition::SilkTouch, Vec::new())
+            } else {
+                item_pool(&name, Condition::SurvivesExplosion, Vec::new())
+            };
+            Some((
+                format!("blocks/{name}"),
+                DynamicLootTable {
+                    pools: vec![pool],
+                    functions: Vec::new(),
+                },
+            ))
+        });
+    let pools = [("rotten_flesh", 2.0), ("ice_ball", 3.0)]
+        .into_iter()
+        .map(|(name, max)| {
+            item_pool(
+                name,
+                Condition::None,
+                vec![
+                    set_count(Count::Uniform { min: 0.0, max }, Condition::None),
+                    DynamicLootFunction {
+                        kind: LootFunctionKind::EnchantedCountIncrease {
+                            count: Count::Uniform { min: 0.0, max: 1.0 },
+                            limit: 0,
+                        },
+                        enchantment: Some("minecraft:looting".to_owned()),
+                        condition: Condition::None,
+                    },
+                ],
+            )
+        })
+        .collect();
+    blocks.chain(std::iter::once((
+        "entities/frostbite".to_owned(),
+        DynamicLootTable {
+            pools,
+            functions: Vec::new(),
+        },
+    )))
+}
+
 pub fn build() -> TokenStream {
     let base = Path::new("../../assets/datapack/data/minecraft/loot_table");
     let mut tables = Vec::new();
     collect_tables(base, base, &mut tables);
     tables.sort_by(|a, b| a.0.cmp(&b.0));
+    // Prefer the base file when the datapack advances to a newer version.
+    let additions: Vec<_> = winter_tables()
+        .filter(|(key, _)| tables.binary_search_by(|(id, _)| id.cmp(key)).is_err())
+        .collect();
+    tables.extend(additions);
     let mut generator = Generator::default();
     let mut declarations = TokenStream::new();
     let mut lookup = Vec::new();

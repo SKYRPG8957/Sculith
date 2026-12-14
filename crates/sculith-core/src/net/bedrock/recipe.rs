@@ -1,9 +1,11 @@
+mod winter;
+
 use sculith_data::item::{Item, JavaToBedrockItemMapping};
 use sculith_protocol::{
     bedrock::{
         client::{
-            BedrockRecipe, BedrockShapedRecipe, BedrockShapelessRecipe, ItemDescriptorCount,
-            RecipeUnlockRequirement,
+            BedrockRecipe, BedrockShapedRecipe, BedrockShapelessRecipe, CCraftingData,
+            ItemDescriptorCount, RecipeUnlockRequirement,
         },
         network_item::NetworkItemDescriptor,
     },
@@ -40,27 +42,37 @@ const NATIVE_BEDROCK_TAGS: &[&str] = &[
     "minecraft:wool",
 ];
 
-/// Builds dynamic Bedrock recipe entries registered at runtime via [`crate::server::RecipeManager`].
-///
-/// Vanilla Bedrock recipes are pre-encoded in [`sculith_data::bedrock_recipe`].
-pub fn crafting_data(recipe_manager: &crate::server::RecipeManager) -> Vec<BedrockRecipe> {
-    let dynamic = recipe_manager.get_dynamic_recipes_internal();
-    if dynamic.is_empty() {
-        return Vec::new();
-    }
-
+/// Shared static entries are pre-encoded. Add the enabled content for this
+/// client and the server's runtime recipes without reassigning their IDs.
+pub fn crafting_data(manager: &crate::server::RecipeManager, legacy: bool) -> CCraftingData {
     let mut recipes = Vec::new();
-    let mut network_id = sculith_data::bedrock_recipe::NEXT_RECIPE_NETWORK_ID;
+    let mut potion_mixes = Vec::new();
+    if !legacy {
+        winter::append(manager, &mut recipes);
+        potion_mixes = winter::potions(manager);
+    }
+    append_dynamic(manager, &mut recipes);
+    CCraftingData {
+        legacy,
+        recipes,
+        potion_mixes,
+        clean_recipes: true,
+    }
+}
+
+fn append_dynamic(manager: &crate::server::RecipeManager, recipes: &mut Vec<BedrockRecipe>) {
+    let mut network_id = winter::FIRST_DYNAMIC;
+    let dynamic = manager.get_dynamic_recipes_internal();
     for recipe in dynamic {
         match recipe {
             DynamicRecipe::Crafting(crafting) => {
-                append_dynamic_crafting_recipe(&mut recipes, &crafting, &mut network_id);
+                append_dynamic_crafting_recipe(recipes, &crafting, &mut network_id);
             }
             DynamicRecipe::Stonecutting(stonecutting) => {
-                append_dynamic_stonecutter_recipe(&mut recipes, &stonecutting, &mut network_id);
+                append_dynamic_stonecutter_recipe(recipes, &stonecutting, &mut network_id);
             }
             DynamicRecipe::Cooking(cooking) => {
-                append_dynamic_cooking_recipe(&mut recipes, &cooking, &mut network_id);
+                append_dynamic_cooking_recipe(recipes, &cooking, &mut network_id);
             }
             DynamicRecipe::Brewing(_)
             | DynamicRecipe::SmithingTransform(_)
@@ -68,13 +80,13 @@ pub fn crafting_data(recipe_manager: &crate::server::RecipeManager) -> Vec<Bedro
             | DynamicRecipe::SpecialCrafting(_) => {}
         }
     }
-    recipes
 }
 
 /// Resolves a Bedrock stonecutter `recipe_network_id` to `(bedrock_item_id, bedrock_aux_value)`.
 pub fn stonecutter_output_for_recipe_id(
     recipe_manager: Option<&crate::server::RecipeManager>,
     recipe_id: u32,
+    legacy: bool,
 ) -> Option<(i16, u32)> {
     let static_recipes = sculith_data::bedrock_recipe::STONECUTTER_RECIPES;
     if let Ok(index) = static_recipes.binary_search_by_key(&recipe_id, |entry| entry.network_id) {
@@ -85,7 +97,16 @@ pub fn stonecutter_output_for_recipe_id(
     if recipe_id >= sculith_data::bedrock_recipe::NEXT_RECIPE_NETWORK_ID
         && let Some(manager) = recipe_manager
     {
-        for recipe in crafting_data(manager) {
+        if recipe_id < winter::FIRST_DYNAMIC {
+            return if legacy {
+                None
+            } else {
+                winter::stonecutter_output(manager, recipe_id)
+            };
+        }
+        let mut recipes = Vec::new();
+        append_dynamic(manager, &mut recipes);
+        for recipe in recipes {
             if let BedrockRecipe::Shapeless(shapeless) = recipe
                 && shapeless.block == "stonecutter"
                 && shapeless.recipe_network_id.0 == recipe_id
@@ -184,11 +205,14 @@ fn owned_ingredient_options(ingredient: &OwnedRecipeIngredient) -> Vec<ItemDescr
 }
 
 fn owned_output_descriptor(result: &OwnedRecipeResult) -> Option<NetworkItemDescriptor> {
-    let item = Item::from_registry_key(&result.item_id)?;
+    output_descriptor(Item::from_registry_key(&result.item_id)?, result.count)
+}
+
+fn output_descriptor(item: &Item, count: u8) -> Option<NetworkItemDescriptor> {
     let mapping = JavaToBedrockItemMapping::from_java_item_id(item.id)?;
     Some(NetworkItemDescriptor {
         id: VarInt::from(mapping.bedrock_item.id),
-        stack_size: u16::from(result.count),
+        stack_size: u16::from(count),
         aux_value: VarUInt(mapping.bedrock_data),
         block_runtime_id: VarInt::from(mapping.bedrock_block_state),
         nbt_data: sculith_nbt::Nbt::default(),
@@ -452,11 +476,11 @@ mod tests {
     #[test]
     fn static_stonecutter_recipe_id_resolves_to_bedrock_output() {
         let first = sculith_data::bedrock_recipe::STONECUTTER_RECIPES[0];
-        let resolved = stonecutter_output_for_recipe_id(None, first.network_id);
+        let resolved = stonecutter_output_for_recipe_id(None, first.network_id, false);
         assert_eq!(
             resolved,
             Some((first.output_item_id, first.output_aux_value))
         );
-        assert_eq!(stonecutter_output_for_recipe_id(None, 0), None);
+        assert_eq!(stonecutter_output_for_recipe_id(None, 0, false), None);
     }
 }

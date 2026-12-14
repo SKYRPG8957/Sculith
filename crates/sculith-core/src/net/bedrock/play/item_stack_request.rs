@@ -633,6 +633,7 @@ impl BedrockClient {
                                     crate::net::bedrock::recipe::stonecutter_output_for_recipe_id(
                                         server.as_deref().map(|s| s.recipe_manager.as_ref()),
                                         recipe_id.0,
+                                        !self.uses_26_70_layout(),
                                     )
                                     .and_then(|(out_id, out_aux)| {
                                         available.iter().position(|r| {

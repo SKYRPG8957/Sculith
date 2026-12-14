@@ -1,3 +1,5 @@
+mod winter;
+
 use std::{collections::BTreeMap, fs};
 
 use proc_macro2::TokenStream;
@@ -732,7 +734,7 @@ impl ToTokens for RecipeCategoryTypes {
     }
 }
 
-/// Reads recipe JSON files from the 26.2 datapack and emits the complete recipe constants and helpers `TokenStream`.
+/// Combines the base datapack with the newer recipes supported by this server.
 pub fn build() -> TokenStream {
     let dir = crate::asset_path("datapack/data/minecraft/recipe");
     let mut recipes_assets: BTreeMap<String, RecipeTypes> = BTreeMap::new();
@@ -956,6 +958,13 @@ pub fn build() -> TokenStream {
         }
     }
 
+    // Existing recipe indices are used by the server and both client editions.
+    let winter_crafting_start = crafting_recipes.len();
+    let winter_cutting_start = stonecutting_recipes.len();
+    let (shaped, cuts) = winter::recipes();
+    crafting_recipes.extend(shaped.iter().map(ToTokens::to_token_stream));
+    stonecutting_recipes.extend(cuts.iter().map(ToTokens::to_token_stream));
+
     quote! {
         use crate::tag::Taggable;
         use crate::item::Item;
@@ -1167,6 +1176,9 @@ pub fn build() -> TokenStream {
             Food,
             Blocks,
         }
+
+        pub const WINTER_CRAFTING_START: usize = #winter_crafting_start;
+        pub const WINTER_STONECUTTING_START: usize = #winter_cutting_start;
 
         pub static RECIPES_CRAFTING: &[CraftingRecipeTypes] = &[
             #(#crafting_recipes),*

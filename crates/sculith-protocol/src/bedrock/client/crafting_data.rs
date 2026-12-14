@@ -357,6 +357,10 @@ impl PacketWrite for BedrockRecipe {
 pub struct CCraftingData {
     /// Additional shaped and shapeless recipes (or incremental recipes when `clean_recipes` is false).
     pub recipes: Vec<BedrockRecipe>,
+    /// Use the 1.26.63 block palette for outputs in the cached catalogue.
+    pub legacy: bool,
+    /// Protocol-specific mixes appended to the common brewing list on a full sync.
+    pub potion_mixes: Vec<BedrockPotionRecipe>,
     /// Whether previous recipe entries should be cleared and replaced with the full static + dynamic set.
     pub clean_recipes: bool,
 }
@@ -383,7 +387,7 @@ impl PacketWrite for CCraftingData {
         if self.clean_recipes {
             VarUInt(sculith_data::bedrock_recipe::SHAPED_COUNT + shaped.len() as u32)
                 .write(writer)?;
-            writer.write_all(sculith_data::bedrock_recipe::SHAPED_RECIPES)?;
+            write_shaped_recipes(writer, self.legacy)?;
             for recipe in shaped {
                 recipe.write(writer)?;
             }
@@ -395,7 +399,7 @@ impl PacketWrite for CCraftingData {
                 recipe.write(writer)?;
             }
 
-            writer.write_all(sculith_data::bedrock_recipe::TAIL_SECTIONS)?;
+            write_recipe_tail(writer, &self.potion_mixes)?;
         } else {
             VarUInt(shaped.len() as u32).write(writer)?;
             for recipe in shaped {
@@ -418,6 +422,44 @@ impl PacketWrite for CCraftingData {
 
         Ok(())
     }
+}
+
+fn write_shaped_recipes<W: Write>(writer: &mut W, legacy: bool) -> Result<(), Error> {
+    use sculith_data::bedrock_recipe::{SHAPED_RECIPES, VERSIONED_SHAPED_STATES};
+
+    let mut offset = 0;
+    if legacy {
+        for &(start, end, state) in VERSIONED_SHAPED_STATES {
+            writer.write_all(&SHAPED_RECIPES[offset..start])?;
+            let id = sculith_data::BlockState::legacy_bedrock_network_id(state);
+            VarInt(id.cast_signed()).write(writer)?;
+            offset = end;
+        }
+    }
+    writer.write_all(&SHAPED_RECIPES[offset..])
+}
+
+// Keep the potion count separate because appending mixes can change its VarInt width.
+fn write_recipe_tail<W: Write>(writer: &mut W, mixes: &[BedrockPotionRecipe]) -> Result<(), Error> {
+    use sculith_data::bedrock_recipe::{
+        CONTAINER_COUNT_OFFSET, POTION_COUNT_OFFSET, POTION_DATA_OFFSET, POTION_MIX_COUNT,
+        TAIL_SECTIONS,
+    };
+
+    if mixes.is_empty() {
+        return writer.write_all(TAIL_SECTIONS);
+    }
+    let count = u32::try_from(mixes.len())
+        .ok()
+        .and_then(|n| POTION_MIX_COUNT.checked_add(n))
+        .ok_or_else(|| Error::new(ErrorKind::InvalidInput, "too many Bedrock potion recipes"))?;
+    writer.write_all(&TAIL_SECTIONS[..POTION_COUNT_OFFSET])?;
+    VarUInt(count).write(writer)?;
+    writer.write_all(&TAIL_SECTIONS[POTION_DATA_OFFSET..CONTAINER_COUNT_OFFSET])?;
+    for mix in mixes {
+        mix.write(writer)?;
+    }
+    writer.write_all(&TAIL_SECTIONS[CONTAINER_COUNT_OFFSET..])
 }
 
 /// All recipe tables carried by a Bedrock crafting data packet.
@@ -478,7 +520,7 @@ pub struct BedrockSmithingTrimRecipe {
     pub recipe_network_id: VarUInt,
 }
 
-#[derive(PacketRead)]
+#[derive(PacketRead, PacketWrite)]
 pub struct BedrockPotionRecipe {
     pub input_potion_id: VarInt,
     pub input_potion_metadata: VarInt,
@@ -776,10 +818,78 @@ mod tests {
     }
 
     #[test]
+    fn crafting_result_uses_the_viewers_scaffolding_state() -> std::io::Result<()> {
+        for (legacy, state) in [(true, 2_498_125_071_u32), (false, 418_442_961)] {
+            let packet = CCraftingData {
+                legacy,
+                recipes: Vec::new(),
+                potion_mixes: Vec::new(),
+                clean_recipes: true,
+            };
+            let mut encoded = Vec::new();
+            packet.write(&mut encoded)?;
+            let mut body = encoded.as_slice();
+            let decoded = CCraftingDataPayload::read(&mut body)?;
+            assert!(body.is_empty());
+            let output = decoded
+                .shaped
+                .iter()
+                .find(|recipe| recipe.recipe_id == "minecraft:scaffolding")
+                .and_then(|recipe| recipe.output.first())
+                .ok_or_else(|| std::io::Error::other("missing scaffolding recipe"))?;
+            assert_eq!(output.block_runtime_id.0.cast_unsigned(), state);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn extra_brewing_entries_keep_following_recipe_arrays_aligned() -> std::io::Result<()> {
+        use super::BedrockPotionRecipe;
+        let packet = CCraftingData {
+            legacy: false,
+            recipes: Vec::new(),
+            potion_mixes: vec![BedrockPotionRecipe {
+                input_potion_id: VarInt(430),
+                input_potion_metadata: VarInt(4),
+                reagent_item_id: VarInt(885),
+                reagent_item_metadata: VarInt(0),
+                output_potion_id: VarInt(430),
+                output_potion_metadata: VarInt(47),
+            }],
+            clean_recipes: true,
+        };
+        let mut buffer = Vec::new();
+        packet.write(&mut buffer)?;
+        let mut body = buffer.as_slice();
+        let decoded = CCraftingDataPayload::read(&mut body)?;
+        assert!(body.is_empty() && decoded.clean_recipes);
+        assert_eq!(
+            decoded.potions.len(),
+            sculith_data::bedrock_recipe::POTION_MIX_COUNT as usize + 1
+        );
+        let last = decoded
+            .potions
+            .last()
+            .ok_or_else(|| std::io::Error::other("missing potion mix"))?;
+        assert_eq!(
+            (last.reagent_item_id.0, last.output_potion_metadata.0),
+            (885, 47)
+        );
+        assert_eq!(
+            decoded.potion_container_changes.len(),
+            sculith_data::bedrock_recipe::CONTAINER_MIX_COUNT as usize
+        );
+        assert!(decoded.material_reducers.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn full_bedrock_crafting_data_wire_payload_decodes_cleanly() {
         let dynamic_net_id = sculith_data::bedrock_recipe::NEXT_RECIPE_NETWORK_ID;
         let packet = CCraftingData {
+            legacy: false,
             recipes: sample_dynamic_recipes(dynamic_net_id),
+            potion_mixes: Vec::new(),
             clean_recipes: true,
         };
         let mut encoded = Vec::new();

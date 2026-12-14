@@ -4471,10 +4471,8 @@ impl World {
             client.send_game_packet(data).await;
         }
 
-        let crafting_data = sculith_protocol::bedrock::client::CCraftingData {
-            recipes: crate::net::bedrock::recipe::crafting_data(&server.recipe_manager),
-            clean_recipes: true,
-        };
+        let crafting_data =
+            crate::net::bedrock::recipe::crafting_data(&server.recipe_manager, legacy);
         if let Ok(data) = client.serialize_packet(&crafting_data) {
             client.send_game_packet(data).await;
         }
@@ -4973,7 +4971,8 @@ impl World {
                 java_client.send_packet_now(data).await;
             }
             let dynamic_recipes = server.recipe_manager.get_dynamic_recipes();
-            let add_packet = CRecipeBookAdd::new(true, &dynamic_recipes);
+            let add_packet = CRecipeBookAdd::new(true, &dynamic_recipes)
+                .with_items(|item| server.content.item(item));
             if let Ok(data) = java_client.serialize_packet(&add_packet) {
                 java_client.send_packet_now(data).await;
             }

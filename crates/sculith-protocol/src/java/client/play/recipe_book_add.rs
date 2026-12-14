@@ -1,9 +1,10 @@
+use crate::packet::MultiVersionJavaPacket;
 use sculith_data::item::Item;
 use sculith_data::item_stack::ItemStack;
 use sculith_data::packet::clientbound::play::RECIPE_BOOK_ADD;
 use sculith_data::recipes::{
     CookingRecipeType, CraftingRecipeTypes, RECIPES_COOKING, RECIPES_CRAFTING, RecipeCategoryTypes,
-    RecipeIngredientTypes, RecipeResultStruct,
+    RecipeIngredientTypes, RecipeResultStruct, WINTER_CRAFTING_START,
 };
 use sculith_macros::java_packet;
 use sculith_util::version::JavaMinecraftVersion;
@@ -476,13 +477,74 @@ fn write_entry(
     Ok(false)
 }
 
-#[allow(clippy::too_many_lines)]
+const WINTER_COUNT: usize = RECIPES_CRAFTING.len() - WINTER_CRAFTING_START;
+
+// Keep the public packet used by plugins unchanged. Server-generated books
+// additionally know which items are enabled in this world's content profile.
+struct SelectedBook<'a> {
+    packet: CRecipeBookAdd<'a>,
+    winter: [bool; WINTER_COUNT],
+}
+
+impl MultiVersionJavaPacket for SelectedBook<'_> {
+    fn to_id(version: JavaMinecraftVersion) -> i32 {
+        CRecipeBookAdd::to_id(version)
+    }
+}
+
+impl ClientPacket for SelectedBook<'_> {
+    fn write_packet_data(
+        &self,
+        write: impl Write,
+        version: &JavaMinecraftVersion,
+    ) -> Result<(), WritingError> {
+        self.packet.write_book(write, version, &self.winter)
+    }
+}
+
 impl ClientPacket for CRecipeBookAdd<'_> {
     fn write_packet_data(
         &self,
         write: impl Write,
         version: &JavaMinecraftVersion,
     ) -> Result<(), WritingError> {
+        self.write_book(write, version, &[true; WINTER_COUNT])
+    }
+}
+
+impl<'a> CRecipeBookAdd<'a> {
+    #[must_use]
+    pub fn with_items(self, enabled: impl Fn(&Item) -> bool) -> impl ClientPacket + Sync + 'a {
+        let winter = std::array::from_fn(|index| {
+            let CraftingRecipeTypes::CraftingShaped { key, result, .. } =
+                &RECIPES_CRAFTING[WINTER_CRAFTING_START + index]
+            else {
+                return false;
+            };
+            Item::from_registry_key(result.id).is_some_and(&enabled)
+                && key.iter().all(|(_, value)| {
+                    matches!(value, RecipeIngredientTypes::Simple(id)
+                        if Item::from_registry_key(id).is_some_and(&enabled))
+                })
+        });
+        SelectedBook {
+            packet: self,
+            winter,
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn write_book(
+        &self,
+        write: impl Write,
+        version: &JavaMinecraftVersion,
+        winter: &[bool; WINTER_COUNT],
+    ) -> Result<(), WritingError> {
+        let winter = if *version == JavaMinecraftVersion::V_26_4 {
+            winter
+        } else {
+            &[false; WINTER_COUNT]
+        };
         let mut write = write;
 
         // Station items (these IDs are stable across all versions we support)
@@ -513,7 +575,8 @@ impl ClientPacket for CRecipeBookAdd<'_> {
             .iter()
             .filter(|r| matches!(r, DynamicRecipe::Crafting(_) | DynamicRecipe::Cooking(_)))
             .count();
-        let total = crafting_count + RECIPES_COOKING.len() + dynamic_count;
+        let hidden = winter.iter().filter(|enabled| !**enabled).count();
+        let total = crafting_count - hidden + RECIPES_COOKING.len() + dynamic_count;
 
         // Entry count (VarInt)
         write.write_var_int(&VarInt(total as i32))?;
@@ -524,7 +587,13 @@ impl ClientPacket for CRecipeBookAdd<'_> {
         let highlight = !self.replace;
 
         // Write crafting recipes
-        for recipe in RECIPES_CRAFTING {
+        for (index, recipe) in RECIPES_CRAFTING.iter().enumerate() {
+            // The shared display IDs are also used for placement, furnace
+            // recipes and plugin recipes. Omit hidden rows without renumbering.
+            if index >= WINTER_CRAFTING_START && !winter[index - WINTER_CRAFTING_START] {
+                display_id += 1;
+                continue;
+            }
             let (group, notification) = match recipe {
                 CraftingRecipeTypes::CraftingShaped {
                     group,
@@ -970,6 +1039,33 @@ mod tests {
             write_result_slot_display(&mut bytes, &result, version).unwrap();
             assert_eq!(bytes, [SLOT_DISPLAY_EMPTY as u8]);
         }
+    }
+
+    #[test]
+    fn winter_book_requires_the_current_client_and_both_items() -> Result<(), WritingError> {
+        fn count(
+            version: JavaMinecraftVersion,
+            enabled: impl Fn(&Item) -> bool,
+        ) -> Result<usize, WritingError> {
+            let packet = CRecipeBookAdd::new(true, &[]).with_items(enabled);
+            let mut bytes = Vec::new();
+            packet.write_packet_data(&mut bytes, &version)?;
+            let value = VarInt::decode(&mut bytes.as_slice())
+                .map_err(|_| WritingError::Message("invalid recipe count".into()))?;
+            usize::try_from(value.0)
+                .map_err(|_| WritingError::Message("negative recipe count".into()))
+        }
+        use JavaMinecraftVersion::{V_26_3, V_26_4};
+        let base = count(V_26_3, |_| true)?;
+        assert_eq!(count(V_26_4, |_| false)?, base);
+        assert_eq!(count(V_26_4, |item| item == &Item::CALCITE_SLAB)?, base);
+        assert_eq!(
+            count(V_26_4, |item| item == &Item::CALCITE
+                || item == &Item::CALCITE_SLAB)?,
+            base + 1
+        );
+        assert_eq!(count(V_26_4, |_| true)?, base + 21);
+        Ok(())
     }
 
     #[test]
