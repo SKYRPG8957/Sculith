@@ -53,7 +53,7 @@ def add_layers(pack):
             "animations": {"base": "animation.z.base", "over": "animation.a.replace"},
             "scripts": {"animate": [
                 {"base": "q.is_moving"},
-                {"base": "q.is_moving && q.is_on_ground && !q.is_sprinting"},
+                {"base": "(q.is_moving && q.is_on_ground) && !(q.is_sprinting || q.is_swimming)"},
                 "over",
                 {"base": "q.is_swimming"},
             ]},
@@ -100,7 +100,7 @@ def check_java(port, protocol, mode, png, exact, external, export):
                             for c in tracks] == [("moving", False, 15), ("always", True, 75), ("swimming", False, 15)]
                     guarded, = sequence["guarded"]
                     assert guarded["at"] == 1 and "condition" not in guarded
-                    assert guarded["require"] == ["moving", "grounded"] and guarded["exclude"] == ["sprinting"]
+                    assert guarded["require"] == ["moving", "grounded"] and guarded["exclude"] == ["sprinting", "swimming"]
                     assert guarded["channels"] == tracks[0]["channels"]
                     keys = tracks[0]["channels"][0]["keys"]
                     assert [row[1] for row in keys] == [15, 15, 33, 51]

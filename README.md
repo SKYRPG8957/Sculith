@@ -25,17 +25,17 @@ Sculith runs Bedrock and Java players in one world. Build a custom server with t
 
 | Build | Direct Bedrock | Direct Java | Optional gameplay |
 | --- | --- | --- | --- |
-| [Windows Alpha 6](https://github.com/SKYRPG8957/Sculith/releases) | 1.26.70 and 1.26.63 | 26.4 and 26.3 | `sculith-vanilla.scpack` under Assets |
+| [Current Windows alpha](https://github.com/SKYRPG8957/Sculith/releases) | 1.26.70 and 1.26.63 | 26.4 and 26.3 | `sculith-vanilla.scpack` under Assets |
 | [Windows Alpha 5](https://github.com/SKYRPG8957/Sculith/releases/tag/v0.2.2-alpha.5) | 1.26.70 and 1.26.63 | 26.3 | [Sculith Vanilla pack](https://raw.githubusercontent.com/SKYRPG8957/Sculith/v0.2.2-alpha.5/packs/sculith-vanilla/sculith-vanilla.scpack) |
 | This source tree | 1.26.70 and 1.26.63 | 26.4 and 26.3 | [Sculith Vanilla](packs/sculith-vanilla/README.md) |
 
-Alpha 6 and source builds use the same Java port for both versions. For older clients and Alpha 5, see [Java version compatibility](docs/java-version-compatibility.md). See [compatibility](docs/compatibility.md) for the available gameplay, client versions and remaining limitations.
+Starting with Alpha 6, both Java versions share one port. For older clients and Alpha 5, see [Java version compatibility](docs/java-version-compatibility.md). See [compatibility](docs/compatibility.md) for the available gameplay, client versions and remaining limitations.
 
 ## Features
 
 - Bedrock and Java share blocks, entities, combat rules and server-side inventory logic. Each profile has its own save.
 - Independent world clocks and region scheduling handle eligible work in parallel. Active worlds share terrain workers.
-- [Rust and Wasm plugins](examples/README.md) can add commands, forms and packet hooks. [Shared resources](docs/resources.md) support Bedrock encryption, Java ZIP overrides and animation conversion.
+- [Rust and Wasm plugins](examples/README.md) can add commands, forms and packet hooks. Set up [Bedrock pack encryption and Java ZIPs](docs/resources.md) or [follow the guide in Korean](docs/resources.ko.md). The optional [Companion](companion/README.md) plays converted player animations on Java.
 - [World storage](docs/worlds.md) supports Anvil, Linear and Pump, with import tools for Bedrock LevelDB and `.mcworld` files.
 
 ## Quick Start

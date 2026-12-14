@@ -422,7 +422,7 @@ fn guarded_layers_preserve_order_and_skip_unhandled_conditions_entirely() -> Res
             "animations":{"pose":"controller.animation.pose",
                  "walk":"animation.player.walk","wave":"animation.sculith.wave"},
             "scripts":{"animate":[
-                {"walk":"q.ground_speed > 0.0 && !q.is_sprinting"},
+                {"walk":"(q.ground_speed > 0.0) && !(q.is_sprinting == 1)"},
                 {"wave":"q.is_sneaking"},
                 {"pose":"q.is_on_ground"},
                 {"wave":"q.is_moving == false"},
@@ -439,7 +439,7 @@ fn guarded_layers_preserve_order_and_skip_unhandled_conditions_entirely() -> Res
         root.join("animation_controllers/poses.json"),
         serde_json::to_vec(&json!({"animation_controllers":{
             "controller.animation.pose":{"states":{"default":{"animations":[
-                {"wave":"query.is_using_item && query.is_sneaking == 0"}
+                {"wave":"!(query.is_using_item == 0 || query.is_sneaking)"}
             ]}}}
         }}))?,
     )?;

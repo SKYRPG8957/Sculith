@@ -42,14 +42,14 @@ Choose **one** of the following sources.
 | Local ZIP | `engine.resource_pack.shared.java_pack="resource_packs/java.zip"` | Sculith checks the ZIP, computes SHA-1 and serves the exact bytes on the Java port. |
 | Hosted ZIP | Enable the external URL below | Java downloads directly from your host. The Bedrock offer stays local. |
 
-To serve only the Java ZIP, enable the Java listener with `java-enabled=true`
+To serve only the Java ZIP on Alpha 8 or later, enable the Java listener with `java-enabled=true`
 and set `engine.resource_pack.shared.java_pack="resource_packs/java.zip"`.
 Omit `source`, `mapping` and `encrypt`. This leaves manual Bedrock offers
 unchanged. Set `engine.resource_pack.shared.required=false` to let Java
 players decline the ZIP and still join.
 
 To keep a Bedrock pack alongside the local Java ZIP, set both `source`
-and `java_pack`. This is also the configuration to use on Alpha 7.
+and `java_pack`. Alpha 7 requires both settings for local Java ZIPs.
 
 Keep the local ZIP outside the Bedrock directory with `pack.mcmeta` at the
 archive root. Use a compatible pack version for all Java clients you admit.
@@ -99,11 +99,17 @@ use, riding and ground contact. Controllers may have one state or two
 states with opposite single-query transitions.
 
 Companion 0.2.2 supports conjunctions such as `q.is_moving && !q.is_sprinting`.
-The layer plays only while the player moves without sprinting. Each expression
-may contain up to ten terms joined by `&&`. A parent controller's conditions
-also apply to its actions. Unsupported terms, parentheses, `||` or contradictory
-checks skip the affected layer. Earlier clients ignore layers that need the
-new conditions and keep the original order of the other layers.
+The layer plays only while the player moves without sprinting. A parent
+controller's conditions also apply to its actions. Expressions can contain
+up to ten terms. Earlier clients ignore layers that need the new conditions
+and keep the original order of the other layers.
+
+In source builds after Alpha 8, terms can also be grouped up to eight levels
+deep. For example, `q.is_moving && !(q.is_sprinting || q.is_swimming)`
+requires movement and excludes both sprinting and swimming. The converter
+keeps a single layer and playback clock. A positive `||`, a negated `&&`,
+an unsupported term or a contradiction skips the whole layer. On Alpha 8,
+write `q.is_moving && !q.is_sprinting && !q.is_swimming` instead.
 When the pack has no player script, conventional names such as
 `animation.player.walk` and `animation.player.idle` supply triggers.
 

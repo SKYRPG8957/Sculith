@@ -53,7 +53,8 @@ public final class PlayerAnimationsTest {
         int walking = PlayerAnimations.Trigger.MOVING.bit();
         int onFoot = walking | PlayerAnimations.Trigger.GROUNDED.bit();
         if (!gate.matches(onFoot) || gate.matches(walking)
-                || gate.matches(onFoot | PlayerAnimations.Trigger.SPRINTING.bit())) {
+                || gate.matches(onFoot | PlayerAnimations.Trigger.SPRINTING.bit())
+                || gate.matches(onFoot | PlayerAnimations.Trigger.SWIMMING.bit())) {
             throw new AssertionError("delivered player conditions");
         }
         var arm = new ModelPart(List.of(), Map.of());

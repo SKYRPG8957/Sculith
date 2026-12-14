@@ -33,7 +33,7 @@ engine.resource_pack.shared.encrypt=true
 engine.resource_pack.shared.java_pack="resource_packs/java.zip"
 ```
 
-**Java에만 배포할 때**는 위의 `java_pack` 한 줄만 사용하고 `source`, `mapping`,
+**Java에만 배포하려면 Alpha 8 이상을 사용하세요.** 위의 `java_pack`만 지정하고 `source`, `mapping`,
 `encrypt`는 생략합니다. Java 접속은 `java-enabled=true`로 켭니다.
 이 경우 Bedrock 팩은 새로 만들지 않으며 기존 수동 배포 설정도 유지합니다.
 Java 플레이어가 팩을 거절해도 입장을 허용하려면
@@ -41,7 +41,7 @@ Java 플레이어가 팩을 거절해도 입장을 허용하려면
 
 **두 에디션에서 서로 다른 팩을 쓸 때**는 첫 설정의 `source`와 위의 `java_pack`을
 함께 지정합니다. Bedrock 암호화는 이 경우에도 사용할 수 있습니다.
-Alpha 7에서 로컬 Java ZIP을 쓰려면 이 방식으로 설정하세요.
+Alpha 7에서는 로컬 Java ZIP을 쓸 때 두 설정이 모두 필요합니다.
 
 **웹에서 받을 때** 아래처럼 설정합니다. `engine.resource_pack.java.sha1`에 ZIP의
 SHA-1 값 40자리를 지정하고 파일을 교체할 때 함께 갱신하세요. Java 쪽 적용 의무는
@@ -79,9 +79,14 @@ engine.resource_pack.java.force=true
 Companion 0.2.2부터 `q.is_moving && !q.is_sprinting`처럼 여러 조건을 동시에
 검사합니다. 이 동작은 달리지 않고 이동할 때 재생됩니다. 이동, 질주, 웅크리기,
 수영, 활공, 수면, 아이템 사용, 탑승, 지면 접촉을 검사할 수 있습니다. 식 하나에
-`&&`로 연결한 조건을 최대 10개까지 쓸 수 있습니다. `||`, 괄호, 알 수 없는 쿼리나
-서로 모순되는 조건이 섞이면 그 동작은 건너뜁니다. 이전 Companion은 새 조건이
+조건을 최대 10개까지 쓸 수 있습니다. 이전 Companion은 새 조건이
 필요한 동작만 건너뜁니다.
+
+Alpha 8 이후 소스 빌드에서는 괄호를 8단계까지 중첩할 수 있습니다.
+`q.is_moving && !(q.is_sprinting || q.is_swimming)`은 이동 중에 질주와 수영을
+제외합니다. Alpha 8에서는 `q.is_moving && !q.is_sprinting && !q.is_swimming`으로
+씁니다. 하나 이상 참이면 되는 `A || B`나 `!(A && B)`, 알 수 없는 쿼리,
+서로 모순되는 조건이 섞이면 해당 동작 전체를 건너뜁니다.
 
 `"1.25"`처럼 따옴표를 쓴 숫자도 읽습니다.
 회전·이동·크기에 숫자 하나나 원소 하나짜리 배열을 쓰면 세 축에 같은 값을 적용합니다.

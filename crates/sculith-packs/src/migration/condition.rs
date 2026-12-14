@@ -2,6 +2,7 @@
 //! Unsupported terms invalidate the whole conjunction, including controller gates.
 
 const MAX_TERMS: usize = 10;
+const MAX_DEPTH: usize = 8;
 
 #[derive(Clone, Default)]
 pub(super) struct Condition(Vec<(&'static str, bool)>);
@@ -20,19 +21,64 @@ impl Condition {
         if value.len() > 256 || !value.is_ascii() {
             return None;
         }
-        let mut result = Self::default();
         let lower = value.trim().trim_end_matches(';').to_ascii_lowercase();
-        for (index, test) in lower.split("&&").enumerate() {
-            if index >= MAX_TERMS {
-                return None;
-            }
-            let test = test.trim();
-            if matches!(test, "1" | "1.0" | "true") {
-                continue;
-            }
-            result.insert(term(test)?)?;
+        let mut tail = lower.as_str();
+        let mut result = Self::default();
+        let mut remaining = MAX_TERMS;
+        result.group(&mut tail, false, 0, &mut remaining)?;
+        tail.is_empty().then_some(result)
+    }
+
+    // Each exported layer is a single set of required and excluded flags.
+    // A negated disjunction fits that format by excluding each term. A
+    // positive disjunction cannot be expanded into layers without changing
+    // playback when two alternatives are true at the same time.
+    fn group(
+        &mut self,
+        tail: &mut &str,
+        inverted: bool,
+        depth: usize,
+        remaining: &mut usize,
+    ) -> Option<()> {
+        if depth > MAX_DEPTH {
+            return None;
         }
-        Some(result)
+        loop {
+            let input = tail.trim_start();
+            let inner = input
+                .strip_prefix('(')
+                .map(|rest| (rest, inverted))
+                .or_else(|| {
+                    input
+                        .strip_prefix('!')?
+                        .trim_start()
+                        .strip_prefix('(')
+                        .map(|rest| (rest, !inverted))
+                });
+            if let Some((rest, negate)) = inner {
+                *tail = rest;
+                self.group(tail, negate, depth + 1, remaining)?;
+                *tail = tail.strip_prefix(')')?;
+            } else {
+                *remaining = remaining.checked_sub(1)?;
+                let end = input.find(['(', ')', '&', '|']).unwrap_or(input.len());
+                let (atom, rest) = input.split_at(end);
+                *tail = rest;
+                let atom = atom.trim_end();
+                if !matches!(
+                    (inverted, atom),
+                    (false, "1" | "1.0" | "true") | (true, "0" | "0.0" | "false")
+                ) {
+                    let (name, positive) = term(atom)?;
+                    self.insert((name, positive != inverted))?;
+                }
+            }
+            *tail = tail.trim_start();
+            let Some(next) = tail.strip_prefix(if inverted { "||" } else { "&&" }) else {
+                return Some(());
+            };
+            *tail = next;
+        }
     }
 
     fn insert(&mut self, (name, positive): (&'static str, bool)) -> Option<()> {
@@ -123,9 +169,44 @@ mod tests {
     use super::Condition;
 
     #[test]
+    fn grouped_guards_preserve_every_required_and_excluded_query() -> Result<(), &'static str> {
+        let gate = Condition::parse(
+            " ( q.is_moving && (q.is_on_ground) ) && ! (q.is_sprinting || q.is_swimming); ",
+        )
+        .ok_or("missing grouped gate")?;
+        assert_eq!(gate.terms(true), ["moving", "grounded"]);
+        assert_eq!(gate.terms(false), ["sprinting", "swimming"]);
+        let airborne =
+            Condition::parse("!(query.is_on_ground == 1)").ok_or("missing negated comparison")?;
+        assert_eq!(airborne.simple(), Some("airborne"));
+        let moving = Condition::parse("!(!q.is_moving || false)").ok_or("failed to negate")?;
+        assert_eq!(moving.simple(), Some("moving"));
+        let nested = format!(
+            "{}q.is_moving{}",
+            "(".repeat(super::MAX_DEPTH),
+            ")".repeat(super::MAX_DEPTH)
+        );
+        assert!(Condition::parse(&nested).is_some());
+        assert!(Condition::parse(&format!("({nested})")).is_none());
+        let repeated = ["q.is_moving"; 6].join(" && ");
+        assert!(Condition::parse(&format!("({repeated}) && ({repeated})")).is_none());
+        Ok(())
+    }
+
+    #[test]
     fn skip_the_whole_rule_outside_query_and_size_limits() {
         for expr in [
             "q.is_moving || q.is_sneaking",
+            "(q.is_moving) || (q.is_sneaking)",
+            "q.is_moving && (q.is_sprinting || q.is_swimming)",
+            "!(q.is_moving && q.is_sneaking)",
+            "!(q.is_sprinting || variable.unhandled)",
+            "q.is_moving && !(q.is_moving || q.is_swimming)",
+            "q.is_moving && ()",
+            "(q.is_moving && q.is_sprinting",
+            "q.is_moving) && (q.is_sprinting",
+            "(q.is_moving) q.is_on_ground",
+            "q.is_moving && (!q.is_sprinting); return true",
             "q.is_moving && ",
             "q.is_moving && q.is_ moving",
             "q.is_moving && !q.is_moving",
