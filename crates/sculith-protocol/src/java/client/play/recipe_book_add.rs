@@ -498,7 +498,7 @@ impl ClientPacket for SelectedBook<'_> {
         write: impl Write,
         version: &JavaMinecraftVersion,
     ) -> Result<(), WritingError> {
-        self.packet.write_book(write, version, &self.winter)
+        self.packet.write_book(write, *version, &self.winter)
     }
 }
 
@@ -508,7 +508,7 @@ impl ClientPacket for CRecipeBookAdd<'_> {
         write: impl Write,
         version: &JavaMinecraftVersion,
     ) -> Result<(), WritingError> {
-        self.write_book(write, version, &[true; WINTER_COUNT])
+        self.write_book(write, *version, &[true; WINTER_COUNT])
     }
 }
 
@@ -537,10 +537,10 @@ impl<'a> CRecipeBookAdd<'a> {
     fn write_book(
         &self,
         write: impl Write,
-        version: &JavaMinecraftVersion,
+        version: JavaMinecraftVersion,
         winter: &[bool; WINTER_COUNT],
     ) -> Result<(), WritingError> {
-        let winter = if *version == JavaMinecraftVersion::V_26_4 {
+        let winter = if version == JavaMinecraftVersion::V_26_4 {
             winter
         } else {
             &[false; WINTER_COUNT]
@@ -612,7 +612,7 @@ impl<'a> CRecipeBookAdd<'a> {
             let written = write_entry(
                 &mut write,
                 display_id,
-                *version,
+                version,
                 group_id,
                 flags,
                 crafting_table,
@@ -658,7 +658,7 @@ impl<'a> CRecipeBookAdd<'a> {
             write_entry(
                 &mut write,
                 display_id,
-                *version,
+                version,
                 group_id,
                 flags,
                 crafting_table,
@@ -695,7 +695,7 @@ impl<'a> CRecipeBookAdd<'a> {
                     write_dynamic_crafting_entry(
                         &mut write,
                         display_id,
-                        *version,
+                        version,
                         group_id,
                         flags,
                         crafting_table,
@@ -745,7 +745,7 @@ impl<'a> CRecipeBookAdd<'a> {
                     write_dynamic_cooking_entry(
                         &mut write,
                         display_id,
-                        *version,
+                        version,
                         group_id,
                         flags,
                         station,

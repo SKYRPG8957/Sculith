@@ -37,7 +37,13 @@ fn enabled(
     };
     let input = Item::from_registry_key(source)?;
     let output = Item::from_registry_key(result)?;
-    (provider.item_enabled(input) && provider.item_enabled(output)).then_some((source, output))
+    if !provider.item_enabled(input) || !provider.item_enabled(output) {
+        return None;
+    }
+    // Bedrock calls the full Java snow_block "snow". Use the registered
+    // ingredient name on the wire, just as we do for its result.
+    let mapping = JavaToBedrockItemMapping::from_java_item_id(input.id)?;
+    Some((mapping.bedrock_item.registry_key, output))
 }
 
 pub(super) fn append(provider: &dyn RecipeProvider, recipes: &mut Vec<BedrockRecipe>) {
@@ -159,6 +165,28 @@ mod tests {
         fn get_dynamic_recipes(&self) -> Vec<DynamicRecipe> {
             Vec::new()
         }
+    }
+
+    #[test]
+    fn snow_bricks_require_full_blocks_in_the_bedrock_registry() {
+        let manager = RecipeManager::new();
+        let current = super::super::crafting_data(&manager, false);
+        let snow = current.recipes.iter().find_map(|recipe| match recipe {
+            BedrockRecipe::Shaped(recipe) if recipe.recipe_id == "minecraft:snow_bricks" => {
+                Some(recipe.input.clone())
+            }
+            _ => None,
+        });
+        assert_eq!(
+            snow,
+            Some(vec![
+                ItemDescriptorCount::item(
+                    "minecraft:snow".into(),
+                    32767
+                );
+                4
+            ])
+        );
     }
 
     #[test]

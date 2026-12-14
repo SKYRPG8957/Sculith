@@ -81,7 +81,7 @@ func run() error {
 			"--eat-deny": "EatDenyNative", "--eat-allow": "EatAllowNative",
 			"--close-inventory": "CloseNative", "--close-mutate": "CloseMutNative",
 			"--drag-allow": "DragNativeAllow", "--drag-veto": "DragNativeVeto", "--drag-edit": "DragNativeEdit",
-			"--craft-allow": "CraftReference", "--craft-veto": "CraftVeto", "--craft-prep-veto": "CraftPrepVeto", "--craft-edit": "CraftEdit", "--craft-table": "CraftTable",
+			"--craft-allow": "CraftReference", "--craft-veto": "CraftVeto", "--craft-prep-veto": "CraftPrepVeto", "--craft-edit": "CraftEdit", "--craft-table": "CraftTable", "--craft-slab": "CraftSlab", "--craft-snow": "CraftSnow",
 			"--storage-inventory":  "StoreNative",
 			"--storage-click-deny": "StoreClickDeny", "--storage-mutate": "StoreMutNative", "--storage-drop-deny": "StoreDropDeny",
 			"--storage-race": "RaceChestBed",
@@ -182,7 +182,7 @@ func run() error {
 			return checkStorageInventory(&inventory, os.Args[2])
 		case "--drag-allow", "--drag-veto", "--drag-edit":
 			return checkCursorDrag(&inventory, os.Args[2])
-		case "--craft-allow", "--craft-veto", "--craft-prep-veto", "--craft-edit", "--craft-table":
+		case "--craft-allow", "--craft-veto", "--craft-prep-veto", "--craft-edit", "--craft-table", "--craft-slab", "--craft-snow":
 			return checkManualCraft(&inventory, os.Args[2])
 		}
 	}

@@ -46,11 +46,12 @@ const NATIVE_BEDROCK_TAGS: &[&str] = &[
 /// client and the server's runtime recipes without reassigning their IDs.
 pub fn crafting_data(manager: &crate::server::RecipeManager, legacy: bool) -> CCraftingData {
     let mut recipes = Vec::new();
-    let mut potion_mixes = Vec::new();
-    if !legacy {
+    let potion_mixes = if legacy {
+        Vec::new()
+    } else {
         winter::append(manager, &mut recipes);
-        potion_mixes = winter::potions(manager);
-    }
+        winter::potions(manager)
+    };
     append_dynamic(manager, &mut recipes);
     CCraftingData {
         legacy,

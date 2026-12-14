@@ -2,10 +2,12 @@
 import argparse
 from contextlib import ExitStack
 import json
+import re
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
+from inventory_requests import native
 from java_native import setup
 from prepare_flat import command, running, wait
 from shared_resources import ROOT, free_port
@@ -30,6 +32,33 @@ def verify_blocks(log, blocks, protocol):
     if errors:
         raise RuntimeError(f"wrong block views in {log.name}: {errors}")
     print(f"WINTER_VIEW_PASS protocol={protocol} log={log.name} hands=2 drops=6 blocks={len(blocks)}")
+
+
+def check_drops(service, log, blocks):
+    start = log.stat().st_size
+    expected = []
+    tool = "minecraft:diamond_pickaxe"
+    for index, (name, _) in enumerate(blocks):
+        pos = f"{2 + index % 5} -61 {9 + index // 5}"
+        command(service, f"setblock {pos} minecraft:{name}")
+        command(service, f"loot spawn {pos} mine {pos} {tool}")
+        expected.append((name, 0 if name == "brittle_ice" else 1))
+        if name.endswith("_slab"):
+            command(service, f"setblock {pos} minecraft:{name}[type=double]")
+            command(service, f"loot spawn {pos} mine {pos} {tool}")
+            expected.append((name, 2))
+        elif name == "brittle_ice":
+            silk = tool + "[minecraft:enchantments={silk_touch:1}]"
+            command(service, f"loot spawn {pos} mine {pos} {silk}")
+            expected.append((name, 1))
+    command(service, "save-all flush")
+    wait(service, log, "Saved the game", start, 60)
+    lines = log.read_bytes()[start:].decode(errors="replace")
+    found = [(name, int(count)) for count, name in re.findall(
+        r"Dropped (\d+) .*?from loot table minecraft:blocks/(\w+)", lines)]
+    if found != expected:
+        raise RuntimeError(f"expected {expected}, got {found}")
+    print(f"WINTER_DROPS_PASS blocks={len(blocks)} checks={len(found)}")
 
 
 def check(root, server, probes):
@@ -71,6 +100,13 @@ def check(root, server, probes):
 
         try:
             command(service, "time set midnight")
+            command(service, "defaultgamemode survival")
+            native(service, port, root, dict(probes)[2259].resolve(),
+                   "--craft-slab", "CraftSlab", [("calcite", 4)],
+                   setup=("setblock 3 -60 0 minecraft:crafting_table\n",))
+            native(service, port, root, dict(probes)[2259].resolve(),
+                   "--craft-snow", "CraftSnow", [("snow_block", 5)])
+            print("WINTER_CRAFT_PASS protocol=2259 calcite=3 slabs=6 snow=4 bricks=4")
             command(service, "defaultgamemode creative")
             live = pair("live")
             command(service, "tp @a 0 -60 0")
@@ -92,6 +128,7 @@ def check(root, server, probes):
                       if line.startswith("WINTER_ACTOR ")]
             if len(actors) != 4 or len({line.split()[1] for line in actors}) != 1:
                 raise RuntimeError(f"observers did not see one shared actor: {actors}")
+            check_drops(service, root / "server.log", blocks)
             for index, (name, data) in enumerate(blocks):
                 x, z = 2 + index % 5, 2 + index // 5
                 command(service, f"setblock {x} -61 {z} minecraft:{name}")

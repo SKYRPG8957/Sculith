@@ -31,12 +31,18 @@ func checkWinterViews(c *minecraft.Conn) error {
 	hands := map[byte]string{protocol.WindowIDInventory: drops[2], protocol.WindowIDOffHand: drops[3]}
 	var runtimeID uint64
 	var slab, control uint32
+	var catalog bool
 	for n := 0; n < 8192; n++ {
 		pk, err := c.ReadPacket()
 		if err != nil {
 			return fmt.Errorf("winter actor=%d missing hands=%v drops=%v: %w", runtimeID, hands, drops, err)
 		}
 		switch v := pk.(type) {
+		case *packet.CraftingData:
+			if err := checkWinterRecipes(v, byID, legacy); err != nil {
+				return err
+			}
+			catalog = true
 		case *packet.AddActor:
 			if v.EntityType != "minecraft:frostbite" && v.EntityType != "minecraft:zombie" {
 				continue
@@ -74,7 +80,7 @@ func checkWinterViews(c *minecraft.Conn) error {
 			}
 			delete(drops, stack.Count)
 		}
-		if len(hands) == 0 && len(drops) == 0 {
+		if catalog && len(hands) == 0 && len(drops) == 0 {
 			if control == 0 || slab == 0 || (slab == control) != legacy {
 				return fmt.Errorf("slab state %d, stone brick slab control %d", slab, control)
 			}
@@ -111,4 +117,51 @@ func checkWinterBlocks(c *minecraft.Conn) error {
 		}
 	}
 	return fmt.Errorf("winter block packet budget exhausted")
+}
+
+// Verify actual recipe outputs after the client's item registry is installed.
+// Unlike inventory entries, the common recipe list is already byte-encoded.
+func checkWinterRecipes(data *packet.CraftingData, byID map[int32]string, legacy bool) error {
+	want := [3]int{1240, 2099, 216}
+	state := uint32(418442961)
+	if legacy {
+		want = [3]int{1219, 2068, 210}
+		state = 2498125071
+	}
+	got := [3]int{len(data.ShapedRecipes), len(data.ShapelessRecipes), len(data.PotionRecipes)}
+	if want != got || !data.ClearRecipes {
+		return fmt.Errorf("recipe counts %v, want %v, replace=%v", got, want, data.ClearRecipes)
+	}
+	var scaffold, shaped, cut bool
+	for _, r := range data.ShapedRecipes {
+		switch r.RecipeID {
+		case "minecraft:scaffolding":
+			scaffold = len(r.Output) == 1 && uint32(r.Output[0].BlockRuntimeID) == state
+		case "minecraft:calcite_slab":
+			shaped = len(r.Output) == 1 && r.Output[0].Count == 6 && byID[r.Output[0].NetworkID] == "minecraft:calcite_slab"
+		}
+	}
+	for _, r := range data.ShapelessRecipes {
+		if r.RecipeID == "minecraft:stonecutter_calcite_slab_from_calcite" {
+			cut = r.Block == "stonecutter" && len(r.Output) == 1 && r.Output[0].Count == 2 && byID[r.Output[0].NetworkID] == "minecraft:calcite_slab"
+		}
+	}
+	mixes := make(map[[2]int32]bool)
+	for _, r := range data.PotionRecipes {
+		if r.OutputPotionMetadata != 47 && r.OutputPotionMetadata != 48 {
+			continue
+		}
+		source, item := int32(4), "minecraft:ice_ball"
+		if r.OutputPotionMetadata == 48 {
+			source, item = 47, "minecraft:redstone"
+		}
+		if r.InputPotionMetadata != source || byID[r.ReagentItemID] != item || r.OutputPotionID != r.InputPotionID {
+			return fmt.Errorf("unexpected freezing mix %+v", r)
+		}
+		mixes[[2]int32{r.InputPotionID, r.OutputPotionMetadata}] = true
+	}
+	if !scaffold || shaped == legacy || cut == legacy || (legacy && len(mixes) != 0) || (!legacy && len(mixes) != 6) {
+		return fmt.Errorf("protocol %d scaffolding=%v slab=%v cut=%v freezing=%d", protocol.CurrentProtocol, scaffold, shaped, cut, len(mixes))
+	}
+	return nil
 }

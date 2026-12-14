@@ -18,6 +18,14 @@ func checkManualCraft(c *inventoryClient, mode string) error {
 		recipeName, ingredient, output = "minecraft:Chest_recipeId", "minecraft:oak_planks", "minecraft:chest"
 		grid, seed = []byte{32, 33, 34, 35, 37, 38, 39, 40}, 9
 	}
+	if mode == "--craft-slab" {
+		recipeName, ingredient, output = "minecraft:calcite_slab", "minecraft:calcite", "minecraft:calcite_slab"
+		grid, seed = []byte{32, 33, 34}, 4
+	}
+	if mode == "--craft-snow" {
+		recipeName, ingredient, output = "minecraft:snow_bricks", "minecraft:snow", "minecraft:snow_bricks"
+		grid, seed = []byte{28, 29, 30, 31}, 5
+	}
 	items := make(map[string]int32)
 	for _, item := range c.GameData().Items {
 		items[item.Name] = int32(item.RuntimeID)
@@ -41,7 +49,21 @@ func checkManualCraft(c *inventoryClient, mode string) error {
 	if p.items[0].Stack.NetworkID != items[ingredient] || recipe.Output[0].NetworkID != items[output] {
 		return fmt.Errorf("unexpected recipe output or seed item")
 	}
-	if mode == "--craft-table" {
+	if mode == "--craft-snow" {
+		if recipe.Output[0].Count != 4 || len(recipe.Input) != 4 {
+			return fmt.Errorf("four snow blocks should produce four bricks")
+		}
+		for _, cell := range recipe.Input {
+			material, ok := cell.Descriptor.(*protocol.DefaultItemDescriptor)
+			if !ok || material.Name != ingredient || cell.Count != 1 {
+				return fmt.Errorf("expected the full Bedrock snow block, got %+v", cell.Descriptor)
+			}
+		}
+	}
+	if mode == "--craft-slab" && recipe.Output[0].Count != 6 {
+		return fmt.Errorf("three calcite should produce six slabs, got %d", recipe.Output[0].Count)
+	}
+	if mode == "--craft-table" || mode == "--craft-slab" {
 		if err := openCraftingTable(&p); err != nil {
 			return err
 		}
@@ -105,7 +127,7 @@ func checkManualCraft(c *inventoryClient, mode string) error {
 	take.Source = protocol.StackRequestSlotInfo{Container: protocol.FullContainerName{ContainerID: protocol.ContainerCreatedOutput}, Slot: 50, StackNetworkID: -3}
 	actions = append(actions, take)
 	p.id = -2
-	accepted := mode == "--craft-allow" || mode == "--craft-table"
+	accepted := mode == "--craft-allow" || mode == "--craft-table" || mode == "--craft-slab" || mode == "--craft-snow"
 	p.expected[0], p.expected[1] = items[ingredient], items[output]
 	counts := map[int]uint16{0: 1}
 	var gridCount uint16

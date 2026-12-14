@@ -819,7 +819,7 @@ mod tests {
 
     #[test]
     fn crafting_result_uses_the_viewers_scaffolding_state() -> std::io::Result<()> {
-        for (legacy, state) in [(true, 2_498_125_071_u32), (false, 418_442_961)] {
+        for (legacy, state) in [(true, 2_498_125_071u32), (false, 418_442_961)] {
             let packet = CCraftingData {
                 legacy,
                 recipes: Vec::new(),
