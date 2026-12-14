@@ -77,13 +77,8 @@ fn append(out: &mut Rules, state: &Value, trigger: &'static str) -> Option<()> {
     };
     for action in actions.as_array()? {
         let (alias, condition) = player::action(action)?;
-        let condition = condition?;
-        let rule = match (trigger, condition) {
-            ("always", other) | (other, "always") => other,
-            (left, right) if left == right => left,
-            _ => return None,
-        };
-        if alias.len() > 192 || out.len() >= 64 || out.iter().any(|(name, _)| name == alias) {
+        let rule = player::combined(trigger, condition?)?;
+        if alias.len() > 192 || out.len() >= 64 {
             return None;
         }
         out.push((alias.to_owned(), rule));

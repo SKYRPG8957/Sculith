@@ -355,6 +355,57 @@ fn automatic_migration_is_identical_for_a_directory_and_mcpack() -> Result<()> {
 }
 
 #[test]
+fn player_controllers_keep_reused_actions_and_simple_outer_conditions() -> Result<()> {
+    let (_dir, root) = fixture()?;
+    fs::create_dir(root.join("entity"))?;
+    fs::create_dir(root.join("animation_controllers"))?;
+    fs::write(
+        root.join("entity/player.entity.json"),
+        serde_json::to_vec(&json!({
+            "minecraft:client_entity":{"description":{
+                "identifier":"minecraft:player",
+                "animations":{"stance":"controller.animation.stance","pose":"controller.animation.pose",
+                    "arm":"animation.player.walk","face":"animation.sculith.wave"},
+                "scripts":{"animate":["stance",{"pose":"Q.IS_SNEAKING == 1.0;"},{"face":"q.is_swimming && q.is_sprinting"}]}
+            }}
+        }))?,
+    )?;
+    fs::write(
+        root.join("animation_controllers/poses.json"),
+        serde_json::to_vec(&json!({
+            "animation_controllers":{
+                "controller.animation.stance":{"states":{
+                    "default":{"animations":["arm"],"transitions":[{"jump":"q.is_on_ground == 0"}]},
+                    "jump":{"animations":["face","arm"],"transitions":[{"default":"query.is_on_ground == true"}]}
+                }},
+                "controller.animation.pose":{"states":{"default":{"animations":["face"]}}}
+            }
+        }))?,
+    )?;
+    let bundle = source(&root)?.compile()?;
+    let data: Value = serde_json::from_slice(&member(
+        &bundle.java,
+        "assets/sculith/player_animations.json",
+    )?)?;
+    let clips = data["clips"].as_array().context("missing exported clips")?;
+    let actions: Vec<_> = clips
+        .iter()
+        .map(|clip| (&clip["id"], &clip["condition"]))
+        .collect();
+    assert_eq!(
+        serde_json::to_value(actions)?,
+        json!([
+            ["animation.player.walk", "grounded"],
+            ["animation.sculith.wave", "airborne"],
+            ["animation.player.walk", "airborne"],
+            ["animation.sculith.wave", "crouching"]
+        ])
+    );
+    assert_eq!(bundle.report.animations.skipped.len(), 1);
+    Ok(())
+}
+
+#[test]
 fn player_layers_follow_the_script_even_when_ids_or_files_sort_differently() -> Result<()> {
     let (_dir, root) = fixture()?;
     fs::create_dir(root.join("entity"))?;
@@ -447,6 +498,64 @@ fn player_tracks_accept_numeric_literals_but_never_run_expressions() -> Result<(
         animation
     );
     assert_eq!(fs::read(&source_file)?, animation);
+    Ok(())
+}
+
+#[test]
+fn player_steps_apply_at_the_key_without_changing_the_companion_format() -> Result<()> {
+    let (_dir, root) = fixture()?;
+    let src = serde_json::to_vec(&json!({"animations": {
+        "animation.player.walk": {
+            "loop": true, "blend_weight": "1.0", "loop_delay": 0, "start_delay": "0",
+            "bones": {"head": {
+                "rotation": {"0":0, "0.5":{"pre":[15],"post":[30,0,0]}, "1":[0]},
+                "position": "-1.5",
+                "scale": {"0.5":{"pre":"1","post":[2],"lerp_mode":"linear"}, "1":1}
+            }}
+        },
+        "animation.player.idle": {"bones":{"body":{"position":{"0":{"pre":"q.foo","post":2}}}}},
+        "animation.player.attack": {"bones":{"head":{"rotation":[1,2]}}},
+        "animation.player.swim": {"blend_weight":0.5,"bones":{"head":{"rotation":[1]}}},
+        "animation.player.glide": {"bones":{"head":{"scale":{"0":1,"0.0":2}}}},
+        "animation.player.ride": {"bones":{"head":{"rotation":{"1":{"post":[1],"lerp_mode":"catmullrom"}}}}}
+    }}))?;
+    fs::write(root.join("animations/player.animation.json"), &src)?;
+    let bundle = source(&root)?.compile()?;
+    assert_eq!(
+        bundle.report.animations.player_clips,
+        ["animation.player.walk"]
+    );
+    assert_eq!(bundle.report.animations.skipped.len(), 5);
+    let player: Value = serde_json::from_slice(&member(
+        &bundle.java,
+        "assets/sculith/player_animations.json",
+    )?)?;
+    assert_eq!(player["version"], 1);
+    let channels = &player["clips"][0]["channels"];
+    let rotation: Vec<[f32; 4]> = serde_json::from_value(channels[0]["keys"].clone())?;
+    assert_eq!(
+        rotation,
+        [
+            [0.0, 0.0, 0.0, 0.0],
+            [0.5f32.next_down(), 15.0, 15.0, 15.0],
+            [0.5, 30.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0, 0.0]
+        ]
+    );
+    assert_eq!(channels[1]["keys"], json!([[0.0, -1.5, -1.5, -1.5]]));
+    let scales: Vec<[f32; 4]> = serde_json::from_value(channels[2]["keys"].clone())?;
+    assert_eq!(
+        scales,
+        [
+            [0.5f32.next_down(), 1.0, 1.0, 1.0],
+            [0.5, 2.0, 2.0, 2.0],
+            [1.0, 1.0, 1.0, 1.0]
+        ]
+    );
+    assert_eq!(
+        member(&bundle.bedrock, "animations/player.animation.json")?,
+        src
+    );
     Ok(())
 }
 

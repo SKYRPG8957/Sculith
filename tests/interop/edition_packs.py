@@ -55,7 +55,9 @@ def add_layers(pack):
         }},
     }))
     layers = {
-        "animation.z.base": {"loop": True, "bones": {"rightArm": {"rotation": ["15", 0, 0]}}},
+        "animation.z.base": {"loop": True, "blend_weight": "1.0", "bones": {"rightArm": {"rotation": {
+            "0": ["15", 0, 0], "0.5": {"pre": [15, 0, 0], "post": [33, 0, 0]}, "1": [51, 0, 0],
+        }}}},
         "animation.a.replace": {"loop": True, "override_previous_animation": True,
                                 "bones": {"rightArm": {"rotation": [75, 0, 0]}}},
     }
@@ -86,6 +88,9 @@ def check_java(port, protocol, mode, png, exact, external, export):
                 if mode == "layers":
                     assert [(c["condition"], c["replace"], c["channels"][0]["keys"][0][1])
                             for c in tracks] == [("moving", False, 15), ("always", True, 75), ("swimming", False, 15)]
+                    keys = tracks[0]["channels"][0]["keys"]
+                    assert [row[1] for row in keys] == [15, 15, 33, 51]
+                    assert 0.49999 < keys[1][0] < keys[2][0] == 0.5
                 else:
                     assert len(tracks) == 1
                 if export:

@@ -26,6 +26,13 @@ public final class PlayerAnimationsTest {
             channel.sample(arm, 0f, layer.replace());
             near(arm.xRot, -(float) Math.toRadians(expected[i]));
         }
+        var step = sequence.getFirst().channels().getFirst();
+        step.sample(arm, Math.nextDown(0.5f), true);
+        near(arm.xRot, -(float) Math.toRadians(15));
+        step.sample(arm, 0.5f, true);
+        near(arm.xRot, -(float) Math.toRadians(33));
+        step.sample(arm, 0.75f, true);
+        near(arm.xRot, -(float) Math.toRadians(42));
         System.out.println("PASS Companion script order / override / repeated clip");
     }
 

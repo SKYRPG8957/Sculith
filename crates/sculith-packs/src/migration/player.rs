@@ -43,37 +43,61 @@ pub(super) fn condition(value: &str) -> Option<&'static str> {
         .trim_end_matches(';')
         .split_ascii_whitespace()
         .collect();
-    let key = compact.as_str();
-    Some(
-        match key
-            .strip_prefix("query.")
-            .or_else(|| key.strip_prefix("q."))
-            .unwrap_or(key)
-        {
-            "1" | "1.0" | "true" => "always",
-            "is_moving"
-            | "ground_speed>0"
+    let lower = compact.to_ascii_lowercase();
+    let key = lower.as_str();
+    if matches!(key, "1" | "1.0" | "true") {
+        return Some("always");
+    }
+    let (key, negative) = key
+        .strip_prefix('!')
+        .map_or((key, false), |rest| (rest, true));
+    let key = key
+        .strip_prefix("query.")
+        .or_else(|| key.strip_prefix("q."))
+        .unwrap_or(key);
+    if !negative {
+        match key {
+            "ground_speed>0"
             | "ground_speed>0.0"
             | "modified_move_speed>0"
-            | "modified_move_speed>0.0" => "moving",
+            | "modified_move_speed>0.0" => return Some("moving"),
             "ground_speed==0"
             | "ground_speed==0.0"
             | "modified_move_speed==0"
-            | "modified_move_speed==0.0"
-            | "!query.is_moving"
-            | "!q.is_moving" => "idle",
-            "is_sprinting" => "sprinting",
-            "is_sneaking" => "crouching",
-            "is_swimming" => "swimming",
-            "is_gliding" => "gliding",
-            "is_sleeping" => "sleeping",
-            "is_using_item" => "using",
-            "is_on_ground" => "grounded",
-            "!query.is_on_ground" | "!q.is_on_ground" => "airborne",
-            "is_riding" => "riding",
-            _ => return None,
-        },
-    )
+            | "modified_move_speed==0.0" => return Some("idle"),
+            _ => {}
+        }
+    }
+    // Accept comparisons only for known boolean queries. Do not evaluate
+    // Molang expressions or convert a partial predicate to an unconditional one.
+    let (query, inverted) = match key.split_once("==") {
+        None => (key, negative),
+        Some((query, "1" | "1.0" | "true")) => (query, negative),
+        Some((query, "0" | "0.0" | "false")) => (query, !negative),
+        _ => return None,
+    };
+    Some(match (query, inverted) {
+        ("is_moving", true) => "idle",
+        ("is_on_ground", true) => "airborne",
+        ("is_moving", false) => "moving",
+        ("is_on_ground", false) => "grounded",
+        ("is_sprinting", false) => "sprinting",
+        ("is_sneaking", false) => "crouching",
+        ("is_swimming", false) => "swimming",
+        ("is_gliding", false) => "gliding",
+        ("is_sleeping", false) => "sleeping",
+        ("is_using_item", false) => "using",
+        ("is_riding", false) => "riding",
+        _ => return None,
+    })
+}
+
+pub(super) fn combined(left: &'static str, right: &'static str) -> Option<&'static str> {
+    match (left, right) {
+        ("always", other) | (other, "always") => Some(other),
+        (a, b) if a == b => Some(a),
+        _ => None,
+    }
 }
 
 fn inferred_condition(id: &str) -> Option<&'static str> {
@@ -194,7 +218,7 @@ fn player_bindings(
             report.skip(alias, "unsupported Molang condition");
             continue;
         };
-        if id.starts_with("controller.animation.") && trigger == "always" {
+        if id.starts_with("controller.animation.") {
             if controllers.is_none() {
                 controllers = Some(Controllers::read(root, report)?);
             }
@@ -211,6 +235,10 @@ fn player_bindings(
                     .filter(|clip| clip.starts_with("animation.") && clip.len() <= 192)
                 else {
                     report.skip(name, "unknown animation or nested controller");
+                    continue;
+                };
+                let Some(condition) = combined(trigger, condition) else {
+                    report.skip(name, "multiple simultaneous animation conditions");
                     continue;
                 };
                 bindings.add(clip, condition)?;
@@ -247,55 +275,73 @@ fn number(value: &Value, limit: f32) -> Option<f32> {
 }
 
 fn keyframe(time: f32, value: &Value, scale: bool) -> Option<[f32; 4]> {
-    if !(0.0..=MAX_LENGTH).contains(&time) {
-        return None;
-    }
-    let v = if value.is_object() {
-        if value.get("lerp_mode").is_some_and(|m| m != "linear")
-            || value.get("pre").is_some_and(|pre| pre != &value["post"])
-        {
-            return None;
-        }
-        &value["post"]
-    } else {
-        value
-    };
-    if scale && !v.is_array() {
-        let n = number(v, 16.0)?;
-        return Some([time, n, n, n]);
-    }
-    let [x, y, z] = v.as_array()?.as_slice() else {
-        return None;
-    };
     let limit = if scale { 16.0 } else { 3600.0 };
-    Some([
-        time,
-        number(x, limit)?,
-        number(y, limit)?,
-        number(z, limit)?,
-    ])
+    let axes = match value {
+        Value::Array(items) => items.as_slice(),
+        scalar => std::slice::from_ref(scalar),
+    };
+    match axes {
+        [uniform] => {
+            let v = number(uniform, limit)?;
+            Some([time, v, v, v])
+        }
+        [x, y, z] => Some([
+            time,
+            number(x, limit)?,
+            number(y, limit)?,
+            number(z, limit)?,
+        ]),
+        _ => None,
+    }
 }
 
 fn frames(values: &Value, scale: bool, remaining: usize) -> Option<Vec<[f32; 4]>> {
     if remaining == 0 {
         return None;
     }
-    if let Some(map) = values.as_object() {
-        if map.is_empty() || map.len() > remaining {
-            return None;
-        }
-        let mut keys = Vec::with_capacity(map.len());
-        for (t, v) in map {
-            keys.push(keyframe(t.parse().ok()?, v, scale)?);
-        }
-        keys.sort_by(|a, b| a[0].total_cmp(&b[0]));
-        if keys.windows(2).any(|pair| pair[0][0] >= pair[1][0]) {
-            return None;
-        }
-        Some(keys)
-    } else {
-        Some(vec![keyframe(0.0, values, scale)?])
+    let Some(map) = values.as_object() else {
+        return Some(vec![keyframe(0.0, values, scale)?]);
+    };
+    if map.is_empty() || map.len() > remaining {
+        return None;
     }
+    let mut sorted = Vec::with_capacity(map.len());
+    for (t, value) in map {
+        let time = t.parse::<f32>().ok()?;
+        if !(0.0..=MAX_LENGTH).contains(&time) {
+            return None;
+        }
+        sorted.push((time, value));
+    }
+    sorted.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut keys = Vec::<[f32; 4]>::with_capacity(map.len());
+    for (time, value) in sorted {
+        if keys.last().is_some_and(|key| key[0] >= time)
+            || value.get("lerp_mode").is_some_and(|mode| mode != "linear")
+        {
+            return None;
+        }
+        let post = keyframe(time, value.get("post").unwrap_or(value), scale)?;
+        if let Some(before) = value.get("pre") {
+            let mut pre = keyframe(time, before, scale)?;
+            // Companion samples f32 seconds. The instant just before the key
+            // and the key itself have no representable time between them.
+            let prior = time.next_down();
+            if pre != post && prior >= 0.0 && keys.last().is_none_or(|key| key[0] < prior) {
+                if keys.len() + 2 > remaining {
+                    return None;
+                }
+                pre[0] = prior;
+                keys.push(pre);
+            }
+        }
+        if keys.len() >= remaining {
+            return None;
+        }
+        keys.push(post);
+    }
+    Some(keys)
 }
 
 fn clip<'a>(id: &'a str, data: &Value, condition: &'static str, budget: usize) -> Option<Clip<'a>> {
@@ -306,9 +352,16 @@ fn clip<'a>(id: &'a str, data: &Value, condition: &'static str, budget: usize) -
         _ => return None,
     };
     if data.get("anim_time_update").is_some()
-        || data.get("blend_weight").is_some()
-        || data.get("start_delay").is_some()
-        || data.get("loop_delay").is_some()
+        || [
+            ("blend_weight", 1.0),
+            ("start_delay", 0.0),
+            ("loop_delay", 0.0),
+        ]
+        .iter()
+        .any(|(key, default)| {
+            data.get(*key)
+                .is_some_and(|v| number(v, 1.0) != Some(*default))
+        })
     {
         return None;
     }
@@ -456,4 +509,25 @@ pub(super) fn convert(root: &Path, output: &Path, report: &mut AnimationReport) 
         fs::write(destination, bytes)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::frames;
+    use serde_json::json;
+
+    #[test]
+    fn discontinuities_count_towards_the_shared_keyframe_limit() {
+        let data = json!({"0":1,"0.5":{"pre":1,"post":2},"1":1});
+        assert!(frames(&data, true, 3).is_none());
+        assert_eq!(frames(&data, true, 4).map(|keys| keys.len()), Some(4));
+        let start = json!({"0":{"pre":3,"post":1},"1":{"pre":[2],"post":2}});
+        assert_eq!(
+            frames(&start, true, 2),
+            Some(vec![[0.0, 1.0, 1.0, 1.0], [1.0, 2.0, 2.0, 2.0]])
+        );
+        let t = 1.0f32.next_down().to_string();
+        let adjacent = json!({ (t):1, "1":{"pre":2,"post":3} });
+        assert_eq!(frames(&adjacent, true, 2).map(|keys| keys.len()), Some(2));
+    }
 }

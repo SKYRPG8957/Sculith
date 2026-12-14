@@ -76,8 +76,13 @@ conversion and records the conflict. Bedrock JSON can contain `//` and
 Tracks come from `animations/` and `animation_controllers/`. The compiler
 converts linear numeric rotation, position
 and scale tracks on the head, torso, arms and legs. Quoted numbers such as
-`"1.25"` work too. Layers follow `scripts.animate` in order, including repeated
-references to a clip with different conditions. Direct scripts can
+`"1.25"` work too. A number or a one-element array applies to all
+three axes. A discontinuous key interpolates towards `pre` and switches to
+`post` at the given time. It can consume two of the 4,096 output keys.
+Layers follow the order in `scripts.animate` and each controller, including
+repeated references to a clip with different conditions. A check such as
+`q.is_on_ground == 0` selects airborne players. The compiler skips a layer
+when it cannot represent the full condition. Direct scripts can
 select movement, sprinting, crouching, swimming, gliding, sleeping, item
 use, riding and ground contact. A single-state controller or a reversible
 idle/moving or grounded/airborne pair can be mapped without a script engine.
