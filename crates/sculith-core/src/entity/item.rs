@@ -910,12 +910,16 @@ impl ItemEntity {
         self.item_stack.try_lock().ok().map(|stack| stack.clone())
     }
 
-    pub(crate) fn bedrock_item_spawn_packet(&self, stack: &ItemStack) -> CAddItemActor {
+    pub(crate) fn bedrock_item_spawn_packet(
+        &self,
+        stack: &ItemStack,
+        legacy: bool,
+    ) -> CAddItemActor {
         let runtime_id = self.entity.entity_id as u64;
         CAddItemActor {
             target_actor_id: VarLong(runtime_id as i64),
             target_runtime_id: VarULong(runtime_id),
-            item: ItemStackWrapper::from(stack),
+            item: ItemStackWrapper::for_protocol(stack, legacy),
             position: self.bedrock_pos().to_f32_lossy(),
             velocity: self.entity.velocity.load().to_f32_lossy(),
             entity_data: self.entity.bedrock_metadata(),
@@ -1195,7 +1199,9 @@ impl EntityBase for ItemEntity {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             client
-                .serialize_packet(&self.bedrock_item_spawn_packet(&stack))
+                .serialize_packet(
+                    &self.bedrock_item_spawn_packet(&stack, !client.uses_26_70_layout()),
+                )
                 .ok()
         };
         if let Some(data) = data {

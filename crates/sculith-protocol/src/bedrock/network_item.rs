@@ -311,7 +311,14 @@ impl PacketRead for ItemStackWrapper {
 
 impl From<&ItemStack> for ItemStackWrapper {
     fn from(stack: &ItemStack) -> Self {
-        let item = NetworkItemDescriptor::from(stack);
+        Self::for_protocol(stack, false)
+    }
+}
+
+impl ItemStackWrapper {
+    #[must_use]
+    pub fn for_protocol(stack: &ItemStack, legacy: bool) -> Self {
+        let item = NetworkItemDescriptor::for_protocol(stack, legacy);
         Self {
             id: item.id.0 as i16,
             stack_size: item.stack_size,
@@ -811,6 +818,38 @@ mod tests {
         let slot = NetworkItemStackDescriptor::for_protocol(&stack, true);
         assert_eq!(slot.stack_size, 2);
         assert_eq!(slot.net_id, Some(stack.uid));
+    }
+
+    #[test]
+    fn drops_and_equipment_use_the_same_view_and_keep_identity() -> std::io::Result<()> {
+        for (item, fallback) in [
+            (&Item::ICE_BALL, &Item::SNOWBALL),
+            (&Item::FROSTBITE_SPAWN_EGG, &Item::ZOMBIE_SPAWN_EGG),
+            (&Item::CALCITE_SLAB, &Item::STONE_BRICK_SLAB),
+        ] {
+            let stack = ItemStack::new(3, item);
+            for legacy in [true, false, true] {
+                let expected = NetworkItemDescriptor::from(&ItemStack::new(
+                    3,
+                    if legacy { fallback } else { item },
+                ));
+                let held = NetworkItemStackDescriptor::for_protocol(&stack, legacy);
+                let drop = ItemStackWrapper::for_protocol(&stack, legacy);
+                let mut bytes = Vec::new();
+                drop.write(&mut bytes)?;
+                let mut input = bytes.as_slice();
+                let decoded = ItemStackWrapper::read(&mut input)?;
+                assert!(input.is_empty());
+                assert_eq!(i32::from(decoded.id), expected.id.0);
+                assert_eq!(decoded.id, held.id);
+                assert_eq!(decoded.block_runtime_id, expected.block_runtime_id);
+                assert_eq!(decoded.block_runtime_id.0 as u32, held.block_runtime_id.0);
+                assert_eq!(decoded.net_id, Some(stack.uid));
+                assert_eq!(decoded.stack_size, 3);
+                assert_eq!(stack.get_item().id, item.id);
+            }
+        }
+        Ok(())
     }
 
     #[test]

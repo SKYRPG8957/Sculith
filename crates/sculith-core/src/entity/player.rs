@@ -8775,7 +8775,9 @@ impl EntityBase for Player {
             selected_slot: 0,
             container_id: 119,
         };
-        let armor = self.living_entity.bedrock_armor_packet(&[]);
+        let armor = self
+            .living_entity
+            .bedrock_armor_packet(&[], !client.uses_26_70_layout());
         for data in [
             client.serialize_packet(&main_hand),
             client.serialize_packet(&off_hand),

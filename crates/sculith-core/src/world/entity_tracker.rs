@@ -287,7 +287,7 @@ impl PlayerViewIndex {
 struct RegionalActorPackets {
     java: Vec<Bytes>,
     bedrock: Vec<Bytes>,
-    bedrock_viewer_equipment: Option<Bytes>,
+    bedrock_viewer_equipment: Option<[Bytes; 2]>,
 }
 
 /// Lives only for the initial viewer pass over one unpublished arrow.
@@ -528,7 +528,7 @@ impl RestoredMobSpawn {
                 None,
                 CURRENT_MC_VERSION,
             )?,
-            bedrock: TrackedEntity::encode_restored_bedrock_actor(actor.as_ref(), None)?,
+            bedrock: TrackedEntity::encode_restored_bedrock_actor(actor.as_ref(), None, false)?,
             position: base.pos.load(),
             rotation: base.bedrock_rotation(),
             health: living.health.load(),
@@ -1328,11 +1328,12 @@ impl TrackedEntity {
     fn encode_restored_bedrock_actor(
         actor: &dyn EntityBase,
         item: Option<&ItemEntity>,
+        legacy: bool,
     ) -> Option<Bytes> {
         let mut data = Vec::new();
         if let Some(item) = item {
             BedrockClient::write_raw_packet(
-                &item.bedrock_item_spawn_packet(&item.try_spawn_stack()?),
+                &item.bedrock_item_spawn_packet(&item.try_spawn_stack()?, legacy),
                 &mut data,
             )
             .ok()?;
@@ -1377,7 +1378,7 @@ impl TrackedEntity {
         let position = base.pos.load();
         let item = (self.entity.as_ref() as &dyn std::any::Any).downcast_ref::<ItemEntity>();
         let mut java = None;
-        let mut bedrock = None;
+        let mut bedrock = [None, None];
         let players = world.players.load();
         for player in players.iter() {
             if player.waiting_for_vehicle(base.entity_uuid)
@@ -1437,9 +1438,16 @@ impl TrackedEntity {
                 ClientPlatform::Bedrock(client) if client.is_current_protocol() => {
                     let data = mob.map_or_else(
                         || {
-                            bedrock
+                            // Only item actors embed a versioned stack. Other actors
+                            // still share one frame before identifier translation.
+                            let legacy = item.is_some() && !client.uses_26_70_layout();
+                            bedrock[usize::from(legacy)]
                                 .get_or_insert_with(|| {
-                                    Self::encode_restored_bedrock_actor(self.entity.as_ref(), item)
+                                    Self::encode_restored_bedrock_actor(
+                                        self.entity.as_ref(),
+                                        item,
+                                        legacy,
+                                    )
                                 })
                                 .as_ref()
                         },
@@ -2233,6 +2241,35 @@ impl TrackedEntity {
             java.iter().filter_map(|client| client.java()),
             Some(&world.server),
         );
+    }
+
+    /// Build at most one equipment view per protocol, outside the viewer lock.
+    pub(crate) fn send_bedrock_by_layout<P: BClientPacket>(
+        &self,
+        world: &World,
+        make_packet: impl Fn(bool) -> P,
+    ) {
+        if !self.has_bedrock_watchers() {
+            return;
+        }
+        let clients = self
+            .seen_by
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .bedrock_clients();
+        for legacy in [false, true] {
+            let mut group = clients
+                .iter()
+                .filter(|client| client.uses_26_70_layout() != legacy)
+                .peekable();
+            if group.peek().is_some() {
+                World::broadcast_bedrock_grouped_with_server(
+                    &make_packet(legacy),
+                    group,
+                    Some(&world.server),
+                );
+            }
+        }
     }
 
     pub fn send_to_tracking_players_bedrock<P: BClientPacket + Sync>(
@@ -3322,17 +3359,31 @@ impl EntityTracker {
         Some(())
     }
 
-    fn encode_regional_main_hand(player: &Player, stack: &ItemStack) -> Option<(Bytes, Bytes)> {
+    fn encode_regional_main_hand(
+        player: &Player,
+        stack: &ItemStack,
+    ) -> Option<(Bytes, [Bytes; 2])> {
         let hand = vec![(
             EquipmentSlot::MAIN_HAND.discriminant(),
             ItemStackSerializer::from(stack.clone()),
         )];
         let packet = CSetEquipment::new(player.entity_id().into(), hand);
         let java = JavaClient::serialize_packet_for_version(&packet, CURRENT_MC_VERSION).ok()?;
-        let packet = player.living_entity.bedrock_hand_equipment(stack, 0);
-        let mut bedrock = Vec::new();
-        BedrockClient::write_raw_packet(&packet, &mut bedrock).ok()?;
-        Some((java, Bytes::from(bedrock)))
+        let encode = |legacy| {
+            let packet = player
+                .living_entity
+                .bedrock_hand_equipment(stack, 0, legacy);
+            let mut data = Vec::new();
+            BedrockClient::write_raw_packet(&packet, &mut data).ok()?;
+            Some(Bytes::from(data))
+        };
+        let current = encode(false)?;
+        let legacy = if stack.is_empty() {
+            current.clone()
+        } else {
+            encode(true)?
+        };
+        Some((java, [current, legacy]))
     }
 
     fn try_send_regional_actor_packets(
@@ -3413,9 +3464,10 @@ impl EntityTracker {
                             client.try_enqueue_packet_data_unobserved(packet.clone());
                     }
                     // The owner's hotbar is managed by its local UI and inventory packets.
-                    if let Some(packet) = &packets.bedrock_viewer_equipment
+                    if let Some(views) = &packets.bedrock_viewer_equipment
                         && owner.is_none_or(|owner| !std::ptr::eq(owner, player))
                     {
+                        let packet = &views[usize::from(!client.uses_26_70_layout())];
                         delivery.bedrock_queued &=
                             client.try_enqueue_packet_data_unobserved(packet.clone());
                     }
