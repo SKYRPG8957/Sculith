@@ -121,6 +121,9 @@ pub struct LivingEntity {
     /// The distance the entity has been falling.
     pub fall_distance: AtomicCell<f32>,
     pub active_effects: std::sync::Mutex<FxHashMap<&'static StatusEffect, Effect>>,
+    // Updated under the effects lock so movement never has to take it just
+    // to decide whether to accumulate freezing exposure.
+    pub(super) freezing_effect: AtomicBool,
     last_effect_step: AtomicCell<Option<std::time::Instant>>,
     effect_edit: RwLock<()>,
     bedrock_effect_particles: BedrockEffectParticles,
@@ -561,6 +564,7 @@ impl LivingEntity {
             recent_kinetic_enemies: std::sync::Mutex::new(FxHashMap::default()),
             livings_flags: AtomicU8::new(0),
             active_effects: std::sync::Mutex::new(FxHashMap::default()),
+            freezing_effect: AtomicBool::new(false),
             last_effect_step: AtomicCell::new(None),
             effect_edit: RwLock::new(()),
             bedrock_effect_particles: BedrockEffectParticles::default(),
@@ -1705,6 +1709,9 @@ impl LivingEntity {
 
     // canBeAffected, with the mob overrides folded in
     fn can_be_affected(&self, effect: &Effect) -> bool {
+        if effect.effect_type == &StatusEffect::FREEZING && self.entity.is_freeze_immune() {
+            return false;
+        }
         let entity_type = self.entity.entity_type;
         if (entity_type == &EntityType::WITHER_SKELETON || entity_type == &EntityType::WITHER)
             && effect.effect_type == &StatusEffect::WITHER
@@ -1886,6 +1893,9 @@ impl LivingEntity {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let absent = effects.insert(effect_type, effect).is_none();
+            if effect_type == &StatusEffect::FREEZING {
+                self.freezing_effect.store(true, Relaxed);
+            }
             let clock = if self.entity.entity_type.mob {
                 self.refresh_mob_effect_work(&effects)
             } else {
@@ -1983,6 +1993,9 @@ impl LivingEntity {
                 return false;
             }
             let succeeded = effects.remove(&effect_type).is_some();
+            if effect_type == &StatusEffect::FREEZING {
+                self.freezing_effect.store(false, Relaxed);
+            }
             (succeeded, self.refresh_mob_effect_work(&effects))
         };
 
@@ -3500,6 +3513,9 @@ impl LivingEntity {
             && kind != &StatusEffect::HEALTH_BOOST
             && kind != &StatusEffect::INVISIBILITY
             && kind != &StatusEffect::GLOWING
+            // Freezing removal must be filtered per viewer. The regional
+            // queue encodes only one packet per edition.
+            && kind != &StatusEffect::FREEZING
     }
 
     fn effects_can_advance_on_region(effects: &FxHashMap<&'static StatusEffect, Effect>) -> bool {
@@ -4419,6 +4435,10 @@ impl LivingEntity {
             || read_effects.iter().any(|(_, effect)| effect.show_particles);
         active_effects.clear();
         active_effects.extend(read_effects);
+        self.freezing_effect.store(
+            active_effects.contains_key(&StatusEffect::FREEZING),
+            Relaxed,
+        );
         if update_particles {
             self.set_effect_particles(&active_effects);
         }

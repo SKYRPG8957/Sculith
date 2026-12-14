@@ -205,6 +205,16 @@ impl ClientPlatform {
         None
     }
 
+    /// Unknown effect IDs cannot be decoded by the older client registries.
+    /// Frozen ticks still reach those clients through entity metadata.
+    pub(crate) fn supports_effect(&self, effect: &sculith_data::effect::StatusEffect) -> bool {
+        effect.id != sculith_data::effect::StatusEffect::FREEZING.id
+            || match self {
+                Self::Java(client) => client.version.load() >= JavaMinecraftVersion::V_26_4,
+                Self::Bedrock(client) => client.uses_26_70_layout(),
+            }
+    }
+
     #[must_use]
     pub fn closed(&self) -> bool {
         match self {

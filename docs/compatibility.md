@@ -12,6 +12,12 @@ The full pack includes the Java 26.4 additions (28 items, including 25 blocks, p
 
 In the source build, each Bedrock version receives its own item registry and creative catalogue. A 1.26.63 client sees the earlier block definitions for icicles and ice crystals. The newer double slabs and freezing potion variants stay out of its creative list. Scaffolding uses version-specific block states in chunks, updates and inventory icons. Switching clients preserves the server's item IDs.
 
+Freezing uses the same server-side effect for both editions. Brew ice balls
+with awkward potions for 45 seconds of Freezing or add redstone to extend
+it to 90 seconds. Bedrock 1.26.70 and Java 26.4 receive the native effect.
+On earlier clients the bottle or tipped arrow looks like Slowness and the
+Freezing icon is omitted. The stored item and freezing damage stay the same.
+
 [Sculith Vanilla](../packs/sculith-vanilla/README.md) is an optional server-side `.scpack`. With `vanilla-modules=all` the current 163 entity types and 1,686 item IDs are available to the engine. Select individual modules for a smaller server. The catalogue includes internal IDs and does not measure implemented or tested behavior. Optional rules cover snowball knockback and mob immunity to freezing, poison and weakness. The tables below describe engine capabilities with the relevant content enabled.
 
 Saves follow each edition's profile UUID by default, even when the Microsoft account or display name is the same. On a server with direct authentication, both players can opt into [one shared save](player-links.md). The server keeps permissions and profile UUIDs separate. Using the shared save requires signing out of the other edition.

@@ -153,6 +153,19 @@ impl StatusEffect {
         fade_out_ticks: 0i32,
         fade_out_threshold_ticks: 0i32,
     };
+    pub const FREEZING: Self = Self {
+        minecraft_name: "minecraft:freezing",
+        id: 40u8,
+        category: MobEffectCategory::Harmful,
+        color: 10415854i32,
+        translation_key: "effect.minecraft.freezing",
+        attribute_modifiers: &[],
+        instantaneous: false,
+        apply_sound: None,
+        fade_in_ticks: 0i32,
+        fade_out_ticks: 0i32,
+        fade_out_threshold_ticks: 0i32,
+    };
     pub const GLOWING: Self = Self {
         minecraft_name: "minecraft:glowing",
         id: 23u8,
@@ -641,6 +654,7 @@ impl StatusEffect {
             37 => Some(34),
             38 => Some(35),
             39 => Some(37),
+            40 => Some(38),
             _ => None,
         }
     }
@@ -655,6 +669,7 @@ impl StatusEffect {
             "darkness" => Some(&Self::DARKNESS),
             "dolphins_grace" => Some(&Self::DOLPHINS_GRACE),
             "fire_resistance" => Some(&Self::FIRE_RESISTANCE),
+            "freezing" => Some(&Self::FREEZING),
             "glowing" => Some(&Self::GLOWING),
             "haste" => Some(&Self::HASTE),
             "health_boost" => Some(&Self::HEALTH_BOOST),
@@ -701,6 +716,7 @@ impl StatusEffect {
             "minecraft:darkness" => Some(&Self::DARKNESS),
             "minecraft:dolphins_grace" => Some(&Self::DOLPHINS_GRACE),
             "minecraft:fire_resistance" => Some(&Self::FIRE_RESISTANCE),
+            "minecraft:freezing" => Some(&Self::FREEZING),
             "minecraft:glowing" => Some(&Self::GLOWING),
             "minecraft:haste" => Some(&Self::HASTE),
             "minecraft:health_boost" => Some(&Self::HEALTH_BOOST),
@@ -751,6 +767,7 @@ impl IDSetContent for StatusEffect {
             32u16 => Some(&Self::DARKNESS),
             29u16 => Some(&Self::DOLPHINS_GRACE),
             11u16 => Some(&Self::FIRE_RESISTANCE),
+            40u16 => Some(&Self::FREEZING),
             23u16 => Some(&Self::GLOWING),
             2u16 => Some(&Self::HASTE),
             20u16 => Some(&Self::HEALTH_BOOST),

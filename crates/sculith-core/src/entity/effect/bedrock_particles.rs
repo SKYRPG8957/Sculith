@@ -217,6 +217,7 @@ mod tests {
             Some(37)
         );
         // Java 전용 효과는 Bedrock ID와 충돌하지 않고 None을 반환해야 한다.
+        assert_eq!(StatusEffect::FREEZING.to_bedrock_id(), Some(38));
         assert_eq!(StatusEffect::GLOWING.to_bedrock_id(), None);
         assert_eq!(StatusEffect::LUCK.to_bedrock_id(), None);
         assert_eq!(StatusEffect::UNLUCK.to_bedrock_id(), None);

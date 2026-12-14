@@ -591,6 +591,30 @@ pub struct PotionContentsImpl {
     pub custom_name: Option<String>,
 }
 impl PotionContentsImpl {
+    /// Project unsupported potion IDs only on the wire. Older clients use the
+    /// matching slowness bottle while the shared stack retains its real effect.
+    #[must_use]
+    pub fn legacy_view(&self) -> std::borrow::Cow<'_, Self> {
+        use crate::{effect::StatusEffect, potion::Potion};
+        use std::borrow::Cow;
+
+        let mut view = Cow::Borrowed(self);
+        if let Some(id) = self.potion_id {
+            if id == i32::from(Potion::FREEZING.id) {
+                view.to_mut().potion_id = Some(i32::from(Potion::SLOWNESS.id));
+            } else if id == i32::from(Potion::LONG_FREEZING.id) {
+                view.to_mut().potion_id = Some(i32::from(Potion::LONG_SLOWNESS.id));
+            }
+        }
+        for (index, effect) in self.custom_effects.iter().enumerate() {
+            if effect.effect_id == StatusEffect::FREEZING.minecraft_name {
+                view.to_mut().custom_effects[index].effect_id =
+                    Cow::Borrowed(StatusEffect::SLOWNESS.minecraft_name);
+            }
+        }
+        view
+    }
+
     pub fn read_data(tag: &NbtTag) -> Option<Self> {
         // 문자열 단축 SNBT(`potion_contents="minecraft:swiftness"`) 지원
         if let Some(name) = tag.extract_string() {

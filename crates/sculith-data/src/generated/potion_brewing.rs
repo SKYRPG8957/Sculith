@@ -73,7 +73,7 @@ impl ItemRecipe {
         self.to
     }
 }
-pub const BREWING_RECIPES: [BrewingRecipe; 279usize] = [
+pub const BREWING_RECIPES: [BrewingRecipe; 292usize] = [
     BrewingRecipe {
         from_item: &Item::LINGERING_POTION,
         from_potion: &Potion::AWKWARD,
@@ -2026,6 +2026,97 @@ pub const BREWING_RECIPES: [BrewingRecipe; 279usize] = [
         ingredient: &Item::DRAGON_BREATH,
         to_item: &Item::LINGERING_POTION,
         to_potion: &Potion::WIND_CHARGED,
+    },
+    BrewingRecipe {
+        from_item: &Item::POTION,
+        from_potion: &Potion::WATER,
+        ingredient: &Item::ICE_BALL,
+        to_item: &Item::POTION,
+        to_potion: &Potion::MUNDANE,
+    },
+    BrewingRecipe {
+        from_item: &Item::POTION,
+        from_potion: &Potion::AWKWARD,
+        ingredient: &Item::ICE_BALL,
+        to_item: &Item::POTION,
+        to_potion: &Potion::FREEZING,
+    },
+    BrewingRecipe {
+        from_item: &Item::POTION,
+        from_potion: &Potion::FREEZING,
+        ingredient: &Item::REDSTONE,
+        to_item: &Item::POTION,
+        to_potion: &Potion::LONG_FREEZING,
+    },
+    BrewingRecipe {
+        from_item: &Item::SPLASH_POTION,
+        from_potion: &Potion::WATER,
+        ingredient: &Item::ICE_BALL,
+        to_item: &Item::SPLASH_POTION,
+        to_potion: &Potion::MUNDANE,
+    },
+    BrewingRecipe {
+        from_item: &Item::SPLASH_POTION,
+        from_potion: &Potion::AWKWARD,
+        ingredient: &Item::ICE_BALL,
+        to_item: &Item::SPLASH_POTION,
+        to_potion: &Potion::FREEZING,
+    },
+    BrewingRecipe {
+        from_item: &Item::SPLASH_POTION,
+        from_potion: &Potion::FREEZING,
+        ingredient: &Item::REDSTONE,
+        to_item: &Item::SPLASH_POTION,
+        to_potion: &Potion::LONG_FREEZING,
+    },
+    BrewingRecipe {
+        from_item: &Item::LINGERING_POTION,
+        from_potion: &Potion::WATER,
+        ingredient: &Item::ICE_BALL,
+        to_item: &Item::LINGERING_POTION,
+        to_potion: &Potion::MUNDANE,
+    },
+    BrewingRecipe {
+        from_item: &Item::LINGERING_POTION,
+        from_potion: &Potion::AWKWARD,
+        ingredient: &Item::ICE_BALL,
+        to_item: &Item::LINGERING_POTION,
+        to_potion: &Potion::FREEZING,
+    },
+    BrewingRecipe {
+        from_item: &Item::LINGERING_POTION,
+        from_potion: &Potion::FREEZING,
+        ingredient: &Item::REDSTONE,
+        to_item: &Item::LINGERING_POTION,
+        to_potion: &Potion::LONG_FREEZING,
+    },
+    BrewingRecipe {
+        from_item: &Item::POTION,
+        from_potion: &Potion::FREEZING,
+        ingredient: &Item::GUNPOWDER,
+        to_item: &Item::SPLASH_POTION,
+        to_potion: &Potion::FREEZING,
+    },
+    BrewingRecipe {
+        from_item: &Item::SPLASH_POTION,
+        from_potion: &Potion::FREEZING,
+        ingredient: &Item::DRAGON_BREATH,
+        to_item: &Item::LINGERING_POTION,
+        to_potion: &Potion::FREEZING,
+    },
+    BrewingRecipe {
+        from_item: &Item::POTION,
+        from_potion: &Potion::LONG_FREEZING,
+        ingredient: &Item::GUNPOWDER,
+        to_item: &Item::SPLASH_POTION,
+        to_potion: &Potion::LONG_FREEZING,
+    },
+    BrewingRecipe {
+        from_item: &Item::SPLASH_POTION,
+        from_potion: &Potion::LONG_FREEZING,
+        ingredient: &Item::DRAGON_BREATH,
+        to_item: &Item::LINGERING_POTION,
+        to_potion: &Potion::LONG_FREEZING,
     },
 ];
 pub const ITEM_RECIPES: [ItemRecipe; 0] = [];

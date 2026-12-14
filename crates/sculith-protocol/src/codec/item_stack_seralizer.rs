@@ -1,5 +1,5 @@
 use crate::VarInt;
-use crate::codec::data_component::{DataComponentCodec, deserialize, serialize};
+use crate::codec::data_component::{DataComponentCodec, deserialize, serialize_for_version};
 use crate::ser::{NetworkReadExt, NetworkWriteExt, ReadingError, WritingError};
 use sculith_data::data_component::DataComponent;
 use sculith_data::data_component_impl::{
@@ -50,7 +50,7 @@ fn serialize_item_stack_with_id(
             for (id, data) in &stack.patch {
                 if let Some(data) = data {
                     write.put_var_int(&VarInt(i32::from(id.java_id(version))))?;
-                    serialize(*id, data.as_ref(), write)?;
+                    serialize_for_version(*id, data.as_ref(), write, version)?;
                 }
             }
 
@@ -116,7 +116,7 @@ fn serialize_length_prefixed_item_stack_with_id(
                 if let Some(data) = data {
                     write.put_var_int(&VarInt(i32::from(id.java_id(version))))?;
                     let mut comp_buf = Vec::new();
-                    serialize(*id, data.as_ref(), &mut comp_buf)?;
+                    serialize_for_version(*id, data.as_ref(), &mut comp_buf, version)?;
                     write.put_var_int(&VarInt::from(comp_buf.len() as i32))?;
                     write.write_slice(&comp_buf)?;
                 }
@@ -155,7 +155,7 @@ fn serialize_item_cost_with_id(
     for (id, data) in &stack.patch {
         if let Some(data) = data {
             write.put_var_int(&VarInt(i32::from(id.java_id(version))))?;
-            serialize(*id, data.as_ref(), write)?;
+            serialize_for_version(*id, data.as_ref(), write, version)?;
         }
     }
     Ok(())
@@ -644,7 +644,7 @@ impl ItemStackSerializer<'_> {
         for (id, data) in &self.0.patch {
             if let Some(data) = data {
                 write.put_var_int(&VarInt(i32::from(id.java_id(*version))))?;
-                serialize(*id, data.as_ref(), write)?;
+                serialize_for_version(*id, data.as_ref(), write, *version)?;
             }
         }
 
@@ -884,5 +884,71 @@ impl From<Option<ItemStack>> for ItemStackOptionalTemplateSerializer<'_> {
             || ItemStackOptionalTemplateSerializer(Cow::Borrowed(ItemStack::EMPTY)),
             ItemStackOptionalTemplateSerializer::from,
         )
+    }
+}
+
+#[cfg(test)]
+mod freezing_tests {
+    use super::*;
+    use crate::bedrock::network_item::{NetworkItemDescriptor, potion_contents_from_bedrock};
+    use sculith_data::data_component_impl::PotionContentsImpl;
+    use sculith_data::item::{BedrockItem, Item};
+    use sculith_data::potion::Potion;
+
+    #[test]
+    fn bottles_and_arrows_project_freezing_per_client_without_mutating_the_stack()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use JavaMinecraftVersion::{V_26_3, V_26_4};
+        for (potion, legacy, aux) in [
+            (&Potion::FREEZING, &Potion::SLOWNESS, 47),
+            (&Potion::LONG_FREEZING, &Potion::LONG_SLOWNESS, 48),
+        ] {
+            for (item, bedrock, offset) in [
+                (&Item::POTION, &BedrockItem::POTION, 0),
+                (&Item::SPLASH_POTION, &BedrockItem::SPLASH_POTION, 0),
+                (&Item::LINGERING_POTION, &BedrockItem::LINGERING_POTION, 0),
+                (&Item::TIPPED_ARROW, &BedrockItem::ARROW, 1),
+            ] {
+                let contents = potion_contents_from_bedrock(bedrock.id, aux + offset)
+                    .ok_or_else(|| std::io::Error::other("missing freezing variant"))?;
+                let mut stack = ItemStack::new(1, item);
+                stack.set_data_component(contents);
+                let old = NetworkItemDescriptor::for_protocol(&stack, true);
+                assert_eq!(
+                    potion_contents_from_bedrock(bedrock.id, old.aux_value.0)
+                        .and_then(|c| c.potion_id),
+                    Some(i32::from(legacy.id))
+                );
+                for (version, expected) in [(V_26_3, legacy), (V_26_4, potion)] {
+                    let mut bytes = Vec::new();
+                    ItemStackSerializer(Cow::Borrowed(&stack))
+                        .write_with_version(&mut bytes, &version)?;
+                    let mut cursor = std::io::Cursor::new(bytes.as_slice());
+                    let decoded = ItemStackSerializer::read_with_version(&mut cursor, &version)?;
+                    assert_eq!(cursor.position() as usize, bytes.len());
+                    assert_eq!(decoded.0.item, item);
+                    assert_eq!(
+                        decoded
+                            .0
+                            .get_data_component::<PotionContentsImpl>()
+                            .and_then(|c| c.potion_id),
+                        Some(i32::from(expected.id))
+                    );
+                }
+                assert_eq!(
+                    NetworkItemDescriptor::for_protocol(&stack, false)
+                        .aux_value
+                        .0,
+                    aux + offset
+                );
+                assert_eq!(
+                    stack
+                        .get_data_component::<PotionContentsImpl>()
+                        .and_then(|c| c.potion_id),
+                    Some(i32::from(potion.id))
+                );
+            }
+        }
+        Ok(())
     }
 }

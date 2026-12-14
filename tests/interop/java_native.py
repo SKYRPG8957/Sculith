@@ -6,7 +6,7 @@ import struct
 import tempfile
 
 from java_profiles import PROFILES
-from prepare_flat import running, wait
+from prepare_flat import command, running, wait
 from teleport_chunks import confirm_position
 from shared_resources import (
     Java, enable_fixture_modules, free_port, read_nbt, string,
@@ -135,6 +135,8 @@ class NativeJava(Java):
         for _ in range(2048):
             packet, fields = self.receive()
             seen.add(packet)
+            if packet == cb["login"]:
+                self.entity = struct.unpack(">i", fields.take(4))[0]
             if packet == cb["disconnect"]:
                 raise AssertionError(("play disconnect", read_nbt(fields)))
             if packet == cb["commands"] and self.current:
@@ -154,6 +156,43 @@ class NativeJava(Java):
                 ping = struct.pack(">q", 778 if self.current else 777)
                 self.send(sb["ping_request"], ping)
         raise AssertionError(("missing play packets", seen))
+
+
+def check_effects(process, clients):
+    # The final, universally supported effect marks the end of the sequence
+    # on each connection. No sleeps or elapsed-time assertions are needed.
+    for line in ("give @a minecraft:speed 30", "give @a minecraft:freezing 45",
+                 "clear @a minecraft:freezing", "clear @a minecraft:speed", "give @a minecraft:haste 10"):
+        command(process, "effect " + line)
+
+    for client in clients:
+        cb = client.profile["clientbound"]["play"]
+        sb = client.profile["serverbound"]["play"]
+        own = []
+        for _ in range(2048):
+            packet, fields = client.receive()
+            if packet == cb["disconnect"]:
+                raise AssertionError(("effect disconnect", read_nbt(fields)))
+            if packet == cb["keep_alive"]:
+                client.send(sb["keep_alive"], fields.rest())
+            if packet not in (cb["update_mob_effect"], cb["remove_mob_effect"]):
+                continue
+            actor, effect = fields.vi(), fields.vi()
+            assert client.current or effect < 40, (client.version, actor, effect)
+            if actor != client.entity:
+                continue
+            added = packet == cb["update_mob_effect"]
+            if (effect, added) == (2, True):
+                break
+            own.append((effect, added))
+        else:
+            raise AssertionError(("effect marker missing", client.version, own))
+        expected = [(0, True)]
+        if client.current:
+            expected += [(40, True), (40, False)]
+        expected.append((0, False))
+        assert own == expected, (client.version, client.entity, own)
+        print(f"PASS Java {client.version} player effects {own}")
 
 
 def setup(root, port, extra):
@@ -203,6 +242,7 @@ def main():
                     client.configure()
                     client.join()
                     print(f"PASS Java {client.version} known_core={client.known} reconnect and pong")
+                check_effects(process, clients[4:])
             finally:
                 for client in clients:
                     client.socket.close()

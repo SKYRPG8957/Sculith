@@ -7083,6 +7083,9 @@ impl Player {
      * It won't be tracked on the server.
      */
     pub fn send_effect(&self, effect: &Effect) {
+        if !self.client.supports_effect(effect.effect_type) {
+            return;
+        }
         let mut flag: i8 = 0;
 
         if effect.ambient {
@@ -7125,22 +7128,11 @@ impl Player {
     }
 
     pub fn remove_effect(&self, effect_type: &'static StatusEffect) -> bool {
-        let effect_id = VarInt(i32::from(effect_type.id));
-        self.try_send_client_packet(
-            &sculith_protocol::java::client::play::CRemoveMobEffect::new(
-                self.entity_id().into(),
-                effect_id,
-            ),
-        );
-
+        // The world routes removals to the affected player and to each viewer.
         self.living_entity.remove_effect(effect_type)
-
-        // TODO broadcast metadata
     }
 
     pub fn remove_all_effects(&self) -> bool {
-        let mut succeeded = false;
-        let mut effect_list = vec![];
         let effects: Vec<_> = self
             .living_entity
             .active_effects
@@ -7149,24 +7141,11 @@ impl Player {
             .keys()
             .copied()
             .collect();
+        let mut removed = false;
         for effect in effects {
-            effect_list.push(effect);
-            let effect_id = VarInt(i32::from(effect.id));
-            self.try_send_client_packet(
-                &sculith_protocol::java::client::play::CRemoveMobEffect::new(
-                    self.entity_id().into(),
-                    effect_id,
-                ),
-            );
-            succeeded = true;
+            removed |= self.remove_effect(effect);
         }
-
-        // Need to remove effects afterward here because there would be a deadlock if this is done in the for loop.
-        for effect in effect_list {
-            self.living_entity.remove_effect(effect);
-        }
-
-        succeeded
+        removed
     }
 
     pub fn apply_mending_from_xp(&self, mut xp: i32) -> i32 {

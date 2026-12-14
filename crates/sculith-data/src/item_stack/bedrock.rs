@@ -24,7 +24,7 @@ const DECAY_EFFECT: StatusEffectInstance = StatusEffectInstance {
 
 // Bedrock aux values, checked against Dragonfly's potion registry and the
 // newer variants in Geyser. Bedrock's wither potion has no shared registry entry.
-const POTIONS: [Option<&Potion>; 47] = [
+const POTIONS: [Option<&Potion>; 49] = [
     Some(&Potion::WATER),
     Some(&Potion::MUNDANE),
     Some(&Potion::MUNDANE), // Bedrock's extended mundane potion.
@@ -72,6 +72,8 @@ const POTIONS: [Option<&Potion>; 47] = [
     Some(&Potion::WEAVING),
     Some(&Potion::OOZING),
     Some(&Potion::INFESTED),
+    Some(&Potion::FREEZING),
+    Some(&Potion::LONG_FREEZING),
 ];
 
 #[must_use]
@@ -226,4 +228,64 @@ pub fn enchantments_from_nbt(nbt: &sculith_nbt::Nbt) -> Vec<(&'static Enchantmen
             Some((enchantment_by_id(id)?, level))
         })
         .collect()
+}
+
+#[cfg(all(test, feature = "potion_brewing"))]
+mod freezing_tests {
+    use super::*;
+    use crate::item::Item;
+    use crate::potion_brewing::BREWING_RECIPES;
+
+    #[test]
+    fn freezing_bottles_have_both_lengths_and_all_brewing_transitions() {
+        for (potion, duration) in [(&Potion::FREEZING, 900), (&Potion::LONG_FREEZING, 1800)] {
+            let [effect] = potion.effects else {
+                assert_eq!(potion.effects.len(), 1);
+                return;
+            };
+            assert_eq!(effect.effect_type, &StatusEffect::FREEZING);
+            assert_eq!(effect.duration, duration);
+        }
+        for bottle in [&Item::POTION, &Item::SPLASH_POTION, &Item::LINGERING_POTION] {
+            for (from, ingredient, result) in [
+                (&Potion::WATER, &Item::ICE_BALL, &Potion::MUNDANE),
+                (&Potion::AWKWARD, &Item::ICE_BALL, &Potion::FREEZING),
+                (&Potion::FREEZING, &Item::REDSTONE, &Potion::LONG_FREEZING),
+            ] {
+                assert_eq!(
+                    BREWING_RECIPES
+                        .iter()
+                        .filter(|r| r.from_item == bottle
+                            && r.from_potion.id == from.id
+                            && r.ingredient == ingredient
+                            && r.to_item == bottle
+                            && r.to_potion.id == result.id)
+                        .count(),
+                    1
+                );
+            }
+        }
+        for potion in [&Potion::FREEZING, &Potion::LONG_FREEZING] {
+            for (from, ingredient, result) in [
+                (&Item::POTION, &Item::GUNPOWDER, &Item::SPLASH_POTION),
+                (
+                    &Item::SPLASH_POTION,
+                    &Item::DRAGON_BREATH,
+                    &Item::LINGERING_POTION,
+                ),
+            ] {
+                assert_eq!(
+                    BREWING_RECIPES
+                        .iter()
+                        .filter(|r| r.from_item == from
+                            && r.from_potion.id == potion.id
+                            && r.ingredient == ingredient
+                            && r.to_item == result
+                            && r.to_potion.id == potion.id)
+                        .count(),
+                    1
+                );
+            }
+        }
+    }
 }

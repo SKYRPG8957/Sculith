@@ -1126,6 +1126,20 @@ pub fn deserialize(
     }
 }
 
+pub(super) fn serialize_for_version(
+    id: DataComponent,
+    value: &dyn DataComponentImpl,
+    seq: &mut impl NetworkWriteExt,
+    version: JavaMinecraftVersion,
+) -> Result<(), WritingError> {
+    if version < JavaMinecraftVersion::V_26_4 && id == DataComponent::PotionContents {
+        return get::<PotionContentsImpl>(value)
+            .legacy_view()
+            .serialize(seq);
+    }
+    serialize(id, value, seq)
+}
+
 #[allow(clippy::too_many_lines)]
 pub fn serialize(
     id: DataComponent,

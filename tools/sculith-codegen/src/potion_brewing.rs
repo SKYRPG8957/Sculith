@@ -1,7 +1,7 @@
 use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use serde::Deserialize;
-use std::fs;
+use std::{collections::HashSet, fs};
 
 #[derive(Deserialize)]
 struct DataDrivenBrewingRecipe {
@@ -46,7 +46,6 @@ struct BrewingOutputPotionContents {
 
 /// Generates the `TokenStream` for `BREWING_RECIPES`, `POTION_RECIPES` and `ITEM_RECIPES`.
 pub fn build() -> TokenStream {
-    // 2. Load 26.3 data-driven brewing recipes from datapack
     let brewing_dir = crate::asset_path("datapack/data/minecraft/recipe/brewing");
     let mut entries: Vec<_> = fs::read_dir(brewing_dir)
         .expect("Missing brewing recipe directory")
@@ -56,6 +55,26 @@ pub fn build() -> TokenStream {
     entries.sort_by_key(|e| e.path());
 
     let mut brewing_tokens = Vec::new();
+    let mut inputs = HashSet::new();
+    let mut add = |fields: [&str; 5]| {
+        let [from_item, from_potion, ingredient, to_item, to_potion] = fields.map(|name| {
+            format_ident!(
+                "{}",
+                name.trim_start_matches("minecraft:").to_ascii_uppercase()
+            )
+        });
+        if inputs.insert((from_item.clone(), from_potion.clone(), ingredient.clone())) {
+            brewing_tokens.push(quote! {
+                BrewingRecipe {
+                    from_item: &Item::#from_item,
+                    from_potion: &Potion::#from_potion,
+                    ingredient: &Item::#ingredient,
+                    to_item: &Item::#to_item,
+                    to_potion: &Potion::#to_potion,
+                }
+            });
+        }
+    };
     for entry in entries {
         let content = fs::read_to_string(entry.path()).expect("Failed to read brewing recipe");
         let recipe: DataDrivenBrewingRecipe = serde_json::from_str(&content).unwrap_or_else(|e| {
@@ -65,64 +84,31 @@ pub fn build() -> TokenStream {
             )
         });
 
-        let from_item = format_ident!(
-            "{}",
-            recipe
-                .input
-                .item
-                .strip_prefix("minecraft:")
-                .unwrap_or(&recipe.input.item)
-                .to_uppercase()
-        );
-        let from_potion = format_ident!(
-            "{}",
-            recipe
-                .input
-                .potion_contents
-                .potions
-                .strip_prefix("minecraft:")
-                .unwrap_or(&recipe.input.potion_contents.potions)
-                .to_uppercase()
-        );
-        let ingredient = format_ident!(
-            "{}",
-            recipe
-                .reagent
-                .item
-                .strip_prefix("minecraft:")
-                .unwrap_or(&recipe.reagent.item)
-                .to_uppercase()
-        );
-        let to_item = format_ident!(
-            "{}",
-            recipe
-                .output
-                .id
-                .strip_prefix("minecraft:")
-                .unwrap_or(&recipe.output.id)
-                .to_uppercase()
-        );
-        let to_potion = format_ident!(
-            "{}",
-            recipe
-                .output
-                .components
-                .potion_contents
-                .potion
-                .strip_prefix("minecraft:")
-                .unwrap_or(&recipe.output.components.potion_contents.potion)
-                .to_uppercase()
-        );
+        add([
+            &recipe.input.item,
+            &recipe.input.potion_contents.potions,
+            &recipe.reagent.item,
+            &recipe.output.id,
+            &recipe.output.components.potion_contents.potion,
+        ]);
+    }
 
-        brewing_tokens.push(quote! {
-            BrewingRecipe {
-                from_item: &Item::#from_item,
-                from_potion: &Potion::#from_potion,
-                ingredient: &Item::#ingredient,
-                to_item: &Item::#to_item,
-                to_potion: &Potion::#to_potion,
-            }
-        });
+    // Supplement the 26.3 datapack. A native recipe for the same bottle,
+    // contents and reagent takes priority when the data version changes.
+    for bottle in ["potion", "splash_potion", "lingering_potion"] {
+        add([bottle, "water", "ice_ball", bottle, "mundane"]);
+        add([bottle, "awkward", "ice_ball", bottle, "freezing"]);
+        add([bottle, "freezing", "redstone", bottle, "long_freezing"]);
+    }
+    for potion in ["freezing", "long_freezing"] {
+        add(["potion", potion, "gunpowder", "splash_potion", potion]);
+        add([
+            "splash_potion",
+            potion,
+            "dragon_breath",
+            "lingering_potion",
+            potion,
+        ]);
     }
     let brewing_len = brewing_tokens.len();
 

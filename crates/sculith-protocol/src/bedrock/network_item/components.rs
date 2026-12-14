@@ -11,19 +11,21 @@ use sculith_util::{text::TextComponent, translation::Locale};
 
 pub use bedrock::potion_contents_from_bedrock;
 
-pub(super) fn potion_aux(stack: &ItemStack, bedrock_id: i16) -> Option<u32> {
+pub(super) fn potion_aux(stack: &ItemStack, bedrock_id: i16, legacy: bool) -> Option<u32> {
     if !bedrock::uses_potion_aux(bedrock_id) && stack.item != &Item::TIPPED_ARROW {
         return None;
     }
-    bedrock::potion_aux_for_contents(
-        bedrock_id,
-        stack.get_data_component::<PotionContentsImpl>()?,
-    )
+    let contents = stack.get_data_component::<PotionContentsImpl>()?;
+    if legacy {
+        bedrock::potion_aux_for_contents(bedrock_id, &contents.legacy_view())
+    } else {
+        bedrock::potion_aux_for_contents(bedrock_id, contents)
+    }
 }
 
-pub(super) fn item_nbt(stack: &ItemStack) -> Nbt {
+pub(super) fn item_nbt(stack: &ItemStack, legacy: bool) -> Nbt {
     let mut data = NbtCompound::new();
-    if let Some(projectile) = charged_item(stack) {
+    if let Some(projectile) = charged_item(stack, legacy) {
         data.put_compound("chargedItem", projectile);
     }
     let damage = stack.get_damage();
@@ -91,7 +93,7 @@ pub(super) fn item_nbt(stack: &ItemStack) -> Nbt {
     data.into()
 }
 
-fn charged_item(stack: &ItemStack) -> Option<NbtCompound> {
+fn charged_item(stack: &ItemStack, legacy: bool) -> Option<NbtCompound> {
     if stack.item != &Item::CROSSBOW {
         return None;
     }
@@ -109,14 +111,14 @@ fn charged_item(stack: &ItemStack) -> Option<NbtCompound> {
             }
 
             let mapping = JavaToBedrockItemMapping::from_java_item_id(projectile.item.id)?;
-            let damage =
-                potion_aux(&projectile, mapping.bedrock_item.id).unwrap_or(mapping.bedrock_data);
+            let damage = potion_aux(&projectile, mapping.bedrock_item.id, legacy)
+                .unwrap_or(mapping.bedrock_data);
             let damage = u16::try_from(damage).ok()?.cast_signed();
             let mut entry = NbtCompound::new();
             entry.put_string("Name", mapping.bedrock_item.registry_key.into());
             entry.put_byte("Count", projectile.item_count.cast_signed());
             entry.put_short("Damage", damage);
-            let tag = item_nbt(&projectile).root_tag;
+            let tag = item_nbt(&projectile, legacy).root_tag;
             if !tag.is_empty() {
                 entry.put_compound("tag", tag);
             }
@@ -180,6 +182,33 @@ mod tests {
         assert_eq!(projectile.get_short("Damage"), Some(0));
         assert_eq!(projectile.child_tags.len(), 3);
         assert_eq!(saved_stack(&reloaded), saved);
+        Ok(())
+    }
+
+    #[test]
+    fn projects_nested_freezing_ammunition_for_the_viewer() -> io::Result<()> {
+        use sculith_data::{item_stack::bedrock::potion_aux_for_contents, potion::Potion};
+        let mut arrow = ItemStack::new(1, &Item::TIPPED_ARROW);
+        let contents = potion_contents_from_bedrock(BedrockItem::ARROW.id, 48)
+            .ok_or_else(|| io::Error::other("missing freezing variant"))?;
+        assert_eq!(contents.potion_id, Some(i32::from(Potion::FREEZING.id)));
+        let old = potion_aux_for_contents(BedrockItem::ARROW.id, &contents.legacy_view())
+            .ok_or_else(|| io::Error::other("missing old arrow projection"))?;
+        arrow.set_data_component(contents);
+        let mut stack = ItemStack::new(1, &Item::CROSSBOW);
+        stack.set_data_component(ChargedProjectilesImpl {
+            projectiles: vec![saved_stack(&arrow)],
+        });
+        for (legacy, aux) in [(false, 48), (true, old), (false, 48)] {
+            let nbt = NetworkItemDescriptor::for_protocol(&stack, legacy).nbt_data;
+            assert_eq!(
+                nbt.root_tag
+                    .get_compound("chargedItem")
+                    .and_then(|item| item.get_short("Damage"))
+                    .map(|n| u32::from(n.cast_unsigned())),
+                Some(aux)
+            );
+        }
         Ok(())
     }
 

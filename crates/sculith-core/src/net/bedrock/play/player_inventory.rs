@@ -1906,6 +1906,8 @@ mod tests {
         for (aux, effect, amplifier, duration) in [
             (26, &StatusEffect::POISON, 0, 112),
             (37, &StatusEffect::WITHER, 1, 100),
+            (48, &StatusEffect::FREEZING, 0, 112),
+            (49, &StatusEffect::FREEZING, 0, 225),
         ] {
             let stack = arrow(aux)?;
             assert_eq!(stack.item, &Item::TIPPED_ARROW);

@@ -1152,15 +1152,21 @@ impl World {
             self.send_to_tracking_players_and_self(entity, java);
             return;
         };
-        if Self::route_current_mob_effect(entity, effect_type, &mut bedrock) {
+        let current = Self::route_current_mob_effect(entity, effect_type, &mut bedrock);
+        if current && effect_type.id != StatusEffect::FREEZING.id {
             self.send_to_tracking_players_and_self_editioned(entity, java, &bedrock);
-        } else {
-            self.send_to_tracking_players_filtered_editioned(
-                entity,
-                java,
-                &bedrock,
-                Self::legacy_mob_effect_viewer,
-            );
+            return;
+        }
+        let accepts = |player: &Player| {
+            player.client.supports_effect(effect_type)
+                && (current || Self::legacy_mob_effect_viewer(player))
+        };
+        self.send_to_tracking_players_filtered_editioned(entity, java, &bedrock, accepts);
+        if current
+            && let Some(player) = self.get_player_by_id(entity.entity_id)
+            && accepts(&player)
+        {
+            player.try_enqueue_packet_editioned(java, &bedrock);
         }
     }
 
@@ -1180,7 +1186,10 @@ impl World {
             entity.chunk_pos.load(),
             java,
             &bedrock,
-            |player| current || Self::legacy_mob_effect_viewer(player),
+            |player| {
+                player.client.supports_effect(effect_type)
+                    && (current || Self::legacy_mob_effect_viewer(player))
+            },
         );
     }
 

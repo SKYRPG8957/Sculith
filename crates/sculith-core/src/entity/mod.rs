@@ -2246,6 +2246,10 @@ impl Entity {
 
         let mut metadata = SyncedActorDataList::new();
         let [width, height] = self.bedrock_packet_dimensions(dimension, is_baby);
+        let frozen = self.get_frozen_ticks();
+        if frozen != 0 {
+            Self::write_freezing_strength(&mut metadata, frozen);
+        }
         metadata.set(entity_data_key::WIDTH, MetadataValue::Float(width));
         metadata.set(entity_data_key::HEIGHT, MetadataValue::Float(height));
         metadata.set(
@@ -4279,39 +4283,25 @@ impl Entity {
         true
     }
 
-    /// Ticks the frozen state of the entity.
-    /// In powder snow and freezeable: `frozen_ticks` increases by 1 (up to `MAX_FROZEN_TICKS`)
-    /// Otherwise: `frozen_ticks` decreases by 2 (down to 0)
-    /// When fully frozen, deals 1 damage every 40 ticks
+    /// Powder snow and the Freezing effect each add one tick of exposure.
+    /// Unexposed entities thaw twice as fast, including after a milk cure.
     pub fn tick_frozen(&self, caller: &dyn EntityBase) {
-        let in_powder_snow = self.is_in_powder_snow();
-        let old_frozen_ticks = self.frozen_ticks.load(Ordering::Relaxed);
-        if !in_powder_snow && old_frozen_ticks == 0 {
+        let effect = caller
+            .get_living_entity()
+            .is_some_and(|living| living.freezing_effect.load(Relaxed));
+        let exposure = i32::from(self.is_in_powder_snow()) + i32::from(effect);
+        let old_frozen_ticks = self.get_frozen_ticks();
+        if exposure == 0 && old_frozen_ticks == 0 {
             return;
         }
-        let can_freeze = in_powder_snow && self.can_freeze(caller);
-
+        let can_freeze = exposure > 0 && self.can_freeze(caller);
         let new_frozen_ticks = if can_freeze {
-            // Increase frozen ticks when in powder snow
-            (old_frozen_ticks + 1).min(Self::MAX_FROZEN_TICKS)
+            (old_frozen_ticks + exposure).min(Self::MAX_FROZEN_TICKS)
         } else {
-            // Vanilla: thaw whenever not in powder snow OR when freezing is prevented
             (old_frozen_ticks - 2).max(0)
         };
-
-        // Only update and send metadata if the value changed
         if new_frozen_ticks != old_frozen_ticks {
-            self.frozen_ticks.store(new_frozen_ticks, Ordering::Relaxed);
-            let mut bedrock_meta = SyncedActorDataList::new();
-            bedrock_meta.set(
-                entity_data_key::FREEZING_EFFECT_STRENGTH,
-                MetadataValue::Float(new_frozen_ticks as f32),
-            );
-            self.set_synced_data(
-                tracked_data::entity::DATA_TICKS_FROZEN,
-                VarInt(new_frozen_ticks),
-            );
-            self.send_bedrock_actor_data(&bedrock_meta);
+            self.set_frozen_ticks(new_frozen_ticks);
         }
 
         // Vanilla parity: full-freeze damage is tick-phase based.
@@ -4323,9 +4313,18 @@ impl Entity {
             if world.level_info.load().game_rules.freeze_damage
                 && let Some(entity) = world.get_entity_by_id(self.entity_id)
             {
-                entity.damage(entity.as_ref(), 1.0, DamageType::FREEZE);
+                let amount = if effect { 1.5 } else { 1.0 };
+                entity.damage(entity.as_ref(), amount, DamageType::FREEZE);
             }
         }
+    }
+
+    fn write_freezing_strength(metadata: &mut SyncedActorDataList, ticks: i32) {
+        // BDS publishes a normalized strength. Java publishes the tick count.
+        metadata.set(
+            entity_data_key::FREEZING_EFFECT_STRENGTH,
+            MetadataValue::Float(ticks as f32 / Self::MAX_FROZEN_TICKS as f32),
+        );
     }
 
     /// Sets the number of ticks the entity has been frozen.
@@ -4333,10 +4332,7 @@ impl Entity {
         let new_frozen_ticks = ticks.clamp(0, Self::MAX_FROZEN_TICKS);
         self.frozen_ticks.store(new_frozen_ticks, Ordering::Relaxed);
         let mut bedrock_meta = SyncedActorDataList::new();
-        bedrock_meta.set(
-            entity_data_key::FREEZING_EFFECT_STRENGTH,
-            MetadataValue::Float(new_frozen_ticks as f32),
-        );
+        Self::write_freezing_strength(&mut bedrock_meta, new_frozen_ticks);
         self.set_synced_data(
             tracked_data::entity::DATA_TICKS_FROZEN,
             VarInt(new_frozen_ticks),
@@ -7351,6 +7347,58 @@ mod velocity_sync_tests {
         assert!(entity.is_in_powder_snow.load(Relaxed));
         assert!(world.get_block_state(&pos).is_air());
 
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn freezing_effect_stacks_with_snow_and_thaws_on_removal() -> TestResult {
+        use super::{EntityBase, MetadataValue, entity_data_key};
+        use crate::{entity::living::LivingEntity, net::bedrock::mixed_block_session};
+        use sculith_data::{effect::StatusEffect, potion::Potion};
+        use std::sync::{Arc, atomic::Ordering::Relaxed};
+
+        let folder = tempfile::tempdir()?;
+        crate::content::install_for_test(&folder)?;
+        let (_server, world, _, client) = mixed_block_session(&folder).await;
+        let living = LivingEntity::new(Entity::new(
+            world.clone(),
+            Vector3::default(),
+            &EntityType::COW,
+        ));
+        let effect = Potion::FREEZING
+            .effects
+            .first()
+            .ok_or_else(|| std::io::Error::other("missing freezing effect"))?;
+        living.add_effect(effect.clone());
+        let entity = living.get_entity();
+        entity.tick_frozen(&living);
+        assert_eq!(entity.get_frozen_ticks(), 1);
+        entity.is_in_powder_snow.store(true, Relaxed);
+        entity.tick_frozen(&living);
+        assert_eq!(entity.get_frozen_ticks(), 3);
+        entity.set_frozen_ticks(70);
+        let meta = entity.bedrock_metadata();
+        assert!(matches!(
+            meta.0.get(&entity_data_key::FREEZING_EFFECT_STRENGTH),
+            Some(MetadataValue::Float(value)) if (*value - 0.5).abs() < f32::EPSILON
+        ));
+        entity.set_frozen_ticks(139);
+        entity.tick_frozen(&living);
+        assert_eq!(entity.get_frozen_ticks(), 140);
+        entity.is_in_powder_snow.store(false, Relaxed);
+        living.remove_effect(&StatusEffect::FREEZING);
+        entity.tick_frozen(&living);
+        assert_eq!(entity.get_frozen_ticks(), 138);
+        let immune = LivingEntity::new(Entity::new(
+            world.clone(),
+            Vector3::default(),
+            &EntityType::STRAY,
+        ));
+        immune.add_effect(effect.clone());
+        assert!(!immune.has_effect(&StatusEffect::FREEZING));
         world.players.store(Arc::default());
         client.close().await;
         world.level.shutdown().await;

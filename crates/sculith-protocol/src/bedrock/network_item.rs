@@ -200,7 +200,7 @@ impl NetworkItemDescriptor {
                     id: VarInt::from(mapping.bedrock_item.id),
                     stack_size: stack.item_count as u16,
                     aux_value: VarUInt(
-                        components::potion_aux(stack, mapping.bedrock_item.id)
+                        components::potion_aux(stack, mapping.bedrock_item.id, legacy)
                             .unwrap_or(mapping.bedrock_data),
                     ),
                     block_runtime_id: VarInt(if legacy && mapping.bedrock_block_state != 0 {
@@ -210,7 +210,7 @@ impl NetworkItemDescriptor {
                     } else {
                         mapping.bedrock_block_state
                     }),
-                    nbt_data: components::item_nbt(stack),
+                    nbt_data: components::item_nbt(stack, legacy),
                     ..Self::default()
                 }
             })

@@ -208,6 +208,7 @@ pub fn build() -> TokenStream {
                     37 => Some(34),
                     38 => Some(35),
                     39 => Some(37),
+                    40 => Some(38),
                     _ => None,
                 }
             }

@@ -1712,6 +1712,9 @@ impl TrackedEntity {
 
             if let Ok(effects_guard) = living.active_effects.try_lock() {
                 for effect in effects_guard.values() {
+                    if !player.client.supports_effect(effect.effect_type) {
+                        continue;
+                    }
                     match player.client.as_ref() {
                         ClientPlatform::Java(client) => {
                             let mut flags: i8 = 0;
