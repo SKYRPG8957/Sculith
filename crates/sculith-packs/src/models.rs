@@ -1,5 +1,5 @@
 //! Explicit static cuboids with one texture and untransformed bone hierarchy.
-use crate::{MAX_TOTAL_BYTES, ModelMapping, confined, read_bounded, read_json};
+use crate::{MAX_TOTAL_BYTES, ModelMapping, confined, read_bounded};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
 use std::{
@@ -90,7 +90,7 @@ pub fn convert(
                 "invalid model asset path"
             );
         }
-        let geometry: GeometryFile = read_json(&confined(root, &entry.geometry)?)?;
+        let geometry: GeometryFile = crate::bedrock_json::read(&confined(root, &entry.geometry)?)?;
         ensure!(
             geometry.format_version == "1.12.0" && geometry.geometries.len() == 1,
             "static models require one format-1.12 geometry"
@@ -128,13 +128,14 @@ pub fn convert(
                 "invalid visibility offset"
             );
         }
-        let controller: serde_json::Value = read_json(&confined(root, &entry.controller)?)?;
+        let controller: serde_json::Value =
+            crate::bedrock_json::read(&confined(root, &entry.controller)?)?;
         let expected_controller = serde_json::json!({"format_version":"1.8.0","render_controllers":{"controller.render.sculith_static":{"geometry":"Geometry.default","materials":[{"*":"Material.default"}],"textures":["Texture.default"]}}});
         ensure!(
             controller == expected_controller,
             "only the static default geometry/material/texture controller is supported"
         );
-        let entity: serde_json::Value = read_json(&confined(root, &entry.entity)?)?;
+        let entity: serde_json::Value = crate::bedrock_json::read(&confined(root, &entry.entity)?)?;
         let texture = entry
             .texture
             .strip_suffix(".png")
@@ -315,6 +316,7 @@ fn elements(geometry: &Geometry) -> Result<Vec<serde_json::Value>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::read_json;
     fn source() -> std::path::PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/pack")

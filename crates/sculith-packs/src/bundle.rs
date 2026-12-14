@@ -237,7 +237,7 @@ impl PackSource {
             .get("manifest.json")
             .context("missing manifest.json")?;
         ensure!(manifest_bytes.len() <= 1_048_576, "manifest exceeds 1 MiB");
-        let manifest: BedrockManifest = crate::parse_json(manifest_bytes)
+        let manifest: BedrockManifest = crate::bedrock_json::parse(manifest_bytes)
             .context("invalid JSON in Bedrock pack manifest.json")?;
         let original = Uuid::parse_str(&manifest.header.uuid)?;
         ensure!(
@@ -306,7 +306,7 @@ impl PackSource {
 }
 
 fn delivery_manifest(manifest_bytes: &[u8], bedrock_id: Uuid) -> Result<Vec<u8>> {
-    let mut normalized: Value = crate::parse_json(manifest_bytes)?;
+    let mut normalized: Value = crate::bedrock_json::parse(manifest_bytes)?;
     ensure!(
         normalized
             .get("dependencies")

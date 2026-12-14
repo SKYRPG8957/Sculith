@@ -449,3 +449,89 @@ fn player_tracks_accept_numeric_literals_but_never_run_expressions() -> Result<(
     assert_eq!(fs::read(&source_file)?, animation);
     Ok(())
 }
+
+#[test]
+fn alternate_player_file_drives_animation_selection_by_identifier() -> Result<()> {
+    let (_dir, root) = fixture()?;
+    fs::create_dir_all(root.join("entity/custom"))?;
+    let path = "entity/custom/avatar.json";
+    let source_json = br#"{"minecraft:client_entity":{"description":{
+        "identifier":"minecraft:player",
+        "animations":{"wave":"animation.sculith.wave"},
+        "scripts":{"animate":[{"wave":"query.is_using_item"}]}
+    }}}"#;
+    fs::write(root.join(path), source_json)?;
+    fs::write(
+        root.join("entity/cow.entity.json"),
+        br#"{"minecraft:client_entity":{"description":{"identifier":"minecraft:cow"}}}"#,
+    )?;
+    let bundle = source(&root)?.compile()?;
+    assert_eq!(
+        bundle.report.animations.player_clips,
+        ["animation.sculith.wave"]
+    );
+    let player: Value = serde_json::from_slice(&member(
+        &bundle.java,
+        "assets/sculith/player_animations.json",
+    )?)?;
+    assert_eq!(player["clips"][0]["condition"], "using");
+    assert_eq!(member(&bundle.bedrock, path)?, source_json);
+    fs::write(root.join("entity/second.json"), source_json)?;
+    let duplicate = source(&root)?.compile()?;
+    assert!(duplicate.report.animations.player_clips.is_empty());
+    assert!(
+        duplicate
+            .report
+            .animations
+            .skipped
+            .iter()
+            .any(|s| s.contains("multiple player"))
+    );
+    Ok(())
+}
+
+#[test]
+fn pack_comments_are_ignored_only_outside_strings_in_bedrock_documents() -> Result<()> {
+    let (_dir, root) = fixture()?;
+    fs::create_dir(root.join("entity"))?;
+    let entity = br#"{
+        // exported locally
+        "minecraft:client_entity": {
+            "description": {
+                "identifier": "minecraft:player", /* ignore " } { */
+                "animations":{"wave":"animation.sculith.wave"},
+                "scripts":{"animate":[{"wave":"q.is_on_ground"}]},
+                "note":"https://sculith.invalid/\"/* // must remain */" // last
+            }
+        }
+    }"#;
+    fs::write(root.join("entity/player.entity.json"), entity)?;
+    for path in [
+        "manifest.json",
+        "animations/player.animation.json",
+        "textures/flipbook_textures.json",
+    ] {
+        let path = root.join(path);
+        let mut data = b"\xef\xbb\xbf/* multi\nline */\r\n".to_vec();
+        data.extend(fs::read(&path)?);
+        data.extend(b"// exported");
+        fs::write(path, data)?;
+    }
+    let bundle = source(&root)?.compile()?;
+    assert_eq!(
+        bundle.report.animations.player_clips,
+        ["animation.sculith.wave"]
+    );
+    assert_eq!(bundle.report.animations.flipbooks.len(), 1);
+    assert_eq!(
+        member(&bundle.bedrock, "entity/player.entity.json")?,
+        entity
+    );
+    assert_eq!(
+        member(&bundle.bedrock, "animations/player.animation.json")?,
+        fs::read(root.join("animations/player.animation.json"))?
+    );
+    fs::write(root.join("mapping.json"), b"{/* only bedrock */}")?;
+    assert!(source(&root).is_err());
+    Ok(())
+}

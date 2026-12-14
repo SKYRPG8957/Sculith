@@ -9,8 +9,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    MAX_TEXTURES, TextureMap, TextureMapping, confined, java_texture_path, read_json, read_texture,
-    validate_png,
+    MAX_TEXTURES, TextureMap, TextureMapping, bedrock_json, confined, java_texture_path,
+    read_texture, validate_png,
 };
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -77,7 +77,7 @@ pub fn convert(root: &Path, mapping: &TextureMap, output: &Path) -> Result<Anima
     let mut report = AnimationReport::default();
     let path = "textures/flipbook_textures.json";
     if root.join(path).try_exists()? {
-        let entries: Vec<Value> = read_json(&confined(root, path)?)?;
+        let entries: Vec<Value> = bedrock_json::read(&confined(root, path)?)?;
         ensure!(entries.len() <= MAX_TEXTURES, "too many flipbook entries");
         for entry in &entries {
             let Some(name) = entry["flipbook_texture"].as_str() else {

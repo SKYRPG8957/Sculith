@@ -67,8 +67,14 @@ block and item paths. Known aliases include `grass_top` and `planks_oak`.
 A compatible vertical strip listed in `textures/flipbook_textures.json`
 gets a Java `.png.mcmeta` with its frame order, duration and blending.
 
-The compiler reads `entity/player.entity.json`, `animations/` and
-`animation_controllers/`. It converts linear numeric rotation, position
+The compiler looks for the player in `entity/player.entity.json`. If that
+file does not define `minecraft:player`, it checks the other files under
+`entity/` by identifier. With multiple matching alternatives it skips player
+conversion and records the conflict. Bedrock JSON can contain `//` and
+`/* … */` comments. Keep `mapping.json` and Java metadata in strict JSON.
+
+Tracks come from `animations/` and `animation_controllers/`. The compiler
+converts linear numeric rotation, position
 and scale tracks on the head, torso, arms and legs. Quoted numbers such as
 `"1.25"` work too. Layers follow `scripts.animate` in order, including repeated
 references to a clip with different conditions. Direct scripts can

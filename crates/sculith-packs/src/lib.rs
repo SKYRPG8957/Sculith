@@ -3,6 +3,7 @@
 //! Explicit Bedrock textures, sounds and static models for vanilla Java.
 //! Selected content is compiled explicitly; behaviors and animation remain separate.
 
+mod bedrock_json;
 pub mod bundle;
 mod migration;
 mod models;
@@ -196,7 +197,7 @@ fn convert_with_mapping(
     );
     let destination = parent.join(name);
     let manifest_path = confined(&root, "manifest.json")?;
-    let manifest: BedrockManifest = read_json(&manifest_path)?;
+    let manifest: BedrockManifest = bedrock_json::read(&manifest_path)?;
     ensure!(
         manifest.format_version == 2,
         "only Bedrock manifest format_version 2 is supported"

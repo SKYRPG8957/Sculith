@@ -8,7 +8,7 @@ use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::{MAX_JSON_BYTES, confined, read_json};
+use crate::{MAX_JSON_BYTES, bedrock_json, confined};
 
 use super::{AnimationReport, controller::Controllers};
 
@@ -128,14 +128,53 @@ impl Bindings {
 
 fn bindings(root: &Path, report: &mut AnimationReport) -> Result<Option<Bindings>> {
     let path = "entity/player.entity.json";
-    if !root.join(path).try_exists()? {
-        return Ok(None);
+    if root.join(path).try_exists()? {
+        let entity: Value = bedrock_json::read(&confined(root, path)?)?;
+        let description = &entity["minecraft:client_entity"]["description"];
+        if description["identifier"] == "minecraft:player" {
+            return player_bindings(root, path, description, report);
+        }
     }
-    let entity: Value = read_json(&confined(root, path)?)?;
-    let description = &entity["minecraft:client_entity"]["description"];
-    if description["identifier"] != "minecraft:player" {
-        return Ok(None);
+
+    // The identifier, not the file name, declares a player. Only fall back
+    // to scanning entity files when there is no conventional player file.
+    let mut found = None;
+    let mut bytes = 0u64;
+    for file in files(root, "entity")? {
+        bytes = bytes.saturating_add(file.metadata()?.len());
+        if bytes > 32 * MAX_JSON_BYTES {
+            report.skip("entity", "player definition scan exceeds 32 MiB");
+            return Ok(Some(Bindings::default()));
+        }
+        let Ok(mut entity) = bedrock_json::read::<Value>(&file) else {
+            continue;
+        };
+        let description = &entity["minecraft:client_entity"]["description"];
+        if description["identifier"] != "minecraft:player" {
+            continue;
+        }
+        if found.is_some() {
+            report.skip("entity", "multiple player definitions");
+            return Ok(Some(Bindings::default()));
+        }
+        found = Some((
+            file,
+            entity["minecraft:client_entity"]["description"].take(),
+        ));
     }
+    let Some((file, description)) = found else {
+        return Ok(None);
+    };
+    let path = file.strip_prefix(root)?.to_string_lossy();
+    player_bindings(root, &path, &description, report)
+}
+
+fn player_bindings(
+    root: &Path,
+    path: &str,
+    description: &Value,
+    report: &mut AnimationReport,
+) -> Result<Option<Bindings>> {
     let Some(scripts) = description["scripts"]["animate"].as_array() else {
         return Ok(None);
     };
@@ -355,7 +394,7 @@ pub(super) fn convert(root: &Path, output: &Path, report: &mut AnimationReport) 
             bytes <= 32 * MAX_JSON_BYTES,
             "animation JSON exceeds 32 MiB"
         );
-        let Ok(document) = read_json::<Value>(&file) else {
+        let Ok(document) = bedrock_json::read::<Value>(&file) else {
             report.skip(
                 &file.strip_prefix(root)?.to_string_lossy(),
                 "cannot read bounded animation JSON",

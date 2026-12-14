@@ -47,7 +47,7 @@ def make_source(root):
 
 def add_layers(pack):
     (pack / "entity").mkdir()
-    (pack / "entity/player.entity.json").write_text(json.dumps({
+    (pack / "entity/avatar.json").write_text("// player bindings\n" + json.dumps({
         "minecraft:client_entity": {"description": {
             "identifier": "minecraft:player",
             "animations": {"base": "animation.z.base", "over": "animation.a.replace"},
@@ -59,7 +59,7 @@ def add_layers(pack):
         "animation.a.replace": {"loop": True, "override_previous_animation": True,
                                 "bones": {"rightArm": {"rotation": [75, 0, 0]}}},
     }
-    (pack / "animations/layers.json").write_text(json.dumps({"animations": layers}))
+    (pack / "animations/layers.json").write_text("/* animation layers */\n" + json.dumps({"animations": layers}))
 
 
 def check_java(port, protocol, mode, png, exact, external, export):

@@ -1,6 +1,6 @@
 //! Bounded sound conversion. Ogg framing, CRC and identification are
 //! checked here; clients still perform the actual Vorbis setup/audio decode.
-use crate::{MAX_TOTAL_BYTES, SoundMapping, confined, read_bounded, read_json};
+use crate::{MAX_TOTAL_BYTES, SoundMapping, confined, read_bounded};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -84,7 +84,8 @@ pub fn convert(
     if mappings.is_empty() {
         return Ok(());
     }
-    let definitions: Definitions = read_json(&confined(root, "sounds/sound_definitions.json")?)?;
+    let definitions: Definitions =
+        crate::bedrock_json::read(&confined(root, "sounds/sound_definitions.json")?)?;
     ensure!(
         matches!(definitions.format_version.as_str(), "1.14.0" | "1.20.20"),
         "unsupported sound definition format"
@@ -339,6 +340,7 @@ fn validate_vorbis(data: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::read_json;
     #[test]
     fn original_tone_is_valid_and_corruption_and_truncation_are_rejected() {
         let bytes = include_bytes!("../tests/fixtures/tone.ogg");

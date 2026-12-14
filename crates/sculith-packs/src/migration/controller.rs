@@ -7,7 +7,7 @@ use anyhow::{Result, ensure};
 use serde_json::Value;
 
 use super::{AnimationReport, player};
-use crate::{MAX_JSON_BYTES, read_json};
+use crate::{MAX_JSON_BYTES, bedrock_json};
 
 type Rules = Vec<(String, &'static str)>;
 
@@ -24,7 +24,7 @@ impl Controllers {
                 bytes <= 32 * MAX_JSON_BYTES,
                 "controller JSON exceeds 32 MiB"
             );
-            let Ok(document) = read_json::<Value>(&file) else {
+            let Ok(document) = bedrock_json::read::<Value>(&file) else {
                 report.skip(
                     &file.strip_prefix(root)?.to_string_lossy(),
                     "invalid controller JSON",
