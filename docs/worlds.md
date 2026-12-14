@@ -77,6 +77,13 @@ world's default game mode inherit its saved `GameType`.
 
 ### Imported Data
 
+Sculith records which container contents it could read when it imported a
+Bedrock world. Storage format 15 preserves regular and extended Freezing
+potions, including splash and lingering bottles and tipped arrows. Older
+imports keep their original export limits. To use these items with an older
+import, import a stopped copy of the Bedrock world into a new directory.
+Keep the existing world and its version marker intact.
+
 - Mapped blocks and biomes across Overworld, Nether, and End
 - World seed, spawn position, time of day, ticking areas, and supported game rules
 - Saved world difficulty (Peaceful, Easy, Normal, or Hard)

@@ -15,6 +15,7 @@ use sculith_data::{
     },
     item::{BedrockItem, Item, JavaToBedrockItemMapping},
     item_stack::{ItemStack, bedrock},
+    potion::Potion,
     tag::{self, Taggable},
     trim_material::TrimMaterial,
     trim_pattern::TrimPattern,
@@ -25,7 +26,7 @@ use sculith_util::text::TextComponent;
 use super::super::{Error, invalid, terrain::TerrainRegistry};
 
 const VERSION_FILE: &str = ".sculith-bedrock-storage-version";
-const CURRENT_VERSION: &[u8] = b"14\n";
+const CURRENT_VERSION: &[u8] = b"15\n";
 const RGB_MASK: i32 = 0x00ff_ffff;
 const OPAQUE_ALPHA: i32 = -0x0100_0000;
 
@@ -45,6 +46,7 @@ enum StorageVersion {
     PairsWithoutLead,
     CookingInventories,
     SpawnerState,
+    FreezingPotions,
 }
 
 pub(in crate::chunk::io::bedrock_import) struct StorageItemRegistry {
@@ -93,6 +95,16 @@ impl StorageItemRegistry {
         {
             return None;
         }
+        // A template converted by an older reader may have skipped the entire
+        // container. Reusing today's item table must not make that old copy writable.
+        if self.version < StorageVersion::FreezingPotions
+            && contents.potion_id.is_some_and(|potion| {
+                potion == i32::from(Potion::FREEZING.id)
+                    || potion == i32::from(Potion::LONG_FREEZING.id)
+            })
+        {
+            return None;
+        }
         bedrock::potion_aux_for_contents(id, contents)
     }
 }
@@ -103,7 +115,7 @@ pub(in crate::chunk::io::bedrock_import) fn item_registry() -> StorageItemRegist
             .iter()
             .map(|item| (item.registry_key, item.id))
             .collect(),
-        version: StorageVersion::SpawnerState,
+        version: StorageVersion::FreezingPotions,
     }
 }
 
@@ -120,7 +132,8 @@ pub(in crate::chunk::io::bedrock_import) fn read_import_registry(
             let mut version = Vec::new();
             file.take(16).read_to_end(&mut version)?;
             match version.as_slice() {
-                CURRENT_VERSION => StorageVersion::SpawnerState,
+                CURRENT_VERSION => StorageVersion::FreezingPotions,
+                b"14\n" => StorageVersion::SpawnerState,
                 b"13\n" => StorageVersion::CookingInventories,
                 b"12\n" => StorageVersion::PairsWithoutLead,
                 b"11\n" => StorageVersion::CrossChunkChests,

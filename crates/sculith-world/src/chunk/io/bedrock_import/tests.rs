@@ -625,6 +625,51 @@ fn storage_restores_text_and_durability_version_gates() {
 }
 
 #[test]
+fn freezing_items_require_an_import_that_preserved_these_variants()
+-> Result<(), Box<dyn std::error::Error>> {
+    use sculith_data::{data_component_impl::PotionContentsImpl, item::Item, potion::Potion};
+
+    let directory = tempfile::tempdir()?;
+    let marker = directory.path().join(".sculith-bedrock-storage-version");
+    std::fs::write(&marker, b"14\n")?;
+    let previous = storage::read_import_registry(directory.path())?;
+    assert!(previous.supports_spawner_state());
+    storage::write_item_version(directory.path())?;
+    let current = storage::read_import_registry(directory.path())?;
+    let terrain = terrain::TerrainRegistry::load()?;
+
+    for name in ["potion", "splash_potion", "lingering_potion", "arrow"] {
+        let offset = i16::from(name == "arrow");
+        // Infested is the last shared variant in older Bedrock imports.
+        let old = bedrock_storage_item(name, 46 + offset);
+        let (existing, _) = round_trip_storage_item(&old, &terrain, &previous);
+        assert!(storage::convert_stack(&old, &terrain, &current)?.are_equal(&existing));
+
+        for (damage, potion) in [(47, &Potion::FREEZING), (48, &Potion::LONG_FREEZING)] {
+            let source = bedrock_storage_item(name, damage + offset);
+            assert!(storage::convert_stack(&source, &terrain, &previous).is_err());
+            let (stack, exported) = round_trip_storage_item(&source, &terrain, &current);
+            let contents = stack
+                .get_data_component::<PotionContentsImpl>()
+                .ok_or("missing Freezing potion data")?;
+            assert_eq!(contents.potion_id, Some(i32::from(potion.id)));
+            if name == "arrow" {
+                assert_eq!(stack.item, &Item::TIPPED_ARROW);
+            }
+            assert_eq!(exported.get_short("Damage"), Some(damage + offset));
+
+            let mut saved = NbtCompound::new();
+            stack.write_item_stack(&mut saved);
+            assert!(storage::read_sculith_stack(&saved, &previous).is_err());
+            assert!(storage::new_bedrock_stack(&stack, &previous).is_err());
+        }
+        let unknown = bedrock_storage_item(name, 49 + offset);
+        assert!(storage::convert_stack(&unknown, &terrain, &current).is_err());
+    }
+    Ok(())
+}
+
+#[test]
 fn storage_item_versions_guard_potion_and_enchantment_round_trips() {
     use sculith_data::{
         Enchantment,
@@ -660,7 +705,7 @@ fn storage_item_versions_guard_potion_and_enchantment_round_trips() {
         assert_eq!(contents.potion_id, Some(i32::from(potion.id)));
         assert_eq!(exported.get_short("Damage"), Some(aux));
     }
-    for aux in [2, 47] {
+    for aux in [2, 49] {
         assert!(
             storage::convert_stack(&bedrock_storage_item("potion", aux), &terrain, &items).is_err()
         );
@@ -1155,7 +1200,7 @@ fn cooking_inventory_export_requires_a_current_import_and_idle_timers()
         let template_before = snapshot(&template);
         assert_eq!(import_terrain(&template, &shared)?.containers_imported, 1);
         let marker = shared.join(".sculith-bedrock-storage-version");
-        assert_eq!(fs::read(&marker)?, b"14\n");
+        assert_eq!(fs::read(&marker)?, b"15\n");
 
         let region_path = shared
             .join("region")
