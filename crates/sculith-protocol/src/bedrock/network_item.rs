@@ -854,7 +854,7 @@ mod tests {
     #[test]
     fn preserves_native_tipped_arrows_in_item_descriptors() {
         let arrow = BedrockItem::ARROW.id;
-        for aux in 6..=47 {
+        for aux in 6..=49 {
             let contents = potion_contents_from_bedrock(arrow, aux).unwrap();
             let mut stack = ItemStack::new(1, &Item::TIPPED_ARROW);
             stack.set_data_component(contents);
@@ -870,7 +870,7 @@ mod tests {
         }
         let ordinary = ItemStack::new(1, &Item::ARROW);
         assert_eq!(NetworkItemDescriptor::from(&ordinary).aux_value, VarUInt(0));
-        for invalid in [0, 5, 48] {
+        for invalid in [0, 5, 50, u32::MAX] {
             assert!(potion_contents_from_bedrock(arrow, invalid).is_none());
         }
         assert_eq!(

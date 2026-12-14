@@ -239,10 +239,8 @@ mod freezing_tests {
     #[test]
     fn freezing_bottles_have_both_lengths_and_all_brewing_transitions() {
         for (potion, duration) in [(&Potion::FREEZING, 900), (&Potion::LONG_FREEZING, 1800)] {
-            let [effect] = potion.effects else {
-                assert_eq!(potion.effects.len(), 1);
-                return;
-            };
+            assert_eq!(potion.effects.len(), 1);
+            let effect = &potion.effects[0];
             assert_eq!(effect.effect_type, &StatusEffect::FREEZING);
             assert_eq!(effect.duration, duration);
         }
