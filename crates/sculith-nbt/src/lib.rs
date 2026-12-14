@@ -187,6 +187,17 @@ impl Nbt {
         bytes.into()
     }
 
+    /// Serializes reproducible network NBT for embedded Bedrock definitions.
+    /// Sorts compound keys recursively, preserving all list and array order.
+    pub fn write_bedrock_ordered(self) -> Result<Bytes, Error> {
+        let mut bytes = Vec::new();
+        let mut writer = NbtWriteHelperBedrock::ordered(&mut bytes);
+        writer.write_u8(COMPOUND_ID)?;
+        writer.write_string(&self.name)?;
+        self.root_tag.serialize_content(&mut writer)?;
+        Ok(bytes.into())
+    }
+
     /// Serializes this document using the Bedrock network NBT representation.
     #[must_use]
     pub fn write_bedrock(self) -> Bytes {

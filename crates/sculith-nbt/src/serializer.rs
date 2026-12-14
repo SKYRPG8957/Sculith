@@ -27,6 +27,11 @@ macro_rules! define_write_number_le {
 
 /// Format-specific primitive writer used by the NBT serializer.
 pub trait NbtWriteHelper {
+    /// Code generation requires a reproducible byte sequence for nested compounds.
+    fn sort_compound_keys(&self) -> bool {
+        false
+    }
+
     /// Underlying output writer.
     type Writer: Write;
 
@@ -139,7 +144,7 @@ impl<W: Write> NbtWriteHelper for NbtWriteHelperBedrockDisk<W> {
 }
 
 /// Writes Bedrock network NBT primitives using little-endian and variable-length encoding.
-pub struct NbtWriteHelperBedrock<W: Write> {
+pub struct NbtWriteHelperBedrock<W: Write, const ORDERED: bool = false> {
     writer: W,
 }
 
@@ -150,7 +155,13 @@ impl<W: Write> NbtWriteHelperBedrock<W> {
     }
 }
 
-impl<W: Write> NbtWriteHelperBedrock<W> {
+impl<W: Write> NbtWriteHelperBedrock<W, true> {
+    pub(crate) const fn ordered(writer: W) -> Self {
+        Self { writer }
+    }
+}
+
+impl<W: Write, const ORDERED: bool> NbtWriteHelperBedrock<W, ORDERED> {
     fn write_var_u32(&mut self, mut value: u32) -> Result<()> {
         // LEB128
         loop {
@@ -198,8 +209,12 @@ impl<W: Write> NbtWriteHelperBedrock<W> {
     }
 }
 
-impl<W: Write> NbtWriteHelper for NbtWriteHelperBedrock<W> {
+impl<W: Write, const ORDERED: bool> NbtWriteHelper for NbtWriteHelperBedrock<W, ORDERED> {
     type Writer = W;
+
+    fn sort_compound_keys(&self) -> bool {
+        ORDERED
+    }
 
     fn writer(&mut self) -> &mut Self::Writer {
         &mut self.writer

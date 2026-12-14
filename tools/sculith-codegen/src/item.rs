@@ -2347,8 +2347,14 @@ pub fn build() -> TokenStream {
         );
         let component_based = item.component_based;
 
-        let components_bytes_lit =
-            LitByteStr::new(&item.components.write_bedrock(), Span::call_site());
+        let component_bytes = match item.components.write_bedrock_ordered() {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                let message = format!("Invalid component data for {registry_key}: {error}");
+                return quote!(compile_error!(#message););
+            }
+        };
+        let components_bytes_lit = LitByteStr::new(&component_bytes, Span::call_site());
 
         bedrock_constants.extend(quote! {
             pub const #const_ident: Self = Self {

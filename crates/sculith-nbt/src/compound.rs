@@ -131,13 +131,24 @@ impl NbtCompound {
 
     /// Serializes the compound's entries followed by an end tag.
     pub fn serialize_content<W: NbtWriteHelper>(self, w: &mut W) -> Result<(), Error> {
-        for (name, tag) in self.child_tags {
-            w.write_u8(tag.get_type_id())?;
-            w.write_string(&name)?;
-            tag.serialize_data(w)?;
+        fn entries<W: NbtWriteHelper>(
+            w: &mut W,
+            fields: impl IntoIterator<Item = (Box<str>, NbtTag)>,
+        ) -> Result<(), Error> {
+            for (name, tag) in fields {
+                w.write_u8(tag.get_type_id())?;
+                w.write_string(&name)?;
+                tag.serialize_data(w)?;
+            }
+            w.write_u8(END_ID)
         }
-        w.write_u8(END_ID)?;
-        Ok(())
+        if w.sort_compound_keys() && self.child_tags.len() > 1 {
+            let mut fields: Vec<_> = self.child_tags.into_iter().collect();
+            fields.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+            entries(w, fields)
+        } else {
+            entries(w, self.child_tags)
+        }
     }
 
     /// Returns `true` when the compound contains no child tags.
