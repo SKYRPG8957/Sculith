@@ -211,7 +211,7 @@ func checkCreativeInventory(c *minecraft.Conn, registry *creativeRegistry, creat
 		for j := 0; j < 4096 && !responded; j++ {
 			pk, err := c.ReadPacket()
 			if err != nil {
-				return err
+				return fmt.Errorf("creative request %d (responded=%t): %w", requestID, responded, err)
 			}
 			if response, ok := pk.(*packet.ItemStackResponse); ok {
 				for _, entry := range response.Responses {
@@ -230,21 +230,26 @@ func checkCreativeInventory(c *minecraft.Conn, registry *creativeRegistry, creat
 		if allowed {
 			filled++
 		}
-		// Read the authoritative inventory after rejected requests as well as successful ones.
-		if err := write(&packet.BlockPickRequest{Position: protocol.BlockPos{2, -60, 2}, HotBarSlot: 9}); err != nil {
-			return err
-		}
-		hotbar, synced := false, false
-		for j := 0; j < 4096 && !synced; j++ {
+		// The stack response is followed by the authoritative inventory and cursor.
+		// A separate pick-block action could change the contents being checked.
+		cursor, synced := false, false
+		for j := 0; j < 4096 && !(synced && cursor); j++ {
 			pk, err := c.ReadPacket()
 			if err != nil {
-				return err
+				return fmt.Errorf("creative request %d (responded=%t): %w", requestID, responded, err)
 			}
 			switch v := pk.(type) {
-			case *packet.PlayerHotBar:
-				hotbar = v.WindowID == 0 && v.SelectHotBarSlot
+			case *packet.InventorySlot:
+				if v.WindowID == 124 && v.Slot == 0 {
+					if v.NewItem.Stack.Count != 0 {
+						return fmt.Errorf("creative request %d left %d items on the cursor", requestID, v.NewItem.Stack.Count)
+					}
+					cursor = true
+				}
+			case *packet.AddItemActor:
+				return fmt.Errorf("unexpected drop from creative request %d", requestID)
 			case *packet.InventoryContent:
-				if hotbar && v.WindowID == 0 && len(v.Content) == 36 {
+				if v.WindowID == 0 && len(v.Content) == 36 {
 					for slot, item := range v.Content {
 						if slot < filled {
 							if item.Stack.NetworkID != diamondRuntime || item.Stack.Count != 64 {
@@ -258,8 +263,8 @@ func checkCreativeInventory(c *minecraft.Conn, registry *creativeRegistry, creat
 				}
 			}
 		}
-		if !synced {
-			return fmt.Errorf("missing creative inventory correction")
+		if !synced || !cursor {
+			return fmt.Errorf("creative request %d: inventory=%t cursor=%t", requestID, synced, cursor)
 		}
 		fmt.Printf("CREATIVE mode=%d id=%d crafts=%d allowed=%t stacks=%d\n", wantMode, test.id, test.crafts, allowed, filled)
 	}
