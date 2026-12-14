@@ -163,6 +163,13 @@ func run() error {
 	if err = c.DoSpawn(); err != nil {
 		return fmt.Errorf("spawn: %w", err)
 	}
+	if len(os.Args) == 3 && os.Args[2] == "--no-pack" {
+		if count := len(c.ResourcePacks()); count != 0 {
+			return fmt.Errorf("expected no Bedrock packs, received %d", count)
+		}
+		fmt.Printf("PASS Bedrock %d spawned without a pack\n", protocol.CurrentProtocol)
+		return nil
+	}
 	if operatorCheck {
 		return observeOperator(c, os.Args[2])
 	}

@@ -17,7 +17,8 @@ pub struct ResourcePackConfig {
 /// Shared resource source and its explicit Java compatibility mapping.
 #[derive(Deserialize, Serialize, Clone)]
 pub struct SharedResourcePackConfig {
-    /// Authored Bedrock resource pack directory or ZIP archive.
+    /// Authored Bedrock directory or archive. Omit for a standalone Java ZIP.
+    #[serde(default)]
     pub source: std::path::PathBuf,
     /// Optional explicit bindings. Without them the compiler discovers compatible resources.
     #[serde(default)]

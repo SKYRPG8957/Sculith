@@ -1,5 +1,9 @@
 //! Delivery of immutable editions compiled from the authored Bedrock source.
 
+pub(crate) mod java;
+
+use self::java::{JavaArchive, JavaHost};
+
 use std::{
     collections::{BTreeMap, HashSet, VecDeque},
     fs::File,
@@ -53,10 +57,51 @@ pub struct SharedPack {
     frames: Mutex<VecDeque<PackFrame>>,
 }
 
-struct Revisions {
-    source: PackSource,
-    active: Arc<SharedPack>,
-    retired: Vec<Weak<SharedPack>>,
+struct Revisions<P = SharedPack, S = PackSource> {
+    source: S,
+    active: Arc<P>,
+    retired: Vec<Weak<P>>,
+}
+
+impl<P: JavaArchive, S> Revisions<P, S> {
+    fn resolve(&self, path: Option<&str>) -> Option<Arc<P>> {
+        let Some(path) = path else {
+            return Some(self.active.clone());
+        };
+        if path == self.active.path() {
+            return Some(self.active.clone());
+        }
+        self.retired
+            .iter()
+            .filter_map(Weak::upgrade)
+            .find(|pack| path == pack.path())
+    }
+
+    fn publish(&mut self, pack: Arc<P>) -> io::Result<()> {
+        self.retired.retain(|pack| pack.strong_count() > 0);
+        if Arc::strong_count(&self.active) > 1 {
+            if self.retired.len() >= MAX_LIVE_REVISIONS - 1 {
+                return Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    "too many pack revisions in use",
+                ));
+            }
+            self.retired.push(Arc::downgrade(&self.active));
+        }
+        self.active = pack;
+        Ok(())
+    }
+}
+
+fn try_edit(editing: &Mutex<()>) -> io::Result<std::sync::MutexGuard<'_, ()>> {
+    match editing.try_lock() {
+        Ok(guard) => Ok(guard),
+        Err(TryLockError::Poisoned(error)) => Ok(error.into_inner()),
+        Err(TryLockError::WouldBlock) => Err(io::Error::new(
+            io::ErrorKind::WouldBlock,
+            "pack edit in progress",
+        )),
+    }
 }
 
 pub struct SharedResources {
@@ -406,16 +451,7 @@ impl SharedResources {
         &self,
         load: impl FnOnce() -> io::Result<PackSource>,
     ) -> io::Result<Arc<SharedPack>> {
-        let _editing = match self.editing.try_lock() {
-            Ok(guard) => guard,
-            Err(TryLockError::Poisoned(error)) => error.into_inner(),
-            Err(TryLockError::WouldBlock) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::WouldBlock,
-                    "pack edit in progress",
-                ));
-            }
-        };
+        let _editing = try_edit(&self.editing)?;
         let source = load()?;
         let bundle = source
             .compile_for_delivery(self.encryption.as_ref())
@@ -439,19 +475,8 @@ impl SharedResources {
             revisions.source = source;
             return Ok(revisions.active.clone());
         }
-        revisions.retired.retain(|pack| pack.strong_count() > 0);
-        if Arc::strong_count(&revisions.active) > 1 {
-            if revisions.retired.len() >= MAX_LIVE_REVISIONS - 1 {
-                return Err(io::Error::new(
-                    io::ErrorKind::WouldBlock,
-                    "too many pack revisions in use",
-                ));
-            }
-            let retired = Arc::downgrade(&revisions.active);
-            revisions.retired.push(retired);
-        }
         let pack = Arc::new(SharedPack::new(bundle));
-        revisions.active = pack.clone();
+        revisions.publish(pack.clone())?;
         revisions.source = source;
         Ok(pack)
     }
@@ -541,7 +566,7 @@ impl SharedPack {
                 addon_pack: false,
                 rtx_enabled: false,
             },
-            java_path: format!("/sculith/packs/{}/{}.zip", bundle.java_id, bundle.java.sha1),
+            java_path: java::download_path(bundle.java_id, &bundle.java),
             frames: Mutex::default(),
             bundle,
         }
@@ -603,64 +628,49 @@ impl SharedPack {
     /// # Errors
     /// Rejects invalid or forwarded host fields instead of emitting an unrelated URL.
     pub fn java_url(&self, address: &str, port: u16) -> io::Result<String> {
-        if port == 0
-            || address.is_empty()
-            || address.len() > 255
-            || address.chars().any(|c| c.is_control() || c.is_whitespace())
-            || address.contains(['/', '\\', '@', '?', '#'])
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "invalid resource pack host",
-            ));
-        }
-        let host = match address.parse::<IpAddr>() {
-            Ok(IpAddr::V6(ip)) => format!("[{ip}]"),
-            _ => address.to_owned(),
-        };
-        let url = reqwest::Url::parse(&format!("http://{host}:{port}{}", self.java_path))
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-        if url.host_str().is_none() || !url.username().is_empty() || url.password().is_some() {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "invalid resource pack host",
-            ));
-        }
-        Ok(url.to_string())
-    }
-
-    /// Route the current archive through the configured public HTTP origin.
-    pub(crate) fn java_proxy_url(&self, origin: &str) -> io::Result<String> {
-        let mut url = proxy_java_pack_origin(origin)?;
-        url.set_path(&self.java_path);
-        Ok(url.to_string())
+        self::java_url(&self.java_path, address, port)
     }
 }
 
-impl SharedResources {
-    fn pack_for_path(&self, path: &str) -> Option<Arc<SharedPack>> {
-        if self.external_java {
-            return None;
-        }
-        let revisions = self
-            .revisions
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if path == revisions.active.java_path {
-            return Some(revisions.active.clone());
-        }
-        revisions
-            .retired
-            .iter()
-            .filter_map(Weak::upgrade)
-            .find(|pack| path == pack.java_path)
+fn java_url(path: &str, address: &str, port: u16) -> io::Result<String> {
+    if port == 0
+        || address.is_empty()
+        || address.len() > 255
+        || address.chars().any(|c| c.is_control() || c.is_whitespace())
+        || address.contains(['/', '\\', '@', '?', '#'])
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid resource pack host",
+        ));
     }
+    let host = match address.parse::<IpAddr>() {
+        Ok(IpAddr::V6(ip)) => format!("[{ip}]"),
+        _ => address.to_owned(),
+    };
+    let url = reqwest::Url::parse(&format!("http://{host}:{port}{path}"))
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+    if url.host_str().is_none() || !url.username().is_empty() || url.password().is_some() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid resource pack host",
+        ));
+    }
+    Ok(url.to_string())
+}
 
+impl SharedResources {
     /// Serve pack HTTP on the Java port, or return the consumed Minecraft prefix.
     ///
     /// # Errors
     /// Returns transport errors and bounded header/response timeouts.
     pub async fn route_http(&self, stream: &mut TcpStream) -> io::Result<Option<[u8; 4]>> {
+        (self as &dyn JavaHost).route_http(stream).await
+    }
+}
+
+impl dyn JavaHost + '_ {
+    pub(crate) async fn route_http(&self, stream: &mut TcpStream) -> io::Result<Option<[u8; 4]>> {
         let mut prefix = [0; 4];
         timeout(HEADER_TIMEOUT, stream.read_exact(&mut prefix)).await??;
         if &prefix != b"GET " && &prefix != b"HEAD" {
@@ -671,7 +681,7 @@ impl SharedResources {
     }
 
     async fn serve_http(&self, stream: &mut TcpStream, prefix: [u8; 4]) -> io::Result<()> {
-        let Ok(_permit) = self.http_slots.try_acquire() else {
+        let Ok(_permit) = self.slots().try_acquire() else {
             return Self::empty_response(stream, "503 Service Unavailable").await;
         };
         let header = timeout(HEADER_TIMEOUT, async {
@@ -710,10 +720,10 @@ impl SharedResources {
         if !matches!(method, "GET" | "HEAD") || !matches!(version, "HTTP/1.0" | "HTTP/1.1") {
             return Self::empty_response(stream, "400 Bad Request").await;
         }
-        let Some(pack) = self.pack_for_path(path) else {
+        let Some(pack) = self.resolve(Some(path)) else {
             return Self::empty_response(stream, "404 Not Found").await;
         };
-        let archive = &pack.bundle.java;
+        let archive = pack.archive();
         let response = format!(
             "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: {}\r\nETag: \"{}\"\r\nCache-Control: public, max-age=31536000, immutable\r\nConnection: close\r\n\r\n",
             archive.bytes.len(),
@@ -839,6 +849,113 @@ mod tests {
         prepared
     }
 
+    fn java_only(path: PathBuf) -> AdvancedConfiguration {
+        let mut config = AdvancedConfiguration::default();
+        config.resource_pack.shared =
+            Some(sculith_config::resource_pack::SharedResourcePackConfig {
+                source: PathBuf::new(),
+                mapping: PathBuf::new(),
+                encrypt: false,
+                java_pack: path,
+                required: false,
+            });
+        config
+    }
+
+    #[tokio::test]
+    async fn standalone_zip_pins_the_offered_file_and_keeps_bedrock_disabled() -> io::Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("local.zip");
+        let shared = resources().await;
+        let original = shared.snapshot();
+        std::fs::write(&path, &original.bundle.java.bytes)?;
+        let mut config = java_only(path.clone());
+        let (shared, local) = java::prepare_server(&mut config).await?;
+        assert!(shared.is_none());
+        let local = local.ok_or_else(|| io::Error::other("missing Java host"))?;
+        assert!(!config.resource_pack.bedrock.enabled);
+        assert!(config.resource_pack.bedrock.packs.is_empty());
+        assert!(config.resource_pack.java.enabled && !config.resource_pack.java.force);
+        let offered = local
+            .resolve(None)
+            .ok_or_else(|| io::Error::other("no Java ZIP"))?;
+        assert_eq!(offered.archive().bytes, original.bundle.java.bytes);
+        assert_eq!(config.resource_pack.java.sha1, offered.archive().sha1);
+        assert_eq!(offered.id(), local.reload()?);
+        assert!(local.resolve(Some("/pack.mcmeta")).is_none());
+
+        std::fs::write(&path, b"invalid")?;
+        assert!(local.reload().is_err());
+        assert_eq!(local.resolve(None).map(|p| p.id()), Some(offered.id()));
+
+        // Add a ZIP comment without changing the members.
+        let mut updated = original.bundle.java.bytes.to_vec();
+        assert!(updated.ends_with(&[0, 0]));
+        updated.truncate(updated.len() - 2);
+        updated.extend_from_slice(&[1, 0, b'x']);
+        std::fs::write(&path, &updated)?;
+        let id = local.reload()?;
+        assert_ne!(id, offered.id());
+        let new = local
+            .resolve(None)
+            .ok_or_else(|| io::Error::other("missing replacement"))?;
+        assert_eq!(new.archive().bytes.as_ref(), updated);
+        let old_path = offered.path().to_owned();
+        assert_eq!(
+            local.resolve(Some(&old_path)).map(|p| p.id()),
+            Some(offered.id())
+        );
+        drop(offered);
+        assert!(local.resolve(Some(&old_path)).is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn standalone_zip_rejects_ambiguous_settings_and_keeps_manual_bedrock() -> io::Result<()>
+    {
+        let tmp = tempfile::tempdir()?;
+        let path = tmp.path().join("pack.zip");
+        std::fs::write(&path, &resources().await.snapshot().bundle.java.bytes)?;
+        let mut config = java_only(path.clone());
+        config.resource_pack.java.enabled = true;
+        assert!(java::prepare_server(&mut config).await.is_err());
+        config.resource_pack.java.enabled = false;
+        config.networking.java.enabled = true;
+        config.networking.proxy.enabled = true;
+        assert!(java::prepare_server(&mut config).await.is_err());
+        config.resource_pack.java.url = "https://packs.example.org/".into();
+        let shared = config
+            .resource_pack
+            .shared
+            .as_mut()
+            .ok_or_else(|| io::Error::other("missing options"))?;
+        shared.encrypt = true;
+        assert!(java::prepare_server(&mut config).await.is_err());
+        if let Some(settings) = &mut config.resource_pack.shared {
+            settings.encrypt = false;
+            settings.mapping = path.clone();
+        }
+        assert!(java::prepare_server(&mut config).await.is_err());
+        if let Some(settings) = &mut config.resource_pack.shared {
+            settings.mapping.clear();
+        }
+        let manual = manual_pack(tmp.path().join("manual.mcpack"));
+        let expected = manual.uuid;
+        config.resource_pack.bedrock.enabled = true;
+        config.resource_pack.bedrock.force = true;
+        config.resource_pack.bedrock.packs.push(manual);
+        let (both, local) = java::prepare_server(&mut config).await?;
+        assert!(both.is_none() && local.is_some());
+        assert!(config.resource_pack.bedrock.force);
+        assert_eq!(config.resource_pack.bedrock.packs[0].uuid, expected);
+        assert!(
+            java::prepare_server(&mut java_only(PathBuf::new()))
+                .await
+                .is_err()
+        );
+        Ok(())
+    }
+
     #[tokio::test]
     async fn external_java_pack_preserves_the_operators_offer() -> io::Result<()> {
         let mut config = fixture_config();
@@ -859,7 +976,7 @@ mod tests {
         assert!(config.resource_pack.bedrock.force && !config.resource_pack.java.force);
         assert!(
             prepared
-                .pack_for_path(&prepared.snapshot().java_path)
+                .resolve(Some(&prepared.snapshot().java_path))
                 .is_none()
         );
         Ok(())

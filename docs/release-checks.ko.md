@@ -9,7 +9,9 @@
 같은 서버 실행 파일로 `tests/interop/java_native.py`와 `tests/interop/edition_packs.py`도 실행한다.
 Java 777·778에서 기본 레지스트리를 아는 경우와 모르는 경우를 모두 검증하고, Bedrock 2225·2259에서
 암호화한 파일을 받은 뒤 원본 이미지 해시와 비교한다. Java는 자동 변환, 전용 ZIP, 외부 URL과
-잘못된 ZIP 교체 시 이전 파일 유지를 검증한다. 실제 앱에서는 두 Java 버전의 기본 텍스처와
+잘못된 ZIP 교체 시 이전 파일 유지를 검증한다. Bedrock 원본 없이 로컬 Java ZIP만 켠 경우에는
+두 Java 버전에서 파일이 원본과 일치하고 두 Bedrock 버전에서 팩을 받지 않고 입장하는지 확인한다.
+실제 앱에서는 두 Java 버전의 기본 텍스처와
 Companion을 설치한 경우의 플레이어 동작을 각각 기록한다.
 
 전체 팩으로 `tests/interop/winter_views.py`를 실행한다. Bedrock 2259에서

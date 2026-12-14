@@ -177,6 +177,7 @@ pub struct Server {
     >; 2],
     pub advanced_config: AdvancedConfiguration,
     pub shared_resources: Option<Arc<crate::resource_pack::SharedResources>>,
+    pub(crate) standalone_java: Option<Arc<crate::resource_pack::java::StandaloneJava>>,
     pub telemetry_config: TelemetryConfig,
     /// Tracks active and completed player session durations for anonymous telemetry.
     pub telemetry_sessions: crate::telemetry::TelemetrySessionTracker,
@@ -336,7 +337,8 @@ impl Server {
         let content = Arc::new(content);
         tracing::info!("Sculith content: {content}");
         crate::world::tick_phases::enable_from_env();
-        let shared_resources = crate::resource_pack::prepare(&mut advanced_config).await?;
+        let (shared_resources, standalone_java) =
+            crate::resource_pack::java::prepare_server(&mut advanced_config).await?;
         let permission_manager = Arc::new(PermissionManager::new());
         // First register the default commands. After that, plugins can put in their own.
         let command_dispatcher = ArcSwap::from_pointee(default_dispatcher(
@@ -548,6 +550,7 @@ impl Server {
             basic_config,
             advanced_config,
             shared_resources,
+            standalone_java,
             telemetry_config,
             telemetry_sessions: crate::telemetry::TelemetrySessionTracker::default(),
             data: vanilla_data,

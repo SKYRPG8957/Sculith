@@ -90,38 +90,34 @@ impl PendingConnection {
 
         let resource_config = &server.advanced_config.resource_pack.java;
         if resource_config.enabled {
-            let (uuid, url, sha1) = if let Some(shared) = server
-                .shared_resources
-                .as_ref()
-                .filter(|shared| !shared.external_java)
-            {
-                let pack = shared.snapshot();
-                let url = if server.advanced_config.networking.proxy.enabled {
-                    pack.java_proxy_url(&resource_config.url)
+            let (uuid, url, sha1) =
+                if let Some(pack) = server.java_host().and_then(|host| host.resolve(None)) {
+                    let url = if server.advanced_config.networking.proxy.enabled {
+                        pack.java_proxy_url(&resource_config.url)
+                    } else {
+                        pack.java_url(&self.server_address, self.server_port)
+                    };
+                    let url = match url {
+                        Ok(url) => url,
+                        Err(error) => {
+                            tracing::warn!("Cannot construct resource pack URL: {error}");
+                            self.kick(TextComponent::text(
+                                "Cannot deliver the server resource pack.",
+                            ))
+                            .await;
+                            return None;
+                        }
+                    };
+                    let result = (pack.id(), url, pack.archive().sha1.clone());
+                    self.offered_pack = Some(pack);
+                    result
                 } else {
-                    pack.java_url(&self.server_address, self.server_port)
+                    (
+                        Uuid::new_v3(&uuid::Uuid::NAMESPACE_DNS, resource_config.url.as_bytes()),
+                        resource_config.url.clone(),
+                        resource_config.sha1.clone(),
+                    )
                 };
-                let url = match url {
-                    Ok(url) => url,
-                    Err(error) => {
-                        tracing::warn!("Cannot construct shared resource URL: {error}");
-                        self.kick(TextComponent::text(
-                            "Cannot deliver the server resource pack.",
-                        ))
-                        .await;
-                        return None;
-                    }
-                };
-                let result = (pack.bundle.java_id, url, pack.bundle.java.sha1.clone());
-                self.shared_pack = Some(pack);
-                result
-            } else {
-                (
-                    Uuid::new_v3(&uuid::Uuid::NAMESPACE_DNS, resource_config.url.as_bytes()),
-                    resource_config.url.clone(),
-                    resource_config.sha1.clone(),
-                )
-            };
             let resource_pack = CConfigAddResourcePack::new(
                 &uuid,
                 &url,

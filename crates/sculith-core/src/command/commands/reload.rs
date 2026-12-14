@@ -41,6 +41,24 @@ impl CommandExecutor for ReloadResourcePackExecutor {
         let task_server = server.clone();
         let source = context.source.clone();
         server.spawn_task(async move {
+            if let Some(local) = task_server.standalone_java.clone() {
+                match task_server
+                    .runtime
+                    .spawn_blocking(move || local.reload())
+                    .await
+                    .map_err(std::io::Error::other)
+                    .and_then(std::convert::identity)
+                {
+                    Ok(id) => source.send_feedback(
+                        TextComponent::text(format!("Java resource pack reloaded ({id})")),
+                        false,
+                    ),
+                    Err(error) => source.send_error(TextComponent::text(format!(
+                        "Java resource pack reload failed: {error}"
+                    ))),
+                }
+                return;
+            }
             match task_server.reload_shared_resources().await {
                 Ok(pack) => source.send_feedback(
                     TextComponent::text(format!(

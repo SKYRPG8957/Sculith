@@ -1,4 +1,4 @@
-"""Check encrypted Bedrock delivery and the three Java pack sources over loopback."""
+"""Check encrypted Bedrock delivery and automatic and dedicated Java packs over loopback."""
 import argparse
 from functools import partial
 import hashlib
@@ -77,7 +77,7 @@ def check_java(port, protocol, mode, png, exact, external, export):
     seen = []
 
     def verify(url, digest, required):
-        assert required
+        assert required == (mode != "standalone")
         if mode == "external":
             assert url == external
         else:
@@ -137,11 +137,12 @@ def check(args, root, external, exact, mode):
         ("networking.bedrock.nethernet", "address"): json.dumps(f"127.0.0.1:{bedrock}"),
         ("networking.bedrock", "view_distance"): "2",
         ("networking.bedrock", "simulation_distance"): "2",
-        ("resource_pack.shared", "source"): '"source"',
-        ("resource_pack.shared", "encrypt"): "true",
-        ("resource_pack.shared", "required"): "true",
+        ("resource_pack.shared", "required"): "false" if mode == "standalone" else "true",
     }
-    if mode == "local":
+    if mode != "standalone":
+        options["resource_pack.shared", "source"] = '"source"'
+        options["resource_pack.shared", "encrypt"] = "true"
+    if mode in ("local", "standalone"):
         options["resource_pack.shared", "java_pack"] = '"dedicated.zip"'
         (root / "dedicated.zip").write_bytes(exact)
     if mode == "external":
@@ -149,29 +150,35 @@ def check(args, root, external, exact, mode):
         options["resource_pack.java", "force"] = "true"
         options["resource_pack.java", "url"] = json.dumps(external)
         options["resource_pack.java", "sha1"] = json.dumps(hashlib.sha1(exact).hexdigest())
-    png = make_source(root)
+    png = make_source(root) if mode != "standalone" else None
     setup(root, port, options)
     log = root / "service.log"
     with running(args.server, root, log) as process:
-        assert (root / "data/bedrock-pack.key").stat().st_size == 32
+        key = root / "data/bedrock-pack.key"
+        if mode == "standalone":
+            assert not key.exists() and not (root / "source").exists()
+        else:
+            assert key.stat().st_size == 32
         digests = {check_java(port, p, mode, png, exact, external, args.export) for p in (777, 778)}
         assert len(digests) == 1
-        if mode == "local":
-            saved = (root / "data/bedrock-pack.key").read_bytes()
+        if mode in ("local", "standalone"):
+            saved = key.read_bytes() if key.exists() else None
+            label = "Java" if mode == "standalone" else "Shared"
             for replacement, message in [(b"invalid", "reload failed"), (dedicated("Revised"), "reloaded")]:
                 (root / "dedicated.zip").write_bytes(replacement)
                 offset = log.stat().st_size
                 command(process, "reload resourcepack")
-                wait(process, log, f"Shared resource pack {message}", offset)
+                wait(process, log, f"{label} resource pack {message}", offset)
                 expected = exact if replacement == b"invalid" else replacement
                 digest = check_java(port, 778, mode, png, expected, external, None)
                 assert (digest in digests) == (replacement == b"invalid")
-            assert (root / "data/bedrock-pack.key").read_bytes() == saved
+            assert (key.read_bytes() if key.exists() else None) == saved
             print("PASS reload rejected broken Java archive and published the valid replacement")
         assert not (root / "source/contents.json").exists()
         for probe in args.probes:
-            subprocess.run([str(probe.resolve()), f"http://127.0.0.1:{bedrock}", "--encrypted-fixture",
-                            hashlib.sha256(png).hexdigest()], check=True, timeout=40, cwd=root)
+            flags = ["--no-pack"] if png is None else ["--encrypted-fixture", hashlib.sha256(png).hexdigest()]
+            subprocess.run([str(probe.resolve()), f"http://127.0.0.1:{bedrock}", *flags],
+                           check=True, timeout=40, cwd=root)
         if mode == "auto":
             add_layers(root / "source")
             offset = log.stat().st_size
@@ -209,7 +216,7 @@ def main():
             thread = Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
-                for mode in ("auto", "local", "external"):
+                for mode in ("auto", "local", "external", "standalone"):
                     root = base / mode
                     root.mkdir()
                     check(args, root, f"http://127.0.0.1:{server.server_port}/dedicated.zip", exact, mode)

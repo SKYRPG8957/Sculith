@@ -42,6 +42,15 @@ Choose **one** of the following sources.
 | Local ZIP | `engine.resource_pack.shared.java_pack="resource_packs/java.zip"` | Sculith checks the ZIP, computes SHA-1 and serves the exact bytes on the Java port. |
 | Hosted ZIP | Enable the external URL below | Java downloads directly from your host. The Bedrock offer stays local. |
 
+To serve only the Java ZIP, enable the Java listener with `java-enabled=true`
+and set `engine.resource_pack.shared.java_pack="resource_packs/java.zip"`.
+Omit `source`, `mapping` and `encrypt`. This leaves manual Bedrock offers
+unchanged. Set `engine.resource_pack.shared.required=false` to let Java
+players decline the ZIP and still join.
+
+To keep a Bedrock pack alongside the local Java ZIP, set both `source`
+and `java_pack`. This is also the configuration to use on Alpha 7.
+
 Keep the local ZIP outside the Bedrock directory with `pack.mcmeta` at the
 archive root. Use a compatible pack version for all Java clients you admit.
 External URLs have their own prompt and acceptance policy. Set

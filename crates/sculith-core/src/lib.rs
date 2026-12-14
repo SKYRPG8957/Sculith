@@ -683,13 +683,13 @@ impl SculithServer {
                             let packet_limiter = PacketRateLimiter::from_config(
                                 &server_clone.advanced_config.networking.java.packet_limiter,
                             );
-                            let pending = if let Some(shared) = &server_clone.shared_resources {
+                            let pending = if let Some(host) = server_clone.java_host() {
                                 let mut connection = connection;
-                                let prefix = match shared.route_http(&mut connection).await {
+                                let prefix = match host.route_http(&mut connection).await {
                                     Ok(Some(prefix)) => prefix,
                                     Ok(None) => return,
                                     Err(error) => {
-                                        debug!("Shared resource connection ended: {error}");
+                                        debug!("Resource pack connection ended: {error}");
                                         return;
                                     }
                                 };

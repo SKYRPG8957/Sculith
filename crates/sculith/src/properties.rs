@@ -379,7 +379,7 @@ fn resource_pack_options(settings: &mut String, config: &SculithConfig) {
         );
         if !packs.java.enabled {
             settings.push_str(
-                "# Java uses automatic conversion unless a separate ZIP is set.\n\
+                "# Set java_pack alone for Java only, or with source to override conversion.\n\
                  # engine.resource_pack.shared.java_pack=\"resource_packs/java.zip\"\n",
             );
         }
@@ -514,6 +514,23 @@ mod tests {
         assert!(config.advanced.resource_pack.shared.is_none());
         let path = dir.path().join(FILE_NAME);
         let settings = fs::read_to_string(&path)?;
+        fs::write(
+            &path,
+            settings.replace(
+                "# engine.resource_pack.shared.java_pack=",
+                "engine.resource_pack.shared.java_pack=",
+            ),
+        )?;
+        let java_only = load(dir.path(), LoadMode::Check)?;
+        let local = java_only
+            .advanced
+            .resource_pack
+            .shared
+            .as_ref()
+            .ok_or_else(|| io::Error::other("missing Java pack"))?;
+        assert!(local.source.as_os_str().is_empty());
+        assert_eq!(local.java_pack, Path::new("resource_packs/java.zip"));
+        assert!(!local.encrypt && local.required);
         fs::write(
             &path,
             settings.replace(

@@ -394,7 +394,11 @@ impl Archive {
         }
     }
 
-    fn read_java(path: &Path) -> Result<Self> {
+    /// Validate a Java archive without modifying the ZIP bytes.
+    ///
+    /// # Errors
+    /// Rejects unreadable or oversized archives and invalid pack metadata.
+    pub fn read_java(path: &Path) -> Result<Self> {
         let bytes = crate::read_bounded(path, MAX_PACK_BYTES as u64)?;
         let mut archive =
             ZipArchive::new(std::io::Cursor::new(&bytes)).context("invalid Java ZIP")?;
