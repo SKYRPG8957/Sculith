@@ -1163,14 +1163,14 @@ pub trait EntityBase: Send + Sync + std::any::Any {
             return;
         }
 
-        if self.is_passenger_of_same_vehicle(entity) {
-            return;
-        }
-
-        let mut dx = other_entity.pos.load().x - self_entity.pos.load().x;
-        let mut dz = other_entity.pos.load().z - self_entity.pos.load().z;
+        let position = self_entity.pos.load();
+        let other = other_entity.pos.load();
+        let mut dx = other.x - position.x;
+        let mut dz = other.z - position.z;
         let mut d = dx.abs().max(dz.abs());
-        if d >= 0.01 {
+        // Coincident actors cannot push one another. Avoid locking both
+        // vehicle chains for every pair in a crowded spawn.
+        if d >= 0.01 && !self.is_passenger_of_same_vehicle(entity) {
             d = d.sqrt();
             dx /= d;
             dz /= d;

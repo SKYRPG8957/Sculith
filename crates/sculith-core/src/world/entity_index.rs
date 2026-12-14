@@ -395,21 +395,43 @@ impl PlayerIndex {
         let Some(range) = CellRange::of(area) else {
             return (0..self.bounds.len()).filter(overlaps).collect();
         };
-        let mut slots: Vec<usize> = self.oversized.iter().copied().filter(overlaps).collect();
+        // Players often span several grid cells. In small registries a bit
+        // per slot lets us read each bounding box once, in registry order.
+        let compact = self.bounds.len() <= u128::BITS as usize;
+        let mut mask = 0u128;
+        let mut slots = Vec::new();
+        let mut gather = |members: &[usize]| {
+            if compact {
+                for &slot in members {
+                    mask |= 1u128 << slot;
+                }
+            } else {
+                slots.extend(members.iter().copied().filter(overlaps));
+            }
+        };
+        gather(&self.oversized);
         if range.count() <= self.cells.len() as u64 {
             for cell in range.cells() {
                 if let Some(members) = self.cells.get(&cell) {
-                    slots.extend(members.iter().copied().filter(overlaps));
+                    gather(members);
                 }
             }
         } else {
             for (&cell, members) in &self.cells {
                 if range.contains(cell) {
-                    slots.extend(members.iter().copied().filter(overlaps));
+                    gather(members);
                 }
             }
         }
-        if slots.len() > 1 {
+        if compact {
+            while mask != 0 {
+                let slot = mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+                if self.intersects(slot, area) {
+                    slots.push(slot);
+                }
+            }
+        } else if slots.len() > 1 {
             slots.sort_unstable();
             slots.dedup();
         }
@@ -1176,6 +1198,45 @@ mod tests {
             .iter()
             .map(|entity| entity.get_entity().entity_id)
             .collect()
+    }
+
+    #[test]
+    fn player_queries_keep_unique_slots_in_order_after_cell_changes() {
+        let area = BoundingBox::new(
+            Vector3::new(-0.25, 63.75, -0.25),
+            Vector3::new(0.25, 64.25, 0.25),
+        );
+        let missed = BoundingBox::new(Vector3::new(0.3, 64.0, 0.3), Vector3::new(0.6, 64.3, 0.6));
+        let giant = BoundingBox::new(
+            Vector3::new(-128.0, 63.0, -128.0),
+            Vector3::new(128.0, 66.0, 128.0),
+        );
+        for count in [1, 63, 64, 65, 127, 128, 129, 512] {
+            let mut index = PlayerIndex::default();
+            for slot in 0..count {
+                let bounds = if slot == 0 {
+                    giant
+                } else if slot % 3 == 1 {
+                    missed
+                } else {
+                    area
+                };
+                let range = Index::entity_range(&bounds);
+                index.slots.insert(slot as i32, slot);
+                index.bounds.push(AtomicCell::new(bounds));
+                index.ranges.push(range);
+                index.insert(slot, range);
+            }
+            for (id, bounds) in [(0, giant), (0, missed), (0, area), (count - 1, giant)] {
+                index.update(id as i32, &bounds);
+                for query in [area, missed, giant] {
+                    let expected = (0..count)
+                        .filter(|&slot| index.intersects(slot, &query))
+                        .collect::<Vec<_>>();
+                    assert_eq!(index.candidates(&query), expected);
+                }
+            }
+        }
     }
 
     #[tokio::test]
