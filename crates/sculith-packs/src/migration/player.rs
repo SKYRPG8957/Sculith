@@ -32,6 +32,8 @@ struct Channel {
     bone: &'static str,
     property: &'static str,
     keys: Vec<[f32; 4]>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    catmullrom: Vec<bool>,
 }
 
 pub(super) fn condition(value: &str) -> Option<&'static str> {
@@ -295,12 +297,23 @@ fn keyframe(time: f32, value: &Value, scale: bool) -> Option<[f32; 4]> {
     }
 }
 
-fn frames(values: &Value, scale: bool, remaining: usize) -> Option<Vec<[f32; 4]>> {
+fn channel(
+    bone: &'static str,
+    property: &'static str,
+    values: &Value,
+    remaining: usize,
+) -> Option<Channel> {
     if remaining == 0 {
         return None;
     }
+    let scale = property == "scale";
     let Some(map) = values.as_object() else {
-        return Some(vec![keyframe(0.0, values, scale)?]);
+        return Some(Channel {
+            bone,
+            property,
+            keys: vec![keyframe(0.0, values, scale)?],
+            catmullrom: Vec::new(),
+        });
     };
     if map.is_empty() || map.len() > remaining {
         return None;
@@ -316,12 +329,17 @@ fn frames(values: &Value, scale: bool, remaining: usize) -> Option<Vec<[f32; 4]>
     sorted.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
 
     let mut keys = Vec::<[f32; 4]>::with_capacity(map.len());
+    let mut catmullrom = Vec::with_capacity(map.len());
     for (time, value) in sorted {
-        if keys.last().is_some_and(|key| key[0] >= time)
-            || value.get("lerp_mode").is_some_and(|mode| mode != "linear")
-        {
+        if keys.last().is_some_and(|key| key[0] >= time) {
             return None;
         }
+        let smooth = match value.get("lerp_mode") {
+            None => false,
+            Some(mode) if mode == "linear" => false,
+            Some(mode) if mode == "catmullrom" => true,
+            Some(_) => return None,
+        };
         let post = keyframe(time, value.get("post").unwrap_or(value), scale)?;
         if let Some(before) = value.get("pre") {
             let mut pre = keyframe(time, before, scale)?;
@@ -334,14 +352,25 @@ fn frames(values: &Value, scale: bool, remaining: usize) -> Option<Vec<[f32; 4]>
                 }
                 pre[0] = prior;
                 keys.push(pre);
+                catmullrom.push(smooth);
             }
         }
         if keys.len() >= remaining {
             return None;
         }
         keys.push(post);
+        catmullrom.push(smooth);
     }
-    Some(keys)
+    // Keep linear tracks byte-compatible and retain the original key budget.
+    if !catmullrom.contains(&true) {
+        catmullrom.clear();
+    }
+    Some(Channel {
+        bone,
+        property,
+        keys,
+        catmullrom,
+    })
 }
 
 fn clip<'a>(id: &'a str, data: &Value, condition: &'static str, budget: usize) -> Option<Clip<'a>> {
@@ -376,14 +405,10 @@ fn clip<'a>(id: &'a str, data: &Value, condition: &'static str, budget: usize) -
         }
         for property in ["rotation", "position", "scale"] {
             if let Some(value) = values.get(property) {
-                let keys = frames(value, property == "scale", remaining)?;
-                remaining -= keys.len();
-                end = end.max(keys.last()?[0]);
-                channels.push(Channel {
-                    bone,
-                    property,
-                    keys,
-                });
+                let track = channel(bone, property, value, remaining)?;
+                remaining -= track.keys.len();
+                end = end.max(track.keys.last()?[0]);
+                channels.push(track);
             }
         }
     }
@@ -480,7 +505,7 @@ pub(super) fn convert(root: &Path, output: &Path, report: &mut AnimationReport) 
                 let Some(track) = clip(id, data, rule.trigger, budget) else {
                     report.skip(
                         id,
-                        "requires numeric linear keyframes on the six player bones",
+                        "requires bounded numeric linear or Catmull-Rom keys on the six player bones",
                     );
                     break;
                 };
@@ -513,21 +538,27 @@ pub(super) fn convert(root: &Path, output: &Path, report: &mut AnimationReport) 
 
 #[cfg(test)]
 mod tests {
-    use super::frames;
+    use super::channel;
     use serde_json::json;
 
     #[test]
     fn discontinuities_count_towards_the_shared_keyframe_limit() {
         let data = json!({"0":1,"0.5":{"pre":1,"post":2},"1":1});
-        assert!(frames(&data, true, 3).is_none());
-        assert_eq!(frames(&data, true, 4).map(|keys| keys.len()), Some(4));
+        assert!(channel("head", "scale", &data, 3).is_none());
+        assert_eq!(
+            channel("head", "scale", &data, 4).map(|c| c.keys.len()),
+            Some(4)
+        );
         let start = json!({"0":{"pre":3,"post":1},"1":{"pre":[2],"post":2}});
         assert_eq!(
-            frames(&start, true, 2),
+            channel("head", "scale", &start, 2).map(|c| c.keys),
             Some(vec![[0.0, 1.0, 1.0, 1.0], [1.0, 2.0, 2.0, 2.0]])
         );
         let t = 1.0f32.next_down().to_string();
         let adjacent = json!({ (t):1, "1":{"pre":2,"post":3} });
-        assert_eq!(frames(&adjacent, true, 2).map(|keys| keys.len()), Some(2));
+        assert_eq!(
+            channel("head", "scale", &adjacent, 2).map(|c| c.keys.len()),
+            Some(2)
+        );
     }
 }

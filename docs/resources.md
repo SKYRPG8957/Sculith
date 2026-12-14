@@ -74,11 +74,13 @@ conversion and records the conflict. Bedrock JSON can contain `//` and
 `/* … */` comments. Keep `mapping.json` and Java metadata in strict JSON.
 
 Tracks come from `animations/` and `animation_controllers/`. The compiler
-converts linear numeric rotation, position
-and scale tracks on the head, torso, arms and legs. Quoted numbers such as
+converts numeric rotation, position and scale tracks on the head, torso, arms and legs. Quoted numbers such as
 `"1.25"` work too. A number or a one-element array applies to all
 three axes. A discontinuous key interpolates towards `pre` and switches to
 `post` at the given time. It can consume two of the 4,096 output keys.
+Interpolation defaults to linear. Companion 0.2.1 and later also play
+`"lerp_mode": "catmullrom"` curves without extra keyframes. Older clients
+interpolate the same keys linearly.
 Layers follow the order in `scripts.animate` and each controller, including
 repeated references to a clip with different conditions. A check such as
 `q.is_on_ground == 0` selects airborne players. The compiler skips a layer
@@ -92,8 +94,7 @@ When the pack has no player script, conventional names such as
 Companion reads `assets/sculith/player_animations.json` from the generated
 Java ZIP. It accepts up to 64 clips, 4,096 total keyframes and 600 seconds
 per clip. Review `animations` in `sculith-conversion.json` for exported
-and skipped tracks. Arbitrary Molang, nested controllers, non-linear curves
-and custom skeletons remain available only on Bedrock.
+and skipped tracks. Arbitrary Molang, nested controllers and custom skeletons remain available only on Bedrock.
 
 ## Explicit mappings
 

@@ -99,7 +99,26 @@ public final class PlayerAnimations {
         }
     }
 
-    record Channel(Bone bone, Property property, float[][] keys) {
+    record Channel(Bone bone, Property property, float[][] keys, boolean[] smooth) {
+        // Uniform Catmull-Rom tangents use neighbouring poses. A split pre/post
+        // key has consecutive float timestamps and must stop the tangent there.
+        private float value(int upper, int axis, float t) {
+            if (upper == 0 || t == 1f) return keys[upper][axis];
+            int lower = upper - 1;
+            float a = keys[lower][axis], b = keys[upper][axis];
+            if (smooth == null || (!smooth[lower] && !smooth[upper])) return a + (b - a) * t;
+            float left = lower > 0 && Math.nextUp(keys[lower - 1][0]) < keys[lower][0]
+                    ? keys[lower - 1][axis] : a;
+            float right = upper + 1 < keys.length && Math.nextUp(keys[upper][0]) < keys[upper + 1][0]
+                    ? keys[upper + 1][axis] : b;
+            float start = (b - left) * 0.5f, end = (right - a) * 0.5f;
+            float delta = b - a;
+            float curve = a + t * (start + t * (3 * delta - 2 * start - end
+                    + t * (start + end - 2 * delta)));
+            float limit = property == Property.SCALE ? 16f : 3600f;
+            return Math.clamp(curve, -limit, limit);
+        }
+
         void apply(PlayerModel model, float time, boolean replace) {
             ModelPart part = switch (bone) {
                 case HEAD -> model.head;
@@ -121,9 +140,9 @@ public final class PlayerAnimations {
             }
             float[] a = keys[Math.max(0, low - 1)], b = keys[low];
             float t = low == 0 ? 0 : Math.clamp((time - a[0]) / (b[0] - a[0]), 0f, 1f);
-            float x = a[1] + (b[1] - a[1]) * t;
-            float y = a[2] + (b[2] - a[2]) * t;
-            float z = a[3] + (b[3] - a[3]) * t;
+            float x = value(low, 1, t);
+            float y = value(low, 2, t);
+            float z = value(low, 3, t);
             var base = part.getInitialPose();
             switch (property) {
                 case ROTATION -> {
@@ -181,7 +200,18 @@ public final class PlayerAnimations {
                         keys[i][axis] = number(row.get(axis), property == Property.SCALE ? 16 : 3600);
                     }
                 }
-                channels.add(new Channel(bone, property, keys));
+                boolean[] smooth = null;
+                if (channel.has("catmullrom")) {
+                    var flags = channel.get("catmullrom");
+                    check(flags.isJsonArray() && flags.getAsJsonArray().size() == keys.length);
+                    smooth = new boolean[keys.length];
+                    for (int i = 0; i < keys.length; i++) {
+                        var flag = flags.getAsJsonArray().get(i);
+                        check(flag.isJsonPrimitive() && flag.getAsJsonPrimitive().isBoolean());
+                        smooth[i] = flag.getAsBoolean();
+                    }
+                }
+                channels.add(new Channel(bone, property, keys, smooth));
             }
             result.add(new Clip(Trigger.valueOf(name(clip, "condition")), Playback.valueOf(name(clip, "playback")),
                     length, clip.get("replace").getAsBoolean(), List.copyOf(channels)));

@@ -14,6 +14,38 @@ public final class PlayerAnimationsTest {
         }
     }
 
+    private static void curves() {
+        var data = """
+                {"version":1,"clips":[{"condition":"always","playback":"hold","length":1,
+                "replace":true,"channels":[{"bone":"rightArm","property":"rotation",
+                "keys":[[0,0,0,0],[0.25,80,0,0],[0.5,80,0,0],[0.75,0,0,0]],
+                "catmullrom":[false,true,true,false]}]}]}
+                """;
+        var arm = new ModelPart(List.of(), Map.of());
+        var channel = PlayerAnimations.parse(data).getFirst().channels().getFirst();
+        channel.sample(arm, 0.0625f, true);
+        near(arm.xRot, -(float) Math.toRadians(16.25));
+        channel.sample(arm, 0.375f, true);
+        near(arm.xRot, -(float) Math.toRadians(90));
+        channel.sample(arm, 1f, true);
+        near(arm.xRot, 0f);
+        var discontinuous = data.replace("0.5,80", Math.nextDown(0.5f) + ",80").replace("0.75,0", "0.5,-200");
+        channel = PlayerAnimations.parse(discontinuous).getFirst().channels().getFirst();
+        channel.sample(arm, 0.375f, true);
+        near(arm.xRot, -(float) Math.toRadians(85));
+        channel.sample(arm, 0.5f, true);
+        near(arm.xRot, (float) Math.toRadians(200));
+        for (String flags : List.of("true", "false,true", "false,true,true,false,0", "false,true,1,false")) {
+            try {
+                PlayerAnimations.parse(data.replace("false,true,true,false", flags));
+                throw new AssertionError("accepted invalid curve markers");
+            } catch (IllegalArgumentException expected) {
+                // One boolean for each authored sample, including both sides of a step.
+            }
+        }
+        System.out.println("PASS Companion Catmull-Rom / split tangent / bounded markers");
+    }
+
     private static void layers(Path file) throws Exception {
         var sequence = PlayerAnimations.parse(Files.readString(file));
         if (sequence.size() != 3) throw new AssertionError("layer count");
@@ -33,7 +65,10 @@ public final class PlayerAnimationsTest {
         near(arm.xRot, -(float) Math.toRadians(33));
         step.sample(arm, 0.75f, true);
         near(arm.xRot, -(float) Math.toRadians(42));
-        System.out.println("PASS Companion script order / override / repeated clip");
+        var curve = sequence.get(1).channels().get(1);
+        curve.sample(arm, 0.375f, true);
+        near(arm.y, -9f);
+        System.out.println("PASS Companion script order / override / repeated clip / delivered curve");
     }
 
     public static void main(String[] args) throws Exception {
@@ -67,6 +102,7 @@ public final class PlayerAnimationsTest {
             }
         }
         System.out.println("PASS Companion walk / loop / interpolation / additive / invalid data");
+        curves();
         if (args.length > 1) layers(Path.of(args[1]));
     }
 }

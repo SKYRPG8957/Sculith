@@ -59,7 +59,11 @@ def add_layers(pack):
             "0": ["15", 0, 0], "0.5": {"pre": [15, 0, 0], "post": [33, 0, 0]}, "1": [51, 0, 0],
         }}}},
         "animation.a.replace": {"loop": True, "override_previous_animation": True,
-                                "bones": {"rightArm": {"rotation": [75, 0, 0]}}},
+                                "bones": {"rightArm": {"rotation": [75, 0, 0], "position": {
+                                    "0": [0, 0, 0], "0.75": [0, 0, 0],
+                                    "0.25": {"post": [0, 8, 0], "lerp_mode": "catmullrom"},
+                                    "0.5": {"post": [0, 8, 0], "lerp_mode": "catmullrom"},
+                                }}}},
     }
     (pack / "animations/layers.json").write_text("/* animation layers */\n" + json.dumps({"animations": layers}))
 
@@ -91,6 +95,8 @@ def check_java(port, protocol, mode, png, exact, external, export):
                     keys = tracks[0]["channels"][0]["keys"]
                     assert [row[1] for row in keys] == [15, 15, 33, 51]
                     assert 0.49999 < keys[1][0] < keys[2][0] == 0.5
+                    curve = tracks[1]["channels"][1]
+                    assert curve["property"] == "position" and curve["catmullrom"] == [False, True, True, False]
                 else:
                     assert len(tracks) == 1
                 if export:

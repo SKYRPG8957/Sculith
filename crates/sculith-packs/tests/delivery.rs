@@ -517,7 +517,7 @@ fn player_steps_apply_at_the_key_without_changing_the_companion_format() -> Resu
         "animation.player.attack": {"bones":{"head":{"rotation":[1,2]}}},
         "animation.player.swim": {"blend_weight":0.5,"bones":{"head":{"rotation":[1]}}},
         "animation.player.glide": {"bones":{"head":{"scale":{"0":1,"0.0":2}}}},
-        "animation.player.ride": {"bones":{"head":{"rotation":{"1":{"post":[1],"lerp_mode":"catmullrom"}}}}}
+        "animation.player.ride": {"bones":{"head":{"rotation":{"1":{"post":[1],"lerp_mode":"bezier"}}}}}
     }}))?;
     fs::write(root.join("animations/player.animation.json"), &src)?;
     let bundle = source(&root)?.compile()?;
@@ -542,6 +542,7 @@ fn player_steps_apply_at_the_key_without_changing_the_companion_format() -> Resu
             [1.0, 0.0, 0.0, 0.0]
         ]
     );
+    assert!(channels[0].get("catmullrom").is_none());
     assert_eq!(channels[1]["keys"], json!([[0.0, -1.5, -1.5, -1.5]]));
     let scales: Vec<[f32; 4]> = serde_json::from_value(channels[2]["keys"].clone())?;
     assert_eq!(
@@ -642,5 +643,45 @@ fn pack_comments_are_ignored_only_outside_strings_in_bedrock_documents() -> Resu
     );
     fs::write(root.join("mapping.json"), b"{/* only bedrock */}")?;
     assert!(source(&root).is_err());
+    Ok(())
+}
+
+#[test]
+fn smooth_tracks_keep_tangent_flags_on_both_sides_of_a_step() -> Result<()> {
+    let (_dir, root) = fixture()?;
+    let source_bytes = serde_json::to_vec(&json!({"animations": {
+        "animation.player.walk": {"loop": true, "bones": {"body": {"rotation": {
+            "1.0": [0,0,0],
+            "0.0": [0,0,0],
+            "0.25": {"post": [80,0,0], "lerp_mode": "catmullrom"},
+            "0.5": {"pre": [80,0,0], "post": [40,0,0], "lerp_mode": "catmullrom"}
+        }}}},
+        "animation.player.run": {"bones": {"body": {"rotation":{
+            "0":0, "1":{"post":"q.life_time","lerp_mode":"catmullrom"}
+        }}}},
+        "animation.player.glide": {"bones": {"body":{"scale":{
+            "0":1,"1":{"post":2,"lerp_mode":"bezier"}
+        }}}}
+    }}))?;
+    fs::write(root.join("animations/player.animation.json"), &source_bytes)?;
+    let bundle = source(&root)?.compile()?;
+    assert_eq!(
+        bundle.report.animations.player_clips,
+        ["animation.player.walk"]
+    );
+    assert_eq!(bundle.report.animations.skipped.len(), 2);
+    let player: Value = serde_json::from_slice(&member(
+        &bundle.java,
+        "assets/sculith/player_animations.json",
+    )?)?;
+    let track = &player["clips"][0]["channels"][0];
+    let keys: Vec<[f32; 4]> = serde_json::from_value(track["keys"].clone())?;
+    assert_eq!(keys[2], [0.5f32.next_down(), 80.0, 0.0, 0.0]);
+    assert_eq!(keys[3], [0.5, 40.0, 0.0, 0.0]);
+    assert_eq!(track["catmullrom"], json!([false, true, true, true, false]));
+    assert_eq!(
+        member(&bundle.bedrock, "animations/player.animation.json")?,
+        source_bytes
+    );
     Ok(())
 }

@@ -10,7 +10,8 @@ Download `sculith-companion-26.4.jar` or `sculith-companion-26.3.jar` and its
 Verify the hash. Install Fabric Loader 0.20.1 or later and Fabric API for your exact game
 version. Put only the matching Companion JAR in the client's `mods` folder.
 Accept the server pack on join. When the pack unloads, the extra player
-tracks are cleared.
+tracks are cleared. Use Companion 0.2.1 or later to play Catmull–Rom
+curves from Bedrock packs. Earlier builds play those tracks linearly.
 
 ## Build
 
