@@ -528,7 +528,7 @@ impl RestoredMobSpawn {
                 None,
                 CURRENT_MC_VERSION,
             )?,
-            bedrock: TrackedEntity::encode_restored_bedrock_actor(actor.as_ref(), None, false)?,
+            bedrock: TrackedEntity::encode_restored_bedrock_actor(actor.as_ref(), None)?,
             position: base.pos.load(),
             rotation: base.bedrock_rotation(),
             health: living.health.load(),
@@ -1327,11 +1327,10 @@ impl TrackedEntity {
 
     fn encode_restored_bedrock_actor(
         actor: &dyn EntityBase,
-        item: Option<&ItemEntity>,
-        legacy: bool,
+        item: Option<(&ItemEntity, bool)>,
     ) -> Option<Bytes> {
         let mut data = Vec::new();
-        if let Some(item) = item {
+        if let Some((item, legacy)) = item {
             BedrockClient::write_raw_packet(
                 &item.bedrock_item_spawn_packet(&item.try_spawn_stack()?, legacy),
                 &mut data,
@@ -1445,8 +1444,7 @@ impl TrackedEntity {
                                 .get_or_insert_with(|| {
                                     Self::encode_restored_bedrock_actor(
                                         self.entity.as_ref(),
-                                        item,
-                                        legacy,
+                                        item.map(|stack| (stack, legacy)),
                                     )
                                 })
                                 .as_ref()
