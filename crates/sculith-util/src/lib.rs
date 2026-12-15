@@ -25,9 +25,17 @@ pub mod random;
 pub mod registry;
 pub mod resource_location;
 pub mod serde_enum_as_integer;
+pub mod spatial_batch;
 pub mod text;
 pub mod translation;
 pub mod version;
+pub mod virtual_journal;
+pub mod virtual_motion;
+pub mod virtual_objects;
+pub mod virtual_replay;
+pub mod virtual_schedule;
+pub mod visibility;
+pub mod visibility_hierarchy;
 pub mod world_seed;
 pub mod y_offset;
 

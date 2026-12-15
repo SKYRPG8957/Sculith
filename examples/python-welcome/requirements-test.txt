@@ -1,0 +1,2 @@
+-r requirements.txt
+wasmtime==51.0.0

@@ -161,6 +161,40 @@ be reachable and any Java SRV record must resolve to that listener. Bedrock
 receives chunks from the same immutable source snapshot. Content IDs and hashes
 change when the corresponding archive changes.
 
+## Static model LOD on Bedrock
+
+An explicit model may include a [simplified geometry and an impostor geometry
+plus texture](#optional-bedrock-model-lod). Use a supported static model with explicit per-face UVs and an
+opaque source PNG. The asset baker needs Python and Pillow:
+
+```sh
+python3 tools/entity_lod_assets.py --geometry statue.geo.json --texture statue.png \
+  --actor example:statue --cubes 12 --out ./statue-lod
+```
+
+Merge the generated entity, geometry, texture and controller files into a
+Bedrock resource pack with its own manifest. Put the object in
+`model-mapping.json` into that pack's shared mapping `models` array; it is not
+a complete pack on its own. Existing Java item IDs can be kept by changing
+the mapping's `java` field. Reuse the identical shared controller file
+when adding multiple models.
+
+The Bedrock client selects its LOD relative to its own configured render range:
+original until 25%, simplified until 50%, and an impostor from 50% onward.
+At an 8-chunk client view, the transitions are 2 and 4 chunks; at a 16-chunk
+client view, they are 4 and 8 chunks.
+The original model/texture are preserved for the Java conversion. The
+impostor uses four baked orthographic views on two thin crossed cards; it is
+not a single camera-facing sprite and does not preserve animations or
+materials beyond the static controller. The model's network identity,
+simulation, and hitbox do not change across render tiers. Entity tracking
+range remains separate and may prevent a tier from becoming visible.
+
+The tool reduces detail by surface-size ranking within the original static
+model, with a maximum of 32 cuboids in the simplified tier. Review silhouettes on Bedrock after baking any new model. Complex
+transforms, transparent source textures, unrelated render scripts, and
+Java-client LOD switching are intentionally outside this contract.
+
 ## Shared resources with Velocity
 
 For a proxied Java listener, set the public HTTP(S) origin used for pack
@@ -260,6 +294,35 @@ within the current world's limits. Dimension transfer and runtime rotation are
 not implemented. Spawns honor the cancellable entity spawn event. Removed handles
 reject further model changes; Java-only display setters cannot bypass these
 shared constraints.
+
+### Optional Bedrock model LOD
+
+A shared model mapping can carry a `lod` object:
+
+```json
+{
+  "simplified_geometry": "models/entity/statue_simplified.geo.json",
+  "impostor_geometry": "models/entity/statue_impostor.geo.json",
+  "impostor_texture": "textures/entity/statue_impostor.png"
+}
+```
+
+The Bedrock resource pack uses one actor and switches geometry based on the
+**client camera's** distance divided by that client's render range. The thresholds
+are 0.25 and 0.50 of render range, respectively; this is not an FPS-based adjustment.
+Use manifest `header.min_engine_version` of at least `[1, 21, 50]` for
+`query.client_max_render_distance`. The controller
+is `controller.render.sculith_lod`; simplified geometry must have fewer
+cuboids and faces and share the full texture. The far atlas can use alpha cutout.
+The client entity's geometry references are `full`, `simplified` and `impostor`,
+and its texture references are `full` and `impostor`. The two alternate geometry
+IDs end in `.simplified` and `.impostor` on the full geometry ID.
+
+This is a presentation option for authored **shared decorative models**, not a
+change to vanilla mob rendering or server simulation. It does not extend
+entity tracking, spawn radius, or client render distance. Java still uses the
+full item model. No entity is removed or respawned on a tier transition;
+different Bedrock views can show different tiers for the same actor.
 
 Models persist as standard Java item displays. Their item carries the canonical
 identifier in `minecraft:item_model` and `minecraft:custom_data.sculith.model`.

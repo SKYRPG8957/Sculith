@@ -1,10 +1,13 @@
 use super::{
     region::{Atlas, Grid},
-    surface::{Surface, coarse},
+    surface::{Summary, Surface, coarse},
 };
 use sculith_util::math::vector2::Vector2;
 use sculith_world::cylindrical_chunk_iterator::Cylindrical;
-use std::{collections::BTreeMap, num::NonZero};
+use std::{
+    collections::{BTreeMap, HashSet},
+    num::NonZero,
+};
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub(super) struct View {
@@ -31,6 +34,33 @@ impl Tile {
         let level = u64::from(self.width.trailing_zeros() - 3);
         (1 << 58) | (level << 46) | (signed(self.x / 8) << 23) | signed(self.z / 8)
     }
+}
+
+/// Visit only the bounded local footprint for a dense/shared world atlas.
+fn local_rows(rows: &Atlas, center: Grid, reach: i32) -> impl Iterator<Item = (&Grid, &Summary)> {
+    let (x0, x1) = (
+        center.0.saturating_sub(reach),
+        center.0.saturating_add(reach),
+    );
+    let (z0, z1) = (
+        center.1.saturating_sub(reach),
+        center.1.saturating_add(reach),
+    );
+    let span = (2 * reach + 1) as usize;
+    // A narrow rectangle avoids walking unrelated north/south strips. For
+    // sparse atlases one range seek plus a short scan is often cheaper.
+    let dense = rows.len() > span * span;
+    let strip = (!dense)
+        .then(|| rows.range((x0, i32::MIN)..=(x1, i32::MAX)))
+        .into_iter()
+        .flatten()
+        .filter(move |(coord, _)| (z0..=z1).contains(&coord.1));
+    let rectangle = dense
+        .then_some(x0..=x1)
+        .into_iter()
+        .flatten()
+        .flat_map(move |x| rows.range((x, z0)..=(x, z1)));
+    strip.chain(rectangle)
 }
 
 impl View {
@@ -68,10 +98,9 @@ impl View {
         let near = self.chunk_view();
         let radius = std::num::NonZeroI32::from(self.radius).get();
         let mut choices = Vec::new();
+        let mut far_footprints = HashSet::new();
         let reach = radius * 4 + 2;
-        for (&(x, z), cells) in
-            rows.range((self.center.0 - reach, i32::MIN)..=(self.center.0 + reach, i32::MAX))
-        {
+        for (&(x, z), cells) in local_rows(rows, self.center, reach) {
             if x.unsigned_abs() > 1_875_000 || z.unsigned_abs() > 1_875_000 {
                 continue;
             }
@@ -110,20 +139,69 @@ impl View {
                         s,
                     ));
                 }
-            } else if (x, z) == (px, pz)
-                && let Some(s) = coarse(
-                    [(px, pz), (px + 1, pz), (px, pz + 1), (px + 1, pz + 1)].map(|c| rows.get(&c)),
-                )
-            {
-                choices.push((
-                    d,
-                    Tile {
-                        x: x * 16,
-                        z: z * 16,
-                        width: 32,
-                    },
-                    s,
-                ));
+            } else if far_footprints.insert((px, pz)) {
+                let children = [(px, pz), (px + 1, pz), (px, pz + 1), (px + 1, pz + 1)];
+                let eligible = |(cx, cz): Grid| {
+                    cx.unsigned_abs() <= 1_875_000
+                        && cz.unsigned_abs() <= 1_875_000
+                        && !crate::world::chunker::bedrock_column_in_view(
+                            near,
+                            Vector2::new(cx, cz),
+                        )
+                };
+                let summaries =
+                    children.map(|coord| eligible(coord).then(|| rows.get(&coord)).flatten());
+                // Replace the children only if the entire eligible footprint is
+                // represented and a single surface won't bridge a deep gap.
+                if let Some(surface) = coarse(summaries).filter(|surface| {
+                    summaries.iter().flatten().all(|summary| {
+                        summary[..4]
+                            .iter()
+                            .flatten()
+                            .all(|child| child.y.abs_diff(surface.y) <= 8)
+                    })
+                }) {
+                    choices.push((
+                        d,
+                        Tile {
+                            x: px * 16,
+                            z: pz * 16,
+                            width: 32,
+                        },
+                        surface,
+                    ));
+                } else {
+                    // Render the known eligible children without fabricating
+                    // coverage across missing, steep, or full-detail terrain.
+                    for ((cx, cz), summary) in children.into_iter().zip(summaries) {
+                        let Some(cells) = summary else { continue };
+                        if let Some(surface) = cells[4] {
+                            choices.push((
+                                d,
+                                Tile {
+                                    x: cx * 16,
+                                    z: cz * 16,
+                                    width: 16,
+                                },
+                                surface,
+                            ));
+                        } else {
+                            for (i, &surface) in cells[..4].iter().enumerate() {
+                                if let Some(surface) = surface {
+                                    choices.push((
+                                        d,
+                                        Tile {
+                                            x: cx * 16 + (i as i32 % 2) * 8,
+                                            z: cz * 16 + (i as i32 / 2) * 8,
+                                            width: 8,
+                                        },
+                                        surface,
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
         self.limit_tiles(choices)
@@ -171,6 +249,28 @@ mod tests {
     use super::*;
 
     #[test]
+    fn dense_and_sparse_atlas_queries_agree_on_the_bounded_square() {
+        let summary = [Some(Surface { y: 64, material: 1 }); 5];
+        let center = (-8, -16);
+        let reach = 3;
+        let dense: Atlas = (-23..=5)
+            .flat_map(|x| (-29..=-1).map(move |z| ((x, z), summary)))
+            .collect();
+        let sparse: Atlas = dense
+            .iter()
+            .filter(|(key, _)| (-11..=-5).contains(&key.0) && (-19..=-13).contains(&key.1))
+            .map(|(&key, &value)| (key, value))
+            .collect();
+        let query = |atlas: &Atlas| {
+            local_rows(atlas, center, reach)
+                .map(|(&k, _)| k)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(query(&dense), query(&sparse));
+        assert_eq!(query(&dense).len(), 49);
+    }
+
+    #[test]
     fn distant_tiles_leave_room_for_the_published_buffered_view() {
         let surface = Some(Surface { y: 64, material: 1 });
         let rows = Atlas::from([
@@ -215,6 +315,60 @@ mod tests {
     }
 
     #[test]
+    fn coarse_tile_never_overlaps_a_published_full_chunk() {
+        let surface = Some(Surface { y: 64, material: 1 });
+        let rows: Atlas = [(0, 0), (1, 0), (0, 1), (1, 1)]
+            .into_iter()
+            .map(|chunk| (chunk, [surface; 5]))
+            .collect();
+        let view = View {
+            center: (8, 0),
+            radius: NonZero::new(3).unwrap(),
+            full_chunk_radius: NonZero::new(7).unwrap(),
+            budget: 12,
+        };
+        let tiles = view.select(&rows);
+        assert_eq!(
+            tiles
+                .keys()
+                .map(|t| (t.x, t.z, t.width))
+                .collect::<Vec<_>>(),
+            vec![(0, 0, 16), (0, 16, 16), (16, 16, 16)]
+        );
+    }
+
+    #[test]
+    fn distant_steep_footprint_keeps_children_instead_of_a_false_bridge() {
+        let low = Some(Surface { y: 20, material: 1 });
+        let high = Some(Surface {
+            y: 100,
+            material: 1,
+        });
+        let rows = Atlas::from([
+            ((0, 0), [low; 5]),
+            ((1, 0), [low; 5]),
+            ((0, 1), [high; 5]),
+            ((1, 1), [high, high, high, None, None]),
+        ]);
+        let view = View {
+            center: (55, 0),
+            radius: NonZero::new(16).unwrap(),
+            full_chunk_radius: NonZero::new(16).unwrap(),
+            budget: 32,
+        };
+        let tiles = view.select(&rows);
+        assert_eq!(tiles.len(), 6);
+        assert!(tiles.keys().all(|tile| tile.width < 32));
+        assert_eq!(tiles.values().filter(|surface| surface.y == 100).count(), 4);
+
+        let mut complete = rows;
+        complete.insert((1, 1), [high; 5]);
+        let tiles = view.select(&complete);
+        assert_eq!(tiles.len(), 4);
+        assert!(tiles.keys().all(|tile| tile.width == 16));
+    }
+
+    #[test]
     fn same_terrain_selects_one_tier_outside_full_chunks() {
         let surface = Some(Surface { y: 64, material: 1 });
         let mut rows = Atlas::from([
@@ -255,7 +409,13 @@ mod tests {
             vec![32]
         );
         rows.remove(&(1, 1));
-        assert!(select(&rows, 55, 32).is_empty());
+        assert_eq!(
+            select(&rows, 55, 32)
+                .keys()
+                .map(|tile| tile.width)
+                .collect::<Vec<_>>(),
+            [16; 3]
+        );
         assert!(select(&rows, 100, 32).is_empty());
         assert_ne!(
             Tile {

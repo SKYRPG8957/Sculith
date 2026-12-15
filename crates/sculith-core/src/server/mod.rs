@@ -208,6 +208,7 @@ pub struct Server {
     pub item_registry: Arc<ItemRegistry>,
     /// Manages multiple worlds within the server.
     pub worlds: ArcSwap<Vec<Arc<World>>>,
+    pub(crate) distant_terrain_cache: crate::net::bedrock::distant_terrain::DistantTerrainCache,
     /// All the dimensions that exist on the server.
     pub dimensions: Vec<Dimension>,
     /// Assigns unique IDs to containers.
@@ -564,6 +565,7 @@ impl Server {
             enchantment_manager: Arc::new(enchantment::EnchantmentManager::new()),
             map_id: level_info.load().map_id.into(),
             worlds: ArcSwap::from_pointee(vec![]),
+            distant_terrain_cache: Default::default(),
             dimensions,
             command_dispatcher,
             tag_completions: tag_completions::TagCompletions::default(),
@@ -938,6 +940,7 @@ impl Server {
             new_list.retain(|w| !Arc::ptr_eq(w, &world_to_unload));
             new_list
         });
+        self.distant_terrain_cache.evict_warm(world_to_unload.uuid);
 
         Ok(())
     }

@@ -1,4 +1,6 @@
-//! Explicit static cuboids with one texture and untransformed bone hierarchy.
+//! Explicit static cuboids and opt-in Bedrock-only alternate render tiers.
+
+mod lod;
 use crate::{MAX_TOTAL_BYTES, ModelMapping, confined, read_bounded};
 use anyhow::{Context, Result, ensure};
 use serde::Deserialize;
@@ -65,6 +67,9 @@ pub fn convert(
     total: &mut usize,
 ) -> Result<()> {
     ensure!(mappings.len() <= 32, "at most 32 static models");
+    if mappings.iter().any(|entry| entry.lod.is_some()) {
+        lod::validate_manifest(root)?;
+    }
     let mut native = BTreeSet::new();
     let mut java = BTreeSet::new();
     for entry in mappings {
@@ -90,60 +95,37 @@ pub fn convert(
                 "invalid model asset path"
             );
         }
-        let geometry: GeometryFile = crate::bedrock_json::read(&confined(root, &entry.geometry)?)?;
-        ensure!(
-            geometry.format_version == "1.12.0" && geometry.geometries.len() == 1,
-            "static models require one format-1.12 geometry"
-        );
-        let geometry = geometry
-            .geometries
-            .into_iter()
-            .next()
-            .context("missing geometry")?;
+        let geometry = read_geometry(root, &entry.geometry)?;
         let description = &geometry.description;
-        ensure!(
-            description.identifier.starts_with("geometry.")
-                && (10..=128).contains(&description.identifier.len())
-                && description
-                    .identifier
-                    .bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b)),
-            "invalid geometry identifier"
-        );
-        for bound in [
-            description.visible_bounds_width,
-            description.visible_bounds_height,
-        ]
-        .into_iter()
-        .flatten()
-        {
-            ensure!(
-                bound.is_finite() && (0.0..=16.0).contains(&bound),
-                "invalid visibility bound"
-            );
-        }
-        if let Some(offset) = description.visible_bounds_offset {
-            ensure!(
-                offset.iter().all(|v| v.is_finite() && v.abs() <= 16.0),
-                "invalid visibility offset"
-            );
-        }
         let controller: serde_json::Value =
             crate::bedrock_json::read(&confined(root, &entry.controller)?)?;
-        let expected_controller = serde_json::json!({"format_version":"1.8.0","render_controllers":{"controller.render.sculith_static":{"geometry":"Geometry.default","materials":[{"*":"Material.default"}],"textures":["Texture.default"]}}});
+        let expected_controller = if entry.lod.is_some() {
+            lod::controller()
+        } else {
+            serde_json::json!({"format_version":"1.8.0","render_controllers":{"controller.render.sculith_static":{"geometry":"Geometry.default","materials":[{"*":"Material.default"}],"textures":["Texture.default"]}}})
+        };
         ensure!(
             controller == expected_controller,
-            "only the static default geometry/material/texture controller is supported"
+            "model render controller must match the declared static or LOD presentation"
         );
         let entity: serde_json::Value = crate::bedrock_json::read(&confined(root, &entry.entity)?)?;
         let texture = entry
             .texture
             .strip_suffix(".png")
             .context("PNG texture required")?;
-        let expected_entity = serde_json::json!({"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":entry.bedrock,"runtime_identifier":"minecraft:armor_stand","materials":{"default":"entity_alphatest"},"textures":{"default":texture},"geometry":{"default":description.identifier},"render_controllers":["controller.render.sculith_static"]}}});
+        let mut expected_entity = serde_json::json!({"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":entry.bedrock,"runtime_identifier":"minecraft:armor_stand","materials":{"default":"entity_alphatest"},"textures":{"default":texture},"geometry":{"default":description.identifier},"render_controllers":["controller.render.sculith_static"]}}});
+        if let Some(mapping) = &entry.lod {
+            lod::apply(
+                root,
+                mapping,
+                &geometry,
+                &mut expected_entity["minecraft:client_entity"]["description"],
+                total,
+            )?;
+        }
         ensure!(
             entity == expected_entity,
-            "client entity must be the explicit static armor-stand runtime renderer without scripts/animations"
+            "client entity must match the declared static or LOD presentation without arbitrary scripts"
         );
         let bytes = read_bounded(&confined(root, &entry.texture)?, 16 * 1_048_576)?;
         let (width, height) = opaque_texture(&bytes)?;
@@ -194,8 +176,54 @@ pub fn convert(
     Ok(())
 }
 
+fn read_geometry(root: &Path, path: &str) -> Result<Geometry> {
+    let geometry: GeometryFile = crate::bedrock_json::read(&confined(root, path)?)?;
+    ensure!(
+        geometry.format_version == "1.12.0" && geometry.geometries.len() == 1,
+        "static models require one format-1.12 geometry"
+    );
+    let geometry = geometry
+        .geometries
+        .into_iter()
+        .next()
+        .context("missing geometry")?;
+    let description = &geometry.description;
+    ensure!(
+        description.identifier.starts_with("geometry.")
+            && (10..=128).contains(&description.identifier.len())
+            && description
+                .identifier
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"_.-".contains(&b)),
+        "invalid geometry identifier"
+    );
+    for bound in [
+        description.visible_bounds_width,
+        description.visible_bounds_height,
+    ]
+    .into_iter()
+    .flatten()
+    {
+        ensure!(
+            bound.is_finite() && (0.0..=16.0).contains(&bound),
+            "invalid visibility bound"
+        );
+    }
+    if let Some(offset) = description.visible_bounds_offset {
+        ensure!(
+            offset.iter().all(|v| v.is_finite() && v.abs() <= 16.0),
+            "invalid visibility offset"
+        );
+    }
+    Ok(geometry)
+}
+
 /// Opaque 8-bit textures avoid silently changing native/Java material semantics.
 fn opaque_texture(bytes: &[u8]) -> Result<(u32, u32)> {
+    texture_dimensions(bytes, true)
+}
+
+fn texture_dimensions(bytes: &[u8], opaque: bool) -> Result<(u32, u32)> {
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::EXPAND);
     let mut reader = decoder.read_info()?;
@@ -219,12 +247,22 @@ fn opaque_texture(bytes: &[u8]) -> Result<(u32, u32)> {
         png::ColorType::Indexed => anyhow::bail!("model PNG palette expansion failed"),
     };
     if let Some(channels) = channels {
-        ensure!(
+        let alpha = || {
             buffer[..info.buffer_size()]
                 .chunks_exact(channels)
-                .all(|pixel| pixel[channels - 1] == 255),
-            "translucent model textures are unsupported by the opaque preview"
-        );
+                .map(|pixel| pixel[channels - 1])
+        };
+        if opaque {
+            ensure!(
+                alpha().all(|value| value == 255),
+                "translucent model textures are unsupported by the opaque preview"
+            );
+        } else {
+            ensure!(
+                alpha().any(|value| value >= 128),
+                "impostor texture is entirely invisible"
+            );
+        }
     }
     ensure!(
         reader.info().animation_control.is_none(),

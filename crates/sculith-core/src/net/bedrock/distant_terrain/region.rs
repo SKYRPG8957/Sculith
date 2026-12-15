@@ -17,7 +17,7 @@ use std::{
     collections::BTreeMap,
     fs,
     hash::{DefaultHasher, Hash, Hasher},
-    io,
+    io::{self, Read},
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
@@ -32,6 +32,9 @@ struct Stamp {
 
 fn stamp(path: &Path) -> Option<Stamp> {
     let stat = fs::metadata(path).ok()?;
+    if !stat.is_file() {
+        return None;
+    }
     Some(Stamp {
         bytes: stat.len(),
         nanos: stat
@@ -107,12 +110,22 @@ pub(super) struct Region {
 
 impl Region {
     pub fn new(folder: &LevelFolder, seed: u64, kind: RegionFormat, coord: Grid) -> Self {
+        Self::from_paths(&folder.region_folder, &folder.dim_folder, seed, kind, coord)
+    }
+
+    pub(super) fn from_paths(
+        region_folder: &Path,
+        dim_folder: &Path,
+        seed: u64,
+        kind: RegionFormat,
+        coord: Grid,
+    ) -> Self {
         let name = kind.file_name(Vector2::new(coord.0, coord.1));
         Self {
             kind,
             coord,
-            source: folder.region_folder.join(&name),
-            cache: folder.dim_folder.join("sculith-lod").join(name + ".tiles"),
+            source: region_folder.join(&name),
+            cache: dim_folder.join("sculith-lod").join(name + ".tiles"),
             seed,
             stamp: None,
             scan: None,
@@ -248,13 +261,31 @@ impl Region {
         }
         Ok(())
     }
+    /// Read only an existing .tiles digest. Original region contents are never opened.
+    pub(super) fn restore_existing(&self) -> Option<Atlas> {
+        let before = stamp(&self.source)?;
+        let rows = self.restore(before)?;
+        (stamp(&self.source) == Some(before)).then_some(rows)
+    }
+
     fn restore(&self, stamp: Stamp) -> Option<Atlas> {
         const ROW: usize = 2 + 5 * 5;
         let head = self.header(stamp);
-        if fs::metadata(&self.cache).ok()?.len() > (head.len() + ROW * 1024 + 8) as u64 {
+        let limit = head.len() + ROW * 1024 + 8;
+        let metadata = fs::metadata(&self.cache).ok()?;
+        if !metadata.is_file() || metadata.len() > limit as u64 {
             return None;
         }
-        let b = fs::read(&self.cache).ok()?;
+        // Cap the read itself as well; a file may grow after the metadata check.
+        let mut b = Vec::new();
+        fs::File::open(&self.cache)
+            .ok()?
+            .take(limit as u64 + 1)
+            .read_to_end(&mut b)
+            .ok()?;
+        if b.len() > limit {
+            return None;
+        }
         let (body, tail) = b.split_at_checked(b.len().checked_sub(8)?)?;
         if tail != Self::checksum(body).to_le_bytes() {
             return None;
@@ -299,5 +330,43 @@ impl Region {
         if let Some(scan) = &self.scan {
             target.extend(scan.rows.iter().map(|(&k, &v)| (k, v)));
         }
+    }
+}
+
+#[cfg(test)]
+mod warm_tests {
+    use super::*;
+
+    #[test]
+    fn existing_digest_warms_without_any_parseable_region_and_rejects_stale_or_missing()
+    -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let source = dir.path().join("region");
+        fs::create_dir(&source)?;
+        let dimension = dir.path();
+        let mut region = Region::from_paths(&source, dimension, 7, RegionFormat::Anvil, (-1, 0));
+        assert!(region.restore_existing().is_none());
+        // A valid stamp, but deliberately not a Minecraft region that could be decoded.
+        fs::write(&region.source, b"metadata only")?;
+        assert!(region.restore_existing().is_none());
+        region
+            .rows
+            .insert((-1, 0), [Some(Surface { y: 72, material: 2 }); 5]);
+        let current =
+            stamp(&region.source).ok_or_else(|| io::Error::other("missing source stamp"))?;
+        region.persist(current)?;
+        assert_eq!(region.restore_existing().as_ref(), Some(&region.rows));
+
+        let different_world =
+            Region::from_paths(&source, dimension, 8, RegionFormat::Anvil, (-1, 0));
+        assert!(different_world.restore_existing().is_none());
+        fs::write(
+            &region.source,
+            b"source was changed with a different length",
+        )?;
+        assert!(region.restore_existing().is_none());
+        fs::remove_file(&region.source)?;
+        assert!(region.restore_existing().is_none());
+        Ok(())
     }
 }

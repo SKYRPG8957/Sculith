@@ -103,6 +103,17 @@ pub struct ModelMapping {
     pub geometry: String,
     pub texture: String,
     pub controller: String,
+    /// Optional Bedrock-only alternate render geometry and baked card atlas.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lod: Option<ModelLodMapping>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModelLodMapping {
+    pub simplified_geometry: String,
+    pub impostor_geometry: String,
+    pub impostor_texture: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

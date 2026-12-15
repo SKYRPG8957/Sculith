@@ -48,6 +48,11 @@ configured slots when a player joins or changes worlds.
 A copied Java world with only `data/minecraft/scoreboard.dat` starts with an
 empty Sculith scoreboard.
 
+## Backing Up a Stopped World
+
+Use the [offline snapshot tool](world-snapshot.md) to create, verify, and restore
+a save without overwriting the original world.
+
 ## Importing Bedrock Worlds
 
 Sculith can import saved Bedrock `1.26.63` Overworld, Nether, and End terrain from a world folder or an exported `.mcworld` archive into a new Anvil world.

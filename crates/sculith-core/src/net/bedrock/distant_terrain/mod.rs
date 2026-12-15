@@ -1,7 +1,17 @@
 //! Packet-only distant terrain for Bedrock clients with the six terrain models.
+mod cache;
 mod region;
 mod surface;
 mod view;
+mod warm;
+
+pub(crate) use cache::DistantTerrainCache;
+pub use cache::{
+    CachedTerrainDetail, CachedTerrainMaterial, CachedTerrainSnapshot, CachedTerrainSurface,
+};
+
+pub use warm::TerrainWarmError;
+pub(crate) use warm::warm_world;
 
 use self::{
     region::{Atlas, Grid, Region},
@@ -40,6 +50,7 @@ use std::{
 };
 
 pub struct DistantTerrain {
+    server: Weak<Server>,
     stop: mpsc::Sender<()>,
     thread: thread::JoinHandle<()>,
 }
@@ -66,6 +77,7 @@ impl DistantTerrain {
             return Ok(None);
         }
         let server = Arc::downgrade(server);
+        let worker_server = server.clone();
         let (stop, receiver) = mpsc::channel();
         let thread = thread::Builder::new()
             .name("Sculith distant terrain".into())
@@ -75,20 +87,27 @@ impl DistantTerrain {
                 while receiver.recv_timeout(Duration::from_millis(200))
                     == Err(mpsc::RecvTimeoutError::Timeout)
                 {
-                    let Some(server) = server.upgrade() else {
+                    let Some(server) = worker_server.upgrade() else {
                         break;
                     };
                     update(&server, &mut terrain, &mut shown);
                 }
             })?;
         tracing::info!("Enabled packet-only Bedrock distant terrain");
-        Ok(Some(Self { stop, thread }))
+        Ok(Some(Self {
+            server,
+            stop,
+            thread,
+        }))
     }
 
     pub fn stop(self) {
         let _ = self.stop.send(());
         if self.thread.join().is_err() {
             tracing::error!("Distant terrain worker exited unexpectedly");
+        }
+        if let Some(server) = self.server.upgrade() {
+            server.distant_terrain_cache.publish(HashMap::new());
         }
     }
 }
@@ -367,10 +386,11 @@ impl Presented {
 
 fn update(
     server: &Server,
-    terrain: &mut HashMap<std::path::PathBuf, Survey>,
+    terrain: &mut HashMap<uuid::Uuid, Survey>,
     shown: &mut HashMap<u64, Presented>,
 ) {
     let mut active = HashSet::new();
+    let mut published = HashMap::new();
     let mut frames = HashMap::new();
     let ticks = server.tick_count.load(Ordering::Relaxed);
     let last_tick = ticks.checked_sub(1).map_or(0, |n| {
@@ -413,10 +433,9 @@ fn update(
         if clients.is_empty() {
             continue;
         }
-        let path = &world.level.level_folder.dim_folder;
-        active.insert(path.clone());
+        active.insert(world.uuid);
         let rows = terrain
-            .entry(path.clone())
+            .entry(world.uuid)
             .or_default()
             .collect(&world.level, &views, generate);
         let selected: HashMap<_, _> = views.into_iter().map(|v| (v, v.select(&rows))).collect();
@@ -429,7 +448,11 @@ fn update(
                 })
                 .sync(player, client, epoch, v, &selected[&v], &mut frames);
         }
+        if !rows.is_empty() {
+            published.insert(world.uuid, CachedTerrainSnapshot::from_atlas(rows));
+        }
     }
+    server.distant_terrain_cache.publish(published);
     terrain.retain(|w, _| active.contains(w));
     shown.retain(|_, state| state.client.upgrade().is_some_and(|c| !c.is_closed()));
 }

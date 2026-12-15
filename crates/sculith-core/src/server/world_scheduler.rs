@@ -273,12 +273,18 @@ impl RunningJobs {
         let owner = server.clone();
         server.simulation_pool.spawn_fifo(move || {
             let started = Instant::now();
-            if catch_unwind(AssertUnwindSafe(|| run(&owner))).is_err() {
+            let completed = catch_unwind(AssertUnwindSafe(|| run(&owner))).is_ok();
+            if !completed {
                 owner.stop();
             }
+            let elapsed = started.elapsed();
             job.0
                 .longest_nanos
-                .fetch_max(started.elapsed().as_nanos() as i64, Ordering::Relaxed);
+                .fetch_max(elapsed.as_nanos() as i64, Ordering::Relaxed);
+            let timings = &job.0.tick_rates.debug_timings;
+            if completed && timings.enabled() {
+                timings.record_async_job(started, elapsed);
+            }
         });
     }
 }

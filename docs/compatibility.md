@@ -100,6 +100,28 @@ second. MSPT measures server work. Use `/tps true` to keep both values on
 your action bar and `/tps false` to hide them. Check frame rate in the game
 client when investigating visible stutter.
 
+For a short built-in capture, run `debug start` and then `debug stop` in
+the console (in-game commands use `/debug` and require permission level 3
+by default). The existing elapsed time, tick count and TPS are followed by
+available p50, p95, p99 and maximum timings:
+
+- **Coordinator work** is the ticker's existing measured work interval;
+  sleep, action bar updates and the final tick-end plugin callbacks are outside
+  that interval.
+- **Effective cadence work** is the value already used for server MSPT: the
+  larger of coordinator work and the longest async job recorded since the
+  previous ticker sample, not the sum of concurrently executing jobs.
+- **Async simulation jobs** measures completed worker jobs individually,
+  including independently scheduled world steps, regional work and dispatched
+  world operations. This is not one sample per world tick and does not
+  include time waiting in a worker queue.
+
+Percentiles use 1 ms bins; `<13 ms` is an exclusive upper bound, and
+`>=250 ms` is the overflow bin. The maximum is measured separately.
+No worker, timer or sample allocation is added while the profiler is idle.
+The profiling command does not measure client FPS, collect player data, or
+write files.
+
 At 20 TPS a tick starts every 50 ms. An independently scheduled world or
 region can catch up after a brief stall. It runs one step at a time and
 allows 10 overdue starts. If another stall occurs during recovery, the

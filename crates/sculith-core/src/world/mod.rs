@@ -3,6 +3,10 @@ use crate::block::entities::{
     campfire::CampfireBlockEntity,
     command_block::{CommandBlockEntity, PENDING_COMMANDS_TAG, REPEAT_COUNTDOWN_TAG},
 };
+pub use crate::net::bedrock::distant_terrain::{
+    CachedTerrainDetail, CachedTerrainMaterial, CachedTerrainSnapshot, CachedTerrainSurface,
+    TerrainWarmError,
+};
 use crossbeam::channel::Receiver;
 use dashmap::DashMap;
 use rayon::prelude::*;
@@ -62,6 +66,7 @@ pub(crate) mod ticking_areas;
 pub(crate) use tick_regions::{RegionChunks, RegionId, RegionLayout};
 pub mod time;
 pub mod village_siege;
+pub mod virtual_transport;
 pub mod wandering_trader_spawner;
 
 use crate::block::RandomTickArgs;
@@ -431,6 +436,38 @@ impl World {
             .dimensions
             .get(Dimension::OVERWORLD.minecraft_name)
             .is_some_and(|dimension| dimension.generator.generator_type == "minecraft:flat")
+    }
+
+    /// Capture a read-only view of this world's latest existing distant-terrain survey.
+    /// Absent when the survey is disabled or this world has no published cache data.
+    #[must_use]
+    pub fn cached_terrain_snapshot(&self) -> Option<CachedTerrainSnapshot> {
+        self.server
+            .upgrade()?
+            .distant_terrain_cache
+            .snapshot(self.uuid)
+    }
+
+    /// Approximate visual top surface. Never loads or generates chunks.
+    #[must_use]
+    pub fn cached_terrain_surface(
+        &self,
+        block_x: i32,
+        block_z: i32,
+    ) -> Option<CachedTerrainSurface> {
+        self.cached_terrain_snapshot()?.sample(block_x, block_z)
+    }
+
+    /// Fill this world's fallback cache from previously written Sculith .tiles files.
+    /// Radius is in region units (0 or 1), and a miss never falls back to the original chunk.
+    pub async fn warm_cached_terrain_around(
+        &self,
+        block_x: i32,
+        block_z: i32,
+        radius_regions: u8,
+    ) -> Result<usize, TerrainWarmError> {
+        crate::net::bedrock::distant_terrain::warm_world(self, block_x, block_z, radius_regions)
+            .await
     }
 
     pub async fn get_block_state_id_async(&self, position: &BlockPos) -> BlockStateId {

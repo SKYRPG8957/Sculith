@@ -54,6 +54,26 @@ pub mod crashlytics;
 /// HTTP client helpers for marketplace interaction.
 #[cfg(feature = "http")]
 pub mod http;
+/// Cross-edition plugin HUD message composition.
+pub mod hud;
+
+#[cfg(any(target_arch = "wasm32", test))]
+impl hud::ActionBarHud {
+    /// Flushes the next frame through the host's Java/Bedrock action-bar API.
+    ///
+    /// Returns whether a frame was submitted, not whether the client received it.
+    /// The host action bar has no network acknowledgement.
+    pub fn render(&mut self, player: &sculith_plugin_api::Player, tick: u64) -> bool {
+        let text = match self.frame(tick) {
+            Some(hud::HudFrame::Show(text)) => text,
+            Some(hud::HudFrame::Clear) => "",
+            None => return false,
+        };
+        player.show_actionbar(sculith_plugin_api::text::TextComponent::text(text));
+        true
+    }
+}
+
 /// License checking, validation, and lease management.
 pub mod license;
 /// Data models for metadata, licenses, updates, and crashlytics.

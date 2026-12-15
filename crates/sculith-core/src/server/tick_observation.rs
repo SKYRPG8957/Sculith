@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use rustc_hash::FxHashMap;
 use uuid::Uuid;
 
-use super::Server;
+use super::{Server, debug_profiler::DebugTimings};
 use crate::world::World;
 
 const WINDOW_BUCKETS: usize = 10;
@@ -54,6 +54,7 @@ impl TickWindow {
 pub struct WorldTickRates {
     start: Instant,
     windows: Mutex<FxHashMap<Uuid, TickWindow>>,
+    pub(crate) debug_timings: DebugTimings,
 }
 
 impl WorldTickRates {
@@ -61,6 +62,7 @@ impl WorldTickRates {
         let rates = Arc::new(Self {
             start,
             windows: Mutex::default(),
+            debug_timings: DebugTimings::default(),
         });
         RUNNING_SERVERS
             .lock()
@@ -158,6 +160,7 @@ mod tests {
         let rates = WorldTickRates {
             start,
             windows: Mutex::default(),
+            debug_timings: DebugTimings::default(),
         };
         let idle = Uuid::from_u128(1);
         let active = Uuid::from_u128(2);

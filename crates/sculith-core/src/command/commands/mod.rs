@@ -88,6 +88,7 @@ mod seed;
 mod setblock;
 mod setidletimeout;
 mod setworldspawn;
+mod shard;
 mod spawnpoint;
 mod spectate;
 mod spreadplayers;
@@ -186,6 +187,7 @@ pub fn default_dispatcher(
     msg::register(&mut dispatcher, registry);
     tps::register(&mut dispatcher, registry);
     transfer::register(&mut dispatcher, registry);
+    shard::register(&mut dispatcher, registry);
     gamemode::register(&mut dispatcher, registry);
     defaultgamemode::register(&mut dispatcher, registry);
     weather::register(&mut dispatcher, registry);

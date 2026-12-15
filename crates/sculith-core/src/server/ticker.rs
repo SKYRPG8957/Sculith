@@ -199,6 +199,14 @@ impl Ticker {
 
             let work_nanos = tick_duration_nanos.max(worlds.take_longest_tick());
             server.update_tick_times(work_nanos);
+            let timings = &observed_ticks.rates.debug_timings;
+            if timings.enabled() {
+                timings.record_cadence(
+                    base + Duration::from_nanos(tick_start_nanos as u64),
+                    Duration::from_nanos(tick_duration_nanos as u64),
+                    Duration::from_nanos(work_nanos as u64),
+                );
+            }
             tracing::trace!(
                 target: "sculith::benchmark",
                 "SCULITH_BENCH_SERVER_CADENCE tick={} elapsed_ns={} work_ns={}",

@@ -1,0 +1,20 @@
+{
+  "name": "sculith-typescript-wasm-example",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT OR Apache-2.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "types": "jco guest-types ../../crates/sculith-plugin-wit/v0.1 --world-name plugin -o types",
+    "check": "npm run types && tsc --noEmit",
+    "test": "node --test test/guest.test.mjs",
+    "build": "node -e \"require('node:fs').mkdirSync('dist', {recursive:true})\" && jco componentize src/guest.ts --wit ../../crates/sculith-plugin-wit/v0.1 --world-name plugin --backend quickjs --backend-qjs-disable-async --backend-qjs-stub-wasi --bundle-config bundle.config.mjs -o dist/welcome.wasm"
+  },
+  "devDependencies": {
+    "@bytecodealliance/jco": "1.43.0",
+    "typescript": "5.9.3"
+  }
+}

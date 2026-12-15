@@ -1,3 +1,4 @@
+use handoff::HandoffDirectory;
 use management::ManagementServerConfig;
 use proxy::ProxyConfig;
 use query::QueryConfig;
@@ -13,6 +14,8 @@ pub mod auth;
 pub mod bedrock;
 /// Packet compression configuration.
 pub mod compression;
+/// Named destinations for opt-in cross-server client transfers.
+pub mod handoff;
 /// Java protocol networking configuration.
 pub mod java;
 /// LAN broadcast discovery configuration.
@@ -41,6 +44,8 @@ pub struct NetworkingConfig {
     pub management: ManagementServerConfig,
     /// Proxy-related networking settings.
     pub proxy: ProxyConfig,
+    /// Operator-configured named transfer destinations.
+    pub handoff: HandoffDirectory,
     /// LAN broadcast settings.
     pub lan_broadcast: LANBroadcastConfig,
     /// Java Edition configuration settings.

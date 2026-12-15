@@ -20,6 +20,7 @@ use tracing::{debug, error, info, warn};
 
 pub mod api;
 pub mod cache;
+mod hot_reload;
 pub mod loader;
 /// Constants for plugin permissions.
 ///
@@ -221,6 +222,15 @@ struct LoadedPlugin {
     path: PathBuf,
 }
 
+/// Candidate that has passed the same loader and policy preflight used by
+/// explicit loads, but hasn't run its host-context on_load hook yet.
+struct PreparedPlugin {
+    instance: Arc<dyn Plugin>,
+    metadata: PluginMetadata,
+    loader_data: Box<dyn Any + Send + Sync>,
+    loader: Arc<dyn PluginLoader>,
+}
+
 /// Error types for plugin management
 #[derive(Error, Debug)]
 pub enum ManagerError {
@@ -311,7 +321,8 @@ impl PluginManager {
 
     /// Start watching the plugins directory for changes
     pub async fn start_watcher(self: &Arc<Self>, server: &Arc<Server>) -> Result<(), ManagerError> {
-        if self.hot_reload_task.read().await.is_some() {
+        let mut task_slot = self.hot_reload_task.write().await;
+        if task_slot.is_some() {
             return Ok(());
         }
 
@@ -347,36 +358,19 @@ impl PluginManager {
                 }
 
                 match event.kind {
-                    EventKind::Modify(ModifyKind::Data(_)) | EventKind::Create(_) => {
+                    EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Name(_))
+                    | EventKind::Create(_) => {
                         for path in event.paths {
-                            if path.extension().is_some_and(|ext| ext == "wasm") {
+                            if path
+                                .extension()
+                                .is_some_and(|ext| ext.eq_ignore_ascii_case("wasm"))
+                            {
                                 debug!("Detected change in plugin: {:?}", path);
-                                // Give it a small delay to ensure file is completely written
                                 tokio::time::sleep(Duration::from_millis(100)).await;
-
-                                // We need to find if this plugin is already loaded to unload it first
-                                let plugin_name = {
-                                    let plugins = manager
-                                        .plugins
-                                        .read()
-                                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                                    plugins
-                                        .iter()
-                                        .find(|p| p.path == path)
-                                        .map(|p| p.metadata.name.clone())
-                                };
-
-                                if let Some(name) = plugin_name {
-                                    info!("Hot-reloading plugin: {}", name);
-                                    let _ = manager.unload_plugin(&name).await;
+                                if !path.is_file() || !manager.is_hot_reload_enabled() {
+                                    continue;
                                 }
-
-                                // For now, we just try to load it. If it's already loaded,
-                                // the loader might handle it or we might get a duplicate.
-                                // Most WASM loaders will just create a new instance.
-                                if let Err(e) =
-                                    manager.start_loading_plugin(&server_clone, &path).await
-                                {
+                                if let Err(e) = manager.reload_wasm(&server_clone, &path).await {
                                     error!("Failed to hot-reload plugin {:?}: {}", path, e);
                                 }
                             }
@@ -387,7 +381,7 @@ impl PluginManager {
             }
         });
 
-        *self.hot_reload_task.write().await = Some(task);
+        *task_slot = Some(task);
         self.set_hot_reload_enabled(true);
         Ok(())
     }
@@ -935,12 +929,56 @@ impl PluginManager {
         (allowed, wait_time)
     }
 
-    /// Start loading a plugin asynchronously
-    async fn start_loading_plugin(
+    async fn reload_wasm(
         self: &Arc<Self>,
         server: &Arc<Server>,
         path: &Path,
-    ) -> Result<tokio::task::JoinHandle<()>, ManagerError> {
+    ) -> Result<(), ManagerError> {
+        hot_reload::preflight_then_switch(self.prepare_plugin(server, path), async |candidate| {
+            let name = candidate.metadata.name.clone();
+            let previous = {
+                let plugins = self
+                    .plugins
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let previous = plugins.iter().find(|p| hot_reload::same_plugin_path(&p.path, path));
+                if !hot_reload::same_identity(
+                    previous.map(|p| p.metadata.name.as_str()),
+                    &name,
+                ) {
+                    return Err(LoaderError::RuntimeError(
+                        format!("Reload changed the plugin name to {name:?}; restart to rename it"),
+                    ).into());
+                }
+                if plugins.iter().any(|p| {
+                    p.metadata.name == name && !hot_reload::same_plugin_path(&p.path, path)
+                }) {
+                    return Err(LoaderError::RuntimeError(
+                        format!("Plugin {name:?} is already loaded from a different path"),
+                    ).into());
+                }
+                if previous.is_some_and(|p| !p.is_active || !p.loader.can_unload()) {
+                    return Err(LoaderError::RuntimeError(
+                        format!("Plugin {name:?} cannot be replaced while inactive, loading, or non-unloadable"),
+                    ).into());
+                }
+                previous.is_some()
+            };
+            if previous {
+                info!("Hot-reloading plugin: {name}");
+                self.unload_plugin(&name).await?;
+            }
+            let task = self.initialize_prepared(server, path, candidate).await?;
+            task.await.map_err(|e| LoaderError::InitializationFailed(format!("Task join error: {e}")))?;
+            self.wait_for_plugin(&name).await
+        }).await
+    }
+
+    async fn prepare_plugin(
+        self: &Arc<Self>,
+        server: &Arc<Server>,
+        path: &Path,
+    ) -> Result<PreparedPlugin, ManagerError> {
         if !server.advanced_config.plugins.enabled {
             return Err(ManagerError::LoaderError(LoaderError::RuntimeError(
                 "Plugin system is disabled in configuration".to_string(),
@@ -991,16 +1029,12 @@ impl PluginManager {
                     )));
                 }
 
-                return self
-                    .spawn_plugin_initialization(
-                        server.clone(),
-                        instance,
-                        metadata,
-                        loader_data,
-                        loader.clone(),
-                        path.to_path_buf(),
-                    )
-                    .await;
+                return Ok(PreparedPlugin {
+                    instance,
+                    metadata,
+                    loader_data,
+                    loader: loader.clone(),
+                });
             }
         }
 
@@ -1010,6 +1044,33 @@ impl PluginManager {
         Err(ManagerError::PluginNotFound(
             path.to_string_lossy().to_string(),
         ))
+    }
+
+    async fn initialize_prepared(
+        self: &Arc<Self>,
+        server: &Arc<Server>,
+        path: &Path,
+        candidate: PreparedPlugin,
+    ) -> Result<JoinHandle<()>, ManagerError> {
+        self.spawn_plugin_initialization(
+            server.clone(),
+            candidate.instance,
+            candidate.metadata,
+            candidate.loader_data,
+            candidate.loader,
+            path.to_path_buf(),
+        )
+        .await
+    }
+
+    /// Start loading a plugin asynchronously.
+    async fn start_loading_plugin(
+        self: &Arc<Self>,
+        server: &Arc<Server>,
+        path: &Path,
+    ) -> Result<JoinHandle<()>, ManagerError> {
+        let candidate = self.prepare_plugin(server, path).await?;
+        self.initialize_prepared(server, path, candidate).await
     }
 
     /// Attempt to load a single plugin file

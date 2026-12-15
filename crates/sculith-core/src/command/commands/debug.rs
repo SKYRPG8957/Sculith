@@ -12,6 +12,7 @@ use crate::command::errors::error_types::CommandErrorType;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
 use crate::server::debug_profiler::{StartDebugProfileError, StopDebugProfileError};
+use crate::server::tick_observation::WorldTickRates;
 
 const DESCRIPTION: &str = "Starts or stops a tick profiling session.";
 const PERMISSION: &str = "minecraft:command.debug";
@@ -32,11 +33,16 @@ impl CommandExecutor for DebugStartExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
         let server = context.server();
         let current_tick = server.tick_count.load(Ordering::Relaxed);
-        server.debug_profiler.start(current_tick).map_err(
-            |StartDebugProfileError::AlreadyRunning| {
+        let observations = WorldTickRates::for_server(server);
+        server
+            .debug_profiler
+            .start(
+                current_tick,
+                observations.as_ref().map(|rates| &rates.debug_timings),
+            )
+            .map_err(|StartDebugProfileError::AlreadyRunning| {
                 ALREADY_RUNNING_ERROR_TYPE.create_without_context()
-            },
-        )?;
+            })?;
 
         context.source.send_feedback(
             TextComponent::translate_cross(
@@ -57,9 +63,16 @@ impl CommandExecutor for DebugStopExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
         let server = context.server();
         let current_tick = server.tick_count.load(Ordering::Relaxed);
-        let result = server.debug_profiler.stop(current_tick).map_err(
-            |StopDebugProfileError::NotRunning| NOT_RUNNING_ERROR_TYPE.create_without_context(),
-        )?;
+        let observations = WorldTickRates::for_server(server);
+        let result = server
+            .debug_profiler
+            .stop(
+                current_tick,
+                observations.as_ref().map(|rates| &rates.debug_timings),
+            )
+            .map_err(|StopDebugProfileError::NotRunning| {
+                NOT_RUNNING_ERROR_TYPE.create_without_context()
+            })?;
 
         let seconds = result.duration.as_secs_f64();
         let tps = result.ticks_per_second();
@@ -84,6 +97,23 @@ impl CommandExecutor for DebugStopExecutor {
             ))
         };
         context.source.send_feedback(feedback, true);
+        let labels = [
+            "Coordinator work",
+            "Effective cadence work",
+            "Async simulation jobs",
+        ];
+        for (label, sample) in labels.into_iter().zip(result.timings) {
+            if let Some(sample) = sample {
+                context.source.send_message(TextComponent::text(format!(
+                    "{label} ({}): p50 {}, p95 {}, p99 {}, max {:.2} ms",
+                    sample.samples,
+                    sample.p50,
+                    sample.p95,
+                    sample.p99,
+                    sample.max.as_secs_f64() * 1_000.0,
+                )));
+            }
+        }
 
         Ok(result.command_result())
     }
