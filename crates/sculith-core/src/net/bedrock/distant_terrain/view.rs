@@ -439,6 +439,55 @@ mod tests {
         assert_eq!(quadrants, [6; 4]);
     }
 
+    fn at(x: i32, z: i32, budget: usize, previous: Option<Grid>) -> View {
+        let radius = RADIUS_16;
+        let center = Vector2::new(x.div_euclid(16), z.div_euclid(16));
+        View::from_chunk_view(Cylindrical::new(center, radius), radius, budget)
+            .at_block(x, z, previous)
+    }
+
+    #[test]
+    fn circling_a_corner_keeps_the_same_horizon_at_every_budget() {
+        let flat = [Some(Surface { y: 64, material: 1 }); 5];
+        let rows: Atlas = (-52..=52)
+            .flat_map(|x| (-52..=52).map(move |z| ((x, z), flat)))
+            .collect();
+        for budget in [12, 20, 32] {
+            for x in [-16, 0, 16] {
+                let view = at(x, 0, budget, None);
+                let baseline = view.select(&rows);
+                assert_eq!(baseline.len(), budget);
+                for (dx, z) in [(-1, -1), (0, -1), (-1, 0), (0, 0)] {
+                    let adjacent = at(x + dx, z, budget, Some(view.focus));
+                    assert_eq!(baseline, adjacent.select(&rows));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sparse_terrain_still_yields_to_real_chunks_at_the_boundary() {
+        let flat = [Some(Surface { y: 64, material: 1 }); 5];
+        let rows = Atlas::from([((-17, 0), flat)]);
+        let east = at(0, 0, 12, None);
+        let west = at(-1, -1, 12, Some(east.focus));
+        let inside = at(-1, 0, 12, Some(east.focus));
+        assert_eq!(east.select(&rows).len(), 4);
+        assert_eq!(west.select(&rows).len(), 4);
+        assert!(inside.select(&rows).is_empty());
+    }
+
+    #[test]
+    fn focus_ignores_midpoint_jitter_and_follows_larger_moves() {
+        let start = at(0, 0, 12, None);
+        let jitter = at(5, -5, 12, Some(start.focus));
+        assert_eq!(jitter.focus, start.focus);
+        let moved = at(6, -6, 12, Some(jitter.focus));
+        assert_eq!(moved.focus, (8, -8));
+        assert_eq!(at(3, -3, 12, Some(moved.focus)).focus, moved.focus);
+        assert_eq!(at(-161, 129, 12, Some(moved.focus)).focus, (-160, 128));
+    }
+
     #[test]
     fn shorelines_and_cliffs_survive_both_coarser_levels() {
         let grass = Some(Surface { y: 63, material: 1 });
