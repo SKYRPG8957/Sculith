@@ -857,6 +857,7 @@ impl BedrockClient {
             {
                 return true;
             }
+            self.session.stage("timeout reason=idle");
             debug!("Bedrock client {} timed out", self.address);
             self.close().await;
             return false;
@@ -867,6 +868,7 @@ impl BedrockClient {
     pub async fn process_nethernet_packet(self: &Arc<Self>, server: &Arc<Server>, packet: Bytes) {
         self.activity.last_seen.store(Instant::now());
         if let Err(error) = self.process_batch(server, packet).await {
+            self.session.stage("rejected reason=batch_decode");
             error!(
                 "Failed to handle NetherNet payload for {}: {error}",
                 self.address
@@ -912,6 +914,7 @@ impl BedrockClient {
     }
 
     pub fn try_kick(&self, reason: DisconnectReason, message: String) {
+        self.session.disconnect(reason);
         warn!("Closing connection for {}: {message}", self.address);
         let packet = CDisconnect::new(reason as i32, message);
         if let Some(data) = self
@@ -927,6 +930,7 @@ impl BedrockClient {
     }
 
     pub async fn kick(&self, reason: DisconnectReason, message: String) {
+        self.session.disconnect(reason);
         warn!("Closing connection for {}: {message}", self.address);
         self.send_packet(&CDisconnect::new(reason as i32, message))
             .await;
@@ -945,6 +949,7 @@ impl BedrockClient {
         filtered_message: String,
         send_packet: bool,
     ) {
+        self.session.disconnect(reason);
         warn!("Closing connection for {}: {message}", self.address);
         if send_packet {
             self.send_packet(&CDisconnect {
@@ -2297,11 +2302,14 @@ impl BedrockClient {
                             continue;
                         }
                     };
+                    self.session.protocol(packet.client_network_version);
                     if !self.handle_request_network_settings(packet, server).await {
+                        self.session.stage("rejected reason=protocol");
                         return PacketHandlerResult::Stop;
                     }
                 }
                 SLogin::PACKET_ID => {
+                    self.session.stage("login_received");
                     let packet = match SLogin::read(payload) {
                         Ok(p) => p,
                         Err(err) => {
@@ -2312,7 +2320,13 @@ impl BedrockClient {
                         }
                     };
                     match self.handle_login(packet, server).await {
-                        Ok(result) => return result,
+                        Ok(result) => {
+                            self.session.stage(match result {
+                                PacketHandlerResult::ReadyToPlay(..) => "login_accepted",
+                                PacketHandlerResult::Stop => "login_stopped",
+                            });
+                            return result;
+                        }
                         Err(err) => {
                             self.kick(DisconnectReason::Unknown, err.to_string()).await;
                             return PacketHandlerResult::Stop;
@@ -2331,6 +2345,7 @@ impl BedrockClient {
     }
 
     pub async fn progress_player_packets(self: &Arc<Self>, player: &Arc<Player>) {
+        self.session.stage("player_registered");
         while let Some(packet) = self.get_packet().await {
             self.enqueue_play_input(player, packet);
         }

@@ -1,6 +1,6 @@
 use std::{
     net::{IpAddr, SocketAddr},
-    sync::Arc,
+    sync::{Arc, Weak},
     time::Duration,
 };
 
@@ -20,6 +20,7 @@ use webrtc::{
 };
 
 use super::{
+    diagnostics::ConnectionLog,
     ice_router::{proxy_answer, proxy_offer},
     identity::{add_server_identity, authenticate_client_offer},
     session::{NetherNetSession, VANILLA_SCTP_MESSAGE_SIZE},
@@ -32,7 +33,13 @@ pub(super) async fn negotiate(
     offer: &str,
     candidates: Option<mpsc::Receiver<RTCIceCandidateInit>>,
 ) -> Result<(String, Arc<NetherNetSession>), String> {
-    Box::pin(negotiate_inner(state, address, offer, candidates, None)).await
+    let log = state.diagnostics.connection();
+    log.record(format_args!("offer transport=lan bytes={}", offer.len()));
+    Box::pin(negotiate_inner(
+        state, address, offer, candidates, None, &log,
+    ))
+    .await
+    .inspect_err(|_| log.record(format_args!("rejected reason=negotiation")))
 }
 
 pub(super) async fn negotiate_direct(
@@ -40,8 +47,18 @@ pub(super) async fn negotiate_direct(
     address: SocketAddr,
     offer: &str,
     advertised_ip: Option<IpAddr>,
+    log: ConnectionLog,
 ) -> Result<(String, Arc<NetherNetSession>), String> {
-    Box::pin(negotiate_inner(state, address, offer, None, advertised_ip)).await
+    Box::pin(negotiate_inner(
+        state,
+        address,
+        offer,
+        None,
+        advertised_ip,
+        &log,
+    ))
+    .await
+    .inspect_err(|_| log.record(format_args!("rejected reason=negotiation")))
 }
 
 #[expect(
@@ -54,6 +71,7 @@ async fn negotiate_inner(
     offer: &str,
     candidates: Option<mpsc::Receiver<RTCIceCandidateInit>>,
     advertised_ip: Option<IpAddr>,
+    log: &ConnectionLog,
 ) -> Result<(String, Arc<NetherNetSession>), String> {
     let signaling = if candidates.is_some() { "LAN" } else { "HTTP" };
     let direct_ip = candidates.is_none();
@@ -96,9 +114,14 @@ async fn negotiate_inner(
         rx.await.map_err(|_| "Task cancelled".to_string())?
     }?;
 
+    log.record(format_args!(
+        "offer_validated identity_key_present={}",
+        client_public_key.is_some()
+    ));
     let gathering_notify = Arc::new(tokio::sync::Notify::new());
     let handler = Arc::new(NetherNetEventHandler {
         session: Mutex::new(None),
+        log: log.clone(),
         address,
         gathering_notify: gathering_notify.clone(),
     });
@@ -123,8 +146,9 @@ async fn negotiate_inner(
         client_public_key,
         address,
         state.incoming.clone(),
+        log.clone(),
     ));
-    *handler.session.lock().await = Some(session.clone());
+    *handler.session.lock().await = Some(Arc::downgrade(&session));
 
     let mut candidate_task = None;
     let result: Result<String, String> = async {
@@ -191,7 +215,11 @@ async fn negotiate_inner(
     .await;
 
     match result {
-        Ok(answer) => Ok((answer, session)),
+        Ok(answer) => {
+            log.record(format_args!("answer_ready"));
+            session.watch_channel_setup();
+            Ok((answer, session))
+        }
         Err(error) => {
             if let Some(task) = candidate_task {
                 task.abort();
@@ -270,7 +298,10 @@ fn rtc_configuration(stun_servers: &[String]) -> RTCConfiguration {
 }
 
 struct NetherNetEventHandler {
-    session: Mutex<Option<Arc<NetherNetSession>>>,
+    // The peer owns this handler, and the session owns the peer. A strong
+    // reference here would retain both after a locally initiated close.
+    session: Mutex<Option<Weak<NetherNetSession>>>,
+    log: ConnectionLog,
     address: SocketAddr,
     gathering_notify: Arc<tokio::sync::Notify>,
 }
@@ -278,16 +309,19 @@ struct NetherNetEventHandler {
 #[async_trait]
 impl PeerConnectionEventHandler for NetherNetEventHandler {
     async fn on_data_channel(&self, channel: Arc<dyn DataChannel>) {
-        let session = self.session.lock().await.clone();
+        let session = self.session.lock().await.as_ref().and_then(Weak::upgrade);
         if let Some(session) = session
             && let Err(error) = session.attach_channel(channel).await
         {
+            self.log.record(format_args!("channel_setup_failed"));
             warn!("Rejected NetherNet data channel: {error}");
-            session.close().await;
+            tokio::spawn(async move { session.close().await });
         }
     }
 
     async fn on_connection_state_change(&self, connection_state: RTCPeerConnectionState) {
+        self.log
+            .record(format_args!("peer state={connection_state:?}"));
         trace!(?connection_state, address = %self.address, "NetherNet peer connection state changed");
         // ICE can recover from Disconnected. Removing its UDP route here would
         // also discard the very connectivity checks that restore the peer.
@@ -297,7 +331,13 @@ impl PeerConnectionEventHandler for NetherNetEventHandler {
         ) {
             return;
         }
-        let Some(session) = self.session.lock().await.take() else {
+        let Some(session) = self
+            .session
+            .lock()
+            .await
+            .take()
+            .and_then(|peer| peer.upgrade())
+        else {
             return;
         };
         if connection_state == RTCPeerConnectionState::Closed {
@@ -311,6 +351,8 @@ impl PeerConnectionEventHandler for NetherNetEventHandler {
     }
 
     async fn on_ice_connection_state_change(&self, connection_state: RTCIceConnectionState) {
+        self.log
+            .record(format_args!("ice state={connection_state:?}"));
         trace!(?connection_state, address = %self.address, "NetherNet ICE connection state changed");
     }
 
@@ -340,6 +382,46 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn local_close_releases_the_session_without_a_peer_callback()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let address = SocketAddr::from(([127, 0, 0, 1], 0));
+        let handler = Arc::new(NetherNetEventHandler {
+            session: Mutex::new(None),
+            log: ConnectionLog::default(),
+            address,
+            gathering_notify: Arc::new(tokio::sync::Notify::new()),
+        });
+        let peer = Box::pin(
+            PeerConnectionBuilder::new()
+                .with_handler(handler.clone())
+                .with_udp_addrs(vec![address])
+                .build(),
+        )
+        .await?;
+        let (incoming, _rx) = mpsc::channel(1);
+        let session = Arc::new(NetherNetSession::new(
+            Arc::new(peer),
+            None,
+            address,
+            incoming,
+            ConnectionLog::default(),
+        ));
+        let weak = Arc::downgrade(&session);
+        *handler.session.lock().await = Some(weak.clone());
+        session.watch_channel_setup();
+        session.close().await;
+        drop(session);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while weak.strong_count() != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await?;
+        assert!(weak.upgrade().is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn transient_disconnect_keeps_the_route_until_a_terminal_state() {
         for terminal in [
             RTCPeerConnectionState::Failed,
@@ -348,7 +430,8 @@ mod tests {
             let address = SocketAddr::from(([127, 0, 0, 1], 0));
             let session = NetherNetSession::test_session(address).await;
             let handler = NetherNetEventHandler {
-                session: Mutex::new(Some(session.clone())),
+                session: Mutex::new(Some(Arc::downgrade(&session))),
+                log: ConnectionLog::default(),
                 address,
                 gathering_notify: Arc::new(tokio::sync::Notify::new()),
             };

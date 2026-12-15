@@ -11,7 +11,7 @@ use std::{
 use bytes::{BufMut, Bytes, BytesMut};
 use sculith_auth::p384::PublicKey;
 use sculith_protocol::MAX_PACKET_DATA_SIZE;
-use tokio::sync::{Mutex, RwLock, mpsc};
+use tokio::sync::{Mutex, Notify, RwLock, mpsc};
 use tracing::{debug, warn};
 use webrtc::{
     data_channel::{DataChannel, DataChannelEvent},
@@ -19,6 +19,7 @@ use webrtc::{
 };
 
 use super::super::CloseSignal;
+use super::diagnostics::ConnectionLog;
 use super::ice_router::Registration;
 
 const RELIABLE_CHANNEL: &str = "ReliableDataChannel";
@@ -27,7 +28,23 @@ pub(super) const VANILLA_SCTP_MESSAGE_SIZE: u32 = 256 * 1024;
 const MAX_SEGMENTS: usize = 256;
 // The batch decoder limits decoded data separately. Leave room for wire framing and Deflate overhead.
 const MAX_ENCODED_BATCH_SIZE: usize = 2 * MAX_PACKET_DATA_SIZE;
+const CHANNEL_SETUP_TIMEOUT: Duration = Duration::from_secs(30);
 const RELIABLE_FLUSH_POLL_INTERVAL: Duration = Duration::from_millis(5);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+enum Channel {
+    Reliable = 1,
+    Unreliable = 2,
+}
+
+impl Channel {
+    const fn claim(self, previous: u8) -> bool {
+        // The second stream is optional. Either stream can be announced first,
+        // and a queued message can arrive before the corresponding open event.
+        matches!(self, Self::Reliable) && previous & Self::Reliable as u8 == 0
+    }
+}
 
 pub(super) type IncomingSession = (Arc<NetherNetSession>, SocketAddr);
 
@@ -63,11 +80,13 @@ pub struct NetherNetSession {
     segment_payload_limit: AtomicUsize,
     open_channels: AtomicU8,
     accepted: AtomicBool,
+    ready: Notify,
     closed: CloseSignal,
     client_public_key: Option<PublicKey>,
     address: SocketAddr,
     incoming: mpsc::Sender<IncomingSession>,
     ice_route: StdMutex<Option<Registration>>,
+    log: ConnectionLog,
 }
 
 impl NetherNetSession {
@@ -76,6 +95,7 @@ impl NetherNetSession {
         client_public_key: Option<PublicKey>,
         address: SocketAddr,
         incoming: mpsc::Sender<IncomingSession>,
+        log: ConnectionLog,
     ) -> Self {
         let (packet_sender, packets) = mpsc::channel(4096);
         Self {
@@ -88,11 +108,13 @@ impl NetherNetSession {
             segment_payload_limit: AtomicUsize::new(0),
             open_channels: AtomicU8::new(0),
             accepted: AtomicBool::new(false),
+            ready: Notify::new(),
             closed: CloseSignal::default(),
             client_public_key,
             address,
             incoming,
             ice_route: StdMutex::new(None),
+            log,
         }
     }
 
@@ -112,7 +134,13 @@ impl NetherNetSession {
         .await
         .expect("create a loopback peer");
         let (incoming, _) = mpsc::channel(1);
-        Arc::new(Self::new(Arc::new(peer), None, address, incoming))
+        Arc::new(Self::new(
+            Arc::new(peer),
+            None,
+            address,
+            incoming,
+            ConnectionLog::default(),
+        ))
     }
 
     pub(super) fn set_ice_route(&self, route: Registration) {
@@ -123,6 +151,38 @@ impl NetherNetSession {
         if !self.is_closed() {
             *slot = Some(route);
         }
+    }
+
+    pub(in crate::net::bedrock) fn stage(&self, name: &'static str) {
+        self.log.record(format_args!("{name}"));
+    }
+
+    pub(in crate::net::bedrock) fn protocol(&self, value: i32) {
+        self.log
+            .record(format_args!("network_settings protocol={value}"));
+    }
+
+    pub(in crate::net::bedrock) fn disconnect(&self, reason: crate::net::DisconnectReason) {
+        self.log
+            .record(format_args!("disconnect reason={reason:?}"));
+    }
+
+    /// The WebRTC handler holds only a weak reference. Keep this session alive
+    /// from the SDP reply until the listener or a channel task takes ownership.
+    pub(super) fn watch_channel_setup(self: &Arc<Self>) {
+        let session = self.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                () = session.ready.notified() => {}
+                () = session.closed.wait() => {}
+                () = tokio::time::sleep(CHANNEL_SETUP_TIMEOUT) => {
+                    if !session.accepted.load(Ordering::Acquire) && !session.is_closed() {
+                        session.stage("rejected reason=reliable_channel_timeout");
+                        session.close().await;
+                    }
+                }
+            }
+        });
     }
 
     pub(super) async fn attach_channel(
@@ -139,86 +199,143 @@ impl NetherNetSession {
             .map_err(|e| e.to_string())?;
         let max_retransmits = channel.max_retransmits().await.map_err(|e| e.to_string())?;
 
-        let has_default_parameters =
-            protocol.is_empty() && !negotiated && max_packet_lifetime.is_none();
-        let bit = match label.as_str() {
-            RELIABLE_CHANNEL if ordered && has_default_parameters && max_retransmits.is_none() => {
-                *self.reliable.write().await = Some(channel.clone());
-                1
+        let kind = match label.as_str() {
+            RELIABLE_CHANNEL => Channel::Reliable,
+            UNRELIABLE_CHANNEL => Channel::Unreliable,
+            _ => {
+                self.stage("rejected reason=unknown_channel_label");
+                return Err("unknown channel label".into());
             }
-            UNRELIABLE_CHANNEL
-                if !ordered
-                    && has_default_parameters
-                    && (max_retransmits.is_none() || max_retransmits == Some(0)) =>
-            {
-                *self.unreliable.write().await = Some(channel.clone());
-                2
-            }
-            label => return Err(format!("invalid channel {label:?}")),
         };
-
+        self.log.record(format_args!(
+            "channel kind={kind:?} ordered={ordered} negotiated={negotiated} protocol_empty={} lifetime={max_packet_lifetime:?} retransmits={max_retransmits:?}",
+            protocol.is_empty()
+        ));
+        let valid = protocol.is_empty()
+            && !negotiated
+            && max_packet_lifetime.is_none()
+            && match kind {
+                Channel::Reliable => ordered && max_retransmits.is_none(),
+                Channel::Unreliable => !ordered && matches!(max_retransmits, None | Some(0)),
+            };
+        if !valid {
+            self.stage("rejected reason=channel_parameters");
+            return Err("invalid channel parameters".into());
+        }
+        let mut slot = match kind {
+            Channel::Reliable => self.reliable.write().await,
+            Channel::Unreliable => self.unreliable.write().await,
+        };
+        if slot.is_some() {
+            self.stage("rejected reason=duplicate_channel");
+            return Err("duplicate channel".into());
+        }
+        *slot = Some(channel.clone());
+        drop(slot);
         let session = self.clone();
         tokio::spawn(async move {
-            let mut opened = false;
-            while let Some(event) = channel.poll().await {
-                match event {
-                    DataChannelEvent::OnOpen => {
-                        opened = true;
-                        session.channel_opened(bit).await;
+            // A local close need not deliver a final channel event. It must
+            // also release a reader waiting on a full inbound queue.
+            tokio::select! {
+                () = session.closed.wait() => {}
+                result = session.read_channel(kind, channel) => {
+                    if result.is_err() {
+                        session.close().await;
                     }
-                    DataChannelEvent::OnMessage(msg) => {
-                        if !opened {
-                            opened = true;
-                            session.channel_opened(bit).await;
-                        }
-                        if let Err(error) = session.receive_segment(bit, msg.data.into()).await {
-                            warn!(
-                                "Invalid NetherNet message from {}: {error}",
-                                session.address
-                            );
-                            break;
-                        }
-                    }
-                    DataChannelEvent::OnClose => break,
-                    DataChannelEvent::OnError => {
-                        warn!(address = %session.address, "Failed to read NetherNet data channel");
-                        break;
-                    }
-                    _ => {}
                 }
             }
-            session.close().await;
         });
-
         Ok(())
     }
 
-    async fn channel_opened(self: &Arc<Self>, bit: u8) {
-        let open = self.open_channels.fetch_or(bit, Ordering::AcqRel) | bit;
-        if open == 3 && !self.accepted.swap(true, Ordering::AcqRel) {
-            let payload_limit = match self.negotiated_segment_payload().await {
-                Ok(limit) => limit,
-                Err(error) => {
-                    warn!(address = %self.address, %error, "Invalid NetherNet SCTP message size");
-                    self.close().await;
-                    return;
-                }
-            };
-            self.segment_payload_limit
-                .store(payload_limit, Ordering::Release);
-            debug!(
-                address = %self.address, payload_limit,
-                "Accepted Bedrock NetherNet connection"
-            );
-            if self
-                .incoming
-                .send((self.clone(), self.address))
-                .await
-                .is_err()
+    async fn read_channel(
+        self: &Arc<Self>,
+        kind: Channel,
+        channel: Arc<dyn DataChannel>,
+    ) -> Result<(), ()> {
+        let mut opened = false;
+        let mut first = true;
+        while let Some(event) = channel.poll().await {
+            if !opened
+                && matches!(
+                    event,
+                    DataChannelEvent::OnOpen | DataChannelEvent::OnMessage(_)
+                )
             {
-                self.close().await;
+                opened = true;
+                self.channel_opened(kind).await?;
+            }
+            match event {
+                DataChannelEvent::OnMessage(msg) => {
+                    if first {
+                        first = false;
+                        self.log.record(format_args!(
+                            "first_message kind={kind:?} bytes={}",
+                            msg.data.len()
+                        ));
+                    }
+                    if let Err(error) = self.receive_segment(kind, msg.data.into()).await {
+                        self.stage("rejected reason=invalid_segment");
+                        warn!("Invalid NetherNet message from {}: {error}", self.address);
+                        return Err(());
+                    }
+                }
+                DataChannelEvent::OnClose => break,
+                DataChannelEvent::OnError => {
+                    self.log.record(format_args!("channel_error kind={kind:?}"));
+                    warn!(address = %self.address, "Failed to read NetherNet data channel");
+                    break;
+                }
+                _ => {}
             }
         }
+        self.log
+            .record(format_args!("channel_closed kind={kind:?}"));
+        if kind == Channel::Reliable {
+            return Err(());
+        }
+        self.open_channels
+            .fetch_and(!(kind as u8), Ordering::AcqRel);
+        self.unreliable.write().await.take();
+        Ok(())
+    }
+
+    async fn channel_opened(self: &Arc<Self>, kind: Channel) -> Result<(), ()> {
+        let previous = self.open_channels.fetch_or(kind as u8, Ordering::AcqRel);
+        let open = previous | kind as u8;
+        self.log.record(format_args!(
+            "channel_open kind={kind:?} count={}",
+            open.count_ones()
+        ));
+        if !kind.claim(previous) {
+            return Ok(());
+        }
+        let payload_limit = match self.negotiated_segment_payload().await {
+            Ok(limit) => limit,
+            Err(error) => {
+                self.stage("rejected reason=sctp_message_size");
+                warn!(address = %self.address, %error, "Invalid NetherNet SCTP message size");
+                return Err(());
+            }
+        };
+        self.segment_payload_limit
+            .store(payload_limit, Ordering::Release);
+        let Ok(slot) = self.incoming.reserve().await else {
+            self.stage("rejected reason=listener_closed");
+            return Err(());
+        };
+        if self.is_closed() {
+            return Err(());
+        }
+        self.accepted.store(true, Ordering::Release);
+        self.log.record(format_args!(
+            "accepted channels={} payload_limit={payload_limit}",
+            open.count_ones()
+        ));
+        debug!(address = %self.address, payload_limit, "Accepted Bedrock NetherNet connection");
+        slot.send((self.clone(), self.address));
+        self.ready.notify_one();
+        Ok(())
     }
 
     async fn negotiated_segment_payload(&self) -> Result<usize, String> {
@@ -234,7 +351,7 @@ impl NetherNetSession {
         segment_payload_size(message_size).map_err(str::to_owned)
     }
 
-    async fn receive_segment(&self, channel: u8, data: Bytes) -> Result<(), String> {
+    async fn receive_segment(&self, channel: Channel, data: Bytes) -> Result<(), String> {
         let (&remaining, payload) = data
             .split_first()
             .ok_or_else(|| "empty data-channel message".to_string())?;
@@ -242,7 +359,7 @@ impl NetherNetSession {
             return Err("empty NetherNet packet segment".to_string());
         }
         let payload = data.slice(1..);
-        if channel == 2 {
+        if channel == Channel::Unreliable {
             if remaining != 0 {
                 return Err("fragmented unreliable message".to_string());
             }
@@ -307,12 +424,12 @@ impl NetherNetSession {
         if data.len() > payload_limit {
             return Err("unreliable NetherNet packet is too large".to_string());
         }
-        let channel = self
-            .unreliable
-            .read()
-            .await
-            .clone()
-            .ok_or_else(|| "unreliable channel is not open".to_string())?;
+        if self.open_channels.load(Ordering::Acquire) & Channel::Unreliable as u8 == 0 {
+            return self.send(data).await;
+        }
+        let Some(channel) = self.unreliable.read().await.clone() else {
+            return self.send(data).await;
+        };
         if !data.is_empty() {
             channel
                 .send(encode_segment(0, &data))
@@ -361,24 +478,26 @@ impl NetherNetSession {
         self.closed.is_closed()
     }
 
-    pub(super) fn mark_closed(&self) {
-        if self.closed.close() {
-            self.ice_route
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .take();
-        }
-    }
-
-    pub async fn close(&self) {
+    pub(super) fn mark_closed(&self) -> bool {
         if !self.closed.close() {
-            return;
+            return false;
         }
+        self.log.record(format_args!(
+            "closed accepted={} channels={}",
+            self.accepted.load(Ordering::Acquire),
+            self.open_channels.load(Ordering::Acquire).count_ones()
+        ));
         self.ice_route
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
-        let _ = self.peer.close().await;
+        true
+    }
+
+    pub async fn close(&self) {
+        if self.mark_closed() {
+            let _ = self.peer.close().await;
+        }
     }
 }
 
@@ -461,6 +580,28 @@ impl FragmentBuffer {
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn reliable_stream_admits_exactly_once_in_either_order() {
+        use Channel::{Reliable, Unreliable};
+        for (sequence, expected) in [
+            (&[Reliable][..], Some(0)),
+            (&[Unreliable][..], None),
+            (&[Reliable, Unreliable][..], Some(0)),
+            (&[Unreliable, Reliable][..], Some(1)),
+            (&[Reliable, Reliable, Unreliable, Reliable][..], Some(0)),
+        ] {
+            let mut open = 0;
+            let mut admitted = None;
+            for (index, &kind) in sequence.iter().enumerate() {
+                if kind.claim(open) {
+                    assert!(admitted.replace(index).is_none());
+                }
+                open |= kind as u8;
+            }
+            assert_eq!(admitted, expected);
+        }
+    }
 
     #[test]
     fn operator_catalog_fits_one_sctp_message_at_the_vanilla_limit() -> Result<(), &'static str> {

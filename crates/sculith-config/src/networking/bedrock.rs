@@ -27,6 +27,8 @@ pub struct BedrockAuthenticationConfig {
 pub struct NetherNetConfig {
     /// Whether clients may connect using `NetherNet`.
     pub enabled: bool,
+    /// Record sanitized, per-connection lifecycle events in logs/nethernet.log.
+    pub diagnostics: bool,
     /// TCP signaling address. UDP defaults to this address and port.
     pub address: SocketAddr,
     /// Explicit mapping for the single shared UDP status/ICE socket.
@@ -92,6 +94,7 @@ impl Default for NetherNetConfig {
         Self {
             enabled: true,
             address,
+            diagnostics: false,
             udp_ports: None,
             public_host: None,
             external_ip: None,

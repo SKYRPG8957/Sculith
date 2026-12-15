@@ -38,6 +38,7 @@ enum Property {
     ServerPort(NonZeroU16),
     ServerPublicIp(PublicHost),
     ServerUdpPorts(UdpPorts),
+    NetherNetDiagnostics(bool),
     MaxPlayers(u32),
     OnlineMode(bool),
     ViewDistance(NonZeroU8),
@@ -130,6 +131,7 @@ impl Properties {
                     continue;
                 }
                 "bedrock-enabled" => Property::BedrockEnabled(entry.boolean()?),
+                "nethernet-diagnostics" => Property::NetherNetDiagnostics(entry.boolean()?),
                 "server-name" if valid_server_name(value) => Property::ServerName(value.to_owned()),
                 "server-name" => return Err(entry.invalid("a name without a semicolon")),
                 "server-ip" => Property::ServerIp(entry.ip()?),
@@ -236,6 +238,7 @@ impl Properties {
                 Property::ServerPort(value) => bedrock.nethernet.address.set_port(value.get()),
                 Property::ServerPublicIp(value) => bedrock.nethernet.public_host = Some(value),
                 Property::ServerUdpPorts(value) => bedrock.nethernet.udp_ports = Some(value),
+                Property::NetherNetDiagnostics(value) => bedrock.nethernet.diagnostics = value,
                 Property::MaxPlayers(value) => bedrock.max_players = value,
                 Property::OnlineMode(value) => bedrock.online_mode = value,
                 Property::ViewDistance(value) => bedrock.view_distance = value,
@@ -468,7 +471,8 @@ fn bedrock_template(config: &SculithConfig) -> String {
     }
     let _ = writeln!(
         settings,
-        "online-mode={}\nmax-players={}\nview-distance={}\ntick-distance={}",
+        "# Record connection stages without player data in logs/nethernet.log.\nnethernet-diagnostics={}\nonline-mode={}\nmax-players={}\nview-distance={}\ntick-distance={}",
+        bedrock.nethernet.diagnostics,
         bedrock.online_mode,
         bedrock.max_players,
         bedrock.view_distance,
@@ -652,6 +656,26 @@ mod tests {
         assert!(config.advanced.player_data.allow_player_links);
         assert!(template(&config).contains("\nallow-player-links=true\n"));
         assert!(Properties::parse(file, "config-version=1\nallow-player-links=maybe\n").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn nethernet_diagnostics_are_explicit_and_survive_migration() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join(FILE_NAME);
+        let config = load(dir.path(), LoadMode::InitializeProperties)?;
+        assert!(!config.advanced.networking.bedrock.nethernet.diagnostics);
+        assert!(fs::read_to_string(&path)?.contains("\nnethernet-diagnostics=false\n"));
+        fs::write(&path, "nethernet-diagnostics=true\n")?;
+        let migrated = load(dir.path(), LoadMode::Run)?;
+        assert!(migrated.advanced.networking.bedrock.nethernet.diagnostics);
+        let saved = fs::read_to_string(&path)?;
+        assert!(saved.contains("\nnethernet-diagnostics=true\n"));
+        assert!(!saved.contains("nethernet.diagnostics"));
+        let checked = load(dir.path(), LoadMode::Check)?;
+        assert!(checked.advanced.networking.bedrock.nethernet.diagnostics);
+        fs::write(&path, "nethernet-diagnostics=invalid\n")?;
+        assert!(load(dir.path(), LoadMode::Check).is_err());
         Ok(())
     }
 

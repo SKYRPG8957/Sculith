@@ -94,6 +94,7 @@ impl NetherNetListener {
             stun_servers: config.stun_servers.clone().into(),
             ice_local_addr,
             advertisement: Advertisement::new(config, ice_local_addr).await,
+            diagnostics: super::diagnostics::Diagnostics::start(config.diagnostics).await,
             ice_router,
             stop_token: server.stop_token.clone(),
         };
@@ -241,12 +242,16 @@ async fn join(
     offer: Bytes,
 ) -> Response {
     let address = connection.remote_addr;
+    let log = state.diagnostics.connection();
+    log.record(format_args!("offer transport=http bytes={}", offer.len()));
     trace!(%address, %network_id, length = offer.len(), "Received NetherNet SDP offer");
     if offer.is_empty() {
+        log.record(format_args!("rejected reason=empty_offer"));
         debug!(%address, %network_id, "Rejected empty NetherNet SDP offer");
         return (StatusCode::BAD_REQUEST, "Missing SDP offer").into_response();
     }
     let Ok(offer) = String::from_utf8(offer.to_vec()) else {
+        log.record(format_args!("rejected reason=invalid_utf8"));
         debug!(%address, %network_id, "Rejected non-UTF-8 NetherNet SDP offer");
         return (StatusCode::BAD_REQUEST, "SDP offer must be UTF-8").into_response();
     };
@@ -259,7 +264,10 @@ async fn join(
         .for_join(numeric, connection.local_ip.and_then(ice_ipv4))
     {
         Ok(ip) => ip,
-        Err(reason) => return (StatusCode::SERVICE_UNAVAILABLE, reason).into_response(),
+        Err(reason) => {
+            log.record(format_args!("rejected reason=public_dns_unavailable"));
+            return (StatusCode::SERVICE_UNAVAILABLE, reason).into_response();
+        }
     };
     trace!(
         ?host,
@@ -269,7 +277,21 @@ async fn join(
         advertised_port = state.advertisement.port,
         "Resolved NetherNet advertised address"
     );
-    match Box::pin(negotiate_direct(&state, address, &offer, advertised_ip)).await {
+    log.record(format_args!(
+        "route numeric_host={} forwarded={} private_udp={}",
+        numeric.is_some(),
+        state.advertisement.forwarded,
+        matches!(advertised_ip, Some(IpAddr::V4(ip)) if ip.is_private())
+    ));
+    match Box::pin(negotiate_direct(
+        &state,
+        address,
+        &offer,
+        advertised_ip,
+        log,
+    ))
+    .await
+    {
         Ok((answer, _session)) => {
             trace!(%address, %network_id, length = answer.len(), "Returning NetherNet SDP answer");
             let mut response = (StatusCode::OK, answer).into_response();

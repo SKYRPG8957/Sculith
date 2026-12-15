@@ -1,4 +1,5 @@
 mod advertisement;
+mod diagnostics;
 mod direct_udp;
 pub mod discovery;
 mod endpoint;

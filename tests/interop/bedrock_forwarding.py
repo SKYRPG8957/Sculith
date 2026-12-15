@@ -34,7 +34,7 @@ def relay(sock, server, done):
     return sent, received
 
 
-def check(server, probe, protocol):
+def check(server, probe, protocol, *, single=False):
     with tempfile.TemporaryDirectory() as temp, socket.socket(type=socket.SOCK_DGRAM) as public:
         root = Path(temp)
         # Use a different public IP in one run. Ignoring server-public-ip
@@ -48,6 +48,7 @@ def check(server, probe, protocol):
         tcp = free_port()
         (root / "server.properties").write_text(
             "config-version=1\nbedrock-enabled=true\nserver-ip=127.0.0.1\n"
+            f"nethernet-diagnostics={str(single).lower()}\n"
             f"server-port={tcp}\nserver-public-ip={advertised}\n"
             f"server-udp-ports={public.getsockname()[1]}:{upstream[1]}\n"
             "online-mode=false\nengine.networking.bedrock.authentication.enabled=false\n"
@@ -58,18 +59,32 @@ def check(server, probe, protocol):
         with running(server, root, root / "server.log"), ThreadPoolExecutor(max_workers=1) as pool:
             done = Event()
             traffic = pool.submit(relay, public, upstream, done)
+            mode = "--single-channel" if single else "--no-pack"
             try:
                 result = subprocess.run(
-                    [str(probe.resolve(strict=True)), f"http://localhost:{tcp}", "--no-pack"],
+                    [str(probe.resolve(strict=True)), f"http://localhost:{tcp}", mode],
                     env=dict(os.environ, NO_PROXY="*", no_proxy="*"), cwd=root,
                     check=True, timeout=45, text=True, stdout=subprocess.PIPE,
                 )
             finally:
                 done.set()
             sent, received = traffic.result()
-            if not sent or not received or f"PASS Bedrock {protocol} spawned without a pack" not in result.stdout:
-                raise RuntimeError(f"Bedrock {protocol} did not spawn via forwarded UDP ({sent}/{received})")
-        print(f"PASS Bedrock {protocol} joined by hostname via forwarded UDP ({sent}/{received})")
+            expected = "negotiated with one reliable channel" if single else "spawned without a pack"
+            if not sent or not received or f"PASS Bedrock {protocol} {expected}" not in result.stdout:
+                raise RuntimeError(f"Bedrock {protocol} failed {mode} via forwarded UDP ({sent}/{received})")
+        trace = root / "logs/nethernet.log"
+        if single:
+            events = trace.read_text(encoding="utf-8")
+            for marker in ("channel_open kind=Reliable", "accepted channels=1", "first_message kind=Reliable",
+                           f"network_settings protocol={protocol}"):
+                if events.count(marker) != 1:
+                    raise RuntimeError(f"Expected one {marker} in NetherNet diagnostics")
+            for private in ("127.0.0.", "localhost", "a=identity:", "a=ice-", "candidate:", "Unreliable"):
+                if private in events:
+                    raise RuntimeError("Unexpected private data or extra channel in diagnostics")
+        elif trace.exists():
+            raise RuntimeError("NetherNet diagnostics must be opt-in")
+        print(f"PASS Bedrock {protocol} {expected} via forwarded UDP ({sent}/{received})")
 
 
 if __name__ == "__main__":
@@ -80,3 +95,5 @@ if __name__ == "__main__":
     args = parser.parse_args()
     check(args.server, args.probe_2225, 2225)
     check(args.server, args.probe_2259, 2259)
+    check(args.server, args.probe_2225, 2225, single=True)
+    check(args.server, args.probe_2259, 2259, single=True)

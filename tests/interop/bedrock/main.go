@@ -21,12 +21,19 @@ func run() error {
 	var setting webrtc.SettingEngine
 	setting.SetIncludeLoopbackCandidate(true)
 	setting.SetNetworkTypes([]webrtc.NetworkType{webrtc.NetworkTypeUDP4})
+	single := len(os.Args) == 3 && os.Args[2] == "--single-channel"
+	if single {
+		setting.SetIPFilter(loopbackOnly)
+	}
 	api := webrtc.NewAPI(webrtc.WithSettingEngine(setting))
 	minecraft.RegisterNetwork("local-evaluation", func(log *slog.Logger) minecraft.Network {
 		return minecraft.NetherNet{Log: log, Dialer: nethernet.Dialer{API: api}}
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
+	if single {
+		return singleChannel(ctx, api, os.Args[1])
+	}
 	d := minecraft.Dialer{}
 	if len(os.Args) == 5 && os.Args[2] == "--pack-output" {
 		d.DownloadResourcePack = func(id uuid.UUID, version string, _, _ int) bool {
