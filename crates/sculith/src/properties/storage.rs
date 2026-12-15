@@ -208,6 +208,13 @@ fn differences(expected: &Table, defaults: &Table) -> Table {
 
 fn validate(path: &Path, config: &SculithConfig) -> io::Result<()> {
     let net = &config.advanced.networking;
+    let transport = &net.bedrock.nethernet;
+    if transport.external_ip.is_some() && transport.public_host.is_some() {
+        return Err(config_error(
+            path,
+            "choose one public address in server-public-ip or engine.networking.bedrock.nethernet.external_ip",
+        ));
+    }
     if net.java.keep_alive_time == 0 {
         return Err(config_error(path, "Java keep-alive time must be positive"));
     }

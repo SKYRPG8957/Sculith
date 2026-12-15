@@ -355,7 +355,7 @@ fn stun_username(packet: &[u8]) -> Option<&str> {
 
 pub(super) fn proxy_offer(sdp: &str, proxy: SocketAddr) -> (String, Vec<SocketAddr>) {
     let mut candidates = Vec::new();
-    let sdp = rewrite_sdp_candidates(sdp, |fields| {
+    let sdp = rewrite_sdp_candidates(sdp, None, |fields| {
         if is_component_one_udp(fields) {
             if let Some(candidate) = candidate_address(fields) {
                 candidates.push(candidate);
@@ -371,6 +371,7 @@ pub(super) fn proxy_answer(
     sdp: &str,
     public_ip: Option<IpAddr>,
     public_port: u16,
+    forwarded: bool,
 ) -> Result<(String, String, SocketAddr), String> {
     let ufrag = sdp
         .lines()
@@ -390,20 +391,58 @@ pub(super) fn proxy_answer(
         .and_then(|fields| candidate_address(&fields))
         .ok_or_else(|| "WebRTC answer has no UDP host candidate".to_string())?;
     let internal = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), candidate.port());
-    let answer = rewrite_sdp_candidates(sdp, |fields| {
+    let destination = public_ip.map(|ip| SocketAddr::new(ip, public_port));
+    let answer = rewrite_sdp_candidates(sdp, destination, |fields| {
         if is_component_one_udp(fields) {
             if let Some(public_ip) = public_ip {
                 fields[4] = public_ip.to_string();
             }
             fields[5] = public_port.to_string();
+            if forwarded && fields[7] == "host" {
+                // A forwarded socket is server-reflexive. Keep the local preference
+                // and component, but do not expose the internal relay to clients.
+                if let Ok(priority) = fields[3].parse::<u32>() {
+                    fields[3] = ((100 << 24) | (priority & 0x00ff_ffff)).to_string();
+                }
+                fields[7] = "srflx".into();
+                fields.splice(8..8, ["raddr", "0.0.0.0", "rport", "0"].map(str::to_owned));
+            }
         }
     });
     Ok((answer, ufrag, internal))
 }
 
-fn rewrite_sdp_candidates(sdp: &str, mut rewrite: impl FnMut(&mut Vec<String>)) -> String {
+fn rewrite_sdp_candidates(
+    sdp: &str,
+    destination: Option<SocketAddr>,
+    mut rewrite: impl FnMut(&mut Vec<String>),
+) -> String {
     let mut rewritten = String::with_capacity(sdp.len());
+    let mut application = false;
     for line in sdp.lines() {
+        if let Some(SocketAddr::V4(endpoint)) = destination {
+            if line.starts_with("m=") {
+                application = false;
+                if let Some((port, description)) = line
+                    .strip_prefix("m=application ")
+                    .and_then(|m| m.split_once(' '))
+                    && port != "0"
+                {
+                    application = true;
+                    rewritten.push_str("m=application ");
+                    rewritten.push_str(&endpoint.port().to_string());
+                    rewritten.push(' ');
+                    rewritten.push_str(description);
+                    rewritten.push_str("\r\n");
+                    continue;
+                }
+            } else if application && line.starts_with("c=IN IP4 ") {
+                rewritten.push_str("c=IN IP4 ");
+                rewritten.push_str(&endpoint.ip().to_string());
+                rewritten.push_str("\r\n");
+                continue;
+            }
+        }
         if let Some(candidate) = line.strip_prefix("a=candidate:") {
             let mut fields = candidate
                 .split_whitespace()
@@ -526,23 +565,46 @@ mod tests {
     }
 
     #[test]
-    fn proxies_offer_and_answer_candidates() {
+    fn proxies_offer_and_answer_candidates() -> Result<(), String> {
         let offer =
             "v=0\r\na=ice-ufrag:client\r\na=candidate:1 1 udp 123 192.168.1.7 50000 typ host\r\n";
-        let proxy = "127.0.0.1:40000".parse().unwrap();
+        let proxy = SocketAddr::from(([127, 0, 0, 1], 40000));
         let (offer, candidates) = proxy_offer(offer, proxy);
         assert!(offer.contains("127.0.0.1 40000 typ host"));
-        assert_eq!(
-            candidates,
-            ["192.168.1.7:50000".parse::<SocketAddr>().unwrap()]
-        );
+        assert_eq!(candidates, [SocketAddr::from(([192, 168, 1, 7], 50000))]);
 
         let answer =
             "v=0\r\na=ice-ufrag:server\r\na=candidate:2 1 udp 456 192.168.1.8 51000 typ host\r\n";
         let (answer, ufrag, internal) =
-            proxy_answer(answer, Some("203.0.113.7".parse().unwrap()), 19132).unwrap();
+            proxy_answer(answer, Some([203, 0, 113, 7].into()), 19132, false)?;
         assert!(answer.contains("203.0.113.7 19132 typ host"));
         assert_eq!(ufrag, "server");
-        assert_eq!(internal, "127.0.0.1:51000".parse::<SocketAddr>().unwrap());
+        assert_eq!(internal, SocketAddr::from(([127, 0, 0, 1], 51000)));
+        Ok(())
+    }
+
+    #[test]
+    fn forwarded_answer_keeps_the_local_relay_and_advertises_one_udp_endpoint() -> Result<(), String>
+    {
+        let answer = concat!(
+            "v=0\r\n",
+            "a=ice-ufrag:key\r\n",
+            "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n",
+            "c=IN IP4 0.0.0.0\r\n",
+            "a=candidate:2 1 UDP 2130706431 127.0.0.1 52345 typ host generation 0\r\n",
+            "a=end-of-candidates\r\n"
+        );
+        let (wire, key, relay) =
+            proxy_answer(answer, Some([198, 51, 100, 74].into()), 29132, true)?;
+        assert_eq!(key, "key");
+        assert_eq!(relay, SocketAddr::from(([127, 0, 0, 1], 52345)));
+        assert!(wire.contains(
+            "m=application 29132 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 198.51.100.74\r\n"
+        ));
+        assert!(wire.contains("a=candidate:2 1 UDP 1694498815 198.51.100.74 29132 typ srflx raddr 0.0.0.0 rport 0 generation 0\r\n"));
+        assert!(!wire.contains("52345"));
+        assert!(wire.ends_with("a=end-of-candidates\r\n"));
+        assert_eq!(wire.matches("a=candidate:").count(), 1);
+        Ok(())
     }
 }

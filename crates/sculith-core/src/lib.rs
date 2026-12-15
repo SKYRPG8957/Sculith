@@ -471,7 +471,8 @@ impl SculithServer {
         if !config.enabled || !config.nethernet.enabled {
             return Ok(None);
         }
-        match IceSocket::bind(config.nethernet.address).await {
+        let address = config.nethernet.udp_address();
+        match IceSocket::bind(address).await {
             Ok(ice) => {
                 if let Ok(addr) = ice.local_addr() {
                     info!("Bedrock NetherNet ICE is listening on {addr}");
@@ -484,7 +485,7 @@ impl SculithServer {
                      is using it and start the server again"
                 );
                 Err(ServerSetupError::BedrockBind {
-                    address: config.nethernet.address,
+                    address,
                     source: err,
                 })
             }

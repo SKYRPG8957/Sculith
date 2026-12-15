@@ -75,7 +75,7 @@ Sculith creates `server.properties` on first launch for listener, world, and adm
 
 | Setting / Command | Purpose |
 | --- | --- |
-| **Bedrock listener** | Configured via `server-name` and `server-port` (NetherNet over TCP/UDP). |
+| **Bedrock listener** | `server-port` listens on TCP and UDP by default. For [domains behind NAT](docs/getting-started.md#bedrock-behind-a-router), set `server-public-ip` and, for port translation, `server-udp-ports`. |
 | **Java listener** | Enable crossplay with `java-enabled=true` and `java-port` (defaults to TCP `25565`). |
 | **Dry-run inspection** | Run `--check` to print active listeners and world settings without mutating world state. |
 | **Build revision** | Run `--build-revision` (CLI) or `/sculith` (in-game) to inspect the exact server version and commit. |

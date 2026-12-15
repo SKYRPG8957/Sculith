@@ -13,6 +13,18 @@ go build -o /tmp/travel-2225 ./cmd/burst
 (cd protocol-2259 && go build -o /tmp/travel-2259 ../cmd/burst)
 ```
 
+### Forwarded Bedrock joins
+
+Run from the repository root on Linux. Each probe joins a temporary server
+through a loopback UDP forward. The test requires a spawn and datagrams in both
+directions. It exercises an explicit IPv4 address and a DNS name without public DNS.
+
+```sh
+(cd tests/interop/bedrock && go build -mod=readonly -o /tmp/probe-2225 .)
+(cd tests/interop/bedrock/protocol-2259 && go build -mod=readonly -o /tmp/probe-2259 ..)
+python3 tests/interop/bedrock_forwarding.py target/release/sculith /tmp/probe-2225 /tmp/probe-2259
+```
+
 ### Continuous travel
 
 Use a fresh copy of a creative flat Overworld for each run. Set the server view distance to 8 and bind it to loopback. Run the following command once for each combination of `version` (2225 or 2259) and `cache` (true or false). Restart with a fresh copy between runs so each flight starts at the same position.

@@ -1,5 +1,5 @@
 use std::{
-    net::{IpAddr, SocketAddr},
+    net::SocketAddr,
     sync::{Arc, Weak},
 };
 
@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::server::Server;
 
-use super::{ice_router::IceRouter, session::IncomingSession};
+use super::{advertisement::Advertisement, ice_router::IceRouter, session::IncomingSession};
 
 #[derive(Clone)]
 pub(super) struct NetherNetState {
@@ -20,7 +20,7 @@ pub(super) struct NetherNetState {
     pub(super) oidc_verifier: Option<Arc<OnceCell<(String, Jwks)>>>,
     pub(super) stun_servers: Arc<[String]>,
     pub(super) ice_local_addr: SocketAddr,
-    pub(super) external_ip: Option<IpAddr>,
+    pub(super) advertisement: Advertisement,
     pub(super) ice_router: Arc<IceRouter>,
     /// The server's own stop token, so `NetherNet` ends with an embedded server too.
     pub(super) stop_token: CancellationToken,

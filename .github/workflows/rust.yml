@@ -67,6 +67,16 @@ jobs:
           go test -mod=readonly . ./cmd/burst
           cd protocol-2259
           go test -mod=readonly .. ../cmd/burst
+      - name: Check Bedrock hostname joins through a forwarded UDP port
+        timeout-minutes: 5
+        run: |
+          cd tests/interop/bedrock
+          go build -mod=readonly -o "$RUNNER_TEMP/probe-2225" .
+          cd protocol-2259
+          go build -mod=readonly -o "$RUNNER_TEMP/probe-2259" ..
+          cd "$GITHUB_WORKSPACE"
+          python3 tests/interop/bedrock_forwarding.py target/debug/sculith \
+            "$RUNNER_TEMP/probe-2225" "$RUNNER_TEMP/probe-2259"
       - run: python3 -m unittest discover -s tests/interop -p test_world_ticks.py
       - run: python3 -m unittest discover -s tests/interop -p test_mixed_series.py
       - name: Check shared Java and Bedrock arrow receipts on a temporary server

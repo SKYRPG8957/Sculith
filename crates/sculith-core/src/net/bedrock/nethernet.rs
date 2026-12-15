@@ -1,3 +1,4 @@
+mod advertisement;
 mod direct_udp;
 pub mod discovery;
 mod endpoint;

@@ -476,6 +476,8 @@ fn configure_local_session(config: &mut SculithConfig) {
     let local = std::net::Ipv4Addr::LOCALHOST.into();
     net.bedrock.nethernet.address.set_ip(local);
     net.bedrock.nethernet.external_ip = Some(local);
+    net.bedrock.nethernet.udp_ports = None;
+    net.bedrock.nethernet.public_host = None;
     net.bedrock.nethernet.stun_servers.clear();
     net.bedrock.online_mode = false;
     net.bedrock.authentication.enabled = false;
@@ -529,10 +531,20 @@ fn check_settings(dir: &Path, offline: bool, mode: properties::LoadMode) -> i32 
     let bedrock = &config.advanced.networking.bedrock;
     println!("Settings: {}", dir.join(properties::FILE_NAME).display());
     println!(
-        "Bedrock enabled={} address={} online_mode={}",
+        "Bedrock enabled={} address={} online_mode={}{}{}",
         bedrock.enabled && bedrock.nethernet.enabled,
         bedrock.nethernet.address,
-        bedrock.online_mode
+        bedrock.online_mode,
+        bedrock
+            .nethernet
+            .public_host
+            .as_ref()
+            .map_or_else(String::new, |host| format!(" server-public-ip={host}")),
+        bedrock
+            .nethernet
+            .udp_ports
+            .as_ref()
+            .map_or_else(String::new, |ports| format!(" server-udp-ports={ports}"))
     );
     let java = &config.advanced.networking.java;
     println!(

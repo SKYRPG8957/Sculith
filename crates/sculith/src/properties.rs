@@ -1,4 +1,8 @@
-use sculith_config::{SculithConfig, world::WorldPreset};
+use sculith_config::{
+    SculithConfig,
+    networking::bedrock::{PublicHost, UdpPorts},
+    world::WorldPreset,
+};
 use sculith_util::{Difficulty, GameMode, PermissionLvl, world_seed::Seed};
 use sculith_world::chunk_system::chunk_loading::ChunkLoading;
 use std::{
@@ -32,6 +36,8 @@ enum Property {
     ServerName(String),
     ServerIp(IpAddr),
     ServerPort(NonZeroU16),
+    ServerPublicIp(PublicHost),
+    ServerUdpPorts(UdpPorts),
     MaxPlayers(u32),
     OnlineMode(bool),
     ViewDistance(NonZeroU8),
@@ -103,6 +109,7 @@ impl Properties {
             }
         }
 
+        split_legacy_udp_target(path, &mut entries)?;
         let mut properties = Self {
             engine: advanced::parse_engine(path, &engine_lines)?,
             ..Self::default()
@@ -127,6 +134,19 @@ impl Properties {
                 "server-name" => return Err(entry.invalid("a name without a semicolon")),
                 "server-ip" => Property::ServerIp(entry.ip()?),
                 "server-port" => Property::ServerPort(entry.parse("a port from 1 to 65535")?),
+                "server-public-ip" | "server-udp-ports" | "level-seed" if value.is_empty() => {
+                    continue;
+                }
+                "server-public-ip" => Property::ServerPublicIp(
+                    value
+                        .parse::<PublicHost>()
+                        .map_err(|reason| entry.invalid(reason))?,
+                ),
+                "server-udp-ports" => Property::ServerUdpPorts(
+                    value
+                        .parse::<UdpPorts>()
+                        .map_err(|reason| entry.invalid(reason))?,
+                ),
                 "max-players" => Property::MaxPlayers(entry.parse("a nonnegative player limit")?),
                 "online-mode" => Property::OnlineMode(entry.boolean()?),
                 "view-distance" => Property::ViewDistance(entry.view_distance()?),
@@ -135,7 +155,6 @@ impl Properties {
                     Property::LevelName(value.to_owned())
                 }
                 "level-name" => return Err(entry.invalid("a world folder")),
-                "level-seed" if value.is_empty() => continue,
                 "level-seed" => Property::LevelSeed(Seed::from(value)),
                 "level-type" => Property::LevelType(entry.level_type()?),
                 "vanilla-modules"
@@ -215,6 +234,8 @@ impl Properties {
                 Property::ServerName(value) => bedrock.motd = value,
                 Property::ServerIp(value) => bedrock.nethernet.address.set_ip(value),
                 Property::ServerPort(value) => bedrock.nethernet.address.set_port(value.get()),
+                Property::ServerPublicIp(value) => bedrock.nethernet.public_host = Some(value),
+                Property::ServerUdpPorts(value) => bedrock.nethernet.udp_ports = Some(value),
                 Property::MaxPlayers(value) => bedrock.max_players = value,
                 Property::OnlineMode(value) => bedrock.online_mode = value,
                 Property::ViewDistance(value) => bedrock.view_distance = value,
@@ -346,6 +367,33 @@ impl Entry<'_> {
     }
 }
 
+// BDS 1.26.63 used host:public:local. Normalize it before applying the
+// 1.26.70 settings so the result is independent of property order.
+fn split_legacy_udp_target<'a>(
+    path: &Path,
+    entries: &mut BTreeMap<&'a str, (usize, &'a str)>,
+) -> io::Result<()> {
+    if let Some(&(line, value)) = entries.get("server-udp-ports")
+        && let Some((host, ports)) = value.split_once(':')
+        && ports.contains(':')
+    {
+        if host.is_empty()
+            || entries
+                .get("server-public-ip")
+                .is_some_and(|(_, ip)| !ip.is_empty())
+        {
+            return Err(invalid(
+                path,
+                line,
+                "provide one host in server-public-ip or server-udp-ports",
+            ));
+        }
+        entries.insert("server-public-ip", (line, host));
+        entries.insert("server-udp-ports", (line, ports));
+    }
+    Ok(())
+}
+
 fn invalid(path: &Path, line: usize, message: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidData,
@@ -386,15 +434,12 @@ fn resource_pack_options(settings: &mut String, config: &SculithConfig) {
     }
 }
 
-fn template(config: &SculithConfig) -> String {
-    let basic = &config.basic;
-    let net = &config.advanced.networking;
-    let bedrock = &net.bedrock;
-    let java = &net.java;
+fn bedrock_template(config: &SculithConfig) -> String {
+    let bedrock = &config.advanced.networking.bedrock;
     let mut settings = String::from(
         "config-version=1\n\
          # Sculith server settings. Restart the server after changing this file.\n\n\
-         # Bedrock Edition (NetherNet uses this port for TCP and UDP).\n",
+         # Bedrock Edition (NetherNet uses server-port for TCP and UDP by default).\n",
     );
     let _ = writeln!(
         settings,
@@ -408,6 +453,19 @@ fn template(config: &SculithConfig) -> String {
     if bedrock.nethernet.address.port() != 0 {
         let _ = writeln!(settings, "server-port={}", bedrock.nethernet.address.port());
     }
+    if let Some(host) = &bedrock.nethernet.public_host {
+        let _ = writeln!(settings, "server-public-ip={host}");
+    } else {
+        settings.push_str("# For Internet joins behind NAT, enter your public IPv4 or DNS name.\n# server-public-ip=\n");
+    }
+    if let Some(ports) = &bedrock.nethernet.udp_ports {
+        let _ = writeln!(settings, "server-udp-ports={ports}");
+    } else {
+        settings.push_str(
+            "# Optional UDP forwarding. Enter one port or public:local.\n\
+             # server-udp-ports=\n",
+        );
+    }
     let _ = writeln!(
         settings,
         "online-mode={}\nmax-players={}\nview-distance={}\ntick-distance={}",
@@ -416,7 +474,13 @@ fn template(config: &SculithConfig) -> String {
         bedrock.view_distance,
         bedrock.simulation_distance,
     );
+    settings
+}
 
+fn template(config: &SculithConfig) -> String {
+    let basic = &config.basic;
+    let java = &config.advanced.networking.java;
+    let mut settings = bedrock_template(config);
     let _ = writeln!(
         settings,
         "\n# Java Edition\njava-enabled={}\njava-ip={}",
@@ -588,6 +652,116 @@ mod tests {
         assert!(config.advanced.player_data.allow_player_links);
         assert!(template(&config).contains("\nallow-player-links=true\n"));
         assert!(Properties::parse(file, "config-version=1\nallow-player-links=maybe\n").is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn bedrock_udp_mapping_survives_properties_migration() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join(FILE_NAME);
+        fs::write(
+            &file,
+            "server-port=19134\nserver-udp-ports=play.example.org:29132:19133\n",
+        )?;
+        for mode in [LoadMode::Run, LoadMode::Check] {
+            let config = load(dir.path(), mode)?;
+            let transport = &config.advanced.networking.bedrock.nethernet;
+            assert_eq!(transport.address.port(), 19134);
+            assert_eq!(transport.udp_address().port(), 19133);
+            let ports = transport
+                .udp_ports
+                .as_ref()
+                .ok_or_else(|| io::Error::other("lost UDP mapping"))?;
+            assert_eq!(ports.to_string(), "29132:19133");
+            assert_eq!(
+                transport
+                    .public_host
+                    .as_ref()
+                    .map(ToString::to_string)
+                    .as_deref(),
+                Some("play.example.org")
+            );
+        }
+        let saved = fs::read_to_string(file)?;
+        assert!(
+            saved.contains("\nserver-public-ip=play.example.org\nserver-udp-ports=29132:19133\n")
+        );
+        assert!(!saved.contains("nethernet.udp_ports"));
+        Ok(())
+    }
+
+    #[test]
+    fn public_host_without_udp_override_follows_server_port() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join(FILE_NAME);
+        for host in ["play.example.org", "198.51.100.74"] {
+            fs::write(
+                &file,
+                format!("server-public-ip={host}\nserver-port=19137\nserver-udp-ports=\n"),
+            )?;
+            for mode in [LoadMode::Run, LoadMode::Check] {
+                let config = load(dir.path(), mode)?;
+                let transport = &config.advanced.networking.bedrock.nethernet;
+                assert_eq!(
+                    transport
+                        .public_host
+                        .as_ref()
+                        .map(ToString::to_string)
+                        .as_deref(),
+                    Some(host)
+                );
+                assert!(transport.udp_ports.is_none());
+                assert_eq!(transport.udp_address().port(), 19137);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn bedrock_udp_defaults_follow_the_tcp_port_and_keep_legacy_ip() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join(FILE_NAME);
+        for value in ["", "29132:19134"] {
+            fs::write(
+                &file,
+                format!(
+                    "config-version=1\nserver-port=19134\nserver-udp-ports={value}\nengine.networking.bedrock.nethernet.external_ip=\"198.51.100.74\"\n"
+                ),
+            )?;
+            let config = load(dir.path(), LoadMode::Check)?;
+            let transport = &config.advanced.networking.bedrock.nethernet;
+            assert_eq!(transport.udp_address().port(), 19134);
+            assert_eq!(
+                transport.external_ip,
+                Some(Ipv4Addr::new(198, 51, 100, 74).into())
+            );
+            assert_eq!(transport.udp_ports.is_none(), value.is_empty());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_or_ambiguous_public_udp_addresses_leave_settings_intact() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join(FILE_NAME);
+        for value in [
+            "29132:0",
+            "play.example.org:29132:19132\nserver-public-ip=198.51.100.1",
+            "19132-19133",
+            "https://play.example.org:19132:19132",
+            "play.example.org:19132:19132\nengine.networking.bedrock.nethernet.external_ip=\"198.51.100.74\"",
+        ] {
+            let text = format!("config-version=1\nserver-udp-ports={value}\n");
+            fs::write(&file, &text)?;
+            let Err(err) = load(dir.path(), LoadMode::Run) else {
+                return Err(io::Error::other("invalid mapping accepted"));
+            };
+            assert!(
+                err.to_string().contains("server-udp-ports")
+                    || err.to_string().contains("server-public-ip")
+            );
+            assert_eq!(fs::read_to_string(&file)?, text);
+        }
         Ok(())
     }
 

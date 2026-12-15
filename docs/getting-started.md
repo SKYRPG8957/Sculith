@@ -58,11 +58,30 @@ For the first crossplay test, keep the server PC and the other device on the sam
 
 For example, if the server PC is `192.168.1.20`, another Java client uses `192.168.1.20:25565`. A Bedrock client uses address `192.168.1.20` and port `19132`. Replace that example address with your own. If you changed either port, use the configured value.
 
-`0.0.0.0` in the server output is a listening address, not an address to enter in Minecraft. If a firewall prompt appears, allow the server on the local network you are using. Bedrock uses its configured port for **TCP and UDP**; Java uses **TCP**. Internet hosting needs separate network configuration after this local test works.
+`0.0.0.0` in the server output is a listening address, not an address to enter in Minecraft. If a firewall prompt appears, allow the server on the local network you are using. Bedrock uses the same port for **TCP and UDP** by default. Java uses **TCP**. Internet hosting needs separate network configuration after this local test works.
 
 Use normal startup for other devices. `--offline` is a same-PC test mode: it binds to loopback and disables authentication and LAN discovery. It does not enable a disabled Java listener.
 
 To keep your inventory and position when switching editions, see [Link a Bedrock and Java save](player-links.md).
+
+### Bedrock behind a router
+
+If the public IP works but a domain stalls before spawn, check the UDP address the server advertises. Bedrock starts the join over TCP and uses UDP for the game connection. Remote players cannot reach a private address behind your router.
+
+For a public address of `play.example.org:29132` and a server listening on port `19132`, point the DNS A record at one public IPv4 address. Disable ordinary HTTP proxying. Forward **both TCP and UDP 29132** to the server PC on **TCP and UDP 19132**, allow them through the firewall, then edit `server.properties` and restart.
+
+```properties
+server-port=19132
+server-public-ip=play.example.org
+server-udp-ports=29132:19132
+```
+
+Replace the example name with your domain. Players enter that name and port `29132`. Omit `server-udp-ports` when both sides use the same port as `server-port`. Keep `server-ip` set to a local interface or `0.0.0.0`.
+
+- Set `server-public-ip` to a public IPv4 address. Sculith also accepts a DNS name. If the name resolves to a private address on the server, enter the public IPv4 directly. Remove the old `engine.networking.bedrock.nethernet.external_ip` override when using this setting.
+- `server-udp-ports` accepts one mapping in the form `port` or `public:local`. Port ranges are unsupported. If you keep the BDS 1.26.63 `host:public:local` syntax, leave `server-public-ip` empty.
+- Sculith refreshes the configured hostname every 60 seconds. With no usable IPv4 address or multiple distinct IPv4 addresses, new direct joins pause until a retry succeeds. Retries run every 15 seconds. Existing sessions keep their routes.
+- Verify the setting with `--check`, then join from another network. If only local players fail with the public address, check whether your router supports NAT loopback.
 
 ## Try a short play test
 

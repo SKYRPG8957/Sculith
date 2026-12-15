@@ -30,6 +30,7 @@ use crate::server::Server;
 use super::ice_socket::IceSocket;
 use super::state::NetherNetState;
 use super::{
+    advertisement::Advertisement,
     discovery::{LanSignaling, NetherNetDiscovery},
     ice_router::IceRouter,
     peer::negotiate_direct,
@@ -92,7 +93,7 @@ impl NetherNetListener {
             oidc_verifier,
             stun_servers: config.stun_servers.clone().into(),
             ice_local_addr,
-            external_ip: config.external_ip,
+            advertisement: Advertisement::new(config, ice_local_addr).await,
             ice_router,
             stop_token: server.stop_token.clone(),
         };
@@ -252,12 +253,20 @@ async fn join(
 
     let host = headers.get(HOST).and_then(|host| host.to_str().ok());
     let uri_authority = uri.authority().map(Authority::as_str);
-    let advertised_ip = direct_advertised_ip(host.or(uri_authority), connection.local_ip);
+    let numeric = numeric_host(host).or_else(|| numeric_host(uri_authority));
+    let advertised_ip = match state
+        .advertisement
+        .for_join(numeric, connection.local_ip.and_then(ice_ipv4))
+    {
+        Ok(ip) => ip,
+        Err(reason) => return (StatusCode::SERVICE_UNAVAILABLE, reason).into_response(),
+    };
     trace!(
         ?host,
         ?uri_authority,
         local_ip = ?connection.local_ip,
         ?advertised_ip,
+        advertised_port = state.advertisement.port,
         "Resolved NetherNet advertised address"
     );
     match Box::pin(negotiate_direct(&state, address, &offer, advertised_ip)).await {
@@ -276,7 +285,7 @@ async fn join(
     }
 }
 
-fn direct_advertised_ip(authority: Option<&str>, local_ip: Option<IpAddr>) -> Option<IpAddr> {
+fn numeric_host(authority: Option<&str>) -> Option<IpAddr> {
     authority
         .and_then(|authority| authority.parse::<Authority>().ok())
         .and_then(|authority| {
@@ -288,7 +297,6 @@ fn direct_advertised_ip(authority: Option<&str>, local_ip: Option<IpAddr>) -> Op
             address.parse().ok()
         })
         .and_then(ice_ipv4)
-        .or_else(|| local_ip.and_then(ice_ipv4))
 }
 
 fn ice_ipv4(address: IpAddr) -> Option<IpAddr> {
@@ -299,24 +307,32 @@ fn ice_ipv4(address: IpAddr) -> Option<IpAddr> {
 
 #[cfg(test)]
 mod tests {
-    use super::direct_advertised_ip;
+    use super::{Advertisement, ice_ipv4, numeric_host};
+    use sculith_config::networking::bedrock::NetherNetConfig;
     use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
     const LOCAL: Ipv4Addr = Ipv4Addr::new(192, 0, 2, 10);
     const HOST: IpAddr = IpAddr::V4(Ipv4Addr::new(198, 51, 100, 21));
 
-    #[test]
-    fn numeric_http_authority_takes_priority_over_the_socket() {
+    #[tokio::test]
+    async fn numeric_http_authority_takes_priority_over_the_socket() -> Result<(), &'static str> {
+        let config = NetherNetConfig::default();
+        let public = Advertisement::new(&config, config.address).await;
+        assert_eq!(public.port, 19132);
+        assert!(!public.forwarded);
         for authority in ["198.51.100.21:19132", "[::ffff:198.51.100.21]:19132"] {
             assert_eq!(
-                direct_advertised_ip(Some(authority), Some(IpAddr::V4(LOCAL))),
+                public.for_join(numeric_host(Some(authority)), Some(IpAddr::V4(LOCAL)))?,
                 Some(HOST)
             );
         }
+        Ok(())
     }
 
-    #[test]
-    fn unusable_authority_falls_back_to_the_accepted_socket() {
+    #[tokio::test]
+    async fn unusable_authority_falls_back_to_the_accepted_socket() -> Result<(), &'static str> {
+        let config = NetherNetConfig::default();
+        let public = Advertisement::new(&config, config.address).await;
         for authority in [
             None,
             Some("bedrock.example:19132"),
@@ -324,18 +340,16 @@ mod tests {
             Some("[2001:db8::1]:19132"),
         ] {
             assert_eq!(
-                direct_advertised_ip(authority, Some(IpAddr::V4(LOCAL))),
+                public.for_join(numeric_host(authority), Some(IpAddr::V4(LOCAL)))?,
                 Some(IpAddr::V4(LOCAL))
             );
         }
         assert_eq!(
-            direct_advertised_ip(None, Some(IpAddr::V6(LOCAL.to_ipv6_mapped()))),
+            ice_ipv4(IpAddr::V6(LOCAL.to_ipv6_mapped())),
             Some(IpAddr::V4(LOCAL))
         );
-        assert_eq!(
-            direct_advertised_ip(None, Some(IpAddr::V6(Ipv6Addr::LOCALHOST))),
-            None
-        );
-        assert_eq!(direct_advertised_ip(None, None), None);
+        assert_eq!(ice_ipv4(IpAddr::V6(Ipv6Addr::LOCALHOST)), None);
+        assert_eq!(public.for_join(None, None)?, None);
+        Ok(())
     }
 }

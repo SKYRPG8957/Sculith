@@ -57,7 +57,6 @@ async fn negotiate_inner(
 ) -> Result<(String, Arc<NetherNetSession>), String> {
     let signaling = if candidates.is_some() { "LAN" } else { "HTTP" };
     let direct_ip = candidates.is_none();
-    let advertised_ip = state.external_ip.or(advertised_ip);
     let (offer, client_public_key) = {
         let offer = offer.to_string();
         let require_identity = direct_ip && state.require_client_identity;
@@ -160,7 +159,8 @@ async fn negotiate_inner(
             let (answer, ufrag, internal) = proxy_answer(
                 &answer,
                 advertised_ip,
-                state.ice_router.public_addr().port(),
+                state.advertisement.port,
+                state.advertisement.forwarded,
             )?;
             session.set_ice_route(
                 state

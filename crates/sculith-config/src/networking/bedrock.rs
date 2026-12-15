@@ -4,6 +4,9 @@ use std::net::{IpAddr, SocketAddr};
 use std::num::NonZero;
 use std::path::PathBuf;
 
+mod udp_ports;
+pub use udp_ports::{PublicHost, UdpPorts};
+
 /// Configuration for Bedrock authentication.
 #[derive(Deserialize, Serialize, Clone)]
 #[serde(default)]
@@ -24,14 +27,20 @@ pub struct BedrockAuthenticationConfig {
 pub struct NetherNetConfig {
     /// Whether clients may connect using `NetherNet`.
     pub enabled: bool,
-    /// TCP signaling and shared UDP status/ICE address.
+    /// TCP signaling address. UDP defaults to this address and port.
     pub address: SocketAddr,
-    /// Optional public IP advertised when the ICE address is behind NAT.
+    /// Explicit mapping for the single shared UDP status/ICE socket.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub udp_ports: Option<UdpPorts>,
+    /// Operator-configured address for external clients, independent of the local bind.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub public_host: Option<PublicHost>,
+    /// Legacy public IP override for existing installations.
     #[serde(with = "optional_ip")]
     pub external_ip: Option<IpAddr>,
     /// PKCS#8 P-384 identity key retained across restarts for Trust On First Use.
     pub identity_key: PathBuf,
-    /// Optional ICE server URLs. Use `external_ip` for NAT with the single-port UDP mux.
+    /// Optional ICE server URLs. Direct joins use the shared UDP socket.
     pub stun_servers: Vec<String>,
 }
 
@@ -63,6 +72,18 @@ mod optional_ip {
     }
 }
 
+impl NetherNetConfig {
+    /// Local status and ICE socket, distinct from any forwarded public address.
+    #[must_use]
+    pub const fn udp_address(&self) -> SocketAddr {
+        let mut address = self.address;
+        if let Some(ports) = &self.udp_ports {
+            address.set_port(ports.local.get());
+        }
+        address
+    }
+}
+
 impl Default for NetherNetConfig {
     fn default() -> Self {
         let address = "0.0.0.0:19132"
@@ -71,6 +92,8 @@ impl Default for NetherNetConfig {
         Self {
             enabled: true,
             address,
+            udp_ports: None,
+            public_host: None,
             external_ip: None,
             identity_key: "nethernet-key.der".into(),
             stun_servers: Vec::new(),
