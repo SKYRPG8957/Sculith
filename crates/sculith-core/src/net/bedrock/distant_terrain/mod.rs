@@ -265,8 +265,8 @@ fn packet(client: &BedrockClient, tile: Tile, action: Action) -> io::Result<Byte
             header: CMoveActorAbsolute::FLAG_TELEPORT,
             position: pos(y),
             rotation_x: 0,
-            rotation_y: 0,
-            rotation_y_head: 0,
+            rotation_y: sculith_util::math::pack_degrees(tile.yaw()),
+            rotation_y_head: sculith_util::math::pack_degrees(tile.yaw()),
         }),
         Action::Add(s) => {
             let mut data = SyncedActorDataList::new();
@@ -284,9 +284,9 @@ fn packet(client: &BedrockClient, tile: Tile, action: Action) -> io::Result<Byte
                 actor_type: format!("sculith:lod_{}", MATERIALS[usize::from(s.material)]),
                 position: pos(s.y),
                 velocity: Vector3::default(),
-                rotation: Vector2::default(),
-                y_body_rotation: 0.0,
-                y_head_rotation: 0.0,
+                rotation: Vector2::new(0.0, tile.yaw()),
+                y_body_rotation: tile.yaw(),
+                y_head_rotation: tile.yaw(),
                 attributes_list: Vec::new(),
                 actor_data: data,
                 synced_properties: sculith_protocol::bedrock::client::PropertySyncData::default(),

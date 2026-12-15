@@ -161,6 +161,16 @@ be reachable and any Java SRV record must resolve to that listener. Bedrock
 receives chunks from the same immutable source snapshot. Content IDs and hashes
 change when the corresponding archive changes.
 
+## Bedrock distant terrain
+
+The [terrain pack](../examples/distant-terrain) provides six surface
+materials with separate top and side UVs. Its fixed render controller
+dims distant tiles at night. Only the six Sculith terrain IDs on the
+terrain geometry accept this expression. Existing static models keep
+their original controller. See [terrain sampling](virtual-terrain.md)
+for the limits of the survey. To regenerate the textures, run
+`cargo run --locked -p sculith-packs --example terrain_atlas`.
+
 ## Static model LOD on Bedrock
 
 An explicit model may include a [simplified geometry and an impostor geometry

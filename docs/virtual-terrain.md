@@ -66,10 +66,13 @@ position; a missing or unloaded chunk does not count as confirmation. A lost wri
 before using it again. File operations run on a storage worker, not a world tick.
 
 The generic hierarchical visibility planner is a CPU-only decision primitive.
-Separately, Bedrock terrain selection replaces a distant 32-block footprint
-with one tile only if all four child chunks are represented and their sampled
-height spread is within the proxy error limit. Otherwise it keeps known
-children outside the full-detail view.
+Bedrock [distant terrain](../examples/distant-terrain/README.ko.md) draws
+8-block surface patches outside the published full-detail view. A 16-block
+tile requires four known patches of the same material within one block of
+the selected surface height. A 32-block tile requires all sixteen patches
+of the same material within two blocks of the selected height. Missing or
+mixed patches keep their smaller known surfaces. The display limits
+(12, 20 or 32 tiles per client) and the survey format are unchanged.
 
 Current scope: Rust core and immutable native API. A host/plugin still owns
 scheduling and lease reconciliation. An optional AVX2/scalar batch radius primitive exists, but is not selected by

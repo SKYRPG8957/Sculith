@@ -1,1 +1,28 @@
-{"format_version":"1.12.0","minecraft:geometry":[{"description":{"identifier":"geometry.sculith.lod_tile","texture_width":16,"texture_height":16,"visible_bounds_width":2,"visible_bounds_height":1,"visible_bounds_offset":[0,0,0]},"bones":[{"name":"root","cubes":[{"origin":[-8,-1,-8],"size":[16,1,16],"uv":{"up":{"uv":[0,0],"uv_size":[16,16]},"north":{"uv":[0,0],"uv_size":[16,16]},"south":{"uv":[0,0],"uv_size":[16,16]},"east":{"uv":[0,0],"uv_size":[16,16]},"west":{"uv":[0,0],"uv_size":[16,16]},"down":{"uv":[0,0],"uv_size":[16,16]}}}]}]}]}
+{
+  "format_version": "1.12.0",
+  "minecraft:geometry": [{
+    "description": {
+      "identifier": "geometry.sculith.lod_tile",
+      "texture_width": 64,
+      "texture_height": 128,
+      "visible_bounds_width": 2,
+      "visible_bounds_height": 1,
+      "visible_bounds_offset": [0, 0, 0]
+    },
+    "bones": [{
+      "name": "root",
+      "cubes": [{
+        "origin": [-8, -4, -8],
+        "size": [16, 4, 16],
+        "uv": {
+          "up":    { "uv": [0, 16], "uv_size": [64, 64] },
+          "north": { "uv": [0, 96], "uv_size": [64, 16] },
+          "south": { "uv": [0, 96], "uv_size": [64, 16] },
+          "west":  { "uv": [0, 96], "uv_size": [64, 16] },
+          "east":  { "uv": [0, 96], "uv_size": [64, 16] },
+          "down":  { "uv": [0, 96], "uv_size": [64, 16] }
+        }
+      }]
+    }]
+  }]
+}

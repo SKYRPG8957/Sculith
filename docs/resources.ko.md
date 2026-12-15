@@ -56,6 +56,10 @@ engine.resource_pack.java.force=true
 `reload resourcepack`을 실행합니다. 검증에 성공하면 다음 접속부터 새 팩을
 받습니다. 파일이 잘못되면 기존 팩을 계속 씁니다.
 
+## Bedrock 원거리 지형
+
+[원경 팩 설치 방법](../examples/distant-terrain/README.ko.md)에 따라 여섯 지형 모델을 한 번에 등록합니다. 공유 팩을 이미 운영 중이라면 기존 매니페스트와 다른 모델을 유지하고 원경 파일과 매핑만 병합하세요.
+
 ## 자동 변환 범위
 
 | 대상 | 기본 Java 앱 | Sculith Companion 설치 시 |

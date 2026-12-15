@@ -1,0 +1,11 @@
+{
+  "format_version": "1.8.0",
+  "render_controllers": {
+    "controller.render.sculith_terrain": {
+      "geometry": "Geometry.default",
+      "materials": [{ "*": "Material.default" }],
+      "textures": ["Texture.default"],
+      "light_color_multiplier": "math.clamp(4.5 - 16.0 * math.abs(query.time_of_day - 0.5), 0.22, 1.0)"
+    }
+  }
+}

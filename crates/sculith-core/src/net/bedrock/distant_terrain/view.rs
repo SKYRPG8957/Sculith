@@ -25,6 +25,15 @@ pub(super) struct Tile {
 }
 
 impl Tile {
+    // Quarter turns keep the footprint aligned. The texture orientation is
+    // shared by all viewers and survives height updates and re-entry.
+    pub(super) const fn yaw(self) -> f32 {
+        let x = (self.x / self.width as i32) as u32;
+        let z = (self.z / self.width as i32) as u32;
+        let bits = x.wrapping_mul(0x9e37_79b9) ^ z.wrapping_mul(0x85eb_ca6b);
+        ((bits >> 30) * 90) as f32
+    }
+
     /// Regular game actors have i32 IDs. Use a disjoint range with one stable ID
     /// for every supported tile in Minecraft's +/-30 million block world.
     pub fn actor(self) -> u64 {
@@ -113,45 +122,61 @@ impl View {
             {
                 continue;
             }
-            if d <= radius * 3 / 2 {
-                for (i, &s) in cells[..4].iter().enumerate() {
-                    if let Some(s) = s {
-                        choices.push((
-                            d,
-                            Tile {
-                                x: x * 16 + (i as i32 % 2) * 8,
-                                z: z * 16 + (i as i32 / 2) * 8,
-                                width: 8,
-                            },
-                            s,
-                        ));
-                    }
-                }
-            } else if d <= radius * 5 / 2 {
-                if let Some(s) = cells[4] {
-                    choices.push((
-                        d,
-                        Tile {
-                            x: x * 16,
-                            z: z * 16,
-                            width: 16,
-                        },
-                        s,
-                    ));
-                }
+            if d <= radius * 5 / 2 {
+                Self::add_chunk((x, z), cells, d > radius * 3 / 2, &mut choices);
             } else if far_footprints.insert((px, pz)) {
-                Self::add_far_footprint(rows, near, (px, pz), d, &mut choices);
+                Self::add_far_footprint(rows, near, (px, pz), &mut choices);
             }
         }
         self.limit_tiles(choices)
+    }
+
+    // A single mesh can only express one material and elevation. Do not
+    // erase the edge of a lake or fill an unsurveyed quadrant with grass.
+    fn fits(cells: &Summary, surface: Surface, error: u32) -> bool {
+        cells[..4].iter().all(|child| {
+            child.is_some_and(|sample| {
+                sample.material == surface.material && sample.y.abs_diff(surface.y) <= error
+            })
+        })
+    }
+
+    fn add_chunk(
+        (x, z): Grid,
+        cells: &Summary,
+        allow_merge: bool,
+        choices: &mut Vec<(Tile, Surface)>,
+    ) {
+        if allow_merge && let Some(surface) = cells[4].filter(|&s| Self::fits(cells, s, 1)) {
+            choices.push((
+                Tile {
+                    x: x * 16,
+                    z: z * 16,
+                    width: 16,
+                },
+                surface,
+            ));
+            return;
+        }
+        for (i, &cell) in cells[..4].iter().enumerate() {
+            if let Some(surface) = cell {
+                choices.push((
+                    Tile {
+                        x: x * 16 + (i as i32 % 2) * 8,
+                        z: z * 16 + (i as i32 / 2) * 8,
+                        width: 8,
+                    },
+                    surface,
+                ));
+            }
+        }
     }
 
     fn add_far_footprint(
         rows: &Atlas,
         near: Cylindrical,
         (px, pz): Grid,
-        d: i32,
-        choices: &mut Vec<(i32, Tile, Surface)>,
+        choices: &mut Vec<(Tile, Surface)>,
     ) {
         let children = [(px, pz), (px + 1, pz), (px, pz + 1), (px + 1, pz + 1)];
         let eligible = |(cx, cz): Grid| {
@@ -162,16 +187,13 @@ impl View {
         let summaries = children.map(|coord| eligible(coord).then(|| rows.get(&coord)).flatten());
         // Replace the children only if the entire eligible footprint is
         // represented and a single surface won't bridge a deep gap.
-        if let Some(surface) = coarse(summaries).filter(|surface| {
-            summaries.iter().flatten().all(|summary| {
-                summary[..4]
-                    .iter()
-                    .flatten()
-                    .all(|child| child.y.abs_diff(surface.y) <= 8)
-            })
+        if let Some(surface) = coarse(summaries).filter(|&surface| {
+            summaries
+                .iter()
+                .flatten()
+                .all(|cells| Self::fits(cells, surface, 2))
         }) {
             choices.push((
-                d,
                 Tile {
                     x: px * 16,
                     z: pz * 16,
@@ -182,64 +204,47 @@ impl View {
         } else {
             // Render the known eligible children without fabricating
             // coverage across missing, steep, or full-detail terrain.
-            for ((cx, cz), summary) in children.into_iter().zip(summaries) {
-                let Some(cells) = summary else { continue };
-                if let Some(surface) = cells[4] {
-                    choices.push((
-                        d,
-                        Tile {
-                            x: cx * 16,
-                            z: cz * 16,
-                            width: 16,
-                        },
-                        surface,
-                    ));
-                } else {
-                    for (i, &surface) in cells[..4].iter().enumerate() {
-                        if let Some(surface) = surface {
-                            choices.push((
-                                d,
-                                Tile {
-                                    x: cx * 16 + (i as i32 % 2) * 8,
-                                    z: cz * 16 + (i as i32 / 2) * 8,
-                                    width: 8,
-                                },
-                                surface,
-                            ));
-                        }
-                    }
+            for (coord, summary) in children.into_iter().zip(summaries) {
+                if let Some(cells) = summary {
+                    Self::add_chunk(coord, cells, true, choices);
                 }
             }
         }
     }
 
-    fn limit_tiles(self, mut choices: Vec<(i32, Tile, Surface)>) -> BTreeMap<Tile, Surface> {
+    fn limit_tiles(self, mut choices: Vec<(Tile, Surface)>) -> BTreeMap<Tile, Surface> {
         if choices.len() <= self.budget {
-            return choices.into_iter().map(|(_, tile, s)| (tile, s)).collect();
+            return choices.into_iter().collect();
         }
+        // Rank the tile centers against the circular full-detail boundary.
+        // Sorting by distance to the parent grid corner breaks ties along long
+        // rows of tiles and can spend almost the whole budget on one side.
+        let rank = |tile: Tile| {
+            let offset = |x: i32, center: i32| {
+                i64::from(x) + i64::from(tile.width) / 2 - (i64::from(center) * 16 + 8)
+            };
+            let dx = offset(tile.x, self.center.0);
+            let dz = offset(tile.z, self.center.1);
+            (dx * dx + dz * dz, tile)
+        };
         // Reserve a visible sample in each quadrant at each available scale.
         // A continuous near ring must not crowd every distant tile off the client.
         let mut coverage = [None; 12];
-        for &(distance, tile, surface) in &choices {
+        for &(tile, surface) in &choices {
             let tier = tile.width.trailing_zeros() as usize - 3;
             let east = usize::from(tile.x.div_euclid(16) >= self.center.0);
             let south = usize::from(tile.z.div_euclid(16) >= self.center.1);
             let entry = &mut coverage[4 * tier + 2 * east + south];
-            if entry.is_none_or(|(d, t, _)| (distance, tile) < (d, t)) {
-                *entry = Some((distance, tile, surface));
+            if entry.is_none_or(|(t, _)| rank(tile) < rank(t)) {
+                *entry = Some((tile, surface));
             }
         }
-        let mut result: BTreeMap<_, _> = coverage
-            .into_iter()
-            .flatten()
-            .take(self.budget)
-            .map(|(_, tile, surface)| (tile, surface))
-            .collect();
+        let mut result: BTreeMap<_, _> = coverage.into_iter().flatten().take(self.budget).collect();
         if result.len() < self.budget {
             let (nearest, _, _) =
-                choices.select_nth_unstable_by_key(self.budget, |&(d, tile, _)| (d, tile));
-            nearest.sort_unstable_by_key(|&(d, tile, _)| (d, tile));
-            for &(.., tile, surface) in nearest.iter() {
+                choices.select_nth_unstable_by_key(self.budget, |&(tile, _)| rank(tile));
+            nearest.sort_unstable_by_key(|&(tile, _)| rank(tile));
+            for &(tile, surface) in nearest.iter() {
                 result.insert(tile, surface);
                 if result.len() == self.budget {
                     break;
@@ -372,6 +377,108 @@ mod tests {
         let tiles = view.select(&complete);
         assert_eq!(tiles.len(), 4);
         assert!(tiles.keys().all(|tile| tile.width == 16));
+    }
+
+    #[test]
+    fn terrain_uses_all_four_axis_aligned_rotations_at_each_scale() {
+        for width in [8, 16, 32] {
+            let mut turns = std::collections::BTreeSet::new();
+            for x in -8..8 {
+                let tile = Tile {
+                    x: x * i32::from(width),
+                    z: -64,
+                    width,
+                };
+                turns.insert(tile.yaw() as u16);
+            }
+            assert_eq!(turns, [0, 90, 180, 270].into());
+        }
+    }
+
+    #[test]
+    fn dense_flat_ring_spends_the_remaining_budget_on_all_sides() {
+        let flat = [Some(Surface { y: 64, material: 1 }); 5];
+        let rows: Atlas = (-50..=50)
+            .flat_map(|x| (-50..=50).map(move |z| ((x, z), flat)))
+            .collect();
+        let view = View {
+            center: (0, 0),
+            radius: NonZero::new(16).unwrap(),
+            full_chunk_radius: NonZero::new(16).unwrap(),
+            budget: 32,
+        };
+        let mut quadrants = [0; 4];
+        for tile in view.select(&rows).keys().filter(|t| t.width == 8) {
+            let sector = 2 * usize::from(tile.x >= 8) + usize::from(tile.z >= 8);
+            quadrants[sector] += 1;
+        }
+        // Four medium and four far samples leave 24 tiles for the near ring.
+        assert_eq!(quadrants, [6; 4]);
+    }
+
+    #[test]
+    fn shorelines_and_cliffs_survive_both_coarser_levels() {
+        let grass = Some(Surface { y: 63, material: 1 });
+        let water = Some(Surface { y: 63, material: 5 });
+        let cliff = Some(Surface { y: 70, material: 1 });
+        let mut rows = Atlas::from([
+            ((0, 0), [water, grass, grass, grass, grass]),
+            ((1, 0), [grass; 5]),
+            ((0, 1), [grass; 5]),
+            ((1, 1), [grass; 5]),
+        ]);
+        for detail in [water, cliff, None] {
+            rows.get_mut(&(0, 0)).unwrap()[0] = detail;
+            for distance in [32, 50] {
+                let view = View {
+                    center: (distance, 0),
+                    radius: NonZero::new(16).unwrap(),
+                    full_chunk_radius: NonZero::new(16).unwrap(),
+                    budget: 12,
+                };
+                let tiles = view.select(&rows);
+                let corner = Tile {
+                    x: 0,
+                    z: 0,
+                    width: 8,
+                };
+                assert_eq!(tiles.get(&corner).copied(), detail);
+                assert_eq!(tiles.keys().filter(|t| t.width == 16).count(), 3);
+                assert_eq!(tiles.len(), 6 + usize::from(detail.is_some()));
+                assert!(tiles.keys().all(|t| t.width <= 16));
+                assert_eq!(View { budget: 3, ..view }.select(&rows).len(), 3);
+            }
+        }
+    }
+
+    #[test]
+    fn a_full_water_chunk_survives_inside_a_flat_grass_region() {
+        let grass = Some(Surface { y: 63, material: 1 });
+        let water = Some(Surface { y: 63, material: 5 });
+        let rows = Atlas::from([
+            ((-2, -2), [water; 5]),
+            ((-1, -2), [grass; 5]),
+            ((-2, -1), [grass; 5]),
+            ((-1, -1), [grass; 5]),
+        ]);
+        let view = View {
+            center: (48, 0),
+            radius: NonZero::new(16).unwrap(),
+            full_chunk_radius: NonZero::new(16).unwrap(),
+            budget: 12,
+        };
+        let tiles = view.select(&rows);
+        assert_eq!(tiles.len(), 4);
+        assert_eq!(
+            tiles
+                .get(&Tile {
+                    x: -32,
+                    z: -32,
+                    width: 16
+                })
+                .copied(),
+            water
+        );
     }
 
     #[test]

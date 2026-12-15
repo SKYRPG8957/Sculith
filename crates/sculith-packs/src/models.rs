@@ -56,10 +56,53 @@ struct Face {
     uv_size: [f32; 2],
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "validate and compile each model in source order"
-)]
+const TERRAIN: &str = "controller.render.sculith_terrain";
+const STATIC: &str = "controller.render.sculith_static";
+// Bedrock time runs from midnight (0) through noon (0.5) to midnight (1).
+// The ramp is only for distant tiles, whose chunks have no local light map.
+const SKY_LIGHT: &str = "math.clamp(4.5 - 16.0 * math.abs(query.time_of_day - 0.5), 0.22, 1.0)";
+
+fn controller_name(
+    entry: &ModelMapping,
+    geometry: &Description,
+    controller: &serde_json::Value,
+) -> Result<&'static str> {
+    if entry.lod.is_some() {
+        ensure!(
+            *controller == lod::controller(),
+            "model render controller must match the declared static or LOD presentation"
+        );
+        return Ok(lod::CONTROLLER);
+    }
+    let terrain = controller["render_controllers"].get(TERRAIN).is_some();
+    let mut presentation = serde_json::json!({
+        "geometry":"Geometry.default", "materials":[{"*":"Material.default"}],
+        "textures":["Texture.default"]
+    });
+    let name = if terrain {
+        ensure!(
+            geometry.identifier == "geometry.sculith.lod_tile"
+                && matches!(
+                    entry.bedrock.strip_prefix("sculith:lod_"),
+                    Some("earth" | "green" | "sand" | "snow" | "stone" | "water")
+                ),
+            "terrain lighting requires a Sculith surface tile"
+        );
+        presentation["light_color_multiplier"] = SKY_LIGHT.into();
+        TERRAIN
+    } else {
+        STATIC
+    };
+    ensure!(
+        *controller
+            == serde_json::json!({
+                "format_version":"1.8.0", "render_controllers": { (name):presentation }
+            }),
+        "model render controller must match the declared static or LOD presentation"
+    );
+    Ok(name)
+}
+
 pub fn convert(
     root: &Path,
     mappings: &[ModelMapping],
@@ -99,21 +142,13 @@ pub fn convert(
         let description = &geometry.description;
         let controller: serde_json::Value =
             crate::bedrock_json::read(&confined(root, &entry.controller)?)?;
-        let expected_controller = if entry.lod.is_some() {
-            lod::controller()
-        } else {
-            serde_json::json!({"format_version":"1.8.0","render_controllers":{"controller.render.sculith_static":{"geometry":"Geometry.default","materials":[{"*":"Material.default"}],"textures":["Texture.default"]}}})
-        };
-        ensure!(
-            controller == expected_controller,
-            "model render controller must match the declared static or LOD presentation"
-        );
+        let name = controller_name(entry, description, &controller)?;
         let entity: serde_json::Value = crate::bedrock_json::read(&confined(root, &entry.entity)?)?;
         let texture = entry
             .texture
             .strip_suffix(".png")
             .context("PNG texture required")?;
-        let mut expected_entity = serde_json::json!({"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":entry.bedrock,"runtime_identifier":"minecraft:armor_stand","materials":{"default":"entity_alphatest"},"textures":{"default":texture},"geometry":{"default":description.identifier},"render_controllers":["controller.render.sculith_static"]}}});
+        let mut expected_entity = serde_json::json!({"format_version":"1.10.0","minecraft:client_entity":{"description":{"identifier":entry.bedrock,"runtime_identifier":"minecraft:armor_stand","materials":{"default":"entity_alphatest"},"textures":{"default":texture},"geometry":{"default":description.identifier},"render_controllers":[name]}}});
         if let Some(mapping) = &entry.lod {
             lod::apply(
                 root,

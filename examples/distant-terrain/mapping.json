@@ -6,7 +6,7 @@
       "entity": "entity/lod_green.entity.json",
       "geometry": "models/entity/lod.geo.json",
       "texture": "textures/entity/lod_green.png",
-      "controller": "render_controllers/sculith_static.render_controllers.json"
+      "controller": "render_controllers/sculith_terrain.render_controllers.json"
     },
     {
       "bedrock": "sculith:lod_earth",
@@ -14,7 +14,7 @@
       "entity": "entity/lod_earth.entity.json",
       "geometry": "models/entity/lod.geo.json",
       "texture": "textures/entity/lod_earth.png",
-      "controller": "render_controllers/sculith_static.render_controllers.json"
+      "controller": "render_controllers/sculith_terrain.render_controllers.json"
     },
     {
       "bedrock": "sculith:lod_snow",
@@ -22,7 +22,7 @@
       "entity": "entity/lod_snow.entity.json",
       "geometry": "models/entity/lod.geo.json",
       "texture": "textures/entity/lod_snow.png",
-      "controller": "render_controllers/sculith_static.render_controllers.json"
+      "controller": "render_controllers/sculith_terrain.render_controllers.json"
     },
     {
       "bedrock": "sculith:lod_stone",
@@ -30,7 +30,7 @@
       "entity": "entity/lod_stone.entity.json",
       "geometry": "models/entity/lod.geo.json",
       "texture": "textures/entity/lod_stone.png",
-      "controller": "render_controllers/sculith_static.render_controllers.json"
+      "controller": "render_controllers/sculith_terrain.render_controllers.json"
     },
     {
       "bedrock": "sculith:lod_water",
@@ -38,7 +38,7 @@
       "entity": "entity/lod_water.entity.json",
       "geometry": "models/entity/lod.geo.json",
       "texture": "textures/entity/lod_water.png",
-      "controller": "render_controllers/sculith_static.render_controllers.json"
+      "controller": "render_controllers/sculith_terrain.render_controllers.json"
     },
     {
       "bedrock": "sculith:lod_sand",
@@ -46,7 +46,7 @@
       "entity": "entity/lod_sand.entity.json",
       "geometry": "models/entity/lod.geo.json",
       "texture": "textures/entity/lod_sand.png",
-      "controller": "render_controllers/sculith_static.render_controllers.json"
+      "controller": "render_controllers/sculith_terrain.render_controllers.json"
     }
   ]
 }
