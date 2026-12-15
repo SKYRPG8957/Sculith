@@ -245,7 +245,7 @@ func (r *run) client(i int) {
 		}
 		rosterAdds := 0
 		terrain := make(map[protocol.ChunkPos]struct{})
-		lod := make(map[uint64]struct{})
+		lod := make(map[uint64]float32)
 		var prev, prevInput time.Time
 		seen := [3]bool{}
 		defer func() {
@@ -319,7 +319,7 @@ func (r *run) client(i int) {
 				}
 			case *packet.MoveActorAbsolute:
 				if v.EntityRuntimeID>>58 == 1 {
-					if _, ok := lod[v.EntityRuntimeID]; !ok {
+					if yaw, ok := lod[v.EntityRuntimeID]; !ok || v.Rotation[1] != yaw || v.Rotation[2] != yaw {
 						s.lodInvalid++
 					}
 				}
@@ -342,7 +342,10 @@ func (r *run) client(i int) {
 					case 32:
 						s.lodScales[2] = true
 					}
-					lod[id] = struct{}{}
+					if v.Yaw != v.HeadYaw || v.Yaw != v.BodyYaw || (v.Yaw != 0 && v.Yaw != 90 && v.Yaw != 180 && v.Yaw != 270) {
+						s.lodInvalid++
+					}
+					lod[id] = v.Yaw
 					s.lodAdds++
 					s.lodPeak = max(s.lodPeak, len(lod))
 				}

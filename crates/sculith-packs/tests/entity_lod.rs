@@ -212,3 +212,59 @@ fn refuses_dynamic_lod_below_the_molang_engine_version() -> Result<()> {
     PackSource::read(root, &root.join("model-mapping.json"))?.compile()?;
     Ok(())
 }
+
+#[test]
+fn terrain_faces_and_time_of_day_survive_native_and_java_delivery() -> Result<()> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/distant-terrain");
+    let source = PackSource::read(&root.join("pack"), &root.join("mapping.json"))?;
+    let bundle = source.compile()?;
+    assert_eq!(bundle.report.converted_models.len(), 6);
+    let controller = "render_controllers/sculith_terrain.render_controllers.json";
+    let mut document: Value = serde_json::from_slice(&member(&bundle.bedrock, controller)?)?;
+    let brightness = &mut document["render_controllers"]["controller.render.sculith_terrain"]["light_color_multiplier"];
+    assert_eq!(
+        brightness,
+        "math.clamp(4.5 - 16.0 * math.abs(query.time_of_day - 0.5), 0.22, 1.0)"
+    );
+
+    for tile in &bundle.report.converted_models {
+        let atlas = member(&bundle.bedrock, &tile.texture)?;
+        let mut decoder = png::Decoder::new(Cursor::new(&atlas)).read_info()?;
+        let mut pixels = vec![
+            0;
+            decoder
+                .output_buffer_size()
+                .context("missing texture size")?
+        ];
+        let info = decoder.next_frame(&mut pixels)?;
+        assert_eq!(
+            (info.width, info.height, info.color_type),
+            (64, 128, png::ColorType::Rgb)
+        );
+        let top = &pixels[16 * 64 * 3..80 * 64 * 3];
+        let (colors, _) = top.as_chunks::<3>();
+        assert!(colors.iter().any(|pixel| pixel != &colors[0]));
+        let name = tile.java.strip_prefix("sculith:").context("tile ID")?;
+        let java: Value = serde_json::from_slice(&member(
+            &bundle.java,
+            &format!("assets/sculith/models/sculith/{name}.json"),
+        )?)?;
+        let mesh = &java["elements"][0];
+        assert_eq!(mesh["faces"]["up"]["uv"], json!([0.0, 2.0, 16.0, 10.0]));
+        assert_eq!(mesh["faces"]["north"]["uv"], json!([0.0, 12.0, 16.0, 14.0]));
+        assert_eq!(
+            member(
+                &bundle.java,
+                &format!("assets/sculith/textures/item/sculith_models/{name}.png")
+            )?,
+            atlas
+        );
+    }
+    *brightness = json!("query.other_expression");
+    let changed = source.with_edits(vec![sculith_packs::bundle::PackEdit::Put {
+        path: controller.to_owned(),
+        bytes: serde_json::to_vec(&document)?,
+    }])?;
+    assert!(changed.compile().is_err());
+    Ok(())
+}
