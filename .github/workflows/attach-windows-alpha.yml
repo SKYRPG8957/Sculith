@@ -65,6 +65,17 @@ jobs:
           ref: ${{ steps.package.outputs.revision }}
           path: packaged-source
           persist-credentials: false
+      - name: Check the release version against the packaged source
+        working-directory: packaged-source
+        run: |
+          python3 - <<'PY'
+          import os, tomllib
+          with open("Cargo.toml", "rb") as manifest:
+              version = tomllib.load(manifest)["workspace"]["package"]["version"]
+          tag = os.environ["RELEASE_TAG"]
+          if tag.partition("-alpha.")[0] != "v" + version.partition("+")[0]:
+              raise SystemExit(f"Release tag {tag} does not match package version {version}")
+          PY
       - uses: dtolnay/rust-toolchain@1.100.0
       - name: Prepare the trade registry for the Vanilla catalogue check
         working-directory: packaged-source

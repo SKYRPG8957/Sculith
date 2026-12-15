@@ -57,9 +57,15 @@ jobs:
             if ($LASTEXITCODE -ne 0 -or $revision -cne $env:GITHUB_SHA) {
               throw "Extracted server did not report source revision $env:GITHUB_SHA"
             }
+            $metadata = cargo metadata --locked --no-deps --format-version 1 | ConvertFrom-Json
+            $version = ($metadata.packages | Where-Object { $_.name -ceq 'sculith' }).version
+            $reported = (& $server --version | Out-String).Trim()
+            if ($LASTEXITCODE -ne 0 -or -not $version -or $reported -cne "Sculith $version") {
+              throw "Extracted server did not report Sculith $version"
+            }
             $archiveHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
             $serverHash = (Get-FileHash -LiteralPath $server -Algorithm SHA256).Hash.ToLowerInvariant()
-            Write-Output "WINDOWS_CANDIDATE revision=$revision zip_sha256=$archiveHash exe_sha256=$serverHash"
+            Write-Output "WINDOWS_CANDIDATE revision=$revision zip_sha256=$archiveHash exe_sha256=$serverHash version=$version"
             python -B tests/interop/content_pack.py $server
             if ($LASTEXITCODE -ne 0) {
               throw "Server content smoke test failed with exit code $LASTEXITCODE"
