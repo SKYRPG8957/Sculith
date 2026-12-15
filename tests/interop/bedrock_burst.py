@@ -14,6 +14,7 @@ import time
 from uuid import uuid4
 
 from burst_ticks import BurstTicks, within_tick_budget
+from cpu_placement import CpuPlacement
 from shared_resources import configure, enable_fixture_modules, free_port, stop_server, write_engine_settings
 from world_ticks import world_report
 
@@ -238,6 +239,8 @@ parser.add_argument("--arrow-wave", type=int, choices=(256, 1024), help="time on
 parser.add_argument("--threshold", type=int, default=256)
 parser.add_argument("--compression-level", type=int, choices=range(10), default=4)
 parser.add_argument("--output", type=Path, required=True)
+parser.add_argument("--server-cpus", help="dedicated Linux logical CPU list for the server")
+parser.add_argument("--load-cpus", help="separate Linux logical CPU list for load generators")
 args = parser.parse_args()
 if args.flat_copy and not args.world:
     parser.error("--flat-copy requires --world")
@@ -259,6 +262,13 @@ if args.hold_seconds and (
     parser.error("hold at least 5 seconds, allow 3 seconds for checks after the wave, and use no pigs")
 if args.world and args.world.resolve() in args.output.resolve().parents:
     parser.error("write reports outside the source world")
+available_cpus = os.sched_getaffinity(0) if hasattr(os, "sched_getaffinity") else None
+try:
+    cpu_layout = CpuPlacement.build(args.server_cpus, args.load_cpus, available_cpus)
+    if cpu_layout:
+        os.sched_setaffinity(0, cpu_layout.load)
+except (ValueError, OSError) as error:
+    parser.error(str(error))
 cx, cy, cz = args.arena
 # Change the floor material. A new solid block at foot height can suffocate a mob.
 marker_x, marker_y, marker_z = cx + 3, cy - 1, cz + 4
@@ -280,6 +290,8 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
     if args.rpg:
         shutil.copy2(args.rpg, root / "plugins/sculith-rpg.wasm")
     server_cmd = ([str(args.wine.resolve())] if args.wine else []) + [str(args.server.resolve())]
+    if cpu_layout:
+        server_cmd = cpu_layout.launch(Path(__file__).with_name("cpu_placement.py"), cpu_layout.server, server_cmd)
     env = dict(os.environ, RUST_LOG="info", NO_COLOR="1", RUST_BACKTRACE="1", SCULITH_NO_UPDATE="1")
     env["RUST_LOG"] += ",sculith::benchmark=trace"
     subprocess.run(server_cmd + ["--init-settings"], cwd=root, env=env, check=True, stdout=subprocess.DEVNULL, timeout=90)
@@ -410,6 +422,7 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
         arrow_worker = None
         try:
             wait(started,120)
+            affinity_evidence = cpu_layout.verify(server.pid) if cpu_layout else None
             # Apply this before the preparation client can load the first chunks.
             command("gamerule minecraft:spawn_mobs false")
             builder = subprocess.Popen([str(args.client.resolve()),"-address",f"127.0.0.1:{args.port}","-prepare"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True)
@@ -527,6 +540,8 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
                             marker = line.split()[0]
                             ticks.mark(marker, observed)
                             if marker == "PLAY":
+                                if cpu_layout:
+                                    affinity_evidence = cpu_layout.verify(server.pid, client.pid)
                                 play_start_ns = int(line.split()[1])
                                 if java:
                                     java.start(play_start_ns)
@@ -566,8 +581,10 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
             report["compression_level"] = args.compression_level
             cpu_max=Path("/sys/fs/cgroup/cpu.max")
             if os.name == "posix" and cpu_max.is_file(): report["cohost_cpu_max"]=cpu_max.read_text().strip()
-            if hasattr(os, "sched_getaffinity"):
-                report["cohost_cpu_affinity"] = sorted(os.sched_getaffinity(0))
+            if available_cpus is not None:
+                report["cohost_cpu_affinity"] = sorted(available_cpus)
+            if affinity_evidence is not None:
+                report["cpu_placement"] = affinity_evidence
             report["clients_and_server_on_same_host"]=True
             report["world_preparation"] = "fresh flat" if args.empty_flat else "flat copy" if args.flat_copy else "copy"
             report["rpg_loaded"] = bool(args.rpg)

@@ -100,6 +100,16 @@ impl VirtualJournal {
         self.edit_objects(|objects| objects.route(id, revision, goal))
     }
 
+    /// Persist an explicit XYZ route without reading any terrain.
+    pub fn route_spatial(
+        &mut self,
+        id: u128,
+        revision: u64,
+        goal: Position,
+    ) -> Result<u64, JournalError> {
+        self.edit_objects(|objects| objects.route_spatial(id, revision, goal))
+    }
+
     pub fn relocate(
         &mut self,
         id: u128,
@@ -125,6 +135,22 @@ impl VirtualJournal {
 
     pub fn materialize(&mut self, id: u128, revision: u64) -> Result<ActiveLease, JournalError> {
         self.edit_objects(|objects| objects.materialize(id, revision))
+    }
+
+    /// Durably retain a pinned native pose without releasing its lease.
+    pub fn checkpoint_active_pose(
+        &mut self,
+        id: u128,
+        lease: u64,
+        position: Position,
+    ) -> Result<(), JournalError> {
+        self.ready()?;
+        if self.checkpoint.objects.status(id).is_some_and(|entry| {
+            entry.attached && entry.revision == lease && entry.position == position
+        }) {
+            return Ok(());
+        }
+        self.edit_objects(|objects| objects.checkpoint_active_pose(id, lease, position))
     }
 
     pub fn dematerialize(

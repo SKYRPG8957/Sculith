@@ -1,6 +1,7 @@
 import json
 import os
 import stat
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -72,6 +73,32 @@ class SnapshotTests(unittest.TestCase):
         (self.world / "external").symlink_to(self.root / "private")
         with self.assertRaisesRegex(ValueError, "link"):
             create_snapshot(self.world, self.snapshot)
+        self.assertFalse(self.snapshot.exists())
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux shared storage lease")
+    def test_rejects_active_storage_lease_and_accepts_after_release(self):
+        import fcntl
+
+        lease = self.world / ".sculith-storage.lock"
+        with lease.open("wb") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaisesRegex(ValueError, "storage is in use"):
+                create_snapshot(self.world, self.snapshot)
+            self.assertFalse(self.snapshot.exists())
+        create_snapshot(self.world, self.snapshot)
+        self.assertTrue(lease.is_file())
+        self.assertFalse((self.snapshot / "data" / lease.name).exists())
+        verify_snapshot(self.snapshot)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux shared storage lease")
+    def test_lease_path_cannot_be_a_symbolic_link(self):
+        lease = self.world / ".sculith-storage.lock"
+        target = self.root / "sentinel"
+        target.write_bytes(b"untouched")
+        lease.symlink_to(target)
+        with self.assertRaisesRegex(ValueError, "storage lease"):
+            create_snapshot(self.world, self.snapshot)
+        self.assertEqual(target.read_bytes(), b"untouched")
         self.assertFalse(self.snapshot.exists())
 
     def test_manifest_traversal_rejected(self):

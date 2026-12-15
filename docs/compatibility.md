@@ -100,6 +100,22 @@ second. MSPT measures server work. Use `/tps true` to keep both values on
 your action bar and `/tps false` to hide them. Check frame rate in the game
 client when investigating visible stutter.
 
+A separate watchdog observes completed main-loop ticks every second. It logs
+one warning when there has been no progress for the larger of 10 seconds or
+12 configured tick periods. Recovery is logged after two observations of
+renewed progress. Normal freeze still processes the main loop and is not an
+excuse to hide a stalled ticker. The watchdog does not stop, restart or save
+the server. It cannot prove all independent worlds, plugins or storage are
+healthy.
+
+If the existing management WebSocket is enabled, an authenticated JSON-RPC
+client can run `sculith:server/tick_health` with no parameters. This is
+separate from the vanilla `minecraft:server/status` method. The response
+state is `starting`, `healthy`, `stalled`, `recovering`, `stopping`, or
+`unavailable`. When a fresh watchdog snapshot exists, the response also
+includes `completedTicks`, `withoutProgressMs` and `stallThresholdMs`.
+An unavailable snapshot is not evidence that the ticker is healthy.
+
 For a short built-in capture, run `debug start` and then `debug stop` in
 the console (in-game commands use `/debug` and require permission level 3
 by default). The existing elapsed time, tick count and TPS are followed by

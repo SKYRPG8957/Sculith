@@ -11,7 +11,11 @@ import stat
 import sys
 import tempfile
 
+if sys.platform == "linux":
+    import fcntl
+
 MANIFEST = "manifest.json"
+STORAGE_LEASE = ".sculith-storage.lock"
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 BLOCK_BYTES = 1024 * 1024
 
@@ -69,6 +73,34 @@ def _stage(target):
         lock.unlink()
 
 
+@contextmanager
+def _storage_lease(world):
+    if sys.platform != "linux":
+        yield False
+        return
+    path = world / STORAGE_LEASE
+    flags = os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        fd = os.open(path, flags, 0o600)
+    except OSError as error:
+        raise ValueError(f"cannot open storage lease: {error}") from error
+    try:
+        opened = os.fstat(fd)
+        if not stat.S_ISREG(opened.st_mode):
+            raise ValueError("storage lease is not a regular file")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as error:
+            raise ValueError(f"Sculith storage is in use: {world}") from error
+        named = path.lstat()
+        if not stat.S_ISREG(named.st_mode) or (opened.st_dev, opened.st_ino) != (named.st_dev, named.st_ino):
+            raise ValueError("storage lease changed while opening")
+        yield True
+    finally:
+        # Closing releases the OS lease; unlinking would let another process lock a second inode.
+        os.close(fd)
+
+
 def _fingerprint(info):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
@@ -99,7 +131,7 @@ def _read_file(source, output=None):
     return {"bytes": count, "sha256": digest.hexdigest()}
 
 
-def _inventory(source, output=None):
+def _inventory(source, output=None, *, omit_storage_lease=False, require_level=True):
     directories = []
     files = {}
     bytes_listed = 0
@@ -108,6 +140,8 @@ def _inventory(source, output=None):
         nonlocal bytes_listed
         before = folder.stat()
         for entry in sorted(folder.iterdir()):
+            if omit_storage_lease and folder == source and entry.name == STORAGE_LEASE:
+                continue
             mode = _mode(entry)
             rel = entry.relative_to(source).as_posix()
             child = None if dest is None else dest / entry.name
@@ -130,7 +164,7 @@ def _inventory(source, output=None):
             _sync_directory(dest)
 
     walk(source, output)
-    if "level.dat" not in files:
+    if require_level and "level.dat" not in files:
         raise ValueError("save directory has no regular level.dat")
     return {"version": 1, "directories": directories, "files": files}
 
@@ -163,10 +197,14 @@ def _validate(actual, expected):
 def create_snapshot(world, snapshot):
     """Snapshot a cleanly stopped server's save into a new directory."""
     world = _directory(Path(world))
-    with _stage(_dest(Path(snapshot), world)) as stage:
+    with _storage_lease(world) as leased, _stage(_dest(Path(snapshot), world)) as stage:
         data = stage / "data"
         data.mkdir()
-        manifest = json.dumps(_inventory(world, data), sort_keys=True, separators=(",", ":"))
+        manifest = json.dumps(
+            _inventory(world, data, omit_storage_lease=leased),
+            sort_keys=True,
+            separators=(",", ":"),
+        )
         encoded = manifest.encode("utf-8")
         if len(encoded) > MAX_MANIFEST_BYTES:
             raise ValueError("snapshot manifest is too large")

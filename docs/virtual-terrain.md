@@ -28,6 +28,19 @@ the LOD producer/consumer and arranging data by spatial sections. This code
 does not use its source, assets, API, format, or database. No Distant
 Horizons cache is read. See [Voxy's declared license](https://github.com/MCRcortex/voxy/blob/dev/src/main/resources/fabric.mod.json).
 
+## Coordinates without a terrain cache
+
+`ScheduledTransport::relocate` (or `VirtualObjects::relocate`) writes an
+explicit XYZ position without a terrain sample. For continuous plugin-defined
+movement, `route_spatial` stores an explicit XYZ destination, and
+`tick_with_optional_terrain(None, tick, budget)` advances it by at most one
+block per axis per issued step, even before any LOD cache exists. The regular
+`tick` supports both route types; the grounded-profile poll is for surface
+routes. An XYZ route does not perform collision checks. A **surface route**
+still waits for a real cached height; a miss is not treated as flat terrain.
+The journal persists the route, current position, and its single arrival
+across restarts. Active native actors must still be updated by their owner.
+
 ## Opt-in grounded motion
 
 The previous one-cell-per-axis transport step remains unchanged by default.
@@ -62,8 +75,8 @@ apply an ID idempotently in durable storage before acknowledging delivery.
 Recovery keeps an attached lease suspended until the host reconciles the
 native representation. The host can enumerate durable leases and resume an
 object only after confirming the native actor is gone and saving its final
-position; a missing or unloaded chunk does not count as confirmation. A lost writer flush requires reopening the journal
-before using it again. File operations run on a storage worker, not a world tick.
+position; a missing or unloaded chunk does not count as confirmation.
+A lost writer flush requires reopening the journal before using it again. File operations run on a storage worker, not a world tick.
 
 The generic hierarchical visibility planner is a CPU-only decision primitive.
 Separately, Bedrock terrain selection replaces a distant 32-block footprint
@@ -72,9 +85,13 @@ height spread is within the proxy error limit. Otherwise it keeps known
 children outside the full-detail view.
 
 Current scope: Rust core and immutable native API. A host/plugin still owns
-scheduling and lease reconciliation. An optional AVX2/scalar batch radius primitive exists, but is not selected by
-the live scheduler and is not a performance claim. An [offline save snapshot tool](world-snapshot.md)
-is available; coordinated live checkpoints, GPU and installed-client tests
-remain separate gates. `sculith_util::virtual_replay` can reproduce the basic
-movement state and revisions from explicit operations and terrain samples,
-including cache misses, without accessing a world.
+scheduling and lease reconciliation. The live proximity query indexes local
+horizontal positions and batches up to 32 candidates. On supported x86-64 CPUs
+it uses AVX2 for batches of at least 16; smaller batches and other CPUs use
+the exact scalar path. Query ordering, precision and caps are unchanged.
+This is a CPU path, not a client or server performance guarantee. An
+[offline save snapshot tool](world-snapshot.md) is available; coordinated live
+checkpoints, GPU and installed-client tests remain separate gates. The replay
+API supports recorded XYZ and grounded steps, including terrain misses,
+ordered samples, and stable arrival IDs. It does not open chunks, record a live
+server automatically, or dispatch recorded arrivals.

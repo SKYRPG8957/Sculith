@@ -56,6 +56,7 @@ mod regional_actors;
 mod regional_block_use;
 mod regional_input;
 mod regional_mining;
+pub mod route_snapshot;
 use regional_actors::RegionalActors;
 pub(crate) use regional_actors::actor_deadline;
 pub mod stopwatches;

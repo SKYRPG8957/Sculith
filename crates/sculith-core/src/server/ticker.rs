@@ -1,5 +1,6 @@
 use super::server_test_manager::{drain_game_test_queue, has_pending_game_tests};
 use super::tick_observation::WorldTickRates;
+use super::tick_watchdog::{Notice, TickWatchdog, WATCHDOG_POLL};
 use super::world_scheduler::WorldScheduler;
 
 use crate::{
@@ -13,7 +14,7 @@ use crate::{
 };
 use sculith_gametest::GameTestRunner;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::{atomic::Ordering, mpsc as thread_mpsc};
 use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{debug, warn};
@@ -103,6 +104,7 @@ impl Ticker {
         let mut next_tps_action_bar_nanos = NANOSECONDS_PER_SECOND;
         let mut game_test_runner = GameTestRunner::new();
         let observed_ticks = WorldTickRates::register(server, base);
+        let _watchdog_lifetime = observe_tick_progress(server, &observed_ticks.rates, base);
         let mut worlds = WorldScheduler::new(observed_ticks.rates.clone());
 
         let park_thread = std::thread::current();
@@ -244,6 +246,61 @@ impl Ticker {
         worlds.wait_idle();
         TICKER_THREAD.set(previous_context);
         debug!("Ticker stopped");
+    }
+}
+
+/// Drop the returned sender when the ticker exits. The observer is not
+/// joined by the tick thread or scheduled onto the simulation/async pools.
+fn observe_tick_progress(
+    server: &Arc<Server>,
+    observation: &Arc<WorldTickRates>,
+    started_at: Instant,
+) -> Option<thread_mpsc::Sender<()>> {
+    let initial = server.tick_count.load(Ordering::Relaxed) as u32;
+    let server = Arc::downgrade(server);
+    let observation = observation.clone();
+    let (lifetime, disconnected) = thread_mpsc::channel();
+    match std::thread::Builder::new()
+        .name("Server-Tick-Watchdog".into())
+        .spawn(move || {
+            let mut watchdog = TickWatchdog::new(started_at, initial);
+            while let Some(server) = server.upgrade() {
+                if server.stop_token.is_cancelled() {
+                    break;
+                }
+                let completed = server.tick_count.load(Ordering::Relaxed) as u32;
+                let period = server.tick_rate_manager.nanoseconds_per_tick().max(0) as u64;
+                let (health, notice) =
+                    watchdog.observe(Instant::now(), completed, Duration::from_nanos(period));
+                observation.publish_watchdog_health(health);
+                match notice {
+                    Some(Notice::Stalled(quiet)) => warn!(
+                        target: "sculith::watchdog",
+                        completed,
+                        without_progress_ms = quiet.as_millis(),
+                        "Server ticker stalled; no automatic stop or restart"
+                    ),
+                    Some(Notice::Recovered(duration)) => tracing::info!(
+                        target: "sculith::watchdog",
+                        completed,
+                        incident_ms = duration.as_millis(),
+                        "Server ticker resumed making progress"
+                    ),
+                    None => {}
+                }
+                drop(server);
+                if disconnected.recv_timeout(WATCHDOG_POLL)
+                    != Err(thread_mpsc::RecvTimeoutError::Timeout)
+                {
+                    break;
+                }
+            }
+        }) {
+        Ok(_) => Some(lifetime),
+        Err(error) => {
+            warn!(%error, "Could not start server tick watchdog");
+            None
+        }
     }
 }
 

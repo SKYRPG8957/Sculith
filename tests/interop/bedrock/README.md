@@ -379,6 +379,28 @@ for version in 2225 2259; do
 done
 ```
 
+### Dedicated logical-CPU comparisons (Linux)
+
+The default release workload remains 75 Bedrock + 25 Java viewers. For an
+explicit 100- or 200-client scale trial, keep that 3:1 mix and name two
+disjoint CPU masks. The driver pins the server separately from the Python
+Java viewers and the Go Bedrock load generator. It rejects missing, overlapping
+or unavailable IDs, verifies actual process affinity at startup and gameplay,
+and writes both masks in the report. Example using host CPU IDs that actually
+exist inside the current CPU quota:
+
+```sh
+python3 tests/interop/mixed_series.py --server ./sculith --world /staging/flat \
+  --client /staging/bedrock-burst --rpg /staging/sculith_rpg.wasm \
+  --players 200 --server-cpus 2-5 --load-cpus 6,7 --output /staging/bench-4cpu
+```
+
+Use fresh outputs and the same executable, world, protocol mix, trial counts
+and load-generator mask when comparing 2, 4 or 8 logical CPUs. Record SMT
+siblings and cgroup quotas separately; the mask is not a physical-core or
+performance claim. A 500-client trial exceeds this driver's supported cap
+and needs separate qualification. Do not run this against live servers.
+
 ### Windows
 
 Run the following from the repository root in PowerShell with Python 3.11+

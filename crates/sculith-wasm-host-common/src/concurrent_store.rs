@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::{num::NonZeroU64, sync::Arc};
 
 use sculith_plugin_runtime::{RuntimeSpawner, SpawnError, SpawnFuture, StoreExecutor};
 use wasmtime::Store;
@@ -37,6 +37,11 @@ pub async fn start_legacy_store(
     policy: LegacySyncReentry,
     spawner: Arc<dyn RuntimeSpawner>,
     mode: StoreMode,
+    fuel: Option<NonZeroU64>,
 ) -> wasmtime::Result<LegacyStore> {
-    StoreExecutor::start(store, policy, spawner, mode).await
+    if let (StoreMode::Sequential, Some(fuel)) = (mode, fuel) {
+        StoreExecutor::start_with_callback_fuel(store, policy, spawner, fuel).await
+    } else {
+        StoreExecutor::start(store, policy, spawner, mode).await
+    }
 }

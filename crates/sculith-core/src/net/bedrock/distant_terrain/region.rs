@@ -261,6 +261,29 @@ impl Region {
         }
         Ok(())
     }
+    /// Hydrate an existing digest without opening source chunk payloads.
+    pub(super) fn prefetch_existing(&mut self) -> bool {
+        let Some(source_stamp) = stamp(&self.source) else {
+            return false;
+        };
+        let Some(rows) = self.restore(source_stamp) else {
+            return false;
+        };
+        if rows.is_empty() || stamp(&self.source) != Some(source_stamp) {
+            return false;
+        }
+        self.rows = rows;
+        self.stamp = Some(source_stamp);
+        true
+    }
+
+    /// A speculative entry isn't published until the demanded load confirms
+    /// it still belongs to the current saved source.
+    pub(super) fn prefetch_is_current(&self) -> bool {
+        self.stamp
+            .is_some_and(|expected| stamp(&self.source) == Some(expected))
+    }
+
     /// Read only an existing .tiles digest. Original region contents are never opened.
     pub(super) fn restore_existing(&self) -> Option<Atlas> {
         let before = stamp(&self.source)?;
@@ -356,6 +379,11 @@ mod warm_tests {
             stamp(&region.source).ok_or_else(|| io::Error::other("missing source stamp"))?;
         region.persist(current)?;
         assert_eq!(region.restore_existing().as_ref(), Some(&region.rows));
+        let mut prefetched =
+            Region::from_paths(&source, dimension, 7, RegionFormat::Anvil, (-1, 0));
+        assert!(prefetched.prefetch_existing());
+        assert!(prefetched.prefetch_is_current());
+        assert_eq!(prefetched.rows, region.rows);
 
         let different_world =
             Region::from_paths(&source, dimension, 8, RegionFormat::Anvil, (-1, 0));
@@ -365,6 +393,7 @@ mod warm_tests {
             b"source was changed with a different length",
         )?;
         assert!(region.restore_existing().is_none());
+        assert!(!prefetched.prefetch_is_current());
         fs::remove_file(&region.source)?;
         assert!(region.restore_existing().is_none());
         Ok(())

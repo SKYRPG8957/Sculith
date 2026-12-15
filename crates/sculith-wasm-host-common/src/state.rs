@@ -9,7 +9,7 @@ use wasmtime_wasi_http::{
     RequestOptions, WasiBody, WasiHttpCtx, WasiHttpCtxView, WasiHttpHooks, WasiHttpView,
 };
 
-use crate::plugin::WasmPlugin;
+use crate::{guest_limiter::GuestMemoryLimiter, plugin::WasmPlugin};
 use sculith_core::{entity::player::Player, server::Server, world::World};
 
 pub struct WasmCommand {
@@ -128,7 +128,7 @@ pub struct PluginHostState {
     pub wasi_http_ctx: WasiHttpCtx,
     pub wasi_http_hooks: PluginHttpHooks,
     pub resource_table: ResourceTable,
-    pub limits: wasmtime::StoreLimits,
+    pub limits: GuestMemoryLimiter,
     pub plugin: Option<Weak<WasmPlugin>>,
     pub server: Option<Arc<Server>>,
     pub permissions: Vec<String>,
@@ -145,6 +145,11 @@ impl Default for PluginHostState {
 impl PluginHostState {
     #[must_use]
     pub fn new() -> Self {
+        Self::with_bootstrap_memory(None)
+    }
+
+    #[must_use]
+    pub fn with_bootstrap_memory(bootstrap_limit: Option<usize>) -> Self {
         let resource_table = ResourceTable::new();
         Self {
             wasi_ctx: WasiCtxBuilder::new()
@@ -154,7 +159,7 @@ impl PluginHostState {
             wasi_http_ctx: WasiHttpCtx::new(),
             wasi_http_hooks: PluginHttpHooks::new(),
             resource_table,
-            limits: wasmtime::StoreLimitsBuilder::new().build(),
+            limits: GuestMemoryLimiter::new(bootstrap_limit),
             plugin: None,
             server: None,
             permissions: Vec::new(),

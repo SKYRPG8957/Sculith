@@ -5,7 +5,7 @@ use super::{
 use sculith_util::math::vector2::Vector2;
 use sculith_world::cylindrical_chunk_iterator::Cylindrical;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BinaryHeap, HashSet},
     num::NonZero,
 };
 
@@ -63,6 +63,71 @@ fn local_rows(rows: &Atlas, center: Grid, reach: i32) -> impl Iterator<Item = (&
     strip.chain(rectangle)
 }
 
+type Candidate = (i32, Tile, i32, u8);
+
+/// Streaming top-K selection bounds memory by the client's tile budget rather
+/// than by the size of the visible cache. Coverage reservations remain separate
+/// so dense near terrain cannot consume every distant quadrant slot.
+struct TileChoices {
+    center: Grid,
+    budget: usize,
+    nearest: BinaryHeap<Candidate>,
+    coverage: [Option<Candidate>; 12],
+}
+
+impl TileChoices {
+    fn new(center: Grid, budget: usize) -> Self {
+        Self {
+            center,
+            budget,
+            nearest: BinaryHeap::with_capacity(budget.min(32)),
+            coverage: [None; 12],
+        }
+    }
+
+    fn push(&mut self, (distance, tile, surface): (i32, Tile, Surface)) {
+        if self.budget == 0 {
+            return;
+        }
+        let candidate = (distance, tile, surface.y, surface.material);
+        let tier = tile.width.trailing_zeros() as usize - 3;
+        let east = usize::from(tile.x.div_euclid(16) >= self.center.0);
+        let south = usize::from(tile.z.div_euclid(16) >= self.center.1);
+        let coverage = &mut self.coverage[4 * tier + 2 * east + south];
+        if coverage.is_none_or(|old| candidate < old) {
+            *coverage = Some(candidate);
+        }
+        if self.nearest.len() < self.budget {
+            self.nearest.push(candidate);
+        } else if let Some(mut furthest) = self.nearest.peek_mut()
+            && candidate < *furthest
+        {
+            *furthest = candidate;
+        }
+    }
+
+    fn finish(self) -> BTreeMap<Tile, Surface> {
+        let entry = |(_, tile, y, material)| (tile, Surface { y, material });
+        let mut tiles: BTreeMap<_, _> = self
+            .coverage
+            .into_iter()
+            .flatten()
+            .take(self.budget)
+            .map(entry)
+            .collect();
+        if tiles.len() < self.budget {
+            for candidate in self.nearest.into_sorted_vec() {
+                let (tile, surface) = entry(candidate);
+                tiles.insert(tile, surface);
+                if tiles.len() == self.budget {
+                    break;
+                }
+            }
+        }
+        tiles
+    }
+}
+
 impl View {
     pub(super) const fn from_chunk_view(
         chunks: Cylindrical,
@@ -94,64 +159,12 @@ impl View {
         })
     }
 
-    pub fn select(self, rows: &Atlas) -> BTreeMap<Tile, Surface> {
-        let near = self.chunk_view();
-        let radius = std::num::NonZeroI32::from(self.radius).get();
-        let mut choices = Vec::new();
-        let mut far_footprints = HashSet::new();
-        let reach = radius * 4 + 2;
-        for (&(x, z), cells) in local_rows(rows, self.center, reach) {
-            if x.unsigned_abs() > 1_875_000 || z.unsigned_abs() > 1_875_000 {
-                continue;
-            }
-            let px = x.div_euclid(2) * 2;
-            let pz = z.div_euclid(2) * 2;
-            // A parent and all four children use the same distance at tier boundaries.
-            let d = (self.center.0 - px).abs().max((self.center.1 - pz).abs());
-            if d > 4 * radius
-                || crate::world::chunker::bedrock_column_in_view(near, Vector2::new(x, z))
-            {
-                continue;
-            }
-            if d <= radius * 3 / 2 {
-                for (i, &s) in cells[..4].iter().enumerate() {
-                    if let Some(s) = s {
-                        choices.push((
-                            d,
-                            Tile {
-                                x: x * 16 + (i as i32 % 2) * 8,
-                                z: z * 16 + (i as i32 / 2) * 8,
-                                width: 8,
-                            },
-                            s,
-                        ));
-                    }
-                }
-            } else if d <= radius * 5 / 2 {
-                if let Some(s) = cells[4] {
-                    choices.push((
-                        d,
-                        Tile {
-                            x: x * 16,
-                            z: z * 16,
-                            width: 16,
-                        },
-                        s,
-                    ));
-                }
-            } else if far_footprints.insert((px, pz)) {
-                Self::add_far_footprint(rows, near, (px, pz), d, &mut choices);
-            }
-        }
-        self.limit_tiles(choices)
-    }
-
     fn add_far_footprint(
         rows: &Atlas,
         near: Cylindrical,
         (px, pz): Grid,
         d: i32,
-        choices: &mut Vec<(i32, Tile, Surface)>,
+        choices: &mut TileChoices,
     ) {
         let children = [(px, pz), (px + 1, pz), (px, pz + 1), (px + 1, pz + 1)];
         let eligible = |(cx, cz): Grid| {
@@ -213,46 +226,120 @@ impl View {
         }
     }
 
-    fn limit_tiles(self, mut choices: Vec<(i32, Tile, Surface)>) -> BTreeMap<Tile, Surface> {
-        if choices.len() <= self.budget {
-            return choices.into_iter().map(|(_, tile, s)| (tile, s)).collect();
-        }
-        // Reserve a visible sample in each quadrant at each available scale.
-        // A continuous near ring must not crowd every distant tile off the client.
-        let mut coverage = [None; 12];
-        for &(distance, tile, surface) in &choices {
-            let tier = tile.width.trailing_zeros() as usize - 3;
-            let east = usize::from(tile.x.div_euclid(16) >= self.center.0);
-            let south = usize::from(tile.z.div_euclid(16) >= self.center.1);
-            let entry = &mut coverage[4 * tier + 2 * east + south];
-            if entry.is_none_or(|(d, t, _)| (distance, tile) < (d, t)) {
-                *entry = Some((distance, tile, surface));
+    pub fn select(self, rows: &Atlas) -> BTreeMap<Tile, Surface> {
+        let near = self.chunk_view();
+        let radius = std::num::NonZeroI32::from(self.radius).get();
+        let mut choices = TileChoices::new(self.center, self.budget);
+        let mut far_footprints = HashSet::new();
+        let reach = radius * 4 + 2;
+        for (&(x, z), cells) in local_rows(rows, self.center, reach) {
+            if x.unsigned_abs() > 1_875_000 || z.unsigned_abs() > 1_875_000 {
+                continue;
             }
-        }
-        let mut result: BTreeMap<_, _> = coverage
-            .into_iter()
-            .flatten()
-            .take(self.budget)
-            .map(|(_, tile, surface)| (tile, surface))
-            .collect();
-        if result.len() < self.budget {
-            let (nearest, _, _) =
-                choices.select_nth_unstable_by_key(self.budget, |&(d, tile, _)| (d, tile));
-            nearest.sort_unstable_by_key(|&(d, tile, _)| (d, tile));
-            for &(.., tile, surface) in nearest.iter() {
-                result.insert(tile, surface);
-                if result.len() == self.budget {
-                    break;
+            let px = x.div_euclid(2) * 2;
+            let pz = z.div_euclid(2) * 2;
+            // A parent and all four children use the same distance at tier boundaries.
+            let d = (self.center.0 - px).abs().max((self.center.1 - pz).abs());
+            if d > 4 * radius
+                || crate::world::chunker::bedrock_column_in_view(near, Vector2::new(x, z))
+            {
+                continue;
+            }
+            if d <= radius * 3 / 2 {
+                for (i, &s) in cells[..4].iter().enumerate() {
+                    if let Some(s) = s {
+                        choices.push((
+                            d,
+                            Tile {
+                                x: x * 16 + (i as i32 % 2) * 8,
+                                z: z * 16 + (i as i32 / 2) * 8,
+                                width: 8,
+                            },
+                            s,
+                        ));
+                    }
                 }
+            } else if d <= radius * 5 / 2 {
+                if let Some(s) = cells[4] {
+                    choices.push((
+                        d,
+                        Tile {
+                            x: x * 16,
+                            z: z * 16,
+                            width: 16,
+                        },
+                        s,
+                    ));
+                }
+            } else if far_footprints.insert((px, pz)) {
+                Self::add_far_footprint(rows, near, (px, pz), d, &mut choices);
             }
         }
-        result
+        choices.finish()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn streaming_budget_matches_full_sort_and_reserves_distant_coverage() {
+        let center = (-3, 8);
+        let mut candidates = Vec::new();
+        for x in -19_i32..=19 {
+            for z in -11_i32..=11 {
+                let width = [8, 16, 32][(x * 17 + z * 11).rem_euclid(3) as usize];
+                let tile = Tile {
+                    x: x * 16,
+                    z: z * 16,
+                    width,
+                };
+                let distance = (x - center.0).abs().max((z - center.1).abs());
+                candidates.push((
+                    distance,
+                    tile,
+                    Surface {
+                        y: x + z,
+                        material: 1,
+                    },
+                ));
+            }
+        }
+        for budget in [0, 1, 7, 12, 13, 32, 64, 1024] {
+            let mut stream = TileChoices::new(center, budget);
+            for &candidate in candidates.iter().rev() {
+                stream.push(candidate);
+                assert!(stream.nearest.len() <= budget);
+            }
+            let mut expected = BTreeMap::new();
+            let mut order = candidates.clone();
+            order.sort_unstable_by_key(|&(distance, tile, _)| (distance, tile));
+            if order.len() > budget {
+                for width in [8, 16, 32] {
+                    for east in [false, true] {
+                        for south in [false, true] {
+                            if let Some(&(_, tile, surface)) = order.iter().find(|(_, tile, _)| {
+                                tile.width == width
+                                    && (tile.x.div_euclid(16) >= center.0) == east
+                                    && (tile.z.div_euclid(16) >= center.1) == south
+                            }) && expected.len() < budget
+                            {
+                                expected.insert(tile, surface);
+                            }
+                        }
+                    }
+                }
+            }
+            for &(_, tile, surface) in &order {
+                if expected.len() == budget {
+                    break;
+                }
+                expected.insert(tile, surface);
+            }
+            assert_eq!(stream.finish(), expected);
+        }
+    }
 
     #[test]
     fn dense_and_sparse_atlas_queries_agree_on_the_bounded_square() {

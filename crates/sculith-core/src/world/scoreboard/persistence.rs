@@ -64,7 +64,6 @@ pub fn write(dimension_folder: &Path, board: &Scoreboard) -> io::Result<()> {
     let mut output = BoundedOutput::default();
     serde_json::to_writer(&mut output, &saved).map_err(invalid_data)?;
 
-    let _ = regular_file_metadata(&path.with_extension("tmp"))?;
     write_file_atomically(&path, &output.0, true)
 }
 

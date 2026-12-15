@@ -2,6 +2,7 @@ use std::{
     net::IpAddr,
     str::FromStr,
     sync::{Arc, LazyLock, atomic::Ordering},
+    time::Instant,
 };
 
 use rustc_hash::FxHashMap;
@@ -25,7 +26,7 @@ use crate::{
     },
     entity::player::Player,
     net::{DisconnectReason, GameProfile},
-    server::Server,
+    server::{Server, tick_observation::WorldTickRates},
 };
 
 use super::{
@@ -795,6 +796,10 @@ async fn execute_method(
             };
             Ok(serde_json::to_value(state).unwrap_or(Value::Null))
         }
+        "sculith:server/tick_health" => {
+            check_no_params(params)?;
+            Ok(tick_health(server))
+        }
         "minecraft:server/save" => {
             let _flush: bool = parse_param(params, "flush")?;
             server
@@ -1271,6 +1276,27 @@ async fn execute_method(
             "Method not found: {unknown}"
         )))),
     }
+}
+
+fn tick_health(server: &Server) -> Value {
+    if server.stop_token.is_cancelled() {
+        return json!({ "state": "stopping" });
+    }
+    let now = Instant::now();
+    let Some(health) = WorldTickRates::for_server(server)
+        .and_then(|rates| rates.watchdog_health())
+        .filter(|health| health.is_fresh(now))
+    else {
+        return json!({ "state": "unavailable" });
+    };
+    let ms =
+        |duration: std::time::Duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX);
+    json!({
+        "state": health.state.as_str(),
+        "completedTicks": health.completed,
+        "withoutProgressMs": ms(now.saturating_duration_since(health.last_progress_at)),
+        "stallThresholdMs": ms(health.stall_threshold),
+    })
 }
 
 fn get_allowlist(server: &Server) -> Vec<PlayerDto> {

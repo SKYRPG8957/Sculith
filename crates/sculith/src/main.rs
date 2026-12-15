@@ -256,9 +256,24 @@ async fn main() {
         }
     });
 
-    let plugin_loaders: Vec<Arc<dyn PluginLoader>> = vec![Arc::new(WasmPluginLoader::new(
-        config.advanced.plugins.verify_signatures,
-    ))];
+    let plugin_config = &config.advanced.plugins;
+    let plugin_loaders: Vec<Arc<dyn PluginLoader>> = vec![Arc::new(
+        WasmPluginLoader::new(plugin_config.verify_signatures)
+            .with_memory_limits(
+                plugin_config.max_memory_mb,
+                plugin_config
+                    .overrides
+                    .iter()
+                    .filter_map(|(name, settings)| {
+                        settings
+                            .enabled
+                            .then_some(settings.max_memory_mb)
+                            .flatten()
+                            .map(|limit| (name.clone(), limit))
+                    }),
+            )
+            .with_legacy_callback_fuel(plugin_config.legacy_callback_fuel),
+    )];
 
     let sculith_server = SculithServer::new(
         config.basic,

@@ -39,7 +39,7 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Bump this whenever the public plugin API or any shared type layout changes in a way
 /// that makes old binary plugins incompatible.
-pub const PLUGIN_API_VERSION: u32 = 64;
+pub const PLUGIN_API_VERSION: u32 = 65;
 
 const PLUGIN_DIR: &str = "./plugins";
 
@@ -737,7 +737,13 @@ impl PluginManager {
             for loader in &loaders {
                 if loader.can_load(&path) {
                     self.before_plugin_load(&path);
-                    match loader.load(&path).await {
+                    match loader
+                        .load_with_signature_evidence(
+                            &path,
+                            loader::needs_candidate_signature(&server.advanced_config.plugins),
+                        )
+                        .await
+                    {
                         Ok((instance, metadata, loader_data)) => {
                             let plugin_override =
                                 server.advanced_config.plugins.overrides.get(&metadata.name);
@@ -755,7 +761,8 @@ impl PluginManager {
                                 .and_then(|o| o.allow_unsigned)
                                 .unwrap_or(server.advanced_config.plugins.allow_unsigned);
 
-                            if !allow_unsigned && !loader.is_signed(&path) {
+                            if !allow_unsigned && !loader.candidate_is_signed(loader_data.as_ref())
+                            {
                                 error!(
                                     "Plugin \"{}\" ({:?}) is unsigned or invalid and allow_unsigned is disabled in configuration, skipping.",
                                     metadata.name, path
@@ -989,7 +996,12 @@ impl PluginManager {
         for loader in &loaders {
             if loader.can_load(path) {
                 self.before_plugin_load(path);
-                let (instance, metadata, loader_data) = loader.load(path).await?;
+                let (instance, metadata, loader_data) = loader
+                    .load_with_signature_evidence(
+                        path,
+                        loader::needs_candidate_signature(&server.advanced_config.plugins),
+                    )
+                    .await?;
 
                 let plugin_override = server.advanced_config.plugins.overrides.get(&metadata.name);
 
@@ -1003,7 +1015,7 @@ impl PluginManager {
                     .and_then(|o| o.allow_unsigned)
                     .unwrap_or(server.advanced_config.plugins.allow_unsigned);
 
-                if !allow_unsigned && !loader.is_signed(path) {
+                if !allow_unsigned && !loader.candidate_is_signed(loader_data.as_ref()) {
                     return Err(ManagerError::LoaderError(LoaderError::RuntimeError(
                         format!(
                             "Plugin \"{}\" is unsigned or invalid and allow_unsigned is disabled",

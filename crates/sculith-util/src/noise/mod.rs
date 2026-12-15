@@ -1,3 +1,4 @@
+pub mod interpolation;
 pub mod perlin;
 pub mod simplex;
 pub mod volume;

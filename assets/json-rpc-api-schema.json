@@ -676,6 +676,26 @@
       }
     },
     {
+      "description": "Get the read-only Sculith main ticker watchdog status",
+      "name": "sculith:server/tick_health",
+      "params": [],
+      "result": {
+        "name": "tick_health",
+        "schema": {
+          "type": "object",
+          "required": ["state"],
+          "properties": {
+            "state": {
+              "enum": ["starting", "healthy", "stalled", "recovering", "stopping", "unavailable"]
+            },
+            "completedTicks": { "type": "integer", "minimum": 0 },
+            "withoutProgressMs": { "type": "integer", "minimum": 0 },
+            "stallThresholdMs": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    },
+    {
       "description": "Save server state",
       "name": "minecraft:server/save",
       "params": [

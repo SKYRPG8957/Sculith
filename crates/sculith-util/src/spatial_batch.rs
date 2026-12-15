@@ -1,4 +1,4 @@
-//! Optional integer batch proximity; callers must measure before wiring it into a hot path.
+//! Integer batch proximity with exact scalar and AVX2 implementations.
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BatchError {
@@ -88,6 +88,51 @@ fn avx2(points: &[[i32; 2]], center: [i32; 2], radius: i32, output: &mut [bool])
     scalar(trailing_points, center, radius as i32, trailing_output);
 }
 
+/// Squared distances of packed local X/Z offsets, using one dot product per
+/// point. Callers supply matching slices and compare the exact result once.
+pub(crate) fn local_squared_offsets(offsets: &[[i16; 2]], output: &mut [u32]) {
+    debug_assert_eq!(offsets.len(), output.len());
+    #[cfg(target_arch = "x86_64")]
+    if offsets.len() >= 16 && std::arch::is_x86_feature_detected!("avx2") {
+        // SAFETY: AVX2 is detected on the running CPU before invoking this function.
+        unsafe { avx2_squared_offsets(offsets, output) };
+        return;
+    }
+    scalar_squared_offsets(offsets, output);
+}
+
+pub(crate) fn scalar_squared_offsets(offsets: &[[i16; 2]], output: &mut [u32]) {
+    for (&[x, z], out) in offsets.iter().zip(output) {
+        let x = i32::from(x);
+        let z = i32::from(z);
+        *out = (x * x) as u32 + (z * z) as u32;
+    }
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "avx2")]
+#[expect(
+    clippy::cast_ptr_alignment,
+    reason = "AVX2 loadu/storeu explicitly accept unaligned buffers"
+)]
+fn avx2_squared_offsets(offsets: &[[i16; 2]], output: &mut [u32]) {
+    use core::arch::x86_64::{__m256i, _mm256_loadu_si256, _mm256_madd_epi16, _mm256_storeu_si256};
+    let (offsets, tail) = offsets.as_chunks::<8>();
+    let (output, tail_out) = output.as_chunks_mut::<8>();
+    for (points, dest) in offsets.iter().zip(output) {
+        // SAFETY: each slice chunk occupies 32 bytes and unaligned
+        // loads/stores are supported. Dest is an exclusive mutable borrow.
+        unsafe {
+            let xz = _mm256_loadu_si256(core::ptr::from_ref(points).cast::<__m256i>());
+            let squared = _mm256_madd_epi16(xz, xz);
+            // For a pair of i16::MIN components, the signed dot product
+            // wraps to 0x80000000, the exact squared distance as u32.
+            _mm256_storeu_si256(core::ptr::from_mut(dest).cast::<__m256i>(), squared);
+        }
+    }
+    scalar_squared_offsets(tail, tail_out);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -107,6 +152,33 @@ mod tests {
             Err(BatchError::LengthMismatch)
         );
         assert_eq!(result, [true; 4]);
+    }
+
+    #[test]
+    fn packed_dot_product_exactly_matches_scalar_including_signed_wrap() {
+        let mut points = vec![
+            [i16::MIN, i16::MIN],
+            [i16::MIN, i16::MAX],
+            [i16::MAX, i16::MAX],
+            [0, 0],
+        ];
+        let mut state = 0x6ea9_2c80u32;
+        let mut next = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            state as i16
+        };
+        points.extend((0..68).map(|_| [next(), next()]));
+        for len in 0..=points.len() {
+            let points = &points[..len];
+            let mut actual = vec![0; len];
+            let mut fallback = vec![0; len];
+            local_squared_offsets(points, &mut actual);
+            scalar_squared_offsets(points, &mut fallback);
+            assert_eq!(actual, fallback);
+            if let Some(first) = actual.first() {
+                assert_eq!(*first, 1 << 31);
+            }
+        }
     }
 
     #[test]

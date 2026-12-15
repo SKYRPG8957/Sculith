@@ -1,0 +1,13 @@
+[package]
+name = "sculith-plugin-abi-check"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "GPL-3.0"
+
+[workspace]
+
+[dependencies]
+anyhow = "1"
+wit-component = { version = "=0.262.0", features = ["dummy-module"] }
+wit-parser = "=0.262.0"

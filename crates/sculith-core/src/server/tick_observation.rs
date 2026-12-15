@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 use rustc_hash::FxHashMap;
 use uuid::Uuid;
 
-use super::{Server, debug_profiler::DebugTimings};
+use super::{Server, debug_profiler::DebugTimings, tick_watchdog::TickHealth};
 use crate::world::World;
 
 const WINDOW_BUCKETS: usize = 10;
@@ -55,6 +55,7 @@ pub struct WorldTickRates {
     start: Instant,
     windows: Mutex<FxHashMap<Uuid, TickWindow>>,
     pub(crate) debug_timings: DebugTimings,
+    watchdog: Mutex<Option<TickHealth>>,
 }
 
 impl WorldTickRates {
@@ -63,6 +64,7 @@ impl WorldTickRates {
             start,
             windows: Mutex::default(),
             debug_timings: DebugTimings::default(),
+            watchdog: Mutex::default(),
         });
         RUNNING_SERVERS
             .lock()
@@ -77,6 +79,14 @@ impl WorldTickRates {
             .unwrap_or_else(PoisonError::into_inner)
             .get(&std::ptr::from_ref(server).addr())
             .cloned()
+    }
+
+    pub(crate) fn watchdog_health(&self) -> Option<TickHealth> {
+        *self.watchdog.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(super) fn publish_watchdog_health(&self, health: TickHealth) {
+        *self.watchdog.lock().unwrap_or_else(PoisonError::into_inner) = Some(health);
     }
 
     pub(super) fn record_world(&self, world: &World) {
@@ -161,6 +171,7 @@ mod tests {
             start,
             windows: Mutex::default(),
             debug_timings: DebugTimings::default(),
+            watchdog: Mutex::default(),
         };
         let idle = Uuid::from_u128(1);
         let active = Uuid::from_u128(2);

@@ -29,6 +29,7 @@ Use one Sculith installation for either setup. An existing installation keeps it
 | Enable or remove optional gameplay | [Pack installation and rollback](../packs/sculith-vanilla/README.md) |
 | Investigate terrain gaps | [Terrain diagnostics](compatibility.md#terrain-diagnostics) |
 | Measure server ticks | [Tick diagnostics](compatibility.md#tick-diagnostics) |
+| Plan a plugin-owned flat-ground route | [Loaded-terrain hierarchical path candidates](hierarchical-path.md) |
 | Verify a release candidate | [Cross-edition test procedure (한국어)](release-checks.ko.md) |
 
 Use `tps` in the console, or `/tps true` and `/tps false` in game to toggle the action bar. Record client FPS in the game app separately. When reporting a problem, include `/sculith`, edition, client version, enabled packs and the shortest reproduction you have.

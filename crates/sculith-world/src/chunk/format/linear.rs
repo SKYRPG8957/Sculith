@@ -676,10 +676,17 @@ mod tests {
         file.flush(false).unwrap();
         file.stage_chunk(0, fake_nbt(2));
 
-        std::fs::create_dir(path.with_extension("tmp")).unwrap();
+        // Make the destination unpublishable without depending on stage names.
+        let previous = path.with_extension("previous");
+        std::fs::rename(&path, &previous).unwrap();
+        std::fs::create_dir(&path).unwrap();
         assert!(file.flush(false).is_err());
         assert!(file.has_staged());
-        std::fs::remove_dir(path.with_extension("tmp")).unwrap();
+        let last_save = LinearV2File::open(&previous, Vector2::new(0, 0)).unwrap();
+        assert_eq!(last_save.read_chunk(0).unwrap().unwrap(), fake_nbt(1));
+
+        std::fs::remove_dir(&path).unwrap();
+        std::fs::rename(&previous, &path).unwrap();
         file.flush(true).unwrap();
 
         let reopened = LinearV2File::open(&path, Vector2::new(0, 0)).unwrap();

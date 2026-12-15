@@ -2,6 +2,7 @@ use std::{
     any::Any,
     collections::HashMap,
     future::{Future, poll_fn},
+    num::NonZeroU64,
     ops::Deref,
     panic::{AssertUnwindSafe, catch_unwind},
     pin::Pin,
@@ -12,7 +13,7 @@ use std::{
 };
 
 use futures::{StreamExt, stream::FuturesUnordered};
-use tokio::sync::{Mutex, mpsc, oneshot};
+use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use wasmtime::{
     AsContext, AsContextMut, Store, StoreContextMut,
     component::{Accessor, ComponentNamedList, Func, Lift, Lower, TypedFunc},
@@ -26,6 +27,11 @@ use crate::{
 };
 
 const STORE_QUEUE_CAPACITY: usize = 64;
+// Bound v0.2 calls across root-admission wait, queueing, and execution. The
+// channel's capacity alone does not cover callers before enqueue or tasks
+// already spawned by Wasmtime's concurrent driver. Leave headroom beyond
+// the queue capacity for the separately bounded 64-level reentry chain.
+const CONCURRENT_GUEST_CAPACITY: usize = 2 * STORE_QUEUE_CAPACITY;
 const REENTRY_QUEUE_CAPACITY: usize = 64;
 
 /// How a Store's guest calls are driven.
@@ -156,6 +162,7 @@ struct GuestStoreCall<T, F, R> {
     reentry: Arc<ReentryState<T>>,
     guest_call_failure: Arc<GuestCallFailure>,
     root_admission: Option<RootAdmissionGuard>,
+    concurrent_admission: Option<OwnedSemaphorePermit>,
 }
 
 #[derive(Default)]
@@ -190,6 +197,7 @@ where
             reentry,
             guest_call_failure,
             root_admission,
+            concurrent_admission,
         } = self;
         let failure_for_scope = Arc::clone(&guest_call_failure);
         let output = scope(context, async move {
@@ -198,6 +206,7 @@ where
         })
         .await;
         let guest_call_failure = guest_call_failure.message();
+        drop(concurrent_admission);
         drop(root_admission);
         if let Some(message) = guest_call_failure {
             let output = match output {
@@ -564,6 +573,7 @@ struct StoreShared<T, P> {
     policy: P,
     spawner: Arc<dyn RuntimeSpawner>,
     mode: StoreMode,
+    concurrent_guest_slots: Option<Arc<Semaphore>>,
 }
 
 /// Cloneable submission and observation capability for one Wasmtime Store.
@@ -680,6 +690,17 @@ where
                 "Wasm plugin store failed during a guest call: {message}"
             )));
         }
+        let concurrent_admission = if let Some(slots) = &self.shared.concurrent_guest_slots {
+            self.ensure_accepting("Wasm plugin store is shutting down")?;
+            // Do not wait here. A nested call may be needed by a currently
+            // active guest that itself holds a slot. Rejection leaves that
+            // guest free to handle the result and finish without deadlock.
+            Some(Arc::clone(slots).try_acquire_owned().map_err(|_| {
+                wasmtime::Error::msg("Wasm plugin concurrent guest admission limit reached")
+            })?)
+        } else {
+            None
+        };
         let (result, receiver) = oneshot::channel();
         let inherited_context = self.shared.policy.inherited_context();
         let (context, root_admission) = if let Some(context) = inherited_context {
@@ -702,6 +723,7 @@ where
             reentry: Arc::clone(&self.shared.reentry),
             guest_call_failure: Arc::clone(&self.shared.guest_call_failure),
             root_admission,
+            concurrent_admission,
         });
 
         if let Some(context) = inherited_context
@@ -922,6 +944,44 @@ where
         spawner: Arc<dyn RuntimeSpawner>,
         mode: StoreMode,
     ) -> wasmtime::Result<Self> {
+        Self::start_inner(
+            store,
+            policy,
+            spawner,
+            DriverConfig { mode, fuel: None },
+            (mode == StoreMode::Concurrent).then_some(CONCURRENT_GUEST_CAPACITY),
+        )
+        .await
+    }
+
+    /// Starts a sequential driver with a fresh fuel budget per top-level guest
+    /// operation. Calls re-entering an already-running guest share its budget.
+    pub async fn start_with_callback_fuel(
+        store: Store<T>,
+        policy: P,
+        spawner: Arc<dyn RuntimeSpawner>,
+        fuel: NonZeroU64,
+    ) -> wasmtime::Result<Self> {
+        Self::start_inner(
+            store,
+            policy,
+            spawner,
+            DriverConfig {
+                mode: StoreMode::Sequential,
+                fuel: Some(fuel),
+            },
+            None,
+        )
+        .await
+    }
+
+    async fn start_inner(
+        store: Store<T>,
+        policy: P,
+        spawner: Arc<dyn RuntimeSpawner>,
+        driver_config: DriverConfig,
+        concurrent_guest_limit: Option<usize>,
+    ) -> wasmtime::Result<Self> {
         let (sender, receiver) = mpsc::channel(STORE_QUEUE_CAPACITY);
         let (control, control_receiver) = mpsc::unbounded_channel();
         let lifecycle = Lifecycle::new();
@@ -936,7 +996,9 @@ where
             reentry: Arc::new(ReentryState::new()),
             policy,
             spawner: Arc::clone(&spawner),
-            mode,
+            mode: driver_config.mode,
+            concurrent_guest_slots: concurrent_guest_limit
+                .map(|limit| Arc::new(Semaphore::new(limit))),
         });
         let (ready_sender, ready) = oneshot::channel();
         let policy_name = P::NAME;
@@ -957,7 +1019,7 @@ where
                     Arc::clone(&task_guard.lifecycle),
                     ready_sender,
                     policy_name,
-                    mode,
+                    driver_config,
                 )
                 .await;
                 task_guard.disarm();
@@ -1144,6 +1206,12 @@ fn control_result(message: Option<&ControlMessage>) -> wasmtime::Result<()> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct DriverConfig {
+    mode: StoreMode,
+    fuel: Option<NonZeroU64>,
+}
+
 async fn run_driver<T>(
     store: Store<T>,
     receiver: mpsc::Receiver<StoreMessage<T>>,
@@ -1151,16 +1219,25 @@ async fn run_driver<T>(
     lifecycle: Arc<Lifecycle>,
     ready: oneshot::Sender<()>,
     policy_name: &'static str,
-    mode: StoreMode,
+    driver_config: DriverConfig,
 ) where
     T: Send + 'static,
 {
-    match mode {
+    match driver_config.mode {
         StoreMode::Concurrent => {
             run_concurrent_driver(store, receiver, control, lifecycle, ready, policy_name).await;
         }
         StoreMode::Sequential => {
-            run_sequential_driver(store, receiver, control, lifecycle, ready, policy_name).await;
+            run_sequential_driver(
+                store,
+                receiver,
+                control,
+                lifecycle,
+                ready,
+                policy_name,
+                driver_config.fuel,
+            )
+            .await;
         }
     }
 }
@@ -1172,13 +1249,14 @@ async fn run_sequential_driver<T>(
     lifecycle: Arc<Lifecycle>,
     ready: oneshot::Sender<()>,
     policy_name: &'static str,
+    fuel: Option<NonZeroU64>,
 ) where
     T: Send + 'static,
 {
     lifecycle.transition(DriverState::Accepting);
     let _ = ready.send(());
 
-    let result = drive_store(&mut store, &mut receiver, &mut control, &lifecycle).await;
+    let result = drive_store(&mut store, &mut receiver, &mut control, &lifecycle, fuel).await;
     drop(store);
 
     match result {
@@ -1206,10 +1284,19 @@ async fn run_sequential_message<T>(
     store: &mut Store<T>,
     message: StoreMessage<T>,
     lifecycle: &Lifecycle,
+    fuel: Option<NonZeroU64>,
 ) -> wasmtime::Result<Step>
 where
     T: Send + 'static,
 {
+    if let Some(fuel) = fuel
+        && matches!(
+            &message,
+            StoreMessage::GuestCall(_) | StoreMessage::Shutdown { .. }
+        )
+    {
+        store.set_fuel(fuel.get())?;
+    }
     match message {
         StoreMessage::Call(job) => job.run_sequential(store.as_context_mut()).await?,
         StoreMessage::GuestCall(job) => job.run_sequential(store.as_context_mut(), false).await?,
@@ -1231,6 +1318,7 @@ async fn drive_store<T>(
     receiver: &mut mpsc::Receiver<StoreMessage<T>>,
     control: &mut mpsc::UnboundedReceiver<ControlMessage>,
     lifecycle: &Lifecycle,
+    fuel: Option<NonZeroU64>,
 ) -> wasmtime::Result<()>
 where
     T: Send + 'static,
@@ -1243,7 +1331,7 @@ where
                 receiver.close();
                 while let Some(message) = receiver.recv().await {
                     if let Step::Finished(result) =
-                        run_sequential_message(store, message, lifecycle).await?
+                        run_sequential_message(store, message, lifecycle, fuel).await?
                     {
                         return result;
                     }
@@ -1265,7 +1353,9 @@ where
             lifecycle.transition(DriverState::Draining);
             receiver.close();
         }
-        if let Step::Finished(result) = run_sequential_message(store, message, lifecycle).await? {
+        if let Step::Finished(result) =
+            run_sequential_message(store, message, lifecycle, fuel).await?
+        {
             return result;
         }
     }
@@ -1442,8 +1532,8 @@ mod tests {
     use wasmtime::{Config, Engine, Store};
 
     use super::{
-        ControlMessage, DriverState, LegacyGuestAccess, Lifecycle, ReentryState, StoreExecutor,
-        StoreMode, run_driver,
+        ControlMessage, DriverConfig, DriverState, LegacyGuestAccess, Lifecycle, ReentryState,
+        StoreExecutor, StoreMode, run_driver,
     };
     use crate::{LegacySyncReentry, RuntimeSpawner, SpawnError, SpawnFuture};
 
@@ -1491,12 +1581,13 @@ mod tests {
         let mut config = Config::new();
         config.wasm_component_model(true);
         config.concurrency_support(false);
+        config.consume_fuel(true);
         let engine = Engine::new(&config).expect("test engine");
-        let executor = StoreExecutor::start(
+        let executor = StoreExecutor::start_with_callback_fuel(
             Store::new(&engine, ()),
             LegacySyncReentry::new(),
             spawner,
-            StoreMode::Sequential,
+            std::num::NonZeroU64::new(100).expect("nonzero budget"),
         )
         .await
         .expect("start Store");
@@ -1511,8 +1602,27 @@ mod tests {
                     let LegacyGuestAccess::Sequential { store, .. } = &mut guest.access else {
                         return Err(wasmtime::Error::msg("expected sequential Store"));
                     };
+                    assert_eq!(
+                        store.get_fuel()?,
+                        100,
+                        "root callback must receive fresh fuel"
+                    );
+                    store.set_fuel(7)?;
                     pump.pump_blocking(store, move || {
-                        runtime.block_on(callback.call_guest(|_| Box::pin(async { Ok(7u8) })))
+                        runtime.block_on(callback.call_guest(|guest| {
+                            Box::pin(async move {
+                                let LegacyGuestAccess::Sequential { store, .. } = guest.access
+                                else {
+                                    return Err(wasmtime::Error::msg("expected sequential Store"));
+                                };
+                                assert_eq!(
+                                    store.get_fuel()?,
+                                    7,
+                                    "reentry must share remaining fuel"
+                                );
+                                Ok(7u8)
+                            })
+                        }))
                     })
                     .await?
                 })
@@ -1523,9 +1633,159 @@ mod tests {
         .expect("blocking host operation");
         assert_eq!(value, 7);
         executor
-            .shutdown(|_| Box::pin(async { Ok(()) }))
+            .shutdown(|guest| {
+                Box::pin(async move {
+                    let LegacyGuestAccess::Sequential { store, .. } = guest.access else {
+                        return Err(wasmtime::Error::msg("expected sequential Store"));
+                    };
+                    assert_eq!(store.get_fuel()?, 100, "shutdown needs its own budget");
+                    Ok(())
+                })
+            })
             .await
             .expect("shutdown");
+    }
+
+    async fn concurrent_store_with_guest_limit(
+        limit: usize,
+    ) -> wasmtime::Result<StoreExecutor<(), LegacySyncReentry>> {
+        let mut config = Config::new();
+        config.wasm_component_model(true);
+        config.wasm_component_model_async(true);
+        config.concurrency_support(true);
+        let engine = Engine::new(&config)?;
+        StoreExecutor::start_inner(
+            Store::new(&engine, ()),
+            LegacySyncReentry::new(),
+            Arc::new(CallbackReadySpawner {
+                runtime: tokio::runtime::Handle::current(),
+                reentry: Arc::new(OnceLock::new()),
+            }),
+            DriverConfig {
+                mode: StoreMode::Concurrent,
+                fuel: None,
+            },
+            Some(limit),
+        )
+        .await
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn concurrent_admission_is_nonblocking_and_survives_caller_cancellation()
+    -> wasmtime::Result<()> {
+        let executor = concurrent_store_with_guest_limit(1).await?;
+        let handle = executor.handle();
+        let (release, wait) = oneshot::channel();
+        let (started, accepted) = oneshot::channel();
+        let holder = handle.clone();
+        let pending = tokio::spawn(async move {
+            holder
+                .call_guest(move |_| {
+                    Box::pin(async move {
+                        let _ = started.send(());
+                        let _ = wait.await;
+                        Ok(())
+                    })
+                })
+                .await
+        });
+        timeout(Duration::from_secs(2), accepted)
+            .await
+            .expect("first guest admitted")
+            .expect("guest started");
+        pending.abort();
+        assert!(
+            pending
+                .await
+                .expect_err("caller cancellation")
+                .is_cancelled()
+        );
+        let excess = timeout(
+            Duration::from_secs(2),
+            handle.call_guest(|_| Box::pin(async { Ok(()) })),
+        )
+        .await
+        .expect("saturation should fail immediately")
+        .expect_err("running job owns capacity");
+        assert!(excess.to_string().contains("admission limit"), "{excess:#}");
+        let _ = release.send(());
+        timeout(Duration::from_secs(2), async {
+            loop {
+                match handle.call_guest(|_| Box::pin(async { Ok(11) })).await {
+                    Ok(value) => break assert_eq!(value, 11),
+                    Err(error) if error.to_string().contains("admission limit") => {
+                        tokio::task::yield_now().await
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+            Ok::<(), wasmtime::Error>(())
+        })
+        .await
+        .expect("released capacity becomes usable")?;
+        executor.shutdown(|_| Box::pin(async { Ok(()) })).await
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn concurrent_root_waiter_counts_before_queue_and_releases_on_cancel()
+    -> wasmtime::Result<()> {
+        let executor = concurrent_store_with_guest_limit(1).await?;
+        let handle = executor.handle();
+        // Hold the policy's root gate outside the Store. The guest job can then
+        // wait for root admission but cannot have entered the driver's queue.
+        let admission = handle.shared.policy.acquire_root().await?;
+        let waiter = handle.clone();
+        let pending =
+            tokio::spawn(async move { waiter.call_guest(|_| Box::pin(async { Ok(()) })).await });
+        let slots = handle
+            .shared
+            .concurrent_guest_slots
+            .as_ref()
+            .expect("concurrent slots");
+        timeout(Duration::from_secs(2), async {
+            while slots.available_permits() != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("waiting root consumed the only slot");
+        let rejected = handle
+            .call_guest(|_| Box::pin(async { Ok(()) }))
+            .await
+            .expect_err("saturation is checked before taking the root gate");
+        assert!(rejected.to_string().contains("admission limit"));
+        pending.abort();
+        assert!(pending.await.expect_err("waiter cancelled").is_cancelled());
+        assert_eq!(slots.available_permits(), 1);
+        drop(admission);
+        executor.shutdown(|_| Box::pin(async { Ok(()) })).await
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn concurrent_reentry_rejects_saturation_instead_of_waiting_on_ancestor()
+    -> wasmtime::Result<()> {
+        let executor = concurrent_store_with_guest_limit(1).await?;
+        let handle = executor.handle();
+        let nested = handle.clone();
+        let value = timeout(
+            Duration::from_secs(2),
+            handle.call_guest(move |_| {
+                Box::pin(async move {
+                    let result = nested.call_guest(|_| Box::pin(async { Ok(5) })).await;
+                    assert!(
+                        result
+                            .expect_err("nested call exceeds the shared per-store limit")
+                            .to_string()
+                            .contains("admission limit")
+                    );
+                    Ok(7)
+                })
+            }),
+        )
+        .await
+        .expect("reentry must not wait for its ancestor capacity")?;
+        assert_eq!(value, 7);
+        executor.shutdown(|_| Box::pin(async { Ok(()) })).await
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1555,7 +1815,7 @@ mod tests {
             Arc::clone(&lifecycle),
             ready_sender,
             "test",
-            mode,
+            DriverConfig { mode, fuel: None },
         ));
 
         timeout(Duration::from_secs(10), async {
