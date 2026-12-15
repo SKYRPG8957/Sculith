@@ -2,13 +2,13 @@
 
 [한국어](getting-started.ko.md) · [Compatibility](compatibility.md) · [Updates and recovery](distribution.md)
 
-[Sculith Windows x64](https://github.com/SKYRPG8957/Sculith/releases) accepts **Bedrock 1.26.70 and 1.26.63** and **Java 26.4 and 26.3**. Start in an empty folder with a new world or a copy of an existing one. Check the [compatibility matrix](compatibility.md) for gameplay limitations.
+[Sculith Windows x64](https://github.com/SKYRPG8957/Sculith/releases/latest) accepts **Bedrock 1.26.70 and 1.26.63** and **Java 26.4 and 26.3**. Start in an empty folder with a new world or a copy of an existing one. Check the [compatibility matrix](compatibility.md) for gameplay limitations.
 
-Both Bedrock versions use the same port. The startup log shows `Bedrock 1.26.70 (protocol 2259)`. Starting with Alpha 6, Sculith accepts Java 26.4 and 26.3 on the same Java port. For Java 26.4 on Alpha 5, see [proxy setup](java-version-compatibility.md).
+Both Bedrock versions use the same port. The startup log shows `Bedrock 1.26.70 (protocol 2259)`. Sculith accepts Java 26.4 and 26.3 on the same Java port. For Java 26.4 on Alpha 5, see [proxy setup](java-version-compatibility.md).
 
 ## 1. Download and extract
 
-1. Open [Windows releases](https://github.com/SKYRPG8957/Sculith/releases) and expand **Assets**.
+1. Open [Windows releases](https://github.com/SKYRPG8957/Sculith/releases/latest) and expand **Assets**.
 2. Download `sculith-windows-x64-*.zip` and its matching `.zip.sha256` file. The **Source code** links are for building from source.
 3. Open PowerShell in the folder containing the downloaded ZIP and check its SHA-256 hash. Compare the full hash with the matching `.sha256` file.
 
@@ -82,6 +82,24 @@ Replace the example name with your domain. Players enter that name and port `291
 - `server-udp-ports` accepts one mapping in the form `port` or `public:local`. Port ranges are unsupported. If you keep the BDS 1.26.63 `host:public:local` syntax, leave `server-public-ip` empty.
 - Sculith refreshes the configured hostname every 60 seconds. With no usable IPv4 address or multiple distinct IPv4 addresses, new direct joins pause until a retry succeeds. Retries run every 15 seconds. Existing sessions keep their routes.
 - Verify the setting with `--check`, then join from another network. If only local players fail with the public address, check whether your router supports NAT loopback.
+
+### Diagnose a Bedrock disconnect
+
+Stop the server, set `nethernet-diagnostics=true` in `server.properties`, restart and reproduce the problem.
+Read `logs/nethernet.log` in the server folder. Each attempt has a `session` number and a time in milliseconds since diagnostics started.
+
+| Last event | What to check |
+| --- | --- |
+| No new `offer` | Check DNS and the TCP port. Refreshing the server list alone does not start a session. |
+| `public_dns_unavailable` | Verify that the server resolves `server-public-ip` to one IPv4 address. |
+| `answer_ready` followed by ICE failure | Check the UDP destination, firewall and port forwarding. |
+| `channel_open kind=Reliable` | One reliable channel is enough. Look for `accepted` and `network_settings`. |
+| `login_accepted` or `player_registered` | The client confirms world initialization with `client_initialized`. Record the game version and on-screen error if loading stops here. |
+
+Share only the relevant session lines. The diagnostics omit addresses, names, credentials and packet contents.
+Keep the regular server log and `nethernet-key.der` private. Restarting or reaching 4 MiB rotates the log to
+`logs/nethernet.previous.log`. Only the previous file is kept. A `dropped` count indicates missed log lines.
+Set the option back to `false` and restart when finished.
 
 ## Try a short play test
 

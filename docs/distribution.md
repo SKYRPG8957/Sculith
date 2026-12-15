@@ -4,7 +4,7 @@ Installing for the first time? Follow [Getting Started](getting-started.md) or [
 
 ## Windows x64
 
-1. Download the Windows x64 ZIP and its matching `.zip.sha256` file. Both files are listed under Assets on the release page. [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases)
+1. Download the Windows x64 ZIP and its matching `.zip.sha256` file. Both files are listed under Assets on the release page. [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases/latest)
 2. In PowerShell, run `Get-FileHash -Algorithm SHA256 -LiteralPath 'sculith-windows-x64-<revision>.zip'`. Compare the full hash with the one in the `.sha256` file.
 3. Extract the ZIP into an empty server directory and double-click `sculith.exe`.
 
@@ -14,7 +14,7 @@ From the server directory, run `.\sculith.exe --check` in PowerShell or `./sculi
 
 ## Optional files
 
-Starting with Alpha 6, the Windows ZIP, Sculith Vanilla and Companion each have a separate SHA-256 file. Download the server and any optional files from the same release.
+The Windows ZIP, Sculith Vanilla and Companion each have a separate SHA-256 file. Download the server and any optional files from the same release.
 
 | Download | Where it goes |
 | --- | --- |
@@ -31,7 +31,7 @@ Update checks are on by default for fresh Windows installations. A published bui
 
 Press Enter to start the installed version or type `Y` to update. Sculith verifies the downloaded ZIP and checks that the new executable reports the release's full commit ID. It runs `--check` with your current settings and packs before replacing anything. If a check fails, the installed executable stays in place. On success Sculith saves the old executable as `sculith-previous-<id>.exe` and starts the new one.
 
-Run `.\sculith.exe --build-revision` in the server directory to see the installed executable's revision. Each release ZIP includes the corresponding source link and license notices. [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases)
+Run `.\sculith.exe --version` to see the installed version and `.\sculith.exe --build-revision` to check its source commit. Each release ZIP includes the corresponding source link and license notices. [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases/latest)
 
 To skip update checks on subsequent starts, set `update-checks=false` in `server.properties`. To skip them for a terminal session, set `SCULITH_NO_UPDATE=1` before starting Sculith. In PowerShell, run `$env:SCULITH_NO_UPDATE = '1'`. Offline starts and configuration checks skip update checks.
 
@@ -40,7 +40,7 @@ To skip update checks on subsequent starts, set `update-checks=false` in `server
 Use these steps once to move an Alpha 2 or Alpha 3 installation to the executable with built-in updates. You can also use them to install a specific release manually.
 
 1. Run `stop` in the existing server console and wait for the process to exit. Back up the server directory and any world or plugin directories configured outside it. Keep a copy of the previous `sculith.exe` in the backup. Test upgrades that change world formats or plugins on a copy of the server.
-2. Download the new ZIP and its matching `.zip.sha256` file. Verify the full ZIP hash as described above and extract it into a separate directory. Keep the ZIP with its source and license notices. [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases)
+2. Download the new ZIP and its matching `.zip.sha256` file. Verify the full ZIP hash as described above and extract it into a separate directory. Keep the ZIP with its source and license notices. [GitHub Releases](https://github.com/SKYRPG8957/Sculith/releases/latest)
 3. Copy only `sculith.exe` from the extracted ZIP into the existing server directory. If you want update prompts and your existing `server.properties` has `update-checks=false`, change it to `true`. Run `.\sculith.exe --check` there and then open `sculith.exe`. Verify that the world and plugins load and that Java and Bedrock clients can join. Rebuild native Rust plugins against the new revision when updating their SDK dependencies. [Compatibility information](compatibility.md)
 
 After migration, you can delete the package's old `start`, `start-local`, `Settings`, and `diagnose` scripts (`.cmd` or `.bat`), along with `check-update.ps1` and `update.ps1`.

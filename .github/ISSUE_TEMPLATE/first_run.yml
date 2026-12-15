@@ -31,7 +31,7 @@ body:
       description: |
         Paste the release tag or ZIP filename. If available, run .\sculith.exe --build-revision in PowerShell from the server folder. If unknown, write "unknown / 모름".
         릴리스 이름이나 ZIP 파일명을 적어 주세요. 서버 폴더의 PowerShell에서 .\sculith.exe --build-revision 으로도 확인할 수 있어요.
-      placeholder: "v0.2.2-alpha.4 / sculith-windows-x64-848aaa3ff0c5.zip"
+      placeholder: "v0.2.3"
     validations:
       required: true
 

@@ -33,7 +33,7 @@ engine.resource_pack.shared.encrypt=true
 engine.resource_pack.shared.java_pack="resource_packs/java.zip"
 ```
 
-**Java에만 배포하려면 Alpha 8 이상을 사용하세요.** 위의 `java_pack`만 지정하고 `source`, `mapping`,
+**Java에만 배포하려면** 위의 `java_pack`만 지정하고 `source`, `mapping`,
 `encrypt`는 생략합니다. Java 접속은 `java-enabled=true`로 켭니다.
 이 경우 Bedrock 팩은 새로 만들지 않으며 기존 수동 배포 설정도 유지합니다.
 Java 플레이어가 팩을 거절해도 입장을 허용하려면
@@ -41,7 +41,6 @@ Java 플레이어가 팩을 거절해도 입장을 허용하려면
 
 **두 에디션에서 서로 다른 팩을 쓸 때**는 첫 설정의 `source`와 위의 `java_pack`을
 함께 지정합니다. Bedrock 암호화는 이 경우에도 사용할 수 있습니다.
-Alpha 7에서는 로컬 Java ZIP을 쓸 때 두 설정이 모두 필요합니다.
 
 **웹에서 받을 때** 아래처럼 설정합니다. `engine.resource_pack.java.sha1`에 ZIP의
 SHA-1 값 40자리를 지정하고 파일을 교체할 때 함께 갱신하세요. Java 쪽 적용 의무는
@@ -82,7 +81,7 @@ Companion 0.2.2부터 `q.is_moving && !q.is_sprinting`처럼 여러 조건을 �
 조건을 최대 10개까지 쓸 수 있습니다. 이전 Companion은 새 조건이
 필요한 동작만 건너뜁니다.
 
-Alpha 8 이후 소스 빌드에서는 괄호를 8단계까지 중첩할 수 있습니다.
+Sculith 0.2.3부터 괄호를 8단계까지 중첩할 수 있습니다.
 `q.is_moving && !(q.is_sprinting || q.is_swimming)`은 이동 중에 질주와 수영을
 제외합니다. Alpha 8에서는 `q.is_moving && !q.is_sprinting && !q.is_swimming`으로
 씁니다. 하나 이상 참이면 되는 `A || B`나 `!(A && B)`, 알 수 없는 쿼리,
@@ -100,7 +99,7 @@ Alpha 8 이후 소스 빌드에서는 괄호를 8단계까지 중첩할 수 있�
 Java ZIP 안의 `sculith-conversion.json`에서 변환 결과와 제외 이유를 확인할 수
 있습니다. Java 전용 ZIP을 지정하면 그 파일을 그대로 보내므로 자동으로 합치지 않습니다.
 
-[릴리스의 Assets](https://github.com/SKYRPG8957/Sculith/releases)에서 게임 버전에 맞는
+[릴리스의 Assets](https://github.com/SKYRPG8957/Sculith/releases/latest)에서 게임 버전에 맞는
 `sculith-companion-26.4.jar` 또는 `sculith-companion-26.3.jar`와 `.sha256`을 받으세요.
 체크섬을 확인하고 Fabric Loader 0.20.1 이상과 같은 게임 버전용 Fabric API를 설치한 뒤
 해당 JAR 하나를 Java 클라이언트의 `mods/`에 넣습니다. 서버에서 보내는 팩을 수락하세요.

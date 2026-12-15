@@ -74,6 +74,12 @@ async fn main() {
         .as_deref()
         .and_then(OsStr::to_str)
     {
+        Some("--version" | "-V") => {
+            if writeln!(io::stdout().lock(), "Sculith {CARGO_PKG_VERSION}").is_err() {
+                exit(1);
+            }
+            return;
+        }
         Some("--build-revision") => {
             if writeln!(io::stdout().lock(), "{}", sculith_core::SOURCE_REVISION).is_err() {
                 exit(1);

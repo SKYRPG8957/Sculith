@@ -6,7 +6,7 @@ The base engine includes bows, arrows, shields and zombies. Add pigs or cows wit
 
 ## Installation
 
-1. Use [Windows Alpha 6](https://github.com/SKYRPG8957/Sculith/releases) or a build that reports `Sculith content` with `--check`.
+1. Use [Windows x64](https://github.com/SKYRPG8957/Sculith/releases/latest) or a build that reports `Sculith content` with `--check`.
 2. Stop the server. Back up your worlds, player data, plugins, properties and existing packs together.
 3. Create `packs` next to the executable and copy `sculith-vanilla.scpack` from the same release into it. For a source build, use [the pack from the same checkout](sculith-vanilla.scpack). The path is `packs/sculith-vanilla.scpack` even if your world has a different name.
 4. Set one `vanilla-modules` line in `server.properties`. The default is `auto` when the line is absent.
@@ -49,7 +49,7 @@ The catalogue covers 163 entity types and 1,686 item IDs in the current engine, 
 1. 서버를 멈추고 월드, 플레이어 데이터, 설정, 플러그인과 팩을 함께 백업하세요. 기존 월드는 복사본으로 먼저 시험하세요.
 2. 실행 파일 옆에 `packs` 폴더를 만들고 같은 릴리스의 Assets에서 받은 `sculith-vanilla.scpack`을 넣으세요. 소스에서 빌드했다면 같은 커밋의 [팩 파일](sculith-vanilla.scpack)을 사용하세요. 최종 경로는 `packs/sculith-vanilla.scpack`입니다.
 3. `server.properties`에서 아래 예시 중 하나를 골라 한 줄만 설정하세요.
-4. Windows는 `.\sculith.exe --check`, Linux는 `./sculith --check`로 적용될 항목을 확인하고 서버를 시작하세요. 설정을 바꾸면 재시작해야 합니다. Windows 배포판은 [Alpha 5](https://github.com/SKYRPG8957/Sculith/releases/tag/v0.2.2-alpha.5)부터 이 형식을 지원합니다.
+4. Windows는 `.\sculith.exe --check`, Linux는 `./sculith --check`로 적용될 항목을 확인하고 서버를 시작하세요. 설정을 바꾸면 재시작해야 합니다.
 
 | 원하는 구성 | 설정 |
 | --- | --- |

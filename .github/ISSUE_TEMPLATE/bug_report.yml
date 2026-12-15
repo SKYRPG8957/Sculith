@@ -31,7 +31,7 @@ body:
       description: |
         Run /sculith in-game or .\sculith.exe --build-revision in PowerShell from the server folder. On Linux, run ./sculith --build-revision. If it cannot start, give the release tag or ZIP filename.
         게임에서 /sculith, 서버 폴더의 PowerShell에서 .\sculith.exe --build-revision 으로 확인하세요. 실행할 수 없다면 릴리스 이름이나 ZIP 파일명을 적어 주세요.
-      placeholder: "v0.2.2-alpha.4 / 848aaa3ff0c5"
+      placeholder: "v0.2.3"
     validations:
       required: true
 

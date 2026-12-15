@@ -2,13 +2,13 @@
 
 [English](getting-started.md) · [호환성 표](compatibility.md) · [업데이트와 복구](distribution.md)
 
-[Sculith Windows x64](https://github.com/SKYRPG8957/Sculith/releases)는 **Bedrock 1.26.70과 1.26.63**, **Java 26.4와 26.3** 접속을 지원합니다. 빈 폴더에서 새 월드나 기존 월드의 복사본으로 시작하세요. 지원 범위와 제한은 [호환성 표](compatibility.md)에서 확인할 수 있습니다.
+[Sculith Windows x64](https://github.com/SKYRPG8957/Sculith/releases/latest)는 **Bedrock 1.26.70과 1.26.63**, **Java 26.4와 26.3** 접속을 지원합니다. 빈 폴더에서 새 월드나 기존 월드의 복사본으로 시작하세요. 지원 범위와 제한은 [호환성 표](compatibility.md)에서 확인할 수 있습니다.
 
-두 Bedrock 버전은 같은 포트로 접속합니다. 서버 시작 로그에는 `Bedrock 1.26.70 (protocol 2259)`가 표시됩니다. Alpha 6부터 Java 26.4와 26.3 모두 같은 Java 포트로 직접 접속합니다. Alpha 5에서 Java 26.4를 사용하려면 [프록시 설정](java-version-compatibility.md)을 따르세요.
+두 Bedrock 버전은 같은 포트로 접속합니다. 서버 시작 로그에는 `Bedrock 1.26.70 (protocol 2259)`가 표시됩니다. Java 26.4와 26.3 모두 같은 Java 포트로 직접 접속합니다. Alpha 5에서 Java 26.4를 사용하려면 [프록시 설정](java-version-compatibility.md)을 따르세요.
 
 ## 1. 배포 파일 받기
 
-1. [Windows 배포 페이지](https://github.com/SKYRPG8957/Sculith/releases)에서 **Assets**를 펼칩니다.
+1. [Windows 배포 페이지](https://github.com/SKYRPG8957/Sculith/releases/latest)에서 **Assets**를 펼칩니다.
 2. `sculith-windows-x64-*.zip`과 이름이 같은 `.zip.sha256` 파일을 받습니다. 별도로 보이는 **Source code**는 직접 빌드할 때 쓰는 소스 코드입니다. 이 가이드에서는 Windows 패키지를 사용합니다.
 3. ZIP을 내려받은 폴더에서 PowerShell을 열고 SHA-256 해시를 확인합니다. 출력된 전체 해시를 `.sha256` 파일 내용과 비교합니다.
 
@@ -88,6 +88,25 @@ server-udp-ports=29132:19132
 - `server-udp-ports`는 `포트` 또는 `외부포트:내부포트` 하나를 받습니다. 포트 범위는 지원하지 않습니다. BDS 1.26.63의 `주소:외부포트:내부포트`를 그대로 쓴다면 `server-public-ip`는 비워 두세요.
 - 서버는 설정한 도메인의 IPv4를 60초마다 다시 확인합니다. IPv4가 없거나 여러 개면 새 직접 접속을 보류하고 15초마다 재시도합니다. 이미 연결된 세션은 유지합니다.
 - `--check`로 설정값을 확인한 뒤 외부 네트워크에서 테스트하세요. 공유기 안에서만 실패한다면 공유기의 NAT 루프백 지원 여부를 확인하세요.
+
+### Bedrock 접속이 끊길 때
+
+서버를 중지하고 `server.properties`에 `nethernet-diagnostics=true`를 넣은 뒤 다시 시작하세요.
+문제를 한 번 재현하고 서버 폴더의 `logs/nethernet.log`를 확인하세요. 같은 `session` 번호가 한 번의 접속입니다.
+`ms`는 진단을 시작한 뒤 지난 시간입니다.
+
+| 마지막 기록 | 확인할 내용 |
+| --- | --- |
+| 새 `offer` 없음 | 도메인의 A 레코드와 TCP 포트 전달을 확인하세요. 서버 목록만 새로 고치면 접속 기록이 생기지 않습니다. |
+| `public_dns_unavailable` | 서버 PC에서 `server-public-ip`가 IPv4 하나로 조회되는지 확인하세요. |
+| `answer_ready` 뒤 ICE 연결 실패 | 외부 UDP 포트와 방화벽, 공유기 전달 설정을 확인하세요. |
+| `channel_open kind=Reliable` | 신뢰 채널 하나로 입장할 수 있습니다. `accepted`와 첫 `network_settings`를 확인하세요. |
+| `login_accepted` 또는 `player_registered` | 게임의 월드 로딩 확인 응답은 `client_initialized`로 기록됩니다. 이 단계에서 멈추면 게임 버전과 화면에 표시된 오류를 함께 남겨 주세요. |
+
+진단 파일은 IP, 도메인, 사용자 이름, 인증 정보, 패킷 본문을 기록하지 않습니다.
+문제를 공유할 때는 해당 세션의 줄만 전달하세요. 일반 서버 로그와 `nethernet-key.der`는 제외하세요.
+진단 파일은 재시작하거나 4 MiB에 도달하면 `logs/nethernet.previous.log`로 교체되며 직전 파일 하나를 보관합니다.
+`dropped`는 기록하지 못한 줄 수입니다. 검사가 끝나면 설정을 `false`로 되돌리고 다시 시작하세요.
 
 ## 4. 5분 정도 함께 확인해 보기
 
