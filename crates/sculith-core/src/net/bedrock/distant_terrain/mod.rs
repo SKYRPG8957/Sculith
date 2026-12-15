@@ -20,7 +20,7 @@ use self::{
 };
 use super::BedrockClient;
 use crate::{
-    entity::player::Player,
+    entity::{EntityBase, player::Player},
     net::ClientPlatform,
     server::Server,
     world::chunker::{bedrock_view_is_current, get_view_distance},
@@ -303,6 +303,7 @@ struct Presented {
     client: Weak<BedrockClient>,
     epoch: u32,
     tiles: Tiles,
+    focus: Option<Grid>,
 }
 
 impl Presented {
@@ -325,6 +326,7 @@ impl Presented {
         if !current() {
             return;
         }
+        self.focus = Some(view.focus);
         let mut actions = Vec::new();
         for (&k, &old) in &self.tiles {
             if self.epoch != epoch || wanted.get(&k).is_none_or(|s| s.material != old.material) {
@@ -426,7 +428,13 @@ fn update(
                 Some(2) => 20,
                 _ => 32,
             };
-            let view = View::from_chunk_view(chunks, get_view_distance(player), budget);
+            let previous = shown
+                .get(&client.id)
+                .filter(|old| old.epoch == epoch)
+                .and_then(|old| old.focus);
+            let pos = player.get_entity().block_pos.load().0;
+            let view = View::from_chunk_view(chunks, get_view_distance(player), budget)
+                .at_block(pos.x, pos.z, previous);
             views.insert(view);
             clients.push((player, client, epoch, view));
         }

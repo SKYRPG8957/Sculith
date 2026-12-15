@@ -13,6 +13,7 @@ use std::{
 pub(super) struct View {
     pub center: Grid,
     pub radius: NonZero<u8>,
+    pub(super) focus: Grid,
     full_chunk_radius: NonZero<u8>,
     pub budget: usize,
 }
@@ -80,10 +81,26 @@ impl View {
     ) -> Self {
         Self {
             center: (chunks.center.x, chunks.center.y),
+            focus: (chunks.center.x * 16 + 8, chunks.center.y * 16 + 8),
             radius,
             full_chunk_radius: chunks.view_distance,
             budget,
         }
+    }
+
+    pub(super) fn at_block(mut self, x: i32, z: i32, previous: Option<Grid>) -> Self {
+        // Keep the same horizon across publisher boundaries. A two-block
+        // margin on each side of the midpoint also prevents jitter where
+        // the half-chunk samples meet. Never move the full-detail mask.
+        let axis = |block: i32, last: Option<i32>| {
+            last.filter(|old| block.abs_diff(*old) < 6)
+                .unwrap_or_else(|| block.saturating_add(4).div_euclid(8) * 8)
+        };
+        self.focus = (
+            axis(x, previous.map(|p| p.0)),
+            axis(z, previous.map(|p| p.1)),
+        );
+        self
     }
 
     pub(super) const fn chunk_view(self) -> Cylindrical {
@@ -106,6 +123,7 @@ impl View {
     pub fn select(self, rows: &Atlas) -> BTreeMap<Tile, Surface> {
         let near = self.chunk_view();
         let radius = std::num::NonZeroI32::from(self.radius).get();
+        let focus = (self.focus.0.div_euclid(16), self.focus.1.div_euclid(16));
         let mut choices = Vec::new();
         let mut far_footprints = HashSet::new();
         let reach = radius * 4 + 2;
@@ -116,7 +134,7 @@ impl View {
             let px = x.div_euclid(2) * 2;
             let pz = z.div_euclid(2) * 2;
             // A parent and all four children use the same distance at tier boundaries.
-            let d = (self.center.0 - px).abs().max((self.center.1 - pz).abs());
+            let d = (focus.0 - px).abs().max((focus.1 - pz).abs());
             if d > 4 * radius
                 || crate::world::chunker::bedrock_column_in_view(near, Vector2::new(x, z))
             {
@@ -216,24 +234,36 @@ impl View {
         if choices.len() <= self.budget {
             return choices.into_iter().collect();
         }
-        // Rank the tile centers against the circular full-detail boundary.
-        // Sorting by distance to the parent grid corner breaks ties along long
-        // rows of tiles and can spend almost the whole budget on one side.
+        let radius = i64::from(self.full_chunk_radius.get());
+        let edge = ((radius + 1) * 16).pow(2);
         let rank = |tile: Tile| {
-            let offset = |x: i32, center: i32| {
-                i64::from(x) + i64::from(tile.width) / 2 - (i64::from(center) * 16 + 8)
+            let axis = |x: i32, focus: i32| {
+                let delta = i64::from(x) + i64::from(tile.width) / 2 - i64::from(focus);
+                // At a boundary either adjacent chunk can be the publisher
+                // center. Prefer tiles clear of both circles when available.
+                let near = (i64::from(x.div_euclid(16)) * 16 + 8 - i64::from(focus)).abs() / 16;
+                (delta, near)
             };
-            let dx = offset(tile.x, self.center.0);
-            let dz = offset(tile.z, self.center.1);
-            (dx * dx + dz * dz, tile)
+            let (dx, cx) = axis(tile.x, self.focus.0);
+            let (dz, cz) = axis(tile.z, self.focus.1);
+            let distance = dx * dx + dz * dz;
+            let unstable = cx * cx + cz * cz <= radius * radius;
+            // At most one chunk of preference. Sparse terrain directly
+            // outside the real mask is still eligible if there is no substitute.
+            let priority = if unstable {
+                distance.max(edge)
+            } else {
+                distance
+            };
+            (priority, distance, tile)
         };
         // Reserve a visible sample in each quadrant at each available scale.
         // A continuous near ring must not crowd every distant tile off the client.
         let mut coverage = [None; 12];
         for &(tile, surface) in &choices {
             let tier = tile.width.trailing_zeros() as usize - 3;
-            let east = usize::from(tile.x.div_euclid(16) >= self.center.0);
-            let south = usize::from(tile.z.div_euclid(16) >= self.center.1);
+            let east = usize::from(tile.x + i32::from(tile.width) / 2 >= self.focus.0);
+            let south = usize::from(tile.z + i32::from(tile.width) / 2 >= self.focus.1);
             let entry = &mut coverage[4 * tier + 2 * east + south];
             if entry.is_none_or(|(t, _)| rank(tile) < rank(t)) {
                 *entry = Some((tile, surface));
@@ -258,6 +288,13 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const RADIUS_16: NonZero<u8> = NonZero::<u8>::MIN.saturating_add(15);
+
+    fn centered(x: i32, budget: usize) -> View {
+        let chunks = Cylindrical::new(Vector2::new(x, 0), RADIUS_16);
+        View::from_chunk_view(chunks, RADIUS_16, budget)
+    }
 
     #[test]
     fn dense_and_sparse_atlas_queries_agree_on_the_bounded_square() {
@@ -309,12 +346,7 @@ mod tests {
         let rows: Atlas = (-64..=64)
             .flat_map(|x| (-64..=64).map(move |z| ((x, z), [surface; 5])))
             .collect();
-        let view = View {
-            center: (0, 0),
-            radius: NonZero::new(16).unwrap(),
-            full_chunk_radius: NonZero::new(16).unwrap(),
-            budget: 12,
-        };
+        let view = centered(0, 12);
         let tiles = view.select(&rows);
         let areas: std::collections::BTreeSet<_> = tiles
             .keys()
@@ -334,6 +366,7 @@ mod tests {
             .collect();
         let view = View {
             center: (8, 0),
+            focus: (136, 8),
             radius: NonZero::new(3).unwrap(),
             full_chunk_radius: NonZero::new(7).unwrap(),
             budget: 12,
@@ -361,12 +394,7 @@ mod tests {
             ((0, 1), [high; 5]),
             ((1, 1), [high, high, high, None, None]),
         ]);
-        let view = View {
-            center: (55, 0),
-            radius: NonZero::new(16).unwrap(),
-            full_chunk_radius: NonZero::new(16).unwrap(),
-            budget: 32,
-        };
+        let view = centered(55, 32);
         let tiles = view.select(&rows);
         assert_eq!(tiles.len(), 6);
         assert!(tiles.keys().all(|tile| tile.width < 32));
@@ -401,12 +429,7 @@ mod tests {
         let rows: Atlas = (-50..=50)
             .flat_map(|x| (-50..=50).map(move |z| ((x, z), flat)))
             .collect();
-        let view = View {
-            center: (0, 0),
-            radius: NonZero::new(16).unwrap(),
-            full_chunk_radius: NonZero::new(16).unwrap(),
-            budget: 32,
-        };
+        let view = centered(0, 32);
         let mut quadrants = [0; 4];
         for tile in view.select(&rows).keys().filter(|t| t.width == 8) {
             let sector = 2 * usize::from(tile.x >= 8) + usize::from(tile.z >= 8);
@@ -422,20 +445,14 @@ mod tests {
         let water = Some(Surface { y: 63, material: 5 });
         let cliff = Some(Surface { y: 70, material: 1 });
         let mut rows = Atlas::from([
-            ((0, 0), [water, grass, grass, grass, grass]),
             ((1, 0), [grass; 5]),
             ((0, 1), [grass; 5]),
             ((1, 1), [grass; 5]),
         ]);
         for detail in [water, cliff, None] {
-            rows.get_mut(&(0, 0)).unwrap()[0] = detail;
+            rows.insert((0, 0), [detail, grass, grass, grass, grass]);
             for distance in [32, 50] {
-                let view = View {
-                    center: (distance, 0),
-                    radius: NonZero::new(16).unwrap(),
-                    full_chunk_radius: NonZero::new(16).unwrap(),
-                    budget: 12,
-                };
+                let view = centered(distance, 12);
                 let tiles = view.select(&rows);
                 let corner = Tile {
                     x: 0,
@@ -461,12 +478,7 @@ mod tests {
             ((-2, -1), [grass; 5]),
             ((-1, -1), [grass; 5]),
         ]);
-        let view = View {
-            center: (48, 0),
-            radius: NonZero::new(16).unwrap(),
-            full_chunk_radius: NonZero::new(16).unwrap(),
-            budget: 12,
-        };
+        let view = centered(48, 12);
         let tiles = view.select(&rows);
         assert_eq!(tiles.len(), 4);
         assert_eq!(
@@ -490,15 +502,7 @@ mod tests {
             ((0, 1), [surface; 5]),
             ((1, 1), [surface; 5]),
         ]);
-        let select = |rows: &Atlas, x, budget| {
-            View {
-                center: (x, 0),
-                radius: NonZero::new(16).unwrap(),
-                full_chunk_radius: NonZero::new(16).unwrap(),
-                budget,
-            }
-            .select(rows)
-        };
+        let select = |rows: &Atlas, x, budget| centered(x, budget).select(rows);
         assert!(select(&rows, 0, 32).is_empty());
         assert_eq!(
             select(&rows, 23, 4)
