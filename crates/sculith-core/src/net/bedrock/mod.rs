@@ -2661,6 +2661,99 @@ mod tests {
     use sculith_protocol::bedrock::client::biome_definition_list::CBiomeDefinitionList;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn pairing_releases_equipment_before_sending_a_consistent_snapshot()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::plugin::{BoxFuture, EventHandler, EventPriority};
+        use sculith_data::{
+            data_component_impl::EquipmentSlot, entity::EntityType, item::Item,
+            item_stack::ItemStack,
+        };
+        use sculith_inventory::entity_equipment::EntityEquipment;
+        use sculith_util::math::vector3::Vector3;
+
+        struct Unequip(Arc<std::sync::Mutex<EntityEquipment>>);
+        impl EventHandler<PacketSentEvent> for Unequip {
+            fn handle_blocking<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a mut PacketSentEvent,
+            ) -> BoxFuture<'a, ()> {
+                Box::pin(async move {
+                    // A second observer or a plugin must be able to read the slots
+                    // even while the first observer's hand packet is being sent.
+                    if event.packet_id == sculith_data::bedrock_packet::MOB_EQUIPMENT
+                        && let Ok(mut slots) = self.0.try_lock()
+                    {
+                        slots.equipment.clear();
+                    }
+                })
+            }
+        }
+
+        let root = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&root).await;
+        client.set_player(player.clone());
+        let actor = crate::entity::r#type::from_type(
+            &EntityType::ZOMBIE,
+            Vector3::new(6.0, 64.0, 0.0),
+            &world,
+            uuid::Uuid::new_v4(),
+        );
+        world.entity_tracker.add_entity(&actor, &world);
+        let tracker = world
+            .entity_tracker
+            .get_tracked_entity(actor.get_entity().entity_id)
+            .ok_or("missing tracker")?;
+        let living = actor.get_living_entity().ok_or("missing living entity")?;
+        let main = ItemStack::new(1, &Item::SNOWBALL);
+        let off = ItemStack::new(1, &Item::STICK);
+        {
+            let mut slots = living
+                .entity_equipment
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            slots.put(&EquipmentSlot::MAIN_HAND, main.clone());
+            slots.put(&EquipmentSlot::OFF_HAND, off.clone());
+            slots.put(
+                &EquipmentSlot::HEAD,
+                ItemStack::new(1, &Item::DIAMOND_HELMET),
+            )
+        };
+        let legacy = !client.uses_26_70_layout();
+        let expected = [
+            client.serialize_packet(&living.bedrock_hand_equipment(&main, 0, legacy))?,
+            client.serialize_packet(&living.bedrock_hand_equipment(&off, 119, legacy))?,
+            client.serialize_packet(&living.bedrock_armor_packet(&[], legacy))?,
+        ];
+        let mut queue = client
+            .outgoing_packet_queue_recv
+            .lock()
+            .await
+            .take()
+            .ok_or("missing queue")?;
+        while queue.try_recv().is_ok() {}
+        server.plugin_manager.register(
+            Arc::new(Unequip(living.entity_equipment.clone())),
+            EventPriority::Normal,
+            true,
+        );
+        tracker.add_pairing(&player);
+        let packets: Vec<_> = std::iter::from_fn(|| queue.try_recv().ok())
+            .map(|packet| packet.data)
+            .filter(|data| expected.contains(data))
+            .collect();
+        assert_eq!(packets, expected);
+        assert!(
+            living
+                .entity_equipment
+                .try_lock()
+                .is_ok_and(|slots| slots.equipment.is_empty())
+        );
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn broadcasts_follow_the_receiving_players_packet_handlers()
     -> Result<(), Box<dyn std::error::Error>> {
         use crate::plugin::{BoxFuture, EventHandler, EventPriority};

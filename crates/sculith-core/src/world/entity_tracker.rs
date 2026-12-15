@@ -1527,6 +1527,73 @@ impl TrackedEntity {
         self.finish_pairing(player, None);
     }
 
+    fn send_pairing_equipment(&self, living: &LivingEntity, client: &ClientPlatform) {
+        use sculith_protocol::bedrock::{
+            client::CMobArmorEquipment, server::inventory_transaction::WINDOW_ID_OFF_HAND,
+        };
+
+        // The viewer is already tracked, so a missed initial update won't be
+        // retried. Release the slots before encoding or invoking packet hooks.
+        let mut slots = living.snapshot_equipped_stacks();
+        slots.retain(|(_, stack)| !stack.is_empty());
+        if slots.is_empty() {
+            return;
+        }
+        match client {
+            ClientPlatform::Java(client) => {
+                let equipment = slots
+                    .into_iter()
+                    .map(|(slot, stack)| (slot.discriminant(), ItemStackSerializer::from(stack)))
+                    .collect();
+                let packet = CSetEquipment::new(self.entity_id.into(), equipment);
+                if let Ok(data) = client.serialize_packet(&packet) {
+                    client.try_enqueue_packet(data);
+                }
+            }
+            ClientPlatform::Bedrock(client) => {
+                let stack_at = |slot: &EquipmentSlot| {
+                    slots
+                        .iter()
+                        .find(|(s, _)| s == slot)
+                        .map(|(_, stack)| stack)
+                };
+                for (slot, window) in [
+                    (EquipmentSlot::MAIN_HAND, 0),
+                    (EquipmentSlot::OFF_HAND, WINDOW_ID_OFF_HAND as u8),
+                ] {
+                    if let Some(stack) = stack_at(&slot) {
+                        let packet = living.bedrock_hand_equipment(
+                            stack,
+                            window,
+                            !client.uses_26_70_layout(),
+                        );
+                        if let Ok(data) = client.serialize_packet(&packet) {
+                            client.try_enqueue_packet(data);
+                        }
+                    }
+                }
+                if slots.iter().any(|(slot, _)| slot.is_armor_slot()) {
+                    let descriptor = |slot| {
+                        stack_at(&slot)
+                            .map(|stack| client.inventory_stack(stack))
+                            .unwrap_or_default()
+                    };
+                    let armor = CMobArmorEquipment {
+                        target_runtime_id: (self.entity_id as u64).into(),
+                        head: descriptor(EquipmentSlot::HEAD),
+                        chest: descriptor(EquipmentSlot::CHEST),
+                        legs: descriptor(EquipmentSlot::LEGS),
+                        feet: descriptor(EquipmentSlot::FEET),
+                        body: descriptor(EquipmentSlot::BODY),
+                    };
+                    if let Ok(data) = client.serialize_packet(&armor) {
+                        client.try_enqueue_packet(data);
+                    }
+                }
+            }
+        }
+    }
+
     #[allow(clippy::too_many_lines)]
     fn finish_pairing(
         &self,
@@ -1614,106 +1681,8 @@ impl TrackedEntity {
             // The Bedrock AddPlayer path already queues hands and armor.
             let equipment_in_player_spawn = target_player.is_some()
                 && matches!(player.client.as_ref(), ClientPlatform::Bedrock(_));
-            if !equipment_in_player_spawn
-                && let Ok(equipment_guard) = living.entity_equipment.try_lock()
-            {
-                let mut equipment_list = Vec::new();
-                for (slot, item_stack) in &equipment_guard.equipment {
-                    if !item_stack.is_empty() {
-                        equipment_list.push((slot.discriminant(), item_stack.clone()));
-                    }
-                }
-                if !equipment_list.is_empty() {
-                    match player.client.as_ref() {
-                        ClientPlatform::Java(client) => {
-                            let equipment: Vec<(i8, ItemStackSerializer)> = equipment_list
-                                .iter()
-                                .map(|(slot, stack)| {
-                                    (*slot, ItemStackSerializer::from(stack.clone()))
-                                })
-                                .collect();
-                            let packet = CSetEquipment::new(self.entity_id.into(), equipment);
-                            if let Ok(data) = client.serialize_packet(&packet) {
-                                client.try_enqueue_packet(data);
-                            }
-                        }
-                        ClientPlatform::Bedrock(client) => {
-                            use sculith_protocol::bedrock::{
-                                client::{
-                                    mob_armor_equipment::CMobArmorEquipment,
-                                    mob_equipment::CMobEquipment,
-                                },
-                                network_item::NetworkItemStackDescriptor,
-                            };
-
-                            if let Some(main_hand) =
-                                equipment_guard.equipment.get(&EquipmentSlot::MAIN_HAND)
-                                && !main_hand.is_empty()
-                            {
-                                let pkt = CMobEquipment {
-                                    target_runtime_id: (self.entity_id as u64).into(),
-                                    item: client.inventory_stack(main_hand),
-                                    slot: 0,
-                                    selected_slot: 0,
-                                    container_id: 0,
-                                };
-                                if let Ok(data) = client.serialize_packet(&pkt) {
-                                    client.try_enqueue_packet(data);
-                                }
-                            }
-                            if let Some(off_hand) =
-                                equipment_guard.equipment.get(&EquipmentSlot::OFF_HAND)
-                                && !off_hand.is_empty()
-                            {
-                                let pkt = CMobEquipment {
-                                    target_runtime_id: (self.entity_id as u64).into(),
-                                    item: client.inventory_stack(off_hand),
-                                    slot: 0,
-                                    selected_slot: 0,
-                                    container_id: 119,
-                                };
-                                if let Ok(data) = client.serialize_packet(&pkt) {
-                                    client.try_enqueue_packet(data);
-                                }
-                            }
-                            let get_desc = |slot: &EquipmentSlot| {
-                                equipment_guard
-                                    .equipment
-                                    .get(slot)
-                                    .map_or_else(NetworkItemStackDescriptor::default, |stack| {
-                                        client.inventory_stack(stack)
-                                    })
-                            };
-                            let has_armor = [
-                                &EquipmentSlot::HEAD,
-                                &EquipmentSlot::CHEST,
-                                &EquipmentSlot::LEGS,
-                                &EquipmentSlot::FEET,
-                                &EquipmentSlot::BODY,
-                            ]
-                            .into_iter()
-                            .any(|s| {
-                                equipment_guard
-                                    .equipment
-                                    .get(s)
-                                    .is_some_and(|stack| !stack.is_empty())
-                            });
-                            if has_armor {
-                                let armor = CMobArmorEquipment {
-                                    target_runtime_id: (self.entity_id as u64).into(),
-                                    head: get_desc(&EquipmentSlot::HEAD),
-                                    chest: get_desc(&EquipmentSlot::CHEST),
-                                    legs: get_desc(&EquipmentSlot::LEGS),
-                                    feet: get_desc(&EquipmentSlot::FEET),
-                                    body: get_desc(&EquipmentSlot::BODY),
-                                };
-                                if let Ok(data) = client.serialize_packet(&armor) {
-                                    client.try_enqueue_packet(data);
-                                }
-                            }
-                        }
-                    }
-                }
+            if !equipment_in_player_spawn {
+                self.send_pairing_equipment(living, player.client.as_ref());
             }
 
             if let Ok(effects_guard) = living.active_effects.try_lock() {

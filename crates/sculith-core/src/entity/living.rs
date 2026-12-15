@@ -961,7 +961,7 @@ impl LivingEntity {
         self.apply_and_send_equipment_attribute_modifiers(&self.snapshot_equipped_stacks());
     }
 
-    fn snapshot_equipped_stacks(&self) -> Vec<(EquipmentSlot, ItemStack)> {
+    pub(crate) fn snapshot_equipped_stacks(&self) -> Vec<(EquipmentSlot, ItemStack)> {
         let guard = self
             .entity_equipment
             .lock()
