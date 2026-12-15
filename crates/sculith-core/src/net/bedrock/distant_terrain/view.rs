@@ -234,7 +234,7 @@ impl View {
         if choices.len() <= self.budget {
             return choices.into_iter().collect();
         }
-        let radius = i64::from(self.full_chunk_radius.get());
+        let radius = std::num::NonZeroI64::from(self.full_chunk_radius).get();
         let edge = ((radius + 1) * 16).pow(2);
         let rank = |tile: Tile| {
             let axis = |x: i32, focus: i32| {
