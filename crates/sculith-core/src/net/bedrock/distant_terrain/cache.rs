@@ -187,7 +187,7 @@ impl CachedTerrainSnapshot {
     }
 }
 
-pub(crate) struct DistantTerrainCache {
+pub struct DistantTerrainCache {
     worlds: ArcSwap<HashMap<Uuid, CachedTerrainSnapshot>>,
     warm: ArcSwap<HashMap<Uuid, AtlasSnapshot>>,
     warmer: Arc<Semaphore>,
@@ -289,7 +289,7 @@ mod tests {
     }
 
     #[test]
-    fn expired_warm_rows_are_not_available_even_from_an_older_handle() {
+    fn expired_warm_rows_are_not_available_even_from_an_older_handle() -> Result<(), &'static str> {
         let cache = DistantTerrainCache::default();
         let world = Uuid::from_u128(2);
         let old = AtlasSnapshot {
@@ -297,7 +297,9 @@ mod tests {
                 (0, 0),
                 [Some(Surface { y: 55, material: 3 }); 5],
             )])),
-            published: Instant::now() - WARM_TTL,
+            published: Instant::now()
+                .checked_sub(WARM_TTL)
+                .ok_or("monotonic clock cannot represent an expired sample")?,
         };
         cache
             .warm
@@ -311,6 +313,7 @@ mod tests {
             .sample(0, 0),
             None
         );
+        Ok(())
     }
 
     #[test]

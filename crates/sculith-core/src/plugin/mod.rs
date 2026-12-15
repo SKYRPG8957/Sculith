@@ -223,7 +223,7 @@ struct LoadedPlugin {
 }
 
 /// Candidate that has passed the same loader and policy preflight used by
-/// explicit loads, but hasn't run its host-context on_load hook yet.
+/// explicit loads, but hasn't run its host-context `on_load` hook yet.
 struct PreparedPlugin {
     instance: Arc<dyn Plugin>,
     metadata: PluginMetadata,

@@ -140,71 +140,77 @@ impl View {
                     ));
                 }
             } else if far_footprints.insert((px, pz)) {
-                let children = [(px, pz), (px + 1, pz), (px, pz + 1), (px + 1, pz + 1)];
-                let eligible = |(cx, cz): Grid| {
-                    cx.unsigned_abs() <= 1_875_000
-                        && cz.unsigned_abs() <= 1_875_000
-                        && !crate::world::chunker::bedrock_column_in_view(
-                            near,
-                            Vector2::new(cx, cz),
-                        )
-                };
-                let summaries =
-                    children.map(|coord| eligible(coord).then(|| rows.get(&coord)).flatten());
-                // Replace the children only if the entire eligible footprint is
-                // represented and a single surface won't bridge a deep gap.
-                if let Some(surface) = coarse(summaries).filter(|surface| {
-                    summaries.iter().flatten().all(|summary| {
-                        summary[..4]
-                            .iter()
-                            .flatten()
-                            .all(|child| child.y.abs_diff(surface.y) <= 8)
-                    })
-                }) {
+                Self::add_far_footprint(rows, near, (px, pz), d, &mut choices);
+            }
+        }
+        self.limit_tiles(choices)
+    }
+
+    fn add_far_footprint(
+        rows: &Atlas,
+        near: Cylindrical,
+        (px, pz): Grid,
+        d: i32,
+        choices: &mut Vec<(i32, Tile, Surface)>,
+    ) {
+        let children = [(px, pz), (px + 1, pz), (px, pz + 1), (px + 1, pz + 1)];
+        let eligible = |(cx, cz): Grid| {
+            cx.unsigned_abs() <= 1_875_000
+                && cz.unsigned_abs() <= 1_875_000
+                && !crate::world::chunker::bedrock_column_in_view(near, Vector2::new(cx, cz))
+        };
+        let summaries = children.map(|coord| eligible(coord).then(|| rows.get(&coord)).flatten());
+        // Replace the children only if the entire eligible footprint is
+        // represented and a single surface won't bridge a deep gap.
+        if let Some(surface) = coarse(summaries).filter(|surface| {
+            summaries.iter().flatten().all(|summary| {
+                summary[..4]
+                    .iter()
+                    .flatten()
+                    .all(|child| child.y.abs_diff(surface.y) <= 8)
+            })
+        }) {
+            choices.push((
+                d,
+                Tile {
+                    x: px * 16,
+                    z: pz * 16,
+                    width: 32,
+                },
+                surface,
+            ));
+        } else {
+            // Render the known eligible children without fabricating
+            // coverage across missing, steep, or full-detail terrain.
+            for ((cx, cz), summary) in children.into_iter().zip(summaries) {
+                let Some(cells) = summary else { continue };
+                if let Some(surface) = cells[4] {
                     choices.push((
                         d,
                         Tile {
-                            x: px * 16,
-                            z: pz * 16,
-                            width: 32,
+                            x: cx * 16,
+                            z: cz * 16,
+                            width: 16,
                         },
                         surface,
                     ));
                 } else {
-                    // Render the known eligible children without fabricating
-                    // coverage across missing, steep, or full-detail terrain.
-                    for ((cx, cz), summary) in children.into_iter().zip(summaries) {
-                        let Some(cells) = summary else { continue };
-                        if let Some(surface) = cells[4] {
+                    for (i, &surface) in cells[..4].iter().enumerate() {
+                        if let Some(surface) = surface {
                             choices.push((
                                 d,
                                 Tile {
-                                    x: cx * 16,
-                                    z: cz * 16,
-                                    width: 16,
+                                    x: cx * 16 + (i as i32 % 2) * 8,
+                                    z: cz * 16 + (i as i32 / 2) * 8,
+                                    width: 8,
                                 },
                                 surface,
                             ));
-                        } else {
-                            for (i, &surface) in cells[..4].iter().enumerate() {
-                                if let Some(surface) = surface {
-                                    choices.push((
-                                        d,
-                                        Tile {
-                                            x: cx * 16 + (i as i32 % 2) * 8,
-                                            z: cz * 16 + (i as i32 / 2) * 8,
-                                            width: 8,
-                                        },
-                                        surface,
-                                    ));
-                                }
-                            }
                         }
                     }
                 }
             }
         }
-        self.limit_tiles(choices)
     }
 
     fn limit_tiles(self, mut choices: Vec<(i32, Tile, Surface)>) -> BTreeMap<Tile, Surface> {

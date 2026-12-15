@@ -565,7 +565,8 @@ impl Server {
             enchantment_manager: Arc::new(enchantment::EnchantmentManager::new()),
             map_id: level_info.load().map_id.into(),
             worlds: ArcSwap::from_pointee(vec![]),
-            distant_terrain_cache: Default::default(),
+            distant_terrain_cache:
+                crate::net::bedrock::distant_terrain::DistantTerrainCache::default(),
             dimensions,
             command_dispatcher,
             tag_completions: tag_completions::TagCompletions::default(),

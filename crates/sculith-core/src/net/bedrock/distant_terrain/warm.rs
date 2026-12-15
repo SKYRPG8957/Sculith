@@ -59,7 +59,7 @@ fn available(server: &Server, world: &World) -> bool {
             .any(|active| active.uuid == world.uuid)
 }
 
-pub(crate) async fn warm_world(
+pub async fn warm_world(
     world: &World,
     block_x: i32,
     block_z: i32,

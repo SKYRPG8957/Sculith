@@ -158,8 +158,10 @@ pub enum HostObservation {
     },
 }
 
-/// Worker-owned simulation + durable outbox. A tick consumes an immutable
-/// terrain frame and makes at most one atomic checkpoint per batch. Never
+/// Worker-owned simulation with a durable outbox.
+///
+/// A tick consumes an immutable terrain frame and makes at most one atomic
+/// checkpoint per batch. Never
 /// put this worker or its synchronous storage operations on a live world tick.
 pub struct ScheduledTransport {
     world: Uuid,
