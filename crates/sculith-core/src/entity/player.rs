@@ -46,7 +46,6 @@ use sculith_data::fluid::Fluid;
 use sculith_inventory::Inventory;
 use sculith_inventory::player::ender_chest_inventory::EnderChestInventory;
 use sculith_protocol::RawPacket;
-use sculith_protocol::bedrock::client::play_status::CPlayStatus;
 use sculith_protocol::bedrock::client::set_time::CSetTime;
 use sculith_protocol::bedrock::client::set_title::{CSetTitle, TitleType as BedrockTitleType};
 use sculith_protocol::bedrock::client::update_abilities::{Ability, CUpdateAbilities};
@@ -4226,12 +4225,8 @@ impl Player {
         if !bedrock_client.try_ack_dimension_change(self.entity_id()) {
             return;
         }
-        let Ok(data) = bedrock_client.serialize_packet(&CPlayStatus::PlayerSpawn) else {
-            // Encoder busy -> a later tick tries again
-            return;
-        };
-        if !bedrock_client.try_enqueue_packet_data(data) {
-            // Dropped -> a later tick tries again
+        if !bedrock_client.try_enqueue_spawn_status() {
+            // A later tick can retry without claiming the spawn latch.
             return;
         }
         self.bedrock_spawned.store(true, Ordering::SeqCst);

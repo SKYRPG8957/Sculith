@@ -94,7 +94,8 @@ Read `logs/nethernet.log` in the server folder. Each attempt has a `session` num
 | `public_dns_unavailable` | Verify that the server resolves `server-public-ip` to one IPv4 address. |
 | `answer_ready` followed by ICE failure | Check the UDP destination, firewall and port forwarding. |
 | `channel_open kind=Reliable` | One reliable channel is enough. Look for `accepted` and `network_settings`. |
-| `login_accepted` or `player_registered` | The client confirms world initialization with `client_initialized`. Record the game version and on-screen error if loading stops here. |
+| `login_accepted` or `player_registered` | The server records `spawn_queued` after queuing the first terrain and the spawn packet. If this takes a long time, check chunk preparation and the outgoing queue. |
+| `spawn_queued` | The client confirms world loading with `client_initialized`. If `timeout reason=idle` comes first, record the time between events in this session and the game version. |
 
 Share only the relevant session lines. The diagnostics omit addresses, names, credentials and packet contents.
 Keep the regular server log and `nethernet-key.der` private. Restarting or reaching 4 MiB rotates the log to

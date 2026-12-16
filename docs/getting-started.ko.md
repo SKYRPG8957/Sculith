@@ -101,7 +101,8 @@ server-udp-ports=29132:19132
 | `public_dns_unavailable` | 서버 PC에서 `server-public-ip`가 IPv4 하나로 조회되는지 확인하세요. |
 | `answer_ready` 뒤 ICE 연결 실패 | 외부 UDP 포트와 방화벽, 공유기 전달 설정을 확인하세요. |
 | `channel_open kind=Reliable` | 신뢰 채널 하나로 입장할 수 있습니다. `accepted`와 첫 `network_settings`를 확인하세요. |
-| `login_accepted` 또는 `player_registered` | 게임의 월드 로딩 확인 응답은 `client_initialized`로 기록됩니다. 이 단계에서 멈추면 게임 버전과 화면에 표시된 오류를 함께 남겨 주세요. |
+| `login_accepted` 또는 `player_registered` | 첫 지형 전송이 진행되면 서버가 입장 패킷을 대기열에 넣고 `spawn_queued`를 기록합니다. 이 기록이 늦으면 청크 준비 시간과 전송 대기량을 확인하세요. |
+| `spawn_queued` | 클라이언트가 월드 로딩을 확인하면 `client_initialized`가 찍힙니다. 그 전에 `timeout reason=idle`이 나오면 같은 세션의 경과 시간과 게임 버전을 확인하세요. |
 
 진단 파일은 IP, 도메인, 사용자 이름, 인증 정보, 패킷 본문을 기록하지 않습니다.
 문제를 공유할 때는 해당 세션의 줄만 전달하세요. 일반 서버 로그와 `nethernet-key.der`는 제외하세요.

@@ -873,20 +873,50 @@ impl BedrockClient {
         Ok(true)
     }
 
+    pub(crate) fn try_enqueue_spawn_status(&self) -> bool {
+        use sculith_protocol::bedrock::client::play_status::CPlayStatus;
+        let Ok(data) = self.serialize_packet(&CPlayStatus::PlayerSpawn) else {
+            return false;
+        };
+        if !self.try_enqueue_packet_data(data) {
+            return false;
+        }
+        self.session.stage("spawn_queued");
+        true
+    }
+
+    fn idle_timeout_reached(&self, idle: Duration) -> bool {
+        if idle <= Duration::from_secs(10) {
+            return false;
+        }
+        // While downloading, the client may stay silent until a reliable chunk arrives.
+        if idle < Duration::from_secs(60)
+            && !self
+                .streaming_packs
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_empty()
+        {
+            return false;
+        }
+        // A newly admitted player is waiting for the roster, terrain and PlayerSpawn
+        // on the same ordered stream. Local initialization ends this grace period
+        // permanently, even on later world changes. Only inbound data resets idle.
+        let loading = idle < Duration::from_secs(30)
+            && self.initial_spawn_started.load(Ordering::Acquire)
+            && self.player.load().is_some()
+            && self
+                .activity
+                .join_forms
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .is_some();
+        !loading
+    }
+
     async fn tick_connection(&self) -> bool {
-        use std::time::Duration;
-        let idle = self.activity.last_seen.load().elapsed();
-        if idle > Duration::from_secs(10) {
-            // A downloading client may stay silent until its full reliable chunk arrives.
-            if idle < Duration::from_secs(60)
-                && !self
-                    .streaming_packs
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .is_empty()
-            {
-                return true;
-            }
+        let seen = self.activity.last_seen.load();
+        if self.idle_timeout_reached(seen.elapsed()) && self.activity.last_seen.load() == seen {
             self.session.stage("timeout reason=idle");
             debug!("Bedrock client {} timed out", self.address);
             self.close().await;
@@ -3227,6 +3257,35 @@ mod tests {
         );
         world.players.store(Arc::default());
         client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn initial_load_grace_ends_on_first_valid_spawn_ack() -> std::io::Result<()> {
+        use sculith_protocol::codec::var_ulong::VarULong;
+        let folder = tempfile::tempdir()?;
+        let (_server, world, player, client) = play_input_session(&folder).await;
+        let quiet = Duration::from_secs(11);
+        assert!(!client.idle_timeout_reached(Duration::from_secs(10)));
+        assert!(client.idle_timeout_reached(quiet));
+        client.initial_spawn_started.store(true, Ordering::Release);
+        assert!(client.idle_timeout_reached(quiet));
+        client.set_player(player.clone());
+        assert!(!client.idle_timeout_reached(quiet));
+        assert!(client.idle_timeout_reached(Duration::from_secs(30)));
+        let initialized = SSetLocalPlayerAsInitialized {
+            player_id: VarULong(player.entity_id() as u64),
+        };
+        // A premature ack must not end the grace period.
+        client.handle_set_local_player_as_initialized(&player, &initialized);
+        assert!(!client.idle_timeout_reached(quiet));
+        player.bedrock_spawned.store(true, Ordering::Release);
+        client.handle_set_local_player_as_initialized(&player, &initialized);
+        assert!(client.idle_timeout_reached(quiet));
+        player.bedrock_spawned.store(false, Ordering::Release);
+        assert!(client.idle_timeout_reached(quiet));
+        client.clear_player();
         world.level.shutdown().await;
         Ok(())
     }
