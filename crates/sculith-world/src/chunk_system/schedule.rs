@@ -25,7 +25,7 @@ use std::mem::swap;
 use std::sync::atomic::Ordering::{Acquire, Relaxed};
 use std::sync::{Arc, Mutex, Weak};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tracing::{debug, error, info, trace, warn};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -92,7 +92,7 @@ pub struct GenerationSchedule {
     send_chunk: crossbeam::channel::Sender<ChunkCompletion>,
     listener: Arc<ChunkListener>,
     lighting_config: LightingEngineConfig,
-    last_unload: std::time::Instant,
+    last_unload: Instant,
     generation_pool: Option<Arc<rayon::ThreadPool>>,
 }
 
@@ -214,7 +214,7 @@ impl GenerationSchedule {
                     chunk_map: HashMap::default(),
                     proto_custom_data: HashMapType::default(),
                     lighting_config,
-                    last_unload: std::time::Instant::now(),
+                    last_unload: Instant::now(),
                     generation_pool,
                 };
                 scheduler.work(&level_sched);
@@ -803,45 +803,37 @@ impl GenerationSchedule {
         true
     }
 
-    fn recompute_dependency_stages(&mut self) {
-        let mut required: HashMapType<ChunkPos, StagedChunkEnum> = HashMapType::default();
-        let mut worklist: Vec<(ChunkPos, StagedChunkEnum)> = self
-            .chunk_map
-            .iter()
-            .filter(|(_, holder)| holder.target_stage != StagedChunkEnum::None)
-            .map(|(pos, holder)| (*pos, holder.target_stage))
-            .collect();
-
-        while let Some((pos, req)) = worklist.pop() {
-            let entry = required.entry(pos).or_insert(StagedChunkEnum::None);
-            if *entry >= req {
-                continue;
-            }
-            let start = *entry as u8 + 1;
-            *entry = req;
-
-            // Only expand the stages that were not already accounted for.
-            for i in start..=(req as u8) {
-                let stage = StagedChunkEnum::from(i);
-                let radius = stage.get_direct_radius();
-                if radius == 0 {
-                    continue;
-                }
-                let dependencies = stage.get_direct_dependencies();
-                for r in 1..=(radius as u8) {
-                    let req = dependencies[r as usize];
-                    for &(dx, dz) in sculith_data::chunk_view_lut::get_chebyshev_ring(r) {
-                        let neighbor = pos.add_raw(dx as i32, dz as i32);
-                        worklist.push((neighbor, req));
-                    }
-                }
-            }
+    // A view ticket is a Chebyshev distance field. One step out can only increase
+    // its level by one, so every dependency inside the field is already covered
+    // by that column's own target. Only surface generation reads past the last
+    // ring. It needs biomes in the adjacent column, with no further neighbours.
+    pub(super) fn dependency_limit(
+        levels: &ChunkLevel,
+        pos: ChunkPos,
+        target: StagedChunkEnum,
+    ) -> StagedChunkEnum {
+        if target != StagedChunkEnum::None {
+            return target;
         }
+        if sculith_data::chunk_view_lut::get_chebyshev_ring(1)
+            .iter()
+            .any(|&(x, z)| levels.contains_key(&pos.add_raw(i32::from(x), i32::from(z))))
+        {
+            StagedChunkEnum::Biomes
+        } else {
+            StagedChunkEnum::None
+        }
+    }
 
+    fn recompute_dependency_stages(&mut self) {
         let mut nodes_to_drop = Vec::new();
         let mut newly_unused = Vec::new();
         for (pos, holder) in &mut self.chunk_map {
-            let new_dependency = required.get(pos).copied().unwrap_or(StagedChunkEnum::None);
+            if holder.dependency_stage <= holder.target_stage {
+                continue;
+            }
+            let new_dependency =
+                Self::dependency_limit(&self.last_level, *pos, holder.target_stage);
             if new_dependency >= holder.dependency_stage {
                 continue;
             }
@@ -1411,6 +1403,30 @@ impl GenerationSchedule {
         self.running_task_count -= 1;
     }
 
+    fn apply_ticket_changes(
+        &mut self,
+        changes: (Option<LevelChange>, Option<Vec<ChunkPos>>),
+    ) -> Instant {
+        let started = Instant::now();
+        if self.resort_work(changes) {
+            self.garbage_collect_dependencies();
+            self.check_waiting_tasks();
+        }
+        if !self.queue_dirty {
+            return started;
+        }
+        self.sort_queue();
+        self.queue_dirty = false;
+        let finished = Instant::now();
+        // While workers have work, give dispatch time proportional to the last
+        // rebuild. The channel merges moves until the next poll. Cap the extra
+        // delay at two normal ticks and never delay a wake from idle.
+        finished
+            + (finished - started)
+                .saturating_mul(2)
+                .min(Duration::from_millis(100))
+    }
+
     #[expect(clippy::too_many_lines)]
     fn work(mut self, level: &Arc<Level>) {
         debug!(
@@ -1418,6 +1434,7 @@ impl GenerationSchedule {
             thread::current().id(),
             thread::current().name().unwrap_or("unknown")
         );
+        let mut refresh_at = Instant::now();
         loop {
             if level.should_unload.swap(false, Relaxed) {
                 self.garbage_collect_dependencies();
@@ -1436,21 +1453,21 @@ impl GenerationSchedule {
                 break;
             }
 
-            // 1. Get latest world state (player moves, etc)
-            if self.resort_work(self.send_level.get()) {
-                self.garbage_collect_dependencies();
-                self.check_waiting_tasks();
+            if Instant::now() >= refresh_at
+                || (self.queue.is_empty() && self.running_task_count == 0)
+            {
+                refresh_at = self.apply_ticket_changes(self.send_level.get());
             }
 
             // Process unload queue periodically (every 1 second) to batch writes together
             // and act as a brief memory cache if a player walks back into the chunk.
             // This must run even when the queue is empty: `garbage_collect_dependencies`
             // is what puts stale dependency holders into the queue in the first place.
-            if self.last_unload.elapsed() >= std::time::Duration::from_secs(1) {
+            if self.last_unload.elapsed() >= Duration::from_secs(1) {
                 self.garbage_collect_dependencies();
                 self.process_unload_queue(level);
                 self.check_waiting_tasks();
-                self.last_unload = std::time::Instant::now();
+                self.last_unload = Instant::now();
             }
 
             // 2. Process all pending chunk results from workers
@@ -1458,26 +1475,14 @@ impl GenerationSchedule {
                 self.receive_chunk(completion);
             }
 
-            // 3. Re-sort if world state changed or new tasks added
-            if self.queue_dirty {
-                self.sort_queue();
-                self.queue_dirty = false;
-            }
-
-            // 4. Process ready tasks in the queue (up to max_in_flight)
+            // Refill the workers from one stable priority order. Rebuilding the
+            // entire dependency graph on each completion can leave all workers
+            // idle when players in many different regions cross chunk borders.
+            // Bound each pass even if generation runs inline on this thread.
             let mut io_batch = Vec::with_capacity(16);
-            'out2: loop {
-                // Drain completed tasks before popping so newly unlocked higher-stage tasks
-                // for closer chunks enter the priority queue immediately.
+            'out2: for _ in 0..64 {
                 while let Ok(completion) = self.recv_chunk.try_recv() {
                     self.receive_chunk(completion);
-                    if self.resort_work(self.send_level.get()) {
-                        self.garbage_collect_dependencies();
-                        self.check_waiting_tasks();
-                    }
-                    if self.queue_dirty {
-                        break 'out2;
-                    }
                 }
 
                 let Some(task) = self.queue.pop() else {
@@ -1737,88 +1742,36 @@ impl GenerationSchedule {
                 self.save_all_chunk(true, Vec::new());
             }
 
-            // 5. Wait for work or results
-            if self.queue.is_empty() {
-                if self.running_task_count > 0 {
-                    match self.recv_chunk.recv_timeout(Duration::from_millis(5)) {
-                        Ok(completion) => {
-                            self.receive_chunk(completion);
-                            if self.resort_work(self.send_level.get()) {
-                                self.garbage_collect_dependencies();
-                                self.check_waiting_tasks();
-                            }
-                        }
-                        Err(crossbeam::channel::RecvTimeoutError::Timeout) => {
-                            // Periodically check LevelChannel for new requests
-                            if self.resort_work(self.send_level.get()) {
-                                self.garbage_collect_dependencies();
-                                self.check_waiting_tasks();
-                            }
-                        }
-                        Err(crossbeam::channel::RecvTimeoutError::Disconnected) => break,
+            if self.queue.is_empty() && self.running_task_count == 0 {
+                self.check_waiting_tasks();
+                if self.queue.is_empty() {
+                    let restored = Self::restore_ready_tasks(
+                        &mut self.graph,
+                        &mut self.queue,
+                        &self.chunk_map,
+                        &self.last_level,
+                        &self.last_high_priority,
+                        &self.waiting_for_chunks,
+                    );
+                    if restored > 0 {
+                        debug!(
+                            "Restored {restored} stranded ready chunk tasks to generation queue"
+                        );
                     }
-                } else {
-                    // No tasks in flight, check for any unblocked waiting tasks or stranded ready tasks
-                    self.check_waiting_tasks();
-                    let restored = if self.queue.is_empty() {
-                        Self::restore_ready_tasks(
-                            &mut self.graph,
-                            &mut self.queue,
-                            &self.chunk_map,
-                            &self.last_level,
-                            &self.last_high_priority,
-                            &self.waiting_for_chunks,
-                        )
-                    } else {
-                        0
-                    };
-                    if restored > 0 || !self.queue.is_empty() {
-                        if restored > 0 {
-                            debug!(
-                                "Restored {restored} stranded ready chunk tasks to generation queue"
-                            );
-                        }
-                        if self.queue_dirty {
-                            self.sort_queue();
-                            self.queue_dirty = false;
-                        }
-                        continue;
-                    }
+                }
+                if self.queue.is_empty() {
                     debug_assert!(self.debug_check());
-                    debug_assert_eq!(self.running_task_count, 0);
-                    if self.resort_work(self.send_level.wait_and_get(level)) {
-                        self.garbage_collect_dependencies();
-                        self.check_waiting_tasks();
-                    }
+                    refresh_at = self.apply_ticket_changes(self.send_level.wait_and_get(level));
                 }
-                if self.queue_dirty {
-                    self.sort_queue();
-                    self.queue_dirty = false;
-                }
-            } else if self.running_gen_count >= self.max_in_flight
+            } else if self.queue.is_empty()
+                || self.running_gen_count >= self.max_in_flight
                 || self.running_task_count >= self.max_in_flight + 64
             {
-                // Queue has tasks, but we are at maximum in-flight capacity.
-                // Wait for an in-flight worker to finish instead of busy-spinning.
+                // A timeout gives saves, shutdown and ticket changes a turn.
                 match self.recv_chunk.recv_timeout(Duration::from_millis(5)) {
-                    Ok(completion) => {
-                        self.receive_chunk(completion);
-                        if self.resort_work(self.send_level.get()) {
-                            self.garbage_collect_dependencies();
-                            self.check_waiting_tasks();
-                        }
-                    }
-                    Err(crossbeam::channel::RecvTimeoutError::Timeout) => {
-                        if self.resort_work(self.send_level.get()) {
-                            self.garbage_collect_dependencies();
-                            self.check_waiting_tasks();
-                        }
-                    }
+                    Ok(completion) => self.receive_chunk(completion),
+                    Err(crossbeam::channel::RecvTimeoutError::Timeout) => {}
                     Err(crossbeam::channel::RecvTimeoutError::Disconnected) => break,
-                }
-                if self.queue_dirty {
-                    self.sort_queue();
-                    self.queue_dirty = false;
                 }
             }
         }

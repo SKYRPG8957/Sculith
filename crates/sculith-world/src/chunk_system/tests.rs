@@ -576,6 +576,66 @@ fn center_chunk_pyramid_prioritized_ahead_of_outer_rings() {
     );
 }
 
+#[test]
+fn ticket_limits_match_recursive_generation_dependencies() {
+    // Reference traversal starts from the target of each ticketed column.
+    // Include overlapping views, a forced column and a complete removal.
+    fn check(levels: &ChunkLevel) {
+        let mut required: HashMapType<ChunkPos, StagedChunkEnum> = HashMapType::default();
+        let mut pending: Vec<_> = levels
+            .iter()
+            .map(|(&p, &l)| (p, StagedChunkEnum::level_to_stage(l)))
+            .collect();
+        while let Some((pos, stage)) = pending.pop() {
+            let entry = required.entry(pos).or_insert(StagedChunkEnum::None);
+            if *entry >= stage {
+                continue;
+            }
+            let start = *entry as u8 + 1;
+            *entry = stage;
+            for step in start..=stage as u8 {
+                let step = StagedChunkEnum::from(step);
+                for distance in 1..=step.get_direct_radius() as u8 {
+                    let dep = step.get_direct_dependencies()[usize::from(distance)];
+                    for &(x, z) in sculith_data::chunk_view_lut::get_chebyshev_ring(distance) {
+                        pending.push((pos.add_raw(i32::from(x), i32::from(z)), dep));
+                    }
+                }
+            }
+        }
+        for x in -32..=32 {
+            for z in -21..=21 {
+                let pos = ChunkPos::new(x, z);
+                let stage = levels.get(&pos).map_or(StagedChunkEnum::None, |&level| {
+                    StagedChunkEnum::level_to_stage(level)
+                });
+                let expected = required.get(&pos).copied().unwrap_or(StagedChunkEnum::None);
+                assert_eq!(
+                    GenerationSchedule::dependency_limit(levels, pos, stage),
+                    expected,
+                    "{pos:?}"
+                );
+            }
+        }
+    }
+    let mut loading = ChunkLoading::new(std::sync::Arc::new(LevelChannel::new()));
+    let view = ChunkLoading::get_level_from_view_distance(10);
+    let sim = ChunkLoading::get_level_from_simulation_distance(4);
+    let a = ChunkPos::new(-10, 2);
+    let b = ChunkPos::new(2, -3);
+    let c = ChunkPos::new(18, 3);
+    loading.add_ticket(a, view);
+    loading.add_ticket(b, sim);
+    loading.add_force_ticket(c);
+    check(&loading.pos_level);
+    loading.remove_ticket(a, view);
+    check(&loading.pos_level);
+    loading.remove_ticket(b, sim);
+    check(&loading.pos_level);
+    loading.remove_force_ticket(c);
+    check(&loading.pos_level);
+}
+
 mod relighting {
     use std::{io::Error, sync::Arc, sync::atomic::Ordering::Relaxed, time::Duration};
 
@@ -643,6 +703,61 @@ mod relighting {
         let portal: Arc<dyn WorldPortalExt> = Arc::new(TestBlockRegistry);
         level.world_portal.store(Arc::new(Some(portal)));
         Ok(level)
+    }
+
+    #[tokio::test]
+    async fn moving_distant_views_leave_time_for_nearby_terrain()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::chunk_system::ChunkLoading;
+
+        let folder = TempDir::new()?;
+        let level = flat_level(&folder, ChunkConfig::Pump)?;
+        let ticket = ChunkLoading::get_level_from_view_distance(7);
+        let mut moving = {
+            let mut loading = level
+                .chunk_loading
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            loading.add_ticket(CHUNK, ticket);
+            let first = ChunkPos::new(32, 0);
+            loading.add_ticket(first, ticket);
+            for i in 2..32 {
+                loading.add_ticket(ChunkPos::new(i * 32, 0), ticket);
+            }
+            loading.send_change();
+            first
+        };
+
+        // Keep the scheduler supplied with view changes while the worker must
+        // still complete the dependency chain of the stationary player.
+        let progress = timeout(Duration::from_secs(30), async {
+            while !level.is_chunk_loaded(&CHUNK) {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+                if level
+                    .level_channel
+                    .value
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .0
+                    .is_some()
+                {
+                    continue;
+                }
+                let next = ChunkPos::new(moving.x, 1 - moving.y);
+                let mut loading = level
+                    .chunk_loading
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                loading.add_ticket(next, ticket);
+                loading.remove_ticket(moving, ticket);
+                loading.send_change();
+                moving = next;
+            }
+        })
+        .await;
+        level.shutdown().await;
+        progress?;
+        Ok(())
     }
 
     async fn save_uniform_full_chunk(
