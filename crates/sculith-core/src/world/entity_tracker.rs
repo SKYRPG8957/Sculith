@@ -2508,6 +2508,35 @@ impl TrackedEntity {
     }
 }
 
+struct ReadyView<'a> {
+    viewer: i32,
+    chunks: &'a [Vector2<i32>],
+    indexed: Option<FxHashSet<Vector2<i32>>>,
+}
+
+impl<'a> ReadyView<'a> {
+    fn new(viewer: i32, chunks: &'a [Vector2<i32>]) -> Self {
+        Self {
+            viewer,
+            chunks,
+            indexed: (chunks.len() > 4).then(|| chunks.iter().copied().collect()),
+        }
+    }
+
+    fn contains(&self, chunk: Vector2<i32>) -> bool {
+        self.indexed
+            .as_ref()
+            .map_or_else(|| self.chunks.contains(&chunk), |set| set.contains(&chunk))
+    }
+
+    fn can_skip(&self, entry: &TrackedEntity) -> bool {
+        entry.entity_id == self.viewer
+            || (entry.entity.as_ref() as &dyn std::any::Any)
+                .downcast_ref::<Player>()
+                .is_some_and(|player| !self.contains(player.living_entity.entity.chunk_pos.load()))
+    }
+}
+
 pub struct EntityTracker {
     pub entity_map: DashMap<i32, Arc<TrackedEntity>>,
 }
@@ -2545,21 +2574,35 @@ impl EntityTracker {
 
     fn tracked_entities(&self) -> Vec<Arc<TrackedEntity>> {
         let mut tracked = Vec::new();
-        self.collect_tracked_entities(&mut tracked);
+        self.collect_tracked_entities(&mut tracked, None);
         tracked
     }
 
-    // Packet callbacks may add or remove tracked entities.
-    fn collect_tracked_entities(&self, tracked: &mut Vec<Arc<TrackedEntity>>) {
+    // Do not dispatch getters on plugin-defined entities while a map shard is locked.
+    // The first possible pairing can move a later actor via a packet callback. From
+    // that point on, capture the complete suffix and test positions as we deliver.
+    fn collect_tracked_entities(
+        &self,
+        tracked: &mut Vec<Arc<TrackedEntity>>,
+        mut ready: Option<&ReadyView<'_>>,
+    ) -> usize {
+        let mut scanned = 0;
         for shard in self.entity_map.shards() {
             let entries = shard.read();
-            tracked.reserve(entries.len());
+            scanned += entries.len();
             // SAFETY: The read guard pins the shard's buckets through the entire
             // iteration. Only cloned Arcs leave the guard's scope.
-            unsafe {
-                tracked.extend(entries.iter().map(|bucket| bucket.as_ref().1.get().clone()));
+            let mut values = unsafe { entries.iter().map(|bucket| bucket.as_ref().1.get()) };
+            if let Some(view) = ready {
+                let Some(first) = values.find(|entry| !view.can_skip(entry)) else {
+                    continue;
+                };
+                tracked.push(first.clone());
+                ready = None;
             }
+            tracked.extend(values.cloned());
         }
+        scanned
     }
 
     pub fn for_each_entity_tracked_by<F: FnMut(&Arc<dyn EntityBase>)>(
@@ -2932,19 +2975,11 @@ impl EntityTracker {
         }
         let timing = tick_phases::sample_ready()
             .map(|profile| (profile, world.command_block_tick(), Instant::now()));
-        let chunk_set: Option<FxHashSet<_>> =
-            (chunks.len() > 4).then(|| chunks.iter().copied().collect());
-        let contains = |chunk| {
-            chunk_set
-                .as_ref()
-                .map_or_else(|| chunks.contains(&chunk), |set| set.contains(&chunk))
-        };
-        let entity_id = player.get_entity().entity_id;
+        let view = ReadyView::new(player.entity_id(), chunks);
         let snapshot_start = timing.map(|_| Instant::now());
         let mut scanned = READY_SNAPSHOT.try_with(Cell::take).unwrap_or_default();
-        self.collect_tracked_entities(&mut scanned);
+        let scanned_count = self.collect_tracked_entities(&mut scanned, Some(&view));
         let snapshot = snapshot_start.map(|start| start.elapsed());
-        let scanned_count = scanned.len();
         let mut matched = 0;
         // Drop each entry before advancing and leave the thread-local slot free for reentry.
         #[allow(
@@ -2952,8 +2987,8 @@ impl EntityTracker {
             reason = "The drained vector returns its allocation to the thread-local cache."
         )]
         for tracked in scanned.drain(..) {
-            if tracked.entity_id != entity_id
-                && contains(tracked.entity.get_entity().chunk_pos.load())
+            if tracked.entity_id != view.viewer
+                && view.contains(tracked.entity.get_entity().chunk_pos.load())
             {
                 if timing.is_some() {
                     matched += 1;
@@ -3750,6 +3785,46 @@ mod tests {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .mark_sent_out_of_band(chunk);
+    }
+
+    #[tokio::test]
+    async fn ready_views_skip_unrelated_players_without_hiding_arrivals()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (_server, world, [bedrock, java], _) =
+            crate::net::bedrock::mixed_block_session(&folder).await;
+        let tracker = EntityTracker::new();
+        for player in [&bedrock, &java] {
+            tracker.register_tracker(&(player.clone() as Arc<dyn EntityBase>));
+        }
+        let pos = java.get_entity().chunk_pos.load();
+        let next = Vector2::new(pos.x + 1, pos.y);
+        let mut snapshot = Vec::new();
+        for chunks in [vec![next], vec![next; 5]] {
+            let view = ReadyView::new(bedrock.entity_id(), &chunks);
+            assert_eq!(
+                tracker.collect_tracked_entities(&mut snapshot, Some(&view)),
+                2
+            );
+            assert!(snapshot.is_empty());
+        }
+        let before = java.get_entity().pos.load();
+        java.get_entity()
+            .set_pos(before + Vector3::new(16.0, 0.0, 0.0));
+        let columns = [next];
+        let view = ReadyView::new(bedrock.entity_id(), &columns);
+        assert_eq!(
+            tracker.collect_tracked_entities(&mut snapshot, Some(&view)),
+            2
+        );
+        assert!(
+            snapshot
+                .first()
+                .is_some_and(|entry| entry.entity_id == java.entity_id())
+        );
+        assert_eq!(tracker.tracked_entities().len(), 2);
+        world.level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]
