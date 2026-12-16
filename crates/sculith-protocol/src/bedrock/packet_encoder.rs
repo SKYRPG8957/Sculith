@@ -55,6 +55,13 @@ const fn shares_world_batch(header: i32) -> bool {
     )
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BatchKind {
+    Private,
+    World,
+    Roster,
+}
+
 /// Encodes outgoing Bedrock game packets and batches them into compressed frames.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct BedrockBatchEncoder {
@@ -70,6 +77,9 @@ impl Default for BedrockBatchEncoder {
 }
 
 impl BedrockBatchEncoder {
+    /// Includes length prefixes. Keep large roster runs within the wide DEFLATE workspace.
+    pub const MAX_ROSTER_BATCH_BYTES: usize = MAX_SHARED_TERRAIN_FRAME;
+
     /// Creates a new uncompressed batch encoder.
     #[must_use]
     pub const fn new() -> Self {
@@ -141,7 +151,7 @@ impl BedrockBatchEncoder {
             }
             Ok(())
         };
-        self.write_batch(size, false, write_frames, writer)
+        self.write_batch(size, BatchKind::Private, write_frames, writer)
     }
 
     /// Writes length prefixes around packets that already contain a canonical Bedrock
@@ -153,20 +163,30 @@ impl BedrockBatchEncoder {
     ) -> Result<bool, Error> {
         let mut size = 0;
         let mut world_frames = true;
+        let mut roster_frames = true;
         for packet in packets.clone() {
             // A canonical 14-bit header occupies one byte, or two with a nonzero high part.
             let Some(header) = canonical_frame_header(packet) else {
                 return Ok(false);
             };
             world_frames &= shares_world_batch(header);
+            roster_frames &= header == PLAYER_LIST;
             let len = u32::try_from(packet.len()).map_err(|_| {
                 Error::new(ErrorKind::InvalidInput, "Bedrock game packet is too long")
             })?;
             size += packet.len() + VarUInt(len).written_size();
         }
+        let kind = if world_frames {
+            BatchKind::World
+        } else if roster_frames && packets.clone().nth(1).is_some() {
+            // Single skins already use LARGE_ROSTERS and the regular packet encoder.
+            BatchKind::Roster
+        } else {
+            BatchKind::Private
+        };
         self.write_batch(
             size,
-            world_frames,
+            kind,
             |out| {
                 let mut prefix = [0; 5];
                 for packet in packets {
@@ -285,7 +305,7 @@ impl BedrockBatchEncoder {
     fn write_batch(
         &self,
         size: usize,
-        share: bool,
+        kind: BatchKind,
         write_frames: impl FnOnce(&mut dyn Write) -> Result<(), Error>,
         mut writer: impl Write,
     ) -> Result<(), Error> {
@@ -301,7 +321,10 @@ impl BedrockBatchEncoder {
             return write_frames(&mut writer);
         }
         let wide = size > 1 << BATCH_WINDOW_BITS;
-        if wide && (!share || size > MAX_SHARED_TERRAIN_FRAME + VarUInt::MAX_SIZE.get()) {
+        if wide
+            && (kind == BatchKind::Private
+                || size > MAX_SHARED_TERRAIN_FRAME + VarUInt::MAX_SIZE.get())
+        {
             let mut deflater = DeflateEncoder::new(writer, Compression::new(level.min(9)));
             write_frames(&mut deflater)?;
             deflater.finish()?;
@@ -333,7 +356,13 @@ impl BedrockBatchEncoder {
             write_frames(&mut d.scratch)?;
             // The negotiated prefix and threshold were applied above. The raw
             // DEFLATE suffix depends only on these bytes and the chosen level.
-            let slot = (share && small).then(|| SHARED_BATCHES.slot(level, &d.scratch));
+            let slot = match kind {
+                BatchKind::World if small => Some(SHARED_BATCHES.slot(level, &d.scratch)),
+                BatchKind::Roster if size <= Self::MAX_ROSTER_BATCH_BYTES => {
+                    Some(ROSTER_BATCHES.slot(level, &d.scratch))
+                }
+                _ => None,
+            };
             if let Some(encoded) = slot.and_then(|s| s.get(level, &d.scratch)) {
                 cache.set(Some(d));
                 return writer.write_all(&encoded);
@@ -508,23 +537,29 @@ impl BatchSlot {
     }
 }
 
-struct SharedBatches {
+struct SharedBatches<const N: usize> {
     hasher: RandomState,
-    // At most 256 world batches of 8 KiB and their compressed bytes.
-    slots: [BatchSlot; 256],
+    slots: [BatchSlot; N],
 }
 
-impl SharedBatches {
+impl<const N: usize> SharedBatches<N> {
+    fn new() -> Self {
+        Self {
+            hasher: RandomState::new(),
+            slots: std::array::from_fn(|_| BatchSlot::default()),
+        }
+    }
+
     fn slot(&self, level: CompressionLevel, plain: &[u8]) -> &BatchSlot {
         let index = self.hasher.hash_one((level, plain)) as usize % self.slots.len();
         &self.slots[index]
     }
 }
 
-static SHARED_BATCHES: LazyLock<SharedBatches> = LazyLock::new(|| SharedBatches {
-    hasher: RandomState::new(),
-    slots: std::array::from_fn(|_| BatchSlot::default()),
-});
+// A burst of skins must not evict gameplay frames. Keep up to 256 × 8 KiB
+// of world data and 64 × 64 KiB of player lists, plus their compressed bytes.
+static SHARED_BATCHES: LazyLock<SharedBatches<256>> = LazyLock::new(SharedBatches::new);
+static ROSTER_BATCHES: LazyLock<SharedBatches<64>> = LazyLock::new(SharedBatches::new);
 
 /// Encodes a typed Bedrock clientbound packet with default encoder settings.
 pub fn write_packet<P: crate::BClientPacket + ?Sized>(
@@ -914,7 +949,12 @@ mod batch_tests {
                 (1, false),
             ] {
                 let mut wire = Vec::new();
-                enc.write_batch(size, share, |out| out.write_all(&noise[..size]), &mut wire)
+                let kind = if share {
+                    BatchKind::World
+                } else {
+                    BatchKind::Private
+                };
+                enc.write_batch(size, kind, |out| out.write_all(&noise[..size]), &mut wire)
                     .unwrap();
                 assert_eq!(&wire[..2], &[BEDROCK_GAME_PACKET, 0]);
                 let mut decoded = Vec::new();
@@ -924,6 +964,34 @@ mod batch_tests {
                 assert_eq!(decoded, &noise[..size]);
             }
         }
+    }
+
+    #[test]
+    fn roster_batches_preserve_every_frame_when_a_skin_changes() -> Result<(), Error> {
+        let mut encoder = BedrockBatchEncoder::new();
+        encoder.set_compression((256, 4));
+        let mut skins = vec![vec![0; 20_000]; 3];
+        for (i, skin) in skins.iter_mut().enumerate() {
+            skin[0] = PLAYER_LIST as u8;
+            skin[1..4].copy_from_slice(&[1, 1, 0]);
+            skin[4] = i as u8;
+        }
+        for colour in [11, 11, 22, 11] {
+            skins[1][500] = colour;
+            let mut expected = Vec::new();
+            let mut encoded = Vec::new();
+            let frames = skins.iter().map(Vec::as_slice);
+            assert!(
+                BedrockBatchEncoder::new()
+                    .try_write_framed_game_packets(frames.clone(), &mut expected)?
+            );
+            assert!(encoder.try_write_framed_game_packets(frames, &mut encoded)?);
+            assert_eq!(&encoded[..2], &[BEDROCK_GAME_PACKET, 0]);
+            let mut decoded = Vec::new();
+            DeflateDecoder::new(&encoded[2..]).read_to_end(&mut decoded)?;
+            assert_eq!(decoded, &expected[1..]);
+        }
+        Ok(())
     }
 
     #[test]

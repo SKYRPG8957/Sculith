@@ -200,6 +200,16 @@ fn is_level_chunk(packet: &OutgoingPacket) -> bool {
         .is_some_and(|&id| i32::from(id) == sculith_data::bedrock_packet::LEVEL_CHUNK)
 }
 
+fn roster_add(packet: &OutgoingPacket) -> bool {
+    use sculith_protocol::bedrock::client::player_list::CPlayerList;
+    // A single-entry PlayerList carries VarUInt(1) for the entry count
+    // and VarUInt(1) for the Add variant before its u8 action.
+    packet.completion.is_none()
+        && matches!(packet.data.as_ref(), [id, 1, 1, action, ..]
+            if i32::from(*id) == sculith_data::bedrock_packet::PLAYER_LIST
+                && *action == CPlayerList::ACTION_ADD)
+}
+
 fn is_actor_spawn(frame: &[u8]) -> bool {
     frame
         .first()
@@ -262,6 +272,26 @@ fn refill_ready_actor_spawns(
 /// Selects the next frame and returns its packet count and already-reserved bytes.
 fn outgoing_frame(packets: &[OutgoingPacket]) -> (usize, usize) {
     let prefix_size = VarUInt::MAX_SIZE.get();
+    // Skins are often larger than an entire gameplay batch. Group only
+    // consecutive list additions already in the FIFO, never a completion.
+    if packets.len() > 1 && roster_add(&packets[0]) {
+        let mut bytes = packets[0].data.len();
+        let mut count = 1;
+        for packet in &packets[1..] {
+            let next = bytes + packet.data.len();
+            if next + (count + 1) * prefix_size > BedrockBatchEncoder::MAX_ROSTER_BATCH_BYTES
+                || !roster_add(packet)
+            {
+                break;
+            }
+            bytes = next;
+            count += 1;
+        }
+        if count > 1 {
+            return (count, bytes);
+        }
+    }
+
     let mut frame_len = packets.len();
     let mut size = 0;
     for (index, packet) in packets.iter().enumerate() {
@@ -3426,6 +3456,35 @@ mod tests {
         assert_eq!(packets.len(), MAX_BATCH_PACKETS);
         assert_eq!(receiver.try_recv()?.data, actor);
         assert_eq!(tokio::time::Instant::now(), start);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn roster_batches_keep_packet_order_and_priority_boundaries() -> std::io::Result<()> {
+        use sculith_data::bedrock_packet::{MOVE_PLAYER, PLAYER_LIST};
+        use sculith_protocol::bedrock::client::player_list::CPlayerList;
+        let folder = tempfile::tempdir()?;
+        let (_server, world, player, _client) = play_input_session(&folder).await;
+        let skin = player.bedrock_roster_bytes()?;
+        let len = skin.len();
+        assert!(len > MAX_BATCH_FRAME_BYTES);
+        assert_eq!(
+            BedrockBatchEncoder::MAX_ROSTER_BATCH_BYTES / (len + VarUInt::MAX_SIZE.get()),
+            3
+        );
+        let mut group: Vec<_> = (0..5)
+            .map(|_| OutgoingPacket::normal(skin.clone()))
+            .collect();
+        assert_eq!(outgoing_frame(&group), (3, 3 * len));
+        assert_eq!(outgoing_frame(&group[3..]), (2, 2 * len));
+        group[2].completion = Some(oneshot::channel().0);
+        assert_eq!(outgoing_frame(&group), (2, 2 * len));
+        assert_eq!(outgoing_frame(&group[2..]), (1, len));
+        group[1].data = Bytes::from(vec![PLAYER_LIST as u8, 1, 0, CPlayerList::ACTION_REMOVE]);
+        assert_eq!(outgoing_frame(&group), (1, len));
+        group[1].data = Bytes::from(vec![MOVE_PLAYER as u8, 0]);
+        assert_eq!(outgoing_frame(&group), (1, len));
+        world.level.shutdown().await;
         Ok(())
     }
 
