@@ -62,7 +62,7 @@ impl ActiveChunkTracker {
             active.remove(pos);
         }
         active.extend(added.iter().copied());
-        self.tick_regions.active_chunks_changed();
+        self.tick_regions.membership_changed(added, removed);
     }
 
     fn add_area(&mut self, area: ActivePlayerArea, newly_active: &mut Vec<Vector2<i32>>) {

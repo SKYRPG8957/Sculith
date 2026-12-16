@@ -20,7 +20,7 @@ pub struct RegionLayout {
     inactive: RegionChunks,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct ActiveRegions {
     owners: FxHashMap<Vector2<i32>, RegionId>,
     regions: FxHashMap<RegionId, Arc<ActiveRegion>>,
@@ -159,7 +159,15 @@ pub(super) struct TickRegions {
     layout: Arc<RegionLayout>,
     next_ticks: FxHashMap<RegionId, u64>,
     next_owner: RegionId,
-    needs_rebuild: bool,
+    pending: LayoutChange,
+}
+
+#[derive(Default)]
+enum LayoutChange {
+    #[default]
+    Clean,
+    Local(FxHashSet<RegionId>),
+    All,
 }
 
 #[derive(Default)]
@@ -172,8 +180,36 @@ struct Component {
 }
 
 impl TickRegions {
-    pub(super) const fn active_chunks_changed(&mut self) {
-        self.needs_rebuild = true;
+    pub(super) fn active_chunks_changed(&mut self) {
+        self.pending = LayoutChange::All;
+    }
+
+    pub(super) fn membership_changed(&mut self, added: &[Vector2<i32>], removed: &[Vector2<i32>]) {
+        if matches!(self.pending, LayoutChange::All) {
+            return;
+        }
+        let old = &self.layout.active;
+        if old.regions.len() < 2 {
+            self.active_chunks_changed();
+            return;
+        }
+        if matches!(self.pending, LayoutChange::Clean) {
+            self.pending = LayoutChange::Local(FxHashSet::default());
+        }
+        if let LayoutChange::Local(touched) = &mut self.pending {
+            // A removal can split only its old region. A new bridge can
+            // join any of the eight neighbours, even across multiple moves.
+            touched.extend(removed.iter().filter_map(|pos| old.owners.get(pos)));
+            for pos in added {
+                for x in -1..=1 {
+                    for z in -1..=1 {
+                        if let Some(id) = old.owners.get(&pos.add_raw(x, z)) {
+                            touched.insert(*id);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     pub(super) const fn layout(&self) -> &Arc<RegionLayout> {
@@ -220,10 +256,12 @@ impl TickRegions {
     }
 
     fn rebuild_active_layout(&mut self, active: &FxHashSet<Vector2<i32>>) -> bool {
-        if !std::mem::take(&mut self.needs_rebuild) {
-            return false;
-        }
-        self.rebuild(active);
+        let initial = match std::mem::take(&mut self.pending) {
+            LayoutChange::Clean => return false,
+            LayoutChange::Local(touched) => self.retain_unaffected(&touched),
+            LayoutChange::All => ActiveRegions::default(),
+        };
+        self.rebuild(active, initial);
         true
     }
 
@@ -251,18 +289,38 @@ impl TickRegions {
         Some(self.layout.clone())
     }
 
-    fn rebuild(&mut self, active: &FxHashSet<Vector2<i32>>) {
+    fn retain_unaffected(&self, touched: &FxHashSet<RegionId>) -> ActiveRegions {
+        let old = &self.layout.active;
+        if touched.len() == old.regions.len() {
+            return ActiveRegions::default();
+        }
+        let mut retained = old.as_ref().clone();
+        for owner in touched {
+            if let Some(region) = retained.regions.remove(owner) {
+                for pos in region.chunks.iter() {
+                    retained.owners.remove(pos);
+                }
+            }
+        }
+        retained
+    }
+
+    fn rebuild(&mut self, active: &FxHashSet<Vector2<i32>>, initial: ActiveRegions) {
         let previous = self.next_ticks.len();
-        let mut owners = FxHashMap::default();
-        owners.reserve(active.len());
+        let ActiveRegions {
+            mut owners,
+            mut regions,
+        } = initial;
+        owners.reserve(active.len().saturating_sub(owners.len()));
         let mut components = Vec::new();
         let mut visit = Vec::new();
         for &start in active {
             let Entry::Vacant(start_owner) = owners.entry(start) else {
                 continue;
             };
-            let index = components.len();
-            start_owner.insert(index);
+            // Occupied entries stop the flood fill at a retained region.
+            // Assign final IDs once the overlap claims have been resolved.
+            start_owner.insert(RegionLayout::INACTIVE);
             let mut component = Component {
                 anchor: (start.x, start.y),
                 ..Component::default()
@@ -281,7 +339,7 @@ impl TickRegions {
                         if active.contains(&neighbor)
                             && let Entry::Vacant(owner) = owners.entry(neighbor)
                         {
-                            owner.insert(index);
+                            owner.insert(RegionLayout::INACTIVE);
                             visit.push(neighbor);
                         }
                     }
@@ -307,37 +365,33 @@ impl TickRegions {
             }
         }
 
-        self.next_ticks.clear();
-        let mut regions = FxHashMap::default();
-        let component_owners: Vec<_> = components
-            .into_iter()
-            .map(|component| {
-                let owner = component.owner.unwrap_or_else(|| {
-                    let owner = self.next_owner;
-                    self.next_owner += 1;
-                    owner
-                });
-                self.next_ticks.insert(owner, component.next_tick);
-                let count = component.chunks.len();
-                // In-flight jobs use extent identity to retain their write authority.
-                let region = self
-                    .layout
-                    .active
-                    .regions
-                    .get(&owner)
-                    .filter(|region| {
-                        region.chunks.len() == count
-                            && component.overlaps.get(&owner) == Some(&count)
-                            && !region.input.is_retired()
-                    })
-                    .cloned()
-                    .unwrap_or_else(|| Arc::new(ActiveRegion::new(component.chunks.into())));
-                regions.insert(owner, region);
+        self.next_ticks
+            .retain(|owner, _| regions.contains_key(owner));
+        for component in components {
+            let owner = component.owner.unwrap_or_else(|| {
+                let owner = self.next_owner;
+                self.next_owner += 1;
                 owner
-            })
-            .collect();
-        for owner in owners.values_mut() {
-            *owner = component_owners[*owner];
+            });
+            self.next_ticks.insert(owner, component.next_tick);
+            let count = component.chunks.len();
+            // In-flight jobs use extent identity to retain their write authority.
+            let region = self
+                .layout
+                .active
+                .regions
+                .get(&owner)
+                .filter(|region| {
+                    region.chunks.len() == count
+                        && component.overlaps.get(&owner) == Some(&count)
+                        && !region.input.is_retired()
+                })
+                .cloned()
+                .unwrap_or_else(|| Arc::new(ActiveRegion::new(component.chunks.into())));
+            for &pos in region.chunks.iter() {
+                owners.insert(pos, owner);
+            }
+            regions.insert(owner, region);
         }
         self.layout = Arc::new(RegionLayout {
             active: Arc::new(ActiveRegions { owners, regions }),
@@ -359,6 +413,93 @@ impl TickRegions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn local_repairs_preserve_disconnected_extents_and_region_clocks() -> Result<(), &'static str> {
+        let west = Vector2::new(-1, 0);
+        let east = Vector2::new(2, 1);
+        let island = Vector2::new(20, 0);
+        let bridge = [Vector2::new(0, 0), Vector2::new(1, 1)];
+        let mut active = FxHashSet::from_iter([west, island]);
+        let mut regions = TickRegions::default();
+        regions.active_chunks_changed();
+        regions.schedule_ticks(&active, Vec::new(), true);
+        active.insert(east);
+        regions.membership_changed(&[east], &[]);
+        regions.schedule_ticks(&active, Vec::new(), true);
+        let separate = regions.layout().clone();
+        let island_owner = separate.active_owner(island).ok_or("island has no owner")?;
+        let west_owner = separate.active_owner(west).ok_or("west has no owner")?;
+        let east_owner = separate.active_owner(east).ok_or("east has no owner")?;
+        assert_ne!(east_owner, west_owner);
+
+        // Two regional moves can form one diagonal bridge before publication.
+        for pos in bridge {
+            active.insert(pos);
+            regions.membership_changed(&[pos], &[]);
+        }
+        let LayoutChange::Local(touched) = &regions.pending else {
+            return Err("the moves invalidated unrelated extents");
+        };
+        assert_eq!(*touched, FxHashSet::from_iter([east_owner, west_owner]));
+        let retained = regions.retain_unaffected(touched);
+        assert_eq!(
+            retained.owners,
+            FxHashMap::from_iter([(island, island_owner)])
+        );
+        regions.schedule_ticks(&active, Vec::new(), true);
+        let merged = regions.layout().clone();
+        let merged_owner = merged.active_owner(east).ok_or("bridge missing")?;
+        assert_eq!(merged.active_owner(west), Some(merged_owner));
+        assert_eq!(regions.next_ticks[&merged_owner], 3);
+
+        active.remove(&bridge[0]);
+        regions.membership_changed(&[], &bridge[..1]);
+        let work = regions.schedule_ticks(&active, vec![bridge[0]], false);
+        let split = regions.layout();
+        assert_eq!(work.len(), 1);
+        assert_eq!(split.owner(bridge[0]), Some(RegionLayout::INACTIVE));
+        assert_ne!(split.active_owner(west), split.active_owner(east));
+        assert_eq!(split.active_owner(east), Some(merged_owner));
+        assert!(regions.next_ticks.values().all(|tick| *tick == 3));
+        for layout in [&merged, split] {
+            assert!(Arc::ptr_eq(
+                &separate.active.regions[&island_owner],
+                &layout.active.regions[&island_owner]
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn moving_areas_match_a_full_rebuild_at_each_publication() {
+        let mut active = FxHashSet::default();
+        let mut local = TickRegions::default();
+        let mut reference = TickRegions::default();
+        let mut seed = 23u32;
+        for tick in 0..256 {
+            for _ in 0..4 {
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let pos = Vector2::new((seed >> 27) as i32 - 16, ((seed >> 16) & 7) as i32 - 4);
+                if active.insert(pos) {
+                    local.membership_changed(&[pos], &[]);
+                } else {
+                    active.remove(&pos);
+                    local.membership_changed(&[], &[pos]);
+                }
+            }
+            if tick % 31 == 0 {
+                local.active_chunks_changed();
+            }
+            reference.active_chunks_changed();
+            for state in [&mut local, &mut reference] {
+                state.schedule_ticks(&active, vec![Vector2::new(0, 0)], tick % 3 != 0);
+            }
+            assert_eq!(local.layout.active.owners, reference.layout.active.owners);
+            assert_eq!(local.layout.inactive, reference.layout.inactive);
+            assert_eq!(local.next_ticks, reference.next_ticks);
+        }
+    }
 
     #[test]
     fn the_larger_side_keeps_the_owner_after_a_split() {
