@@ -800,6 +800,43 @@ impl ProtoChunk {
         self.get_block_state_raw(local_pos.x & 15, local_y, local_pos.z & 15)
     }
 
+    pub(super) fn has_empty_columns(&self) -> bool {
+        let empty = [i16::from(self.bottom_y()) - 1; CHUNK_AREA];
+        self.flat_block_map.is_empty()
+            && self.flat_surface_height_map == empty
+            && self.flat_ocean_floor_height_map == empty
+            && self.flat_motion_blocking_height_map == empty
+            && self.flat_motion_blocking_no_leaves_height_map == empty
+    }
+
+    /// Expand column (0, 0) in a fresh flat chunk. Sections use X/Y/Z order.
+    /// The world-generation height maps are snapshotted later, at the carver step.
+    pub(super) fn repeat_flat_column(&mut self) {
+        for section in self
+            .flat_block_map
+            .as_chunks_mut::<{ BlockPalette::VOLUME }>()
+            .0
+        {
+            let (first, others) = section.split_at_mut(CHUNK_AREA);
+            for row in first.as_chunks_mut::<{ BlockPalette::SIZE }>().0 {
+                let state = row[0];
+                row.fill(state);
+            }
+            for plane in others.as_chunks_mut::<CHUNK_AREA>().0 {
+                plane.copy_from_slice(first);
+            }
+        }
+        for heights in [
+            &mut self.flat_surface_height_map,
+            &mut self.flat_ocean_floor_height_map,
+            &mut self.flat_motion_blocking_height_map,
+            &mut self.flat_motion_blocking_no_leaves_height_map,
+        ] {
+            let height = heights[0];
+            heights.fill(height);
+        }
+    }
+
     pub fn set_block_state(&mut self, x: i32, y: i32, z: i32, block_state: &BlockState) {
         let local_x = x & 15;
         let local_y = y - self.bottom_y() as i32;
