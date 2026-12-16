@@ -17,6 +17,7 @@ use arc_swap::ArcSwap;
 use crossbeam::queue::SegQueue;
 use dashmap::{DashMap, Entry, try_result::TryResult};
 use futures::stream::{FuturesUnordered, StreamExt};
+use rand::Rng;
 use rayon::prelude::*;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use sculith_config::{lighting::LightingEngineConfig, world::LevelConfig};
@@ -897,62 +898,10 @@ impl Level {
         random_tick_speed: i64,
         partition: impl FnOnce(Vec<Vector2<i32>>) -> Vec<ScheduledTickGroup>,
     ) -> TickData {
-        let samples_per_section = random_tick_speed.max(0);
-
         let mut ticks = TickData {
-            block_ticks: Vec::new(),
-            fluid_ticks: Vec::new(),
-            random_ticks: Vec::with_capacity(active_chunks.len() * 3),
+            random_ticks: self.random_tick_samples(active_chunks, random_tick_speed),
+            ..TickData::default()
         };
-
-        // 1. Process active chunks (random ticks, block entities)
-        for pos in active_chunks {
-            if let Some(chunk) = self.loaded_chunks.get(pos) {
-                let chunk = chunk.value();
-                let chunk_x_base = chunk.x * 16;
-                let chunk_z_base = chunk.z * 16;
-                let section_count = chunk.section.count;
-
-                // Use the bitmask to skip sections
-                let mask = chunk.section.randomly_ticking_mask.load(Ordering::Relaxed);
-                if mask != 0 {
-                    let sections = chunk
-                        .section
-                        .block_sections
-                        .read()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    let min_y = chunk.section.min_y;
-
-                    for i in 0..section_count {
-                        if (mask & (1 << i)) == 0 {
-                            continue;
-                        }
-                        let y_base = min_y + (i as i32 * 16);
-                        for _ in 0..samples_per_section {
-                            let r = rand::random::<u32>();
-                            let x_offset = (r & 0xF) as usize;
-                            let z_offset = (r >> 8 & 0xF) as usize;
-                            let y_in_section = ((r >> 4) & 0xF) as usize;
-
-                            let block_state_id = sections[i].get(x_offset, y_in_section, z_offset);
-                            let tick_block = has_random_ticks(block_state_id);
-                            let tick_fluid = has_random_ticking_fluid(block_state_id);
-                            if tick_block || tick_fluid {
-                                ticks.random_ticks.push(RandomTickSample {
-                                    position: BlockPos::new(
-                                        chunk_x_base + x_offset as i32,
-                                        y_base + y_in_section as i32,
-                                        chunk_z_base + z_offset as i32,
-                                    ),
-                                    tick_block,
-                                    tick_fluid,
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-        }
 
         // Drop the index's shard guards before accessing the loaded chunks.
         let scheduled = self
@@ -966,6 +915,81 @@ impl Level {
         ticks.block_ticks.sort_unstable();
         ticks.fluid_ticks.sort_unstable();
         ticks
+    }
+
+    fn random_tick_samples(
+        &self,
+        active: &FxHashSet<Vector2<i32>>,
+        speed: i64,
+    ) -> Vec<RandomTickSample> {
+        const BATCH: usize = 256;
+        if speed <= 0 || active.is_empty() {
+            return Vec::new();
+        }
+        if active.len() < 2 * BATCH || rayon::current_num_threads() == 1 {
+            return self.sample_chunks(active.iter(), speed);
+        }
+
+        // The loaded-chunk guards stay in their worker. Join in iteration
+        // order before any block callbacks or scheduled ticks can run.
+        let positions: Vec<_> = active.iter().copied().collect();
+        let batches: Vec<_> = positions
+            .par_chunks(BATCH)
+            .map(|batch| self.sample_chunks(batch.iter(), speed))
+            .collect();
+        batches.into_iter().flatten().collect()
+    }
+
+    fn sample_chunks<'a>(
+        &self,
+        positions: impl Iterator<Item = &'a Vector2<i32>>,
+        speed: i64,
+    ) -> Vec<RandomTickSample> {
+        let mut rng = rand::rng();
+        let mut samples = Vec::with_capacity(positions.size_hint().0);
+        for pos in positions {
+            let Some(chunk) = self.loaded_chunks.get(pos) else {
+                continue;
+            };
+            let mut mask = chunk.section.randomly_ticking_mask.load(Ordering::Relaxed);
+            if mask == 0 {
+                continue;
+            }
+            let sections = chunk
+                .section
+                .block_sections
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            while mask != 0 {
+                let i = mask.trailing_zeros() as usize;
+                mask &= mask - 1;
+                let Some(section) = sections.get(i) else {
+                    continue;
+                };
+                let base_y = chunk.section.min_y + (i as i32 * 16);
+                for _ in 0..speed {
+                    let r = rng.next_u32();
+                    let x = (r & 15) as usize;
+                    let y = ((r >> 4) & 15) as usize;
+                    let z = ((r >> 8) & 15) as usize;
+                    let state = section.get(x, y, z);
+                    let tick_block = has_random_ticks(state);
+                    let tick_fluid = has_random_ticking_fluid(state);
+                    if tick_block || tick_fluid {
+                        samples.push(RandomTickSample {
+                            position: BlockPos::new(
+                                chunk.x * 16 + x as i32,
+                                base_y + y as i32,
+                                chunk.z * 16 + z as i32,
+                            ),
+                            tick_block,
+                            tick_fluid,
+                        });
+                    }
+                }
+            }
+        }
+        samples
     }
 
     fn step_scheduled_chunk_groups(
@@ -2063,6 +2087,57 @@ mod tests {
     use sculith_data::structures::{StructureKeys, StructureSet};
     use std::cell::Cell;
     use tempfile::TempDir;
+
+    #[tokio::test]
+    async fn random_samples_keep_active_chunk_order_and_skip_unloaded_sections()
+    -> std::io::Result<()> {
+        use crate::chunk::{
+            ChunkSections,
+            palette::{BiomePalette, BlockPalette},
+        };
+
+        let folder = TempDir::new()?;
+        let level = Level::from_root_folder(
+            &LevelConfig::default(),
+            folder.path().to_path_buf(),
+            0,
+            Dimension::OVERWORLD,
+        );
+        let active = FxHashSet::from_iter((-300..300).map(|x| Vector2::new(x, -3)));
+        for pos in active.iter().filter(|pos| pos.x % 7 != 0) {
+            let mut chunk = ChunkData::empty(pos.x, pos.y);
+            chunk.section = ChunkSections::from_palettes(
+                Box::new([
+                    BlockPalette::Homogeneous(Block::GRASS_BLOCK.default_state.id),
+                    BlockPalette::Homogeneous(BlockStateId::AIR),
+                    BlockPalette::Homogeneous(Block::LAVA.default_state.id),
+                ]),
+                vec![BiomePalette::default(); 3].into_boxed_slice(),
+                -48,
+            );
+            level.loaded_chunks.insert(*pos, Arc::new(chunk));
+        }
+
+        assert!(level.get_tick_data(&active, 0).random_ticks.is_empty());
+        let sampled = level.get_tick_data(&active, 3).random_ticks;
+        let expected: Vec<_> = active.iter().filter(|pos| pos.x % 7 != 0).collect();
+        assert_eq!(sampled.len(), expected.len() * 6);
+        for (group, pos) in sampled.as_chunks::<6>().0.iter().zip(expected) {
+            for (idx, sample) in group.iter().enumerate() {
+                assert_eq!(sample.position.chunk_position(), *pos);
+                assert_eq!(sample.tick_fluid, idx >= 3);
+                if idx < 3 {
+                    assert!(sample.tick_block);
+                    assert!((-48..-32).contains(&sample.position.0.y));
+                } else {
+                    assert!((-16..0).contains(&sample.position.0.y));
+                }
+            }
+        }
+        level.loaded_chunks.clear();
+        level.shutdown().await;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn deferred_fluid_edges_wake_once_and_keep_existing_family_timer() -> std::io::Result<()>

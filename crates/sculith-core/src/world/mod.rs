@@ -3711,18 +3711,21 @@ impl World {
     }
 
     fn tick_chunk_weather(self: &Arc<Self>, chunk_pos: Vector2<i32>, random_tick_speed: i64) {
-        if !self.level.is_chunk_loaded(&chunk_pos) {
-            return;
-        }
+        // Check the weather and loaded-chunk map only for positions selected
+        // for work. Freezing still gets its normal attempts in clear weather.
         let mut rand_gen = rng();
-        if self.is_raining() && self.is_thundering() && rand_gen.random_range(0..100_000) == 0 {
+        if rand_gen.random_range(0..100_000) == 0
+            && self.is_raining()
+            && self.is_thundering()
+            && self.level.is_chunk_loaded(&chunk_pos)
+        {
             self.tick_thunder(chunk_pos);
         }
         let samples = random_tick_speed.max(0);
         let min_x = chunk_pos.x << 4;
         let min_z = chunk_pos.y << 4;
         for _ in 0..samples {
-            if rand_gen.random_range(0..48) == 0 {
+            if rand_gen.random_range(0..48) == 0 && self.level.is_chunk_loaded(&chunk_pos) {
                 let rand_val = rand_gen.random::<i32>() >> 2;
                 let random_pos =
                     BlockPos::new(min_x + (rand_val & 15), 0, min_z + ((rand_val >> 8) & 15));
