@@ -1015,6 +1015,16 @@ impl BedrockClient {
             .await
     }
 
+    fn use_client_cache_for_batch(&self, server: &Server) -> bool {
+        server.advanced_config.networking.bedrock.chunk_caching
+            && self.client_cache_supported.load(Ordering::Relaxed)
+            && self
+                .blob_cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .use_hashes_for_next_batch()
+    }
+
     async fn send_chunk_payloads(
         &self,
         chunks: &[SyncChunk],
@@ -1068,8 +1078,7 @@ impl BedrockClient {
         } else {
             0
         };
-        let cache_enabled = server.advanced_config.networking.bedrock.chunk_caching
-            && self.client_cache_supported.load(Ordering::Relaxed);
+        let cache_enabled = self.use_client_cache_for_batch(&server);
         let Some(encoded_payloads) = self
             .prepare_admissible_chunk_payloads(
                 &server.compute_pool,

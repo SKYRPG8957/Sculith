@@ -113,12 +113,21 @@ pub(super) fn share_blob_reply(packet: CClientCacheMissResponse) -> Result<Bytes
     Ok(frame)
 }
 
+const REPEATED_MISS_LIMIT: u8 = 32;
+const PROBE_EVERY_BATCHES: u8 = 8;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Promise {
+    New,
+    Reoffered,
+    Answered,
+}
+
 struct Entry {
     blob: Bytes,
     /// Identifies this insertion in the queues; older queue entries of the hash are stale.
     seq: u64,
-    /// The client has reported on the blob (`Missing Ids` served or `Found Ids`).
-    answered: bool,
+    promise: Promise,
 }
 
 /// Chunk blobs a client may still request by hash. Only answered blobs can be evicted.
@@ -131,12 +140,25 @@ pub struct BlobCache {
     answered: VecDeque<(u64, u64)>,
     next_seq: u64,
     bytes: usize,
+    repeated_misses: u8,
+    probe_batch: u8,
 }
 
 impl BlobCache {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Some clients request the same data even after receiving it. Send
+    /// complete columns inline in that case, with occasional hash batches
+    /// so a working client cache can resume without reconnecting.
+    pub(super) const fn use_hashes_for_next_batch(&mut self) -> bool {
+        if self.repeated_misses < REPEATED_MISS_LIMIT {
+            return true;
+        }
+        self.probe_batch = (self.probe_batch + 1) % PROBE_EVERY_BATCHES;
+        self.probe_batch == 0
     }
 
     pub fn insert(&mut self, hash: u64, blob: Bytes) {
@@ -195,8 +217,8 @@ impl BlobCache {
         // Equal hash means equal content. A new chunk may get it requested again, so an
         // answered copy goes back to waiting for an answer
         if let Some(entry) = self.blobs.get_mut(&hash) {
-            if entry.answered {
-                entry.answered = false;
+            if entry.promise == Promise::Answered {
+                entry.promise = Promise::Reoffered;
                 entry.seq = seq;
                 self.unanswered.push_back((hash, seq));
             }
@@ -208,7 +230,7 @@ impl BlobCache {
             Entry {
                 blob,
                 seq,
-                answered: false,
+                promise: Promise::New,
             },
         );
         self.unanswered.push_back((hash, seq));
@@ -221,9 +243,18 @@ impl BlobCache {
 
     /// The client reported the blob as held (`Found Ids`), so it is not requested again.
     pub fn remove(&mut self, hash: u64) {
+        if self.discard(hash) {
+            self.repeated_misses = 0;
+            self.probe_batch = 0;
+        }
+    }
+
+    fn discard(&mut self, hash: u64) -> bool {
         if let Some(entry) = self.blobs.remove(&hash) {
             self.bytes -= entry.blob.len();
+            return true;
         }
+        false
     }
 
     /// The blob was served on a miss, so it is the first to go when the cache is full.
@@ -232,10 +263,15 @@ impl BlobCache {
         let Some(entry) = self.blobs.get_mut(&hash) else {
             return;
         };
-        if entry.answered {
+        if entry.promise == Promise::Answered {
             return;
         }
-        entry.answered = true;
+        // Count a miss only after we advertised the same served hash again.
+        // First visits and duplicate status packets are not evidence of cache loss.
+        if entry.promise == Promise::Reoffered {
+            self.repeated_misses = self.repeated_misses.saturating_add(1);
+        }
+        entry.promise = Promise::Answered;
         entry.seq = seq;
         self.answered.push_back((hash, seq));
     }
@@ -279,7 +315,7 @@ impl BlobCache {
                 break;
             };
             if self.blobs.get(&hash).is_some_and(|e| e.seq == seq) {
-                self.remove(hash);
+                self.discard(hash);
             }
         }
     }
@@ -308,6 +344,35 @@ mod tests {
         assert_eq!(first.as_ptr(), frame(7).as_ptr());
         assert_ne!(first, frame(8));
         assert_eq!(first.as_ptr(), frame(7).as_ptr());
+    }
+
+    #[test]
+    fn only_repeated_misses_switch_to_inline_and_a_real_hit_restores_hashes() {
+        let mut cache = BlobCache::new();
+        let limit = u64::from(REPEATED_MISS_LIMIT);
+        for hash in 0..limit {
+            cache.insert(hash, blob(32));
+            cache.mark_answered(hash);
+            cache.mark_answered(hash);
+        }
+        assert!(cache.use_hashes_for_next_batch());
+        cache.insert(limit, blob(24));
+        for hash in 0..limit {
+            assert!(cache.use_hashes_for_next_batch());
+            cache.insert(hash, blob(32));
+            cache.mark_answered(hash);
+        }
+        cache.remove(limit + 1);
+        for _ in 1..PROBE_EVERY_BATCHES {
+            assert!(!cache.use_hashes_for_next_batch());
+        }
+        assert!(cache.use_hashes_for_next_batch());
+        assert_eq!(cache.get(limit).map(Bytes::len), Some(24));
+        cache.insert(0, blob(32));
+        cache.remove(0);
+        for _ in 0..PROBE_EVERY_BATCHES {
+            assert!(cache.use_hashes_for_next_batch());
+        }
     }
 
     #[test]
