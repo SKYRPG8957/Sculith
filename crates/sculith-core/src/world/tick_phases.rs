@@ -9,7 +9,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use crossbeam::queue::ArrayQueue;
 use uuid::Uuid;
 
-const CAPACITY: usize = 8192;
+const DEFAULT_CAPACITY: usize = 8192;
+const MAX_CAPACITY: usize = 131_072;
 const READY_DIVISOR: usize = 32;
 static PROFILE: OnceLock<Profile> = OnceLock::new();
 
@@ -134,6 +135,13 @@ pub(super) struct Profile {
     dropped: AtomicUsize,
 }
 
+fn record_capacity(value: Option<&str>) -> usize {
+    value
+        .and_then(|text| text.parse::<usize>().ok())
+        .unwrap_or(DEFAULT_CAPACITY)
+        .clamp(DEFAULT_CAPACITY, MAX_CAPACITY)
+}
+
 impl Profile {
     fn new(
         output: PathBuf,
@@ -141,6 +149,7 @@ impl Profile {
         tracker_output: Option<PathBuf>,
         player_output: Option<PathBuf>,
         prelude_output: Option<PathBuf>,
+        capacity: usize,
     ) -> Self {
         let anchor = Instant::now();
         let anchor_unix_ns = SystemTime::now()
@@ -155,7 +164,7 @@ impl Profile {
             tracker_output,
             player_output,
             prelude_output,
-            records: RwLock::new(Some(ArrayQueue::new(CAPACITY))),
+            records: RwLock::new(Some(ArrayQueue::new(capacity))),
             ready_batches: AtomicUsize::new(0),
             dropped: AtomicUsize::new(0),
         }
@@ -426,6 +435,7 @@ pub fn enable_from_env() {
                 tracker_output,
                 player_output,
                 prelude_output,
+                record_capacity(std::env::var("SCULITH_BENCH_TICK_CAPACITY").ok().as_deref()),
             )
         });
     }
@@ -530,6 +540,15 @@ mod tests {
     }
 
     #[test]
+    fn long_captures_have_a_bounded_memory_budget() {
+        assert_eq!(record_capacity(None), DEFAULT_CAPACITY);
+        assert_eq!(record_capacity(Some("invalid")), DEFAULT_CAPACITY);
+        assert_eq!(record_capacity(Some("0")), DEFAULT_CAPACITY);
+        assert_eq!(record_capacity(Some("65536")), 65_536);
+        assert_eq!(record_capacity(Some("5000000")), MAX_CAPACITY);
+    }
+
+    #[test]
     fn details_keep_the_world_format_and_report_execution_modes()
     -> Result<(), Box<dyn std::error::Error>> {
         let folder = tempfile::tempdir()?;
@@ -544,6 +563,7 @@ mod tests {
             Some(tracker_path.clone()),
             Some(player_path.clone()),
             Some(prelude_path.clone()),
+            DEFAULT_CAPACITY,
         );
         let world = Uuid::nil();
         let ns = Duration::from_nanos;
@@ -616,7 +636,7 @@ mod tests {
     fn concurrent_tick_samples_keep_their_order() -> Result<(), Box<dyn std::error::Error>> {
         let folder = tempfile::tempdir()?;
         let path = folder.path().join("concurrent.tsv");
-        let profile = Profile::new(path.clone(), None, None, None, None);
+        let profile = Profile::new(path.clone(), None, None, None, None, DEFAULT_CAPACITY);
         // Simulate a worker retaining its read guard while the other workers publish.
         let pending = profile.records.read().map_err(|_| "capture poisoned")?;
         std::thread::scope(|scope| {
@@ -668,8 +688,9 @@ mod tests {
     fn full_and_closed_buffers_count_drops() -> Result<(), Box<dyn std::error::Error>> {
         let folder = tempfile::tempdir()?;
         let path = folder.path().join("full.tsv");
-        let profile = Profile::new(path.clone(), None, None, None, None);
-        for _ in 0..CAPACITY {
+        let capacity = record_capacity(Some("16384"));
+        let profile = Profile::new(path.clone(), None, None, None, None, capacity);
+        for _ in 0..capacity {
             profile.record_ready(ready(profile.anchor, 0));
         }
         assert_eq!(profile.dropped.load(Relaxed), 0);
@@ -682,7 +703,7 @@ mod tests {
             header,
             format!("meta\t1\t{}\t1\t32", profile.anchor_unix_ns)
         );
-        assert_eq!(lines.count(), CAPACITY);
+        assert_eq!(lines.count(), 16_384);
         profile.record_ready(ready(profile.anchor, 2));
         assert_eq!(profile.dropped.load(Relaxed), 2);
         Ok(())
