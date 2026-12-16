@@ -75,6 +75,7 @@ impl<const DIM: usize> Indices<DIM> {
         Self::Layers(layers)
     }
 
+    #[inline]
     fn get(&self, x: usize, y: usize, z: usize) -> usize {
         usize::from(match self {
             Self::Grid(grid) => grid[y][z][x],
@@ -119,6 +120,7 @@ impl<const DIM: usize> Indices<DIM> {
 }
 
 impl<V: Hash + Eq + Copy + Default, const DIM: usize> HeterogeneousPaletteData<V, DIM> {
+    #[inline]
     fn get(&self, x: usize, y: usize, z: usize) -> V {
         debug_assert!(x < DIM);
         debug_assert!(y < DIM);
@@ -573,6 +575,7 @@ impl<V: Hash + Eq + Copy + Default, const DIM: usize> PalettedContainer<V, DIM> 
         }))
     }
 
+    #[inline]
     pub fn get(&self, x: usize, y: usize, z: usize) -> V {
         match self {
             Self::Homogeneous(value) => *value,
@@ -829,6 +832,75 @@ impl BiomePalette {
 }
 
 impl BlockPalette {
+    /// A generated section is stored X/Y/Z. Compare all rows and all planes
+    /// before taking the shortcut, including decorations added after terrain.
+    pub(crate) fn from_layered_section(section: &[BlockStateId]) -> Option<Self> {
+        let (planes, _) = section
+            .get(..Self::VOLUME)?
+            .as_chunks::<{ Self::SIZE * Self::SIZE }>();
+        let (first, rest) = planes.split_first()?;
+        let (rows, _) = first.as_chunks::<{ Self::SIZE }>();
+        if rows.iter().any(|row| *row != [row[0]; Self::SIZE])
+            || rest.iter().any(|plane| plane != first)
+        {
+            return None;
+        }
+        let mut palette = Vec::new();
+        let mut counts = Vec::new();
+        let mut layers = [0; Self::SIZE];
+        for (index, row) in layers.iter_mut().zip(rows) {
+            let state = row[0];
+            let slot = palette
+                .iter()
+                .position(|&id| id == state)
+                .unwrap_or_else(|| {
+                    palette.push(state);
+                    counts.push(0);
+                    palette.len() - 1
+                });
+            counts[slot] += (Self::SIZE * Self::SIZE) as u16;
+            *index = slot as u8;
+        }
+        if palette.len() == 1 {
+            return Some(Self::Homogeneous(palette[0]));
+        }
+        Some(Self::Heterogeneous(Box::new(HeterogeneousPaletteData {
+            storage: PaletteStorage::Indexed(Indices::Layers(layers)),
+            palette,
+            counts,
+        })))
+    }
+
+    /// Bedrock reads Y first, so the same column repeats in every X/Z cell.
+    /// A word boundary can land inside a column at 3, 5 or 6 bits per value.
+    fn pack_bedrock_column(column: [u32; Self::SIZE], bits: u8) -> Box<[u32]> {
+        let width = usize::from(bits);
+        let per_word = 32 / width;
+        let word_count = Self::VOLUME.div_ceil(per_word);
+        let mut words = Vec::with_capacity(word_count);
+        let mut y = 0;
+        loop {
+            let mut word = 0;
+            for offset in 0..per_word {
+                word |= column[y] << (offset * width);
+                y = (y + 1) % Self::SIZE;
+            }
+            words.push(word);
+            if y == 0 {
+                break;
+            }
+        }
+        while words.len() < word_count {
+            let n = words.len().min(word_count - words.len());
+            words.extend_from_within(..n);
+        }
+        let tail = Self::VOLUME % per_word;
+        if tail != 0 {
+            words[word_count - 1] &= (1 << (tail * width)) - 1;
+        }
+        words.into_boxed_slice()
+    }
+
     /// Builds Bedrock's secondary water storage for blocks whose Java state also contains water.
     ///
     /// Bedrock expects mixed secondary storages to use a one-bit, air-first palette. The first
@@ -980,44 +1052,55 @@ impl BlockPalette {
                     PaletteStorage::Dense(_) => Vec::new(),
                 };
 
-                let blocks_per_word = 32 / bits_per_entry;
-                let expected_word_count = Self::VOLUME.div_ceil(blocks_per_word as usize);
-                let mut packed_data = Vec::with_capacity(expected_word_count);
+                let packed_data = if let PaletteStorage::Indexed(Indices::Layers(layers)) =
+                    &data.storage
+                {
+                    Self::pack_bedrock_column(
+                        layers.map(|key| remapped_indices[usize::from(key)] as u32),
+                        bits_per_entry,
+                    )
+                } else {
+                    let blocks_per_word = 32 / bits_per_entry;
+                    let expected_word_count = Self::VOLUME.div_ceil(blocks_per_word as usize);
+                    let mut packed_data = Vec::with_capacity(expected_word_count);
 
-                let mut current_word: u32 = 0;
-                let mut current_index_in_word = 0;
+                    let mut current_word: u32 = 0;
+                    let mut current_index_in_word = 0;
 
-                for x in 0..16 {
-                    for y in 0..16 {
-                        for z in 0..16 {
-                            // Preserve the Bedrock axis order for both storage layouts.
-                            let key_index = match &data.storage {
-                                PaletteStorage::Indexed(indices) => {
-                                    remapped_indices[indices.get(x, z, y)]
+                    for x in 0..16 {
+                        for y in 0..16 {
+                            for z in 0..16 {
+                                // Preserve the Bedrock axis order for both storage layouts.
+                                let key_index = match &data.storage {
+                                    PaletteStorage::Indexed(indices) => {
+                                        remapped_indices[indices.get(x, z, y)]
+                                    }
+                                    PaletteStorage::Dense(cube) => {
+                                        key_to_index_map.get(&cube[z][y][x]).copied().unwrap_or(0)
+                                    }
+                                };
+                                debug_assert!((1 << bits_per_entry) > key_index);
+
+                                current_word |= (key_index as u32)
+                                    << (bits_per_entry as u32 * current_index_in_word);
+                                current_index_in_word += 1;
+
+                                if current_index_in_word == blocks_per_word as u32 {
+                                    packed_data.push(current_word);
+                                    current_word = 0;
+                                    current_index_in_word = 0;
                                 }
-                                PaletteStorage::Dense(cube) => {
-                                    key_to_index_map.get(&cube[z][y][x]).copied().unwrap_or(0)
-                                }
-                            };
-                            debug_assert!((1 << bits_per_entry) > key_index);
-
-                            current_word |= (key_index as u32)
-                                << (bits_per_entry as u32 * current_index_in_word);
-                            current_index_in_word += 1;
-
-                            if current_index_in_word == blocks_per_word as u32 {
-                                packed_data.push(current_word);
-                                current_word = 0;
-                                current_index_in_word = 0;
                             }
                         }
                     }
-                }
 
-                // Push any remaining bits if the volume isn't a multiple of blocks_per_word
-                if current_index_in_word > 0 {
-                    packed_data.push(current_word);
-                }
+                    // Push any remaining bits if the volume isn't a multiple of blocks_per_word
+                    if current_index_in_word > 0 {
+                        packed_data.push(current_word);
+                    }
+
+                    packed_data.into_boxed_slice()
+                };
 
                 BeNetworkSerialization {
                     bits_per_entry,
@@ -1027,7 +1110,7 @@ impl BlockPalette {
                             .map(|&id| BlockState::to_be_network_id(id))
                             .collect(),
                     ),
-                    packed_data: packed_data.into_boxed_slice(),
+                    packed_data,
                 }
             }
         }
@@ -1496,6 +1579,64 @@ mod tests {
             network_palette_values(mutated_network.palette),
             network_palette_values(bulk_network.palette)
         );
+    }
+
+    #[test]
+    fn bedrock_column_words_repeat_across_word_boundaries_and_clear_padding() {
+        for bits in [1, 2, 3, 4, 5, 6, 8, 16] {
+            let column = std::array::from_fn(|y| (y as u32 * 3277 + 5) & ((1 << bits) - 1));
+            let words = BlockPalette::pack_bedrock_column(column, bits);
+            let slots = 32 / usize::from(bits);
+            let reference = (0..BlockPalette::VOLUME)
+                .map(|i| column[i % 16])
+                .collect::<Vec<_>>();
+            let full = reference
+                .chunks(slots)
+                .map(|part| {
+                    part.iter()
+                        .enumerate()
+                        .fold(0, |w, (i, &value)| w | (value << (i * usize::from(bits))))
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(&*words, full.as_slice(), "bits={bits}");
+        }
+    }
+
+    #[test]
+    fn generated_layers_require_identical_columns_and_keep_counts() -> Result<(), &'static str> {
+        let mut section = vec![BlockStateId::AIR; BlockPalette::VOLUME];
+        assert!(matches!(
+            BlockPalette::from_layered_section(&section),
+            Some(BlockPalette::Homogeneous(_))
+        ));
+        let blocks = [
+            Block::STONE.default_state.id,
+            Block::WATER.default_state.id,
+            BlockStateId::AIR,
+            Block::STONE.default_state.id,
+            Block::LAVA.default_state.id,
+        ];
+        for (i, cell) in section.iter_mut().enumerate() {
+            *cell = blocks[(i / 16 % 16) % blocks.len()];
+        }
+        let actual = BlockPalette::from_layered_section(&section).ok_or("missing layer palette")?;
+        let expected = BlockPalette::from_fn(|x, y, z| section[(x * 16 + y) * 16 + z]);
+        let mut direct = Vec::new();
+        let mut reference = Vec::new();
+        actual.write_pump_binary(&mut direct);
+        expected.write_pump_binary(&mut reference);
+        assert_eq!(direct, reference);
+        assert_eq!(
+            actual.convert_be_network().packed_data,
+            expected.convert_be_network().packed_data
+        );
+        assert!(BlockPalette::from_layered_section(&section[..4095]).is_none());
+        section[4095] = BlockStateId::AIR;
+        assert!(BlockPalette::from_layered_section(&section).is_none());
+        section[4095] = blocks[0];
+        section[14] = BlockStateId::AIR;
+        assert!(BlockPalette::from_layered_section(&section).is_none());
+        Ok(())
     }
 
     #[test]

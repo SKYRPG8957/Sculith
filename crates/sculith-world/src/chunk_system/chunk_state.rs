@@ -216,8 +216,14 @@ impl Chunk {
         let biome_min_y = biome_coords::from_block(dimension.min_y);
         let block_sections = (0..total_sections)
             .map(|section_index| {
-                if section_index * BlockPalette::VOLUME >= proto_chunk.flat_block_map.len() {
+                let start = section_index * BlockPalette::VOLUME;
+                if start >= proto_chunk.flat_block_map.len() {
                     return BlockPalette::Homogeneous(BlockStateId::AIR);
+                }
+                if let Some(palette) =
+                    BlockPalette::from_layered_section(&proto_chunk.flat_block_map[start..])
+                {
+                    return palette;
                 }
                 BlockPalette::from_fn(|x, y, z| {
                     let y = section_index * BlockPalette::SIZE + y;
