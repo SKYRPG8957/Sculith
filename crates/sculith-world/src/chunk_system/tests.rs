@@ -1,3 +1,4 @@
+use super::schedule::GenerationOrder;
 use super::*;
 use crate::chunk_system::dag::Node;
 use crate::chunk_system::dag::NodeKey;
@@ -10,7 +11,7 @@ fn ensure_dependency_chain_builds_multistage_chain() {
     let mut graph = DAG::default();
     let mut queue = BinaryHeap::new();
     let last_level: ChunkLevel = HashMapType::default();
-    let last_high_priority: Vec<ChunkPos> = Vec::new();
+    let order = GenerationOrder::default();
 
     let chunk_pos = ChunkPos::new(0, 0);
 
@@ -29,7 +30,7 @@ fn ensure_dependency_chain_builds_multistage_chain() {
         &mut graph,
         &mut queue,
         &last_level,
-        &last_high_priority,
+        &order,
         dependency_task,
         chunk_pos,
         &mut holder,
@@ -69,7 +70,7 @@ fn ensure_dependency_chain_resumes_partial_chain() {
     let mut graph = DAG::default();
     let mut queue = BinaryHeap::new();
     let last_level: ChunkLevel = HashMapType::default();
-    let last_high_priority: Vec<ChunkPos> = Vec::new();
+    let order = GenerationOrder::default();
 
     let chunk_pos = ChunkPos::new(0, 0);
     let dependency_task = graph
@@ -85,7 +86,7 @@ fn ensure_dependency_chain_resumes_partial_chain() {
         &mut graph,
         &mut queue,
         &last_level,
-        &last_high_priority,
+        &order,
         dependency_task,
         chunk_pos,
         &mut holder,
@@ -115,7 +116,7 @@ fn ensure_dependency_chain_does_nothing_if_already_met() {
     let mut graph = DAG::default();
     let mut queue = BinaryHeap::new();
     let last_level: ChunkLevel = HashMapType::default();
-    let last_high_priority: Vec<ChunkPos> = Vec::new();
+    let order = GenerationOrder::default();
 
     let chunk_pos = ChunkPos::new(0, 0);
     let dependency_task = graph
@@ -131,7 +132,7 @@ fn ensure_dependency_chain_does_nothing_if_already_met() {
         &mut graph,
         &mut queue,
         &last_level,
-        &last_high_priority,
+        &order,
         dependency_task,
         chunk_pos,
         &mut holder,
@@ -153,7 +154,7 @@ fn ensure_dependency_chain_respects_occupied_lock() {
     let mut graph = DAG::default();
     let mut queue = BinaryHeap::new();
     let last_level: ChunkLevel = HashMapType::default();
-    let last_high_priority: Vec<ChunkPos> = Vec::new();
+    let order = GenerationOrder::default();
 
     let chunk_pos = ChunkPos::new(0, 0);
     let dependency_task = graph
@@ -176,7 +177,7 @@ fn ensure_dependency_chain_respects_occupied_lock() {
         &mut graph,
         &mut queue,
         &last_level,
-        &last_high_priority,
+        &order,
         dependency_task,
         chunk_pos,
         &mut holder,
@@ -205,7 +206,7 @@ fn ensure_dependency_chain_early_return_skips_edge() {
     let mut graph = DAG::default();
     let mut queue = BinaryHeap::new();
     let last_level = HashMapType::default();
-    let last_high_priority = Vec::new();
+    let order = GenerationOrder::default();
 
     let dependency_task = graph
         .nodes
@@ -223,7 +224,7 @@ fn ensure_dependency_chain_early_return_skips_edge() {
         &mut graph,
         &mut queue,
         &last_level,
-        &last_high_priority,
+        &order,
         dependency_task,
         ChunkPos::new(0, 0),
         &mut holder,
@@ -499,7 +500,12 @@ fn moving_inside_overlapping_views_reorders_full_chunks() -> Result<(), &'static
     loading.send_change();
     let (_, initial) = sender.get().0.ok_or("missing initial levels")?;
     let rank = |levels: &ChunkLevel, pos| {
-        GenerationSchedule::calc_priority(levels, &[], pos, StagedChunkEnum::Full)
+        GenerationSchedule::calc_priority(
+            levels,
+            &GenerationOrder::default(),
+            pos,
+            StagedChunkEnum::Full,
+        )
     };
     assert!(rank(&initial, a) < rank(&initial, b));
     loading.add_ticket(b, moving);
@@ -525,6 +531,74 @@ fn moving_inside_overlapping_views_reorders_full_chunks() -> Result<(), &'static
 }
 
 #[test]
+fn a_new_view_finishes_one_column_before_scattering_work_across_views() {
+    let first = ChunkPos::new(96, 96);
+    let other = ChunkPos::new(-96, -96);
+    let edge = first.add_raw(5, 5);
+    let mut loading = ChunkLoading::new(std::sync::Arc::new(LevelChannel::new()));
+    let level = ChunkLoading::get_level_from_view_distance(11);
+    loading.add_ticket(first, level);
+    loading.add_ticket(other, level);
+    let levels = &loading.pos_level;
+    let mut order = GenerationOrder::default();
+    let rank = |order: &GenerationOrder, pos, stage| {
+        GenerationSchedule::calc_priority(levels, order, pos, stage)
+    };
+
+    // With distance alone, all the other centers' inner rings are ahead
+    // of the last biome needed to publish the first center.
+    let biomes = StagedChunkEnum::Biomes;
+    let noise = StagedChunkEnum::Noise;
+    assert!(rank(&order, other, noise) < rank(&order, edge, biomes));
+
+    order.consider(levels, first.add_raw(2, 0));
+    order.consider(levels, first);
+    order.consider(levels, other);
+    assert!(rank(&order, edge, biomes) < rank(&order, other, noise));
+    assert!(rank(&order, other, noise) < rank(&order, edge, noise));
+
+    // A forced load takes precedence even while a new player is waiting.
+    order.forced.push(other);
+    assert!(rank(&order, other, noise) < rank(&order, first, StagedChunkEnum::Full));
+}
+
+#[test]
+fn arrivals_advance_on_completion_and_drop_expired_views() {
+    let mut order = GenerationOrder::default();
+    let mut holders = HashMap::new();
+    let level = ChunkLoading::get_level_from_view_distance(11);
+    let full = StagedChunkEnum::Full;
+    let mut levels = ChunkLevel::default();
+    let [first, gone, next] = [-64, 128, 64].map(|x| ChunkPos::new(x, 0));
+    for pos in [first, gone, next] {
+        levels.insert(pos, level);
+        holders.insert(
+            pos,
+            ChunkHolder {
+                target_stage: full,
+                ..ChunkHolder::default()
+            },
+        );
+        order.consider(&levels, pos);
+    }
+    let rank = |order: &GenerationOrder, pos| {
+        GenerationSchedule::calc_priority(&levels, order, pos, StagedChunkEnum::Biomes)
+    };
+    assert!(rank(&order, first) < rank(&order, next));
+    holders.remove(&gone);
+    assert!(!order.advance(&holders, true));
+
+    holders.entry(first).or_default().current_stage = full;
+    assert!(order.advance(&holders, false));
+    assert!(rank(&order, next) < rank(&order, first));
+
+    holders.entry(next).or_default().target_stage = StagedChunkEnum::None;
+    assert!(order.advance(&holders, true));
+    assert!(rank(&order, first) < rank(&order, next));
+    assert!(!order.advance(&holders, false));
+}
+
+#[test]
 fn center_chunk_pyramid_prioritized_ahead_of_outer_rings() {
     let mut last_level: ChunkLevel = HashMapType::default();
     let base_center_level = 32i8;
@@ -534,29 +608,29 @@ fn center_chunk_pyramid_prioritized_ahead_of_outer_rings() {
             last_level.insert(ChunkPos::new(dx, dz), base_center_level + dist);
         }
     }
-    let high_priority = Vec::new();
+    let order = GenerationOrder::default();
 
     let center_full = GenerationSchedule::calc_priority(
         &last_level,
-        &high_priority,
+        &order,
         ChunkPos::new(0, 0),
         StagedChunkEnum::Full,
     );
     let pyramid_edge_empty = GenerationSchedule::calc_priority(
         &last_level,
-        &high_priority,
+        &order,
         ChunkPos::new(5, 5),
         StagedChunkEnum::Empty,
     );
     let ring1_full = GenerationSchedule::calc_priority(
         &last_level,
-        &high_priority,
+        &order,
         ChunkPos::new(1, 0),
         StagedChunkEnum::Full,
     );
     let outer_ring_empty = GenerationSchedule::calc_priority(
         &last_level,
-        &high_priority,
+        &order,
         ChunkPos::new(10, 0),
         StagedChunkEnum::Empty,
     );
