@@ -42,6 +42,9 @@ impl TurtleEggBlock {
 
     #[must_use]
     pub fn can_destroy_egg(world: &World, entity: &dyn EntityBase) -> bool {
+        if !world.vanilla_block_trampling().allows_turtle_eggs() {
+            return false;
+        }
         let entity_type = entity.get_entity().entity_type;
         if entity_type.id == EntityType::TURTLE.id || entity_type.id == EntityType::BAT.id {
             return false;
@@ -135,7 +138,9 @@ impl BlockBehaviour for TurtleEggBlock {
             living.handle_fall_damage(args.entity, args.fall_distance, 1.0);
         }
 
-        if args.entity.get_entity().entity_type.id != EntityType::ZOMBIE.id {
+        if args.world.vanilla_block_trampling().allows_turtle_eggs()
+            && args.entity.get_entity().entity_type.id != EntityType::ZOMBIE.id
+        {
             let entity_pos = args.entity.get_entity().pos.load();
             let pos = BlockPos(Vector3::new(
                 entity_pos.x.floor() as i32,

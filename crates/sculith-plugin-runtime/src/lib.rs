@@ -325,6 +325,98 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn sequential_fuel_interrupts_finite_work_only_when_the_budget_is_too_small() {
+        use std::num::NonZeroU64;
+        use wasm_encoder::BlockType;
+
+        // Constrained, finite guest work: count down an operator-supplied number.
+        let mut module = Module::new();
+        let mut types = TypeSection::new();
+        types.ty().function([ValType::I32], []);
+        module.section(&types);
+        let mut functions = FunctionSection::new();
+        functions.function(0);
+        module.section(&functions);
+        let mut exports = ExportSection::new();
+        exports.export("work", ExportKind::Func, 0);
+        module.section(&exports);
+        let mut body = Function::new([]);
+        for op in [
+            Instruction::Loop(BlockType::Empty),
+            Instruction::LocalGet(0),
+            Instruction::I32Const(1),
+            Instruction::I32Sub,
+            Instruction::LocalTee(0),
+            Instruction::BrIf(0),
+            Instruction::End,
+            Instruction::End,
+        ] {
+            body.instruction(&op);
+        }
+        let mut code = CodeSection::new();
+        code.function(&body);
+        module.section(&code);
+        let mut component = ComponentBuilder::default();
+        let (work_type, mut sig) = component.type_function(Some("work-type"));
+        sig.params([("count", PrimitiveValType::S32)]).result(None);
+        let module = component.core_module(Some("module"), &module);
+        let instance =
+            component.core_instantiate(Some("guest"), module, [] as [(&str, ModuleArg); 0]);
+        let alias =
+            component.core_alias_export(Some("work-core"), instance, "work", ExportKind::Func);
+        let work = component.lift_func(Some("work"), alias, work_type, []);
+        component.export("work", ComponentExportKind::Func, work, None);
+        let mut config = Config::new();
+        config
+            .wasm_component_model(true)
+            .concurrency_support(false)
+            .consume_fuel(true);
+        let engine = Engine::new(&config).expect("fuel test engine");
+        let component = Component::new(&engine, component.finish()).expect("finite work component");
+        let linker = Linker::<TestHostState>::new(&engine);
+
+        for (budget, expected_success) in [(10, false), (10_000, true)] {
+            let mut store = Store::new(&engine, TestHostState);
+            store.set_fuel(10_000).expect("fuel for instantiation");
+            let instance = linker
+                .instantiate_async(&mut store, &component)
+                .await
+                .expect("finite work instance");
+            let work = instance
+                .get_typed_func::<(i32,), ()>(&mut store, "work")
+                .expect("finite work export");
+            let driver = LegacyStore::start_with_callback_fuel(
+                store,
+                LegacySyncReentry::new(),
+                Arc::new(TestSpawner {
+                    runtime: tokio::runtime::Handle::current(),
+                }),
+                NonZeroU64::new(budget).expect("positive budget"),
+            )
+            .await
+            .expect("budgeted driver");
+            let result = timeout(
+                Duration::from_secs(2),
+                driver.call_guest(move |mut guest| {
+                    Box::pin(async move { guest.call(work, (64,)).await })
+                }),
+            )
+            .await
+            .expect("finite work completed or trapped");
+            if expected_success {
+                result.expect("sufficient budget");
+                driver
+                    .shutdown(|_| Box::pin(async { Ok(()) }))
+                    .await
+                    .expect("shutdown");
+            } else {
+                let error = result.expect_err("insufficient budget");
+                assert!(format!("{error:#}").contains("fuel"), "{error:#}");
+            }
+        }
+    }
+
     fn sync_reentry_component() -> Vec<u8> {
         let mut module = Module::new();
         let mut types = TypeSection::new();

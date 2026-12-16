@@ -5,7 +5,7 @@ use super::{
 use sculith_util::math::vector2::Vector2;
 use sculith_world::cylindrical_chunk_iterator::Cylindrical;
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BinaryHeap, HashSet},
     num::NonZero,
 };
 
@@ -73,6 +73,63 @@ fn local_rows(rows: &Atlas, center: Grid, reach: i32) -> impl Iterator<Item = (&
     strip.chain(rectangle)
 }
 
+type Ranked = (i64, i64, Tile, i32, u8);
+
+// Candidate retention is bounded by the client tile budget, while retaining
+// the exact focus-aware ranking and per-quadrant reservations.
+struct TileChoices {
+    view: View,
+    nearest: BinaryHeap<Ranked>,
+    coverage: [Option<Ranked>; 12],
+}
+
+impl TileChoices {
+    fn new(view: View) -> Self {
+        Self {
+            view,
+            nearest: BinaryHeap::with_capacity(view.budget.min(32)),
+            coverage: [None; 12],
+        }
+    }
+
+    fn push(&mut self, (tile, surface): (Tile, Surface)) {
+        let (priority, distance, _) = self.view.rank(tile);
+        let candidate = (priority, distance, tile, surface.y, surface.material);
+        let slot = &mut self.coverage[self.view.coverage_slot(tile)];
+        if slot.is_none_or(|existing| candidate < existing) {
+            *slot = Some(candidate);
+        }
+        if self.nearest.len() < self.view.budget {
+            self.nearest.push(candidate);
+        } else if let Some(mut furthest) = self.nearest.peek_mut()
+            && candidate < *furthest
+        {
+            *furthest = candidate;
+        }
+    }
+
+    fn finish(self) -> BTreeMap<Tile, Surface> {
+        let to_row = |(_, _, tile, y, material)| (tile, Surface { y, material });
+        let mut result: BTreeMap<_, _> = self
+            .coverage
+            .into_iter()
+            .flatten()
+            .take(self.view.budget)
+            .map(to_row)
+            .collect();
+        if result.len() < self.view.budget {
+            for candidate in self.nearest.into_sorted_vec() {
+                let (tile, surface) = to_row(candidate);
+                result.insert(tile, surface);
+                if result.len() == self.view.budget {
+                    break;
+                }
+            }
+        }
+        result
+    }
+}
+
 impl View {
     pub(super) const fn from_chunk_view(
         chunks: Cylindrical,
@@ -121,10 +178,18 @@ impl View {
     }
 
     pub fn select(self, rows: &Atlas) -> BTreeMap<Tile, Surface> {
+        if self.budget == 0 {
+            return BTreeMap::new();
+        }
+        let mut choices = TileChoices::new(self);
+        self.for_each_candidate(rows, |choice| choices.push(choice));
+        choices.finish()
+    }
+
+    fn for_each_candidate(self, rows: &Atlas, mut visit: impl FnMut((Tile, Surface))) {
         let near = self.chunk_view();
         let radius = std::num::NonZeroI32::from(self.radius).get();
         let focus = (self.focus.0.div_euclid(16), self.focus.1.div_euclid(16));
-        let mut choices = Vec::new();
         let mut far_footprints = HashSet::new();
         let reach = radius * 4 + 2;
         for (&(x, z), cells) in local_rows(rows, self.center, reach) {
@@ -141,12 +206,11 @@ impl View {
                 continue;
             }
             if d <= radius * 5 / 2 {
-                Self::add_chunk((x, z), cells, d > radius * 3 / 2, &mut choices);
+                Self::add_chunk((x, z), cells, d > radius * 3 / 2, &mut visit);
             } else if far_footprints.insert((px, pz)) {
-                Self::add_far_footprint(rows, near, (px, pz), &mut choices);
+                Self::add_far_footprint(rows, near, (px, pz), &mut visit);
             }
         }
-        self.limit_tiles(choices)
     }
 
     // A single mesh can only express one material and elevation. Do not
@@ -163,10 +227,10 @@ impl View {
         (x, z): Grid,
         cells: &Summary,
         allow_merge: bool,
-        choices: &mut Vec<(Tile, Surface)>,
+        visit: &mut impl FnMut((Tile, Surface)),
     ) {
         if allow_merge && let Some(surface) = cells[4].filter(|&s| Self::fits(cells, s, 1)) {
-            choices.push((
+            visit((
                 Tile {
                     x: x * 16,
                     z: z * 16,
@@ -178,7 +242,7 @@ impl View {
         }
         for (i, &cell) in cells[..4].iter().enumerate() {
             if let Some(surface) = cell {
-                choices.push((
+                visit((
                     Tile {
                         x: x * 16 + (i as i32 % 2) * 8,
                         z: z * 16 + (i as i32 / 2) * 8,
@@ -194,7 +258,7 @@ impl View {
         rows: &Atlas,
         near: Cylindrical,
         (px, pz): Grid,
-        choices: &mut Vec<(Tile, Surface)>,
+        visit: &mut impl FnMut((Tile, Surface)),
     ) {
         let children = [(px, pz), (px + 1, pz), (px, pz + 1), (px + 1, pz + 1)];
         let eligible = |(cx, cz): Grid| {
@@ -211,7 +275,7 @@ impl View {
                 .flatten()
                 .all(|cells| Self::fits(cells, surface, 2))
         }) {
-            choices.push((
+            visit((
                 Tile {
                     x: px * 16,
                     z: pz * 16,
@@ -224,47 +288,54 @@ impl View {
             // coverage across missing, steep, or full-detail terrain.
             for (coord, summary) in children.into_iter().zip(summaries) {
                 if let Some(cells) = summary {
-                    Self::add_chunk(coord, cells, true, choices);
+                    Self::add_chunk(coord, cells, true, visit);
                 }
             }
         }
     }
 
+    fn rank(self, tile: Tile) -> (i64, i64, Tile) {
+        let radius = std::num::NonZeroI64::from(self.full_chunk_radius).get();
+        let edge = ((radius + 1) * 16).pow(2);
+        let axis = |x: i32, focus: i32| {
+            let delta = i64::from(x) + i64::from(tile.width) / 2 - i64::from(focus);
+            // At a boundary either adjacent chunk can be the publisher
+            // center. Prefer tiles clear of both circles when available.
+            let near = (i64::from(x.div_euclid(16)) * 16 + 8 - i64::from(focus)).abs() / 16;
+            (delta, near)
+        };
+        let (dx, cx) = axis(tile.x, self.focus.0);
+        let (dz, cz) = axis(tile.z, self.focus.1);
+        let distance = dx * dx + dz * dz;
+        let unstable = cx * cx + cz * cz <= radius * radius;
+        // At most one chunk of preference. Sparse terrain directly
+        // outside the real mask is still eligible if there is no substitute.
+        let priority = if unstable {
+            distance.max(edge)
+        } else {
+            distance
+        };
+        (priority, distance, tile)
+    }
+
+    fn coverage_slot(self, tile: Tile) -> usize {
+        let tier = tile.width.trailing_zeros() as usize - 3;
+        let east = usize::from(tile.x + i32::from(tile.width) / 2 >= self.focus.0);
+        let south = usize::from(tile.z + i32::from(tile.width) / 2 >= self.focus.1);
+        4 * tier + 2 * east + south
+    }
+
+    #[cfg(test)]
     fn limit_tiles(self, mut choices: Vec<(Tile, Surface)>) -> BTreeMap<Tile, Surface> {
         if choices.len() <= self.budget {
             return choices.into_iter().collect();
         }
-        let radius = std::num::NonZeroI64::from(self.full_chunk_radius).get();
-        let edge = ((radius + 1) * 16).pow(2);
-        let rank = |tile: Tile| {
-            let axis = |x: i32, focus: i32| {
-                let delta = i64::from(x) + i64::from(tile.width) / 2 - i64::from(focus);
-                // At a boundary either adjacent chunk can be the publisher
-                // center. Prefer tiles clear of both circles when available.
-                let near = (i64::from(x.div_euclid(16)) * 16 + 8 - i64::from(focus)).abs() / 16;
-                (delta, near)
-            };
-            let (dx, cx) = axis(tile.x, self.focus.0);
-            let (dz, cz) = axis(tile.z, self.focus.1);
-            let distance = dx * dx + dz * dz;
-            let unstable = cx * cx + cz * cz <= radius * radius;
-            // At most one chunk of preference. Sparse terrain directly
-            // outside the real mask is still eligible if there is no substitute.
-            let priority = if unstable {
-                distance.max(edge)
-            } else {
-                distance
-            };
-            (priority, distance, tile)
-        };
+        let rank = |tile| self.rank(tile);
         // Reserve a visible sample in each quadrant at each available scale.
         // A continuous near ring must not crowd every distant tile off the client.
         let mut coverage = [None; 12];
         for &(tile, surface) in &choices {
-            let tier = tile.width.trailing_zeros() as usize - 3;
-            let east = usize::from(tile.x + i32::from(tile.width) / 2 >= self.focus.0);
-            let south = usize::from(tile.z + i32::from(tile.width) / 2 >= self.focus.1);
-            let entry = &mut coverage[4 * tier + 2 * east + south];
+            let entry = &mut coverage[self.coverage_slot(tile)];
             if entry.is_none_or(|(t, _)| rank(tile) < rank(t)) {
                 *entry = Some((tile, surface));
             }
@@ -294,6 +365,39 @@ mod tests {
     fn centered(x: i32, budget: usize) -> View {
         let chunks = Cylindrical::new(Vector2::new(x, 0), RADIUS_16);
         View::from_chunk_view(chunks, RADIUS_16, budget)
+    }
+
+    #[test]
+    fn bounded_selector_matches_reference_rank_and_coverage() {
+        let mut rows = Atlas::new();
+        for x in -82_i32..=82 {
+            for z in -82_i32..=82 {
+                if (3 * x + 7 * z).rem_euclid(11) < 2 {
+                    continue;
+                }
+                let sample = Surface {
+                    y: 60 + (x - z).rem_euclid(9),
+                    material: 1,
+                };
+                let mut cells = [Some(sample); 5];
+                if (x + z).rem_euclid(5) == 0 {
+                    cells[2] = None;
+                }
+                rows.insert((x, z), cells);
+            }
+        }
+        for (x, z) in [(-17, -1), (-16, 0), (-15, 1), (15, 15), (16, 16)] {
+            for budget in [0, 1, 4, 12, 48, 256, 4096] {
+                let view = at(x, z, budget, None);
+                let mut candidates = Vec::new();
+                view.for_each_candidate(&rows, |choice| candidates.push(choice));
+                assert_eq!(
+                    view.select(&rows),
+                    view.limit_tiles(candidates),
+                    "{x} {z} {budget}"
+                );
+            }
+        }
     }
 
     #[test]

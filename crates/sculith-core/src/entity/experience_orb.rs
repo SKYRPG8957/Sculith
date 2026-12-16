@@ -392,7 +392,14 @@ impl EntityBase for ExperienceOrbEntity {
         }
 
         entity.velocity.store(velo);
-        self.follow_nearby_player();
+        if server
+            .advanced_config
+            .vanilla
+            .dropped_entities
+            .allows_experience_attraction()
+        {
+            self.follow_nearby_player();
+        }
         let velo = entity.velocity.load();
 
         entity.move_entity(caller, velo);

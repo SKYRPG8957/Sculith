@@ -28,6 +28,7 @@ members = [
     "tools/sculith-codegen",
     "tools/sculith-fuzzer",
     "tools/sculith-tester",
+    "tools/worldgen",
     "tests/interop/connections",
 ]
 

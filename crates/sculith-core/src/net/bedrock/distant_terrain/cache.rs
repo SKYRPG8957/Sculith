@@ -165,6 +165,26 @@ impl CachedTerrainSnapshot {
             })
     }
 
+    /// Reject an old renderer publication even if the handle was just captured.
+    /// The independently warmed cache retains its own, bounded TTL. These
+    /// limits describe publication age, not last modification of each tile.
+    #[must_use]
+    pub(crate) fn sample_for_simulation(
+        &self,
+        block_x: i32,
+        block_z: i32,
+        render_max_age: Duration,
+    ) -> Option<CachedTerrainSurface> {
+        self.rendered
+            .as_ref()
+            .filter(|source| source.published.elapsed() <= render_max_age)
+            .and_then(|source| source.sample(block_x, block_z))
+            .or_else(|| {
+                self.warmed()
+                    .and_then(|source| source.sample(block_x, block_z))
+            })
+    }
+
     /// Read this exact cached tier. A 32-block result needs all four summaries in one source.
     #[must_use]
     pub fn sample_at(
@@ -286,6 +306,35 @@ mod tests {
         assert_eq!(query(0), Some(55));
         cache.evict_warm(world);
         assert_eq!(query(0), None);
+    }
+
+    #[test]
+    fn newly_captured_handle_cannot_rejuvenate_stale_render_data() -> Result<(), &'static str> {
+        let limit = Duration::from_secs(2);
+        let row = |y| [Some(Surface { y, material: 3 }); 5];
+        let mut view = CachedTerrainSnapshot {
+            rendered: Some(AtlasSnapshot {
+                atlas: Arc::new(Atlas::from([((0, 0), row(66)), ((1, 0), row(67))])),
+                published: Instant::now()
+                    .checked_sub(limit + Duration::from_secs(1))
+                    .ok_or("monotonic clock cannot represent a stale survey")?,
+            }),
+            warmed: Some(AtlasSnapshot::new(Atlas::from([((0, 0), row(55))]))),
+        };
+        assert_eq!(view.sample(0, 0).map(|sample| sample.y), Some(66));
+        assert_eq!(
+            view.sample_for_simulation(0, 0, limit)
+                .map(|sample| sample.y),
+            Some(55)
+        );
+        assert_eq!(view.sample_for_simulation(16, 0, limit), None);
+        view.rendered = Some(AtlasSnapshot::new(Atlas::from([((0, 0), row(70))])));
+        assert_eq!(
+            view.sample_for_simulation(0, 0, limit)
+                .map(|sample| sample.y),
+            Some(70)
+        );
+        Ok(())
     }
 
     #[test]

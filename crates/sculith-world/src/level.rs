@@ -897,15 +897,54 @@ impl Level {
         random_tick_speed: i64,
         partition: impl FnOnce(Vec<Vector2<i32>>) -> Vec<ScheduledTickGroup>,
     ) -> TickData {
-        let samples_per_section = random_tick_speed.max(0);
+        self.get_tick_data_with_random_sources(
+            active_chunks,
+            random_tick_speed,
+            (true, true),
+            partition,
+        )
+    }
 
+    /// Keeps scheduled work independent from the optional random tick sources.
+    pub fn get_tick_data_with_random_sources(
+        &self,
+        active_chunks: &FxHashSet<Vector2<i32>>,
+        random_tick_speed: i64,
+        (blocks, fluids): (bool, bool),
+        partition: impl FnOnce(Vec<Vector2<i32>>) -> Vec<ScheduledTickGroup>,
+    ) -> TickData {
         let mut ticks = TickData {
             block_ticks: Vec::new(),
             fluid_ticks: Vec::new(),
-            random_ticks: Vec::with_capacity(active_chunks.len() * 3),
+            random_ticks: if random_tick_speed > 0 && (blocks || fluids) {
+                self.sample_random_ticks(active_chunks, random_tick_speed, blocks, fluids)
+            } else {
+                Vec::new()
+            },
         };
 
-        // 1. Process active chunks (random ticks, block entities)
+        // Drop the index's shard guards before accessing the loaded chunks.
+        let scheduled = self
+            .chunks_with_scheduled_ticks
+            .iter()
+            .map(|p| *p)
+            .collect();
+        self.step_scheduled_chunk_groups(partition(scheduled), &mut ticks);
+
+        // World callbacks can reach across regions and still use the global priority order.
+        ticks.block_ticks.sort_unstable();
+        ticks.fluid_ticks.sort_unstable();
+        ticks
+    }
+
+    fn sample_random_ticks(
+        &self,
+        active_chunks: &FxHashSet<Vector2<i32>>,
+        samples_per_section: i64,
+        blocks: bool,
+        fluids: bool,
+    ) -> Vec<RandomTickSample> {
+        let mut random_ticks = Vec::with_capacity(active_chunks.len() * 3);
         for pos in active_chunks {
             if let Some(chunk) = self.loaded_chunks.get(pos) {
                 let chunk = chunk.value();
@@ -935,10 +974,10 @@ impl Level {
                             let y_in_section = ((r >> 4) & 0xF) as usize;
 
                             let block_state_id = sections[i].get(x_offset, y_in_section, z_offset);
-                            let tick_block = has_random_ticks(block_state_id);
-                            let tick_fluid = has_random_ticking_fluid(block_state_id);
+                            let tick_block = blocks && has_random_ticks(block_state_id);
+                            let tick_fluid = fluids && has_random_ticking_fluid(block_state_id);
                             if tick_block || tick_fluid {
-                                ticks.random_ticks.push(RandomTickSample {
+                                random_ticks.push(RandomTickSample {
                                     position: BlockPos::new(
                                         chunk_x_base + x_offset as i32,
                                         y_base + y_in_section as i32,
@@ -953,19 +992,7 @@ impl Level {
                 }
             }
         }
-
-        // Drop the index's shard guards before accessing the loaded chunks.
-        let scheduled = self
-            .chunks_with_scheduled_ticks
-            .iter()
-            .map(|p| *p)
-            .collect();
-        self.step_scheduled_chunk_groups(partition(scheduled), &mut ticks);
-
-        // World callbacks can reach across regions and still use the global priority order.
-        ticks.block_ticks.sort_unstable();
-        ticks.fluid_ticks.sort_unstable();
-        ticks
+        random_ticks
     }
 
     fn step_scheduled_chunk_groups(

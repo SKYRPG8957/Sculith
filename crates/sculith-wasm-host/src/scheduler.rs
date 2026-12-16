@@ -14,17 +14,22 @@ use crate::runtime::v0_2_disabled;
 pub fn tick(scheduler: &TaskScheduler, server: &Arc<Server>) {
     let current_tick = server.tick_count.load(Ordering::Relaxed) as u64;
     for task in scheduler.take_due_tasks(current_tick) {
-        run_task(server, &task);
-        scheduler.reschedule(task, current_tick);
+        run_task(server, task);
     }
 }
 
-fn run_task(server: &Arc<Server>, task: &ScheduledTask) {
+fn run_task(server: &Arc<Server>, task: ScheduledTask) {
     let plugin = task.plugin.clone();
     let handler_id = task.handler_id;
     let server_clone = server.clone();
 
     server.spawn_task(async move {
+        // The dispatch lease covers admission wait as well as execution.
+        let _accepted_dispatch = task;
+        if plugin.store.state().is_terminal() {
+            plugin.task_scheduler.disable_plugin(&plugin);
+            return;
+        }
         let plugin_instance = plugin.plugin_instance.clone();
         let api_version = plugin.api_version;
         if let Err(error) = plugin

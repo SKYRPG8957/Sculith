@@ -58,29 +58,31 @@ impl BlockBehaviour for FarmlandBlock {
 
     fn on_landed_upon(&self, args: OnLandedUponArgs<'_>) {
         if let Some(living) = args.entity.get_living_entity() {
-            let entity = args.entity.get_entity();
-            let pos = entity.get_supporting_block_pos().unwrap_or_else(|| {
-                let entity_pos = entity.pos.load();
-                BlockPos(Vector3::new(
-                    entity_pos.x.floor() as i32,
-                    (entity_pos.y - 0.2).floor() as i32,
-                    entity_pos.z.floor() as i32,
-                ))
-            });
-            if args.world.get_block(&pos) == &Block::FARMLAND
-                && rand::rng().random::<f32>() < args.fall_distance - 0.5
-            {
-                let can_trample = args.entity.get_player().map_or_else(
-                    || args.world.level_info.load().game_rules.mob_griefing,
-                    |player| !args.world.is_in_spawn_protection(player, &pos),
-                );
-                let dim = entity.entity_dimension.load();
-                if can_trample && dim.width * dim.width * dim.height > 0.512 {
-                    args.world.set_block_state(
-                        &pos,
-                        Block::DIRT.default_state.id,
-                        BlockFlags::NOTIFY_ALL,
+            if args.world.vanilla_block_trampling().allows_farmland() {
+                let entity = args.entity.get_entity();
+                let pos = entity.get_supporting_block_pos().unwrap_or_else(|| {
+                    let entity_pos = entity.pos.load();
+                    BlockPos(Vector3::new(
+                        entity_pos.x.floor() as i32,
+                        (entity_pos.y - 0.2).floor() as i32,
+                        entity_pos.z.floor() as i32,
+                    ))
+                });
+                if args.world.get_block(&pos) == &Block::FARMLAND
+                    && rand::rng().random::<f32>() < args.fall_distance - 0.5
+                {
+                    let can_trample = args.entity.get_player().map_or_else(
+                        || args.world.level_info.load().game_rules.mob_griefing,
+                        |player| !args.world.is_in_spawn_protection(player, &pos),
                     );
+                    let dim = entity.entity_dimension.load();
+                    if can_trample && dim.width * dim.width * dim.height > 0.512 {
+                        args.world.set_block_state(
+                            &pos,
+                            Block::DIRT.default_state.id,
+                            BlockFlags::NOTIFY_ALL,
+                        );
+                    }
                 }
             }
             living.handle_fall_damage(args.entity, args.fall_distance, 1.0);

@@ -172,7 +172,7 @@ fn convert_common(from: &dyn Mob, to: &dyn Mob, params: ConversionParams) {
         to_mob.set_can_pick_up_loot(from_mob.can_pick_up_loot());
     }
     to_mob.set_left_handed(from_mob.is_left_handed());
-    to_mob.set_no_ai(from_mob.is_no_ai());
+    to_mob.set_no_ai(from_mob.has_persistent_no_ai());
     if from_mob.persistence_required.load(Relaxed) {
         to_mob.persistence_required.store(true, Relaxed);
     }

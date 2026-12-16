@@ -681,6 +681,51 @@ pub fn can_support_center(
     state.is_center_solid(direction)
 }
 
+/// Vanilla rail support uses the outer rim of the top face, not a full face.
+#[must_use]
+pub(crate) fn can_support_rigid_block(accessor: &dyn BlockAccessor, pos: &BlockPos) -> bool {
+    let (block, state) = accessor.get_block_and_state(pos);
+    has_rigid_top(block, state)
+}
+
+fn has_rigid_top(block: &Block, state: &BlockState) -> bool {
+    const EPS: f64 = 1.0e-7;
+    if block.has_tag(&tag::Block::MINECRAFT_LEAVES) || block == &Block::CHORUS_FLOWER {
+        return false;
+    }
+    if state.is_side_solid(BlockDirection::Up) {
+        return true;
+    }
+    let faces: Vec<_> = state
+        .get_block_collision_shapes()
+        .filter(|shape| shape.max.y >= 1.0 - EPS && shape.min.y <= 1.0 + EPS)
+        .collect();
+    if faces.is_empty() {
+        return false;
+    }
+    // Vanilla support shapes are evaluated on the 16x16 block grid.
+    for x in 0..16 {
+        for z in 0..16 {
+            if (2..14).contains(&x) && (2..14).contains(&z) {
+                continue;
+            }
+            let x0 = f64::from(x) / 16.0;
+            let x1 = f64::from(x + 1) / 16.0;
+            let z0 = f64::from(z) / 16.0;
+            let z1 = f64::from(z + 1) / 16.0;
+            if !faces.iter().any(|shape| {
+                shape.min.x <= x0 + EPS
+                    && shape.max.x >= x1 - EPS
+                    && shape.min.z <= z0 + EPS
+                    && shape.max.z >= z1 - EPS
+            }) {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// Vanilla `AbstractContainerMenu.getRedstoneSignalFromBlockEntity`: read a block
 /// entity's own inventory as a comparator would.
 #[must_use]

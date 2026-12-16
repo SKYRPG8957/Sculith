@@ -177,6 +177,10 @@ impl LoadConfiguration for SculithConfig {
 #[derive(Deserialize, Serialize, Default)]
 #[serde(default)]
 pub struct AdvancedConfiguration {
+    /// Sculith-only extensions; absence keeps each optional path off.
+    pub extensions: ExtensionsConfig,
+    /// Vanilla systems may be reduced explicitly; defaults leave them enabled.
+    pub vanilla: VanillaConfig,
     /// Logging-related configuration such as log levels and output behaviour.
     pub logging: LoggingConfig,
     /// Resource pack configuration, including enforcement and pack metadata.
@@ -205,6 +209,264 @@ pub struct AdvancedConfiguration {
     pub advancement: AdvancementConfig,
     /// Update checker configuration.
     pub update_checker: UpdateCheckerConfig,
+}
+
+/// Startup policy for individually configurable vanilla systems.
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct VanillaConfig {
+    /// Mob simulation policy, with optional exact entity-type overrides.
+    pub mob_ai: MobAiConfig,
+    /// Startup policy for natural weather, independent of manual weather commands.
+    pub weather: VanillaWeatherConfig,
+    /// Startup policy for natural and chunk-generation spawners.
+    pub natural_spawn: VanillaSpawnConfig,
+    /// Startup policy for unscheduled random block and fluid ticks.
+    pub random_ticks: VanillaRandomTickConfig,
+    /// Startup policy for passive block damage caused by stepping or landing.
+    pub block_trampling: VanillaBlockTramplingConfig,
+    /// Optional interactions of dropped item and experience entities.
+    pub dropped_entities: VanillaDroppedEntityConfig,
+}
+
+/// Independent from item and experience pickup, spawn, physics, and expiry.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VanillaDroppedEntityConfig {
+    /// Master switch for these optional dropped-entity behaviors.
+    pub enabled: bool,
+    /// Let nearby dropped item stacks merge.
+    pub item_merge: bool,
+    /// Let experience orbs seek nearby players.
+    pub experience_attraction: bool,
+}
+
+impl Default for VanillaDroppedEntityConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            item_merge: true,
+            experience_attraction: true,
+        }
+    }
+}
+
+impl VanillaDroppedEntityConfig {
+    /// Whether dropped item stacks may combine.
+    #[must_use]
+    pub const fn allows_item_merge(self) -> bool {
+        self.enabled && self.item_merge
+    }
+
+    /// Whether experience orbs may accelerate toward nearby players.
+    #[must_use]
+    pub const fn allows_experience_attraction(self) -> bool {
+        self.enabled && self.experience_attraction
+    }
+}
+
+/// Optional trampling, independent of fall damage and deliberate block breaks.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VanillaBlockTramplingConfig {
+    /// Master switch for the trampling effects below.
+    pub enabled: bool,
+    /// Landing on farmland may turn it into dirt.
+    pub farmland: bool,
+    /// Stepping or landing on turtle eggs may crack them.
+    pub turtle_eggs: bool,
+}
+
+impl Default for VanillaBlockTramplingConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            farmland: true,
+            turtle_eggs: true,
+        }
+    }
+}
+
+impl VanillaBlockTramplingConfig {
+    /// Whether the farmland landing effect is allowed.
+    #[must_use]
+    pub const fn allows_farmland(self) -> bool {
+        self.enabled && self.farmland
+    }
+
+    /// Whether passive turtle egg trampling is allowed.
+    #[must_use]
+    pub const fn allows_turtle_eggs(self) -> bool {
+        self.enabled && self.turtle_eggs
+    }
+}
+
+/// Operators may disable random samples without changing the saved gamerule.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VanillaRandomTickConfig {
+    /// Master switch for both random tick sources.
+    pub enabled: bool,
+    /// Random block callbacks, such as crop growth and leaf decay.
+    pub blocks: bool,
+    /// Random fluid callbacks, such as lava ignition.
+    pub fluids: bool,
+}
+
+impl Default for VanillaRandomTickConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            blocks: true,
+            fluids: true,
+        }
+    }
+}
+
+impl VanillaRandomTickConfig {
+    /// Effective (block, fluid) sources after applying the master switch.
+    #[must_use]
+    pub const fn sources(self) -> (bool, bool) {
+        (self.enabled && self.blocks, self.enabled && self.fluids)
+    }
+}
+
+/// Startup switches for natural spawn sources; entity registration stays enabled.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VanillaSpawnConfig {
+    /// Master switch overriding all spawn sources listed below.
+    pub enabled: bool,
+    /// Ordinary per-chunk natural mob spawning.
+    pub ambient: bool,
+    /// Biome mobs generated with new chunks.
+    pub chunk_generation: bool,
+    /// The Overworld phantom spawner.
+    pub phantom: bool,
+    /// The Overworld cat spawner.
+    pub cat: bool,
+    /// The Overworld village siege spawner.
+    pub village_siege: bool,
+    /// The Overworld wandering trader spawner.
+    pub wandering_trader: bool,
+}
+
+impl Default for VanillaSpawnConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            ambient: true,
+            chunk_generation: true,
+            phantom: true,
+            cat: true,
+            village_siege: true,
+            wandering_trader: true,
+        }
+    }
+}
+
+impl VanillaSpawnConfig {
+    /// Resolve the startup policy so the master switch wins over all leaves.
+    #[must_use]
+    pub const fn effective(self) -> Self {
+        if self.enabled {
+            return self;
+        }
+        Self {
+            enabled: false,
+            ambient: false,
+            chunk_generation: false,
+            phantom: false,
+            cat: false,
+            village_siege: false,
+            wandering_trader: false,
+        }
+    }
+}
+
+/// Optional natural weather simulation; presentation and saved state stay available.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct VanillaWeatherConfig {
+    /// Master switch for all natural weather work below.
+    pub enabled: bool,
+    /// Automatic rain and thunder timer progression.
+    pub cycle: bool,
+    /// Natural lightning selection and spawning.
+    pub lightning: bool,
+    /// Precipitation block effects, such as freezing and snow accumulation.
+    pub precipitation: bool,
+}
+
+impl Default for VanillaWeatherConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            cycle: true,
+            lightning: true,
+            precipitation: true,
+        }
+    }
+}
+
+impl VanillaWeatherConfig {
+    /// Whether automatic weather timers may advance.
+    #[must_use]
+    pub const fn allows_cycle(self) -> bool {
+        self.enabled && self.cycle
+    }
+
+    /// Whether natural lightning checks may run.
+    #[must_use]
+    pub const fn allows_lightning(self) -> bool {
+        self.enabled && self.lightning
+    }
+
+    /// Whether natural precipitation may change blocks.
+    #[must_use]
+    pub const fn allows_precipitation(self) -> bool {
+        self.enabled && self.precipitation
+    }
+}
+
+/// AI defaults to enabled globally and for every unlisted mob type.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub struct MobAiConfig {
+    /// Global master switch. No per-mob override can bypass false.
+    pub enabled: bool,
+    /// Exact vanilla mob names alongside `enabled`, for example `zombie=false`.
+    #[serde(flatten)]
+    pub entity_types: std::collections::BTreeMap<String, bool>,
+}
+
+impl Default for MobAiConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            entity_types: std::collections::BTreeMap::new(),
+        }
+    }
+}
+
+/// Operator policy for optional server extensions, loaded at startup.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct ExtensionsConfig {
+    /// Send packet-only distant scenery to opted-in Bedrock clients with the required pack.
+    pub bedrock_distant_terrain: bool,
+    /// Allow native host consumers to query and warm Sculith's saved surface summaries.
+    pub cached_terrain_api: bool,
+    /// Allow speculative reads of saved surface summaries when the scenery worker is enabled.
+    pub terrain_summary_prefetch: bool,
+}
+
+impl ExtensionsConfig {
+    /// Speculative work must never bypass the operator's scenery switch.
+    #[must_use]
+    pub const fn allows_terrain_prefetch(&self) -> bool {
+        self.bedrock_distant_terrain && self.terrain_summary_prefetch
+    }
 }
 
 /// Basic configuration for core server settings.
@@ -481,7 +743,217 @@ pub trait LoadConfiguration {
 mod tests {
     use toml::from_str;
 
-    use super::BasicConfiguration;
+    use super::{BasicConfiguration, SculithConfig};
+
+    #[test]
+    fn vanilla_mob_ai_defaults_on_and_reads_exact_overrides() {
+        let config: SculithConfig = from_str("").unwrap();
+        assert!(config.advanced.vanilla.mob_ai.enabled);
+        assert!(config.advanced.vanilla.mob_ai.entity_types.is_empty());
+        let config: SculithConfig =
+            from_str("[vanilla.mob_ai]\nenabled = false\nzombie = true").unwrap();
+        assert!(!config.advanced.vanilla.mob_ai.enabled);
+        assert_eq!(
+            config.advanced.vanilla.mob_ai.entity_types.get("zombie"),
+            Some(&true)
+        );
+    }
+
+    #[test]
+    fn natural_spawn_startup_switches_round_trip() {
+        let config: SculithConfig = from_str(
+            "[vanilla.natural_spawn]\nambient = false\nchunk_generation = false\ncat = false",
+        )
+        .unwrap();
+        let value = toml::Value::try_from(&config.advanced.vanilla).unwrap();
+        let spawn = value.get("natural_spawn").expect("natural spawn policy");
+        for (key, expected) in [
+            ("enabled", true),
+            ("ambient", false),
+            ("chunk_generation", false),
+            ("cat", false),
+            ("phantom", true),
+            ("village_siege", true),
+            ("wandering_trader", true),
+        ] {
+            assert_eq!(
+                spawn.get(key).and_then(toml::Value::as_bool),
+                Some(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn disabled_natural_spawn_parent_turns_off_every_source() {
+        for (input, expected) in [
+            ("", true),
+            (
+                "[vanilla.natural_spawn]\nenabled = false\nambient = true",
+                false,
+            ),
+        ] {
+            let config: SculithConfig = from_str(input).unwrap();
+            let policy = config.advanced.vanilla.natural_spawn.effective();
+            assert_eq!(
+                [
+                    policy.ambient,
+                    policy.chunk_generation,
+                    policy.phantom,
+                    policy.cat,
+                    policy.village_siege,
+                    policy.wandering_trader,
+                ],
+                [expected; 6],
+            );
+        }
+    }
+
+    #[test]
+    fn dropped_entity_policies_default_on_and_have_independent_leaves() {
+        for (input, expected) in [
+            ("", (true, true)),
+            (
+                "[vanilla.dropped_entities]\nitem_merge = false",
+                (false, true),
+            ),
+            (
+                "[vanilla.dropped_entities]\nexperience_attraction = false",
+                (true, false),
+            ),
+            (
+                "[vanilla.dropped_entities]\nenabled = false\nitem_merge = true\nexperience_attraction = true",
+                (false, false),
+            ),
+        ] {
+            let config: SculithConfig = from_str(input).unwrap();
+            let policy = config.advanced.vanilla.dropped_entities;
+            assert_eq!(
+                (
+                    policy.allows_item_merge(),
+                    policy.allows_experience_attraction()
+                ),
+                expected
+            );
+            let value = toml::Value::try_from(&config.advanced.vanilla).unwrap();
+            assert!(value.get("dropped_entities").is_some());
+        }
+    }
+
+    #[test]
+    fn block_trampling_defaults_on_and_parent_overrides_both_leaves() {
+        for (input, expected) in [
+            ("", (true, true)),
+            ("[vanilla.block_trampling]\nfarmland = false", (false, true)),
+            (
+                "[vanilla.block_trampling]\nturtle_eggs = false",
+                (true, false),
+            ),
+            (
+                "[vanilla.block_trampling]\nenabled = false\nfarmland = true\nturtle_eggs = true",
+                (false, false),
+            ),
+        ] {
+            let config: SculithConfig = from_str(input).unwrap();
+            let policy = config.advanced.vanilla.block_trampling;
+            assert_eq!(
+                (policy.allows_farmland(), policy.allows_turtle_eggs()),
+                expected
+            );
+            let serialized = toml::Value::try_from(&config.advanced.vanilla).unwrap();
+            assert!(serialized.get("block_trampling").is_some());
+        }
+    }
+
+    #[test]
+    fn random_tick_policy_defaults_and_parent_precedence() {
+        for (input, expected) in [
+            ("", (true, true)),
+            ("[vanilla.random_ticks]\nblocks = false", (false, true)),
+            ("[vanilla.random_ticks]\nfluids = false", (true, false)),
+            (
+                "[vanilla.random_ticks]\nenabled = false\nblocks = true\nfluids = true",
+                (false, false),
+            ),
+            (
+                "[vanilla.random_ticks]\nblocks = false\nfluids = false",
+                (false, false),
+            ),
+        ] {
+            let config: SculithConfig = from_str(input).unwrap();
+            let policy = config.advanced.vanilla.random_ticks;
+            assert_eq!(policy.sources(), expected);
+            let value = toml::Value::try_from(&config.advanced.vanilla).unwrap();
+            assert!(value.get("random_ticks").is_some());
+        }
+    }
+
+    #[test]
+    fn vanilla_weather_round_trips_defaults_and_leaf_switches() {
+        for (input, expected) in [
+            ("", [true, true, true, true]),
+            (
+                "[vanilla.weather]\nenabled = false\ncycle = true\nprecipitation = false",
+                [false, true, true, false],
+            ),
+        ] {
+            let config: SculithConfig = from_str(input).unwrap();
+            let value = toml::Value::try_from(&config.advanced.vanilla).unwrap();
+            let weather = value.get("weather").expect("weather startup policy");
+            for (key, expected) in ["enabled", "cycle", "lightning", "precipitation"]
+                .into_iter()
+                .zip(expected)
+            {
+                assert_eq!(
+                    weather.get(key).and_then(toml::Value::as_bool),
+                    Some(expected)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn vanilla_weather_parent_overrides_leaves_and_defaults_on() {
+        for (input, expected) in [
+            ("", [true, true, true]),
+            ("[vanilla.weather]\nenabled = false", [false, false, false]),
+            ("[vanilla.weather]\nlightning = false", [true, false, true]),
+            (
+                "[vanilla.weather]\nprecipitation = false",
+                [true, true, false],
+            ),
+            ("[vanilla.weather]\ncycle = false", [false, true, true]),
+        ] {
+            let config: SculithConfig = from_str(input).unwrap();
+            let policy = config.advanced.vanilla.weather;
+            assert_eq!(
+                [
+                    policy.allows_cycle(),
+                    policy.allows_lightning(),
+                    policy.allows_precipitation(),
+                ],
+                expected,
+            );
+        }
+    }
+
+    #[test]
+    fn terrain_extensions_are_off_unless_explicitly_enabled() {
+        let config: SculithConfig = from_str("").unwrap();
+        assert!(!config.advanced.extensions.cached_terrain_api);
+        assert!(!config.advanced.extensions.bedrock_distant_terrain);
+        assert!(!config.advanced.extensions.allows_terrain_prefetch());
+        let config: SculithConfig =
+            from_str("[extensions]\ncached_terrain_api = true\nterrain_summary_prefetch = true")
+                .unwrap();
+        assert!(config.advanced.extensions.cached_terrain_api);
+        assert!(!config.advanced.extensions.allows_terrain_prefetch());
+        let config: SculithConfig = from_str(
+            "[extensions]\nbedrock_distant_terrain = true\nterrain_summary_prefetch = true",
+        )
+        .unwrap();
+        assert!(config.advanced.extensions.allows_terrain_prefetch());
+        assert!(!config.advanced.extensions.cached_terrain_api);
+    }
 
     #[test]
     fn accepts_transfers_defaults_to_true() {

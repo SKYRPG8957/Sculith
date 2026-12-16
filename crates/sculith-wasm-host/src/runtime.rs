@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-use std::{any::Any, fs, net::SocketAddr, path::Path, sync::Arc};
+use std::{any::Any, fs, net::SocketAddr, num::NonZeroU64, path::Path, sync::Arc};
 use wasmtime::{Cache, CacheConfig, Engine, component::Component, component::Linker};
 use wasmtime_wasi::{FsPerms, WasiCtxBuilder, sockets::SocketAddrUse};
 
@@ -8,13 +8,16 @@ use sculith_core::plugin::{Context, PluginMetadata, cache::calculate_hash_for_by
 use sculith_plugin_runtime::RuntimeSpawner;
 use sculith_wasm_host_common::{
     concurrent_store::{self, LegacySyncReentry, StoreMode},
+    memory_budget::{MemoryPolicy, megabytes_to_bytes},
     plugin::{
         ComponentNames, PluginApiVersion, PluginInitError, WasmPlugin, normalize_component_names,
     },
     scheduler::TaskScheduler,
-    signature::{strip_marketplace_sections, verify_wasm_plugin},
+    signature::{is_wasm_signed, strip_marketplace_sections, verify_wasm_plugin},
     state::PluginHostState,
 };
+
+use crate::component_file::{MAX_PLUGIN_FILE_BYTES, capture_signature, read_plugin_file};
 
 #[derive(Clone, Copy, Default)]
 struct SocketPolicy {
@@ -94,6 +97,7 @@ pub struct PluginRuntime {
     legacy_sync_reentry: LegacySyncReentry,
     task_scheduler: Arc<TaskScheduler>,
     store_spawner: Arc<dyn RuntimeSpawner>,
+    legacy_callback_fuel: Option<NonZeroU64>,
 }
 
 impl PluginRuntime {
@@ -102,15 +106,16 @@ impl PluginRuntime {
         legacy_sync_reentry: LegacySyncReentry,
         task_scheduler: Arc<TaskScheduler>,
         store_spawner: Arc<dyn RuntimeSpawner>,
+        legacy_callback_fuel: Option<NonZeroU64>,
     ) -> Result<Self, PluginInitError> {
         let mut path =
             std::path::absolute(path.as_ref()).map_err(PluginInitError::PathResolutionFailed)?;
         path.pop();
         path.push("cache");
 
-        let engine_v0_1 = new_engine(&path, StoreMode::Sequential)?;
+        let engine_v0_1 = new_engine(&path, StoreMode::Sequential, legacy_callback_fuel.is_some())?;
         #[cfg(feature = "v0_2")]
-        let engine_v0_2 = new_engine(&path, StoreMode::Concurrent)?;
+        let engine_v0_2 = new_engine(&path, StoreMode::Concurrent, false)?;
 
         let linker_v0_1 =
             setup_linker_v0_1(&engine_v0_1).map_err(PluginInitError::LinkerSetupFailed)?;
@@ -129,6 +134,7 @@ impl PluginRuntime {
             legacy_sync_reentry,
             task_scheduler,
             store_spawner,
+            legacy_callback_fuel,
         })
     }
 
@@ -146,20 +152,30 @@ impl PluginRuntime {
         &self,
         path: P,
         verify_signatures: bool,
-    ) -> Result<(Arc<WasmPlugin>, PluginMetadata), PluginInitError> {
-        let wasm_bytes = std::fs::read(&path).map_err(PluginInitError::FileReadFailed)?;
-        let marketplace_metadata = maybe_verify_wasm_plugin(
+        need_signature: bool,
+        memory_policy: Option<&MemoryPolicy>,
+    ) -> Result<(Arc<WasmPlugin>, PluginMetadata, bool), PluginInitError> {
+        let source_path = path.as_ref().to_path_buf();
+        let wasm_bytes = tokio::task::spawn_blocking(move || {
+            read_plugin_file(&source_path, MAX_PLUGIN_FILE_BYTES)
+        })
+        .await
+        .map_err(std::io::Error::other)
+        .and_then(|result| result)
+        .map_err(PluginInitError::FileReadFailed)?;
+        let (signed, marketplace_metadata) = capture_signature(
             &wasm_bytes,
-            &path.as_ref().to_string_lossy(),
             verify_signatures,
-            |bytes, path_str| {
-                let verification = verify_wasm_plugin(bytes, path_str);
-                (verification.is_signed && verification.is_valid)
-                    .then_some(verification.metadata)
-                    .flatten()
+            need_signature,
+            |bytes| {
+                let verification = verify_wasm_plugin(bytes, &path.as_ref().to_string_lossy());
+                (
+                    verification.is_signed && verification.is_valid,
+                    verification.metadata,
+                )
             },
-        )
-        .flatten();
+            is_wasm_signed,
+        );
 
         let mut wasm_bytes = strip_marketplace_sections(&wasm_bytes).unwrap_or(wasm_bytes);
 
@@ -168,7 +184,7 @@ impl PluginRuntime {
         let engine = self.engine(api_version);
         let component = load_component(engine, &wasm_bytes, &self.cache_dir)?;
 
-        let (plugin_instance, store, metadata) = match api_version {
+        let (plugin_instance, mut store, metadata) = match api_version {
             PluginApiVersion::V0_1 => {
                 let instance_pre = self
                     .linker_v0_1
@@ -182,6 +198,8 @@ impl PluginRuntime {
                     engine,
                     plugin_pre,
                     &self.legacy_sync_reentry,
+                    memory_policy.and_then(MemoryPolicy::startup_bytes),
+                    self.legacy_callback_fuel,
                 )
                 .await?;
                 (
@@ -204,6 +222,7 @@ impl PluginRuntime {
                     engine,
                     plugin_pre,
                     &self.legacy_sync_reentry,
+                    memory_policy.and_then(MemoryPolicy::startup_bytes),
                 )
                 .await?;
                 (
@@ -216,6 +235,14 @@ impl PluginRuntime {
             PluginApiVersion::V0_2 => return Err(PluginInitError::ApiMismatch(v0_2_disabled())),
         };
 
+        if let Some(memory_policy) = memory_policy {
+            store
+                .data_mut()
+                .limits
+                .activate(memory_policy.exact_bytes(&metadata.name))
+                .map_err(PluginInitError::InstantiationFailed)?;
+        }
+
         let store = concurrent_store::start_legacy_store(
             store,
             self.legacy_sync_reentry.clone(),
@@ -224,6 +251,7 @@ impl PluginRuntime {
                 PluginApiVersion::V0_1 => StoreMode::Sequential,
                 PluginApiVersion::V0_2 => StoreMode::Concurrent,
             },
+            self.legacy_callback_fuel,
         )
         .await
         .map_err(PluginInitError::InstantiationFailed)?;
@@ -244,6 +272,21 @@ impl PluginRuntime {
             .await
             .map_err(PluginInitError::InstantiationFailed)?;
 
+        // Own only a weak plugin reference: observing its Store must not
+        // prevent an unloaded plugin or failed candidate from being dropped.
+        let mut driver = wasm_plugin.store.driver_join();
+        self.store_spawner
+            .spawn(Box::pin(TaskScheduler::clear_after_shutdown(
+                Arc::downgrade(&self.task_scheduler),
+                Arc::downgrade(&wasm_plugin),
+                async move {
+                    let _ = driver.wait().await;
+                },
+            )))
+            .map_err(|error| {
+                PluginInitError::InstantiationFailed(wasmtime::Error::msg(error.to_string()))
+            })?;
+
         tracing::debug!(
             wasm_plugin_api = match api_version {
                 PluginApiVersion::V0_1 => "0.1",
@@ -254,20 +297,8 @@ impl PluginRuntime {
             "Loaded Wasm plugin with synchronous compatibility policy"
         );
 
-        Ok((wasm_plugin, metadata))
+        Ok((wasm_plugin, metadata, signed))
     }
-}
-
-fn maybe_verify_wasm_plugin<T, F>(
-    wasm_bytes: &[u8],
-    path_str: &str,
-    verify_signatures: bool,
-    verify: F,
-) -> Option<T>
-where
-    F: FnOnce(&[u8], &str) -> T,
-{
-    verify_signatures.then(|| verify(wasm_bytes, path_str))
 }
 
 /// Checks the plugin's declared API version before selecting the compilation engine.
@@ -304,8 +335,9 @@ fn plugin_api_version(wasm_bytes: &[u8]) -> Result<PluginApiVersion, PluginInitE
 }
 
 /// Builds the engine for one store mode, with the settings every plugin engine shares.
-fn new_engine(cache_dir: &Path, mode: StoreMode) -> Result<Engine, PluginInitError> {
+fn new_engine(cache_dir: &Path, mode: StoreMode, fuel: bool) -> Result<Engine, PluginInitError> {
     let mut config = wasmtime::Config::new();
+    config.consume_fuel(fuel);
     config.wasm_component_model(true);
     if mode == StoreMode::Concurrent {
         config.wasm_component_model_async(true);
@@ -486,9 +518,10 @@ pub async fn on_load(
         )?;
     }
 
-    let max_memory_mb = plugin_override
+    let memory_bytes = plugin_override
         .and_then(|o| o.max_memory_mb)
-        .or(plugin_config.max_memory_mb);
+        .or(plugin_config.max_memory_mb)
+        .map(megabytes_to_bytes);
     let wasi_ctx = builder.build();
     let server = context.server.clone();
     let name = metadata.name.clone();
@@ -500,19 +533,14 @@ pub async fn on_load(
         .call_guest(move |mut guest| {
             Box::pin(async move {
                 guest.with(|mut store| {
-                    if let Some(mb) = max_memory_mb {
-                        let limit_bytes = (mb as usize).saturating_mul(1024 * 1024);
-                        store.data_mut().limits = wasmtime::StoreLimitsBuilder::new()
-                            .memory_size(limit_bytes)
-                            .build();
-                    }
-
+                    store.data_mut().limits.activate(memory_bytes)?;
                     store.data_mut().permissions = filtered_permissions;
                     store.data_mut().wasi_ctx = wasi_ctx;
                     store.data_mut().wasi_http_hooks.allow_outbound = allow_http_outbound;
                     store.data_mut().server = Some(server);
                     store.data_mut().name = Some(name);
-                });
+                    Ok::<(), wasmtime::Error>(())
+                })?;
 
                 match api_version {
                     PluginApiVersion::V0_1 => {

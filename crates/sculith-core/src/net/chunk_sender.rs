@@ -1,4 +1,7 @@
+mod priority;
+
 use bytes::Bytes;
+use priority::DirectionHint;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::VecDeque;
@@ -187,6 +190,7 @@ pub struct ChunkSender {
     park_queue: VecDeque<(u64, Vector2<i32>)>,
     /// Counts `prepare_batch` calls.
     batch_tick: u64,
+    direction_hint: DirectionHint,
     /// Monotonic across resets, so a superseded dispatch can never match again.
     next_delivery_token: u64,
     pub in_flight_batches: u16,
@@ -206,6 +210,7 @@ impl ChunkSender {
             parked_chunks: FxHashMap::default(),
             park_queue: VecDeque::new(),
             batch_tick: 0,
+            direction_hint: DirectionHint::default(),
             next_delivery_token: 0,
             in_flight_batches: 0,
             desired_rate: INITIAL_CHUNKS_PER_TICK,
@@ -215,6 +220,7 @@ impl ChunkSender {
     }
 
     pub fn reset(&mut self) {
+        self.direction_hint = DirectionHint::default();
         self.pending_chunks.clear();
         self.sent_chunks.clear();
         self.awaiting_delivery.clear();
@@ -459,9 +465,8 @@ impl ChunkSender {
         if self.pending_chunks.len() <= 16 {
             let mut sorted: Vec<Vector2<i32>> = self.pending_chunks.iter().copied().collect();
             sorted.sort_unstable_by_key(|pos| {
-                let dx = (pos.x - center.x).unsigned_abs() as u64;
-                let dz = (pos.y - center.y).unsigned_abs() as u64;
-                dx * dx + dz * dz
+                self.direction_hint
+                    .key([pos.x, pos.y], [center.x, center.y])
             });
 
             for pos in sorted {
@@ -624,6 +629,8 @@ impl ChunkSender {
         loaded: impl Fn(Vector2<i32>) -> Option<SyncChunk>,
     ) -> Option<PreparedBatch> {
         self.batch_tick += 1;
+        self.direction_hint
+            .observe([player_chunk.x, player_chunk.y]);
         self.release_parked();
 
         if max_chunks == 0
@@ -1175,6 +1182,45 @@ mod tests {
         );
         assert_eq!(sender.send_quota, 0.0);
         assert!(sender.is_chunk_sent(&second));
+    }
+
+    #[test]
+    fn prediction_only_orders_existing_visible_loaded_demand() {
+        let center = Vector2::new(0, 0);
+        let forward = Vector2::new(1, 0);
+        let back = Vector2::new(-1, 0);
+        let beyond_view = Vector2::new(20, 0);
+        let mut sender = ChunkSender::new();
+        sender.direction_hint.observe([-1, 0]);
+        for pos in [center, back, forward, beyond_view] {
+            sender.enqueue_chunk(pos);
+        }
+        let view = Cylindrical::new(center, NonZero::new(2).unwrap());
+        let reads = std::cell::RefCell::new(Vec::new());
+        let loaded = |pos: Vector2<i32>| {
+            reads.borrow_mut().push(pos);
+            // A predicted column isn't loaded. It must not block the ready
+            // rear column or be added to the committed delivery.
+            (pos != forward).then(|| ChunkData::empty_sync(pos.x, pos.y))
+        };
+        let batch = sender
+            .prepare_batch_with(
+                center,
+                view,
+                1,
+                CURRENT_MC_VERSION,
+                3,
+                |pos| view.is_within_distance(pos.x, pos.y),
+                loaded,
+            )
+            .unwrap();
+        assert_eq!(*reads.borrow(), [center, forward, back]);
+        assert_eq!(
+            batch.chunks.iter().map(|c| c.position).collect::<Vec<_>>(),
+            [center, back]
+        );
+        assert_eq!(sender.pending_chunks.len(), 4);
+        assert!(!sender.is_chunk_sent(&forward));
     }
 
     #[test]

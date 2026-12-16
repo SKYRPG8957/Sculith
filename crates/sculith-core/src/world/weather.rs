@@ -309,7 +309,9 @@ impl Weather {
     }
 
     pub(super) fn cycle_active(&self, world: &World) -> bool {
-        self.weather_cycle_enabled && world.level_info.load().game_rules.advance_weather
+        self.weather_cycle_enabled
+            && world.vanilla_weather_policy().allows_cycle()
+            && world.level_info.load().game_rules.advance_weather
     }
 
     pub fn tick_weather(&mut self, world: &World) {

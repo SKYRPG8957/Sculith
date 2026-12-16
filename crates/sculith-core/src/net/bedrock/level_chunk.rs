@@ -21,6 +21,8 @@ use sculith_protocol::{
 
 use crate::entity::player::bedrock_dimension_id;
 
+mod shared_section_bytes;
+
 const VERSION: u8 = 9;
 static NETHER_DIMENSION: Dimension = Dimension::THE_NETHER;
 const NETHER_SECTIONS: usize = (NETHER_DIMENSION.logical_height / 16) as usize;
@@ -146,7 +148,10 @@ impl InlineChunkCache {
 }
 
 fn blob(data: Vec<u8>) -> ChunkBlob {
-    (xxh64(&data, 0), Bytes::from(data.into_boxed_slice()))
+    static SECTION_BYTES: shared_section_bytes::SharedSectionBytes =
+        shared_section_bytes::SharedSectionBytes::new();
+    let hash = xxh64(&data, 0);
+    (hash, SECTION_BYTES.intern(hash, data))
 }
 
 fn encode_block_actors<'a>(

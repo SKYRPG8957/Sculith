@@ -1,0 +1,30 @@
+[Unit]
+Description=Sculith Minecraft Server
+After=network.target
+ConditionFileIsExecutable=/opt/sculith/sculith
+StartLimitIntervalSec=120s
+StartLimitBurst=3
+
+[Service]
+Type=exec
+User=sculith
+Group=sculith
+StateDirectory=sculith
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/sculith
+ExecStart=/usr/bin/env /opt/sculith/sculith
+Environment=SCULITH_NO_UPDATE=1
+Restart=on-failure
+RestartSec=10s
+KillSignal=SIGINT
+KillMode=mixed
+TimeoutStopSec=180s
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/sculith
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

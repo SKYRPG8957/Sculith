@@ -185,7 +185,9 @@ impl WorldScheduler {
                 .entry(world.uuid)
                 .or_insert_with(|| WorldClock::new(now));
             clock.last_seen = self.poll_number;
-            if !frozen {
+            if frozen {
+                clock.regions.suspend(now);
+            } else {
                 let region_deadline = clock.regions.poll(
                     world.region_layout.load_full(),
                     now,
@@ -198,8 +200,30 @@ impl WorldScheduler {
                         self.jobs.spawn(server, move |server| {
                             let _activity = activity;
                             let _permit = permit;
-                            if !server.stop_token.is_cancelled() {
+                            if !server.stop_token.is_cancelled() && !server.tick_rate_manager.is_frozen() {
+                                static TIMING: std::sync::OnceLock<Option<Instant>> =
+                                    std::sync::OnceLock::new();
+                                let origin = *TIMING.get_or_init(|| {
+                                    matches!(std::env::var("SCULITH_REGION_TIMING").as_deref(), Ok("1"))
+                                        .then(|| now)
+                                });
+                                let start = origin.map(|_| Instant::now());
                                 world.advance_region_time(owner, &chunks, deadline);
+                                if let (Some(origin), Some(start)) = (origin, start) {
+                                    // Skip the first step when its due instant predates the clock.
+                                    if let Some(due) = deadline.at.checked_duration_since(origin) {
+                                        let offset = |instant: Instant| {
+                                            instant.duration_since(origin).as_nanos()
+                                                .min(u128::from(u64::MAX)) as u64
+                                        };
+                                        tracing::info!(
+                                            "sculith_region_timing_v1 {{\"world\":\"{}\",\"region\":{},\"chunks\":{},\"due_ns\":{},\"start_ns\":{},\"end_ns\":{}}}",
+                                            world.uuid, owner, chunks.len(),
+                                            due.as_nanos().min(u128::from(u64::MAX)) as u64,
+                                            offset(start), offset(Instant::now()),
+                                        );
+                                    }
+                                }
                                 tracing::trace!(world = %world.uuid, region = owner, "Regional chunk time step finished");
                             }
                         });

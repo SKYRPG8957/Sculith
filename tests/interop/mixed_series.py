@@ -1,4 +1,4 @@
-"""Repeat the same 75 Bedrock + 25 Java workload against one release candidate."""
+"""Repeat a controlled 3:1 Bedrock/Java workload against one server binary."""
 
 import argparse
 import hashlib
@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 
+from cpu_placement import CpuPlacement
 from mixed_profile import diagnostic_outputs, summarize
 from mixed_report import load_trial
 from world_ticks import read_world, timing_breakdown
@@ -43,14 +44,18 @@ def world_hash(root):
 
 
 def command(args, result, kind, hold):
+    players = getattr(args, "players", 100)
+    java_players = players // 4
+    server_cpus = getattr(args, "server_cpus", None)
+    placement = ["--server-cpus", server_cpus, "--load-cpus", args.load_cpus] if server_cpus else []
     flags = {"base": [], "full": ["--full-pack"], "rpg": ["--rpg", str(args.rpg)]}
     return [
         sys.executable, str(Path(__file__).with_name("bedrock_burst.py")),
         "--server", str(args.server), "--world", str(args.world), "--flat-copy", "--client", str(args.client),
-        "--output", str(result), "--players", "75", "--java-players", "25",
+        "--output", str(result), "--players", str(players - java_players), "--java-players", str(java_players),
         "--java-protocol", *map(str, args.java_protocol),
         "--arrow-wave", "1024", "--play", "112" if hold else "60",
-        "--hold-seconds", "60" if hold else "0", *flags[kind],
+        "--hold-seconds", "60" if hold else "0", *placement, *flags[kind],
     ]
 
 
@@ -68,8 +73,11 @@ def run_once(cmd, path, *, env=None):
                 process.wait()
 
 
-def validate(path, kind, hold, hashes, protocols=(777,)):
+def validate(path, kind, hold, hashes, protocols=(777,), players=100, expected_placement=None):
     record, phases = load_trial(path)
+    if expected_placement is not None and record.get("cpu_placement") != expected_placement:
+        raise ValueError("recorded server/load CPU affinity does not match the requested placement")
+    java_players = players // 4
     wave = record["arrow_wave"]
     checks = record["checks"]
     content = re.match(r"(\d+) entities, (\d+) items, (\d+) modules", record["server_content"] or "")
@@ -85,16 +93,16 @@ def validate(path, kind, hold, hashes, protocols=(777,)):
     java = record["java"]
     declared = protocols[0] if len(protocols) == 1 else list(protocols)
     viewers = [row["protocol"] for row in java["viewers"]]
-    if java["protocol"] != declared or viewers != [protocols[i % len(protocols)] for i in range(25)]:
+    if java["protocol"] != declared or viewers != [protocols[i % len(protocols)] for i in range(java_players)]:
         raise ValueError("Java client versions do not match the requested workload")
     if (record["bedrock_protocol"] != 2259
             or record["world_preparation"] != "flat copy"
             or record["server_sha256"] != hashes["server"] or record["client_sha256"] != hashes["client"]
-            or record["players"] != 75 or record["shared_players"] != 100
+            or record["players"] != players - java_players or record["shared_players"] != players
             or record["duration_s"] != (112 if hold else 60) or record["hold_seconds"] != (60 if hold else 0)
             or record["pigs_requested"] != 0 or record["view_chunks"] != 16 or record["simulation_chunks"] != 4
             or wave["seed_count"] != 1024 or wave["child_count"] != 1024 or wave["live_arrow_count"] != 2048
-            or wave["command_executions"] != 1 or wave["players"] != 100 or wave["coordinated"]):
+            or wave["command_executions"] != 1 or wave["players"] != players or wave["coordinated"]):
         raise ValueError("unexpected binary or workload")
     return record, phases
 
@@ -156,6 +164,7 @@ def result_row(name, record, phase, metrics):
         ) / (1_000_000_000 * record["duration_s"]), 3),
         "host_cores": len(record.get("cohost_cpu_affinity", [])) or None,
         "host_quota": record.get("cohost_cpu_max"),
+        "cpu_placement": record.get("cpu_placement"),
         "host_throttled_us": intervals.get("host_cpu_throttled_usec"),
         "host_udp_rcvbuf_errors": intervals.get("host_udp_rcvbuf_errors"),
         "inputs_percent": record["minimum_input_rate_percent"],
@@ -180,7 +189,19 @@ def main():
     parser.add_argument("--rounds", type=int, default=6, help="wave runs per profile")
     parser.add_argument("--holds", type=int, default=3, help="additional 60-second holds per profile")
     parser.add_argument("--profile", action="store_true", help="record a separate base run with detailed tick timings")
+    parser.add_argument("--players", type=int, choices=(100, 200), default=100,
+                        help="total local clients; default release workload remains 100")
+    parser.add_argument("--server-cpus", help="dedicated Linux logical CPU list for the server")
+    parser.add_argument("--load-cpus", help="separate Linux logical CPU list for load generators")
     args = parser.parse_args()
+    try:
+        cpus = os.sched_getaffinity(0) if hasattr(os, "sched_getaffinity") else None
+        layout = CpuPlacement.build(args.server_cpus, args.load_cpus, cpus)
+    except (ValueError, OSError) as error:
+        parser.error(str(error))
+    expected_placement = None if layout is None else {
+        "server_logical_cpus": sorted(layout.server), "load_logical_cpus": sorted(layout.load),
+    }
     if os.name != "posix":
         parser.error("run the series on a POSIX host with process group support")
     if len(set(args.java_protocol)) != len(args.java_protocol):
@@ -195,7 +216,8 @@ def main():
     hashes["world"] = world_hash(args.world)
     revision = subprocess.check_output([args.server.resolve(), "--build-revision"], text=True).strip()
     emit("MIXED_INPUT", dict(hashes, revision=revision, rounds=args.rounds, holds=args.holds,
-                             java_protocols=args.java_protocol))
+                             java_protocols=args.java_protocol, players=args.players,
+                             cpu_placement=expected_placement))
     failures, seen, passed = [], set(), True
     rows = args.output / "results.jsonl"
     for name, kind, hold in schedule(args.rounds, args.holds):
@@ -205,7 +227,7 @@ def main():
             status = run_once(command(args, path, kind, hold), path)
             if status:
                 raise ValueError(f"workload exited with status {status}")
-            record, phases = validate(path, kind, hold, hashes, args.java_protocol)
+            record, phases = validate(path, kind, hold, hashes, args.java_protocol, args.players, expected_placement)
             if record["ticks_sha256"] in seen:
                 raise ValueError("a previous tick profile was reused")
             wave = record["arrow_wave"]
@@ -237,7 +259,7 @@ def main():
             status = run_once(command(args, path, "base", False), path, env=env)
             if status:
                 raise ValueError(f"diagnostic workload exited with status {status}")
-            record, phases = validate(path, "base", False, hashes, args.java_protocol)
+            record, phases = validate(path, "base", False, hashes, args.java_protocol, args.players, expected_placement)
             if record["ticks_sha256"] in seen:
                 raise ValueError("reused a scored run for diagnostics")
             emit("MIXED_PROFILE", summarize(path, record["arrow_wave"], phases["play"]))

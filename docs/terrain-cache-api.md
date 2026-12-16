@@ -32,6 +32,23 @@ if let Some(snapshot) = world.cached_terrain_snapshot() {
   does not observe later chunk edits, and a newer snapshot is not a substitute
   for authoritative block queries.
 
+## Optional producer load shedding
+
+The Bedrock background survey samples rolling MSPT and the recent tick peak
+about every 200 ms, relative to the configured tick period. It can reduce,
+then pause, new optional terrain summaries under load or during tick sprints.
+Recovery requires sustained headroom and passes through the reduced tier.
+Existing visible-preview reconciliation, cached readers, explicit warm-ups,
+and all authoritative world simulation remain outside this budget.
+
+Per worker pass, all worlds share at most 32 region checks, 12 saved-chunk
+decode steps and 12 loaded-chunk summaries. The reduced tier allows 8, 4 and
+4 respectively; the paused tier allows none. Iteration rotates world order
+to give each active world a chance at the shared quota. These are start
+limits, not a deadline on an already running read or decode. Loaded-chunk
+discovery still inspects the existing loaded map while sampling is enabled,
+but the shortlist of candidates is limited by the remaining summary slots.
+
 ## Warm a previously surveyed area without viewers
 
 Plugin host code may call
@@ -62,3 +79,36 @@ use detail tiers. Voxy's [metadata](https://github.com/MCRcortex/voxy/blob/dev/s
 declares All Rights Reserved. The implementation here uses only Sculith's
 existing Rust survey and its own surface aggregation; no upstream code,
 rendering pipeline, assets or storage format is used.
+
+## Operator switches
+
+The defaults leave the scenery worker, native cache API, and speculative
+summary reads off. Set the desired keys in `server.properties` and restart:
+
+```properties
+engine.extensions.bedrock_distant_terrain=true
+engine.extensions.cached_terrain_api=true
+engine.extensions.terrain_summary_prefetch=true
+```
+
+The legacy TOML equivalents are the same key names under `[extensions]`.
+Enable just the desired features. The scenery still requires Bedrock and
+the matching required pack. The cache API remains independent: callers can
+warm existing summaries with the scenery disabled, but cannot enable the
+API or read via the world API when the operator has left it off.
+
+## Experimental predicted summary cache (off by default)
+
+Set `engine.extensions.terrain_summary_prefetch=true` before startup to opt in on a staging server
+with packet-only Bedrock distant terrain already enabled. The optional
+worker can pre-read a single existing `.tiles` digest near a measured
+view's approaching region boundary, only when the adaptive survey budget
+is healthy and normal survey/publish work has finished. There is one cache
+slot across all worlds, at most one attempted read per two seconds, and a
+four-second reuse limit. The digest is not published speculatively: it
+enters the usual survey only after matching actual demand and validating
+the saved source metadata again. A miss simply leaves the normal path intact.
+
+This option does not open saved chunk payloads, generate chunks, create
+tickets, send extra packet updates, or warm Java terrain. It is distinct
+from the already-demanded directional chunk delivery ordering.

@@ -538,7 +538,7 @@ pub fn spawn_for_chunk(
     chunk_pos: Vector2<i32>,
     chunk: &Arc<ChunkData>,
     spawn_state: &SpawnState,
-    spawn_list: &Vec<&'static MobCategory>,
+    spawn_list: &[&'static MobCategory],
     is_thundering: bool,
 ) {
     for category in spawn_list {

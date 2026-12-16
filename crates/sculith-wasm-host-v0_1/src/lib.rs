@@ -388,9 +388,20 @@ pub async fn init_plugin(
     engine: &Engine,
     plugin_pre: PluginPre<PluginHostState>,
     legacy_sync_reentry: &LegacySyncReentry,
+    bootstrap_memory_bytes: Option<usize>,
+    callback_fuel: Option<std::num::NonZeroU64>,
 ) -> Result<(Plugin, Store<PluginHostState>, PluginMetadata), PluginInitError> {
-    let mut store = Store::new(engine, PluginHostState::new());
+    let mut store = Store::new(
+        engine,
+        PluginHostState::with_bootstrap_memory(bootstrap_memory_bytes),
+    );
     store.limiter(|state| &mut state.limits);
+    if let Some(fuel) = callback_fuel {
+        store
+            .set_fuel(fuel.get())
+            .and_then(|()| store.fuel_async_yield_interval(Some(fuel.get().min(100_000))))
+            .map_err(PluginInitError::InstantiationFailed)?;
+    }
     let plugin = legacy_sync_reentry
         .scope_bootstrap(plugin_pre.instantiate_async(&mut store))
         .await

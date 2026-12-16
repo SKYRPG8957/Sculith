@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, num::NonZeroU64};
 
 use serde::{Deserialize, Serialize};
 
@@ -22,9 +22,14 @@ pub struct PluginsConfig {
     pub inherit_env: bool,
     /// Whether network sockets in plugins are restricted to localhost/loopback by default.
     pub loopback_only: bool,
-    /// Optional global maximum memory limit in megabytes (MB) per plugin instance.
-    /// If not set, memory is only constrained by the host system's available memory.
+    /// Optional global cap in MiB for each non-shared Wasm linear memory.
+    /// Before the guest declares its name, the highest enabled override can expand the cap.
+    /// With only overrides configured, bootstrap uses at least 512 MiB until the name is known.
+    /// Unconfigured plugins have no cap after bootstrap when no global cap is set.
     pub max_memory_mb: Option<u64>,
+    /// Optional Wasmtime fuel budget for v0.1 startup and each top-level guest callback.
+    /// Reentry shares the caller's fuel. Does not limit host I/O or concurrent v0.2 callbacks.
+    pub legacy_callback_fuel: Option<NonZeroU64>,
     /// Per-plugin configuration and overrides, keyed by plugin name.
     ///
     /// Each entry is named after the plugin it applies to (for example `my_plugin`).
@@ -61,6 +66,7 @@ impl Default for PluginsConfig {
             inherit_env: false,
             loopback_only: false,
             max_memory_mb: None,
+            legacy_callback_fuel: None,
             overrides: HashMap::new(),
             verify_signatures: true,
         }
@@ -119,6 +125,7 @@ mod tests {
         assert!(!config.inherit_env);
         assert!(!config.loopback_only);
         assert_eq!(config.max_memory_mb, None);
+        assert_eq!(config.legacy_callback_fuel, None);
         assert!(config.overrides.is_empty());
         assert!(config.verify_signatures);
     }
@@ -135,6 +142,7 @@ mod tests {
             inherit_env = true
             loopback_only = true
             max_memory_mb = 256
+            legacy_callback_fuel = 20000000
             verify_signatures = false
 
             [overrides.my_plugin]
@@ -159,6 +167,10 @@ mod tests {
         assert!(config.inherit_env);
         assert!(config.loopback_only);
         assert_eq!(config.max_memory_mb, Some(256));
+        assert_eq!(
+            config.legacy_callback_fuel.map(NonZeroU64::get),
+            Some(20_000_000)
+        );
         assert!(!config.verify_signatures);
 
         let override_cfg = config.overrides.get("my_plugin").unwrap();

@@ -695,7 +695,7 @@ impl ItemEntity {
             }
             self.tick_with_time(caller, server, time);
         } else if !self.entity.is_removed() && !self.remove_empty_stack() {
-            self.process_age_and_merge(self.tick_timers(time));
+            self.process_age_and_merge(server, self.tick_timers(time));
         }
     }
 
@@ -736,7 +736,7 @@ impl ItemEntity {
             self.move_and_apply_friction(caller, move_velo);
         }
 
-        if self.process_age_and_merge(advance_time) {
+        if self.process_age_and_merge(server, advance_time) {
             self.mark_needs_sync(caller, original_velo);
         }
     }
@@ -845,7 +845,7 @@ impl ItemEntity {
         velocity
     }
 
-    fn process_age_and_merge(&self, advance_time: bool) -> bool {
+    fn process_age_and_merge(&self, server: &Server, advance_time: bool) -> bool {
         if self.never_despawn.load(Ordering::Relaxed) {
             return true;
         }
@@ -872,6 +872,15 @@ impl ItemEntity {
                 e.get_entity().remove();
             }
             return false;
+        }
+
+        if !server
+            .advanced_config
+            .vanilla
+            .dropped_entities
+            .allows_item_merge()
+        {
+            return true;
         }
 
         // merge rate on `tickCount`: 2 while the item changes block cell, else 40.

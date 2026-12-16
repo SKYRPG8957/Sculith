@@ -6,6 +6,11 @@ use sculith_util::math::vector2::Vector2;
 use super::{ChunkReadingError, ChunkWritingError};
 use crate::level::LevelFolder;
 
+mod atomic_file;
+
+pub use atomic_file::write_file_atomically;
+pub(crate) use atomic_file::{open_committed_file, publish_committed_file, sync_parent};
+
 pub mod bedrock_import;
 pub mod converter;
 pub mod file_manager;
@@ -211,42 +216,8 @@ pub(crate) fn write_all_at(file: &File, buf: &[u8], offset: u64) -> std::io::Res
     }
 }
 
-/// Writes `bytes` next to `path` and renames it over `path`, so a crash leaves either the old or
-/// the new file.
-pub fn write_file_atomically(path: &Path, bytes: &[u8], sync: bool) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let temp_path = path.with_extension("tmp");
-    let mut file = File::create(&temp_path)?;
-    std::io::Write::write_all(&mut file, bytes)?;
-    if sync {
-        file.sync_data()?;
-    }
-    drop(file);
-    std::fs::rename(temp_path, path)?;
-    if sync {
-        sync_parent(path)?;
-    }
-    Ok(())
-}
-
 /// Syncs a file that an earlier `write_file_atomically` wrote without syncing.
 pub(crate) fn sync_file(path: &Path) -> std::io::Result<()> {
     // Windows needs write access to flush a file's buffers.
     File::options().write(true).open(path)?.sync_data()
-}
-
-#[cfg(unix)]
-pub(crate) fn sync_parent(path: &Path) -> std::io::Result<()> {
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    File::open(parent)?.sync_all()
-}
-
-#[cfg(not(unix))]
-pub(crate) fn sync_parent(_path: &Path) -> std::io::Result<()> {
-    Ok(())
 }

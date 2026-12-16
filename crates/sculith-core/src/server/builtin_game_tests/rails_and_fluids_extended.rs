@@ -168,6 +168,23 @@ pub(super) async fn test_rail_breaks_when_support_block_removed(
     Ok(())
 }
 
+pub(super) async fn test_rail_accepts_hopper_but_not_leaves(
+    helper: GameTestHelper,
+) -> GameTestResult<()> {
+    let support = BlockPos::new(1, 1, 1);
+    let rail = BlockPos::new(1, 2, 1);
+    helper.set_block_default(&support, &Block::STONE).await?;
+    helper.set_block_default(&rail, &Block::RAIL).await?;
+    helper.set_block_default(&support, &Block::HOPPER).await?;
+    helper.assert_block_present(&rail, &Block::RAIL).await?;
+    helper
+        .set_block_default(&support, &Block::OAK_LEAVES)
+        .await?;
+    helper.assert_block_present(&rail, &Block::AIR).await?;
+    helper.succeed();
+    Ok(())
+}
+
 pub(super) async fn test_water_flows_horizontally_and_decreases_level(
     helper: GameTestHelper,
 ) -> GameTestResult<()> {

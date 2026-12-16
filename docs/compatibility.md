@@ -53,6 +53,17 @@ Saves follow each edition's profile UUID by default, even when the Microsoft acc
 | Bedrock world import | Shared | Shared | Imports Bedrock 1.26.63 LevelDB world folders or `.mcworld` files into Anvil storage with terrain, ticking areas, supported containers, ordinary mob spawners, entities, and player data. |
 | Bedrock world export | Limited | Limited | Applies supported container inventories, block edits, world state, ticking areas, and existing mob spawner settings to a Bedrock template. A player map selects dimension, position, facing, vitals, and experience. The carried inventory option also copies the 36 carried slots and hotbar selection. The full inventory option adds equipped armor, the off-hand item, and the 27 ender chest slots. |
 
+### Regional ground navigation
+
+Owners can plan a pending ground route or retry a delayed replan for cows,
+pigs, sheep, chickens, mooshrooms, wolves, cats and iron golems. Only the first
+three can also use the existing regional travel path. Goal selection and other
+AI callbacks still run in world phases. A region examines at most 64 entries
+and attempts at most four navigators per step, continuing at its saved cursor.
+Unloaded or foreign terrain, revisions, owner changes, pending world updates
+and conflicting actor access leave work for a later or ordinary world step.
+No navigation job loads chunks or uses the distant terrain cache.
+
 ## Slime and magma cube combat
 
 Both editions use Java 26.3 cube collision dimensions of 0.52 blocks times the
@@ -99,6 +110,22 @@ Use `/tps` in game to see how many ticks your world completed over the last
 second. MSPT measures server work. Use `/tps true` to keep both values on
 your action bar and `/tps false` to hide them. Check frame rate in the game
 client when investigating visible stutter.
+
+A separate watchdog observes completed main-loop ticks every second. It logs
+one warning when there has been no progress for the larger of 10 seconds or
+12 configured tick periods. Recovery is logged after two observations of
+renewed progress. Normal freeze still processes the main loop and is not an
+excuse to hide a stalled ticker. The watchdog does not stop, restart or save
+the server. It cannot prove all independent worlds, plugins or storage are
+healthy.
+
+If the existing management WebSocket is enabled, an authenticated JSON-RPC
+client can run `sculith:server/tick_health` with no parameters. This is
+separate from the vanilla `minecraft:server/status` method. The response
+state is `starting`, `healthy`, `stalled`, `recovering`, `stopping`, or
+`unavailable`. When a fresh watchdog snapshot exists, the response also
+includes `completedTicks`, `withoutProgressMs` and `stallThresholdMs`.
+An unavailable snapshot is not evidence that the ticker is healthy.
 
 For a short built-in capture, run `debug start` and then `debug stop` in
 the console (in-game commands use `/debug` and require permission level 3
@@ -176,3 +203,63 @@ preparation by world UUID and tick. The seven elapsed times in nanoseconds
 cover regional navigation updates, block updates, synchronized block events,
 active chunks, POI chunks, environment, and raids. Their sum is the
 preparation time in the matching row of `tick-phases.tsv`.
+
+### Optional vanilla simulation limits
+
+Mob AI is enabled by default. In `server.properties`, set
+`engine.vanilla.mob_ai.enabled=false` to disable mob AI across the server,
+or keep it enabled and set an exact mob name such as
+`engine.vanilla.mob_ai.zombie=false` to disable only that type. The legacy
+TOML table is `[vanilla.mob_ai]`. The global false setting takes precedence
+over all individual switches. Unknown names and conflicting aliases are
+errors, not silently ignored. The policy takes effect after restart.
+
+The operator policy is separate from an entity's saved vanilla `NoAI` bit.
+The server resolves types at startup, skips generic goal registration for
+disabled mobs, and checks a cached flag through the ordinary AI guards.
+It does not disable entity spawning, mechanics outside the existing AI
+guards, block simulation, or world saving. Per-species custom tick paths
+still need end-to-end compatibility coverage.
+
+Natural weather also defaults on. Set `engine.vanilla.weather.enabled=false` or
+disable individual leaves: `engine.vanilla.weather.cycle=false`,
+`engine.vanilla.weather.lightning=false`, or
+`engine.vanilla.weather.precipitation=false`. The legacy TOML section is
+`[vanilla.weather]`. A disabled parent overrides every leaf. These options
+take effect after restart and do not replace the world weather gamerule.
+The cycle switch pauses automatic timers, and the other switches skip natural
+lightning or precipitation block effects. With both effects off no chunk
+weather loop is scheduled. Current conditions, client weather updates, saved
+weather data, and manual commands remain available.
+
+Passive block trampling defaults on. Use `engine.vanilla.block_trampling.*`
+(legacy `[vanilla.block_trampling]`) to turn off both effects with `enabled`,
+or `farmland` and `turtle_eggs` separately. Fall damage, deliberate mining,
+egg hatching, farmland hydration, and existing mob griefing/spawn-protection
+rules are unchanged. The setting takes effect at startup.
+
+Dropped item merging and experience-orb attraction default on. Set
+`engine.vanilla.dropped_entities.enabled=false` to disable both, or
+`engine.vanilla.dropped_entities.item_merge=false` and
+`engine.vanilla.dropped_entities.experience_attraction=false` separately
+(legacy TOML: `[vanilla.dropped_entities]`). Merge searches and attraction
+updates are skipped when disabled. Drops and orbs still spawn, move, expire,
+and can be picked up by contact. The settings apply at startup and do not
+change entity save data.
+
+Random block and fluid ticks default on. Under `engine.vanilla.random_ticks.*`
+(legacy `[vanilla.random_ticks]`), `enabled = false` skips random sampling
+entirely; `blocks` and `fluids` separately control the two callback sources.
+This is a startup setting and does not rewrite the world’s random tick speed
+gamerule. Scheduled block and fluid ticks, direct interactions, and separately
+configured weather effects keep their usual behavior.
+
+Natural mob spawning defaults on. Under `engine.vanilla.natural_spawn.*`
+(legacy `[vanilla.natural_spawn]`), use the `enabled` master switch or
+`ambient`, `chunk_generation`, `phantom`, `cat`, `village_siege`, and
+`wandering_trader` independently. Turning ambient spawning off skips the
+per-tick spawn-cap rebuild and ordinary chunk spawning. Chunk generation
+still builds terrain and structures when its biome-mob leaf is off.
+Player summoning, spawners, structure entities, and entity loading remain
+available; the policy does not erase existing mobs or replace gamerules.
+Changes take effect after restart.

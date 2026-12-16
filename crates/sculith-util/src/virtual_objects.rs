@@ -71,6 +71,8 @@ struct Record {
     position: Position,
     revision: u64,
     destination: Option<[i32; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    spatial_destination: Option<Position>,
     active: bool,
     #[serde(default, skip_serializing_if = "GroundMotion::is_resting")]
     ground_motion: GroundMotion,
@@ -113,6 +115,7 @@ impl VirtualObjects {
                 position,
                 revision,
                 destination: None,
+                spatial_destination: None,
                 active: false,
                 ground_motion: GroundMotion::default(),
             },
@@ -124,11 +127,25 @@ impl VirtualObjects {
         validate(goal[0], goal[1])?;
         self.change(id, revision, false, |entry| {
             entry.destination = Some(goal);
+            entry.spatial_destination = None;
             entry.ground_motion = GroundMotion::default();
         })
         .map(|entry| entry.revision)
     }
 
+    /// Route a plugin-owned object in explicit XYZ space. These waypoints are
+    /// not subject to terrain height, collision checks, or chunk loading.
+    pub fn route_spatial(&mut self, id: u128, revision: u64, goal: Position) -> Result<u64, Error> {
+        validate(goal.x, goal.z)?;
+        self.change(id, revision, false, |entry| {
+            entry.destination = None;
+            entry.spatial_destination = Some(goal);
+            entry.ground_motion = GroundMotion::default();
+        })
+        .map(|entry| entry.revision)
+    }
+
+    /// Replace the explicit XYZ position without consulting any terrain.
     pub fn relocate(&mut self, id: u128, revision: u64, position: Position) -> Result<u64, Error> {
         validate(position.x, position.z)?;
         self.change(id, revision, false, |entry| {
@@ -138,8 +155,17 @@ impl VirtualObjects {
         .map(|entry| entry.revision)
     }
 
-    /// Advances at most one block on each horizontal axis. Unknown terrain
-    /// leaves the record untouched; it is not a reason to load the world.
+    /// Check an unleased idle object without cloning state or sampling terrain.
+    pub(crate) fn idle_update(&self, id: u128, revision: u64) -> Result<Option<Update>, Error> {
+        let entry = self.checked(id, revision, false)?;
+        Ok(
+            (entry.destination.is_none() && entry.spatial_destination.is_none())
+                .then(|| update(entry, Outcome::Idle)),
+        )
+    }
+
+    /// Advances one logical step. An explicit XYZ route never calls the
+    /// sampler. A surface route stops on unknown terrain without loading it.
     pub fn step(
         &mut self,
         id: u128,
@@ -147,6 +173,23 @@ impl VirtualObjects {
         surface_at: impl FnOnce(i32, i32) -> Option<i32>,
     ) -> Result<Update, Error> {
         let mut entry = self.checked(id, revision, false)?;
+        if let Some(goal) = entry.spatial_destination {
+            let from = entry.position;
+            entry.position = Position {
+                x: one_toward(from.x, goal.x),
+                y: one_toward(from.y, goal.y),
+                z: one_toward(from.z, goal.z),
+            };
+            let outcome = if entry.position == goal {
+                entry.spatial_destination = None;
+                Outcome::Arrived
+            } else {
+                Outcome::Moving
+            };
+            entry.revision = self.issue_revision()?;
+            self.records.insert(id, entry);
+            return Ok(update(entry, outcome));
+        }
         let Some([x, z]) = entry.destination else {
             return Ok(update(entry, Outcome::Idle));
         };
@@ -255,6 +298,24 @@ impl VirtualObjects {
         })
     }
 
+    /// Write a checkpoint of an attached host's pinned pose so a restart can
+    /// recover it even if native removal was not acknowledged. The current
+    /// lease still owns the actor: changing the pose does not issue a revision.
+    pub fn checkpoint_active_pose(
+        &mut self,
+        id: u128,
+        lease: u64,
+        position: Position,
+    ) -> Result<(), Error> {
+        validate(position.x, position.z)?;
+        let mut entry = self.checked(id, lease, true)?;
+        if entry.position != position {
+            entry.position = position;
+            self.records.insert(id, entry);
+        }
+        Ok(())
+    }
+
     /// Return a lease only after the native actor is gone and its state is captured.
     pub fn dematerialize(
         &mut self,
@@ -334,6 +395,9 @@ impl VirtualObjects {
                     && entry
                         .destination
                         .is_none_or(|[x, z]| validate(x, z).is_ok())
+                    && entry.spatial_destination.is_none_or(|goal| {
+                        entry.destination.is_none() && validate(goal.x, goal.z).is_ok()
+                    })
             })
     }
 
@@ -408,6 +472,16 @@ const fn ground_update(
         update: update(entry, outcome),
         delay,
         advanced_cells,
+    }
+}
+
+const fn one_toward(value: i32, target: i32) -> i32 {
+    if value < target {
+        value + 1
+    } else if value > target {
+        value - 1
+    } else {
+        value
     }
 }
 

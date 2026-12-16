@@ -491,12 +491,8 @@ impl PacketRead for sculith_nbt::compound::NbtCompound {
 
 impl<'a> PacketReadSlice<'a> for sculith_nbt::compound::NbtCompound {
     fn read_slice(buf: &mut &'a [u8]) -> Result<Self, Error> {
-        let mut cursor = std::io::Cursor::new(*buf);
-        let mut helper = sculith_nbt::deserializer::NbtReadHelperBedrock::new(&mut cursor);
-        let nbt = sculith_nbt::Nbt::read(&mut helper)
-            .map_err(|e| Error::new(ErrorKind::InvalidData, e.to_string()))?;
-        let pos = cursor.position() as usize;
-        *buf = &buf[pos..];
-        Ok(nbt.root_tag)
+        sculith_nbt::Nbt::read_bedrock_slice(buf)
+            .map(|nbt| nbt.root_tag)
+            .map_err(|error| Error::new(ErrorKind::InvalidData, error))
     }
 }

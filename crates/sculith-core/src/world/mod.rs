@@ -56,6 +56,9 @@ mod regional_actors;
 mod regional_block_use;
 mod regional_input;
 mod regional_mining;
+mod regional_plugin_mailbox;
+pub use regional_plugin_mailbox::{RegionalHandoffReceipt, RegionalMailboxError};
+pub mod route_snapshot;
 use regional_actors::RegionalActors;
 pub(crate) use regional_actors::actor_deadline;
 pub mod stopwatches;
@@ -373,6 +376,7 @@ pub struct World {
         JavaByVersion<DashMap<Vector2<i32>, crate::net::chunk_sender::EncodedChunk>>,
     /// Entity tracker responsible for tracking entity visibility and sending delta/status packets to watchers.
     pub entity_tracker: entity_tracker::EntityTracker,
+    plugin_region_mailbox: regional_plugin_mailbox::RegionalPluginMailbox,
 }
 
 #[derive(Clone, Copy)]
@@ -442,10 +446,11 @@ impl World {
     /// Absent when the survey is disabled or this world has no published cache data.
     #[must_use]
     pub fn cached_terrain_snapshot(&self) -> Option<CachedTerrainSnapshot> {
-        self.server
-            .upgrade()?
-            .distant_terrain_cache
-            .snapshot(self.uuid)
+        let server = self.server.upgrade()?;
+        if !server.advanced_config.extensions.cached_terrain_api {
+            return None;
+        }
+        server.distant_terrain_cache.snapshot(self.uuid)
     }
 
     /// Approximate visual top surface. Never loads or generates chunks.
@@ -637,6 +642,7 @@ impl World {
             encoded_chunk_cache: JavaByVersion::default(),
             bedrock_chunk_frames: Default::default(),
             entity_tracker: entity_tracker::EntityTracker::new(),
+            plugin_region_mailbox: regional_plugin_mailbox::RegionalPluginMailbox::default(),
         }
     }
 
@@ -825,22 +831,26 @@ impl World {
         if !newly_inactive.is_empty() {
             self.queue_entity_chunk_changes(newly_inactive);
         }
-        let spawnable_chunks = self.count_natural_spawn_chunks(
-            players
-                .iter()
-                .filter(|player| spectators_generate_chunks || !player.is_spectator())
-                .map(|player| player.get_entity().chunk_pos.load()),
-        );
+        let spawnable_chunks = self.vanilla_spawn_policy().ambient.then(|| {
+            self.count_natural_spawn_chunks(
+                players
+                    .iter()
+                    .filter(|player| spectators_generate_chunks || !player.is_spectator())
+                    .map(|player| player.get_entity().chunk_pos.load()),
+            )
+        });
         for pos in migrations {
             self.level.track_scheduled_chunk(&pos);
             self.migrate_pending_block_entities(pos);
         }
 
-        self.spawn_state.store(Arc::new(SpawnState::new(
-            spawnable_chunks,
-            &self.entities,
-            self,
-        )));
+        if let Some(spawnable_chunks) = spawnable_chunks {
+            self.spawn_state.store(Arc::new(SpawnState::new(
+                spawnable_chunks,
+                &self.entities,
+                self,
+            )));
+        }
     }
 
     fn process_poi_chunks(&self) {
@@ -2401,7 +2411,7 @@ impl World {
             let base = entity.get_entity();
             if let Some(item) = (entity.as_ref() as &dyn std::any::Any).downcast_ref::<ItemEntity>()
             {
-                let time = if regional_item_timers && actor_plan.contains(base.entity_id) {
+                let time = if regional_item_timers && actor_plan.includes(entity) {
                     ItemTimerStep::Region
                 } else {
                     ItemTimerStep::World(deadline)
@@ -2879,27 +2889,37 @@ impl World {
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        let tick_data =
-            self.level
-                .get_tick_data_with_regions(&active_chunks, random_tick_speed, |scheduled| {
-                    // Read membership and its invalidation under the same locks as the writer.
-                    let mut tracker = self
-                        .active_chunk_tracker
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    let active = self
-                        .active_chunks
-                        .read()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    let plan = tracker
-                        .tick_regions
-                        .schedule_ticks(&active, scheduled, coordinated);
-                    let layout = tracker.tick_regions.layout().clone();
-                    drop(active);
-                    self.publish_region_layout(&layout, coordinated);
-                    drop(tracker);
-                    plan
-                });
+        let random_sources = self
+            .server
+            .upgrade()
+            .map_or_else(sculith_config::VanillaRandomTickConfig::default, |server| {
+                server.advanced_config.vanilla.random_ticks
+            })
+            .sources();
+        let tick_data = self.level.get_tick_data_with_random_sources(
+            &active_chunks,
+            random_tick_speed,
+            random_sources,
+            |scheduled| {
+                // Read membership and its invalidation under the same locks as the writer.
+                let mut tracker = self
+                    .active_chunk_tracker
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let active = self
+                    .active_chunks
+                    .read()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let plan = tracker
+                    .tick_regions
+                    .schedule_ticks(&active, scheduled, coordinated);
+                let layout = tracker.tick_regions.layout().clone();
+                drop(active);
+                self.publish_region_layout(&layout, coordinated);
+                drop(tracker);
+                plan
+            },
+        );
 
         // 1. Parallel Block Ticks via Rayon
         let world = self.clone();
@@ -2988,7 +3008,7 @@ impl World {
             });
 
         // 4. Calculate Spawn List (Sequential setup)
-        let spawn_state = self.spawn_state.load();
+        let spawn_policy = self.vanilla_spawn_policy();
         let (spawn_mobs, spawn_monsters, peaceful) = {
             let lock = self.level_info.load();
             (
@@ -2998,15 +3018,28 @@ impl World {
             )
         };
         let spawn_enemies = !peaceful && spawn_monsters && spawn_mobs;
-        let spawn_list = spawn_list_for_tick(self, &spawn_state, spawn_mobs, spawn_enemies);
+        let (spawn_state, spawn_list) = if spawn_policy.ambient {
+            let state = self.spawn_state.load_full();
+            let list = spawn_list_for_tick(self, &state, spawn_mobs, spawn_enemies);
+            (Some(state), list)
+        } else {
+            (None, Vec::new())
+        };
 
         // 5. Chunk Weather (thunder, ice, snow, cauldron precipitation)
-        for &chunk_pos in active_chunks.iter() {
-            self.tick_chunk_weather(chunk_pos, random_tick_speed);
+        let weather = self.vanilla_weather_policy();
+        let lightning = weather.allows_lightning();
+        let precipitation = weather.allows_precipitation();
+        if lightning || precipitation {
+            for &chunk_pos in active_chunks.iter() {
+                self.tick_chunk_weather(chunk_pos, random_tick_speed, lightning, precipitation);
+            }
         }
 
         // 6. Sequential Chunk Spawners (vanilla `tickSpawningChunks`)
-        if !spawn_list.is_empty() {
+        if let Some(spawn_state) = spawn_state
+            && !spawn_list.is_empty()
+        {
             let mut spawning_chunks = Vec::new();
             for pos in active_chunks.iter() {
                 if let Some(chunk) = self.level.read_chunk_sync(pos, std::clone::Clone::clone) {
@@ -3017,15 +3050,23 @@ impl World {
             spawning_chunks.shuffle(&mut rng());
 
             for (pos, chunk) in spawning_chunks {
-                self.tick_spawning_chunk(pos, &chunk, &spawn_list, &spawn_state);
+                self.tick_spawning_chunk_inner(pos, &chunk, &spawn_list, &spawn_state);
             }
         }
 
         if spawn_mobs && self.dimension == Dimension::OVERWORLD {
-            self.phantom_spawner.tick(self, spawn_enemies);
-            self.cat_spawner.tick(self);
-            self.village_siege.tick(self, spawn_enemies);
-            self.wandering_trader_spawner.tick(self);
+            if spawn_policy.phantom {
+                self.phantom_spawner.tick(self, spawn_enemies);
+            }
+            if spawn_policy.cat {
+                self.cat_spawner.tick(self);
+            }
+            if spawn_policy.village_siege {
+                self.village_siege.tick(self, spawn_enemies);
+            }
+            if spawn_policy.wandering_trader {
+                self.wandering_trader_spawner.tick(self);
+            }
         }
 
         if coordinated {
@@ -3036,6 +3077,21 @@ impl World {
                 .with_min_len(INHABITED_TIME_BATCH_SIZE)
                 .for_each(|pos| self.advance_chunk_inhabitation(pos));
         }
+    }
+
+    /// Request an opt-in native-plugin notification from a chunk's next
+    /// independent active regional tick. This adds no chunk tickets and does
+    /// not execute plugin code on the owning region.
+    pub fn request_regional_handoff(
+        &self,
+        chunk_x: i32,
+        chunk_z: i32,
+    ) -> Result<RegionalHandoffReceipt, RegionalMailboxError> {
+        if !self.is_open() {
+            return Err(RegionalMailboxError::WorldClosed);
+        }
+        self.plugin_region_mailbox
+            .offer([chunk_x, chunk_z], std::time::Instant::now())
     }
 
     pub(crate) fn invalidate_region_layout(&self) {
@@ -3076,6 +3132,10 @@ impl World {
             }
             if let Some(input) = current.input(owner) {
                 moved = input.drain(self, server, chunks, deadline, &owns);
+            }
+            if self.plugin_region_mailbox.has_pending() {
+                self.plugin_region_mailbox
+                    .drain(std::time::Instant::now(), |[x, z]| owns(Vector2::new(x, z)));
             }
         }
         let regional_campfires = region_server
@@ -3693,12 +3753,21 @@ impl World {
         self: &Arc<Self>,
         chunk_pos: Vector2<i32>,
         chunk: &Arc<ChunkData>,
-        spawn_list: &Vec<&'static MobCategory>,
+        spawn_list: &[&'static MobCategory],
         spawn_state: &Arc<SpawnState>,
     ) {
-        if spawn_list.is_empty() {
-            return;
+        if self.vanilla_spawn_policy().ambient && !spawn_list.is_empty() {
+            self.tick_spawning_chunk_inner(chunk_pos, chunk, spawn_list, spawn_state);
         }
+    }
+
+    fn tick_spawning_chunk_inner(
+        self: &Arc<Self>,
+        chunk_pos: Vector2<i32>,
+        chunk: &Arc<ChunkData>,
+        spawn_list: &[&'static MobCategory],
+        spawn_state: &SpawnState,
+    ) {
         // TODO this.level.canSpawnEntitiesInChunk(chunkPos)
         spawn_for_chunk(
             self,
@@ -3710,13 +3779,51 @@ impl World {
         );
     }
 
-    fn tick_chunk_weather(self: &Arc<Self>, chunk_pos: Vector2<i32>, random_tick_speed: i64) {
+    fn vanilla_spawn_policy(&self) -> sculith_config::VanillaSpawnConfig {
+        self.server
+            .upgrade()
+            .map_or_else(sculith_config::VanillaSpawnConfig::default, |server| {
+                server.advanced_config.vanilla.natural_spawn
+            })
+            .effective()
+    }
+
+    pub(crate) fn vanilla_block_trampling(&self) -> sculith_config::VanillaBlockTramplingConfig {
+        self.server
+            .upgrade()
+            .map_or_else(Default::default, |server| {
+                server.advanced_config.vanilla.block_trampling
+            })
+    }
+
+    fn vanilla_weather_policy(&self) -> sculith_config::VanillaWeatherConfig {
+        self.server
+            .upgrade()
+            .map_or_else(Default::default, |server| {
+                server.advanced_config.vanilla.weather
+            })
+    }
+
+    fn tick_chunk_weather(
+        self: &Arc<Self>,
+        chunk_pos: Vector2<i32>,
+        random_tick_speed: i64,
+        lightning: bool,
+        precipitation: bool,
+    ) {
         if !self.level.is_chunk_loaded(&chunk_pos) {
             return;
         }
         let mut rand_gen = rng();
-        if self.is_raining() && self.is_thundering() && rand_gen.random_range(0..100_000) == 0 {
+        if lightning
+            && self.is_raining()
+            && self.is_thundering()
+            && rand_gen.random_range(0..100_000) == 0
+        {
             self.tick_thunder(chunk_pos);
+        }
+        if !precipitation {
+            return;
         }
         let samples = random_tick_speed.max(0);
         let min_x = chunk_pos.x << 4;
@@ -3726,12 +3833,18 @@ impl World {
                 let rand_val = rand_gen.random::<i32>() >> 2;
                 let random_pos =
                     BlockPos::new(min_x + (rand_val & 15), 0, min_z + ((rand_val >> 8) & 15));
-                self.tick_precipitation(random_pos);
+                self.tick_precipitation_inner(random_pos);
             }
         }
     }
 
     pub fn tick_precipitation(self: &Arc<Self>, pos: BlockPos) {
+        if self.vanilla_weather_policy().allows_precipitation() {
+            self.tick_precipitation_inner(pos);
+        }
+    }
+
+    fn tick_precipitation_inner(self: &Arc<Self>, pos: BlockPos) {
         let top_pos = BlockPos::new(
             pos.0.x,
             self.get_heightmap_height(MotionBlocking, pos.0.x, pos.0.z) + 1,
@@ -5787,6 +5900,7 @@ impl World {
         self.save_ticking_areas().await?;
         let _writer = self.save_scoreboard(writer).await?;
         rollback.committed = true;
+        self.plugin_region_mailbox.retire();
         Ok(())
     }
 
@@ -9459,7 +9573,11 @@ impl WorldPortalExt for WorldPortal {
         chunk_x: i32,
         chunk_z: i32,
     ) {
-        natural_spawner::spawn_mobs_for_chunk_generation(&self.0, cache, biome, chunk_x, chunk_z);
+        if self.0.vanilla_spawn_policy().chunk_generation {
+            natural_spawner::spawn_mobs_for_chunk_generation(
+                &self.0, cache, biome, chunk_x, chunk_z,
+            );
+        }
     }
 
     fn spawn_structure_entities(&self, entities: Vec<(NbtCompound, &'static Biome)>) {

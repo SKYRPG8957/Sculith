@@ -81,9 +81,11 @@ pub mod scheduler;
 pub mod seasonal_events;
 pub mod server_test_manager;
 mod storage_checkpoint;
+mod storage_lease;
 pub(crate) mod tag_completions;
 pub(crate) mod tick_observation;
 pub mod tick_rate_manager;
+mod tick_watchdog;
 pub mod ticker;
 mod transfer_checkpoint;
 mod world_membership;
@@ -167,6 +169,8 @@ fn retain_dimension_strings(mut dimension: Dimension) -> Dimension {
     dimension
 }
 
+mod mob_ai_policy;
+
 /// Represents a Minecraft server instance.
 #[repr(C)]
 pub struct Server {
@@ -176,6 +180,7 @@ pub struct Server {
         sculith_protocol::bedrock::client::creative_content::CCreativeContentPayload,
     >; 2],
     pub advanced_config: AdvancedConfiguration,
+    pub(crate) mob_ai_policy: mob_ai_policy::MobAiPolicy,
     pub shared_resources: Option<Arc<crate::resource_pack::SharedResources>>,
     pub(crate) standalone_java: Option<Arc<crate::resource_pack::java::StandaloneJava>>,
     pub telemetry_config: TelemetryConfig,
@@ -265,6 +270,8 @@ pub struct Server {
     pub compute_pool: Arc<rayon::ThreadPool>,
     pub management_hub: Arc<crate::net::management::hub::ManagementHub>,
     storage_root: PathBuf,
+    // Retain the lease through shutdown and until every server owner drops.
+    _storage_lease: storage_lease::StorageLease,
     save_metadata_lock: Arc<tokio::sync::Mutex<()>>,
     storage_checkpoint: storage_checkpoint::StorageCheckpoint,
     /// Cancelled when this server should stop. A child of [`crate::STOP_INTERRUPT`], so a
@@ -323,15 +330,17 @@ impl Server {
         vanilla_data: VanillaData,
         plugin_loaders: Vec<Arc<dyn PluginLoader>>,
     ) -> Result<Arc<Self>, WorldInfoError> {
+        let mob_ai_policy = mob_ai_policy::MobAiPolicy::compile(&advanced_config.vanilla.mob_ai)?;
         let directory = basic_config.packs_directory.clone();
         let selection = basic_config.vanilla_modules.clone();
         let root = basic_config.get_world_path();
         let secure = player_links::authenticated(&advanced_config);
         let allow_links = advanced_config.player_data.allow_player_links;
-        let (content, sessions) = tokio::task::spawn_blocking(move || {
+        let (content, sessions, storage_lease) = tokio::task::spawn_blocking(move || {
             let content = crate::content::Content::load(&directory, &selection)?;
+            let storage_lease = storage_lease::StorageLease::acquire(&root)?;
             let sessions = player_links::Sessions::open(&root, secure, allow_links)?;
-            io::Result::Ok((content, sessions))
+            io::Result::Ok((content, sessions, storage_lease))
         })
         .await
         .map_err(io::Error::other)??;
@@ -550,6 +559,7 @@ impl Server {
         let server = Self {
             basic_config,
             advanced_config,
+            mob_ai_policy,
             shared_resources,
             standalone_java,
             telemetry_config,
@@ -610,6 +620,7 @@ impl Server {
             level_info,
             management_hub,
             storage_root: world_path.clone(),
+            _storage_lease: storage_lease,
             save_metadata_lock: Arc::new(tokio::sync::Mutex::new(())),
             storage_checkpoint: storage_checkpoint::StorageCheckpoint::default(),
             available_update: std::sync::OnceLock::new(),

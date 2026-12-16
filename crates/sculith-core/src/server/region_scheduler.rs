@@ -23,7 +23,7 @@ impl TickDeadline {
     pub(crate) fn follows(self, previous: Instant) -> bool {
         self.at
             .checked_duration_since(previous)
-            .is_some_and(|elapsed| elapsed >= self.period)
+            .is_some_and(|elapsed| !elapsed.is_zero() && elapsed >= self.period)
     }
 
     /// The caller holds the lock for the state this deadline protects.
@@ -119,7 +119,8 @@ struct RegionClock {
     chunks: RegionChunks,
 }
 
-struct Flight {
+struct IssuedStep {
+    owner: RegionId,
     chunks: RegionChunks,
     finished: Arc<AtomicBool>,
     deadline: Instant,
@@ -129,13 +130,38 @@ struct Flight {
 pub(super) struct RegionSchedule {
     layout: Arc<RegionLayout>,
     clocks: FxHashMap<RegionId, RegionClock>,
-    in_flight: Vec<Flight>,
+    issued: Vec<IssuedStep>,
 }
 
 impl RegionSchedule {
+    fn prune_issued(&mut self, now: Instant) {
+        // A returned permit releases exclusion, not the next-due fence.
+        // Keep that fence for at most the remainder of its interval.
+        self.issued
+            .retain(|step| step.deadline > now || !step.finished.load(Ordering::Acquire));
+    }
+
+    /// A network-only interval is not a simulation stall. The asynchronous
+    /// world job may not yet have published an empty layout when play resumes.
+    /// Forget its old cadence but retain outstanding permits and next-due fences.
+    pub(super) fn suspend(&mut self, now: Instant) {
+        self.prune_issued(now);
+        if !self.clocks.is_empty() {
+            self.clocks.clear();
+            self.layout = Arc::default();
+        }
+    }
+
     fn reconcile(&mut self, layout: Arc<RegionLayout>, now: Instant) {
-        self.clocks = layout
+        // Unrelated topology churn (including the inactive timer set) must not
+        // cancel catch-up credit, pending predecessors or a live owner's phase.
+        let mut successors: FxHashMap<_, _> = layout
             .regions()
+            .filter(|(owner, chunks)| {
+                self.clocks
+                    .get(owner)
+                    .is_none_or(|clock| !Arc::ptr_eq(&clock.chunks, chunks))
+            })
             .map(|(owner, chunks)| {
                 let deadline = chunks
                     .iter()
@@ -156,21 +182,37 @@ impl RegionSchedule {
             })
             .collect();
 
-        // A predecessor may still be running through several successive topology
-        // changes. Wait only where its original chunk extent intersects the new one.
-        for flight in &self.in_flight {
-            let successors: FxHashSet<_> = flight
+        self.clocks.retain(|&owner, clock| {
+            layout
+                .chunks(owner)
+                .is_some_and(|extent| Arc::ptr_eq(extent, &clock.chunks))
+        });
+        // A predecessor may span multiple topology changes, even a period
+        // without any owner. Rebind it only to overlapping changed extents.
+        for step in &self.issued {
+            if self
+                .clocks
+                .get(&step.owner)
+                .is_some_and(|clock| Arc::ptr_eq(&clock.chunks, &step.chunks))
+            {
+                continue;
+            }
+            let finished = step.finished.load(Ordering::Acquire);
+            let overlaps: FxHashSet<_> = step
                 .chunks
                 .iter()
                 .filter_map(|&chunk| layout.owner(chunk))
                 .collect();
-            for owner in successors {
-                if let Some(clock) = self.clocks.get_mut(&owner) {
-                    clock.waiting.push(flight.finished.clone());
-                    clock.deadline = clock.deadline.max(flight.deadline);
+            for owner in overlaps {
+                if let Some(clock) = successors.get_mut(&owner) {
+                    if !finished {
+                        clock.waiting.push(step.finished.clone());
+                    }
+                    clock.deadline = clock.deadline.max(step.deadline);
                 }
             }
         }
+        self.clocks.extend(successors);
         self.layout = layout;
     }
 
@@ -181,8 +223,7 @@ impl RegionSchedule {
         period: Duration,
         mut dispatch: impl FnMut(RegionId, RegionChunks, TickDeadline, RegionPermit) -> bool,
     ) -> Option<Instant> {
-        self.in_flight
-            .retain(|flight| !flight.finished.load(Ordering::Acquire));
+        self.prune_issued(now);
         if !Arc::ptr_eq(&layout, &self.layout) {
             self.reconcile(layout, now);
         }
@@ -211,7 +252,8 @@ impl RegionSchedule {
                 }
                 clock.waiting.push(finished.clone());
                 clock.deadline = clock.recovery.advance(clock.deadline, now, period);
-                self.in_flight.push(Flight {
+                self.issued.push(IssuedStep {
+                    owner,
                     chunks,
                     finished,
                     deadline: clock.deadline,
@@ -240,6 +282,247 @@ mod tests {
             extents.insert(owner, chunks);
         }
         Arc::new(RegionLayout::from_active(owners, extents))
+    }
+
+    #[test]
+    fn unrelated_layout_churn_preserves_only_the_unchanged_regions_recovery() {
+        let start = Instant::now();
+        let period = Duration::from_millis(50);
+        let mut schedule = RegionSchedule::default();
+        let stable: RegionChunks = Arc::from([Vector2::new(20, 0)]);
+        let build = |x| {
+            let changed: RegionChunks = Arc::from([Vector2::new(0, 0), Vector2::new(x, 0)]);
+            let owners = changed
+                .iter()
+                .map(|&pos| (pos, 0))
+                .chain([(stable[0], 1)])
+                .collect();
+            Arc::new(RegionLayout::from_active(
+                owners,
+                [(0, changed), (1, stable.clone())].into_iter().collect(),
+            ))
+        };
+        let mut steps = [Vec::new(), Vec::new()];
+        let mut poll = |layout, now| {
+            schedule.poll(layout, now, period, |owner, _, deadline, _| {
+                steps[owner].push(deadline.at);
+                true
+            });
+        };
+        poll(build(1), start);
+        let resumed = start + period * 3;
+        for x in [-1, 1, -1, 1] {
+            poll(build(x), resumed);
+        }
+        assert_eq!(steps[0], [start, start + period]);
+        assert_eq!(
+            steps[1],
+            [start, start + period, start + period * 2, resumed]
+        );
+    }
+
+    #[test]
+    fn a_retired_extent_keeps_its_next_deadline_until_the_period_ends() {
+        let start = Instant::now();
+        let period = Duration::from_millis(50);
+        for finish_before_retire in [false, true] {
+            let mut schedule = RegionSchedule::default();
+            let mut lease = None;
+            schedule.poll(layout(&[(0, &[1, 2])]), start, period, |_, _, _, permit| {
+                lease = Some(permit);
+                true
+            });
+            if finish_before_retire {
+                drop(lease.take());
+            }
+            schedule.poll(layout(&[]), start + period / 4, period, |_, _, _, _| false);
+            drop(lease);
+            let next = layout(&[(2, &[2]), (3, &[9])]);
+            let mut turns = Vec::new();
+            let wake = schedule.poll(
+                next.clone(),
+                start + period / 2,
+                period,
+                |owner, _, _, _| {
+                    turns.push(owner);
+                    true
+                },
+            );
+            assert_eq!(turns, [3], "only the unrelated new region is due");
+            assert_eq!(wake, Some(start + period));
+            schedule.poll(next, start + period, period, |owner, _, deadline, _| {
+                assert_eq!(deadline.at, start + period);
+                turns.push(owner);
+                true
+            });
+            assert_eq!(turns, [3, 2]);
+        }
+    }
+
+    #[test]
+    fn a_network_only_interval_never_catches_up_frozen_region_ticks() {
+        let start = Instant::now();
+        let period = Duration::from_millis(50);
+        let mut schedule = RegionSchedule::default();
+        let active = layout(&[(0, &[0])]);
+        schedule.poll(active.clone(), start, period, |_, _, _, _| true);
+        // The world may still be busy and unable to publish its empty layout.
+        schedule.suspend(start + period);
+        schedule.suspend(start + period * 2);
+        let resume = start + period * 3;
+        let mut steps = Vec::new();
+        for _ in 0..4 {
+            schedule.poll(active.clone(), resume, period, |_, _, deadline, _| {
+                steps.push(deadline.at);
+                true
+            });
+        }
+        assert_eq!(steps, [resume]);
+    }
+
+    #[test]
+    fn suspension_keeps_busy_and_early_returned_permits_across_a_split() {
+        let start = Instant::now();
+        let period = Duration::from_millis(50);
+        let mut schedule = RegionSchedule::default();
+        let mut held = None;
+        let active = layout(&[(0, &[0, 1]), (1, &[8])]);
+        schedule.poll(active, start, period, |owner, _, _, permit| {
+            if owner == 0 {
+                held = Some(permit);
+            }
+            true
+        });
+        schedule.suspend(start + period / 4);
+        let split = layout(&[(2, &[0]), (3, &[1]), (4, &[8]), (5, &[10])]);
+        let mut turns = Vec::new();
+        schedule.poll(
+            split.clone(),
+            start + period / 2,
+            period,
+            |owner, _, _, _| {
+                turns.push(owner);
+                true
+            },
+        );
+        assert_eq!(turns, [5]);
+        schedule.poll(split.clone(), start + period, period, |owner, _, _, _| {
+            turns.push(owner);
+            true
+        });
+        assert_eq!(turns, [5, 4]);
+        drop(held);
+        schedule.poll(split, start + period, period, |owner, _, _, _| {
+            turns.push(owner);
+            true
+        });
+        turns.sort_unstable();
+        assert_eq!(turns, [2, 3, 4, 5]);
+    }
+
+    #[test]
+    fn interrupted_dispatch_does_not_consume_a_step_or_leave_a_fence() {
+        let mut schedule = RegionSchedule::default();
+        let start = Instant::now();
+        let period = Duration::from_millis(50);
+        let mut steps = Vec::new();
+        schedule.poll(layout(&[(0, &[5])]), start, period, |_, _, _, _| false);
+        schedule.poll(layout(&[]), start, period, |_, _, _, _| false);
+        schedule.poll(layout(&[(1, &[5])]), start, period, |_, _, deadline, _| {
+            steps.push(deadline.at);
+            true
+        });
+        assert_eq!(steps, [start]);
+    }
+
+    #[test]
+    fn a_deadline_claim_rejects_duplicate_or_reordered_steps_even_at_zero_period() {
+        let earlier = Instant::now();
+        let at = earlier + Duration::from_millis(1);
+        let deadline = TickDeadline {
+            at,
+            period: Duration::ZERO,
+        };
+        let claim = AtomicCell::new(None);
+        assert!(TickDeadline::claim(&claim, Some(deadline)));
+        assert!(!TickDeadline::claim(&claim, Some(deadline)));
+        assert!(!TickDeadline::claim(
+            &claim,
+            Some(TickDeadline {
+                at: earlier,
+                ..deadline
+            })
+        ));
+        assert!(TickDeadline::claim(
+            &claim,
+            Some(TickDeadline {
+                at: at + Duration::from_nanos(1),
+                ..deadline
+            })
+        ));
+        // A coordinated step runs only after independent jobs are quiescent.
+        assert!(TickDeadline::claim(&claim, None));
+        assert_eq!(claim.load(), None);
+    }
+
+    #[test]
+    fn mixed_handoffs_never_overlap_or_replay_an_issued_chunk_step() {
+        let mut schedule = RegionSchedule::default();
+        let start = Instant::now();
+        let period = Duration::from_millis(50);
+        let stable: RegionChunks = Arc::from([Vector2::new(100, 0)]);
+        let mut last = FxHashMap::default();
+        let mut leases = Vec::new();
+        let mut steady_steps = 0;
+        let mut random = 9u32;
+        // Repeatable interleavings: old permits outlive splits, inactive gaps,
+        // transfers back to a reused numeric owner, and merges with peers.
+        for frame in 0..2000u32 {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let mut regions = FxHashMap::from_iter([(100, stable.clone())]);
+            let mut owners = FxHashMap::from_iter([(stable[0], 100)]);
+            let mut groups: FxHashMap<_, Vec<_>> = FxHashMap::default();
+            for x in 0..12 {
+                let owner = ((random >> (2 * x)) & 3) as usize;
+                if owner != 3 {
+                    let pos = Vector2::new(x, 0);
+                    owners.insert(pos, owner);
+                    groups.entry(owner).or_default().push(pos);
+                }
+            }
+            regions.extend(groups.into_iter().map(|(id, chunks)| (id, chunks.into())));
+            let layout = Arc::new(RegionLayout::from_active(owners, regions));
+            let now = start + Duration::from_millis(5) * frame;
+            leases.retain(|(release, _, _)| *release > frame);
+            schedule.poll(layout, now, period, |owner, chunks, deadline, permit| {
+                for &pos in chunks.iter() {
+                    assert!(!leases.iter().any(
+                        |(_, active, _): &(u32, RegionChunks, RegionPermit)| active.contains(&pos)
+                    ));
+                    if let Some(at) = last.insert(pos, deadline.at) {
+                        assert!(deadline.follows(at), "frame {frame}, chunk {pos:?}");
+                    }
+                }
+                if owner == 100 {
+                    steady_steps += 1;
+                } else {
+                    leases.push((frame + random % 17, chunks, permit));
+                }
+                true
+            });
+            // No chunk can contribute more than one live or future-due claim.
+            assert!(schedule.issued.len() <= 13);
+        }
+        assert_eq!(steady_steps, 200);
+        drop(leases);
+        schedule.poll(
+            layout(&[]),
+            start + Duration::from_secs(11),
+            period,
+            |_, _, _, _| false,
+        );
+        assert!(schedule.issued.is_empty());
+        assert!(schedule.clocks.is_empty());
     }
 
     #[test]

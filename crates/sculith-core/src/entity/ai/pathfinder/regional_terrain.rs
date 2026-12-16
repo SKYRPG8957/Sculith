@@ -31,6 +31,30 @@ impl RegionalTerrain {
         }
     }
 
+    /// Reject stale, cross-region and unloaded destinations before the
+    /// surface scan. The read set still validates each chunk at commit.
+    pub(super) fn for_route(
+        world: &World,
+        owner: RegionId,
+        extent: &RegionChunks,
+        start: Vector2<i32>,
+        target: BlockPos,
+    ) -> Option<Arc<Self>> {
+        let layout = world.region_layout.load();
+        if !world.is_in_build_limit(target)
+            || layout
+                .chunks(owner)
+                .is_none_or(|current| !Arc::ptr_eq(current, extent))
+            || layout.owner(start) != Some(owner)
+            || layout.owner(target.chunk_position()) != Some(owner)
+        {
+            return None;
+        }
+        let terrain = Arc::new(Self::new(owner, extent.clone()));
+        terrain.block_state(world, target)?;
+        Some(terrain)
+    }
+
     fn owns(&self, world: &World, chunk: Vector2<i32>) -> bool {
         let layout = world.region_layout.load();
         layout

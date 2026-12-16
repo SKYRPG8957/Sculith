@@ -2093,6 +2093,7 @@ impl Entity {
             motion_access: (entity_type == &EntityType::ITEM
                 || entity_type == &EntityType::EXPERIENCE_ORB
                 || ageable::supports_regional_maturation(entity_type)
+                || mob::supports_regional_navigation(entity_type)
                 || projectile::regional::supports_regional_flight(entity_type))
             .then(Box::default),
             regional_effects: AtomicBool::new(false),

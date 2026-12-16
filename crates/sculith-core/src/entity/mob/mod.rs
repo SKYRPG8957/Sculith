@@ -106,6 +106,22 @@ pub mod zombified_piglin;
 
 pub use metadata::MobMetadata;
 
+/// Ground route planning is independent of regional travel. These additional
+/// walkers keep goal selection, steering, interactions and motion on the world.
+/// The navigator validates its evaluator, range and read set for every attempt.
+pub(crate) fn supports_regional_navigation(kind: &EntityType) -> bool {
+    kind.mob
+        && (super::living::supports_regional_travel(kind)
+            || [
+                &EntityType::CHICKEN,
+                &EntityType::MOOSHROOM,
+                &EntityType::WOLF,
+                &EntityType::CAT,
+                &EntityType::IRON_GOLEM,
+            ]
+            .contains(&kind))
+}
+
 /// The mob whose navigation and movement control a mob drives: its own, or the mob it steers.
 pub struct SteeredMob<'a> {
     rider: &'a MobEntity,
@@ -223,6 +239,8 @@ impl MobEntity {
     const LEFT_HANDED_FLAG: u8 = 2;
     const ATTACKING_FLAG: u8 = 4;
     const CAN_PICK_UP_LOOT_FLAG: u8 = 8;
+    // Not the vanilla NoAI NBT bit. This flag never enters a world save.
+    const OPERATOR_AI_DISABLED_FLAG: u8 = 16;
 
     pub const MAX_WEARING_ARMOR_CHANCE: f32 = 0.15;
     pub const DEFAULT_AMBIENT_SOUND_INTERVAL: i32 = 80;
@@ -288,6 +306,12 @@ impl MobEntity {
 
     #[must_use]
     pub fn new(entity: Entity) -> Self {
+        let operator_disables_ai = entity
+            .world
+            .load()
+            .server
+            .upgrade()
+            .is_some_and(|server| server.mob_ai_policy.disables(entity.entity_type));
         Self {
             living_entity: LivingEntity::new(entity),
             goals_selector: GoalSelector::default(),
@@ -316,7 +340,11 @@ impl MobEntity {
             ambient_sound_time: AtomicI32::new(0),
             pending_riders: std::sync::Mutex::new(Vec::new()),
             pending_vehicle: std::sync::Mutex::new(None),
-            mob_flags: AtomicU8::new(0),
+            mob_flags: AtomicU8::new(if operator_disables_ai {
+                Self::OPERATOR_AI_DISABLED_FLAG
+            } else {
+                0
+            }),
         }
     }
 
@@ -425,11 +453,16 @@ impl MobEntity {
         let _motion = entity.hold_actor_motion();
         self.set_mob_flag(Self::AI_DISABLED_FLAG, no_ai);
         if entity.entity_type == &EntityType::HORSE {
-            entity.update_bedrock_base_flags(1i64 << entity_data_flag::NO_AI, no_ai);
+            entity.update_bedrock_base_flags(1i64 << entity_data_flag::NO_AI, self.is_no_ai());
         }
     }
 
     pub fn is_no_ai(&self) -> bool {
+        (self.mob_flags.load(Relaxed) & (Self::AI_DISABLED_FLAG | Self::OPERATOR_AI_DISABLED_FLAG))
+            != 0
+    }
+
+    pub(super) fn has_persistent_no_ai(&self) -> bool {
         (self.mob_flags.load(Relaxed) & Self::AI_DISABLED_FLAG) != 0
     }
 
@@ -527,11 +560,13 @@ impl MobEntity {
         base.try_with_unmounted_actor(|| {
             if base.is_removed()
                 || self.is_no_ai()
+                || self.living_entity.is_dead_or_dying()
                 || !std::ptr::eq(base.world.load().as_ref(), world.as_ref())
             {
                 return None;
             }
-            let mut navigator = self.try_navigator()?;
+            // Do not jump ahead of invalidations waiting for the world AI step.
+            let mut navigator = self.try_navigator_for_regional_motion()?;
             let route_changed = changes.iter().any(|&(position, sequence)| {
                 self.navigation_needs_update(&navigator, position, world.uuid, sequence)
             });
@@ -891,7 +926,7 @@ impl MobEntity {
         if death_loot_table_seed != 0 {
             nbt.put_long("DeathLootTableSeed", death_loot_table_seed);
         }
-        if self.is_no_ai() {
+        if self.has_persistent_no_ai() {
             nbt.put_bool("NoAI", true);
         }
     }
@@ -927,7 +962,9 @@ impl MobEntity {
     }
 
     pub fn add_goal<G: crate::entity::ai::goal::Goal + 'static>(&self, priority: u8, goal: G) {
-        self.goals_selector.add_goal(priority, Box::new(goal));
+        if self.mob_flags.load(Relaxed) & Self::OPERATOR_AI_DISABLED_FLAG == 0 {
+            self.goals_selector.add_goal(priority, Box::new(goal));
+        }
     }
 
     pub fn add_target_goal<G: crate::entity::ai::goal::Goal + 'static>(
@@ -935,7 +972,9 @@ impl MobEntity {
         priority: u8,
         goal: G,
     ) {
-        self.target_selector.add_goal(priority, Box::new(goal));
+        if self.mob_flags.load(Relaxed) & Self::OPERATOR_AI_DISABLED_FLAG == 0 {
+            self.target_selector.add_goal(priority, Box::new(goal));
+        }
     }
 
     #[expect(

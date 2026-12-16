@@ -916,7 +916,13 @@ impl PathNavigation {
             return None;
         }
 
-        let terrain = Arc::new(RegionalTerrain::new(owner, extent.clone()));
+        let terrain = RegionalTerrain::for_route(
+            world,
+            owner,
+            extent,
+            entity.entity.chunk_pos.load(),
+            target,
+        )?;
         let sequence = world.navigation_change_sequence.load(Ordering::Acquire);
         if !self.can_path_to_targets_below_surface {
             target = Self::find_surface_position_with(world, target, |pos| {
@@ -992,12 +998,19 @@ impl PathNavigation {
             let target = BlockPos::floored_v(self.current_goal?.destination);
             return world.is_in_build_limit(target).then_some((target, 1));
         }
-        if route_changed && world_age.saturating_sub(self.time_last_recompute) > MAX_TIME_RECOMPUTE
+        // A world invalidation received during the cooldown is still work
+        // after the block update queue drains. Never revive a stopped path
+        // or apply a previous dimension's delayed request in this region.
+        if !(route_changed || self.has_delayed_recomputation)
+            || world_age.saturating_sub(self.time_last_recompute) <= MAX_TIME_RECOMPUTE
         {
-            Some((self.target_pos?, self.reach_range))
-        } else {
-            None
+            return None;
         }
+        let path = self.path.as_ref()?;
+        if path.is_done() || path.world_change.is_some_and(|(id, _)| id != world.uuid) {
+            return None;
+        }
+        Some((self.target_pos?, self.reach_range))
     }
 
     fn update_path(&mut self, entity: &LivingEntity) {
@@ -3126,6 +3139,84 @@ mod tests {
         );
         assert!(regional_path.same_as(regional.get_path()));
         assert!(regional.inner.has_pending_path);
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_delayed_ground_replan_survives_a_handoff_but_not_a_stop() -> TestResult {
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let home = Vector2::new(0, 0);
+        let other = Vector2::new(1, 0);
+        let extent: RegionChunks = Arc::from([home]);
+        world
+            .region_layout
+            .store(Arc::new(RegionLayout::from_active(
+                [(home, 0), (other, 1)].into_iter().collect(),
+                [(0, extent.clone()), (1, Arc::from([other]))]
+                    .into_iter()
+                    .collect(),
+            )));
+        let chunk = sculith_world::chunk::ChunkData::empty_sync(0, 0);
+        for x in 2..14 {
+            for z in 2..14 {
+                chunk.set_block_absolute_y(x, 63, z, sculith_data::Block::STONE.default_state.id);
+            }
+        }
+        let target = BlockPos::new(11, 64, 7);
+        assert!(RegionalTerrain::for_route(&world, 0, &extent, home, target).is_none());
+        world.level.loaded_chunks.insert(home, chunk);
+        assert!(RegionalTerrain::for_route(&world, 0, &extent, other, target).is_none());
+        assert!(
+            RegionalTerrain::for_route(&world, 0, &extent, home, BlockPos::new(17, 64, 7))
+                .is_none()
+        );
+
+        let living = LivingEntity::new(Entity::new(
+            world.clone(),
+            Vector3::new(5.5, 64.0, 7.5),
+            &EntityType::CHICKEN,
+        ));
+        living.entity.on_ground.store(true, Ordering::Relaxed);
+        let mut nav = GroundPathNavigation::new();
+        let route = Path::new(vec![Node::new(target)], target, true);
+        assert!(nav.move_to_path(Some(route), 1.0, &living));
+        nav.inner.time_last_recompute = 20;
+        nav.inner.has_delayed_recomputation = true;
+        let retired: RegionChunks = Arc::from([home]);
+        assert_eq!(
+            nav.inner
+                .try_update_on_region(&living, &world, 0, &extent, 40, false),
+            None
+        );
+        assert_eq!(
+            nav.inner
+                .try_update_on_region(&living, &world, 0, &retired, 41, false),
+            None
+        );
+        assert!(nav.inner.has_delayed_recomputation);
+        assert_eq!(nav.inner.time_last_recompute, 20);
+        let (nodes, pending) = nav
+            .inner
+            .try_update_on_region(&living, &world, 0, &extent, 41, false)
+            .ok_or("delayed ground path was not picked up by the current owner")?;
+        assert!(!pending && nodes > 1);
+        assert!(!nav.inner.has_delayed_recomputation);
+        assert_eq!(nav.inner.time_last_recompute, 41);
+        assert_eq!(
+            nav.inner
+                .try_update_on_region(&living, &world, 0, &extent, 80, false),
+            None
+        );
+        nav.inner.has_delayed_recomputation = true;
+        nav.stop();
+        assert_eq!(
+            nav.inner
+                .try_update_on_region(&living, &world, 0, &extent, 80, true),
+            None
+        );
+        assert!(nav.get_path().is_none());
         world.level.shutdown().await;
         Ok(())
     }

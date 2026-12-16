@@ -150,9 +150,24 @@ impl Nbt {
         })
     }
 
-    /// Reads one named Bedrock network NBT document and leaves any following bytes in the reader.
+    /// Reads one named Bedrock network NBT document. End tags are mandatory.
+    /// Following bytes remain available in the reader on success.
     pub fn read_bedrock<R: io::Read>(reader: &mut R) -> Result<Self, Error> {
-        Self::read(&mut NbtReadHelperBedrock::new(NbtForwardReader(reader)))
+        Self::read(&mut NbtReadHelperBedrock::new_network(NbtForwardReader(
+            reader,
+        )))
+    }
+
+    /// Reads one complete Bedrock network NBT document from a packet slice.
+    /// On failure the caller's slice is not advanced.
+    pub fn read_bedrock_slice(bytes: &mut &[u8]) -> Result<Self, Error> {
+        let mut cursor = io::Cursor::new(*bytes);
+        let nbt = Self::read(&mut NbtReadHelperBedrock::new_network(&mut cursor))?;
+        *bytes = usize::try_from(cursor.position())
+            .ok()
+            .and_then(|consumed| bytes.get(consumed..))
+            .ok_or_else(|| Error::Incomplete(io::Error::from(io::ErrorKind::UnexpectedEof)))?;
+        Ok(nbt)
     }
 
     /// Reads an NBT document that omits the root compound's name.

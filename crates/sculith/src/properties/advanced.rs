@@ -152,6 +152,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn random_tick_overrides_work_in_server_properties() {
+        let path = Path::new("server.properties");
+        let tree = parse_engine(
+            path,
+            &[
+                (1, "engine.vanilla.random_ticks.enabled=false"),
+                (2, "engine.vanilla.random_ticks.blocks=true"),
+            ],
+        )
+        .unwrap();
+        let config = decode(path, &tree).unwrap();
+        assert_eq!(
+            config.advanced.vanilla.random_ticks.sources(),
+            (false, false)
+        );
+    }
+
+    #[test]
     fn legacy_settings_round_trip_as_engine_properties() {
         let legacy = r#"
 seed = "0"

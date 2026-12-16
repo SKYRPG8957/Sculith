@@ -41,6 +41,20 @@ class MixedSeriesTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "repeated tick"):
                 summarize(path, wave, metrics)
 
+    def test_opt_in_scale_trial_preserves_edition_ratio_and_cpu_args(self):
+        args = SimpleNamespace(server="bin", client="probe", world="fixture", rpg="game.wasm",
+                               java_protocol=[777, 778], players=200, server_cpus="2-5",
+                               load_cpus="6,7")
+        cmd = command(args, Path("scaled.json"), "base", True)
+        for field, expected in (("--players", "150"), ("--java-players", "50"),
+                                ("--server-cpus", "2-5"), ("--load-cpus", "6,7")):
+            self.assertEqual(cmd[cmd.index(field) + 1], expected)
+        asked = {"server_logical_cpus": [2, 3, 4, 5], "load_logical_cpus": [6, 7]}
+        with patch("mixed_series.load_trial", return_value=({}, {})), self.assertRaisesRegex(
+            ValueError, "recorded server/load CPU affinity"
+        ):
+            validate(Path("scaled.json"), "base", True, {}, (777, 778), 200, asked)
+
     def test_order_is_balanced_between_profiles(self):
         trials = list(schedule(6, 3))
         self.assertEqual(len(trials), 27)

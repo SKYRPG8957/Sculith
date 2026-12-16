@@ -2,6 +2,7 @@ use crate::{
     plugin::{PluginMetadata, api::Plugin},
     server::Server,
 };
+use sculith_config::PluginsConfig;
 use std::{any::Any, path::Path, pin::Pin, sync::Arc};
 use thiserror::Error;
 
@@ -26,6 +27,16 @@ pub trait PluginLoader: Send + Sync {
     /// Load a plugin from the specified path
     fn load<'a>(&'a self, path: &'a Path) -> PluginLoadFuture<'a>;
 
+    /// Prepares the candidate and, when required by policy, records evidence for
+    /// that same candidate (not for a separate read of its source path).
+    fn load_with_signature_evidence<'a>(
+        &'a self,
+        path: &'a Path,
+        _need_signature: bool,
+    ) -> PluginLoadFuture<'a> {
+        self.load(path)
+    }
+
     /// Check if this loader can handle the given file
     fn can_load(&self, path: &Path) -> bool;
 
@@ -34,8 +45,9 @@ pub trait PluginLoader: Send + Sync {
     /// Checks if the plugin can be safely unloaded.
     fn can_unload(&self) -> bool;
 
-    /// Whether the plugin file at `path` carries a valid signature. Loaders without signing accept every file.
-    fn is_signed(&self, _path: &Path) -> bool {
+    /// Whether the prepared candidate carries a valid signature. Loaders
+    /// without signing support retain their previous no-signature policy.
+    fn candidate_is_signed(&self, _data: &(dyn Any + Send + Sync)) -> bool {
         true
     }
 
@@ -46,6 +58,15 @@ pub trait PluginLoader: Send + Sync {
     fn binding_language(&self, _data: &(dyn Any + Send + Sync)) -> Option<String> {
         None
     }
+}
+
+/// Metadata (including the override key) is not known until the guest is prepared.
+pub(super) fn needs_candidate_signature(config: &PluginsConfig) -> bool {
+    !config.allow_unsigned
+        || config
+            .overrides
+            .values()
+            .any(|entry| entry.enabled && entry.allow_unsigned == Some(false))
 }
 
 /// Unified loader error type

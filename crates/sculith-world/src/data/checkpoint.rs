@@ -2,7 +2,8 @@
 
 use std::{
     collections::BTreeMap,
-    fs, io,
+    fs,
+    io::{self, Read},
     path::{Component, Path, PathBuf},
     sync::{
         Arc,
@@ -24,8 +25,8 @@ use crate::{
         ChunkData, ChunkEntityData,
         format::anvil::SingleChunkDataSerializer,
         io::{
-            Dirtiable, FileIO, LoadedData, converter::RegionFormat, sync_parent,
-            write_file_atomically,
+            Dirtiable, FileIO, LoadedData, converter::RegionFormat, open_committed_file,
+            publish_committed_file, sync_parent,
         },
     },
     level::{ChunkSaver, EntitySaver, LevelFolder, SyncChunk},
@@ -237,11 +238,12 @@ impl SaveCheckpoint {
     }
 
     pub fn read(root: &Path, format: RegionFormat) -> io::Result<Option<Self>> {
-        match fs::read(root.join(JOURNAL_NAME)) {
-            Ok(bytes) => decode(Bytes::from(bytes), format).map(Some),
-            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(err) => Err(err),
-        }
+        let Some(mut file) = open_committed_file(&root.join(JOURNAL_NAME))? else {
+            return Ok(None);
+        };
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        decode(Bytes::from(bytes), format).map(Some)
     }
 
     pub fn publish(&self, root: &Path, format: RegionFormat) -> io::Result<()> {
@@ -291,7 +293,7 @@ impl SaveCheckpoint {
         }
         let checksum = xxh64(&bytes, 0);
         bytes.put_u64(checksum);
-        write_file_atomically(&root.join(JOURNAL_NAME), &bytes, true)
+        publish_committed_file(&root.join(JOURNAL_NAME), &bytes)
     }
 
     pub fn remove(root: &Path) -> io::Result<()> {
@@ -809,6 +811,34 @@ mod tests {
         };
         checkpoint.publish(root.path(), RegionFormat::Pump).unwrap();
         assert!(SaveCheckpoint::read(root.path(), RegionFormat::Pump).is_err());
+    }
+
+    #[test]
+    fn checkpoint_keeps_committed_revision_until_retired() -> io::Result<()> {
+        let root = tempfile::tempdir()?;
+        let first = SaveCheckpoint {
+            revision: 91,
+            ..SaveCheckpoint::default()
+        };
+        let next = SaveCheckpoint {
+            revision: 92,
+            ..SaveCheckpoint::default()
+        };
+        first.publish(root.path(), RegionFormat::Pump)?;
+        first.publish(root.path(), RegionFormat::Pump)?;
+        assert_eq!(
+            next.publish(root.path(), RegionFormat::Pump)
+                .err()
+                .map(|error| error.kind()),
+            Some(io::ErrorKind::AlreadyExists)
+        );
+        let recovered = SaveCheckpoint::read(root.path(), RegionFormat::Pump)?.unwrap();
+        assert_eq!(recovered.revision, 91);
+        SaveCheckpoint::remove(root.path())?;
+        next.publish(root.path(), RegionFormat::Pump)?;
+        let recovered = SaveCheckpoint::read(root.path(), RegionFormat::Pump)?.unwrap();
+        assert_eq!(recovered.revision, 92);
+        Ok(())
     }
 
     #[test]

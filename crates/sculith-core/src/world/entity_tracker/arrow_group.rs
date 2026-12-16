@@ -9,6 +9,10 @@ use super::{
 use crate::plugin::api::events::entity::entity_spawn::EntitySpawnEvent;
 use std::sync::RwLockWriteGuard;
 
+#[path = "arrow_group_viewers.rs"]
+mod batch_viewers;
+use batch_viewers::{Attempt, ViewerBatch, attempt_viewers};
+
 /// Determine the required encodings once before taking any terrain or viewer locks.
 #[derive(Default)]
 pub(super) struct ArrowRecipients {
@@ -126,8 +130,18 @@ pub(super) fn deliver(
     server: &Server,
     players: &[Arc<Player>],
 ) -> usize {
+    deliver_batch(arrows, world, server, players, false).prefix
+}
+
+fn deliver_batch(
+    arrows: &mut [InitialArrow<'_>],
+    world: &World,
+    server: &Server,
+    players: &[Arc<Player>],
+    defer_contended: bool,
+) -> ViewerBatch<Arc<Player>> {
     let Some(first) = arrows.first() else {
-        return 0;
+        return ViewerBatch::default();
     };
     let first = first.tracker;
     let base = first.entity.get_entity();
@@ -139,12 +153,12 @@ pub(super) fn deliver(
             || other.chunk_pos.load() != chunk
             || item.tracker.tracking_range != first.tracking_range
     }) {
-        return 0;
+        return ViewerBatch::default();
     }
     let mut delivery = crate::net::bedrock::ActorDelivery::begin(arrows.len());
-    for (index, player) in players.iter().enumerate() {
+    let result = attempt_viewers(players, defer_contended, |player| {
         let Ok(terrain) = player.chunk_sender.try_lock() else {
-            return index;
+            return Attempt::Contended;
         };
         if !player.can_simulate_in(world)
             || !player
@@ -159,7 +173,7 @@ pub(super) fn deliver(
                 first.tracking_range,
             )
         {
-            continue;
+            return Attempt::Continue;
         }
         let attached = match player.client.as_ref() {
             ClientPlatform::Java(client) => {
@@ -175,13 +189,16 @@ pub(super) fn deliver(
                 .iter_mut()
                 .all(|arrow| arrow.enqueue(player, &mut delivery))
         {
-            return index;
+            return Attempt::Stop;
+        }
+        Attempt::Continue
+    });
+    if result.prefix == players.len() && result.deferred.is_empty() {
+        for arrow in arrows {
+            arrow.viewers.remember_initial_roster(world, players);
         }
     }
-    for arrow in arrows {
-        arrow.viewers.remember_initial_roster(world, players);
-    }
-    players.len()
+    result
 }
 
 impl World {
@@ -238,14 +255,17 @@ impl World {
                 .iter()
                 .map(|tracked| InitialArrow::prepare(tracked, &formats))
                 .collect::<Option<Vec<_>>>()
-                .map_or(0, |mut group| deliver(&mut group, self, server, &players))
+                .map_or_else(ViewerBatch::default, |mut group| {
+                    deliver_batch(&mut group, self, server, &players, true)
+                })
         } else {
-            0
+            ViewerBatch::default()
         };
         drop(native);
-        if served != players.len() {
+        if served.prefix != players.len() || !served.deferred.is_empty() {
             for tracker in trackers {
-                tracker.update_players(&players[served..], self);
+                tracker.update_players(&served.deferred, self);
+                tracker.update_players(&players[served.prefix..], self);
             }
         }
         self.append_live_entities(&entities);

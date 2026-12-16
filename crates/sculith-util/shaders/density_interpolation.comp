@@ -1,0 +1,62 @@
+#version 450
+
+// One workgroup per CPU-sampled cell; one invocation per dense X/Z column.
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+layout(set = 0, binding = 0, std430) readonly buffer Cells { uint words[]; } cells;
+layout(set = 0, binding = 1, std430) writeonly buffer Density { uint words[]; } density;
+layout(push_constant, std430) uniform Batch {
+    uint size_x;
+    uint size_y;
+    uint cell_count;
+    uint inverse_xz;
+    uint inverse_y;
+} batch;
+
+float blend(float t, float a, float b) {
+    precise float value = a + t * (b - a);
+    return value;
+}
+
+void main() {
+    uint group = gl_WorkGroupID.x;
+    if (group >= batch.cell_count) {
+        return;
+    }
+
+    uint record = group * 16u;
+    uint base = cells.words[record];
+    uint x0 = cells.words[record + 1u];
+    uint y0 = cells.words[record + 2u];
+    uint z0 = cells.words[record + 3u];
+    uint len_x = cells.words[record + 4u];
+    uint len_y = cells.words[record + 5u];
+    uint len_z = cells.words[record + 6u];
+    uint column = gl_LocalInvocationID.x;
+    if (column >= len_x * len_z) {
+        return;
+    }
+
+    uint x = column % len_x;
+    uint z = column / len_x;
+    precise float tx = float(x0 + x) * uintBitsToFloat(batch.inverse_xz);
+    precise float tz = float(z0 + z) * uintBitsToFloat(batch.inverse_xz);
+    float c0 = uintBitsToFloat(cells.words[record + 8u]);
+    float c1 = uintBitsToFloat(cells.words[record + 9u]);
+    float c2 = uintBitsToFloat(cells.words[record + 10u]);
+    float c3 = uintBitsToFloat(cells.words[record + 11u]);
+    float c4 = uintBitsToFloat(cells.words[record + 12u]);
+    float c5 = uintBitsToFloat(cells.words[record + 13u]);
+    float c6 = uintBitsToFloat(cells.words[record + 14u]);
+    float c7 = uintBitsToFloat(cells.words[record + 15u]);
+
+    float first_y = blend(tx, blend(tz, c0, c4), blend(tz, c1, c5));
+    float last_y = blend(tx, blend(tz, c2, c6), blend(tz, c3, c7));
+    precise float step = (last_y - first_y) * uintBitsToFloat(batch.inverse_y);
+    precise float value = first_y + step * float(y0);
+    uint first = base + (x + batch.size_x * z) * batch.size_y;
+
+    for (uint y = 0u; y < len_y; ++y) {
+        density.words[first + y] = floatBitsToUint(value);
+        value = value + step;
+    }
+}

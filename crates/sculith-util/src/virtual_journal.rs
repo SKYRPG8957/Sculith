@@ -100,6 +100,16 @@ impl VirtualJournal {
         self.edit_objects(|objects| objects.route(id, revision, goal))
     }
 
+    /// Persist an explicit XYZ route without reading any terrain.
+    pub fn route_spatial(
+        &mut self,
+        id: u128,
+        revision: u64,
+        goal: Position,
+    ) -> Result<u64, JournalError> {
+        self.edit_objects(|objects| objects.route_spatial(id, revision, goal))
+    }
+
     pub fn relocate(
         &mut self,
         id: u128,
@@ -125,6 +135,22 @@ impl VirtualJournal {
 
     pub fn materialize(&mut self, id: u128, revision: u64) -> Result<ActiveLease, JournalError> {
         self.edit_objects(|objects| objects.materialize(id, revision))
+    }
+
+    /// Durably retain a pinned native pose without releasing its lease.
+    pub fn checkpoint_active_pose(
+        &mut self,
+        id: u128,
+        lease: u64,
+        position: Position,
+    ) -> Result<(), JournalError> {
+        self.ready()?;
+        if self.checkpoint.objects.status(id).is_some_and(|entry| {
+            entry.attached && entry.revision == lease && entry.position == position
+        }) {
+            return Ok(());
+        }
+        self.edit_objects(|objects| objects.checkpoint_active_pose(id, lease, position))
     }
 
     pub fn dematerialize(
@@ -175,10 +201,14 @@ impl VirtualJournal {
         work: &[(u128, u64)],
         mut sample: impl FnMut(i32, i32) -> Option<i32>,
     ) -> Result<Vec<(u128, Update)>, JournalError> {
-        self.apply_batch(work, |objects, id, revision| {
-            let update = objects.step(id, revision, &mut sample)?;
-            Ok((update, update))
-        })
+        self.apply_batch(
+            work,
+            |idle| idle,
+            |objects, id, revision| {
+                let update = objects.step(id, revision, &mut sample)?;
+                Ok((update, update))
+            },
+        )
     }
 
     /// Apply a grounded motion profile on a storage worker. A safe prefix
@@ -189,25 +219,51 @@ impl VirtualJournal {
         profile: GroundProfile,
         mut sample: impl FnMut(i32, i32) -> Option<i32>,
     ) -> Result<Vec<(u128, GroundUpdate)>, JournalError> {
-        self.apply_batch(work, |objects, id, revision| {
-            let update = objects.step_grounded(id, revision, profile, &mut sample)?;
-            Ok((update.update, update))
-        })
+        self.apply_batch(
+            work,
+            |idle| GroundUpdate {
+                update: idle,
+                delay: None,
+                advanced_cells: 0,
+            },
+            |objects, id, revision| {
+                let update = objects.step_grounded(id, revision, profile, &mut sample)?;
+                Ok((update.update, update))
+            },
+        )
     }
 
     fn apply_batch<T>(
         &mut self,
         work: &[(u128, u64)],
+        idle_result: impl Fn(Update) -> T,
         mut step: impl FnMut(&mut VirtualObjects, u128, u64) -> Result<(Update, T), ObjectError>,
     ) -> Result<Vec<(u128, T)>, JournalError> {
         self.ready()?;
         if work.len() > crate::virtual_schedule::MAX_STEPS_PER_TICK {
             return Err(JournalError::InvalidCheckpoint);
         }
-        let mut candidate = self.checkpoint.clone();
         let mut updates = Vec::with_capacity(work.len());
-        let mut edited = false;
+        // An idle-only poll should not copy every object's state/payload or
+        // the pending outbox. Keep the same validation and result ordering.
         for &(id, revision) in work {
+            let Some(idle) = self
+                .checkpoint
+                .objects
+                .idle_update(id, revision)
+                .map_err(JournalError::Object)?
+            else {
+                break;
+            };
+            updates.push((id, idle_result(idle)));
+        }
+        let remaining = &work[updates.len()..];
+        if remaining.is_empty() {
+            return Ok(updates);
+        }
+        let mut candidate = self.checkpoint.clone();
+        let mut edited = false;
+        for &(id, revision) in remaining {
             let (update, result) =
                 step(&mut candidate.objects, id, revision).map_err(JournalError::Object)?;
             if update.outcome == Outcome::Arrived {
@@ -341,6 +397,84 @@ mod tests {
         ));
         fs::create_dir(&dir).map_err(JournalError::Storage)?;
         Ok(dir)
+    }
+
+    #[test]
+    fn idle_preflight_does_not_treat_xyz_route_or_native_lease_as_idle() -> Result<(), JournalError>
+    {
+        let dir = unique_dir()?;
+        let position = Position { x: 3, y: 8, z: 6 };
+        let mut journal = VirtualJournal::open(dir.join("idle.json"), 23, 3)?;
+        let idle = journal.register(1, position)?;
+        let spatial = journal.register(2, position)?;
+        let spatial = journal.route_spatial(2, spatial, Position { y: 9, ..position })?;
+        let native = journal.register(3, position)?;
+        let lease = journal.materialize(3, native)?;
+        let state = journal.objects()?;
+        assert_eq!(
+            state.idle_update(1, idle).map_err(JournalError::Object)?,
+            Some(Update {
+                position,
+                revision: idle,
+                outcome: Outcome::Idle,
+            })
+        );
+        assert_eq!(state.idle_update(2, spatial), Ok(None));
+        assert_eq!(
+            state.idle_update(3, lease.revision),
+            Err(ObjectError::NotVirtual)
+        );
+        assert_eq!(
+            state.idle_update(1, spatial),
+            Err(ObjectError::StaleRevision)
+        );
+        let result = journal.step_batch(&[(1, idle), (2, spatial)], |_, _| {
+            panic!("idle and direct XYZ updates must not sample terrain")
+        })?;
+        assert_eq!(result[0].1.outcome, Outcome::Idle);
+        assert_eq!(result[1].1.outcome, Outcome::Arrived);
+        assert_eq!(journal.pending()?.len(), 1);
+        drop(journal);
+        fs::remove_dir_all(dir).map_err(JournalError::Storage)?;
+        Ok(())
+    }
+
+    #[test]
+    fn idle_batches_keep_checkpoint_and_later_errors_roll_back_motion() -> Result<(), JournalError>
+    {
+        use crate::virtual_motion::SUBBLOCKS;
+        let dir = unique_dir()?;
+        let file = dir.join("idle.json");
+        let position = Position { x: 3, y: 8, z: 6 };
+        let mut journal = VirtualJournal::open(file.clone(), 71, 2)?;
+        let idle = journal.register(1, position)?;
+        let mover = journal.register(2, position)?;
+        let before = fs::read(&file).map_err(JournalError::Storage)?;
+        let profile = GroundProfile::new(SUBBLOCKS, SUBBLOCKS, 0, 0)
+            .map_err(|_| JournalError::InvalidCheckpoint)?;
+        let updates =
+            journal.step_grounded_batch(&[(1, idle), (2, mover)], profile, |_, _| None)?;
+        assert!(
+            updates
+                .iter()
+                .all(|(_, update)| update.update.outcome == Outcome::Idle)
+        );
+        assert_eq!(fs::read(&file).map_err(JournalError::Storage)?, before);
+        let mover = journal.route_spatial(2, mover, Position { y: 9, ..position })?;
+        let before = fs::read(&file).map_err(JournalError::Storage)?;
+        assert!(matches!(
+            journal.step_batch(&[(1, idle), (2, mover), (1, mover)], |_, _| None),
+            Err(JournalError::Object(ObjectError::StaleRevision)),
+        ));
+        assert_eq!(
+            journal.objects()?.status(2).map(|status| status.position),
+            Some(position)
+        );
+        assert!(journal.pending()?.is_empty());
+        assert_eq!(fs::read(&file).map_err(JournalError::Storage)?, before);
+        drop(journal);
+        fs::remove_dir_all(dir).map_err(JournalError::Storage)?;
+        Ok(())
     }
 
     #[test]

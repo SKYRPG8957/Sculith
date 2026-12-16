@@ -187,8 +187,17 @@ impl<'a, R: Read> NbtDataSource<'a> for NbtForwardReader<R> {
     }
 
     fn read_string(&mut self, len: usize) -> Result<Cow<'a, str>> {
-        let mut bytes = vec![0; len];
-        self.read_bytes(&mut bytes)?;
+        // A forward-only reader cannot check how many bytes are available
+        // beforehand. Let the buffer grow with bytes actually received.
+        let mut bytes = Vec::with_capacity(len.min(4096));
+        self.0
+            .by_ref()
+            .take(len as u64)
+            .read_to_end(&mut bytes)
+            .map_err(Error::Incomplete)?;
+        if bytes.len() != len {
+            return Err(unexpected_eof());
+        }
         Ok(Cow::Owned(
             crate::cesu8::from_java_cesu8(&bytes)?.into_owned(),
         ))
@@ -461,12 +470,24 @@ impl<D, const LITTLE_ENDIAN: bool> NbtReadHelperDisk<D, LITTLE_ENDIAN> {
 /// Reads Bedrock network NBT primitives using little-endian and variable-length encoding.
 pub struct NbtReadHelperBedrock<D> {
     reader: D,
+    require_compound_end: bool,
 }
 
 impl<D> NbtReadHelperBedrock<D> {
-    /// Creates a Bedrock network reader over `r`.
+    /// Creates a reader over `r`, keeping the legacy implicit end behavior.
     pub const fn new(r: D) -> Self {
-        Self { reader: r }
+        Self {
+            reader: r,
+            require_compound_end: false,
+        }
+    }
+
+    /// Creates a packet reader that requires an explicit end tag for every compound.
+    pub(crate) const fn new_network(r: D) -> Self {
+        Self {
+            reader: r,
+            require_compound_end: true,
+        }
     }
 }
 
@@ -632,6 +653,10 @@ impl<'a, D: NbtDataSource<'a>> NbtReadHelper<'a> for NbtReadHelperBedrock<D> {
 
     fn reader(&mut self) -> &mut D {
         &mut self.reader
+    }
+
+    fn allow_implicit_compound_end(&self) -> bool {
+        !self.require_compound_end
     }
 
     fn skip_string(&mut self) -> Result<()> {

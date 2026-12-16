@@ -1570,6 +1570,13 @@ pub fn ensure_builtin_game_tests_registered() {
             rails_and_fluids_extended::test_rail_breaks_when_support_block_removed,
         );
         register_function_test(
+            "sculith:rail_accepts_hopper_but_not_leaves",
+            "sculith:empty_5x4x5",
+            20,
+            0,
+            rails_and_fluids_extended::test_rail_accepts_hopper_but_not_leaves,
+        );
+        register_function_test(
             "sculith:water_flows_horizontally_to_neighbors",
             "sculith:empty_6x4x6",
             20,

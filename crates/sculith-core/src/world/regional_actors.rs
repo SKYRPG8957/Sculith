@@ -17,6 +17,7 @@ use crate::{
         experience_orb::ExperienceOrbEntity,
         item::{ItemEntity, RegionalItemStep},
         living::supports_regional_travel,
+        mob::supports_regional_navigation,
         projectile::regional::{regional_thrown_item, supports_regional_flight},
     },
     net::ClientPlatform,
@@ -31,6 +32,33 @@ use super::{
 };
 
 const REGIONAL_NAVIGATORS_PER_STEP: usize = 4;
+const REGIONAL_NAVIGATION_SCAN_LIMIT: usize = 64;
+
+/// Bound both the number of route attempts and the cost of finding them.
+/// Advance past rejected entries too: sparse rosters must not keep scanning
+/// an entire pile of drops, or get stuck behind the first window of them.
+fn scan_navigation_window(
+    len: usize,
+    cursor: usize,
+    mut visit: impl FnMut(usize) -> bool,
+) -> usize {
+    if len == 0 {
+        return 0;
+    }
+    let mut next = cursor % len;
+    let mut attempts = 0;
+    for _ in 0..len.min(REGIONAL_NAVIGATION_SCAN_LIMIT) {
+        let index = next;
+        next = if index + 1 == len { 0 } else { index + 1 };
+        if visit(index) {
+            attempts += 1;
+            if attempts == REGIONAL_NAVIGATORS_PER_STEP {
+                break;
+            }
+        }
+    }
+    next
+}
 
 bitflags::bitflags! {
     #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -41,6 +69,7 @@ bitflags::bitflags! {
         const GROWTH = 8;
         const AIR_TRAVEL = 16;
         const THROWN_FLIGHT = 32;
+        const GROUND_NAVIGATION = 64;
     }
 }
 
@@ -49,7 +78,7 @@ impl ActorWork {
         let mut kinds = Self::EXPERIENCE | Self::PASSIVE_EFFECTS | Self::THROWN_FLIGHT;
         kinds.set(Self::ITEM, ItemEntity::timers_unobserved(server));
         kinds.set(
-            Self::GROWTH | Self::AIR_TRAVEL,
+            Self::GROWTH | Self::AIR_TRAVEL | Self::GROUND_NAVIGATION,
             !plugins_observe_entity_ticks(server),
         );
         kinds
@@ -67,6 +96,10 @@ impl ActorWork {
             work.set(Self::PASSIVE_EFFECTS, base.regional_effects.load(Relaxed));
             work.set(Self::GROWTH, has_mob_growth(base));
             work.set(Self::AIR_TRAVEL, supports_regional_travel(base.entity_type));
+            work.set(
+                Self::GROUND_NAVIGATION,
+                supports_regional_navigation(base.entity_type),
+            );
             work
         }
     }
@@ -77,8 +110,12 @@ pub(super) fn has_mob_growth(base: &Entity) -> bool {
 }
 
 pub(super) fn has_mob_work(base: &Entity) -> bool {
-    ActorWork::of(base)
-        .intersects(ActorWork::PASSIVE_EFFECTS | ActorWork::GROWTH | ActorWork::AIR_TRAVEL)
+    ActorWork::of(base).intersects(
+        ActorWork::PASSIVE_EFFECTS
+            | ActorWork::GROWTH
+            | ActorWork::AIR_TRAVEL
+            | ActorWork::GROUND_NAVIGATION,
+    )
 }
 
 thread_local! {
@@ -107,11 +144,23 @@ pub(super) fn tick_actor_with_deadline(
     tick();
 }
 
+#[derive(Clone, Copy)]
+struct ActorSlot {
+    owner: RegionId,
+    index: usize,
+}
+
 #[derive(Clone, Default)]
 pub(super) struct RegionalActors {
     kinds: ActorWork,
-    by_region: FxHashMap<RegionId, Vec<Arc<dyn EntityBase>>>,
-    assigned: FxHashMap<i32, RegionId>,
+    // A running job can keep an older plan. A crossing copies only the affected
+    // actor lists, not the Arc of every entity in every other region.
+    #[expect(
+        clippy::rc_buffer,
+        reason = "Arc::make_mut permits push and swap_remove in a private region snapshot."
+    )]
+    by_region: FxHashMap<RegionId, Arc<Vec<Arc<dyn EntityBase>>>>,
+    assigned: FxHashMap<i32, ActorSlot>,
 }
 
 impl RegionalActors {
@@ -119,23 +168,73 @@ impl RegionalActors {
         self.assigned.contains_key(&entity_id)
     }
 
+    fn registered(&self, entity_id: i32) -> Option<(RegionId, &Arc<dyn EntityBase>)> {
+        let slot = self.assigned.get(&entity_id)?;
+        Some((
+            slot.owner,
+            self.by_region.get(&slot.owner)?.get(slot.index)?,
+        ))
+    }
+
+    pub(super) fn includes(&self, actor: &Arc<dyn EntityBase>) -> bool {
+        self.registered(actor.get_entity().entity_id)
+            .is_some_and(|(_, current)| Arc::ptr_eq(current, actor))
+    }
+
+    fn owns(&self, owner: RegionId, actor: &Arc<dyn EntityBase>) -> bool {
+        self.registered(actor.get_entity().entity_id)
+            .is_some_and(|(assigned, current)| assigned == owner && Arc::ptr_eq(current, actor))
+    }
+
+    /// The authoritative entity list has one entry per live ID. A replacement
+    /// with the same ID and owner must still invalidate an old actor snapshot.
+    fn matches<'a>(
+        &self,
+        mut actors: impl Iterator<Item = (RegionId, &'a Arc<dyn EntityBase>)>,
+    ) -> bool {
+        let mut count = 0;
+        actors.all(|(owner, actor)| {
+            count += 1;
+            self.owns(owner, actor)
+        }) && count == self.assigned.len()
+    }
+
     pub(super) fn assign(&mut self, owner: RegionId, actor: Arc<dyn EntityBase>) {
-        let base = actor.get_entity();
-        self.kinds |= ActorWork::of(base);
-        self.assigned.insert(base.entity_id, owner);
-        self.by_region.entry(owner).or_default().push(actor);
+        self.kinds |= ActorWork::of(actor.get_entity());
+        self.insert(owner, actor);
+    }
+
+    fn insert(&mut self, owner: RegionId, actor: Arc<dyn EntityBase>) {
+        let id = actor.get_entity().entity_id;
+        if let Some((previous, registered)) = self.registered(id) {
+            if previous == owner && Arc::ptr_eq(registered, &actor) {
+                return;
+            }
+            self.unassign(id);
+        }
+        let actors = Arc::make_mut(self.by_region.entry(owner).or_default());
+        self.assigned.insert(
+            id,
+            ActorSlot {
+                owner,
+                index: actors.len(),
+            },
+        );
+        actors.push(actor);
     }
 
     fn unassign(&mut self, entity_id: i32) -> Option<Arc<dyn EntityBase>> {
-        let owner = self.assigned.remove(&entity_id)?;
-        let Entry::Occupied(mut entry) = self.by_region.entry(owner) else {
+        let slot = self.assigned.remove(&entity_id)?;
+        let Entry::Occupied(mut entry) = self.by_region.entry(slot.owner) else {
             return None;
         };
-        let actors = entry.get_mut();
-        let index = actors
-            .iter()
-            .position(|actor| actor.get_entity().entity_id == entity_id)?;
-        let actor = actors.swap_remove(index);
+        let actors = Arc::make_mut(entry.get_mut());
+        let actor = actors.swap_remove(slot.index);
+        if let Some(swapped) = actors.get(slot.index)
+            && let Some(moved) = self.assigned.get_mut(&swapped.get_entity().entity_id)
+        {
+            moved.index = slot.index;
+        }
         if actors.is_empty() {
             entry.remove();
         }
@@ -151,7 +250,6 @@ impl World {
         extent: &RegionChunks,
         owns: &impl Fn(Vector2<i32>) -> bool,
     ) {
-        let changes = self.regional_navigation_changes(owns);
         if plugins_observe_entity_ticks(server) {
             return;
         }
@@ -180,37 +278,44 @@ impl World {
             return;
         };
         let layout = self.region_layout.load();
+        // Owner numbers are reused. A retired job must not advance the new
+        // extent's cursor, even when it finds no eligible actor to commit.
+        if layout
+            .chunks(owner)
+            .is_none_or(|current| !Arc::ptr_eq(current, extent))
+        {
+            return;
+        }
         let Some(cursor) = layout.navigation_cursor(owner) else {
             return;
         };
-        let start = cursor.load(Relaxed) % actors.len();
-        let (earlier, remaining) = actors.split_at(start);
-        let mut next = start;
-        for (index, actor, mob) in remaining
-            .iter()
-            .chain(earlier)
-            .enumerate()
-            .filter_map(|(index, actor)| {
-                let base = actor.get_entity();
-                if !supports_regional_travel(base.entity_type) || !owns(base.chunk_pos.load()) {
-                    return None;
-                }
-                Some((index, base, actor.get_mob()?.get_mob_entity()))
-            })
-            .take(REGIONAL_NAVIGATORS_PER_STEP)
-        {
-            next = (start + index + 1) % actors.len();
-            if let Some((nodes, pending)) =
-                mob.try_update_regional_navigation(self, owner, extent, &changes, world_age)
+        let mut changes = None;
+        let next = scan_navigation_window(actors.len(), cursor.load(Relaxed), |index| {
+            let actor = &actors[index];
+            let base = actor.get_entity();
+            if !supports_regional_navigation(base.entity_type)
+                || base.is_removed()
+                || !owns(base.chunk_pos.load())
+            {
+                return false;
+            }
+            let Some(mob) = actor.get_mob() else {
+                return false;
+            };
+            let changes = changes.get_or_insert_with(|| self.regional_navigation_changes(owns));
+            if let Some((nodes, pending)) = mob
+                .get_mob_entity()
+                .try_update_regional_navigation(self, owner, extent, changes, world_age)
             {
                 let action = if pending {
                     "Planned a requested ground path on its region"
                 } else {
                     "Replanned a ground path on its region"
                 };
-                tracing::trace!(entity = actor.entity_id, region = owner, nodes, "{action}");
+                tracing::trace!(entity = base.entity_id, region = owner, nodes, "{action}");
             }
-        }
+            true
+        });
         cursor.store(next, Relaxed);
     }
 
@@ -234,7 +339,11 @@ impl World {
                 kinds: ActorWork::enabled(&server),
                 ..Default::default()
             };
-            for actor in published.by_region.values().flatten() {
+            for actor in published
+                .by_region
+                .values()
+                .flat_map(|actors| actors.iter())
+            {
                 let base = actor.get_entity();
                 if reassigned.kinds.intersects(ActorWork::of(base))
                     && !base.is_removed()
@@ -255,13 +364,19 @@ impl World {
                         && previous.active_owner(pos).is_none()
                         && let Some(owner) = layout.active_owner(pos)
                         && std::ptr::eq(base.world.load().as_ref(), self)
-                        && !reassigned.contains(base.entity_id)
+                        && !reassigned.includes(actor)
                     {
                         reassigned.assign(owner, actor.clone());
                     }
                 }
             }
-            if reassigned.kinds != published.kinds || reassigned.assigned != published.assigned {
+            if reassigned.kinds != published.kinds
+                || !published.matches(
+                    reassigned.by_region.iter().flat_map(|(&owner, actors)| {
+                        actors.iter().map(move |actor| (owner, actor))
+                    }),
+                )
+            {
                 *published = Arc::new(reassigned);
             }
         }
@@ -281,41 +396,58 @@ impl World {
         regional: bool,
         previous: &Arc<RegionalActors>,
     ) -> Arc<RegionalActors> {
-        let mut next = RegionalActors::default();
-        if regional {
-            next.kinds = ActorWork::enabled(server);
-            let layout = self.region_layout.load();
-            for &(entity, _) in tickable {
-                let base = entity.get_entity();
-                if next.kinds.intersects(ActorWork::of(base))
-                    && let Some(owner) = layout.active_owner(base.chunk_pos.load())
-                {
-                    next.assigned.insert(base.entity_id, owner);
-                }
+        let kinds = if regional {
+            ActorWork::enabled(server)
+        } else {
+            ActorWork::empty()
+        };
+        let layout = self.region_layout.load();
+        let candidates = if regional { tickable } else { &[] };
+        let assignments = candidates.iter().filter_map(|&(actor, _)| {
+            let base = actor.get_entity();
+            if !kinds.intersects(ActorWork::of(base))
+                || base.is_removed()
+                || !std::ptr::eq(base.world.load().as_ref(), self)
+            {
+                return None;
             }
-        }
-        if next.kinds == previous.kinds && next.assigned == previous.assigned {
-            // A running region can keep its snapshot across an ordinary world tick.
+            Some((layout.active_owner(base.chunk_pos.load())?, actor))
+        });
+        if kinds == previous.kinds && previous.matches(assignments.clone()) {
+            // No temporary map, actor-vector copies or Arc churn on a stable tick.
             return self
                 .regional_actors
                 .read()
                 .unwrap_or_else(PoisonError::into_inner)
                 .clone();
         }
-        for &(entity, _) in tickable {
-            if let Some(&owner) = next.assigned.get(&entity.get_entity().entity_id) {
-                next.by_region
-                    .entry(owner)
-                    .or_default()
-                    .push(entity.clone());
-            }
+        let mut next = RegionalActors {
+            kinds,
+            ..Default::default()
+        };
+        for (owner, actor) in assignments {
+            next.insert(owner, actor.clone());
         }
+        self.publish_scanned_actors(previous, next, regional.then_some(layout.as_ref()))
+    }
+
+    fn publish_scanned_actors(
+        &self,
+        previous: &Arc<RegionalActors>,
+        next: RegionalActors,
+        scanned: Option<&RegionLayout>,
+    ) -> Arc<RegionalActors> {
         let mut published = self
             .regional_actors
             .write()
             .unwrap_or_else(PoisonError::into_inner);
-        // A spawn or movement may have updated the assignments during the scan.
-        if !regional || Arc::ptr_eq(&published, previous) {
+        // An empty region may be replaced without changing the actor plan.
+        // Fence both snapshots under the assignment lock. A coordinated tick
+        // has quiesced regional work and must clear the plan unconditionally.
+        if scanned.is_none_or(|layout| {
+            Arc::ptr_eq(&published, previous)
+                && layout.shares_active_regions(&self.region_layout.load())
+        }) {
             *published = Arc::new(next);
         }
         published.clone()
@@ -369,18 +501,23 @@ impl World {
             None
         };
         let id = entity.entity_id;
-        if published.assigned.get(&id).copied() == owner {
+        if let Some((previous, current)) = published.registered(id)
+            && std::ptr::eq(current.get_entity(), entity)
+        {
+            if Some(previous) != owner {
+                let plan = Arc::make_mut(published);
+                if let (Some(actor), Some(owner)) = (plan.unassign(id), owner) {
+                    plan.assign(owner, actor);
+                }
+            }
             return;
         }
-
-        let timers = Arc::make_mut(published);
-        let previous = timers.unassign(id);
+        // A delayed move from an older incarnation cannot evict the new one.
         if let Some(owner) = owner
-            && let Some(actor) =
-                previous.or_else(|| self.entity_index.by_id(&self.entities.load_full(), id))
+            && let Some(actor) = self.entity_index.by_id(&self.entities.load_full(), id)
             && std::ptr::eq(actor.get_entity(), entity)
         {
-            timers.assign(owner, actor);
+            Arc::make_mut(published).assign(owner, actor);
         }
     }
 
@@ -438,10 +575,19 @@ impl World {
         let mut expired = Vec::new();
         let mut collected = FxHashSet::default();
         let mut java_recipients = FxHashMap::default();
-        for actor in actors {
+        for actor in actors.iter() {
             let base = actor.get_entity();
             let chunk = base.chunk_pos.load();
             if base.is_removed() || !owns(chunk) {
+                continue;
+            }
+            // Route planning has a separate, bounded pass. Navigation-only
+            // entries do not need a motion permit, assignment recheck or packet.
+            if base.entity_type.mob
+                && !base.regional_effects.load(Relaxed)
+                && !has_mob_growth(base)
+                && !supports_regional_travel(base.entity_type)
+            {
                 continue;
             }
             // Pin residency and the current assignment through timers and motion.
@@ -451,7 +597,7 @@ impl World {
             let Ok(published) = self.regional_actors.try_read() else {
                 break;
             };
-            if published.assigned.get(&base.entity_id) != Some(&owner) {
+            if !published.owns(owner, actor) {
                 continue;
             }
             let publish = |java_recipients: &mut FxHashMap<u64, Arc<ClientPlatform>>| {
@@ -635,7 +781,7 @@ impl World {
         for &actor in actors {
             let base = actor.get_entity();
             let chunk = base.chunk_pos.load();
-            if published.assigned.get(&base.entity_id) != Some(&owner) || !owns(chunk) {
+            if !published.owns(owner, actor) || !owns(chunk) {
                 continue;
             }
             let TryResult::Present(_loaded) = self.level.loaded_chunks.try_get(&chunk) else {
@@ -700,7 +846,7 @@ mod tests {
 
     use crate::data::VanillaData;
     use crate::entity::{
-        ai::pathfinder::{node::Node, path::Path as NavigationPath},
+        ai::pathfinder::{NavigatorGoal, node::Node, path::Path as NavigationPath},
         living::RegionalActorDelivery,
         passive::cow::CowEntity,
     };
@@ -727,6 +873,72 @@ mod tests {
         )
         .await
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_handoff_preserves_snapshots_but_rejects_a_reused_actor_id()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let world = crate::entity::ai::test_support::world(&folder);
+        let actor = |id| -> Arc<dyn EntityBase> {
+            Arc::new(ItemEntity::new_empty(Entity::from_uuid_with_id(
+                id,
+                uuid::Uuid::new_v4(),
+                world.clone(),
+                Vector3::new(0.5, 80.0, 0.5),
+                &EntityType::ITEM,
+            )))
+        };
+        let original = actor(1);
+        let neighbor = actor(2);
+        let distant = actor(3);
+        let replacement = actor(1);
+        let mut current = RegionalActors::default();
+        current.assign(0, original.clone());
+        current.assign(0, original.clone());
+        current.assign(0, neighbor.clone());
+        current.assign(2, distant.clone());
+        assert_eq!(current.by_region[&0].len(), 2);
+        let old = current.clone();
+
+        current.assign(1, original.clone());
+        assert!(current.owns(0, &neighbor));
+        assert!(current.owns(1, &original));
+        assert!(!current.owns(0, &original));
+        assert!(old.owns(0, &original));
+        assert!(Arc::ptr_eq(&old.by_region[&2], &current.by_region[&2]));
+        assert!(!Arc::ptr_eq(&old.by_region[&0], &current.by_region[&0]));
+
+        current.assign(1, replacement.clone());
+        assert!(current.owns(1, &replacement));
+        assert!(!current.includes(&original));
+        assert_eq!(current.by_region[&1].len(), 1);
+        assert!(!current.matches([(1, &original), (0, &neighbor), (2, &distant)].into_iter()));
+        assert!(current.matches([(1, &replacement), (0, &neighbor), (2, &distant)].into_iter()));
+        assert!(Arc::ptr_eq(
+            &current.unassign(2).ok_or("missing swapped actor")?,
+            &neighbor
+        ));
+        assert!(!current.by_region.contains_key(&0));
+        assert!(current.unassign(2).is_none());
+
+        let previous = world
+            .regional_actors
+            .read()
+            .map_err(|_| "actor lock")?
+            .clone();
+        let scanned = world.region_layout.load_full();
+        let latest = Arc::new(RegionLayout::default());
+        world.region_layout.store(latest.clone());
+        let stale = world.publish_scanned_actors(&previous, old, Some(&scanned));
+        assert!(Arc::ptr_eq(&stale, &previous));
+        let installed = world.publish_scanned_actors(&previous, current, Some(&latest));
+        assert!(installed.includes(&replacement));
+        assert!(!installed.includes(&original));
+        let coordinated = world.publish_scanned_actors(&previous, RegionalActors::default(), None);
+        assert!(coordinated.assigned.is_empty());
+        world.level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]
@@ -800,6 +1012,126 @@ mod tests {
         thrown.tick_from_world(projectile.as_ref(), &server, Some(third));
         assert_eq!(base.tick_count.load(Relaxed), 3);
         assert!(base.is_removed());
+    }
+
+    #[tokio::test]
+    async fn a_ground_walker_can_plan_but_not_steer_on_the_owner()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = test_server(folder.path()).await;
+        let world = server.worlds.load()[0].clone();
+        let home = Vector2::new(0, 0);
+        let extent: RegionChunks = Arc::from([home]);
+        let layout = Arc::new(RegionLayout::from_active(
+            std::iter::once((home, 0)).collect(),
+            std::iter::once((0, extent.clone())).collect(),
+        ));
+        world.publish_region_layout(&layout, false);
+        *world
+            .active_chunks
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = Arc::new(std::iter::once(home).collect());
+        let chunk = ChunkData::empty_sync(0, 0);
+        for x in 2..14 {
+            for z in 2..14 {
+                chunk.set_block_absolute_y(x, 63, z, Block::STONE.default_state.id);
+            }
+        }
+        world.level.loaded_chunks.insert(home, chunk);
+
+        let initial = Vector3::new(5.5, 64.0, 7.5);
+        let wolf = crate::entity::r#type::from_type(
+            &EntityType::WOLF,
+            initial,
+            &world,
+            uuid::Uuid::new_v4(),
+        );
+        let base = wolf.get_entity();
+        base.on_ground.store(true, Relaxed);
+        world.add_entity_silent(wolf.clone());
+        let mob = wolf.get_mob().ok_or("missing walker")?.get_mob_entity();
+        let control = mob.steered();
+        let target = BlockPos::new(11, 64, 7);
+        control
+            .navigator()
+            .set_progress(NavigatorGoal::new(initial, target.0.to_f64(), 1.0));
+        let run = |extent: &RegionChunks| {
+            world.advance_regional_navigation(&server, 0, extent, &|pos| pos == home)
+        };
+        let cursor = layout.navigation_cursor(0).ok_or("missing owner cursor")?;
+        cursor.store(17, Relaxed);
+        run(&Arc::from([home]));
+        assert_eq!(cursor.load(Relaxed), 17);
+        assert!(control.navigator().get_path().is_none());
+
+        mob.set_no_ai(true);
+        run(&extent);
+        assert!(control.navigator().get_path().is_none());
+        mob.set_no_ai(false);
+        let permit = base
+            .hold_actor_motion()
+            .ok_or("missing walker motion permit")?;
+        run(&extent);
+        drop(permit);
+        assert!(control.navigator().get_path().is_none());
+        let busy = control.navigator();
+        mob.on_navigation_block_changed(target, world.uuid, 1);
+        drop(busy);
+        run(&extent);
+        assert!(control.navigator().get_path().is_none());
+        mob.process_navigation_updates();
+        run(&extent);
+        assert!(
+            control
+                .navigator()
+                .get_path()
+                .is_some_and(NavigationPath::can_reach)
+        );
+        assert!(!supports_regional_travel(base.entity_type));
+        assert_eq!(base.pos.load(), initial);
+        assert_eq!(base.tick_count.load(Relaxed), 0);
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[test]
+    fn navigation_search_bounds_empty_scans_and_resumes_at_the_next_entry() {
+        let mut visited = Vec::new();
+        let count = REGIONAL_NAVIGATION_SCAN_LIMIT * 2 + 3;
+        let mut cursor = 0;
+        for _ in 0..3 {
+            cursor = scan_navigation_window(count, cursor, |index| {
+                visited.push(index);
+                false
+            });
+        }
+        assert_eq!(visited.len(), 3 * REGIONAL_NAVIGATION_SCAN_LIMIT);
+        assert_eq!(cursor, visited.len() % count);
+        assert!(
+            visited
+                .iter()
+                .copied()
+                .eq((0..count).cycle().take(visited.len()))
+        );
+    }
+
+    #[test]
+    fn navigation_search_caps_attempts_after_a_sparse_prefix_and_wraps_a_shrunk_roster() {
+        let mut visited = Vec::new();
+        let next = scan_navigation_window(12, 20, |index| {
+            visited.push(index);
+            index.is_multiple_of(2)
+        });
+        assert_eq!(visited, [8, 9, 10, 11, 0, 1, 2]);
+        assert_eq!(next, 3);
+        visited.clear();
+        let end = scan_navigation_window(3, usize::MAX, |index| {
+            visited.push(index);
+            true
+        });
+        assert_eq!(visited.len(), 3);
+        assert_eq!(end, usize::MAX % 3);
+        assert_eq!(scan_navigation_window(0, next, |_| true), 0);
     }
 
     #[tokio::test]
@@ -927,7 +1259,7 @@ mod tests {
             layout.owner(chunk) == Some(0)
         });
         let current = world.regional_actors.read().unwrap().clone();
-        assert_eq!(current.assigned[&crossing.get_entity().entity_id], 2);
+        assert_eq!(current.assigned[&crossing.get_entity().entity_id].owner, 2);
         let mut data = NbtCompound::new();
         local.write_nbt(&mut data);
         assert_eq!(
@@ -1011,7 +1343,7 @@ mod tests {
         assert_eq!(remaining(), 3);
         step(&next, 2, 2);
         assert_eq!(remaining(), 2);
-        assert_eq!(world.regional_actors.read().unwrap().assigned[&id], 2);
+        assert_eq!(world.regional_actors.read().unwrap().assigned[&id].owner, 2);
         server.shutdown().await;
     }
 
@@ -1076,7 +1408,7 @@ mod tests {
         assert_eq!(remaining(), Some(1));
         base.set_pos(Vector3::new(136.0, 80.0, 8.0));
         assert_eq!(
-            world.regional_actors.read().unwrap().assigned[&base.entity_id],
+            world.regional_actors.read().unwrap().assigned[&base.entity_id].owner,
             1
         );
         step(0, next);
@@ -1099,7 +1431,7 @@ mod tests {
         let stale = world.regional_actors.read().unwrap().clone();
         add();
         let plan = world.assign_regional_actors(&server, &[], true, &stale);
-        assert_eq!(plan.assigned[&base.entity_id], 1);
+        assert_eq!(plan.assigned[&base.entity_id].owner, 1);
         let deadline = |ticks| TickDeadline {
             at: later.at + later.period * ticks,
             ..later
@@ -1173,7 +1505,7 @@ mod tests {
         assert_eq!(ageable.get_age(), -2);
         base.set_pos(Vector3::new(136.0, 80.0, 8.0));
         assert_eq!(
-            world.regional_actors.read().unwrap().assigned[&base.entity_id],
+            world.regional_actors.read().unwrap().assigned[&base.entity_id].owner,
             1
         );
         region_step(0, 1);

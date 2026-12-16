@@ -14,6 +14,7 @@ pub enum TerrainWarmError {
     WorldUnavailable,
     NoCache,
     WorkerFailed,
+    Disabled,
 }
 
 impl fmt::Display for TerrainWarmError {
@@ -26,6 +27,7 @@ impl fmt::Display for TerrainWarmError {
             Self::WorldUnavailable => "world is not open on this server",
             Self::NoCache => "no valid Sculith terrain summary files exist in this area",
             Self::WorkerFailed => "terrain cache worker could not finish",
+            Self::Disabled => "terrain cache API is disabled by the operator",
         })
     }
 }
@@ -70,6 +72,9 @@ pub async fn warm_world(
         .server
         .upgrade()
         .ok_or(TerrainWarmError::WorldUnavailable)?;
+    if !server.advanced_config.extensions.cached_terrain_api {
+        return Err(TerrainWarmError::Disabled);
+    }
     if !available(&server, world) {
         return Err(TerrainWarmError::WorldUnavailable);
     }

@@ -1,3 +1,5 @@
+pub mod gpu_interpolation;
+pub mod interpolation;
 pub mod perlin;
 pub mod simplex;
 pub mod volume;
