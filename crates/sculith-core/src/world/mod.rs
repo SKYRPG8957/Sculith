@@ -7095,9 +7095,9 @@ impl World {
     }
 
     pub fn get_raw_brightness(&self, pos: &BlockPos, sky_darken: u8) -> u8 {
-        let sky_light = self.get_sky_light_level(pos).saturating_sub(sky_darken);
-        let block_light = self.get_block_light_level(pos).unwrap_or(0);
-        sky_light.max(block_light)
+        self.level
+            .light_engine
+            .get_raw_brightness(&self.level, pos, sky_darken)
     }
 
     pub fn get_max_local_raw_brightness(&self, pos: &BlockPos) -> u8 {
@@ -7107,7 +7107,10 @@ impl World {
     /// local brightness through the dimension curve.
     #[must_use]
     pub fn get_light_level_dependent_magic_value(&self, pos: &BlockPos) -> f32 {
-        self.light_level_dependent_magic_value_with_sky(pos, self.get_sky_light_level(pos))
+        brightness::light_level_curve(
+            self.get_max_local_raw_brightness(pos),
+            self.dimension.ambient_light,
+        )
     }
 
     #[must_use]

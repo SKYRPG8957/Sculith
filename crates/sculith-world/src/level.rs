@@ -2089,6 +2089,58 @@ mod tests {
     use tempfile::TempDir;
 
     #[tokio::test]
+    async fn raw_brightness_uses_the_same_cell_and_preserves_channel_fallbacks()
+    -> std::io::Result<()> {
+        use crate::chunk::format::LightContainer;
+
+        let folder = TempDir::new()?;
+        let level = Level::from_root_folder(
+            &LevelConfig::default(),
+            folder.path().to_path_buf(),
+            0,
+            Dimension::OVERWORLD,
+        );
+        let engine = &level.light_engine;
+        let pos = BlockPos::new(-2, -61, 37);
+        assert_eq!(engine.get_raw_brightness(&level, &pos, 0), 0);
+        let mut chunk = ChunkData::empty(-1, 2);
+        let light = chunk
+            .light_engine
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut sky = LightContainer::new_empty(3);
+        let mut block = LightContainer::new_empty(5);
+        sky.set(14, 3, 5, 13);
+        block.set(14, 3, 5, 9);
+        light.sky_light = Box::new([sky]);
+        light.block_light = Box::new([block, LightContainer::new_empty(4)]);
+        level
+            .loaded_chunks
+            .insert(Vector2::new(-1, 2), Arc::new(chunk));
+
+        for (y, sky, block) in [
+            (-65, 15, None),
+            (-61, 13, Some(9)),
+            (-60, 3, Some(5)),
+            (-48, 15, Some(4)),
+            (-32, 15, None),
+        ] {
+            let cell = BlockPos::new(-2, y, 37);
+            assert_eq!(engine.get_sky_light_level(&level, &cell), sky);
+            assert_eq!(engine.get_block_light_level(&level, &cell), block);
+            for darken in [0, 2, 7, 15] {
+                assert_eq!(
+                    engine.get_raw_brightness(&level, &cell, darken),
+                    sky.saturating_sub(darken).max(block.unwrap_or(0))
+                );
+            }
+        }
+        level.loaded_chunks.clear();
+        level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn random_samples_keep_active_chunk_order_and_skip_unloaded_sections()
     -> std::io::Result<()> {
         use crate::chunk::{
