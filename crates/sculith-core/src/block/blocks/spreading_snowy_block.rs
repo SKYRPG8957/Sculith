@@ -58,7 +58,10 @@ pub struct SpreadingSnowyBlock;
 impl SpreadingSnowyBlock {
     #[must_use]
     pub fn is_full_fluid(world: &World, pos: &BlockPos) -> bool {
-        let state = world.get_block_state(pos);
+        Self::has_full_fluid(world.get_block_state(pos))
+    }
+
+    fn has_full_fluid(state: &BlockState) -> bool {
         let block = state.id.to_block();
         if block == &Block::WATER || block == &Block::LAVA {
             let level = WaterLikeProperties::from_state_id(state.id).level;
@@ -108,22 +111,29 @@ impl SpreadingSnowyBlock {
 
     #[must_use]
     pub fn can_stay_alive(state: &BlockState, world: &World, pos: &BlockPos) -> bool {
-        let above = pos.up();
-        if !world.is_loaded(&above) {
-            return true;
-        }
-        let above_state = world.get_block_state(&above);
-        let is_full_fluid = Self::is_full_fluid(world, &above);
-        Self::can_stay_alive_with_above(state, above_state, is_full_fluid)
+        world
+            .get_block_state_if_loaded(&pos.up())
+            .is_none_or(|above| {
+                Self::can_stay_alive_with_above(state, above, Self::has_full_fluid(above))
+            })
+    }
+
+    // An unloaded neighbour cannot accept spread, but must not kill an existing block.
+    // Reuse this exact state for fluid, light obstruction and the snowy property.
+    fn spread_cover(
+        state: &BlockState,
+        world: &World,
+        pos: &BlockPos,
+    ) -> Option<&'static BlockState> {
+        let above = world.get_block_state_if_loaded(&pos.up())?;
+        (Self::can_stay_alive_with_above(state, above, Self::has_full_fluid(above))
+            && !World::get_fluid_from_state_id(above.id).has_tag(&tag::Fluid::MINECRAFT_WATER))
+        .then_some(above)
     }
 
     #[must_use]
     pub fn can_propagate(state: &BlockState, world: &World, pos: &BlockPos) -> bool {
-        let above = pos.up();
-        if !world.is_loaded(&above) {
-            return false;
-        }
-        Self::can_stay_alive(state, world, pos) && !Self::is_water_fluid(world, &above)
+        Self::spread_cover(state, world, pos).is_some()
     }
 
     pub fn random_tick(
@@ -142,20 +152,13 @@ impl SpreadingSnowyBlock {
                 let dy = rng.random_range(0..5) - 3;
                 let dz = rng.random_range(0..3) - 1;
                 let test_pos = pos.add(dx, dy, dz);
-                if !world.is_loaded(&test_pos) {
-                    continue;
-                }
-                if world.get_block(&test_pos) == base_block
-                    && Self::can_propagate(default_block_state, world, &test_pos)
+                if world
+                    .get_block_state_id_if_loaded(&test_pos)
+                    .is_some_and(|id| id.to_block() == base_block)
+                    && let Some(above) = Self::spread_cover(default_block_state, world, &test_pos)
                 {
-                    let above_test = test_pos.up();
-                    let is_snowy = if world.is_loaded(&above_test) {
-                        SnowyBlock::is_snowy_setting(world.get_block_state(&above_test))
-                    } else {
-                        false
-                    };
                     let mut props = GrassBlockLikeProperties::from_state_id(default_block_state.id);
-                    props.snowy = is_snowy;
+                    props.snowy = SnowyBlock::is_snowy_setting(above);
                     let new_state_id = props.to_state_id(default_block_state.id.to_block());
                     world.set_block_state(&test_pos, new_state_id, BlockFlags::NOTIFY_ALL);
                 }
@@ -216,5 +219,51 @@ impl BlockBehaviour for MyceliumBlock {
             &Block::DIRT,
             Block::MYCELIUM.default_state,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::entity::ai::test_support::world;
+    use sculith_util::math::vector2::Vector2;
+    use sculith_world::chunk::ChunkData;
+
+    #[tokio::test]
+    async fn spread_requires_loaded_cover_and_keeps_snow_and_fluid_rules() -> std::io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let world = world(&folder);
+        let pos = BlockPos::new(15, 63, 0);
+        let grass = Block::GRASS_BLOCK.default_state;
+        assert!(SpreadingSnowyBlock::can_stay_alive(grass, &world, &pos));
+        assert!(!SpreadingSnowyBlock::can_propagate(grass, &world, &pos));
+        let chunk = ChunkData::empty_sync(0, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(Vector2::new(0, 0), chunk.clone());
+        for (cover, expected) in [
+            (&Block::AIR, Some(false)),
+            (&Block::SNOW, Some(true)),
+            (&Block::WATER, None),
+            (&Block::KELP, None),
+            (&Block::LAVA, None),
+            (&Block::STONE, None),
+        ] {
+            chunk
+                .section
+                .set_block_absolute_y(15, 64, 0, cover.default_state.id);
+            for state in [grass, Block::MYCELIUM.default_state] {
+                let result = SpreadingSnowyBlock::spread_cover(state, &world, &pos);
+                assert_eq!(result.map(SnowyBlock::is_snowy_setting), expected);
+                assert_eq!(
+                    SpreadingSnowyBlock::can_stay_alive(state, &world, &pos),
+                    expected.is_some()
+                );
+            }
+        }
+        world.level.loaded_chunks.clear();
+        world.level.shutdown().await;
+        Ok(())
     }
 }
