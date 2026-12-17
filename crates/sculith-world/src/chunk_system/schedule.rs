@@ -1,4 +1,4 @@
-use super::channel::LevelChange;
+use super::channel::ScheduleChange;
 use super::chunk_holder::ChunkHolder;
 use super::chunk_state::{Chunk, StagedChunkEnum};
 use super::dag::{DAG, EdgeKey, Node, NodeKey};
@@ -679,7 +679,7 @@ impl GenerationSchedule {
     }
 
     #[expect(clippy::too_many_lines)]
-    fn resort_work(&mut self, new_data: (Option<LevelChange>, Option<Vec<ChunkPos>>)) -> bool {
+    fn resort_work(&mut self, new_data: (Option<ScheduleChange>, Option<Vec<ChunkPos>>)) -> bool {
         if new_data.0.is_none() && new_data.1.is_none() {
             return false;
         }
@@ -690,7 +690,7 @@ impl GenerationSchedule {
         let Some(new_level) = new_data.0 else {
             return false;
         };
-        self.last_level = new_level.1;
+        new_level.1.apply(&mut self.last_level);
         self.queue_dirty = true;
         // A distance-only update has no dependency edges to rebuild.
         if new_level.0.is_empty() {
@@ -1458,7 +1458,7 @@ impl GenerationSchedule {
 
     fn apply_ticket_changes(
         &mut self,
-        changes: (Option<LevelChange>, Option<Vec<ChunkPos>>),
+        changes: (Option<ScheduleChange>, Option<Vec<ChunkPos>>),
     ) -> Instant {
         let started = Instant::now();
         if self.resort_work(changes) {
@@ -1510,7 +1510,7 @@ impl GenerationSchedule {
             if Instant::now() >= refresh_at
                 || (self.queue.is_empty() && self.running_task_count == 0)
             {
-                refresh_at = self.apply_ticket_changes(self.send_level.get());
+                refresh_at = self.apply_ticket_changes(self.send_level.changes());
             }
 
             // Process unload queue periodically (every 1 second) to batch writes together
@@ -1815,7 +1815,7 @@ impl GenerationSchedule {
                 }
                 if self.queue.is_empty() {
                     debug_assert!(self.debug_check());
-                    refresh_at = self.apply_ticket_changes(self.send_level.wait_and_get(level));
+                    refresh_at = self.apply_ticket_changes(self.send_level.wait_for_changes(level));
                 }
             } else if self.queue.is_empty()
                 || self.running_gen_count >= self.max_in_flight

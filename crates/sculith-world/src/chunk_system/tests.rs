@@ -807,14 +807,7 @@ mod relighting {
         let progress = timeout(Duration::from_secs(30), async {
             while !level.is_chunk_loaded(&CHUNK) {
                 tokio::time::sleep(Duration::from_millis(1)).await;
-                if level
-                    .level_channel
-                    .value
-                    .lock()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .0
-                    .is_some()
-                {
+                if level.level_channel.has_levels() {
                     continue;
                 }
                 let next = ChunkPos::new(moving.x, 1 - moving.y);
@@ -995,4 +988,141 @@ mod relighting {
         reopened.shutdown().await;
         Ok(())
     }
+}
+
+#[test]
+fn scheduler_tracks_overlapping_and_retired_ticket_distances() -> Result<(), &'static str> {
+    use super::channel::Distances;
+    use std::sync::Arc;
+    let sender = Arc::new(LevelChannel::new());
+    let mut loading = ChunkLoading::new(sender.clone());
+    let mut actual = ChunkLevel::default();
+    let anchor = ChunkLoading::get_level_from_view_distance(9);
+    let moving = ChunkLoading::get_level_from_view_distance(6);
+    let a = ChunkPos::new(0, 0);
+    let b = ChunkPos::new(1, 0);
+    let far = ChunkPos::new(100, 0);
+    for x in [-5, 5, 200, 300] {
+        loading.add_ticket(ChunkPos::new(x, 0), anchor);
+    }
+    loading.add_ticket(a, moving);
+    loading.send_change();
+    let (_, initial) = sender.changes().0.ok_or("missing initial ranks")?;
+    initial.apply(&mut actual);
+    assert_eq!(actual, loading.pos_level);
+    let original = actual.clone();
+
+    loading.add_ticket(b, moving);
+    loading.remove_ticket(a, moving);
+    loading.send_change();
+    let (stages, ranks) = sender.changes().0.ok_or("lost rank-only update")?;
+    assert!(stages.is_empty());
+    assert!(
+        matches!(&ranks, Distances::Patch(delta) if !delta.is_empty() && delta.len() < actual.len())
+    );
+    ranks.apply(&mut actual);
+    assert_eq!(actual, loading.pos_level);
+    assert_ne!(actual, original);
+
+    // Several publishers can run before one scheduler drain. Both the stage
+    // edges and rank deletions must describe the final view.
+    loading.add_force_ticket(far);
+    loading.send_change();
+    loading.add_ticket(a, moving);
+    loading.remove_ticket(b, moving);
+    loading.send_change();
+    let (change, priority) = sender.changes();
+    let (stages, ranks) = change.ok_or("lost forced ticket")?;
+    assert_eq!(priority, Some(vec![far]));
+    assert_eq!(
+        stages.get(&far),
+        Some(&(StagedChunkEnum::None, StagedChunkEnum::Full))
+    );
+    ranks.apply(&mut actual);
+    assert_eq!(actual, loading.pos_level);
+    loading.remove_force_ticket(far);
+    loading.send_change();
+    let (change, priority) = sender.changes();
+    let (stages, ranks) = change.ok_or("lost rank deletion")?;
+    assert_eq!(priority, Some(Vec::new()));
+    assert_eq!(
+        stages.get(&far),
+        Some(&(StagedChunkEnum::Full, StagedChunkEnum::None))
+    );
+    ranks.apply(&mut actual);
+    assert_eq!(actual, original);
+    assert!(!sender.has_levels());
+    Ok(())
+}
+
+#[test]
+fn queued_ticket_changes_match_complete_snapshots_across_table_sizes() -> Result<(), &'static str> {
+    use std::sync::Arc;
+    let sender = Arc::new(LevelChannel::new());
+    let mut loading = ChunkLoading::new(sender.clone());
+    let mut actual = ChunkLevel::default();
+    let level = ChunkLoading::get_level_from_view_distance(7);
+    for cycle in 0..3 {
+        for n in (0..6).chain((0..6).rev()) {
+            let pos = ChunkPos::new(n * 40, cycle * 10);
+            if loading.ticket.contains_key(&pos) {
+                loading.remove_ticket(pos, level);
+            } else {
+                loading.add_ticket(pos, level);
+            }
+            loading.send_change();
+            if n % 2 == 0 {
+                let (changes, ranks) = sender.changes().0.ok_or("missing scheduler update")?;
+                for key in actual.keys().chain(loading.pos_level.keys()) {
+                    let stage = |map: &ChunkLevel| {
+                        StagedChunkEnum::level_to_stage(
+                            map.get(key).copied().unwrap_or(ChunkLoading::MAX_LEVEL),
+                        )
+                    };
+                    let pair = (stage(&actual), stage(&loading.pos_level));
+                    assert_eq!(
+                        changes.get(key).copied(),
+                        (pair.0 != pair.1).then_some(pair)
+                    );
+                }
+                ranks.apply(&mut actual);
+                assert_eq!(actual, loading.pos_level);
+            }
+        }
+        assert!(actual.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn full_ticket_snapshots_resynchronise_after_an_independent_drain() -> Result<(), &'static str> {
+    let sender = std::sync::Arc::new(LevelChannel::new());
+    let mut loading = ChunkLoading::new(sender.clone());
+    let level = ChunkLoading::get_level_from_view_distance(16);
+    let mut actual = ChunkLevel::default();
+    for x in 0..3 {
+        loading.add_ticket(ChunkPos::new(50 * x, 0), level);
+        loading.send_change();
+        if x == 1 {
+            let (_, snapshot) = sender.get().0.ok_or("missing public snapshot")?;
+            assert_eq!(snapshot, loading.pos_level);
+        } else {
+            let (_, ranks) = sender.changes().0.ok_or("missing scheduler snapshot")?;
+            ranks.apply(&mut actual);
+            assert_eq!(actual, loading.pos_level);
+        }
+    }
+    let pos = ChunkPos::new(1, 1);
+    sender.set_both((HashMapType::default(), ChunkLevel::default()), vec![pos]);
+    let (update, priority) = sender.changes();
+    assert_eq!(priority, Some(vec![pos]));
+    let (_, ranks) = update.ok_or("lost replacement")?;
+    ranks.apply(&mut actual);
+    assert!(actual.is_empty());
+    loading.add_ticket(pos, level);
+    loading.send_change();
+    let (_, ranks) = sender.changes().0.ok_or("missing resync")?;
+    ranks.apply(&mut actual);
+    assert_eq!(actual, loading.pos_level);
+    Ok(())
 }

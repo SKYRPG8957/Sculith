@@ -9,6 +9,7 @@ use tracing::debug;
 pub struct ChunkLoading {
     pub is_priority_dirty: bool,
     levels_dirty: bool,
+    distances: Option<(u64, ChunkLevel)>,
     pub pos_level: ChunkLevel,
     change: HashMapType<ChunkPos, (StagedChunkEnum, StagedChunkEnum)>,
     pub ticket: HashMapType<ChunkPos, Vec<i8>>, // TODO lifetime & id
@@ -117,6 +118,7 @@ impl ChunkLoading {
         Self {
             is_priority_dirty: true,
             levels_dirty: false,
+            distances: None,
             pos_level: ChunkLevel::default(),
             change: HashMapType::default(),
             ticket: HashMapType::default(),
@@ -125,21 +127,23 @@ impl ChunkLoading {
         }
     }
 
-    fn record_change(
-        change: &mut HashMapType<ChunkPos, (StagedChunkEnum, StagedChunkEnum)>,
-        pos: ChunkPos,
-        old_level: i8,
-        new_level: i8,
-    ) {
+    fn record_change(&mut self, pos: ChunkPos, old_level: i8, new_level: i8) {
         if old_level == new_level {
             return;
+        }
+        self.levels_dirty = true;
+        if let Some((_, distances)) = &mut self.distances {
+            distances.insert(pos, new_level);
+            if distances.len() >= self.pos_level.len() {
+                self.distances = None;
+            }
         }
         let old_stage = StagedChunkEnum::level_to_stage(old_level);
         let new_stage = StagedChunkEnum::level_to_stage(new_level);
         if old_stage == new_stage {
             return;
         }
-        match change.entry(pos) {
+        match self.change.entry(pos) {
             Entry::Occupied(mut entry) => {
                 let i = entry.get_mut();
                 debug_assert_eq!(i.1, old_stage);
@@ -158,16 +162,17 @@ impl ChunkLoading {
     pub fn send_change(&mut self) {
         // Overlapping views can move the closest column without changing
         // any target stage. The scheduler still needs the new distance levels.
-        let priority = std::mem::take(&mut self.is_priority_dirty);
+        let priority =
+            std::mem::take(&mut self.is_priority_dirty).then(|| self.high_priority.clone());
         if std::mem::take(&mut self.levels_dirty) {
-            let update = (std::mem::take(&mut self.change), self.pos_level.clone());
-            if priority {
-                self.sender.set_both(update, self.high_priority.clone());
-            } else {
-                self.sender.set_level(update);
-            }
-        } else if priority {
-            self.sender.set_priority(self.high_priority.clone());
+            self.distances = self.sender.publish(
+                std::mem::take(&mut self.change),
+                &self.pos_level,
+                self.distances.take(),
+                priority,
+            );
+        } else if let Some(positions) = priority {
+            self.sender.set_priority(positions);
         }
     }
 
@@ -204,7 +209,6 @@ impl ChunkLoading {
             return;
         }
 
-        self.levels_dirty = true;
         let max_range = (Self::MAX_LEVEL - level - 1).max(0) as u8;
         for r in 0..=max_range {
             let ring_level = level + r as i8;
@@ -215,12 +219,12 @@ impl ChunkLoading {
                         let cur = *entry.get();
                         if cur > ring_level {
                             *entry.get_mut() = ring_level;
-                            Self::record_change(&mut self.change, p, cur, ring_level);
+                            self.record_change(p, cur, ring_level);
                         }
                     }
                     Entry::Vacant(entry) => {
                         entry.insert(ring_level);
-                        Self::record_change(&mut self.change, p, Self::MAX_LEVEL, ring_level);
+                        self.record_change(p, Self::MAX_LEVEL, ring_level);
                     }
                 }
             }
@@ -253,15 +257,21 @@ impl ChunkLoading {
 
         let range = (Self::MAX_LEVEL - old_level - 1).max(0) as u8;
 
+        let last_loaded = Self::MAX_LEVEL - 1;
+        let outer_radius = u32::from(last_loaded.abs_diff(i8::MIN));
         let nearby_tickets: Vec<(ChunkPos, i8)> = self
             .ticket
             .iter()
             .filter_map(|(&t_pos, levels)| {
+                // Stay in the ticket table for distant sources. Even the
+                // lowest representable level cannot reach a disjoint view.
+                let separation = t_pos.x.abs_diff(pos.x).max(t_pos.y.abs_diff(pos.y));
+                if separation > u32::from(range) + outer_radius {
+                    return None;
+                }
                 let &min_lvl = levels.iter().min()?;
-                let t_range = (Self::MAX_LEVEL - min_lvl - 1).max(0) as i32;
-                ((t_pos.x - pos.x).abs() <= range as i32 + t_range
-                    && (t_pos.y - pos.y).abs() <= range as i32 + t_range)
-                    .then_some((t_pos, min_lvl))
+                let t_range = u32::from(last_loaded.abs_diff(min_lvl));
+                (separation <= u32::from(range) + t_range).then_some((t_pos, min_lvl))
             })
             .collect();
 
@@ -269,25 +279,24 @@ impl ChunkLoading {
             let removed_contrib = old_level + r as i8;
             for &(dx, dy) in sculith_data::chunk_view_lut::get_chebyshev_ring(r) {
                 let p = pos.add_raw(dx as i32, dy as i32);
-                let cur = *self.pos_level.get(&p).unwrap_or(&Self::MAX_LEVEL);
-                if cur == removed_contrib {
-                    let mut new_level = Self::MAX_LEVEL;
-                    for &(t_pos, t_level) in &nearby_tickets {
-                        let dist = (p.x - t_pos.x).abs().max((p.y - t_pos.y).abs()) as i8;
-                        let lvl = t_level + dist;
-                        if lvl < new_level {
-                            new_level = lvl;
-                        }
+                let Entry::Occupied(mut cell) = self.pos_level.entry(p) else {
+                    continue;
+                };
+                if *cell.get() != removed_contrib {
+                    continue;
+                }
+                let mut new_level = Self::MAX_LEVEL;
+                for &(t_pos, t_level) in &nearby_tickets {
+                    let dist = (p.x - t_pos.x).abs().max((p.y - t_pos.y).abs()) as i8;
+                    new_level = new_level.min(t_level + dist);
+                }
+                if new_level != removed_contrib {
+                    if new_level == Self::MAX_LEVEL {
+                        cell.remove();
+                    } else {
+                        cell.insert(new_level);
                     }
-                    if new_level != cur {
-                        self.levels_dirty = true;
-                        if new_level == Self::MAX_LEVEL {
-                            self.pos_level.remove(&p);
-                        } else {
-                            self.pos_level.insert(p, new_level);
-                        }
-                        Self::record_change(&mut self.change, p, cur, new_level);
-                    }
+                    self.record_change(p, removed_contrib, new_level);
                 }
             }
         }
