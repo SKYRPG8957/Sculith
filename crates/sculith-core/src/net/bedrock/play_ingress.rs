@@ -578,7 +578,7 @@ impl BedrockClient {
             | (1 << InputData::UpRight as usize)
             | (1 << InputData::DownLeft as usize)
             | (1 << InputData::DownRight as usize);
-        let Ok(_position) = self.regional_work().try_lock() else {
+        let Ok(position) = self.regional_work().try_lock() else {
             return;
         };
         let Ok(mut head) = self.activity.inbound_head.try_lock() else {
@@ -639,6 +639,10 @@ impl BedrockClient {
         // We hold both the world and all its regions. Use the ordinary world
         // handler even when viewers overlap or a level step reports zero Y
         // velocity. VerticalCollision alone never establishes ground contact.
+        // The scheduler owns the world and its regions, and head keeps this
+        // input exclusive. A fallback crossing takes regional_work itself in
+        // move_player_across_chunks, so release the admission guard first.
+        drop(position);
         self.apply_player_auth_input(player, step.input, server, &mut None, Some(extent));
         self.activity.walk_between_ticks.store(true, Relaxed);
         *head = None;
@@ -3211,6 +3215,74 @@ pub(super) mod tests {
         service();
         assert_eq!(entity.pos.load().x, 8.875);
         assert_eq!(client.input_tick.load(Relaxed), 3);
+        world.players.store(Arc::default());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn waiting_walk_hands_off_to_another_region_without_relocking_the_player()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::world::RegionLayout;
+
+        let directory = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&directory).await;
+        let west = seed_mining_input_region(&world, &player);
+        let east = Vector2::new(1, 0);
+        world
+            .level
+            .loaded_chunks
+            .insert(east, sculith_world::chunk::ChunkData::empty_sync(1, 0));
+        seed_walk_floor(&world, 15..=16);
+        let entity = player.get_entity();
+        entity.set_pos(Vector3::new(15.875, 100.0, 8.5));
+        let at = player.bedrock_pos().to_f32_lossy();
+        entity.set_pos(player.feet_from_bedrock_pos(at.to_f64()));
+        world
+            .entity_tracker
+            .add_entity(&(player.clone() as Arc<dyn EntityBase>), &world);
+        // Both columns are loaded. A step between owners must fall back to
+        // normal movement, which claims the connection for the handoff.
+        let first: RegionChunks = Arc::from([west]);
+        let second: RegionChunks = Arc::from([east]);
+        world
+            .region_layout
+            .store(Arc::new(RegionLayout::from_active(
+                [(west, 1), (east, 2)].into_iter().collect(),
+                [(1, first), (2, second)].into_iter().collect(),
+            )));
+        queue_auth_input(
+            &client,
+            &player,
+            Vector3::new(16.125, at.y, at.z),
+            1,
+            0.0,
+            &[InputData::VerticalCollision, InputData::Right],
+        );
+        let busy = client
+            .regional_work()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        world.process_waiting_steps(&server, Instant::now() + Duration::from_secs(1));
+        assert_eq!(entity.chunk_pos.load(), west);
+        assert!(client.has_waiting_input());
+        drop(busy);
+
+        // Keep the test bounded even if a regression stalls the movement worker.
+        let (finished, result) = mpsc::channel();
+        let moving = world.clone();
+        let runtime = tokio::runtime::Handle::current();
+        let worker = std::thread::spawn(move || {
+            let _runtime = runtime.enter();
+            moving.process_waiting_steps(&server, Instant::now() + Duration::from_secs(1));
+            let _ = finished.send(());
+        });
+        result.recv_timeout(Duration::from_secs(5))?;
+        worker.join().map_err(|_| "waiting walk worker failed")?;
+        assert_eq!(entity.chunk_pos.load(), east);
+        assert_eq!(entity.pos.load().x, 16.125);
+        assert_eq!(client.input_tick.load(Relaxed), 1);
+        assert!(!client.has_waiting_input());
+        assert!(client.regional_work().try_lock().is_ok());
         world.players.store(Arc::default());
         Ok(())
     }
