@@ -340,6 +340,7 @@ pub struct World {
     tick_spawns: std::sync::Mutex<Vec<(u64, i32)>>,
     active_chunk_tracker: std::sync::Mutex<ActiveChunkTracker>,
     pub(crate) region_layout: ArcSwap<RegionLayout>,
+    pub(crate) movement_wake: regional_input::MovementWake,
     /// Allows independent region work while keeping level shutdown exclusive.
     pub(crate) region_activity: Arc<tokio::sync::RwLock<()>>,
     entity_chunk_changes: entity_chunks::EntityChunkChanges,
@@ -614,6 +615,7 @@ impl World {
             tick_spawns: std::sync::Mutex::new(Vec::new()),
             active_chunk_tracker: std::sync::Mutex::new(ActiveChunkTracker::default()),
             region_layout: ArcSwap::from_pointee(RegionLayout::default()),
+            movement_wake: regional_input::MovementWake::default(),
             region_activity: Arc::default(),
             entity_chunk_changes: entity_chunks::EntityChunkChanges::default(),
             regional_entity_updates: RegionalEntityUpdates::default(),
@@ -2571,6 +2573,7 @@ impl World {
             profile.record_world(tick_phases::WorldTick {
                 world: self.uuid,
                 tick: self.command_block_tick(),
+                movement_ns: self.movement_wake.take_elapsed(),
                 start,
                 end: start + total_elapsed,
                 prelude: t_chunks.duration_since(start),

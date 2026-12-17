@@ -87,6 +87,7 @@ pub(super) struct EntityPhases {
 }
 
 pub(super) struct WorldTick {
+    pub movement_ns: u64,
     pub world: Uuid,
     pub tick: u64,
     pub start: Instant,
@@ -226,21 +227,32 @@ impl Profile {
         let elapsed = |time: Instant| time.saturating_duration_since(self.anchor).as_nanos();
         for sample in &records {
             match sample {
-                Record::World(row) => writeln!(
-                    output,
-                    "world\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-                    row.world,
-                    row.tick,
-                    elapsed(row.start),
-                    elapsed(row.end),
-                    row.prelude.as_nanos(),
-                    row.tracker.snapshot.as_nanos(),
-                    row.tracker.visibility.as_nanos(),
-                    row.tracker.packets.as_nanos(),
-                    row.players,
-                    row.entities,
-                    u8::from(row.coordinated),
-                )?,
+                Record::World(row) => {
+                    // Intervening input work belongs to this tick's budget. Keep
+                    // its duration separate from the actual start/end timestamps.
+                    if row.movement_ns != 0 {
+                        writeln!(
+                            output,
+                            "movement\t{}\t{}\t{}",
+                            row.world, row.tick, row.movement_ns
+                        )?;
+                    }
+                    writeln!(
+                        output,
+                        "world\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                        row.world,
+                        row.tick,
+                        elapsed(row.start),
+                        elapsed(row.end),
+                        row.prelude.as_nanos(),
+                        row.tracker.snapshot.as_nanos(),
+                        row.tracker.visibility.as_nanos(),
+                        row.tracker.packets.as_nanos(),
+                        row.players,
+                        row.entities,
+                        u8::from(row.coordinated),
+                    )?;
+                }
                 Record::Ready(row) => writeln!(
                     output,
                     "ready\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
@@ -481,6 +493,7 @@ mod tests {
         let ns = Duration::from_nanos;
         let moved_viewer_count = usize::from(plan_attempted) + usize::from(used_parallel);
         WorldTick {
+            movement_ns: 0,
             world: Uuid::nil(),
             tick,
             start,

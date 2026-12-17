@@ -21,6 +21,7 @@ use super::{
 
 struct WorldClock {
     next_tick: Instant,
+    next_movement: Instant,
     recovery: TickRecovery,
     ticks_until_sync: u8,
     last_seen: u64,
@@ -31,6 +32,7 @@ impl WorldClock {
     fn new(now: Instant) -> Self {
         Self {
             next_tick: now,
+            next_movement: now,
             recovery: TickRecovery::default(),
             ticks_until_sync: 20,
             last_seen: 0,
@@ -41,6 +43,41 @@ impl WorldClock {
     fn advance(&mut self, now: Instant, period: Duration) -> bool {
         self.next_tick = self.recovery.advance(self.next_tick, now, period);
         self.time_sync_due()
+    }
+
+    // A network wake cannot advance the game clock. Limit it to three
+    // opportunities between normal steps, leaving a margin for the next one.
+    fn movement_window(&self, now: Instant, period: Duration) -> Option<(Instant, Instant)> {
+        if period < Duration::from_millis(5) {
+            return None;
+        }
+        let until = self.next_tick.checked_sub(period / 10)?;
+        (self.next_movement.max(now) < until).then_some((self.next_movement, until))
+    }
+
+    fn poll_movement(
+        &mut self,
+        world: &Arc<crate::world::World>,
+        server: &Arc<Server>,
+        jobs: &Arc<RunningJobs>,
+        now: Instant,
+        period: Duration,
+    ) -> Option<Instant> {
+        let (at, until) = self.movement_window(now, period)?;
+        if at > now {
+            return Some(at);
+        }
+        let ownership = world.try_simulation()?;
+        let regions = world.region_activity.clone().try_write_owned().ok()?;
+        world.movement_wake.acknowledge();
+        self.next_movement = now + period / 4;
+        let world = world.clone();
+        jobs.spawn(server, move |server| {
+            let _world = ownership;
+            let _regions = regions;
+            world.process_waiting_steps(server, until);
+        });
+        None
     }
 
     const fn time_sync_due(&mut self) -> bool {
@@ -212,6 +249,8 @@ impl WorldScheduler {
                 let Some(ownership) = world.try_simulation() else {
                     continue;
                 };
+                world.movement_wake.acknowledge();
+                clock.next_movement = now + period / 4;
                 let deadline = TickDeadline {
                     at: clock.next_tick,
                     period,
@@ -251,6 +290,9 @@ impl WorldScheduler {
                         Some(&jobs.tick_rates),
                     );
                 });
+            } else if !frozen && world.movement_wake.pending_on_ticker() {
+                let movement = clock.poll_movement(world, server, &self.jobs, now, period);
+                next = next.into_iter().chain(movement).min();
             }
             next = Some(next.map_or(clock.next_tick, |earliest: Instant| {
                 earliest.min(clock.next_tick)
@@ -293,6 +335,26 @@ impl RunningJobs {
 mod tests {
     use super::WorldClock;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn movement_wakes_leave_the_deadline_and_time_sync_unchanged() {
+        let start = Instant::now();
+        let period = Duration::from_millis(50);
+        let mut clock = WorldClock::new(start);
+        assert_eq!(clock.movement_window(start, period), None);
+        assert!(!clock.advance(start, period));
+        clock.next_movement = start + period / 4;
+        let limit = start + Duration::from_millis(45);
+        for i in 1..=3 {
+            let at = start + period / 4 * i;
+            assert_eq!(clock.movement_window(start, period), Some((at, limit)));
+            assert_eq!(clock.movement_window(limit, period), None);
+            clock.next_movement = at + period / 4;
+        }
+        assert_eq!(clock.movement_window(start, period), None);
+        assert_eq!(clock.next_tick, start + period);
+        assert_eq!(clock.ticks_until_sync, 19);
+    }
 
     #[test]
     fn a_short_stall_preserves_each_due_world_step_and_time_sync() {

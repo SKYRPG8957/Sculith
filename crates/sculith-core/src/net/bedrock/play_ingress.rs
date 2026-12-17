@@ -54,6 +54,9 @@ pub(super) struct ReceivedPlayInput {
 
 // The raw packet remains available for translation, hook edits and changes of owner.
 pub(super) struct QueuedPlayInput {
+    // An idle check can put the untouched packet back. The region must
+    // still get its first attempt, including for inventory and mining.
+    inspected_only: bool,
     packet: RawPacket,
     epoch: u64,
     arrival_motion: bool,
@@ -65,6 +68,7 @@ pub(super) struct QueuedPlayInput {
 impl From<ReceivedPlayInput> for QueuedPlayInput {
     fn from(received: ReceivedPlayInput) -> Self {
         Self {
+            inspected_only: false,
             packet: received.packet,
             epoch: received.epoch,
             arrival_motion: received.arrival_motion,
@@ -78,6 +82,7 @@ impl From<ReceivedPlayInput> for QueuedPlayInput {
 impl QueuedPlayInput {
     const fn waiting_storage(epoch: u64, batch: Box<WaitingStorageBatch>) -> Self {
         Self {
+            inspected_only: false,
             // The decoded batch replaces the raw bytes so filtering and authorization run once.
             packet: RawPacket {
                 id: SItemStackRequest::PACKET_ID,
@@ -205,8 +210,9 @@ impl BedrockClient {
         if arriving && !arrival_motion && !Self::accepts_arrival_packet(packet.id) {
             return;
         }
+        let movement = Self::can_prepare_movement(&packet);
         let ready = (Self::is_regional_reply(packet.id)
-            || Self::can_prepare_movement(&packet)
+            || movement
             || Self::can_prepare_attack(&packet)
             || Self::can_route_inventory(&packet)
             || Self::can_route_inventory_screen(&packet)
@@ -220,7 +226,11 @@ impl BedrockClient {
             arrival_motion,
         });
         if ready {
-            player.world().offer_regional_input(self.id, player);
+            let world = player.world();
+            world.offer_regional_input(self.id, player);
+            if movement && !arrival_motion {
+                world.movement_wake.request();
+            }
         }
     }
 
@@ -273,6 +283,8 @@ impl BedrockClient {
         let Ok(mut head) = self.activity.inbound_head.try_lock() else {
             return;
         };
+        // A completed walk used one of this step's packet slots.
+        let budget = budget.saturating_sub(self.activity.walks_between_ticks.swap(0, Relaxed));
         if head.is_none() && self.activity.inbound_queue.is_empty() {
             return;
         }
@@ -290,6 +302,7 @@ impl BedrockClient {
         let mut spin_attack_prediction = None;
         for _ in 0..budget {
             let Some(QueuedPlayInput {
+                inspected_only: _,
                 packet,
                 epoch,
                 arrival_motion,
@@ -512,6 +525,84 @@ impl BedrockClient {
         })
     }
 
+    pub(crate) fn has_waiting_input(&self) -> bool {
+        !self.activity.inbound_queue.is_empty()
+    }
+
+    pub(crate) fn try_waiting_step(
+        &self,
+        player: &Arc<Player>,
+        server: &Arc<Server>,
+        extent: &RegionChunks,
+        chunk: Vector2<i32>,
+    ) {
+        use sculith_protocol::bedrock::server::player_auth_input::InputData;
+
+        const WALK: u128 = (1 << InputData::VerticalCollision as usize)
+            | (1 << InputData::Up as usize)
+            | (1 << InputData::Down as usize)
+            | (1 << InputData::Left as usize)
+            | (1 << InputData::Right as usize)
+            | (1 << InputData::UpLeft as usize)
+            | (1 << InputData::UpRight as usize)
+            | (1 << InputData::DownLeft as usize)
+            | (1 << InputData::DownRight as usize);
+        let Ok(_position) = self.regional_work().try_lock() else {
+            return;
+        };
+        let Ok(mut head) = self.activity.inbound_head.try_lock() else {
+            return;
+        };
+        if head.is_some()
+            || self.is_closed()
+            || !self.is_current_protocol()
+            || server.plugin_manager.has_handlers::<PacketReceivedEvent>()
+            || server.plugin_manager.has_handlers::<PacketSentEvent>()
+        {
+            return;
+        }
+        let Some(input) = self.activity.inbound_queue.pop() else {
+            return;
+        };
+        // Preserve the FIFO before inspecting the payload. A declined step must
+        // reach the ordinary regional/world path unchanged and exactly once.
+        let queued = head.insert(input.into());
+        queued.inspected_only = true;
+        if queued.arrival_motion
+            || queued.epoch != self.world_input_epoch()
+            || !Self::can_prepare_movement(&queued.packet)
+        {
+            return;
+        }
+        let Some(step) =
+            Self::prepare_movement(player, &queued.packet.payload, extent, &|pos| pos == chunk)
+        else {
+            return;
+        };
+        let flags = &step.input.input_data;
+        let base = player.get_entity();
+        let motion = player.feet_from_bedrock_pos(step.input.position.to_f64()) - base.pos.load();
+        if !step.fully_read
+            || !player.has_client_loaded()
+            || base.has_vehicle()
+            || motion.y.abs() > 0.000_02
+            || motion.horizontal_length_squared() > 1.0
+            || flags.bits & !WALK != 0
+            || !flags.get(InputData::VerticalCollision as usize)
+            || step.input.item_stack_request.is_some()
+            || step.input.item_interaction.is_some()
+            || step.input.block_actions.is_some()
+        {
+            return;
+        }
+        // We hold both the world and all its regions. Use the ordinary world
+        // handler even when viewers overlap or a level step reports zero Y
+        // velocity. VerticalCollision alone never establishes ground contact.
+        self.apply_player_auth_input(player, step.input, server, &mut None, Some(extent));
+        self.activity.walks_between_ticks.fetch_add(1, Relaxed);
+        *head = None;
+    }
+
     fn prepare_movement(
         player: &Player,
         mut payload: &[u8],
@@ -712,13 +803,14 @@ impl BedrockClient {
             {
                 return false;
             }
-            let was_waiting = head.is_some();
+            let was_waiting = head.as_ref().is_some_and(|packet| !packet.inspected_only);
             let Some(mut queued) = head
                 .take()
                 .or_else(|| self.activity.inbound_queue.pop().map(Into::into))
             else {
                 return false;
             };
+            queued.inspected_only = false;
             if !self.input_is_current(queued.packet.id, queued.epoch) {
                 continue;
             }
@@ -2917,6 +3009,93 @@ pub(super) mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn waiting_walks_keep_the_input_order_and_apply_each_step_once()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::player::statistics::CustomStatistic;
+        let directory = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&directory).await;
+        let chunk = seed_mining_input_region(&world, &player);
+        seed_walk_floor(&world, 7..=9);
+        let entity = player.get_entity();
+        let origin = player.bedrock_pos().to_f32_lossy();
+        entity.set_pos(player.feet_from_bedrock_pos(origin.to_f64()));
+        entity.next_step.store(2.0);
+        // Simulate the previous grounded input. A fresh connection still needs
+        // the regular movement path to establish its vertical delta.
+        client.client_delta.store(Vector3::new(0.0, -0.08, 0.0));
+        world
+            .entity_tracker
+            .add_entity(&(player.clone() as Arc<dyn EntityBase>), &world);
+        crate::world::chunker::update_position(&player);
+
+        let step = |x, tick, flag| {
+            queue_auth_input(
+                &client,
+                &player,
+                Vector3::new(x, origin.y, origin.z),
+                tick,
+                0.0,
+                &[InputData::VerticalCollision, flag],
+            );
+        };
+        let service =
+            || world.process_waiting_steps(&server, Instant::now() + Duration::from_secs(1));
+        let finish = || client.drain_world_input(&player, None, Some(&world), 8);
+        let distance = || player.get_custom_stat(CustomStatistic::WalkOneCm);
+
+        world.movement_wake.acknowledge();
+        step(8.5, 1, InputData::Right);
+        step(8.75, 2, InputData::Up);
+        assert!(world.movement_wake.pending_on_ticker());
+        world.process_waiting_steps(&server, Instant::now());
+        assert_eq!(entity.pos.load().x, 8.25);
+        service();
+        assert_eq!(entity.pos.load().x, 8.5);
+        assert_eq!(client.input_tick.load(Relaxed), 1);
+        assert!(client.has_waiting_input());
+        client.drain_world_input(&player, None, Some(&world), 1);
+        assert_eq!(entity.pos.load().x, 8.5);
+        assert!(client.has_waiting_input());
+        finish();
+        assert_eq!(entity.pos.load().x, 8.75);
+        assert_eq!(distance(), 50);
+        tick_region(&world, chunk, Instant::now());
+        finish();
+        assert_eq!(distance(), 50);
+
+        // The protocol can report a level step with zero previous Y velocity.
+        // Accept the movement through the world path, without inventing a landing.
+        client.client_delta.store(Vector3::default());
+        step(8.875, 3, InputData::Left);
+        service();
+        assert_eq!(entity.pos.load().x, 8.875);
+        assert!(!entity.on_ground.load(Relaxed));
+        assert_eq!(client.input_tick.load(Relaxed), 3);
+        finish();
+
+        // An action at the front blocks the following step until normal input
+        // handling. A world cutover must invalidate both queued packets.
+        step(9.0, 4, InputData::StartSprinting);
+        step(9.125, 5, InputData::Left);
+        service();
+        service();
+        assert_eq!(entity.pos.load().x, 8.875);
+        assert_eq!(client.input_tick.load(Relaxed), 3);
+        assert!(client.has_waiting_input());
+        client.begin_world_input_epoch();
+        finish();
+        assert_eq!(entity.pos.load().x, 8.875);
+        assert!(!client.has_waiting_input());
+
+        step(16.5, 6, InputData::Right);
+        service();
+        assert_eq!(entity.pos.load().x, 8.875);
+        assert_eq!(client.input_tick.load(Relaxed), 3);
+        world.players.store(Arc::default());
+        Ok(())
     }
 
     fn verify_grounded_walks(

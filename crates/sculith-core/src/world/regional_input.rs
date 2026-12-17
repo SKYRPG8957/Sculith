@@ -1,4 +1,14 @@
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak, atomic::Ordering::Relaxed};
+use std::{
+    sync::{
+        Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak,
+        atomic::{
+            AtomicBool, AtomicU64,
+            Ordering::{AcqRel, Acquire, Relaxed, Release},
+        },
+    },
+    thread::{self, Thread},
+    time::Instant,
+};
 
 use rustc_hash::FxHashMap;
 use sculith_data::game_event::GameEvent;
@@ -21,6 +31,37 @@ use super::{
     RegionChunks, RegionLayout, World, active_chunks::ActivePlayerArea,
     entity_tracker::EntityTracker,
 };
+
+/// A coalesced wake only. The per-connection FIFO remains the sole input queue.
+#[derive(Default)]
+pub struct MovementWake {
+    ticker: OnceLock<Thread>,
+    requested: AtomicBool,
+    elapsed_ns: AtomicU64,
+}
+
+impl MovementWake {
+    pub(crate) fn request(&self) {
+        if !self.requested.swap(true, AcqRel)
+            && let Some(ticker) = self.ticker.get()
+        {
+            ticker.unpark();
+        }
+    }
+
+    pub(crate) fn pending_on_ticker(&self) -> bool {
+        self.ticker.get_or_init(thread::current);
+        self.requested.load(Acquire)
+    }
+
+    pub(crate) fn acknowledge(&self) {
+        self.requested.store(false, Release);
+    }
+
+    pub(super) fn take_elapsed(&self) -> u64 {
+        self.elapsed_ns.swap(0, Relaxed)
+    }
+}
 
 bitflags::bitflags! {
     #[derive(Clone, Copy)]
@@ -288,6 +329,46 @@ impl RegionLayout {
 }
 
 impl World {
+    /// Called with the world and its regions idle. Process only a fresh,
+    /// same-chunk step per connection. Never run a second player or block tick.
+    pub(crate) fn process_waiting_steps(self: &Arc<Self>, server: &Arc<Server>, until: Instant) {
+        let started = Instant::now();
+        if started >= until
+            || server.stop_token.is_cancelled()
+            || server.tick_rate_manager.is_frozen()
+            || !self.is_open()
+        {
+            return;
+        }
+        let Some(_native) = server.plugin_manager.try_without_native_code() else {
+            return;
+        };
+        let layout = self.region_layout.load();
+        for player in self.players.load().iter() {
+            if Instant::now() >= until {
+                break;
+            }
+            let Some(client) = player.client.bedrock() else {
+                continue;
+            };
+            if !client.has_waiting_input() || !player.can_simulate_in(self) {
+                continue;
+            }
+            let chunk = player.get_entity().chunk_pos.load();
+            let Some(extent) = layout
+                .active_owner(chunk)
+                .and_then(|owner| layout.chunks(owner))
+            else {
+                continue;
+            };
+            client.try_waiting_step(player, server, extent, chunk);
+        }
+        self.movement_wake.elapsed_ns.fetch_add(
+            u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX),
+            Relaxed,
+        );
+    }
+
     pub(super) fn refresh_areas_after_regional_moves(
         &self,
         server: &Server,

@@ -18,10 +18,17 @@ class WorldTick:
     entities: int
     coordinated: bool
     phases_ns: tuple[int, int, int, int] | None = None
+    movement_ns: int = 0
+
+    @property
+    def body_ns(self):
+        return self.end_ns - self.start_ns
 
     @property
     def work_ns(self):
-        return self.end_ns - self.start_ns
+        # Charge between-tick walks to the next world step. Leave the start
+        # and end clocks intact for TPS and attribution of scheduling jitter.
+        return self.body_ns + self.movement_ns
 
 
 def read_world(path, world):
@@ -35,16 +42,28 @@ def read_world(path, world):
         if int(meta[3]) != 0:
             raise ValueError(f"tick profiler dropped {meta[3]} records")
         anchor = int(meta[2])
+        movement = None
         for row in rows:
+            if row[:2] == ["movement", world]:
+                if movement or len(row) != 4 or int(row[3]) < 0:
+                    raise ValueError("invalid between-tick movement record")
+                movement = (int(row[2]), int(row[3]))
+                continue
             if row[:2] != ["world", world]:
                 continue
             if len(row) != 12 or row[11] not in ("0", "1"):
                 raise ValueError("unsupported world tick record")
+            if movement and movement[0] != int(row[2]):
+                raise ValueError("movement belongs to a different tick")
             ticks.append(WorldTick(
                 int(row[2]), anchor + int(row[3]), anchor + int(row[4]),
                 int(row[9]), int(row[10]), row[11] == "1",
                 (int(row[5]), int(row[6]), int(row[7]), int(row[8])),
+                movement[1] if movement else 0,
             ))
+            movement = None
+        if movement:
+            raise ValueError("incomplete movement record")
     if not ticks:
         raise ValueError("the command's world is absent from the tick profile")
     return ticks
@@ -70,7 +89,7 @@ def measure(ticks, start_ns, seconds, players, *, entities=None, wave_tick=None)
         prev, tick = ticks[i - 1], ticks[i]
         if tick.number != prev.number + 1 or tick.end_ns <= prev.end_ns:
             raise ValueError(f"missing or unordered tick before {tick.number}")
-    if any(t.players != players or t.work_ns < 0 for t in selected):
+    if any(t.players != players or t.body_ns < 0 or t.movement_ns < 0 for t in selected):
         raise ValueError("player count changed or a tick has negative duration")
     if entities is not None and any(t.entities != entities for t in selected):
         raise ValueError("entity population changed during the hold")
@@ -117,7 +136,7 @@ def timing_breakdown(ticks, metrics, command_tick=None):
         raise ValueError("world timing details are incomplete")
     first, last = selected[0], selected[-1]
     start_delta = last.start_ns - first.start_ns - (len(selected) - 1) * TICK
-    work_delta = last.work_ns - first.work_ns
+    work_delta = last.body_ns - first.body_ns
     if start_delta + work_delta != metrics["completion_delta_ns"]:
         raise ValueError("world timing details do not match the measured interval")
 
@@ -126,11 +145,14 @@ def timing_breakdown(ticks, metrics, command_tick=None):
         "work_delta_ns": work_delta,
         "max_completion_gap_ms": max(b.end_ns - a.end_ns for a, b in zip(selected, selected[1:])) / 1e6,
     }
+    if any(t.movement_ns for t in selected):
+        detail["between_tick_movement_total_ms"] = sum(t.movement_ns for t in selected) / 1e6
+        detail["between_tick_movement_max_ms"] = max(t.movement_ns for t in selected) / 1e6
     if all(t.phases_ns is not None for t in selected):
         names = ("prelude", "snapshot", "visibility", "packets", "remaining")
         totals = [0] * len(names)
         for tick in selected:
-            phases = (*tick.phases_ns, tick.work_ns - sum(tick.phases_ns))
+            phases = (*tick.phases_ns, tick.body_ns - sum(tick.phases_ns))
             if min(phases) < 0:
                 raise ValueError(f"invalid phase duration in tick {tick.number}")
             for index, ns in enumerate(phases):

@@ -16,6 +16,34 @@ def change_work(ticks, index, ns):
     ticks[index] = replace(ticks[index], start_ns=ticks[index].end_ns - ns)
 
 
+class BetweenTickWorkTests(unittest.TestCase):
+    def test_movement_counts_towards_budget_but_never_changes_the_clock(self):
+        ticks = fixture()
+        for i in range(1, 7):
+            ticks[i] = replace(ticks[i], movement_ns=10_000_000)
+            change_work(ticks, i, 41_000_000)
+        metrics = measure(ticks, 0, 6, 100)
+        self.assertEqual(metrics["worst_100_p95_ms"], 51)
+        self.assertEqual(metrics["completion_tps"], 20)
+        self.assertFalse(metrics["passed"])
+        self.assertEqual(timing_breakdown(ticks, metrics)["between_tick_movement_total_ms"], 60)
+
+    def test_charge_must_match_the_world_and_tick(self):
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / "steps.tsv"
+            meta = "meta 1 0 0 1\n".replace(" ", "\t")
+            world = "world w 1 10 20 1 1 1 1 10 2 0\n".replace(" ", "\t")
+            movement = "movement\tw\t1\t5\n"
+            path.write_text(meta + movement + world + world.replace("w\t1", "w\t2"))
+            rows = read_world(path, "w")
+            self.assertEqual([t.work_ns for t in rows], [15, 10])
+            for broken in (movement, movement * 2 + world, movement.replace("1", "3") + world,
+                           movement.replace("5", "-5") + world):
+                path.write_text(meta + broken)
+                with self.assertRaises(ValueError):
+                    read_world(path, "w")
+
+
 class JavaReadTests(unittest.TestCase):
     def test_multiple_frames_and_split_prefix(self):
         for compression in (None, 32):
