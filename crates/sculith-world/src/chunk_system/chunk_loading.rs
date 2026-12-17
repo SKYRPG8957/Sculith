@@ -20,13 +20,22 @@ fn ticket_ring(radius: u8) -> impl Iterator<Item = (i32, i32)> {
     cached.chain((-edge..edge).flat_map(move |i| [(-edge, i), (edge, -i), (i, edge), (-i, -edge)]))
 }
 
+const fn source_cell(pos: ChunkPos) -> ChunkPos {
+    ChunkPos::new(pos.x >> 4, pos.y >> 4)
+}
+
 pub struct ChunkLoading {
     pub is_priority_dirty: bool,
     levels_dirty: bool,
+    // An upper bound for every live ticket. Removal may leave it wider
+    // than necessary, which can only add candidates to the exact test.
+    widest_radius: u8,
+    source_cells: HashMapType<ChunkPos, Vec<ChunkPos>>,
     distances: Option<(u64, ChunkLevel)>,
     pub pos_level: ChunkLevel,
     change: HashMapType<ChunkPos, (StagedChunkEnum, StagedChunkEnum)>,
-    pub ticket: HashMapType<ChunkPos, Vec<i8>>, // TODO lifetime & id
+    /// Update through [`Self::add_ticket`] and [`Self::remove_ticket`] to keep the index current.
+    pub ticket: HashMapType<ChunkPos, Vec<i8>>,
     pub high_priority: Vec<ChunkPos>,
     pub sender: Arc<LevelChannel>,
 }
@@ -134,6 +143,8 @@ impl ChunkLoading {
             pos_level: ChunkLevel::default(),
             change: HashMapType::default(),
             ticket: HashMapType::default(),
+            widest_radius: 0,
+            source_cells: HashMapType::default(),
             high_priority: Vec::new(),
             sender,
         }
@@ -207,12 +218,18 @@ impl ChunkLoading {
     pub fn add_ticket(&mut self, pos: ChunkPos, level: i8) {
         // debug!("add ticket at {pos:?} level {level}");
         debug_assert!(level < Self::MAX_LEVEL);
+        let radius = (Self::MAX_LEVEL - 1).abs_diff(level);
+        self.widest_radius = self.widest_radius.max(radius);
         match self.ticket.entry(pos) {
             Entry::Occupied(mut vec) => {
                 vec.get_mut().push(level);
             }
             Entry::Vacant(empty) => {
                 empty.insert(vec![level]);
+                self.source_cells
+                    .entry(source_cell(pos))
+                    .or_default()
+                    .push(pos);
             }
         }
 
@@ -250,6 +267,55 @@ impl ChunkLoading {
         debug_assert!(self.debug_check_error());
     }
 
+    // Each cell spans 16 by 16 ticket centers. The sum of both radii
+    // bounds all possible replacements, including wider generation tickets.
+    fn overlapping_sources(&self, pos: ChunkPos, range: u8) -> Vec<(ChunkPos, i32)> {
+        let last_loaded = Self::MAX_LEVEL - 1;
+        let limit = i32::from(range) + i32::from(self.widest_radius);
+        let lo = source_cell(ChunkPos::new(
+            pos.x.saturating_sub(limit),
+            pos.y.saturating_sub(limit),
+        ));
+        let hi = source_cell(ChunkPos::new(
+            pos.x.saturating_add(limit),
+            pos.y.saturating_add(limit),
+        ));
+        let mut nearby_tickets = Vec::new();
+        let mut visit = |source: ChunkPos, levels: &[i8]| {
+            let distance = source.x.abs_diff(pos.x).max(source.y.abs_diff(pos.y));
+            if distance > limit as u32 {
+                return;
+            }
+            let Some(&min_level) = levels.iter().min() else {
+                return;
+            };
+            if distance <= u32::from(range) + u32::from(last_loaded.abs_diff(min_level)) {
+                nearby_tickets.push((source, i32::from(min_level)));
+            }
+        };
+        let cells = ((hi.x - lo.x + 1) * (hi.y - lo.y + 1)) as usize;
+        // Avoid a second hash lookup per source in small or tightly packed worlds.
+        if self.ticket.len() <= 4 * cells || self.source_cells.len() <= cells {
+            for (&source, levels) in &self.ticket {
+                visit(source, levels);
+            }
+        } else {
+            for x in lo.x..=hi.x {
+                for y in lo.y..=hi.y {
+                    if let Some(positions) = self.source_cells.get(&ChunkPos::new(x, y)) {
+                        for p in positions {
+                            if let Some(levels) = self.ticket.get(p) {
+                                visit(*p, levels);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        nearby_tickets
+    }
+
     pub fn remove_ticket(&mut self, pos: ChunkPos, level: i8) {
         // debug!("remove ticket at {pos:?} level {level}");
         debug_assert!(level < Self::MAX_LEVEL);
@@ -265,6 +331,18 @@ impl ChunkLoading {
         let source = *vec.iter().min().unwrap_or(&Self::MAX_LEVEL);
         if vec.is_empty() {
             self.ticket.remove(&pos);
+            if let Entry::Occupied(mut cell) = self.source_cells.entry(source_cell(pos)) {
+                let positions = cell.get_mut();
+                if let Some(i) = positions.iter().position(|p| *p == pos) {
+                    positions.swap_remove(i);
+                }
+                if positions.is_empty() {
+                    cell.remove();
+                }
+            }
+            if self.ticket.is_empty() {
+                self.widest_radius = 0;
+            }
         }
 
         let old_level = *self.pos_level.get(&pos).unwrap_or(&Self::MAX_LEVEL);
@@ -275,23 +353,7 @@ impl ChunkLoading {
 
         let range = (Self::MAX_LEVEL - 1).abs_diff(old_level);
 
-        let last_loaded = Self::MAX_LEVEL - 1;
-        let outer_radius = u32::from(last_loaded.abs_diff(i8::MIN));
-        let nearby_tickets: Vec<(ChunkPos, i32)> = self
-            .ticket
-            .iter()
-            .filter_map(|(&t_pos, levels)| {
-                // Stay in the ticket table for distant sources. Even the
-                // lowest representable level cannot reach a disjoint view.
-                let separation = t_pos.x.abs_diff(pos.x).max(t_pos.y.abs_diff(pos.y));
-                if separation > u32::from(range) + outer_radius {
-                    return None;
-                }
-                let &min_lvl = levels.iter().min()?;
-                let t_range = u32::from(last_loaded.abs_diff(min_lvl));
-                (separation <= u32::from(range) + t_range).then_some((t_pos, i32::from(min_lvl)))
-            })
-            .collect();
+        let nearby_tickets = self.overlapping_sources(pos, range);
 
         for (r, removed_contrib) in (0..).zip(old_level..Self::MAX_LEVEL) {
             let mut changed = false;
@@ -390,4 +452,35 @@ fn test() {
 
         println!("\nloading level:\n{header}\n{grid}");
     }
+}
+
+#[test]
+fn ticket_cells_preserve_wider_overlaps_and_release_the_last_source() {
+    let mut loading = ChunkLoading::new(Arc::new(LevelChannel::new()));
+    // Force the spatial lookup even when the largest ticket spans four cells per axis.
+    for x in 1..=96 {
+        loading.add_ticket(ChunkPos::new(32 * x, 16), 48);
+    }
+    let narrow = ChunkPos::new(-1, -16);
+    let wide = ChunkPos::new(-19, -34);
+    let corner = ChunkPos::new(-3, -18);
+    loading.add_ticket(narrow, 46);
+    loading.add_ticket(wide, 48);
+    loading.add_ticket(wide, 32);
+    loading.add_ticket(wide, 32);
+    loading.remove_ticket(wide, 32);
+    loading.remove_ticket(narrow, 46);
+    assert_eq!(loading.pos_level.get(&corner), Some(&48));
+    assert!(!loading.pos_level.contains_key(&narrow));
+    assert!(loading.debug_check_error());
+    loading.remove_ticket(wide, 32);
+    assert!(!loading.pos_level.contains_key(&corner));
+    assert_eq!(loading.pos_level.get(&wide), Some(&48));
+    loading.remove_ticket(wide, 48);
+    for x in 1..=96 {
+        loading.remove_ticket(ChunkPos::new(32 * x, 16), 48);
+    }
+    assert!(loading.pos_level.is_empty());
+    assert!(loading.source_cells.is_empty());
+    assert_eq!(loading.widest_radius, 0);
 }
