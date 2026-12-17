@@ -639,6 +639,7 @@ fn recycle_registry_buffer(mut entries: Registry, successor: Option<Weak<Registr
 pub struct EntityIndex {
     inner: RwLock<Index>,
     players: RwLock<PlayerIndex>,
+    pub(super) player_columns: super::PlayerColumns,
     pub(super) registering: Mutex<FxHashSet<Uuid>>,
 }
 

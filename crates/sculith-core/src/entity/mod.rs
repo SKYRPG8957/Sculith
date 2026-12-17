@@ -2137,7 +2137,11 @@ impl Entity {
             self.current_biome.store(Arc::new(biome));
             self.last_biome_update_pos.store(block_pos);
             self.bounding_box.set_index(&world.entity_index);
-            self.world.store(world);
+            if self.entity_type == &EntityType::PLAYER {
+                crate::world::PlayerColumns::transfer(self, world);
+            } else {
+                self.world.store(world);
+            }
         };
         if changing_actor_world {
             previous.move_actor_across_chunks(self, change);
@@ -2762,10 +2766,12 @@ impl Entity {
                 if get_section_cord(floor_x) != chunk_pos.x
                     || get_section_cord(floor_z) != chunk_pos.y
                 {
-                    self.chunk_pos.store(Vector2::new(
-                        get_section_cord(new_block_pos.x),
-                        get_section_cord(new_block_pos.z),
-                    ));
+                    let next = new_bp.chunk_position();
+                    if self.entity_type == &EntityType::PLAYER {
+                        crate::world::PlayerColumns::move_player(self, next);
+                    } else {
+                        self.chunk_pos.store(next);
+                    }
                 }
             }
         }

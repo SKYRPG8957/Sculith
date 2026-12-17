@@ -228,7 +228,7 @@ impl World {
         for entity in &entities {
             entity.init_data_tracker();
             self.spawn_state.load().add_entity(self, entity.as_ref());
-            let (tracker, new) = self.entity_tracker.register_tracker(entity);
+            let (tracker, new) = self.entity_tracker.register_tracker(entity, self);
             fresh &= new;
             trackers.push(tracker);
         }

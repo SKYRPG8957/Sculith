@@ -231,6 +231,8 @@ pub mod environment;
 mod game_rules;
 pub(crate) use game_rules::bedrock_rule_name;
 pub mod natural_spawner;
+mod player_columns;
+pub(crate) use player_columns::PlayerColumns;
 mod player_touch;
 mod regional_pickup;
 pub mod scoreboard;
@@ -2058,9 +2060,9 @@ impl World {
         };
         let chunk_pos = BlockPos::floored_v(*position).chunk_position();
 
-        for player in self.players.load().iter() {
-            if is_within_chebyshev_distance(chunk_pos, player.get_entity().chunk_pos.load(), 1)
-                && let ClientPlatform::Bedrock(client) = player.client.as_ref()
+        let players = self.players.load();
+        for player in self.sound_audience(&players, chunk_pos, 1) {
+            if let ClientPlatform::Bedrock(client) = player.client.as_ref()
                 && (observe || client.is_current_protocol())
                 && let Ok(data) = client.serialize_packet(&packet)
             {
@@ -2099,12 +2101,7 @@ impl World {
         let chunk_pos = BlockPos::floored_v(*position).chunk_position();
 
         let players = self.players.load();
-        let recipients = players.iter().filter(|p| {
-            let center = p.get_entity().chunk_pos.load();
-            // If the sound reaches their chunk, send it!
-            is_within_chebyshev_distance(chunk_pos, center, audible_chunks)
-        });
-
+        let recipients = self.sound_audience(&players, chunk_pos, audible_chunks);
         Self::broadcast_java_players(&packet, recipients);
     }
 
@@ -2124,16 +2121,9 @@ impl World {
         let chunk_pos = BlockPos::floored_v(*position).chunk_position();
 
         let players = self.players.load();
-        let recipients = players.iter().filter(|p| {
-            // Skip the expected player
-            if p.gameprofile.id == player.gameprofile.id {
-                return false;
-            }
-
-            let center = p.get_entity().chunk_pos.load();
-            is_within_chebyshev_distance(chunk_pos, center, audible_chunks)
-        });
-
+        let recipients = self
+            .sound_audience(&players, chunk_pos, audible_chunks)
+            .filter(|p| p.gameprofile.id != player.gameprofile.id);
         Self::broadcast_java_players(&packet, recipients);
     }
 

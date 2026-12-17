@@ -2633,7 +2633,7 @@ impl EntityTracker {
         if base.entity_type.client_tracking_range == 0 {
             return;
         }
-        let (tracked, new_tracker) = self.register_tracker(entity);
+        let (tracked, new_tracker) = self.register_tracker(entity, world);
         let players = world.players.load();
         if !unpublished
             || !new_tracker
@@ -2647,7 +2647,11 @@ impl EntityTracker {
         Self::track_unpublished_arrow(&tracked, entity, base, world, players.as_ref());
     }
 
-    fn register_tracker(&self, entity: &Arc<dyn EntityBase>) -> (Arc<TrackedEntity>, bool) {
+    fn register_tracker(
+        &self,
+        entity: &Arc<dyn EntityBase>,
+        world: &World,
+    ) -> (Arc<TrackedEntity>, bool) {
         let base = entity.get_entity();
         let mut new_tracker = false;
         let tracked = self
@@ -2656,10 +2660,12 @@ impl EntityTracker {
             .and_modify(|tracked| {
                 if !Arc::ptr_eq(&tracked.entity, entity) {
                     *tracked = Self::new_tracked_entity(entity);
+                    world.entity_index.player_columns.tracking_changed();
                 }
             })
             .or_insert_with(|| {
                 new_tracker = true;
+                world.entity_index.player_columns.tracking_changed();
                 Self::new_tracked_entity(entity)
             })
             .clone();
@@ -2930,6 +2936,7 @@ impl EntityTracker {
             || Self::new_tracked_entity(entity),
             |spawn| spawn.tracked.clone(),
         );
+        world.entity_index.player_columns.tracking_changed();
         slot.insert(tracked.clone());
         tracked.try_pair_restored_actor(world, chunk, mob, java_recipients);
     }
@@ -2947,6 +2954,7 @@ impl EntityTracker {
     /// Vanilla `PlayerList.respawn` -> viewers drop the dead entity, then spawn it fresh.
     pub fn respawn_entity(&self, entity: &Arc<dyn EntityBase>, world: &World) {
         if let Some((_, tracked)) = self.entity_map.remove(&entity.get_entity().entity_id) {
+            world.entity_index.player_columns.tracking_changed();
             tracked.broadcast_removed(world);
         }
         self.add_entity(entity, world);
@@ -2978,7 +2986,13 @@ impl EntityTracker {
         let view = ReadyView::new(player.entity_id(), chunks);
         let snapshot_start = timing.map(|_| Instant::now());
         let mut scanned = READY_SNAPSHOT.try_with(Cell::take).unwrap_or_default();
-        let scanned_count = self.collect_tracked_entities(&mut scanned, Some(&view));
+        let scanned_count = if std::ptr::eq(self, std::ptr::from_ref(&world.entity_tracker))
+            && world.entity_index.player_columns.known_empty(world, chunks)
+        {
+            0
+        } else {
+            self.collect_tracked_entities(&mut scanned, Some(&view))
+        };
         let snapshot = snapshot_start.map(|start| start.elapsed());
         let mut matched = 0;
         // Drop each entry before advancing and leave the thread-local slot free for reentry.
@@ -3024,6 +3038,7 @@ impl EntityTracker {
         }
 
         if let Some((_, tracked)) = self.entity_map.remove(&entity_id) {
+            world.entity_index.player_columns.tracking_changed();
             tracked.broadcast_removed(world);
         }
     }
@@ -3795,7 +3810,7 @@ mod tests {
             crate::net::bedrock::mixed_block_session(&folder).await;
         let tracker = EntityTracker::new();
         for player in [&bedrock, &java] {
-            tracker.register_tracker(&(player.clone() as Arc<dyn EntityBase>));
+            tracker.register_tracker(&(player.clone() as Arc<dyn EntityBase>), &world);
         }
         let pos = java.get_entity().chunk_pos.load();
         let next = Vector2::new(pos.x + 1, pos.y);
