@@ -1,6 +1,9 @@
 use aes::cipher::KeyIvInit;
 use bytes::Bytes;
+#[cfg(target_family = "wasm")]
 use flate2::{Compress, Compression, FlushCompress, Status};
+#[cfg(not(target_family = "wasm"))]
+use libdeflater::{CompressionLvl, Compressor as Compress};
 use sculith_util::version::JavaMinecraftVersion;
 use thiserror::Error;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
@@ -142,11 +145,48 @@ impl<W: AsyncWrite + Unpin> TCPNetworkEncoder<W> {
         Ok(())
     }
 
+    // Every Java frame is an independent zlib stream. Keep the initialized
+    // scratch space and use only the prefix produced for this packet.
+    #[cfg(not(target_family = "wasm"))]
     fn compress_packet_data(
         &mut self,
         packet_data: &[u8],
         compression_level: CompressionLevel,
-    ) -> Result<(), PacketEncodeError> {
+    ) -> Result<usize, PacketEncodeError> {
+        if self
+            .compressor
+            .as_ref()
+            .is_none_or(|(level, _)| *level != compression_level)
+        {
+            let level = i32::try_from(compression_level)
+                .ok()
+                .filter(|level| *level <= 9)
+                .and_then(|level| CompressionLvl::new(level).ok())
+                .ok_or_else(|| {
+                    PacketEncodeError::CompressionFailed(format!(
+                        "Invalid Java compression level {compression_level}"
+                    ))
+                })?;
+            self.compressor = Some((compression_level, Compress::new(level)));
+        }
+        let (_, compressor) = self.compressor.as_mut().ok_or_else(|| {
+            PacketEncodeError::Message("compressor must be present after initialization".into())
+        })?;
+        let bound = compressor.zlib_compress_bound(packet_data.len());
+        if bound > self.compression_scratch.len() {
+            self.compression_scratch.resize(bound, 0);
+        }
+        compressor
+            .zlib_compress(packet_data, &mut self.compression_scratch)
+            .map_err(|err| PacketEncodeError::CompressionFailed(err.to_string()))
+    }
+
+    #[cfg(target_family = "wasm")]
+    fn compress_packet_data(
+        &mut self,
+        packet_data: &[u8],
+        compression_level: CompressionLevel,
+    ) -> Result<usize, PacketEncodeError> {
         self.compression_scratch.clear();
         let reserve_hint = packet_data
             .len()
@@ -183,7 +223,7 @@ impl<W: AsyncWrite + Unpin> TCPNetworkEncoder<W> {
                 "Unexpected compressor status: {status:?}"
             )));
         }
-        Ok(())
+        Ok(self.compression_scratch.len())
     }
 
     /// Appends a Clientbound `ClientPacket` to the internal buffer and applies compression when needed.
@@ -271,17 +311,16 @@ impl<W: AsyncWrite + Unpin> TCPNetworkEncoder<W> {
             self.compression
         {
             if data_len >= compression_threshold {
-                self.compress_packet_data(packet_data.as_ref(), compression_level)?;
-                debug_assert!(!self.compression_scratch.is_empty());
+                let written = self.compress_packet_data(packet_data.as_ref(), compression_level)?;
+                debug_assert!(written > 0);
 
-                let full_packet_len_var_int: VarInt = (data_len_var_int.written_size()
-                    + self.compression_scratch.len())
-                .try_into()
-                .map_err(|_| {
-                    PacketEncodeError::Message(format!(
-                        "Full packet length is too large to fit in VarInt! ({data_len})"
-                    ))
-                })?;
+                let full_packet_len_var_int: VarInt = (data_len_var_int.written_size() + written)
+                    .try_into()
+                    .map_err(|_| {
+                        PacketEncodeError::Message(format!(
+                            "Full packet length is too large to fit in VarInt! ({data_len})"
+                        ))
+                    })?;
 
                 let complete_serialization_length =
                     full_packet_len_var_int.written_size() + full_packet_len_var_int.0 as usize;
@@ -296,7 +335,7 @@ impl<W: AsyncWrite + Unpin> TCPNetworkEncoder<W> {
                     .encode(&mut header_cursor)
                     .map_err(|err| PacketEncodeError::Message(err.to_string()))?;
 
-                self.compression_scratch.as_slice()
+                &self.compression_scratch[..written]
             } else {
                 let data_len_var_int: VarInt = 0.into();
                 let full_packet_len_var_int: VarInt = (data_len_var_int.written_size() + data_len)
@@ -432,7 +471,7 @@ mod tests {
         Ok(buffer.get_var_int()?.0)
     }
 
-    /// Helper function to decompress data using libdeflater's Zlib decompressor
+    /// Read an independent zlib stream back through flate2.
     fn decompress_zlib(data: &[u8], expected_size: usize) -> Result<Vec<u8>, std::io::Error> {
         assert!(!data.is_empty());
         let mut decompressed = vec![0u8; expected_size];
@@ -478,6 +517,32 @@ mod tests {
                 ZlibDecoder::new(frame).read_to_end(&mut decoded)?;
                 assert_eq!(decoded.as_slice(), packet.as_ref());
             }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn compressed_frames_end_at_their_own_checksum_after_level_and_size_changes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut encoder = TCPNetworkEncoder::new(tokio::io::sink());
+        let mut frame = Vec::new();
+        for (level, size) in [(4, 98_304), (4, 256), (0, 1_024), (1, 512), (9, 4096)] {
+            let packet = Bytes::from(vec![0x2a; size]);
+            encoder.set_compression((256, level));
+            frame.clear();
+            encoder.frame_packet(&packet, &mut frame)?;
+            let mut data = frame.as_slice();
+            let total = usize::try_from(decode_varint(&mut data).map_err(|e| e.to_string())?)?;
+            assert_eq!(total, data.len());
+            assert_eq!(
+                usize::try_from(decode_varint(&mut data).map_err(|e| e.to_string())?)?,
+                size
+            );
+            let mut decoder = ZlibDecoder::new(data);
+            let mut decoded = Vec::new();
+            decoder.read_to_end(&mut decoded)?;
+            assert_eq!(decoder.total_in(), u64::try_from(data.len())?);
+            assert_eq!(decoded.as_slice(), packet.as_ref());
         }
         Ok(())
     }
