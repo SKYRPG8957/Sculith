@@ -1125,6 +1125,23 @@ impl BlockPalette {
         }
     }
 
+    /// Two independent flags per Y. A partial edit materialises a grid, so
+    /// a single column is representative only for these storage variants.
+    pub(super) fn random_tick_layers(&self) -> Option<u32> {
+        if let Self::Heterogeneous(data) = self
+            && !matches!(data.storage, PaletteStorage::Indexed(Indices::Layers(_)))
+        {
+            return None;
+        }
+        let mut flags = 0;
+        for y in 0..Self::SIZE {
+            let state = self.get(0, y, 0);
+            flags |= u32::from(has_random_ticks(state)) << (2 * y);
+            flags |= u32::from(has_random_ticking_fluid(state)) << (2 * y + 1);
+        }
+        Some(flags)
+    }
+
     #[must_use]
     pub fn random_ticking_counts(&self) -> (u16, u16) {
         match self {

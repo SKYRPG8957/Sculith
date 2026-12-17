@@ -110,6 +110,7 @@ pub type BedrockSectionBlobs = std::sync::Arc<[(u64, bytes::Bytes)]>;
 pub struct SectionPalettes<P> {
     palettes: RwLock<Box<[P]>>,
     revision: AtomicU64,
+    tick_layers: AtomicU64,
     wire: [std::sync::Mutex<Option<(u64, BedrockSectionBlobs)>>; 2],
 }
 
@@ -119,6 +120,7 @@ impl<P> SectionPalettes<P> {
         Self {
             palettes: RwLock::new(palettes),
             revision: AtomicU64::new(0),
+            tick_layers: AtomicU64::new(0),
             wire: Default::default(),
         }
     }
@@ -150,6 +152,8 @@ impl<P> SectionPalettes<P> {
     }
 
     fn mark_changed(&self) {
+        self.tick_layers
+            .store(0, std::sync::atomic::Ordering::Release);
         self.revision
             .fetch_add(1, std::sync::atomic::Ordering::Release);
     }
@@ -182,6 +186,47 @@ impl<P> SectionPalettes<P> {
         let bytes: BedrockSectionBlobs = encode(&palettes)?.into();
         *cache = Some((revision, bytes.clone()));
         Ok(bytes)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct RandomTickLayers(u32);
+
+impl RandomTickLayers {
+    pub(crate) const fn at(self, y: usize) -> (bool, bool) {
+        let flags = self.0 >> (2 * y);
+        (flags & 1 != 0, flags & 2 != 0)
+    }
+}
+
+impl SectionPalettes<BlockPalette> {
+    /// Cache one section when it is the only source of random ticks. The high
+    /// word is the section mask, the low word holds the layer flags. An
+    /// uncacheable grid is remembered until the next palette write.
+    pub(crate) fn single_tick_section(&self, mask: u32) -> Option<RandomTickLayers> {
+        use std::sync::atomic::Ordering::{Acquire, Release};
+
+        if !mask.is_power_of_two() {
+            return None;
+        }
+        let key = u64::from(mask) << 32;
+        let cached = self.tick_layers.load(Acquire);
+        if cached != 0 {
+            return (cached >> 32 == u64::from(mask)).then_some(RandomTickLayers(cached as u32));
+        }
+        // Publish before releasing the read lock. A writer cannot invalidate
+        // the summary and then have this reader put the stale flags back.
+        let sections = self
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let flags = sections
+            .get(mask.trailing_zeros() as usize)?
+            .random_tick_layers();
+        self.tick_layers.store(
+            flags.map_or(u64::MAX, |bits| key | u64::from(bits)),
+            Release,
+        );
+        flags.map(RandomTickLayers)
     }
 }
 
@@ -1738,6 +1783,48 @@ mod tests {
     };
     use sculith_util::math::{position::BlockPos, vector2::Vector2};
     use std::sync::atomic::Ordering::Relaxed;
+
+    #[test]
+    fn cached_layers_match_each_cell_until_an_edit() -> Result<(), &'static str> {
+        use super::SectionPalettes;
+        use super::palette::has_random_ticking_fluid;
+
+        let rows = [
+            Block::GRASS_BLOCK.default_state.id,
+            Block::LAVA.default_state.id,
+            BlockStateId::AIR,
+        ];
+        let grid: Vec<_> = (0..BlockPalette::VOLUME)
+            .map(|i| rows[(i / 16 % 16) % rows.len()])
+            .collect();
+        let palette = BlockPalette::from_layered_section(&grid).ok_or("layered column")?;
+        let palettes =
+            SectionPalettes::new(vec![BlockPalette::default(), palette].into_boxed_slice());
+        assert!(palettes.single_tick_section(0).is_none());
+        assert!(palettes.single_tick_section(3).is_none());
+        for _ in 0..2 {
+            let layers = palettes.single_tick_section(2).ok_or("layer snapshot")?;
+            for (i, &state) in grid.iter().enumerate() {
+                assert_eq!(
+                    layers.at(i / 16 % 16),
+                    (has_random_ticks(state), has_random_ticking_fluid(state))
+                );
+            }
+        }
+        assert!(palettes.single_tick_section(1).is_none());
+        palettes.write().map_err(|_| "edit")?[1].set(3, 0, 7, BlockStateId::AIR);
+        assert!(palettes.single_tick_section(2).is_none());
+        let mut edit = palettes.try_write_unmarked().ok_or("regional lock")?;
+        edit[1] = BlockPalette::Homogeneous(Block::LAVA.default_state.id);
+        palettes.mark_changed();
+        drop(edit);
+        let layers = palettes.single_tick_section(2).ok_or("replaced section")?;
+        assert_eq!(
+            layers.at(15),
+            (has_random_ticks(rows[1]), has_random_ticking_fluid(rows[1]))
+        );
+        Ok(())
+    }
 
     #[test]
     fn timed_property_edit_keeps_state_and_timer_together() {

@@ -955,9 +955,19 @@ impl Level {
             if mask == 0 {
                 continue;
             }
-            let sections = chunk
-                .section
-                .block_sections
+            let palettes = &chunk.section.block_sections;
+            if let Some(layers) = palettes.single_tick_section(mask) {
+                Self::sample_section(
+                    &mut samples,
+                    &chunk,
+                    mask.trailing_zeros() as usize,
+                    speed,
+                    &mut rng,
+                    |_, y, _| layers.at(y),
+                );
+                continue;
+            }
+            let sections = palettes
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             while mask != 0 {
@@ -966,30 +976,42 @@ impl Level {
                 let Some(section) = sections.get(i) else {
                     continue;
                 };
-                let base_y = chunk.section.min_y + (i as i32 * 16);
-                for _ in 0..speed {
-                    let r = rng.next_u32();
-                    let x = (r & 15) as usize;
-                    let y = ((r >> 4) & 15) as usize;
-                    let z = ((r >> 8) & 15) as usize;
+                Self::sample_section(&mut samples, &chunk, i, speed, &mut rng, |x, y, z| {
                     let state = section.get(x, y, z);
-                    let tick_block = has_random_ticks(state);
-                    let tick_fluid = has_random_ticking_fluid(state);
-                    if tick_block || tick_fluid {
-                        samples.push(RandomTickSample {
-                            position: BlockPos::new(
-                                chunk.x * 16 + x as i32,
-                                base_y + y as i32,
-                                chunk.z * 16 + z as i32,
-                            ),
-                            tick_block,
-                            tick_fluid,
-                        });
-                    }
-                }
+                    (has_random_ticks(state), has_random_ticking_fluid(state))
+                });
             }
         }
         samples
+    }
+
+    fn sample_section(
+        samples: &mut Vec<RandomTickSample>,
+        chunk: &ChunkData,
+        index: usize,
+        speed: i64,
+        rng: &mut impl Rng,
+        ticks_at: impl Fn(usize, usize, usize) -> (bool, bool),
+    ) {
+        let base_y = chunk.section.min_y + (index as i32 * 16);
+        for _ in 0..speed {
+            let r = rng.next_u32();
+            let x = (r & 15) as usize;
+            let y = ((r >> 4) & 15) as usize;
+            let z = ((r >> 8) & 15) as usize;
+            let (tick_block, tick_fluid) = ticks_at(x, y, z);
+            if tick_block || tick_fluid {
+                samples.push(RandomTickSample {
+                    position: BlockPos::new(
+                        chunk.x * 16 + x as i32,
+                        base_y + y as i32,
+                        chunk.z * 16 + z as i32,
+                    ),
+                    tick_block,
+                    tick_fluid,
+                });
+            }
+        }
     }
 
     fn step_scheduled_chunk_groups(
