@@ -2166,7 +2166,14 @@ impl BedrockClient {
     }
 
     pub fn serialize_packet<P: BClientPacket>(&self, packet: &P) -> Result<Bytes, Error> {
-        let mut buf = Vec::new();
+        // A walking update is usually 31–33 bytes including the header.
+        // Larger runtime IDs and teleports can grow beyond this reservation.
+        let capacity = if P::PACKET_ID == sculith_data::bedrock_packet::MOVE_PLAYER {
+            40
+        } else {
+            0
+        };
+        let mut buf = Vec::with_capacity(capacity);
         Self::write_raw_packet(packet, &mut buf)?;
         Ok(buf.into())
     }
