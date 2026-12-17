@@ -1,10 +1,24 @@
 use super::{ChunkLevel, ChunkPos, HashMapType, LevelChannel};
 use crate::chunk_system::chunk_state::StagedChunkEnum; // Fixed path
+use sculith_data::chunk_view_lut::{MAX_CHEBYSHEV_RADIUS, get_chebyshev_ring};
 use std::cmp::min;
 use std::collections::hash_map::Entry;
 use std::fmt::Write;
 use std::sync::Arc;
 use tracing::debug;
+
+// Generation tickets include a border beyond the view distance. The lookup
+// table clamps larger radii to its last ring, which would leave the rest empty.
+fn ticket_ring(radius: u8) -> impl Iterator<Item = (i32, i32)> {
+    let (offsets, edge) = if radius <= MAX_CHEBYSHEV_RADIUS {
+        (get_chebyshev_ring(radius), 0)
+    } else {
+        (&[][..], i32::from(radius))
+    };
+    let cached = offsets.iter().map(|&(x, z)| (i32::from(x), i32::from(z)));
+    // Rotate one half-open side so every corner appears exactly once.
+    cached.chain((-edge..edge).flat_map(move |i| [(-edge, i), (edge, -i), (i, edge), (-i, -edge)]))
+}
 
 pub struct ChunkLoading {
     pub is_priority_dirty: bool,
@@ -27,11 +41,9 @@ impl ChunkLoading {
             let Some(&level) = levels.iter().min() else {
                 continue;
             };
-            let range = (Self::MAX_LEVEL - level - 1).max(0) as u8;
-            for r in 0..=range {
-                let ring_level = level + r as i8;
-                for &(dx, dy) in sculith_data::chunk_view_lut::get_chebyshev_ring(r) {
-                    let new_pos = ticket_pos.add_raw(dx as i32, dy as i32);
+            for (r, ring_level) in (0..).zip(level..Self::MAX_LEVEL) {
+                for (dx, dy) in ticket_ring(r) {
+                    let new_pos = ticket_pos.add_raw(dx, dy);
                     let i = temp.entry(new_pos).or_insert(Self::MAX_LEVEL);
                     *i = min(*i, ring_level);
                 }
@@ -105,13 +117,13 @@ impl ChunkLoading {
     #[inline]
     #[must_use]
     pub const fn get_level_from_view_distance(view_distance: u8) -> i8 {
-        Self::FULL_CHUNK_LEVEL - (view_distance as i8)
+        Self::FULL_CHUNK_LEVEL.saturating_sub_unsigned(view_distance)
     }
 
     #[inline]
     #[must_use]
     pub const fn get_level_from_simulation_distance(simulation_distance: u8) -> i8 {
-        Self::FULL_CHUNK_LEVEL - (simulation_distance as i8)
+        Self::FULL_CHUNK_LEVEL.saturating_sub_unsigned(simulation_distance)
     }
 
     pub fn new(sender: Arc<LevelChannel>) -> Self {
@@ -209,24 +221,30 @@ impl ChunkLoading {
             return;
         }
 
-        let max_range = (Self::MAX_LEVEL - level - 1).max(0) as u8;
-        for r in 0..=max_range {
-            let ring_level = level + r as i8;
-            for &(dx, dy) in sculith_data::chunk_view_lut::get_chebyshev_ring(r) {
-                let p = pos.add_raw(dx as i32, dy as i32);
+        for (r, ring_level) in (0..).zip(level..Self::MAX_LEVEL) {
+            let mut changed = false;
+            for (dx, dy) in ticket_ring(r) {
+                let p = pos.add_raw(dx, dy);
                 match self.pos_level.entry(p) {
                     Entry::Occupied(mut entry) => {
                         let cur = *entry.get();
                         if cur > ring_level {
+                            changed = true;
                             *entry.get_mut() = ring_level;
                             self.record_change(p, cur, ring_level);
                         }
                     }
                     Entry::Vacant(entry) => {
+                        changed = true;
                         entry.insert(ring_level);
                         self.record_change(p, Self::MAX_LEVEL, ring_level);
                     }
                 }
+            }
+            // Every shortest path to a farther cell crosses this Chebyshev
+            // ring. If a closer ticket covers every cell, it also covers the rest.
+            if !changed {
+                break;
             }
         }
         debug_assert!(self.debug_check_error());
@@ -255,11 +273,11 @@ impl ChunkLoading {
             return;
         }
 
-        let range = (Self::MAX_LEVEL - old_level - 1).max(0) as u8;
+        let range = (Self::MAX_LEVEL - 1).abs_diff(old_level);
 
         let last_loaded = Self::MAX_LEVEL - 1;
         let outer_radius = u32::from(last_loaded.abs_diff(i8::MIN));
-        let nearby_tickets: Vec<(ChunkPos, i8)> = self
+        let nearby_tickets: Vec<(ChunkPos, i32)> = self
             .ticket
             .iter()
             .filter_map(|(&t_pos, levels)| {
@@ -271,26 +289,33 @@ impl ChunkLoading {
                 }
                 let &min_lvl = levels.iter().min()?;
                 let t_range = u32::from(last_loaded.abs_diff(min_lvl));
-                (separation <= u32::from(range) + t_range).then_some((t_pos, min_lvl))
+                (separation <= u32::from(range) + t_range).then_some((t_pos, i32::from(min_lvl)))
             })
             .collect();
 
-        for r in 0..=range {
-            let removed_contrib = old_level + r as i8;
-            for &(dx, dy) in sculith_data::chunk_view_lut::get_chebyshev_ring(r) {
-                let p = pos.add_raw(dx as i32, dy as i32);
+        for (r, removed_contrib) in (0..).zip(old_level..Self::MAX_LEVEL) {
+            let mut changed = false;
+            for (dx, dy) in ticket_ring(r) {
+                let p = pos.add_raw(dx, dy);
                 let Entry::Occupied(mut cell) = self.pos_level.entry(p) else {
                     continue;
                 };
                 if *cell.get() != removed_contrib {
                     continue;
                 }
-                let mut new_level = Self::MAX_LEVEL;
+                // Centers can overlap while the opposite edges are more
+                // than 127 chunks apart. Keep distances wide until clamped.
+                let mut new_level = i32::from(Self::MAX_LEVEL);
                 for &(t_pos, t_level) in &nearby_tickets {
-                    let dist = (p.x - t_pos.x).abs().max((p.y - t_pos.y).abs()) as i8;
+                    let dist = (p.x - t_pos.x).abs().max((p.y - t_pos.y).abs());
                     new_level = new_level.min(t_level + dist);
+                    if new_level == i32::from(removed_contrib) {
+                        break;
+                    }
                 }
+                let new_level = new_level as i8;
                 if new_level != removed_contrib {
+                    changed = true;
                     if new_level == Self::MAX_LEVEL {
                         cell.remove();
                     } else {
@@ -298,6 +323,11 @@ impl ChunkLoading {
                     }
                     self.record_change(p, removed_contrib, new_level);
                 }
+            }
+            // Any shortest path outward crosses this ring. An unchanged
+            // ring still has a source at least as close for every farther cell.
+            if !changed {
+                break;
             }
         }
         debug_assert!(self.debug_check_error());

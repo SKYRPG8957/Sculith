@@ -1126,3 +1126,35 @@ fn full_ticket_snapshots_resynchronise_after_an_independent_drain() -> Result<()
     assert_eq!(actual, loading.pos_level);
     Ok(())
 }
+
+#[test]
+fn removing_a_wide_ticket_does_not_wrap_the_opposite_distance() {
+    let level = ChunkLoading::get_level_from_simulation_distance(43);
+    let left = ChunkPos::new(-48, 0);
+    let right = ChunkPos::new(48, 0);
+    let mut loading = ChunkLoading::new(std::sync::Arc::new(LevelChannel::new()));
+    loading.add_ticket(left, level);
+    loading.add_ticket(right, level);
+    loading.remove_ticket(left, level);
+
+    assert!(!loading.pos_level.contains_key(&ChunkPos::new(-96, 0)));
+    assert_eq!(loading.pos_level.get(&ChunkPos::new(0, 0)), Some(&48));
+    assert_eq!(loading.pos_level.len(), 97 * 97);
+    loading.remove_ticket(right, level);
+    assert!(loading.pos_level.is_empty());
+}
+
+#[test]
+fn view_distance_64_includes_the_generation_border_outside_the_ring_table() {
+    let mut loading = ChunkLoading::new(std::sync::Arc::new(LevelChannel::new()));
+    let center = ChunkPos::new(-121, 89);
+    let level = ChunkLoading::get_level_from_view_distance(65);
+    loading.add_ticket(center, level);
+    assert_eq!(loading.pos_level.len(), 141 * 141);
+    for (&pos, &distance) in &loading.pos_level {
+        let radius = (pos.x - center.x).abs().max((pos.y - center.y).abs());
+        assert_eq!(i32::from(distance), i32::from(level) + radius);
+    }
+    loading.remove_ticket(center, level);
+    assert!(loading.pos_level.is_empty());
+}
