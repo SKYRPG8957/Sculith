@@ -301,6 +301,11 @@ mod tests {
 
     #[test]
     fn chunk_light_masks_precede_the_matching_arrays() -> Result<(), WritingError> {
+        check_light_payload(0xa5, 0x17)?;
+        check_light_payload(0xff, 0x00)
+    }
+
+    fn check_light_payload(sky: u8, block: u8) -> Result<(), WritingError> {
         let mut chunk = ChunkData::empty(0, 0);
         chunk.section = ChunkSections::new(2, 0);
         let section = |fill| LightContainer::new(vec![fill; LightContainer::ARRAY_SIZE].into());
@@ -309,8 +314,8 @@ mod tests {
             .get_mut()
             .map_err(|_| WritingError::Message("light engine lock poisoned".into()))?;
         *light_engine = ChunkLight {
-            sky_light: Box::new([section(0xa5), LightContainer::Empty(0)]),
-            block_light: Box::new([LightContainer::Empty(0), section(0x17)]),
+            sky_light: Box::new([section(sky), LightContainer::Empty(0)]),
+            block_light: Box::new([LightContainer::Empty(0), section(block)]),
         };
 
         let long_masks = [2u64, 4, 13, 11]
@@ -321,7 +326,7 @@ mod tests {
             (JavaMinecraftVersion::V_26_2, long_masks),
             (JavaMinecraftVersion::V_26_3, vec![1, 2, 1, 4, 1, 13, 1, 11]),
         ] {
-            for fill in [0xa5, 0x17] {
+            for fill in [sky, block] {
                 expected.extend_from_slice(&[1, 0x80, 0x10]);
                 expected.extend(std::iter::repeat_n(fill, LightContainer::ARRAY_SIZE));
             }

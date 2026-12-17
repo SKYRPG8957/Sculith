@@ -1,4 +1,5 @@
 use std::{
+    borrow::Cow,
     path::PathBuf,
     str::FromStr,
     sync::{
@@ -333,15 +334,13 @@ impl ChunkData {
                             }
                         });
 
-                    // `Full` skips the length check `LightContainer::new` makes,
-                    // and every reader indexes it up to `ARRAY_SIZE`, so a
-                    // short array from disk is dropped instead of stored.
+                    // Discard truncated arrays before constructing the section.
                     block_lights[index] = block_light
                         .filter(|data| data.len() == LightContainer::ARRAY_SIZE)
-                        .map_or(LightContainer::Empty(0), LightContainer::Full);
+                        .map_or(LightContainer::Empty(0), LightContainer::new);
                     sky_lights[index] = sky_light
                         .filter(|data| data.len() == LightContainer::ARRAY_SIZE)
-                        .map_or(LightContainer::Empty(0), LightContainer::Full);
+                        .map_or(LightContainer::Empty(0), LightContainer::new);
 
                     if let Some(bs_compound) = section_compound.get_compound("block_states") {
                         let data = bs_compound
@@ -979,9 +978,10 @@ impl ChunkData {
                         "Unexpected EOF reading block light".into(),
                     ));
                 }
-                let data: Box<[u8]> = buf[..LightContainer::ARRAY_SIZE].into();
+                let light =
+                    LightContainer::from_packed(Cow::Borrowed(&buf[..LightContainer::ARRAY_SIZE]));
                 buf.advance(LightContainer::ARRAY_SIZE);
-                LightContainer::Full(data)
+                light
             } else {
                 LightContainer::Empty(0)
             };
@@ -991,9 +991,10 @@ impl ChunkData {
                         "Unexpected EOF reading sky light".into(),
                     ));
                 }
-                let data: Box<[u8]> = buf[..LightContainer::ARRAY_SIZE].into();
+                let light =
+                    LightContainer::from_packed(Cow::Borrowed(&buf[..LightContainer::ARRAY_SIZE]));
                 buf.advance(LightContainer::ARRAY_SIZE);
-                LightContainer::Full(data)
+                light
             } else {
                 LightContainer::Empty(0)
             };
@@ -1389,7 +1390,9 @@ pub struct ChunkSectionBlockStates {
 #[derive(Debug, Clone)]
 pub enum LightContainer {
     Empty(u8),
-    Full(Box<[u8]>),
+    // An explicit all-bright or all-dark section still sets the Java and
+    // on-disk light masks. Only the backing bytes may be shared.
+    Full(Cow<'static, [u8]>),
 }
 
 impl LightContainer {
@@ -1409,14 +1412,29 @@ impl LightContainer {
             "Data length must be {}",
             Self::ARRAY_SIZE
         );
-        Self::Full(data)
+        Self::from_packed(Cow::Owned(data.into_vec()))
+    }
+
+    fn from_packed(data: Cow<'_, [u8]>) -> Self {
+        let first = data[0];
+        if first >> 4 == (first & 15) && data.iter().all(|&byte| byte == first) {
+            return Self::new_filled(first & 15);
+        }
+        Self::Full(Cow::Owned(data.into_owned()))
     }
 
     #[must_use]
     pub fn new_filled(default: u8) -> Self {
-        assert!(default <= 15, "Default value must be between 0 and 15");
-        let value = default << 4 | default;
-        Self::Full([value; Self::ARRAY_SIZE].into())
+        static PLANES: [[u8; LightContainer::ARRAY_SIZE]; 16] = {
+            let mut planes = [[0; LightContainer::ARRAY_SIZE]; 16];
+            let mut level = 0;
+            while level < planes.len() {
+                planes[level] = [level as u8 * 0x11; LightContainer::ARRAY_SIZE];
+                level += 1;
+            }
+            planes
+        };
+        Self::Full(Cow::Borrowed(&PLANES[usize::from(default)]))
     }
 
     #[must_use]
@@ -1448,7 +1466,11 @@ impl LightContainer {
                 let index = Self::index(x, y, z);
                 let shift = 4 * (index & 1);
                 let mask = 0x0F << shift;
-                data[index >> 1] = (data[index >> 1] & !mask) | (value << shift);
+                let old = data[index >> 1];
+                let next = (old & !mask) | (value << shift);
+                if old != next {
+                    data.to_mut()[index >> 1] = next;
+                }
             }
             Self::Empty(default) => {
                 if value != *default {
@@ -1476,6 +1498,12 @@ impl LightContainer {
                 let shift = 4 * (x & 1);
                 let mask = 0x0F << shift;
                 let val = (value & 0x0F) << shift;
+                if matches!(data, Cow::Borrowed(_))
+                    && (y_start..y_end).all(|y| data[Self::index(x, y, z) >> 1] & mask == val)
+                {
+                    return;
+                }
+                let data = data.to_mut();
                 let mut byte_idx = (y_start * 256 + z * 16 + x) >> 1;
                 for _ in y_start..y_end {
                     data[byte_idx] = (data[byte_idx] & !mask) | val;
@@ -1512,6 +1540,68 @@ mod tests {
     };
     use sculith_nbt::compound::NbtCompound;
     use sculith_nbt::tag::NbtTag;
+
+    #[test]
+    fn explicit_uniform_light_shares_bytes_and_isolates_writes() -> Result<(), &'static str> {
+        for level in 0..=15 {
+            let mut first = LightContainer::new_filled(level);
+            let second = LightContainer::new(vec![level * 0x11; LightContainer::ARRAY_SIZE].into());
+            first.set(3, 0, 1, level);
+            first.set_column_y_range(2, 1, 0, 16, level);
+            let (LightContainer::Full(Cow::Borrowed(a)), LightContainer::Full(Cow::Borrowed(b))) =
+                (&first, &second)
+            else {
+                return Err("equal light allocated a private array");
+            };
+            assert!(std::ptr::eq(*a, *b));
+            assert_eq!(a.len(), LightContainer::ARRAY_SIZE);
+            let mut third = first.clone();
+            first.set(3, 0, 1, 15 - level);
+            third.set_column_y_range(2, 1, 1, 16, 15 - level);
+            for y in 0..16 {
+                assert_eq!(first.get(2, y, 1), level);
+                assert_eq!(first.get(3, y, 1), if y == 0 { 15 - level } else { level });
+                assert_eq!(second.get(3, y, 1), level);
+                assert_eq!(third.get(3, y, 1), level);
+                assert_eq!(third.get(2, y, 1), if y == 0 { level } else { 15 - level });
+            }
+            first.fill(level);
+            assert!(matches!(first, LightContainer::Full(Cow::Borrowed(_))));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn explicit_light_keeps_its_pump_masks_and_nibbles() -> Result<(), &'static str> {
+        let chunk = ChunkData::empty(0, 0);
+        *chunk.light_engine.lock().map_err(|_| "light")? = ChunkLight {
+            sky_light: vec![LightContainer::new_filled(15); chunk.section.count].into(),
+            block_light: vec![LightContainer::new_filled(0); chunk.section.count].into(),
+        };
+        let full = chunk.internal_to_pump_bytes();
+        let loaded =
+            ChunkData::internal_from_pump_bytes(&full, Vector2::new(0, 0)).map_err(|_| "read")?;
+        assert_eq!(loaded.internal_to_pump_bytes(), full);
+        let mut light = loaded.light_engine.lock().map_err(|_| "loaded light")?;
+        assert!(matches!(
+            light.block_light[0],
+            LightContainer::Full(Cow::Borrowed(_))
+        ));
+        assert!(matches!(
+            light.sky_light[0],
+            LightContainer::Full(Cow::Borrowed(_))
+        ));
+        light.sky_light[0].set(15, 15, 15, 7);
+        light.block_light[0].set(0, 0, 0, 1);
+        drop(light);
+        let changed = loaded.internal_to_pump_bytes();
+        assert_eq!(full.len(), changed.len());
+        assert_eq!(full.iter().zip(&changed).filter(|(a, b)| a != b).count(), 2);
+        let reloaded = ChunkData::internal_from_pump_bytes(&changed, Vector2::new(0, 0))
+            .map_err(|_| "reload")?;
+        assert_eq!(reloaded.internal_to_pump_bytes(), changed);
+        Ok(())
+    }
 
     #[test]
     fn regional_batch_saves_the_blocks_and_timers_together() {
