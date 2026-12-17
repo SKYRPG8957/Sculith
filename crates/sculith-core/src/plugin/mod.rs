@@ -1336,6 +1336,24 @@ impl PluginManager {
             return;
         }
 
+        Self::dispatch_handlers(server, handlers, event).await;
+    }
+
+    // A single listener has neither a priority ordering nor concurrent observers.
+    // Keep the same snapshot through all edits and the final notification.
+    async fn dispatch_handlers(
+        server: &Arc<Server>,
+        handlers: &[Arc<dyn DynEventHandler>],
+        event: &mut (dyn Payload + Send + Sync),
+    ) {
+        if let [handler] = handlers {
+            if handler.is_blocking() {
+                handler.handle_blocking_dyn(server, event).await;
+            } else {
+                handler.handle_dyn(server, event).await;
+            }
+            return;
+        }
         Self::dispatch_blocking_handlers(server, handlers, event).await;
         Self::dispatch_observers(server, handlers, event).await;
     }
@@ -1419,12 +1437,16 @@ impl PluginManager {
     ) -> Option<E> {
         let event_name = E::get_name_static();
         let handlers_map = self.handlers.load();
-        if handlers_map.get(event_name).is_none_or(Vec::is_empty) {
+        let handlers = handlers_map.get(event_name)?;
+        if handlers.is_empty() {
             return None;
         }
 
         let mut event = create();
-        Self::wait_for_handlers(server, self.fire_dyn(server, event_name, &mut event));
+        Self::wait_for_handlers(
+            server,
+            Self::dispatch_handlers(server, handlers, &mut event),
+        );
         Some(event)
     }
 
@@ -1447,7 +1469,7 @@ impl PluginManager {
             return;
         }
 
-        Self::wait_for_handlers(server, self.fire_dyn(server, event_name, event));
+        Self::wait_for_handlers(server, Self::dispatch_handlers(server, handlers, event));
     }
 
     fn wait_for_handlers(server: &Server, callbacks: impl Future<Output = ()>) {
@@ -1509,6 +1531,7 @@ mod tests {
             event: &'a mut ServerCommandEvent,
         ) -> BoxFuture<'a, ()> {
             Box::pin(async move {
+                tokio::task::yield_now().await;
                 event.command.push(self.marker);
                 if let Some(cancelled) = self.cancelled {
                     event.cancelled = cancelled;
@@ -1526,6 +1549,7 @@ mod tests {
             event: &'a ServerCommandEvent,
         ) -> BoxFuture<'a, ()> {
             Box::pin(async move {
+                tokio::task::yield_now().await;
                 assert!(
                     self.0
                         .send((event.command.clone(), event.cancelled))
@@ -1535,9 +1559,8 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn blocking_event_priorities_keep_equal_order_and_notify_after_edits()
-    -> Result<(), Box<dyn std::error::Error>> {
+    async fn event_server() -> Result<(tempfile::TempDir, Arc<Server>), Box<dyn std::error::Error>>
+    {
         let directory = tempfile::tempdir()?;
         let basic = BasicConfiguration {
             default_level_name: directory
@@ -1562,6 +1585,55 @@ mod tests {
             Vec::new(),
         )
         .await?;
+        Ok((directory, server))
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn lazy_dispatch_keeps_one_handler_snapshot_for_each_event()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (_directory, server) = event_server().await?;
+        let manager = &server.plugin_manager;
+        let mut constructed = false;
+        let unused = manager.fire_blocking_lazy(&server, || {
+            constructed = true;
+            ServerCommandEvent::new("empty".into())
+        });
+        assert!(unused.is_none() && !constructed);
+
+        let register = |marker, cancelled| {
+            manager.register(
+                Arc::new(CommandEdit {
+                    marker,
+                    cancelled: Some(cancelled),
+                }),
+                EventPriority::Normal,
+                true,
+            );
+        };
+        register('a', true);
+        // Registration between selection and delivery must start with the next event.
+        let first = manager
+            .fire_blocking_lazy(&server, || {
+                register('b', false);
+                ServerCommandEvent::new("first".into())
+            })
+            .ok_or("missing command event")?;
+        let mut second = ServerCommandEvent::new("second".into());
+        manager.fire_blocking(&server, &mut second);
+        server.shutdown().await;
+
+        assert_eq!((first.command.as_str(), first.cancelled), ("firsta", true));
+        assert_eq!(
+            (second.command.as_str(), second.cancelled),
+            ("secondab", false)
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn blocking_event_priorities_keep_equal_order_and_notify_after_edits()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (_directory, server) = event_server().await?;
         let manager = &server.plugin_manager;
         let context = Context::new(
             PluginMetadata {
@@ -1584,6 +1656,11 @@ mod tests {
             EventPriority::Lowest,
             false,
         );
+        let mut observed_alone = ServerCommandEvent::new("single".into());
+        manager.fire(&server, &mut observed_alone).await;
+        assert_eq!(observed.try_recv()?, (observed_alone.command, false));
+        assert!(observed.try_recv().is_err());
+
         let blockers = [
             (EventPriority::Highest, '5', Some(false), None),
             (EventPriority::Normal, 'a', None, None),
