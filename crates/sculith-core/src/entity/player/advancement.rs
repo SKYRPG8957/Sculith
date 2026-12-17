@@ -21,7 +21,6 @@ use sculith_util::text::TextComponent;
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::to_string_pretty;
-use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::fs::read;
 use std::path::PathBuf;
@@ -263,27 +262,76 @@ static VANILLA_LISTENERS: LazyLock<HashMap<&'static str, Vec<ActiveCriterionList
         groups
     });
 
-type ListenerGroup = Cow<'static, [ActiveCriterionListener]>;
+/// Listener order is observable when several criteria match a single trigger.
+///
+/// Keep the registry in place even after an award. Only revocations and new
+/// registrations append listeners after the surviving registry entries.
+#[derive(Clone, Debug, Default)]
+pub struct ListenerGroup {
+    registry: &'static [ActiveCriterionListener],
+    changes: Option<Box<ListenerChanges>>,
+}
 
-fn retain_listeners(
-    listeners: &mut ListenerGroup,
-    mut keep: impl FnMut(&ActiveCriterionListener) -> bool,
-) {
-    match listeners {
-        Cow::Borrowed(shared) => {
-            // Keep borrowing until this player actually loses a listener in this group.
-            if let Some(first_removed) = shared.iter().position(|listener| !keep(listener)) {
-                let mut remaining = shared[..first_removed].to_vec();
-                remaining.extend(
-                    shared[first_removed + 1..]
-                        .iter()
-                        .filter(|listener| keep(listener))
-                        .cloned(),
-                );
-                *listeners = Cow::Owned(remaining);
+#[derive(Clone, Debug)]
+struct ListenerChanges {
+    removed: Box<[u64]>,
+    appended: Vec<ActiveCriterionListener>,
+}
+
+impl ListenerGroup {
+    fn changes(&mut self) -> &mut ListenerChanges {
+        let words = self.registry.len().div_ceil(64);
+        self.changes.get_or_insert_with(|| {
+            Box::new(ListenerChanges {
+                removed: vec![0; words].into_boxed_slice(),
+                appended: Vec::new(),
+            })
+        })
+    }
+
+    fn present(&self, index: usize) -> bool {
+        self.changes
+            .as_ref()
+            .is_none_or(|changes| changes.removed[index / 64] & (1 << (index % 64)) == 0)
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &ActiveCriterionListener> {
+        let appended = self.changes.as_ref().into_iter().flat_map(|c| &c.appended);
+        self.registry
+            .iter()
+            .enumerate()
+            .filter_map(|(index, entry)| self.present(index).then_some(entry))
+            .chain(appended)
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.iter().next().is_none()
+    }
+
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.changes
+            .as_ref()
+            .map_or(self.registry.len(), |changes| {
+                let removed = changes
+                    .removed
+                    .iter()
+                    .map(|bits| bits.count_ones() as usize)
+                    .sum::<usize>();
+                self.registry.len() - removed + changes.appended.len()
+            })
+    }
+
+    fn retain(&mut self, mut keep: impl FnMut(&ActiveCriterionListener) -> bool) {
+        for (index, listener) in self.registry.iter().enumerate() {
+            if self.present(index) && !keep(listener) {
+                self.changes().removed[index / 64] |= 1 << (index % 64);
             }
         }
-        Cow::Owned(listeners) => listeners.retain(keep),
+        if let Some(changes) = &mut self.changes {
+            changes.appended.retain(keep);
+        }
     }
 }
 
@@ -376,9 +424,12 @@ impl PlayerAdvancement {
                 VANILLA_LISTENERS
                     .iter()
                     .filter_map(|(&trigger, listeners)| {
-                        let mut group = Cow::Borrowed(listeners.as_slice());
+                        let mut group = ListenerGroup {
+                            registry: listeners,
+                            changes: None,
+                        };
                         if !progress.is_empty() {
-                            retain_listeners(&mut group, |listener| {
+                            group.retain(|listener| {
                                 progress.get(listener.advancement).is_none_or(|progress| {
                                     !progress.is_done()
                                         && !progress.is_criterion_done(listener.criterion)
@@ -401,7 +452,8 @@ impl PlayerAdvancement {
                 self.active_listeners
                     .entry(criterion.trigger)
                     .or_default()
-                    .to_mut()
+                    .changes()
+                    .appended
                     .push(ActiveCriterionListener::new(advancement, criterion));
             }
         }
@@ -417,7 +469,7 @@ impl PlayerAdvancement {
             if (adv_done || progress.is_criterion_done(criterion_def.name))
                 && let Some(listeners) = self.active_listeners.get_mut(criterion_def.trigger)
             {
-                retain_listeners(listeners, |l| {
+                listeners.retain(|l| {
                     !(l.advancement == advancement && l.criterion == criterion_def.name)
                 });
             }
@@ -432,15 +484,11 @@ impl PlayerAdvancement {
     ) {
         if let Some(criterion_def) = advancement.get_criterion(criterion) {
             if let Some(listeners) = self.active_listeners.get_mut(criterion_def.trigger) {
-                retain_listeners(listeners, |l| {
-                    !(l.advancement == advancement && l.criterion == criterion)
-                });
+                listeners.retain(|l| !(l.advancement == advancement && l.criterion == criterion));
             }
         } else {
             for listeners in self.active_listeners.values_mut() {
-                retain_listeners(listeners, |l| {
-                    !(l.advancement == advancement && l.criterion == criterion)
-                });
+                listeners.retain(|l| !(l.advancement == advancement && l.criterion == criterion));
             }
         }
     }
@@ -980,10 +1028,11 @@ mod tests {
                 .iter()
                 .all(|listener| listener.advancement != adv)
         );
-        assert!(matches!(
-            pa_loaded.active_listeners["minecraft:recipe_unlocked"],
-            Cow::Borrowed(_)
-        ));
+        assert!(
+            pa_loaded.active_listeners["minecraft:recipe_unlocked"]
+                .changes
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -1072,6 +1121,53 @@ mod tests {
     }
 
     #[test]
+    fn awards_keep_the_registry_shared_across_word_boundaries() {
+        let registry = &VANILLA_LISTENERS["minecraft:recipe_unlocked"];
+        assert!(registry.len() > 128);
+        let mut group = ListenerGroup {
+            registry,
+            changes: None,
+        };
+        group.retain(|_| true);
+        assert!(group.changes.is_none());
+        let mut next = 0;
+        group.retain(|_| {
+            let index = next;
+            next += 1;
+            !matches!(index, 0 | 63 | 64 | 127)
+        });
+        assert!(
+            group
+                .changes
+                .as_ref()
+                .is_some_and(
+                    |changes| changes.removed.len() == registry.len().div_ceil(64)
+                        && changes.appended.is_empty()
+                )
+        );
+        assert_eq!(group.len(), registry.len() - 4);
+        assert!(
+            group
+                .iter()
+                .nth(62)
+                .is_some_and(|item| std::ptr::eq(item, &raw const registry[65]))
+        );
+        group.changes().appended.push(registry[63].clone());
+        assert_eq!(group.len(), registry.len() - 3);
+        assert!(
+            group
+                .iter()
+                .last()
+                .is_some_and(|listener| listener.advancement == registry[63].advancement
+                    && listener.criterion == registry[63].criterion)
+        );
+        let other = group.clone();
+        group.retain(|_| false);
+        assert!(group.is_empty());
+        assert_eq!(other.iter().count(), registry.len() - 3);
+    }
+
+    #[test]
     fn active_listeners_lifecycle() {
         let temp_dir = tempdir().unwrap();
         let manager = Arc::new(AdvancementManager::new(temp_dir.path(), true, true));
@@ -1081,8 +1177,8 @@ mod tests {
         let trigger = "minecraft:inventory_changed";
 
         assert!(std::ptr::eq(
-            pa.active_listeners[trigger].as_ref(),
-            peer.active_listeners[trigger].as_ref(),
+            pa.active_listeners[trigger].registry,
+            peer.active_listeners[trigger].registry,
         ));
 
         // Awarding unregisters listener
