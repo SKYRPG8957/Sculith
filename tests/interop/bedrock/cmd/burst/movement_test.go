@@ -51,3 +51,27 @@ func TestMotionUsesViewerIDsAndPartialCoordinates(t *testing.T) {
 		t.Fatal("absolute update was not tracked")
 	}
 }
+
+func TestWalkInputStartsAtSpawnAndTracksSteps(t *testing.T) {
+	origin := mgl32.Vec3{.5, 65.62, -12}
+	for _, index := range []int{0, 7, 99} {
+		previous := origin
+		for tick := uint64(0); tick <= 100; tick++ {
+			input := packet.PlayerAuthInput{Position: origin, Tick: tick, CameraOrientation: mgl32.Vec3{0, 0, 1}}
+			walkInput(&input, previous, index, tick == 1)
+			if input.Delta != input.Position.Sub(previous) || input.Delta[1] != 0 || input.Delta.Len() > .091 ||
+				!input.InputData.Load(packet.InputFlagVerticalCollision) || input.InputData.Load(packet.InputFlagHandledTeleport) != (tick == 1) {
+				t.Fatalf("inconsistent step %d at tick %d: %+v", index, tick, input)
+			}
+			if tick == 0 {
+				if input.Position != origin || input.CameraOrientation != (mgl32.Vec3{0, 0, 1}) || input.InputData.Load(packet.InputFlagUp) {
+					t.Fatalf("nonzero initial displacement or invalid look direction: %+v", input)
+				}
+			} else if !input.InputData.Load(packet.InputFlagUp) || input.MoveVector != (mgl32.Vec2{0, 1}) || input.RawMoveVector != input.MoveVector ||
+				input.CameraOrientation != input.Delta.Normalize() || input.HeadYaw != input.Yaw || input.InteractYaw != input.Yaw {
+				t.Fatalf("controls do not track step %d at tick %d", index, tick)
+			}
+			previous = input.Position
+		}
+	}
+}

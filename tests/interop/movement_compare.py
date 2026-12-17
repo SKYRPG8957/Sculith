@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -114,6 +115,63 @@ def profile(kind, log, path):
     return read_world(path, worlds.pop())
 
 
+def client_metrics(data):
+    """Reject incomplete comparisons even if average input and chunk counts look good."""
+    for key in ("players", "spawned", "survived", "clients_granted_radius_16",
+                "viewers_with_matched_peer", "known_peer_before_actor_spawn"):
+        if data[key] != 100:
+            raise ValueError(f"incomplete {key}: {data[key]}")
+    if (data["bedrock_protocol"] != 2225 or not data["movement_only"] or data["client_errors"]
+            or data["duration_s"] != DURATION + 2 * EDGE or data["join_interval_ms"] != 100):
+        raise ValueError("unexpected movement workload or client errors")
+    coverage = data["initial_terrain_coverage"]
+    if (coverage["viewers_receiving_every_position"] != 100 or coverage["maximum_missing_positions"]
+            or coverage["expected_positions_per_viewer"] != 797):
+        raise ValueError("incomplete initial terrain at radius 16")
+    for key in ("minimum_input_rate_percent", "minimum_matched_peer_inputs_percent"):
+        if not 95 <= data[key] <= 101:
+            raise ValueError(f"insufficient or inconsistent {key}: {data[key]}")
+    if data["minimum_peer_motion_changes"] < 2:
+        raise ValueError("missing peer motion intervals")
+    motion = data["peer_input_to_visible_motion"]
+    arrivals = data["intervals_between_received_peer_changes_ms"]
+    for series in (motion, arrivals):
+        if series["samples"] < 100 or not math.isfinite(series["p95_ms"]) or series["p95_ms"] < 0:
+            raise ValueError("invalid peer motion sample")
+    return {
+        "min_peer_updates": data["minimum_peer_motion_changes"],
+        "input_percent": data["minimum_input_rate_percent"],
+        "matched_percent": data["minimum_matched_peer_inputs_percent"],
+        "max_gap_ms": data["per_viewer_max_motion_gap"]["max_ms"],
+        "peer_input_p95_ms": motion["p95_ms"], "peer_input_samples": motion["samples"],
+        "receipt_interval_p95_ms": arrivals["p95_ms"], "receipt_samples": arrivals["samples"],
+        "terrain_complete": coverage["viewers_receiving_every_position"],
+        "corrections": data["server_corrections"],
+    }
+
+
+def compare_pair(sculith, dragonfly):
+    # At the cap, a sub-tick difference in the end timestamp is not a win.
+    # Keep the absolute 20 TPS and 50 ms requirements separate from margins.
+    fields = ("worst_100_p95_ms", "peer_input_p95_ms", "receipt_interval_p95_ms")
+    saved = {k: dragonfly[k] - sculith[k] for k in fields}
+    misses = [k for k, value in saved.items() if not value > 0]
+    if not sculith["tps_passed"]:
+        misses.append("20_tps")
+    if not sculith["p95_passed"]:
+        misses.append("50_ms")
+    if sculith["corrections"] > dragonfly["corrections"]:
+        misses.append("corrections")
+    return {"sculith": sculith["name"], "dragonfly": dragonfly["name"],
+            "dragonfly_minus_sculith_ms": saved, "misses": misses, "lead": not misses}
+
+
+def series_result(pairs, rounds):
+    complete = len(pairs) == rounds
+    return {"rounds": rounds, "valid_pairs": len(pairs), "complete": complete,
+            "lead": complete and rounds >= 3 and all(pair["lead"] for pair in pairs)}
+
+
 def run(kind, binary, client, directory, name):
     log = directory / f"{name}.server.log"
     output = directory / f"{name}.json"
@@ -133,8 +191,8 @@ def run(kind, binary, client, directory, name):
             try:
                 wait(server, log, marker, seconds=75)
                 cmd = [
-                    client, "-address", f"127.0.0.1:{port}", "-movement-only", "-players", "100",
-                    "-join-interval", "100ms", "-play", f"{DURATION + 2 * EDGE}s", "-output", output,
+                    client, "-address", f"127.0.0.1:{port}", "-movement-only", "-walk", "-players", "100",
+                    "-join-interval", "100ms", "-spawn-timeout", "90s", "-play", f"{DURATION + 2 * EDGE}s", "-output", output,
                 ]
                 with trace.open("w") as out:
                     status = subprocess.run(cmd, cwd=root, stdout=out, stderr=subprocess.STDOUT, timeout=185)
@@ -152,20 +210,17 @@ def run(kind, binary, client, directory, name):
             raise ValueError(f"{name} exit code {server.returncode}")
     data = json.loads(output.read_bytes())
     print("MOVEMENT_CLIENTS", name, data["spawned"], data["survived"], data["clients_granted_radius_16"], flush=True)
-    if (status.returncode or data["bedrock_protocol"] != 2225 or data["spawned"] != 100
-            or data["survived"] != 100 or data["clients_granted_radius_16"] != 100
-            or data["minimum_input_rate_percent"] < 95 or data["minimum_peer_motion_changes"] == 0):
-        raise ValueError("incomplete admission, view distance or movement")
+    if status.returncode:
+        raise ValueError(f"movement client exit {status.returncode}")
+    metrics = client_metrics(data)
     start, = (int(line.split()[1]) for line in trace.read_text().splitlines() if line.startswith("PLAY "))
     # Keep three seconds of identical active play before and after the measured interval.
     records = profile(kind, log, ticks)
     row = measure(records, start + EDGE * 1_000_000_000, DURATION, 100)
     row["timing"] = timing_breakdown(records, row)
-    row.update(name=name, min_peer_updates=data["minimum_peer_motion_changes"],
-               input_percent=data["minimum_input_rate_percent"],
-               matched_percent=data.get("minimum_matched_peer_inputs_percent"),
-               max_gap_ms=data["per_viewer_max_motion_gap"].get("max_ms"))
+    row.update(name=name, **metrics)
     print("MOVEMENT_RESULT", json.dumps(row, separators=(",", ":")), flush=True)
+    return row
 
 
 def main():
@@ -174,7 +229,11 @@ def main():
     parser.add_argument("--client", type=Path, required=True, help="cmd/burst for Bedrock 2225")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("--require-lead", action="store_true",
+                        help="require Sculith to meet tick targets and lead all movement metrics in 3+ pairs")
     args = parser.parse_args()
+    if args.require_lead and args.rounds < 3:
+        parser.error("--require-lead needs at least three rounds")
     if args.rounds < 1:
         parser.error("choose at least one round")
     output = args.output.resolve()
@@ -184,12 +243,13 @@ def main():
     for name, path in dict(servers, client=client).items():
         with path.open("rb") as file:
             print("MOVEMENT_SHA256", name, hashlib.file_digest(file, "sha256").hexdigest(), flush=True)
-    failed = []
+    failed, pairs = [], []
     for n in range(args.rounds):
+        results = {}
         for kind in (list(servers) if n % 2 == 0 else reversed(servers)):
             name = f"{n + 1:02d}-{kind}"
             try:
-                run(kind, servers[kind], client, output, name)
+                results[kind] = run(kind, servers[kind], client, output, name)
             except (ValueError, OSError, KeyError, RuntimeError, subprocess.TimeoutExpired) as exc:
                 failed.append(name)
                 print("MOVEMENT_INVALID", name, str(exc), flush=True)
@@ -198,10 +258,18 @@ def main():
                     if log.is_file():
                         lines = log.read_text(errors="replace").splitlines()
                         print([line[:160] for line in lines if not line.startswith("DF_WORLD_TICK ")][-6:])
+        if len(results) == 2:
+            pair = compare_pair(**results)
+            pairs.append(pair)
+            print("MOVEMENT_PAIR", json.dumps(pair, separators=(",", ":")), flush=True)
         if len(failed) == 2 and n == 0:
             break
+    series = series_result(pairs, args.rounds)
+    print("MOVEMENT_SERIES", json.dumps(series, separators=(",", ":")), flush=True)
     if failed:
         raise SystemExit(f"incomplete comparisons {failed}")
+    if args.require_lead and not series["lead"]:
+        raise SystemExit("no repeatable lead in Bedrock movement")
 
 
 if __name__ == "__main__":

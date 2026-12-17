@@ -78,6 +78,8 @@ jobs:
           python3 tests/interop/bedrock_forwarding.py target/debug/sculith \
             "$RUNNER_TEMP/probe-2225" "$RUNNER_TEMP/probe-2259"
       - run: python3 -m unittest discover -s tests/interop -p test_world_ticks.py
+      - run: python3 -m unittest discover -s tests/interop -p test_movement_compare.py
+      - run: python3 -m unittest discover -s tests/interop -p test_tick_costs.py
       - run: python3 -m unittest discover -s tests/interop -p test_mixed_series.py
       - name: Check shared Java and Bedrock arrow receipts on a temporary server
         timeout-minutes: 6

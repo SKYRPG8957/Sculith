@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"github.com/go-gl/mathgl/mgl32"
+	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
 )
 
@@ -74,4 +75,26 @@ func (p *peerTracker) moved(pk packet.Packet) bool {
 		return false
 	}
 	return before[0] != p.pos[0] || before[2] != p.pos[2]
+}
+
+// Start each path at the negotiated origin even when players have different
+// phases. Derive the reported step from the last position sent on the wire.
+func walkInput(input *packet.PlayerAuthInput, last mgl32.Vec3, index int, teleport bool) {
+	t, x, z := float64(input.Tick), float64(index)/4, float64(index)/8
+	input.Position[0] += float32(.75 * (math.Sin(t/10+x) - math.Sin(x)))
+	input.Position[2] += float32(.60 * (math.Sin(t/12+z) - math.Sin(z)))
+	delta := input.Position.Sub(last)
+	ids := []int32{packet.InputFlagVerticalCollision}
+	if delta.LenSqr() > 0 {
+		yaw := float32(math.Atan2(-float64(delta[0]), float64(delta[2])) * 180 / math.Pi)
+		input.Yaw, input.HeadYaw, input.InteractYaw = yaw, yaw, yaw
+		input.MoveVector, input.RawMoveVector = mgl32.Vec2{0, 1}, mgl32.Vec2{0, 1}
+		input.CameraOrientation = delta.Normalize()
+		ids = append(ids, packet.InputFlagUp)
+	}
+	if teleport {
+		ids = append(ids, packet.InputFlagHandledTeleport)
+	}
+	input.Delta = delta
+	input.InputData = protocol.NewInputFlagsFromIDs(packet.InputFlagCount, ids)
 }

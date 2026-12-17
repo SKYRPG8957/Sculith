@@ -60,6 +60,8 @@ func (t *trace) stamp(p mgl32.Vec3) (time.Time, bool) {
 }
 
 type playerResult struct {
+	PeerReceive                  []float64
+	PositionFix                  int
 	arrows                       childArrows
 	LODAdds, LODPeak, LODInvalid int
 	LODScales                    [3]bool
@@ -112,6 +114,7 @@ type run struct {
 	count                     int
 	spawn, play, joinInterval time.Duration
 	movementOnly              bool
+	walk                      bool
 	start                     time.Time
 	ready                     sync.WaitGroup
 	playStart                 time.Time
@@ -201,7 +204,7 @@ func (r *run) client(i int) {
 	}
 	g := c.GameData()
 	initial := make(chan mgl32.Vec3, 1)
-	if !resolvedSpawn(g.PlayerPosition) {
+	if r.walk || !resolvedSpawn(g.PlayerPosition) {
 		if err = c.WritePacket(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeEnd}); err == nil {
 			err = c.Flush()
 		}
@@ -220,11 +223,12 @@ func (r *run) client(i int) {
 		gold = r.goldHash
 	}
 	c.SetReadDeadline(time.Time{})
-	var active atomic.Bool
+	var active, teleport atomic.Bool
 	var healSent atomic.Int64
 	type sample struct {
 		arrows                             childArrows
-		echo, motion, blocks               []float64
+		echo, motion, blocks, peerReceive  []float64
+		fixes                              int
 		deaths, pigs, chunks, uniqueChunks int
 		missingInitialChunks               int
 		lodAdds, lodPeak, lodInvalid       int
@@ -246,7 +250,7 @@ func (r *run) client(i int) {
 		rosterAdds := 0
 		terrain := make(map[protocol.ChunkPos]struct{})
 		lod := make(map[uint64]float32)
-		var prev, prevInput time.Time
+		var prev, prevInput, lastSeen time.Time
 		seen := [3]bool{}
 		defer func() {
 			s.uniqueChunks = len(terrain)
@@ -272,7 +276,27 @@ func (r *run) client(i int) {
 				s.err = e.Error()
 				return
 			}
+			if r.walk {
+				switch m := pk.(type) {
+				case *packet.MovePlayer:
+					if m.EntityRuntimeID == g.EntityRuntimeID && m.Mode == packet.MoveModeTeleport {
+						teleport.Store(true)
+					}
+				case *packet.CorrectPlayerMovePrediction:
+					if active.Load() {
+						s.fixes++
+					}
+				}
+			}
 			if remote.moved(pk) && active.Load() {
+				// A changed position can arrive without an exact input match.
+				// Count its receipt even if the server combined multiple inputs.
+				if r.walk {
+					if !lastSeen.IsZero() {
+						s.peerReceive = append(s.peerReceive, ms(now.Sub(lastSeen)))
+					}
+					lastSeen = now
+				}
 				result.PeerMoves++
 				if sent, ok := r.traces[peer].stamp(remote.pos); ok && sent.After(prevInput) {
 					s.motion = append(s.motion, ms(now.Sub(sent)))
@@ -413,6 +437,7 @@ wait:
 			_ = c.Flush()
 		}
 	}
+	lastPos := origin
 	active.Store(true)
 	if !r.movementOnly {
 		_ = c.WritePacket(&packet.CommandRequest{CommandLine: "/rpg", CommandOrigin: protocol.CommandOrigin{Origin: protocol.CommandOriginPlayer, UUID: uuid.New()}})
@@ -440,13 +465,23 @@ wait:
 				_ = c.WritePacket(&packet.CommandRequest{CommandLine: "/rpg heal", CommandOrigin: protocol.CommandOrigin{Origin: protocol.CommandOriginPlayer, UUID: uuid.New()}})
 			}
 			n := result.Sent + 1
-			t := float64(n)
-			p := origin
-			p[0] += float32(0.75 * math.Sin(t/10+float64(i)/4))
-			p[2] += float32(0.60 * math.Sin(t/12+float64(i)/8))
+			input := packet.PlayerAuthInput{
+				Position: origin, Tick: uint64(n), InputData: flags,
+				InputMode: packet.InputModeMouse, PlayMode: packet.PlayModeScreen,
+				InteractionModel:  packet.InteractionModelCrosshair,
+				CameraOrientation: mgl32.Vec3{0, 0, 1},
+			}
+			if r.walk {
+				walkInput(&input, lastPos, i, teleport.Swap(false))
+				lastPos = input.Position
+			} else {
+				t := float64(n)
+				input.Position[0] += float32(0.75 * math.Sin(t/10+float64(i)/4))
+				input.Position[2] += float32(0.60 * math.Sin(t/12+float64(i)/8))
+			}
 			now := time.Now()
-			r.traces[i].sent(p, now)
-			err = c.WritePacket(&packet.PlayerAuthInput{Position: p, InputMode: packet.InputModeMouse, PlayMode: packet.PlayModeScreen, InteractionModel: packet.InteractionModelCrosshair, Tick: uint64(n), InputData: flags, CameraOrientation: mgl32.Vec3{0, 0, 1}})
+			r.traces[i].sent(input.Position, now)
+			err = c.WritePacket(&input)
 			if err == nil && !r.movementOnly && n%10 == 1 {
 				err = c.WritePacket(&packet.NetworkStackLatency{Timestamp: now.UnixNano()})
 			}
@@ -465,6 +500,7 @@ wait:
 	}
 	result.Echo = s.echo
 	result.Motion = s.motion
+	result.PeerReceive, result.PositionFix = s.peerReceive, s.fixes
 	result.Blocks = s.blocks
 	result.Pigs = s.pigs
 	result.arrows = s.arrows
@@ -651,6 +687,7 @@ func main() {
 	flag.IntVar(&r.count, "players", 100, "simultaneous local players (2–250)")
 	flag.DurationVar(&r.spawn, "spawn-timeout", 90*time.Second, "shared admission timeout")
 	flag.DurationVar(&r.joinInterval, "join-interval", 0, "time between consecutive login starts (default simultaneous)")
+	flag.BoolVar(&r.walk, "walk", false, "send ground walking controls and measure peer updates with -movement-only")
 	flag.BoolVar(&r.movementOnly, "movement-only", false, "omit RPG commands and client latency probes during movement")
 	flag.DurationVar(&r.play, "play", 60*time.Second, "time in active play")
 	flag.StringVar(&path, "output", "burst.json", "measurement report")
@@ -675,6 +712,10 @@ func main() {
 	}
 	if r.spawn <= 0 || r.joinInterval < 0 || r.joinInterval > (r.spawn-1)/time.Duration(r.count-1) {
 		fmt.Fprintln(os.Stderr, "all login starts must fit within the shared admission timeout")
+		os.Exit(2)
+	}
+	if r.walk && !r.movementOnly {
+		fmt.Fprintln(os.Stderr, "walk requires movement-only")
 		os.Exit(2)
 	}
 	if r.movementOnly && r.encounter {
@@ -885,6 +926,16 @@ func main() {
 	report["known_peer_before_actor_spawn"] = ordered
 	report["join_interval_ms"] = ms(r.joinInterval)
 	report["movement_only"] = r.movementOnly
+	if r.walk {
+		var arrivals []float64
+		fixes := 0
+		for _, p := range r.results {
+			arrivals = append(arrivals, p.PeerReceive...)
+			fixes += p.PositionFix
+		}
+		report["intervals_between_received_peer_changes_ms"] = stats(arrivals)
+		report["server_corrections"] = fixes
+	}
 	report["bedrock_protocol"] = protocol.CurrentProtocol
 	report["minimum_peer_motion_changes"] = minPeerMoves
 	report["roster_add_entries_seen"] = adds

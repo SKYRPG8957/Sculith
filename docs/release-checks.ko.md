@@ -75,6 +75,23 @@ Actions의 기본 설정과 후보 검수용 푸시에서는 Java 26.3 13명과 
 
 [로컬 재현 명령과 원본 틱 기록 검산](../tests/interop/bedrock/README.md#repeat-a-candidate-run)
 
+### Dragonfly와 Bedrock 이동 비교
+
+[비교 시험](../tests/interop/bedrock/README.md#repeat-a-candidate-run)에서 같은 프로토콜의
+100명이 평지에서 걷는다. 각 클라이언트가 반경 16의 초기 청크 797곳을 모두 받고
+지정된 상대의 이동을 확인해야 한다. 한 명이라도 입력률이나 위치 일치율이 95%에
+못 미치면 해당 회차를 무효로 기록한다.
+
+`MOVEMENT_PAIR`의 수치는 Dragonfly 측정값에서 Sculith 측정값을 뺀 시간이다.
+양수면 Sculith가 빠르다. 틱 사이에 처리한 걷기 입력 시간은 다음 틱에 합산한다.
+Dragonfly 계측은 별도 세션에서 처리한 입력 시간을 포함하지 않는다. 입력부터 상대가
+위치를 받기까지의 시간과 수신 간격을 함께 확인한다. 실제 앱 FPS는 따로 측정한다.
+
+`--require-lead`로 실행하면 최소 3회 모두 20 TPS와 50ms 기준을 만족하고,
+최악 연속 100틱 처리 P95, 상대 이동 지연 P95, 수신 간격 P95가 매번 더 낮으며
+위치 보정 횟수도 더 많지 않아야 통과한다. 동률이나 일부 성공은 우세로 기록하지 않는다.
+기본 검수에서는 `MOVEMENT_SERIES`로 이 판정을 별도 표시한다.
+
 ### 성능 결과를 읽는 법
 
 * `MIXED_INVALID`에 기록된 인원과 수신 수, 실패 항목부터 확인한다. 해당 시도의
@@ -123,3 +140,32 @@ Actions의 기본 설정과 후보 검수용 푸시에서는 Java 26.3 13명과 
 
 각 항목에는 커밋, 앱 버전, 기기·그래픽 설정, 팩과 플러그인, 시각, 근거 파일을 남긴다.
 미검증 항목이나 재현되는 데이터 손실·접속 종료가 있으면 출시 판단에 명시한다.
+
+### 느린 틱 추적
+
+같은 서버에서 한 번에 한 항목만 바꾸고 동일한 봇 경로와 월드 복사본으로 재실행한다.
+서버를 시작하기 전에 [틱 프로파일](compatibility.md)에 쓰는 환경 변수를 설정한다.
+
+```sh
+export SCULITH_BENCH_TICK_PHASES=1
+export SCULITH_BENCH_TICK_PHASES_OUTPUT=ticks.tsv
+export SCULITH_BENCH_PLAYER_PHASES_OUTPUT=players.tsv
+export SCULITH_BENCH_PRELUDE_PHASES_OUTPUT=prelude.tsv
+export RUST_LOG=info,sculith::benchmark=trace
+```
+
+서버 콘솔 출력을 `server.log`로 저장하고 서버를 정상 종료한다.
+`WORLD`에는 측정 월드 UUID, `START_NS`에는 부하 측정 시작 시각을 유닉스 나노초로 넣는다.
+
+```sh
+python3 tests/interop/tick_costs.py --ticks ticks.tsv --log server.log \
+  --player-phases players.tsv --prelude-phases prelude.tsv \
+  --world "$WORLD" --start-ns "$START_NS" --seconds 60 --players 100 \
+  --csv phase-costs.csv
+```
+
+`metrics`의 최악 연속 100틱을 `worst_window`에서 구간별로 분해한다. `above_50_ms`는
+50ms를 초과한 틱만 모은 값이다. 각 단계에서 경과한 시간에는 대기 시간도 포함된다.
+에디션별 입력과 청크 경계 통과 시간은 `packet_input` 안에서 측정한 값이므로
+`nested_packet_input`을 더하면 중복된다. 구간별 P95의 합으로 전체 P95를 계산할 수 없다.
+프로파일이 누락되거나 다른 회차와 섞이면 해당 분석을 중단한다.

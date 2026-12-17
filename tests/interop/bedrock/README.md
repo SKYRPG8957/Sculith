@@ -421,6 +421,14 @@ viewer who saw the fewest. The latency samples require a matching input
 position. Check `minimum_matched_peer_inputs_percent` before comparing
 latencies, since position corrections can reduce the sample set.
 
+The comparison adds `-walk` to `-movement-only`. Each player starts at its
+negotiated spawn and sends a 20 Hz walking path, including per-step delta,
+heading, forward movement, vertical collision and teleport acknowledgements.
+`peer_input_to_visible_motion` measures time from sending the input to another
+client reading that position. `intervals_between_received_peer_changes_ms`
+counts consecutive position changes at the receiving client, including
+positions that did not match an input. Neither metric measures rendered FPS.
+
 To repeat the comparison on a Linux host, run the following from the repository
 root with a fresh output path. The two servers run one at a time, in alternating
 order. Each uses its flat generator, view distance 16, simulation distance 6
@@ -442,3 +450,20 @@ The two engines divide network and simulation work differently. Compare the
 tick completion rate together with movement delivery, input rate and maximum
 gap. This test covers Bedrock movement only. Use the separate mixed series
 for Java, plugins and command blocks.
+
+A valid pair needs all 100 viewers to survive, see their designated peer
+and receive all 797 initial chunk positions in the radius-16 disk. Minimum
+input and matching rates must each reach 95%. `MOVEMENT_PAIR` shows
+Dragonfly minus Sculith in milliseconds. Positive values favor Sculith.
+Use `--require-lead` to fail unless every pair in a series of at least three
+meets the Sculith 20 TPS and 50 ms budgets, has fewer milliseconds in all
+three columns (worst rolling 100-tick P95, input P95, receipt-interval P95)
+and has no more prediction corrections than Dragonfly. Equal values are ties.
+`MOVEMENT_SERIES` never reports a lead for missing pairs or shorter series.
+
+Sculith charges movement processed between ticks to the next tick's work
+budget. The optional `movement` line precedes the corresponding `world`
+line in the profile and gives the world, tick and additional nanoseconds.
+The completion clock and tick count are unchanged. Dragonfly's instrumented
+world tick excludes its independent network work. Use the delivery
+measurements and total CPU usage when interpreting those differences.
