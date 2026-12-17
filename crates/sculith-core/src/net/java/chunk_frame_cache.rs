@@ -1,6 +1,7 @@
 use std::sync::{Mutex, PoisonError};
 
 use bytes::Bytes;
+use rustc_hash::FxHashMap;
 use sculith_data::packet::{CURRENT_MC_VERSION, LOWEST_SUPPORTED_MC_VERSION};
 use sculith_protocol::{
     CompressionLevel, CompressionThreshold, PacketEncodeError, codec::var_int::VarInt,
@@ -26,10 +27,17 @@ struct FrameKey {
     compression: (CompressionThreshold, CompressionLevel),
 }
 
+// The common one-byte packet id and two i32 coordinates vary even
+// when the remaining terrain and lighting are identical. This split
+// is only a storage optimization: both slices must match exactly.
+const PREFIX: usize = 9;
+const MAX_VARIANTS: usize = 128;
+
 struct FrameEntry {
     key: FrameKey,
-    packet: Box<[u8]>,
-    frame: Bytes,
+    tail: Box<[u8]>,
+    variants: FxHashMap<[u8; PREFIX], Bytes>,
+    bytes: usize,
 }
 
 struct FrameCache {
@@ -46,33 +54,76 @@ impl FrameCache {
     }
 
     fn get(&mut self, key: FrameKey, packet: &[u8]) -> Option<Bytes> {
-        let index = self
+        let (prefix, tail) = packet.split_first_chunk::<PREFIX>()?;
+        let (index, frame) = self
             .entries
             .iter()
-            .rposition(|entry| entry.key == key && entry.packet.as_ref() == packet)?;
+            .enumerate()
+            .rev()
+            .find_map(|(i, entry)| {
+                if entry.key != key {
+                    return None;
+                }
+                let frame = entry.variants.get(prefix)?;
+                (entry.tail.as_ref() == tail).then(|| (i, frame.clone()))
+            })?;
         let entry = self.entries.remove(index);
-        let frame = entry.frame.clone();
         self.entries.push(entry);
         Some(frame)
     }
 
     fn insert(&mut self, key: FrameKey, packet: &[u8], frame: &[u8]) {
-        let bytes = packet.len() + frame.len();
-        if bytes > SHARD_BYTES || self.get(key, packet).is_some() {
+        let Some((prefix, tail)) = packet.split_first_chunk::<PREFIX>() else {
+            return;
+        };
+        let added = PREFIX + frame.len();
+        if tail.len() + added > SHARD_BYTES || self.get(key, packet).is_some() {
             return;
         }
-        while self.bytes + bytes > SHARD_BYTES || self.entries.len() >= SHARD_ENTRIES {
-            let oldest = self.entries.remove(0);
-            self.bytes -= oldest.packet.len() + oldest.frame.len();
+        let mut entry = if let Some(index) = self.entries.iter().rposition(|e| {
+            e.key == key
+                && e.variants.len() < MAX_VARIANTS
+                && e.bytes + added <= SHARD_BYTES
+                && e.tail.as_ref() == tail
+        }) {
+            let existing = self.entries.remove(index);
+            self.bytes -= existing.bytes;
+            existing
+        } else {
+            FrameEntry {
+                key,
+                // Avoid pinning a larger plugin-owned allocation.
+                tail: tail.into(),
+                variants: FxHashMap::default(),
+                bytes: tail.len(),
+            }
+        };
+        entry
+            .variants
+            .insert(*prefix, Bytes::copy_from_slice(frame));
+        entry.bytes += added;
+        while self.bytes + entry.bytes > SHARD_BYTES || self.entries.len() >= SHARD_ENTRIES {
+            self.bytes -= self.entries.remove(0).bytes;
         }
-        self.entries.push(FrameEntry {
-            key,
-            // Copy the slice so a plugin's Bytes cannot pin a larger allocation.
-            packet: packet.into(),
-            frame: Bytes::copy_from_slice(frame),
-        });
-        self.bytes += bytes;
+        self.bytes += entry.bytes;
+        self.entries.push(entry);
     }
+}
+
+fn frame_key(
+    packet: &[u8],
+    compression: (CompressionThreshold, CompressionLevel),
+) -> (FrameKey, usize) {
+    let digest = xxh64(&packet[PREFIX..], 0);
+    // Spread different positions over the shards even for uniform terrain.
+    let shard = (xxh64(&packet[..PREFIX], digest) % SHARDS as u64) as usize;
+    (
+        FrameKey {
+            digest,
+            compression,
+        },
+        shard,
+    )
 }
 
 pub(super) fn frame_packet<W: AsyncWrite + Unpin>(
@@ -91,12 +142,8 @@ pub(super) fn frame_packet<W: AsyncWrite + Unpin>(
         return writer.frame_packet(packet, out);
     }
 
-    let digest = xxh64(packet, 0);
-    let key = FrameKey {
-        digest,
-        compression,
-    };
-    let shard = &TERRAIN_FRAMES[(digest % SHARDS as u64) as usize];
+    let (key, index) = frame_key(packet, compression);
+    let shard = &TERRAIN_FRAMES[index];
     let cached = shard
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -161,6 +208,76 @@ mod tests {
     }
 
     #[test]
+    fn shared_terrain_keeps_distinct_frames_for_each_column_and_edit()
+    -> Result<(), PacketEncodeError> {
+        let compression = (256, 4);
+        let mut cache = FrameCache::new();
+        let mut writer = TCPNetworkEncoder::new(tokio::io::sink());
+        writer.set_compression(compression);
+        let mut packet = Vec::new();
+        VarInt(CChunkData::to_id(CURRENT_MC_VERSION))
+            .encode(&mut packet)
+            .map_err(|err| PacketEncodeError::Message(err.to_string()))?;
+        packet.resize(52 * 1024, 0xff);
+        let offset = packet.len() - 1;
+        let mut expected = Vec::new();
+        // Deliberately reuse the same digest for an edit at the same coordinates.
+        let key = FrameKey {
+            digest: 77,
+            compression,
+        };
+        for (x, last) in [(-32i32, 0xff), (7, 0xff), (-32, 0x7f)] {
+            packet[1..5].copy_from_slice(&x.to_be_bytes());
+            packet[offset] = last;
+            let data = Bytes::copy_from_slice(&packet);
+            assert!(cache.get(key, &data).is_none());
+            let mut frame = Vec::new();
+            writer.frame_packet(&data, &mut frame)?;
+            cache.insert(key, &data, &frame);
+            expected.push((data, frame));
+        }
+        assert_eq!(cache.entries.len(), 2);
+        let retained = 2 * (packet.len() - PREFIX)
+            + expected
+                .iter()
+                .map(|(_, frame)| PREFIX + frame.len())
+                .sum::<usize>();
+        assert_eq!(cache.bytes, retained);
+        for (data, frame) in expected.iter().rev().cycle().take(12) {
+            assert_eq!(cache.get(key, data).as_deref(), Some(frame.as_slice()));
+            cache.insert(key, data, frame);
+        }
+        assert_eq!(cache.bytes, retained);
+        Ok(())
+    }
+
+    #[test]
+    fn shared_columns_bound_groups_and_evict_old_positions() {
+        let mut cache = FrameCache::new();
+        let mut packet = vec![0; MIN_CHUNK_BYTES];
+        let key = FrameKey {
+            digest: 5,
+            compression: (256, 4),
+        };
+        for n in 0..=MAX_VARIANTS * SHARD_ENTRIES {
+            let coord = n.to_be_bytes();
+            packet[..coord.len()].copy_from_slice(&coord);
+            cache.insert(key, &packet, &coord);
+        }
+        assert_eq!(cache.entries.len(), SHARD_ENTRIES);
+        assert!(
+            cache
+                .entries
+                .iter()
+                .all(|entry| entry.variants.len() <= MAX_VARIANTS)
+        );
+        assert!(cache.bytes <= SHARD_BYTES);
+        assert!(cache.get(key, &packet).is_some());
+        packet.fill(0);
+        assert!(cache.get(key, &packet).is_none());
+    }
+
+    #[test]
     fn cached_terrain_preserves_wire_bytes_on_another_writer() -> Result<(), PacketEncodeError> {
         let mut packet = Vec::new();
         VarInt(CChunkData::to_id(CURRENT_MC_VERSION))
@@ -181,12 +298,8 @@ mod tests {
                 frame_packet(&mut writer, &packet, &mut out, compression)?;
                 assert_eq!(out, expected);
             }
-            let digest = xxh64(&packet, 0);
-            let key = FrameKey {
-                digest,
-                compression,
-            };
-            let cached = TERRAIN_FRAMES[(digest % SHARDS as u64) as usize]
+            let (key, shard) = frame_key(&packet, compression);
+            let cached = TERRAIN_FRAMES[shard]
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .get(key, &packet);
