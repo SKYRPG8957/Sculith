@@ -97,6 +97,36 @@ class MixedSeriesTests(unittest.TestCase):
                 with patch.dict(record, {field: value}), self.assertRaises(ValueError):
                     validate(None, "base", False, hashes)
 
+    def test_cleanup_diagnostics_keep_late_replies_separate_from_in_play_verification(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "hold.json"
+            earlier = b"Killed 2048 entities\n"
+            path.write_text(json.dumps({"arrow_wave": {
+                "world": "arena", "error": "missing response", "hold_counts": [2048] * 6,
+                "cleanup": {"start_unix_ns": 2000, "log_offset": len(earlier),
+                            "wait_ms": 8000, "play_ended": False},
+            }}))
+            path.with_suffix(".server.log").write_bytes(earlier + b"Killed 1024 entities\n")
+            path.with_suffix(".ticks.tsv").write_text(
+                "meta\t1\t1000\t0\t16\n"
+                "world\tarena\t1\t800\t900\t0\t0\t0\t0\t100\t1024\t0\n"
+                "world\tother\t2\t950\t995\t0\t0\t0\t0\t100\t2048\t0\n"
+                "world\tarena\t2\t980\t1050\t0\t0\t0\t0\t100\t900\t0\n"
+                "world\tarena\t3\t1100\t1200\t0\t0\t0\t0\t100\t0\t0\n"
+            )
+            detail = failure_detail(path)
+            self.assertEqual(detail["wave_error"], "missing response")
+            self.assertEqual(detail["cleanup"]["hold_counts"], [2048] * 6)
+            self.assertEqual(detail["cleanup"]["logged_kills"], [1024])
+            self.assertEqual(detail["cleanup"]["entities_before"], 1024)
+            self.assertEqual(detail["cleanup"]["entities_after"], 0)
+            path.with_suffix(".ticks.tsv").write_text("meta\t1\t1000\t1\t16\n")
+            path.with_suffix(".server.log").unlink()
+            partial = failure_detail(path)["cleanup"]
+            self.assertNotIn("entities_before", partial)
+            self.assertNotIn("logged_kills", partial)
+            self.assertEqual(partial["wait_ms"], 8000)
+
     def test_invalid_workload_preserves_client_and_server_errors(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "wave.json"

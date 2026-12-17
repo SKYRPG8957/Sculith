@@ -73,6 +73,12 @@ Actions의 기본 설정과 후보 검수용 푸시에서는 Java 26.3 13명과 
 * `MIXED_INVALID`는 측정 실패다. 인원 이탈, 화살 불일치, 기록 누락 등을 확인하고
   기존 결과를 보존한다. 평균이나 가장 빠른 회차로 실패를 덮지 않는다.
 
+화살 제거 응답이 누락되면 `MIXED_INVALID.cleanup`에서 `hold_counts`와 `logged_kills`를
+먼저 대조한다. 전자는 유지 중 태그로 센 화살 수이고 후자는 제거 명령 이후 최종 로그에
+남은 처리 건수다. `wait_ms`와 `play_ended`로 응답을 기다리는 중에 시험이 끝났는지 확인한다.
+`entities_before`와 `entities_after`는 명령 전후로 완전히 끝난 틱의 월드 전체 엔티티 수다.
+명령 전송 시각과 겹친 틱은 제외한다. 종료 후 찾은 응답은 원인 분석에만 사용한다.
+
 [로컬 재현 명령과 원본 틱 기록 검산](../tests/interop/bedrock/README.md#repeat-a-candidate-run)
 
 ### Dragonfly와 Bedrock 이동 비교

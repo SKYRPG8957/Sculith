@@ -189,8 +189,17 @@ class ArrowWave:
                 self.report["live_arrow_count"] = self.entity_count(feed, self.tag, 2 * self.size)
                 if hold_seconds:
                     self.hold(feed, hold_seconds)
-                self.command(f"kill {self.selector(self.tag)}")
-                self.expect(feed, rf"Killed {2 * self.size} entities\b")
+                # Record the boundary before writing to stdin. A late reply can
+                # explain a failed trial, but cannot satisfy the in-play check.
+                cleanup = {"log_offset": feed.seek(0, os.SEEK_END), "start_unix_ns": time.time_ns()}
+                self.report["cleanup"] = cleanup
+                started = time.monotonic()
+                try:
+                    self.command(f"kill {self.selector(self.tag)}")
+                    self.expect(feed, rf"Killed {2 * self.size} entities\b")
+                finally:
+                    cleanup.update(wait_ms=round((time.monotonic() - started) * 1000, 3),
+                                   play_ended=self.finished.is_set(), server_exit=self.server.poll())
                 if int(successes) != self.size or self.report["success_count"] != self.size:
                     raise RuntimeError(f"The arrow wave should have succeeded {self.size} times")
                 if players != expected_players or self.report["coordinated"]:

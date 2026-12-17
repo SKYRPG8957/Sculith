@@ -103,6 +103,30 @@ def emit(label, row):
     print(label, json.dumps(row, separators=(",", ":"), allow_nan=False), flush=True)
 
 
+def cleanup_detail(path, wave):
+    """Correlate the failed command with the final log and this world's ticks."""
+    if not wave.get("cleanup"):
+        return None
+    detail = dict(wave["cleanup"], hold_counts=wave.get("hold_counts"))
+    try:
+        with path.with_suffix(".server.log").open("rb") as log:
+            log.seek(detail["log_offset"])
+            detail["logged_kills"] = [int(n) for n in re.findall(rb"Killed (\d+) entities\b", log.read())]
+    except (OSError, ValueError, KeyError):
+        pass
+    try:
+        ticks = read_world(path.with_suffix(".ticks.tsv"), wave["world"])
+        start = detail["start_unix_ns"]
+        # Exclude the tick overlapping the command. These are total entity
+        # counts, not a substitute for a successful tagged arrow selector.
+        detail["entities_before"] = next((t.entities for t in reversed(ticks) if t.end_ns <= start), None)
+        detail["entities_after"] = next((t.entities for t in ticks if t.start_ns >= start), None)
+        detail["min_entities_after"] = min((t.entities for t in ticks if t.start_ns >= start), default=None)
+    except (OSError, ValueError, KeyError):
+        pass
+    return detail
+
+
 def failure_detail(path):
     """Keep the reason visible even when the full JSON is larger than the log tail."""
     try:
@@ -118,6 +142,7 @@ def failure_detail(path):
         "failed_checks": [key for key, ok in record.get("checks", {}).items() if not ok],
         "world_error": record.get("shared_world_error"),
         "wave_error": wave.get("error"),
+        "cleanup": cleanup_detail(path, wave),
         "server_content": record.get("server_content"),
         "bedrock_alive": record.get("survived"),
         "bedrock_inputs_percent": record.get("minimum_input_rate_percent"),
