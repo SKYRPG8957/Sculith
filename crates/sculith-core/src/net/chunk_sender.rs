@@ -31,6 +31,7 @@ use crate::net::{ClientPlatform, java::JavaClient};
 const MIN_CHUNKS_PER_TICK: f32 = 0.01;
 const MAX_CHUNKS_PER_TICK: f32 = 64.0;
 const INITIAL_CHUNKS_PER_TICK: f32 = 9.0;
+const BEDROCK_SPAWN_COLUMNS: usize = 5;
 const MAX_CONCURRENT_BATCHES: u16 = 10;
 /// Encode attempts per chunk before a Bedrock dispatch is given up on.
 const MAX_ENCODE_ATTEMPTS: u8 = 3;
@@ -375,6 +376,24 @@ impl ChunkSender {
         self.sent_chunks
             .len()
             .saturating_sub(self.awaiting_delivery.len())
+    }
+
+    pub(crate) fn missing_spawn_columns(&self) -> usize {
+        BEDROCK_SPAWN_COLUMNS.saturating_sub(self.ready_chunks_count())
+    }
+
+    /// Let a joining viewer reach `PlayerSpawn` in one round when the terrain
+    /// is already loaded. The sender quota and transport credit still apply.
+    pub(crate) fn bedrock_batch_limit(&self, viewers: usize, spawned: bool) -> usize {
+        if self.has_pending_bedrock_delivery() {
+            return 0;
+        }
+        let share = (256 / viewers.max(1)).max(1);
+        if spawned {
+            share
+        } else {
+            share.max(self.missing_spawn_columns())
+        }
     }
 
     /// Keep at most one round of terrain work pending for this Bedrock viewer.
@@ -1543,6 +1562,53 @@ mod tests {
         first.enqueue_chunk(position);
         assert!(first.is_chunk_ready(&position));
         assert!(second.is_chunk_ready(&position));
+    }
+
+    #[test]
+    fn busy_bedrock_join_batches_only_the_remaining_spawn_columns() -> Result<(), &'static str> {
+        let mut sender = ChunkSender::new();
+        let center = Vector2::new(0, 0);
+        let view = Cylindrical::new(center, NonZero::new(5).ok_or("invalid view")?);
+        for x in -1..=1 {
+            for z in -1..=1 {
+                sender.enqueue_chunk(Vector2::new(x, z));
+            }
+        }
+        let prepare = |sender: &mut ChunkSender| {
+            sender.prepare_batch_with(
+                center,
+                view,
+                7,
+                JavaMinecraftVersion::V_1_20_2,
+                sender.bedrock_batch_limit(1500, false),
+                |pos| crate::world::chunker::bedrock_column_in_view(view, pos),
+                |pos| Some(ChunkData::empty_sync(pos.x, pos.y)),
+            )
+        };
+        assert_eq!(sender.bedrock_batch_limit(1500, true), 1);
+        assert_eq!(sender.bedrock_batch_limit(16, false), 16);
+        let batch = prepare(&mut sender).ok_or("missing initial terrain")?;
+        let sent = sender.commit_bedrock_batch(&batch, 7);
+        assert_eq!(sent.len(), 5);
+        assert_eq!(sender.missing_spawn_columns(), 5);
+        assert!(prepare(&mut sender).is_none());
+        let mut tokens: Vec<_> = sent
+            .iter()
+            .map(|c| (c.position, c.delivery_token))
+            .collect();
+        let (pos, token) = tokens.pop().ok_or("missing column")?;
+        sender.mark_delivered(&tokens);
+        assert_eq!(sender.bedrock_batch_limit(1500, false), 0);
+        sender.fail_delivery(&[(pos, token, DeliveryFailure::Deferred)]);
+        assert_eq!(sender.missing_spawn_columns(), 1);
+        let retry = prepare(&mut sender).ok_or("missing retry")?;
+        let sent = sender.commit_bedrock_batch(&retry, 7);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].position, pos);
+        sender.mark_delivered(&[(pos, sent[0].delivery_token)]);
+        assert_eq!(sender.missing_spawn_columns(), 0);
+        assert_eq!(sender.bedrock_batch_limit(1500, false), 1);
+        Ok(())
     }
 
     #[test]

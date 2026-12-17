@@ -198,12 +198,10 @@ impl Player {
 
         let player_chunk = self.get_entity().chunk_pos.load();
         let epoch = self.chunk_send_epoch.load(Relaxed);
-        // Share terrain work with the other viewers and allow only one round in flight.
-        let max_chunks = if sender.has_pending_bedrock_delivery() {
-            0
-        } else {
-            (256usize / world.players.load().len().max(1)).max(1)
-        };
+        let max_chunks = sender.bedrock_batch_limit(
+            world.players.load().len(),
+            self.bedrock_spawned.load(Acquire),
+        );
         let preparing = terrain_trace_start();
         let batch = if regional.is_some() {
             sender.prepare_regional_bedrock_batch(

@@ -4219,7 +4219,7 @@ impl Player {
         let Ok(sender) = self.chunk_sender.try_lock() else {
             return;
         };
-        if sender.ready_chunks_count() <= 4 || self.bedrock_spawned.load(Ordering::Relaxed) {
+        if sender.missing_spawn_columns() != 0 || self.bedrock_spawned.load(Ordering::Relaxed) {
             return;
         }
         if !bedrock_client.try_ack_dimension_change(self.entity_id()) {
