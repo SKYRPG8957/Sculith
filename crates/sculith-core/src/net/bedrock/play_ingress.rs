@@ -284,7 +284,9 @@ impl BedrockClient {
             return;
         };
         // A completed walk used one of this step's packet slots.
-        let budget = budget.saturating_sub(self.activity.walks_between_ticks.swap(0, Relaxed));
+        let budget = budget.saturating_sub(usize::from(
+            self.activity.walk_between_ticks.swap(false, Relaxed),
+        ));
         if head.is_none() && self.activity.inbound_queue.is_empty() {
             return;
         }
@@ -554,6 +556,7 @@ impl BedrockClient {
             return;
         };
         if head.is_some()
+            || self.activity.walk_between_ticks.load(Relaxed)
             || self.is_closed()
             || !self.is_current_protocol()
             || server.plugin_manager.has_handlers::<PacketReceivedEvent>()
@@ -599,7 +602,7 @@ impl BedrockClient {
         // handler even when viewers overlap or a level step reports zero Y
         // velocity. VerticalCollision alone never establishes ground contact.
         self.apply_player_auth_input(player, step.input, server, &mut None, Some(extent));
-        self.activity.walks_between_ticks.fetch_add(1, Relaxed);
+        self.activity.walk_between_ticks.store(true, Relaxed);
         *head = None;
     }
 
@@ -3056,6 +3059,8 @@ pub(super) mod tests {
         assert_eq!(entity.pos.load().x, 8.5);
         assert_eq!(client.input_tick.load(Relaxed), 1);
         assert!(client.has_waiting_input());
+        service();
+        assert_eq!(entity.pos.load().x, 8.5);
         client.drain_world_input(&player, None, Some(&world), 1);
         assert_eq!(entity.pos.load().x, 8.5);
         assert!(client.has_waiting_input());

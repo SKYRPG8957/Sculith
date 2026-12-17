@@ -37,12 +37,14 @@ use super::{
 pub struct MovementWake {
     ticker: OnceLock<Thread>,
     requested: AtomicBool,
+    defer_to_tick: AtomicBool,
     elapsed_ns: AtomicU64,
 }
 
 impl MovementWake {
     pub(crate) fn request(&self) {
-        if !self.requested.swap(true, AcqRel)
+        if !self.defer_to_tick.load(Relaxed)
+            && !self.requested.swap(true, AcqRel)
             && let Some(ticker) = self.ticker.get()
         {
             ticker.unpark();
@@ -51,15 +53,23 @@ impl MovementWake {
 
     pub(crate) fn pending_on_ticker(&self) -> bool {
         self.ticker.get_or_init(thread::current);
-        self.requested.load(Acquire)
+        self.requested.load(Acquire) && !self.defer_to_tick.load(Relaxed)
     }
 
     pub(crate) fn acknowledge(&self) {
         self.requested.store(false, Release);
     }
 
-    pub(super) fn take_elapsed(&self) -> u64 {
-        self.elapsed_ns.swap(0, Relaxed)
+    // Reserve headroom for variation in world and region work. When busy,
+    // stop requesting extra jobs. Input remains queued for the normal tick.
+    pub(super) fn finish_tick(&self, body: std::time::Duration, budget_ns: i64) -> u64 {
+        let movement = self.elapsed_ns.swap(0, Relaxed);
+        let work = body.as_nanos() + u128::from(movement);
+        self.defer_to_tick.store(
+            work * 2 >= u128::try_from(budget_ns).unwrap_or_default(),
+            Relaxed,
+        );
+        movement
     }
 }
 
@@ -866,6 +876,25 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn busy_ticks_defer_new_wakes_and_charge_queued_walks_once() {
+        use std::time::Duration;
+
+        let wake = MovementWake::default();
+        wake.elapsed_ns.store(6_000_000, Relaxed);
+        assert_eq!(
+            wake.finish_tick(Duration::from_millis(19), 50_000_000),
+            6_000_000
+        );
+        wake.request();
+        assert!(!wake.pending_on_ticker());
+        assert_eq!(wake.finish_tick(Duration::from_millis(15), 50_000_000), 0);
+        assert!(!wake.pending_on_ticker());
+        wake.request();
+        assert!(wake.pending_on_ticker());
+    }
+
     use crate::net::bedrock::play_input_session;
     use sculith_util::math::vector3::Vector3;
     use std::time::{Duration, Instant};

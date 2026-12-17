@@ -45,8 +45,8 @@ impl WorldClock {
         self.time_sync_due()
     }
 
-    // A network wake cannot advance the game clock. Limit it to three
-    // opportunities between normal steps, leaving a margin for the next one.
+    // Coalesce wakeups while the world has spare time. Reserve the last
+    // interval for the next simulation step. Never advance the game clock.
     fn movement_window(&self, now: Instant, period: Duration) -> Option<(Instant, Instant)> {
         if period < Duration::from_millis(5) {
             return None;
@@ -70,7 +70,7 @@ impl WorldClock {
         let ownership = world.try_simulation()?;
         let regions = world.region_activity.clone().try_write_owned().ok()?;
         world.movement_wake.acknowledge();
-        self.next_movement = now + period / 4;
+        self.next_movement = now + period / 10;
         let world = world.clone();
         jobs.spawn(server, move |server| {
             let _world = ownership;
@@ -250,7 +250,7 @@ impl WorldScheduler {
                     continue;
                 };
                 world.movement_wake.acknowledge();
-                clock.next_movement = now + period / 4;
+                clock.next_movement = now + period / 10;
                 let deadline = TickDeadline {
                     at: clock.next_tick,
                     period,
@@ -343,13 +343,13 @@ mod tests {
         let mut clock = WorldClock::new(start);
         assert_eq!(clock.movement_window(start, period), None);
         assert!(!clock.advance(start, period));
-        clock.next_movement = start + period / 4;
+        clock.next_movement = start + period / 10;
         let limit = start + Duration::from_millis(45);
-        for i in 1..=3 {
-            let at = start + period / 4 * i;
+        for i in 1..=8 {
+            let at = start + period / 10 * i;
             assert_eq!(clock.movement_window(start, period), Some((at, limit)));
             assert_eq!(clock.movement_window(limit, period), None);
-            clock.next_movement = at + period / 4;
+            clock.next_movement = at + period / 10;
         }
         assert_eq!(clock.movement_window(start, period), None);
         assert_eq!(clock.next_tick, start + period);

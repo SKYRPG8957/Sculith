@@ -2519,6 +2519,10 @@ impl World {
         }
 
         let total_elapsed = start.elapsed();
+        let movement_ns = self.movement_wake.finish_tick(
+            total_elapsed,
+            server.tick_rate_manager.nanoseconds_per_tick(),
+        );
         if let (Some(profile), Some(tracker)) = (profile, tracker_phases) {
             let prelude_phases = (|| {
                 let navigation_done = navigation_done?;
@@ -2573,7 +2577,7 @@ impl World {
             profile.record_world(tick_phases::WorldTick {
                 world: self.uuid,
                 tick: self.command_block_tick(),
-                movement_ns: self.movement_wake.take_elapsed(),
+                movement_ns,
                 start,
                 end: start + total_elapsed,
                 prelude: t_chunks.duration_since(start),
@@ -2586,6 +2590,8 @@ impl World {
                 coordinated,
             });
         }
+        let total_elapsed =
+            total_elapsed.saturating_add(std::time::Duration::from_nanos(movement_ns));
         if tracing::enabled!(target: "sculith::benchmark", tracing::Level::TRACE) {
             let nanos = |duration: std::time::Duration| {
                 u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX)
