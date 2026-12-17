@@ -283,10 +283,10 @@ impl BedrockClient {
         let Ok(mut head) = self.activity.inbound_head.try_lock() else {
             return;
         };
-        // A completed walk used one of this step's packet slots.
-        let budget = budget.saturating_sub(usize::from(
-            self.activity.walk_between_ticks.swap(false, Relaxed),
-        ));
+        // Charge both the probe reply and the step to this world's input budget.
+        let early = usize::from(self.activity.walk_between_ticks.swap(false, Relaxed))
+            + usize::from(self.activity.probe_between_ticks.swap(false, Relaxed));
+        let budget = budget.saturating_sub(early);
         if head.is_none() && self.activity.inbound_queue.is_empty() {
             return;
         }
@@ -536,6 +536,30 @@ impl BedrockClient {
                 .is_ok_and(|head| head.is_some())
     }
 
+    fn waiting_packet<'a>(
+        &self,
+        head: &'a mut Option<QueuedPlayInput>,
+    ) -> Option<&'a QueuedPlayInput> {
+        // The region may already have decoded this packet without applying
+        // it. A continuation, however, has committed effects and must remain
+        // with its original consumer.
+        if let Some(queued) = head {
+            if queued.inspected_only
+                || queued
+                    .movement
+                    .as_ref()
+                    .is_some_and(|m| m.continuation.is_some())
+            {
+                return None;
+            }
+            Some(queued)
+        } else {
+            let queued = head.insert(self.activity.inbound_queue.pop()?.into());
+            queued.inspected_only = true;
+            Some(queued)
+        }
+    }
+
     pub(crate) fn try_waiting_step(
         &self,
         player: &Arc<Player>,
@@ -568,27 +592,23 @@ impl BedrockClient {
         {
             return;
         }
-        // The region may already have decoded this packet without applying
-        // it. A continuation, however, has committed effects and must remain
-        // with its original consumer.
-        let queued = if let Some(queued) = head.as_mut() {
-            if queued.inspected_only
-                || queued
-                    .movement
-                    .as_ref()
-                    .is_some_and(|m| m.continuation.is_some())
-            {
-                return;
-            }
-            queued
-        } else {
-            let Some(input) = self.activity.inbound_queue.pop() else {
+        let Some(mut queued) = self.waiting_packet(&mut head) else {
+            return;
+        };
+        // The server's periodic ping often returns just ahead of a walk.
+        // Service at most one reply in order. Never skip gameplay packets.
+        if queued.packet.id == NetworkStackLatency::PACKET_ID
+            && queued.epoch == self.world_input_epoch()
+            && !self.activity.probe_between_ticks.load(Relaxed)
+        {
+            self.handle_regional_reply(player, &queued.packet);
+            self.activity.probe_between_ticks.store(true, Relaxed);
+            *head = None;
+            let Some(next) = self.waiting_packet(&mut head) else {
                 return;
             };
-            let queued = head.insert(input.into());
-            queued.inspected_only = true;
-            queued
-        };
+            queued = next;
+        }
         if queued.arrival_motion
             || queued.epoch != self.world_input_epoch()
             || !Self::can_prepare_movement(&queued.packet)
@@ -3030,6 +3050,74 @@ pub(super) mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn latency_reply_does_not_delay_the_next_walk_or_expand_its_budget()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&directory).await;
+        seed_mining_input_region(&world, &player);
+        seed_walk_floor(&world, 7..=9);
+        let entity = player.get_entity();
+        let origin = player.bedrock_pos().to_f32_lossy();
+        entity.set_pos(player.feet_from_bedrock_pos(origin.to_f64()));
+        client.client_delta.store(Vector3::new(0.0, -0.08, 0.0));
+        let reply = || -> Result<(), Box<dyn std::error::Error>> {
+            let timestamp = client.next_latency_id.load(Relaxed);
+            client.send_latency_probe();
+            let mut payload = Vec::new();
+            NetworkStackLatency {
+                timestamp,
+                from_server: true,
+            }
+            .write(&mut payload)?;
+            client.enqueue_play_input(
+                &player,
+                RawPacket {
+                    id: NetworkStackLatency::PACKET_ID,
+                    payload: payload.into(),
+                },
+            );
+            Ok(())
+        };
+        let step = |x, tick| {
+            queue_auth_input(
+                &client,
+                &player,
+                Vector3::new(x, origin.y, origin.z),
+                tick,
+                0.0,
+                &[InputData::VerticalCollision, InputData::Up],
+            );
+        };
+        let service =
+            || world.process_waiting_steps(&server, Instant::now() + Duration::from_secs(1));
+
+        player.ping.store(0, Relaxed);
+        reply()?;
+        step(8.5, 1);
+        step(8.75, 2);
+        service();
+        assert!(player.ping.load(Relaxed) > 0);
+        assert_eq!(client.input_tick.load(Relaxed), 1);
+        assert_eq!(entity.pos.load().x, 8.5);
+        client.drain_world_input(&player, None, Some(&world), 2);
+        assert_eq!(client.input_tick.load(Relaxed), 1);
+        client.drain_world_input(&player, None, Some(&world), 1);
+        assert_eq!(client.input_tick.load(Relaxed), 2);
+
+        reply()?;
+        reply()?;
+        step(8.875, 3);
+        service();
+        service();
+        assert_eq!(client.input_tick.load(Relaxed), 2);
+        assert!(client.has_waiting_input());
+        client.drain_world_input(&player, None, Some(&world), 3);
+        assert_eq!(client.input_tick.load(Relaxed), 3);
+        assert!(!client.has_waiting_input());
+        Ok(())
     }
 
     #[tokio::test]
