@@ -340,7 +340,7 @@ impl RegionLayout {
 
 impl World {
     /// Called with the world and its regions idle. Process only a fresh,
-    /// same-chunk step per connection. Never run a second player or block tick.
+    /// short step on loaded terrain per connection. Never run a second player or block tick.
     pub(crate) fn process_waiting_steps(self: &Arc<Self>, server: &Arc<Server>, until: Instant) {
         let started = Instant::now();
         if started >= until

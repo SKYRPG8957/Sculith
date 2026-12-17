@@ -529,6 +529,11 @@ impl BedrockClient {
 
     pub(crate) fn has_waiting_input(&self) -> bool {
         !self.activity.inbound_queue.is_empty()
+            || self
+                .activity
+                .inbound_head
+                .try_lock()
+                .is_ok_and(|head| head.is_some())
     }
 
     pub(crate) fn try_waiting_step(
@@ -555,8 +560,7 @@ impl BedrockClient {
         let Ok(mut head) = self.activity.inbound_head.try_lock() else {
             return;
         };
-        if head.is_some()
-            || self.activity.walk_between_ticks.load(Relaxed)
+        if self.activity.walk_between_ticks.load(Relaxed)
             || self.is_closed()
             || !self.is_current_protocol()
             || server.plugin_manager.has_handlers::<PacketReceivedEvent>()
@@ -564,22 +568,36 @@ impl BedrockClient {
         {
             return;
         }
-        let Some(input) = self.activity.inbound_queue.pop() else {
-            return;
+        // The region may already have decoded this packet without applying
+        // it. A continuation, however, has committed effects and must remain
+        // with its original consumer.
+        let queued = if let Some(queued) = head.as_mut() {
+            if queued.inspected_only
+                || queued
+                    .movement
+                    .as_ref()
+                    .is_some_and(|m| m.continuation.is_some())
+            {
+                return;
+            }
+            queued
+        } else {
+            let Some(input) = self.activity.inbound_queue.pop() else {
+                return;
+            };
+            let queued = head.insert(input.into());
+            queued.inspected_only = true;
+            queued
         };
-        // Preserve the FIFO before inspecting the payload. A declined step must
-        // reach the ordinary regional/world path unchanged and exactly once.
-        let queued = head.insert(input.into());
-        queued.inspected_only = true;
         if queued.arrival_motion
             || queued.epoch != self.world_input_epoch()
             || !Self::can_prepare_movement(&queued.packet)
         {
             return;
         }
-        let Some(step) =
-            Self::prepare_movement(player, &queued.packet.payload, extent, &|pos| pos == chunk)
-        else {
+        let Some(step) = Self::prepare_movement(player, &queued.packet.payload, extent, &|pos| {
+            pos == chunk || player.world().level.is_chunk_loaded(&pos)
+        }) else {
             return;
         };
         let flags = &step.input.input_data;
@@ -3075,6 +3093,12 @@ pub(super) mod tests {
         // Accept the movement through the world path, without inventing a landing.
         client.client_delta.store(Vector3::default());
         step(8.875, 3, InputData::Left);
+        // A region may dequeue and decode the input just before the world
+        // claims its spare time. The pending head is still a valid input.
+        tick_region(&world, chunk, Instant::now() + TICK_PERIOD * 2);
+        assert_eq!(entity.pos.load().x, 8.75);
+        assert!(client.activity.inbound_queue.is_empty());
+        assert!(client.has_waiting_input());
         service();
         assert_eq!(entity.pos.load().x, 8.875);
         assert!(!entity.on_ground.load(Relaxed));
@@ -3099,6 +3123,51 @@ pub(super) mod tests {
         service();
         assert_eq!(entity.pos.load().x, 8.875);
         assert_eq!(client.input_tick.load(Relaxed), 3);
+        world.players.store(Arc::default());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn waiting_walk_can_cross_a_loaded_boundary_but_cannot_load_terrain()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let directory = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&directory).await;
+        let _ = seed_mining_input_region(&world, &player);
+        let entity = player.get_entity();
+        entity.set_pos(Vector3::new(15.875, 100.0, 8.5));
+        let at = player.bedrock_pos().to_f32_lossy();
+        entity.set_pos(player.feet_from_bedrock_pos(at.to_f64()));
+        world
+            .entity_tracker
+            .add_entity(&(player.clone() as Arc<dyn EntityBase>), &world);
+        let east = Vector2::new(1, 0);
+        world.level.loaded_chunks.remove(&east);
+        let step = |tick| {
+            queue_auth_input(
+                &client,
+                &player,
+                Vector3::new(16.125, at.y, at.z),
+                tick,
+                0.0,
+                &[InputData::VerticalCollision, InputData::Right],
+            );
+            world.process_waiting_steps(&server, Instant::now() + Duration::from_secs(1));
+        };
+        step(1);
+        assert_eq!(entity.pos.load().x, 15.875);
+        assert!(!world.level.is_chunk_loaded(&east));
+        client.begin_world_input_epoch();
+        client.drain_world_input(&player, None, Some(&world), 8);
+        world
+            .level
+            .loaded_chunks
+            .insert(east, sculith_world::chunk::ChunkData::empty_sync(1, 0));
+        seed_walk_floor(&world, 15..=16);
+        step(2);
+        assert_eq!(entity.pos.load().x, 16.125);
+        assert_eq!(entity.chunk_pos.load(), east);
+        assert_eq!(client.input_tick.load(Relaxed), 2);
+        assert!(!client.has_waiting_input());
         world.players.store(Arc::default());
         Ok(())
     }
