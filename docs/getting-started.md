@@ -97,6 +97,11 @@ Read `logs/nethernet.log` in the server folder. Each attempt has a `session` num
 | `login_accepted` or `player_registered` | The server records `spawn_queued` after queuing the first terrain and the spawn packet. If this takes a long time, check chunk preparation and the outgoing queue. |
 | `spawn_queued` | The client confirms world loading with `client_initialized`. If `timeout reason=idle` comes first, record the time between events in this session and the game version. |
 
+`timeout reason=idle` records the time since the last incoming batch (`idle_ms`) and the
+outgoing queue size (`queued_bytes`). Before the first spawn, check whether `ready_columns`
+reached five. `pending_columns` counts columns still being dispatched. `terrain=unavailable`
+means the server could not sample the terrain queue at disconnect.
+
 Share only the relevant session lines. The diagnostics omit addresses, names, credentials and packet contents.
 Keep the regular server log and `nethernet-key.der` private. Restarting or reaching 4 MiB rotates the log to
 `logs/nethernet.previous.log`. Only the previous file is kept. A `dropped` count indicates missed log lines.

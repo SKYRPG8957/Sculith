@@ -104,6 +104,11 @@ server-udp-ports=29132:19132
 | `login_accepted` 또는 `player_registered` | 첫 지형 전송이 진행되면 서버가 입장 패킷을 대기열에 넣고 `spawn_queued`를 기록합니다. 이 기록이 늦으면 청크 준비 시간과 전송 대기량을 확인하세요. |
 | `spawn_queued` | 클라이언트가 월드 로딩을 확인하면 `client_initialized`가 찍힙니다. 그 전에 `timeout reason=idle`이 나오면 같은 세션의 경과 시간과 게임 버전을 확인하세요. |
 
+`timeout reason=idle`에는 마지막 수신 후 지난 시간(`idle_ms`)과 송신 대기량(`queued_bytes`)이 기록됩니다.
+첫 스폰 전에는 송신 대기열에 넣은 청크 수(`ready_columns`)가 5개에 도달했는지 확인하세요.
+`pending_columns`는 송신 대기열에 넣기 위해 처리 중인 청크 수입니다. `terrain=unavailable`이면
+종료 시점에 지형 상태를 읽을 수 없었습니다.
+
 진단 파일은 IP, 도메인, 사용자 이름, 인증 정보, 패킷 본문을 기록하지 않습니다.
 문제를 공유할 때는 해당 세션의 줄만 전달하세요. 일반 서버 로그와 `nethernet-key.der`는 제외하세요.
 진단 파일은 재시작하거나 4 MiB에 도달하면 `logs/nethernet.previous.log`로 교체되며 직전 파일 하나를 보관합니다.

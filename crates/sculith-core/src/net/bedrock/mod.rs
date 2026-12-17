@@ -920,8 +920,14 @@ impl BedrockClient {
 
     async fn tick_connection(&self) -> bool {
         let seen = self.activity.last_seen.load();
-        if self.idle_timeout_reached(seen.elapsed()) && self.activity.last_seen.load() == seen {
-            self.session.stage("timeout reason=idle");
+        let idle = seen.elapsed();
+        if self.idle_timeout_reached(idle) && self.activity.last_seen.load() == seen {
+            let columns = self.player.load().as_deref().and_then(|player| {
+                let sender = player.chunk_sender.try_lock().ok()?;
+                Some((sender.ready_chunks_count(), sender.sent_chunks_count()))
+            });
+            self.session
+                .idle_timeout(idle, self.pending_bytes.load(Ordering::Acquire), columns);
             debug!("Bedrock client {} timed out", self.address);
             self.close().await;
             return false;

@@ -87,6 +87,24 @@ impl Diagnostics {
 }
 
 impl ConnectionLog {
+    pub(super) fn idle_timeout(
+        &self,
+        idle_ms: u128,
+        queued_bytes: usize,
+        columns: Option<(usize, usize)>,
+    ) {
+        if let Some((ready, sent)) = columns {
+            let pending = sent.saturating_sub(ready);
+            self.record(format_args!(
+                "timeout reason=idle idle_ms={idle_ms} queued_bytes={queued_bytes} ready_columns={ready} pending_columns={pending}"
+            ));
+        } else {
+            self.record(format_args!(
+                "timeout reason=idle idle_ms={idle_ms} queued_bytes={queued_bytes} terrain=unavailable"
+            ));
+        }
+    }
+
     /// Only fixed event names, enums and numeric transport metadata belong here.
     /// Dropping a record is preferable to blocking a WebRTC callback on disk I/O.
     pub(super) fn record(&self, event: fmt::Arguments<'_>) {
@@ -187,6 +205,14 @@ mod tests {
                 .map_err(io::Error::other)?
                 .ends_with(" session=2 accepted\n")
         );
+        two.idle_timeout(30_012, 4_321, Some((2, 5)));
+        assert!(rx.try_recv().map_err(io::Error::other)?.ends_with(
+            " session=2 timeout reason=idle idle_ms=30012 queued_bytes=4321 ready_columns=2 pending_columns=3\n"
+        ));
+        one.idle_timeout(10_050, 0, None);
+        assert!(rx.try_recv().map_err(io::Error::other)?.ends_with(
+            " session=1 timeout reason=idle idle_ms=10050 queued_bytes=0 terrain=unavailable\n"
+        ));
         Ok(())
     }
 

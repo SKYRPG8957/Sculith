@@ -162,6 +162,16 @@ impl NetherNetSession {
             .record(format_args!("network_settings protocol={value}"));
     }
 
+    pub(in crate::net::bedrock) fn idle_timeout(
+        &self,
+        idle: Duration,
+        queued_bytes: usize,
+        columns: Option<(usize, usize)>,
+    ) {
+        self.log
+            .idle_timeout(idle.as_millis(), queued_bytes, columns);
+    }
+
     pub(in crate::net::bedrock) fn disconnect(&self, reason: crate::net::DisconnectReason) {
         self.log
             .record(format_args!("disconnect reason={reason:?}"));
