@@ -106,6 +106,38 @@ impl<const DIM: usize> Indices<DIM> {
         }
     }
 
+    /// Pack the uniform Y planes directly. A word can straddle planes, but a
+    /// palette index never straddles words. Padding and unused slots stay zero.
+    fn pack_layers(layers: &[u8; DIM], bits: u8) -> Box<[i64]> {
+        let bits = usize::from(bits);
+        let per_word = 64 / bits;
+        let plane = DIM * DIM;
+        let mut output = vec![0i64; (DIM * plane).div_ceil(per_word)].into_boxed_slice();
+        // One low bit per slot, including the 64 one-bit indices case.
+        let ones = (u64::MAX >> (64 % bits)) / ((1u64 << bits) - 1);
+        for (y, &index) in layers.iter().enumerate() {
+            if index == 0 {
+                continue;
+            }
+            debug_assert!(usize::from(index) < (1 << bits));
+            let repeated = u64::from(index) * ones;
+            let mut offset = y * plane;
+            let end = offset + plane;
+            if plane.is_multiple_of(per_word) {
+                output[offset / per_word..end / per_word].fill(repeated as i64);
+                continue;
+            }
+            while offset < end {
+                let slot = offset % per_word;
+                let count = (per_word - slot).min(end - offset);
+                let low = u64::MAX >> (64 - count * bits);
+                output[offset / per_word] |= ((repeated & low) << (slot * bits)) as i64;
+                offset += count;
+            }
+        }
+        output
+    }
+
     fn flat(&self) -> std::borrow::Cow<'_, [u8]> {
         match self {
             Self::Grid(grid) => std::borrow::Cow::Borrowed(grid.as_flattened().as_flattened()),
@@ -446,8 +478,12 @@ impl<V: Hash + Eq + Copy + Default, const DIM: usize> PalettedContainer<V, DIM> 
                             })
                         })
                         .collect(),
-                    PaletteStorage::Indexed(indices) => indices
-                        .flat()
+                    PaletteStorage::Indexed(Indices::Layers(layers)) => {
+                        Indices::<DIM>::pack_layers(layers, bits_per_entry)
+                    }
+                    PaletteStorage::Indexed(Indices::Grid(grid)) => grid
+                        .as_flattened()
+                        .as_flattened()
                         .chunks(blocks_per_i64 as usize)
                         .map(|chunk| {
                             chunk.iter().enumerate().fold(0, |acc, (index, key_index)| {
@@ -1654,6 +1690,34 @@ mod tests {
         section[14] = BlockStateId::AIR;
         assert!(BlockPalette::from_layered_section(&section).is_none());
         Ok(())
+    }
+
+    #[test]
+    fn packed_planes_match_each_slot_including_partial_and_straddling_words() {
+        fn compare<const SIDE: usize>(bits: u8) {
+            let mask = (1usize << bits) - 1;
+            let layers = std::array::from_fn::<_, SIDE, _>(|y| ((y * 137 + 3) & mask) as u8);
+            let packed = super::Indices::<SIDE>::pack_layers(&layers, bits);
+            let per_word = 64 / usize::from(bits);
+            let grid: Vec<u8> = layers
+                .into_iter()
+                .flat_map(|idx| std::iter::repeat_n(idx, SIDE * SIDE))
+                .collect();
+            let expected: Vec<i64> = grid
+                .chunks(per_word)
+                .map(|part| {
+                    part.iter()
+                        .rev()
+                        .fold(0u64, |acc, i| (acc << bits) | u64::from(*i))
+                        as i64
+                })
+                .collect();
+            assert_eq!(&*packed, &expected, "side {SIDE} bits {bits}");
+        }
+        for bits in 1..=15 {
+            compare::<4>(bits);
+            compare::<16>(bits);
+        }
     }
 
     #[test]
