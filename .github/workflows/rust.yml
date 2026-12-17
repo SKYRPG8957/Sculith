@@ -55,7 +55,7 @@ jobs:
       - run: cargo build --locked -p sculith -p sculith-interop-connections
       - run: python3 packs/sculith-vanilla/build.py --check
       - run: python3 -m unittest discover -s tests/interop -p test_burst_ticks.py
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: tests/interop/bedrock/go.mod
           cache-dependency-path: |
@@ -141,7 +141,7 @@ jobs:
             examples/sculith-rpg
             tests/interop/plugin
             examples/bedrock-intro/plugin
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: tests/interop/bedrock/go.mod
           cache-dependency-path: |
