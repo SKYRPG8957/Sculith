@@ -2599,10 +2599,16 @@ impl<'a> ReadyView<'a> {
     }
 
     fn can_skip(&self, entry: &TrackedEntity) -> bool {
-        entry.entity_id == self.viewer
-            || (entry.entity.as_ref() as &dyn std::any::Any)
-                .downcast_ref::<Player>()
-                .is_some_and(|player| !self.contains(player.living_entity.entity.chunk_pos.load()))
+        if entry.entity_id == self.viewer {
+            return true;
+        }
+        let actor = entry.entity.as_ref() as &dyn std::any::Any;
+        if let Some(player) = actor.downcast_ref::<Player>() {
+            return !self.contains(player.living_entity.entity.chunk_pos.load());
+        }
+        actor
+            .downcast_ref::<ArrowEntity>()
+            .is_some_and(|arrow| !self.contains(arrow.entity.chunk_pos.load()))
     }
 }
 
@@ -3882,6 +3888,13 @@ mod tests {
         for player in [&bedrock, &java] {
             tracker.register_tracker(&(player.clone() as Arc<dyn EntityBase>), &world);
         }
+        let arrow = crate::entity::r#type::from_type(
+            &EntityType::ARROW,
+            java.get_entity().pos.load(),
+            &world,
+            Uuid::new_v4(),
+        );
+        tracker.register_tracker(&arrow, &world);
         let pos = java.get_entity().chunk_pos.load();
         let next = Vector2::new(pos.x + 1, pos.y);
         let mut snapshot = Vec::new();
@@ -3889,7 +3902,7 @@ mod tests {
             let view = ReadyView::new(bedrock.entity_id(), &chunks);
             assert_eq!(
                 tracker.collect_tracked_entities(&mut snapshot, Some(&view)),
-                2
+                3
             );
             assert!(snapshot.is_empty());
         }
@@ -3900,14 +3913,25 @@ mod tests {
         let view = ReadyView::new(bedrock.entity_id(), &columns);
         assert_eq!(
             tracker.collect_tracked_entities(&mut snapshot, Some(&view)),
-            2
+            3
         );
         assert!(
             snapshot
                 .first()
                 .is_some_and(|entry| entry.entity_id == java.entity_id())
         );
-        assert_eq!(tracker.tracked_entities().len(), 2);
+        java.get_entity().set_pos(before);
+        arrow
+            .get_entity()
+            .set_pos(before + Vector3::new(16.0, 0.0, 0.0));
+        snapshot.clear();
+        tracker.collect_tracked_entities(&mut snapshot, Some(&view));
+        assert!(
+            snapshot
+                .first()
+                .is_some_and(|entry| entry.entity_id == arrow.get_entity().entity_id)
+        );
+        assert_eq!(tracker.tracked_entities().len(), 3);
         world.level.shutdown().await;
         Ok(())
     }

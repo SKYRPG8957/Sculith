@@ -4,10 +4,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use rustc_hash::{FxHashMap, FxHashSet};
+use sculith_data::entity::EntityType;
 use sculith_util::math::vector2::Vector2;
 
 use super::{World, chunker::is_within_chebyshev_distance};
-use crate::entity::{Entity, EntityBase, player::Player};
+use crate::entity::{Entity, EntityBase, player::Player, projectile::arrow::ArrowEntity};
 use crate::plugin::server::packet::PacketSentEvent;
 
 const MIN_INDEXED_PLAYERS: usize = 32;
@@ -24,8 +25,47 @@ pub struct PlayerColumns {
 #[derive(Default)]
 struct Columns {
     roster: Weak<Roster>,
-    player_trackers: Option<(u64, bool)>,
+    trackers: Option<TrackerColumns>,
     slots: FxHashMap<Column, Vec<usize>>,
+}
+
+// Beyond this many distinct projectile columns, prefer the live snapshot.
+const MAX_ARROW_COLUMNS: usize = 256;
+
+struct TrackerColumns {
+    generation: u64,
+    // None means an unknown actor needs the live pairing pass. An empty
+    // set means every tracker belongs to a player on this roster.
+    arrows: Option<FxHashSet<Column>>,
+}
+
+impl TrackerColumns {
+    fn capture(world: &World, players: &Roster, generation: u64) -> Self {
+        let roster: FxHashSet<_> = players.iter().map(Arc::as_ptr).collect();
+        let mut arrows = FxHashSet::default();
+        let complete = world.entity_tracker.entity_map.iter().all(|entry| {
+            // Only inspect built-in fields while the tracker shard is pinned.
+            let actor = entry.entity.as_ref() as &dyn std::any::Any;
+            if let Some(player) = actor.downcast_ref::<Player>() {
+                return roster.contains(&std::ptr::from_ref(player));
+            }
+            let Some(arrow) = actor.downcast_ref::<ArrowEntity>() else {
+                return false;
+            };
+            let base = &arrow.entity;
+            if !PlayerColumns::tracks_arrow(base)
+                || !std::ptr::eq(base.world.load().as_ref(), world)
+            {
+                return false;
+            }
+            arrows.insert(base.chunk_pos.load());
+            arrows.len() <= MAX_ARROW_COLUMNS
+        });
+        Self {
+            generation,
+            arrows: complete.then_some(arrows),
+        }
+    }
 }
 
 impl Columns {
@@ -34,7 +74,7 @@ impl Columns {
             return Some(());
         }
         self.roster = Weak::new();
-        self.player_trackers = None;
+        self.trackers = None;
         self.slots.clear();
         let mut seen = FxHashSet::default();
         for (slot, player) in players.iter().enumerate() {
@@ -93,15 +133,29 @@ impl Columns {
 }
 
 impl PlayerColumns {
+    fn tracks_arrow(entity: &Entity) -> bool {
+        entity.entity_type == &EntityType::ARROW
+            || entity.entity_type == &EntityType::SPECTRAL_ARROW
+    }
+
+    pub(crate) fn tracks(entity: &Entity) -> bool {
+        entity.entity_type == &EntityType::PLAYER || Self::tracks_arrow(entity)
+    }
+
     /// Regional movement already holds the collision index. This guard never
     /// acquires it, and no packet callback runs under the guard.
-    pub(crate) fn move_player(entity: &Entity, next: Column) {
+    pub(crate) fn move_tracked(entity: &Entity, next: Column) {
         loop {
             let world = entity.world.load();
             let index = &world.entity_index.player_columns;
             let mut columns = index.columns.lock().unwrap_or_else(PoisonError::into_inner);
             if Arc::ptr_eq(&world, &entity.world.load()) {
-                columns.relocate(&world.players.load(), entity, next);
+                if entity.entity_type == &EntityType::PLAYER {
+                    columns.relocate(&world.players.load(), entity, next);
+                } else {
+                    // A cached absence must never outlive a chunk crossing.
+                    index.tracking_changed();
+                }
                 entity.chunk_pos.store(next);
                 return;
             }
@@ -115,6 +169,7 @@ impl PlayerColumns {
             let mut columns = index.columns.lock().unwrap_or_else(PoisonError::into_inner);
             if Arc::ptr_eq(&world, &entity.world.load()) {
                 columns.roster = Weak::new();
+                index.tracking_changed();
                 entity.world.store(next);
                 return;
             }
@@ -125,11 +180,19 @@ impl PlayerColumns {
         self.tracking_generation.fetch_add(1, Ordering::Release);
     }
 
-    /// An empty column is conclusive only when every tracked actor belongs
-    /// to this roster. Any other actor needs the ordinary live pairing pass.
+    /// An empty result is conclusive only for the same roster, tracker
+    /// generation and built-in actors whose chunk crossings we observe.
     pub(super) fn known_empty(&self, world: &World, chunks: &[Column]) -> bool {
         let players = world.players.load();
-        if players.len() < MIN_INDEXED_PLAYERS || !world.entities.load().is_empty() {
+        // A single other actor is enough to fall back. This cheap check cannot
+        // prove absence. Only the full tracker capture can do that.
+        if players.len() < MIN_INDEXED_PLAYERS
+            || world
+                .entities
+                .load()
+                .first()
+                .is_some_and(|actor| !(actor.as_ref() as &dyn std::any::Any).is::<ArrowEntity>())
+        {
             return false;
         }
         let Some(server) = world.server.upgrade() else {
@@ -147,24 +210,22 @@ impl PlayerColumns {
             return false;
         }
         let generation = self.tracking_generation.load(Ordering::Acquire);
-        if let Some((checked, players_only)) = columns.player_trackers
-            && checked == generation
+        if let Some(cache) = &columns.trackers
+            && cache.generation == generation
         {
-            return players_only;
+            return cache.arrows.as_ref().is_some_and(|arrows| {
+                arrows.is_empty() || !chunks.iter().any(|pos| arrows.contains(pos))
+            });
         }
         // Never read tracker shards while holding a position guard. Validate
         // the actual objects, since an id can be reused on respawn.
         drop(columns);
-        let roster: FxHashSet<_> = players.iter().map(Arc::as_ptr).collect();
-        let players_only = world.entity_tracker.entity_map.iter().all(|entry| {
-            (entry.entity.as_ref() as &dyn std::any::Any)
-                .downcast_ref::<Player>()
-                .is_some_and(|player| roster.contains(&std::ptr::from_ref(player)))
-        });
+        let tracked = TrackerColumns::capture(world, &players, generation);
         if let Ok(mut columns) = self.columns.try_lock()
             && columns.roster.as_ptr() == Arc::as_ptr(&players)
+            && self.tracking_generation.load(Ordering::Acquire) == generation
         {
-            columns.player_trackers = Some((generation, players_only));
+            columns.trackers = Some(tracked);
         }
         // Use a live pass while the roster and tracker are being reconciled.
         false
@@ -290,6 +351,46 @@ mod tests {
         assert!(PlayerColumns::sound_slots(&world, &revised, origin, 1).is_none());
         check(&revised, origin, 1);
         world.players.store(Arc::default());
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ready_columns_follow_arrows_across_boundaries_and_removal()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_data::entity::EntityType;
+
+        let folder = tempfile::tempdir()?;
+        let (_server, world, [bedrock, java], client) =
+            crate::net::bedrock::mixed_block_session(&folder).await;
+        let _players = roster(&world, &bedrock, &java);
+        let index = &world.entity_index.player_columns;
+        let left = Column::new(-1, 0);
+        let right = Column::new(1, 0);
+        let empty = |chunks: &[Column]| index.known_empty(&world, chunks);
+        let arrow = crate::entity::r#type::from_type(
+            &EntityType::ARROW,
+            Vector3::new(-0.5, 100.0, 10.5),
+            &world,
+            Uuid::new_v4(),
+        );
+        let base = arrow.get_entity();
+        base.set_has_no_gravity(true);
+        assert!(world.spawn_entity(arrow.clone()));
+        assert!(!empty(&[right]));
+        assert!(empty(&[right]));
+        assert!(!empty(&[left, right]));
+        assert!(!empty(&[Column::new(0, 0)]));
+
+        base.set_pos(Vector3::new(16.0, 100.0, 10.5));
+        assert!(!empty(&[right]));
+        assert!(!empty(&[right]));
+        assert!(empty(&[left]));
+        world.remove_entity(arrow.as_ref());
+        assert!(!empty(&[right]));
+        assert!(empty(&[right]));
+        world.players.store(Arc::default());
+        client.close().await;
         world.level.shutdown().await;
         Ok(())
     }

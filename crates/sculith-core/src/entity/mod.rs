@@ -2137,7 +2137,7 @@ impl Entity {
             self.current_biome.store(Arc::new(biome));
             self.last_biome_update_pos.store(block_pos);
             self.bounding_box.set_index(&world.entity_index);
-            if self.entity_type == &EntityType::PLAYER {
+            if crate::world::PlayerColumns::tracks(self) {
                 crate::world::PlayerColumns::transfer(self, world);
             } else {
                 self.world.store(world);
@@ -2767,8 +2767,8 @@ impl Entity {
                     || get_section_cord(floor_z) != chunk_pos.y
                 {
                     let next = new_bp.chunk_position();
-                    if self.entity_type == &EntityType::PLAYER {
-                        crate::world::PlayerColumns::move_player(self, next);
+                    if crate::world::PlayerColumns::tracks(self) {
+                        crate::world::PlayerColumns::move_tracked(self, next);
                     } else {
                         self.chunk_pos.store(next);
                     }
