@@ -305,14 +305,13 @@ use sculith_protocol::codec::var_ulong::VarULong;
 use sculith_protocol::java::client::play::{
     Animation, CAcknowledgeBlockChange, CActionBar, CAwardStats, CBlockUpdate, CChangeDifficulty,
     CCloseContainer, CCombatDeath, CCustomPayload, CDisguisedChatMessage, CEntityAnimation,
-    CEntityPositionSync, CEntityVelocity, CGameEvent, CHurtAnimation, CItemCooldown, CMapItemData,
-    COpenBook, COpenMountScreen, COpenScreen, COpenSignEditor, CParticle, CPlayServerLinks,
-    CPlayerAbilities, CPlayerInfoUpdate, CPlayerPosition, CPlayerSpawnPosition, CRespawn,
-    CSetCamera, CSetContainerContent, CSetContainerProperty, CSetContainerSlot, CSetCursorItem,
-    CSetHealth, CSetPlayerInventory, CSetSelectedSlot, CSoundEffect, CStopSound, CSubtitle,
-    CSystemChatMessage, CTabList, CTitleAnimation, CTitleText, CUnloadChunk, CUpdateMobEffect,
-    CUpdateTime, GameEvent, MapIcon, MapPatch, PlayerAction, PlayerInfoFlags, PlayerSpawnData,
-    PreviousMessage, Statistic,
+    CEntityVelocity, CGameEvent, CHurtAnimation, CItemCooldown, CMapItemData, COpenBook,
+    COpenMountScreen, COpenScreen, COpenSignEditor, CParticle, CPlayServerLinks, CPlayerAbilities,
+    CPlayerInfoUpdate, CPlayerPosition, CPlayerSpawnPosition, CRespawn, CSetCamera,
+    CSetContainerContent, CSetContainerProperty, CSetContainerSlot, CSetCursorItem, CSetHealth,
+    CSetPlayerInventory, CSetSelectedSlot, CSoundEffect, CStopSound, CSubtitle, CSystemChatMessage,
+    CTabList, CTitleAnimation, CTitleText, CUnloadChunk, CUpdateMobEffect, CUpdateTime, GameEvent,
+    MapIcon, MapPatch, PlayerAction, PlayerInfoFlags, PlayerSpawnData, PreviousMessage, Statistic,
 };
 use sculith_protocol::java::server::play::{
     SClickSlot, SContainerButtonClick, SRenameItem, SlotActionType,
@@ -5380,9 +5379,27 @@ impl Player {
         let teleport_id = self.begin_teleport(position);
         self.chunk_send_epoch.fetch_add(1, Ordering::Relaxed);
         let entity = self.get_entity();
+        let previous_chunk = entity.chunk_pos.load();
         entity.set_pos(position);
         entity.set_rotation(yaw, pitch);
         self.send_teleport_position(teleport_id, position, yaw, pitch);
+        // An outbound packet hook may have committed a newer destination.
+        if self.teleport_id_count.load(Ordering::Acquire) != teleport_id.0
+            || entity.pos.load() != position
+        {
+            return;
+        }
+        // A pair that teleports together can stay visible without either
+        // client having the destination chunks yet. Give all current viewers
+        // the new origin before the next relative movement.
+        self.publish_player_teleport(position);
+        let world = entity.world.load();
+        if previous_chunk != entity.chunk_pos.load()
+            && let Some(player) = world.get_player_by_uuid(self.gameprofile.id)
+            && std::ptr::eq(player.as_ref(), self)
+        {
+            crate::world::chunker::update_position(&player);
+        }
     }
 
     /// Synchronizes a position already applied at the simulation boundary.
@@ -8695,31 +8712,11 @@ impl EntityBase for Player {
             return;
         }
         if Arc::ptr_eq(&world, &self.world()) {
-            // Same world
             let entity = self.get_entity();
-            let previous_chunk = entity.chunk_pos.load();
-            let yaw = yaw.unwrap_or_else(|| entity.yaw.load());
-            let pitch = pitch.unwrap_or_else(|| entity.pitch.load());
-            self.request_teleport(position, yaw, pitch);
-            let chunk_pos = entity.chunk_pos.load();
-            let world = entity.world.load();
-            // The server moved the player. A stationary client may only confirm the teleport.
-            if previous_chunk != chunk_pos
-                && let Some(player) = world.get_player_by_uuid(self.gameprofile.id)
-            {
-                crate::world::chunker::update_position(&player);
-            }
-            world.broadcast_to_chunk_except(
-                chunk_pos,
-                &[self.living_entity.entity.entity_uuid],
-                &CEntityPositionSync::new(
-                    self.living_entity.entity.entity_id.into(),
-                    position,
-                    Vector3::new(0.0, 0.0, 0.0),
-                    yaw,
-                    pitch,
-                    entity.on_ground.load(Ordering::SeqCst),
-                ),
+            self.request_teleport(
+                position,
+                yaw.unwrap_or_else(|| entity.yaw.load()),
+                pitch.unwrap_or_else(|| entity.pitch.load()),
             );
         } else if let Some(player_arc) = self.world().get_player_by_uuid(self.gameprofile.id) {
             player_arc.request_world_teleport(world, position, yaw, pitch);

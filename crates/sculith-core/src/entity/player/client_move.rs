@@ -1208,6 +1208,75 @@ impl Player {
         )
     }
 
+    pub(super) fn publish_player_teleport(&self, position: Vector3<f64>) {
+        self.broadcast_absolute_move(
+            &self.world(),
+            position,
+            self.get_entity().on_ground.load(Ordering::Relaxed),
+            true,
+            Some(&self.head_rotation_packet()),
+            None,
+        );
+    }
+
+    fn broadcast_absolute_move(
+        &self,
+        world: &World,
+        pos: Vector3<f64>,
+        on_ground: bool,
+        long_move: bool,
+        head: Option<&CHeadRot>,
+        received: Option<&FxHashSet<i32>>,
+    ) {
+        let entity = self.get_entity();
+        let outstanding =
+            |viewer: &Self| received.is_none_or(|ids| !ids.contains(&viewer.entity_id()));
+        let mode = if long_move {
+            CMovePlayer::MODE_TELEPORT
+        } else {
+            CMovePlayer::MODE_NORMAL
+        };
+        let java_move = self.absolute_position_packet(pos, on_ground);
+        let bedrock_move = self.bedrock_move_packet(mode, on_ground, 0);
+        match (received.is_some(), head) {
+            (true, Some(head)) => {
+                world.send_to_tracking_players_filtered_editioned_with_java_followup(
+                    entity,
+                    &java_move,
+                    head,
+                    &bedrock_move,
+                    outstanding,
+                );
+            }
+            (true, None) => {
+                world.send_to_tracking_players_filtered_editioned(
+                    entity,
+                    &java_move,
+                    &bedrock_move,
+                    outstanding,
+                );
+            }
+            (false, Some(head)) => {
+                world.send_to_tracking_players_editioned_with_java_followup(
+                    entity,
+                    &java_move,
+                    head,
+                    &bedrock_move,
+                );
+            }
+            (false, None) => {
+                world.send_to_tracking_players_editioned(entity, &java_move, &bedrock_move);
+            }
+        }
+        // Bedrock ignores head yaw on teleport -> a normal move re-asserts it
+        if long_move {
+            world.send_to_tracking_players_bedrock(
+                entity,
+                &self.bedrock_move_packet(CMovePlayer::MODE_NORMAL, on_ground, 0),
+            );
+        }
+    }
+
     fn broadcast_client_move(
         &self,
         last_pos: Vector3<f64>,
@@ -1234,50 +1303,14 @@ impl Player {
         };
         let head = rot_changed.then(|| self.head_rotation_packet());
         if pos_changed && relative.is_none() {
-            let mode = if long_move {
-                CMovePlayer::MODE_TELEPORT
-            } else {
-                CMovePlayer::MODE_NORMAL
-            };
-            let java_move = self.absolute_position_packet(pos, on_ground);
-            let bedrock_move = self.bedrock_move_packet(mode, on_ground, 0);
-            match (received.is_some(), head.as_ref()) {
-                (true, Some(head)) => {
-                    world.send_to_tracking_players_filtered_editioned_with_java_followup(
-                        entity,
-                        &java_move,
-                        head,
-                        &bedrock_move,
-                        outstanding,
-                    );
-                }
-                (true, None) => {
-                    world.send_to_tracking_players_filtered_editioned(
-                        entity,
-                        &java_move,
-                        &bedrock_move,
-                        outstanding,
-                    );
-                }
-                (false, Some(head)) => {
-                    world.send_to_tracking_players_editioned_with_java_followup(
-                        entity,
-                        &java_move,
-                        head,
-                        &bedrock_move,
-                    );
-                }
-                (false, None) => {
-                    world.send_to_tracking_players_editioned(entity, &java_move, &bedrock_move);
-                }
-            }
-            // Bedrock ignores head yaw on teleport -> a normal move re-asserts it
-            if long_move {
-                world.send_to_tracking_players_bedrock(
-                    entity,
-                    &self.bedrock_move_packet(CMovePlayer::MODE_NORMAL, on_ground, 0),
-                );
-            }
+            self.broadcast_absolute_move(
+                &world,
+                pos,
+                on_ground,
+                long_move,
+                head.as_ref(),
+                received,
+            );
         } else if let (Some(offset), Some(head)) = (relative, head.as_ref()) {
             let java_move = CUpdateEntityPosRot::new(
                 entity_id.into(),
@@ -1497,6 +1530,134 @@ mod tests {
         world.players.store(Arc::default());
         client.close().await;
         world.level.shutdown().await;
+        Ok(())
+    }
+
+    struct TeleportPackets(mpsc::Sender<(uuid::Uuid, i32, bytes::Bytes)>);
+
+    impl EventHandler<crate::plugin::server::packet::PacketSentEvent> for TeleportPackets {
+        fn handle_blocking<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut crate::plugin::server::packet::PacketSentEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                let _ = self.0.send((
+                    event.player.gameprofile.id,
+                    event.packet_id,
+                    event.payload.clone(),
+                ));
+            })
+        }
+    }
+
+    struct CancelTeleport;
+
+    impl EventHandler<crate::plugin::player::player_teleport::PlayerTeleportEvent> for CancelTeleport {
+        fn handle_blocking<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut crate::plugin::player::player_teleport::PlayerTeleportEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                event.cancelled = true;
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn teleport_updates_paired_viewers_before_destination_chunks_arrive()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use std::num::NonZeroU8;
+        use std::sync::atomic::Ordering::Relaxed;
+
+        use sculith_protocol::ConnectionState;
+        use sculith_protocol::bedrock::client::CMovePlayer;
+        use sculith_protocol::ser::NetworkReadExt;
+        use sculith_util::math::vector2::Vector2;
+        use sculith_util::math::vector3::Vector3;
+        use sculith_world::cylindrical_chunk_iterator::Cylindrical;
+
+        use crate::net::bedrock::mixed_block_session;
+
+        for java_moves in [false, true] {
+            let directory = tempfile::tempdir()?;
+            let (server, world, [bedrock, java], bedrock_client) =
+                mixed_block_session(&directory).await;
+            let java_client = java.client.java().ok_or("missing Java client")?;
+            java_client.connection_state.store(ConnectionState::Play);
+            java_client.set_player(java.clone());
+            bedrock_client.player.store(Arc::new(Some(bedrock.clone())));
+
+            let from = Vector2::new(0, 0);
+            let radius = NonZeroU8::new(4).ok_or("missing view radius")?;
+            for viewer in [&bedrock, &java] {
+                viewer.watched_section.store(Cylindrical::new(from, radius));
+                viewer
+                    .chunk_sender
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .mark_sent_out_of_band(from);
+            }
+            for actor in [&bedrock, &java] {
+                world
+                    .entity_tracker
+                    .add_entity(&(actor.clone() as Arc<dyn EntityBase>), &world);
+            }
+
+            let (tx, rx) = mpsc::channel();
+            server.plugin_manager.register(
+                Arc::new(TeleportPackets(tx)),
+                EventPriority::Normal,
+                true,
+            );
+            let (actor, viewer) = if java_moves {
+                (&java, &bedrock)
+            } else {
+                (&bedrock, &java)
+            };
+            let destination = Vector3::new(1280.5, 100.0, -1280.5);
+            actor.teleport(destination, Some(45.0), Some(15.0), world.clone());
+            assert_eq!(actor.position(), destination);
+            let sent: Vec<_> = rx
+                .try_iter()
+                .filter(|event| event.0 == viewer.gameprofile.id)
+                .collect();
+            let on_ground = actor.get_entity().on_ground.load(Relaxed);
+            let expected = if java_moves {
+                bedrock_client.serialize_packet(&actor.bedrock_move_packet(
+                    CMovePlayer::MODE_TELEPORT,
+                    on_ground,
+                    0,
+                ))?
+            } else {
+                java_client
+                    .serialize_packet(&actor.absolute_position_packet(destination, on_ground))?
+            };
+            let mut payload = expected.as_ref();
+            let id = payload.get_var_int()?.0;
+            assert!(
+                sent.iter()
+                    .any(|(_, packet, body)| *packet == id && body.as_ref() == payload),
+                "missing position for paired viewer, java_moves={java_moves}"
+            );
+
+            server
+                .plugin_manager
+                .register(Arc::new(CancelTeleport), EventPriority::Normal, true);
+            actor.teleport(Vector3::new(8.5, 100.0, 8.5), None, None, world.clone());
+            assert_eq!(actor.position(), destination);
+            assert!(
+                !rx.try_iter()
+                    .any(|(uuid, packet, _)| uuid == viewer.gameprofile.id && packet == id)
+            );
+
+            java_client.clear_player();
+            bedrock_client.player.store(Arc::new(None));
+            world.players.store(Arc::default());
+            bedrock_client.close().await;
+            world.level.shutdown().await;
+        }
         Ok(())
     }
 
