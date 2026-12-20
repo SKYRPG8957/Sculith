@@ -4098,6 +4098,35 @@ mod tests {
         Ok(())
     }
 
+    fn check_initial_arrow_delivery(
+        world: &World,
+        players: &[Arc<Player>],
+        arrows: &[Arc<dyn EntityBase>],
+    ) -> Result<usize, Box<dyn std::error::Error>> {
+        let mut expected_bytes = 0;
+        let mut identities = std::collections::HashSet::new();
+        for arrow in arrows {
+            let base = arrow.get_entity();
+            assert!(identities.insert(base.entity_uuid));
+            assert!(base.has_scoreboard_tag("group"));
+            assert!(!base.synched_data.is_dirty());
+            assert!(TrackedEntity::non_default_java_metadata(base, CURRENT_MC_VERSION).is_some());
+            let tracked = world
+                .entity_tracker
+                .get_tracked_entity(base.entity_id)
+                .ok_or("missing arrow tracker")?;
+            assert_eq!(tracked.viewers().len(), players.len());
+            for player in players {
+                assert!(tracked.is_seen_by(&player.gameprofile.id));
+            }
+            expected_bytes += TrackedEntity::encode_restored_bedrock_actor(arrow.as_ref(), None)
+                .ok_or("missing Bedrock spawn")?
+                .len();
+            tracked.send_changes(world);
+        }
+        Ok(expected_bytes)
+    }
+
     #[tokio::test]
     async fn grouped_summons_keep_distinct_actors_and_only_pair_ready_viewers()
     -> Result<(), Box<dyn std::error::Error>> {
@@ -4169,29 +4198,9 @@ mod tests {
         let be_bytes = bedrock.pending_bytes.load(Relaxed);
         let java_packets = java.queued_packets_for_test().ok_or("missing Java queue")?;
         assert_eq!(grouped(input), Some(1));
-        let mut expected_bytes = 0;
-        let mut identities = std::collections::HashSet::new();
         let entities = world.entities.load_full();
         assert_eq!(entities.len(), before + MAX_FORK_GROUP);
-        for arrow in &entities[before..] {
-            let base = arrow.get_entity();
-            assert!(identities.insert(base.entity_uuid));
-            assert!(base.has_scoreboard_tag("group"));
-            assert!(!base.synched_data.is_dirty());
-            assert!(TrackedEntity::non_default_java_metadata(base, CURRENT_MC_VERSION).is_some());
-            let tracked = world
-                .entity_tracker
-                .get_tracked_entity(base.entity_id)
-                .ok_or("missing arrow tracker")?;
-            assert_eq!(tracked.viewers().len(), 2);
-            for player in &players {
-                assert!(tracked.is_seen_by(&player.gameprofile.id));
-            }
-            expected_bytes += TrackedEntity::encode_restored_bedrock_actor(arrow.as_ref(), None)
-                .ok_or("missing Bedrock spawn")?
-                .len();
-            tracked.send_changes(&world);
-        }
+        let expected_bytes = check_initial_arrow_delivery(&world, &players, &entities[before..])?;
         assert_eq!(
             bedrock.pending_bytes.load(Relaxed) - be_bytes,
             expected_bytes
