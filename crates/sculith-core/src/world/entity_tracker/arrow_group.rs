@@ -14,15 +14,11 @@ use std::sync::RwLockWriteGuard;
 pub(super) struct ArrowRecipients {
     java: JavaByVersion<Option<JavaMinecraftVersion>>,
     bedrock: bool,
-    count: usize,
 }
 
 impl ArrowRecipients {
     pub(super) fn new(players: &[Arc<Player>]) -> Self {
-        let mut formats = Self {
-            count: players.len(),
-            ..Self::default()
-        };
+        let mut formats = Self::default();
         for player in players {
             match player.client.as_ref() {
                 ClientPlatform::Java(client) => {
@@ -68,7 +64,6 @@ impl<'a> InitialArrow<'a> {
             return None;
         }
         viewers.invalidate_snapshots();
-        viewers.players.reserve(formats.count);
         Some(Self {
             tracker,
             viewers,
@@ -137,16 +132,15 @@ impl SpawnPackets {
         if !queued {
             return false;
         }
-        let bedrock = matches!(player.client.as_ref(), ClientPlatform::Bedrock(_));
-        for arrow in arrows {
-            if bedrock {
-                arrow.tracker.bedrock_watchers.fetch_add(1, Relaxed);
-            }
-            arrow
-                .viewers
-                .players
-                .insert(player.gameprofile.id, Arc::clone(player));
+        let first = &mut arrows[0];
+        if matches!(player.client.as_ref(), ClientPlatform::Bedrock(_)) {
+            first.tracker.bedrock_watchers.fetch_add(1, Relaxed);
         }
+        first
+            .viewers
+            .players
+            .edit()
+            .insert(player.gameprofile.id, Arc::clone(player));
         true
     }
 }
@@ -176,9 +170,12 @@ pub(super) fn deliver(
     }
     let mut packets = SpawnPackets::default();
     let mut delivery = crate::net::bedrock::ActorDelivery::begin(arrows.len());
+    arrows[0].viewers.players.edit().reserve(players.len());
+    let mut served = players.len();
     for (index, player) in players.iter().enumerate() {
         let Ok(terrain) = player.chunk_sender.try_lock() else {
-            return index;
+            served = index;
+            break;
         };
         if !player.can_simulate_in(world)
             || !player
@@ -205,13 +202,30 @@ pub(super) fn deliver(
             }
         };
         if !attached || !packets.enqueue(arrows, player, &mut delivery) {
-            return index;
+            served = index;
+            break;
         }
     }
-    for arrow in arrows {
-        arrow.viewers.remember_initial_roster(world, players);
+    // A viewer accepts the whole group or none. Even when a later viewer
+    // requires a fallback, publish the successful prefix before releasing
+    // any of the guards, or fallback pairing could duplicate a spawn.
+    let Some((head, rest)) = arrows.split_first_mut() else {
+        return 0;
+    };
+    if served == players.len() {
+        head.viewers.remember_initial_roster(world, players);
     }
-    players.len()
+    if !rest.is_empty() && !head.viewers.players.is_empty() {
+        let shared = head.viewers.players.share();
+        let cache = head.viewers.cache.get_or_init(Arc::default);
+        let bedrock = head.tracker.bedrock_watchers.load(Relaxed);
+        for arrow in rest {
+            arrow.viewers.players = super::ViewerMap::Shared(shared.clone());
+            arrow.viewers.cache.get_or_init(|| cache.clone());
+            arrow.tracker.bedrock_watchers.store(bedrock, Relaxed);
+        }
+    }
+    served
 }
 
 impl World {

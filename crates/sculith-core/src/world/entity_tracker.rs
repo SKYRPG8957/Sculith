@@ -340,25 +340,74 @@ struct ViewerCache {
     bedrock_clients: OnceLock<Arc<[Arc<BedrockClient>]>>,
 }
 
+type PlayerMap = FxHashMap<Uuid, Arc<Player>>;
+
+// A group of arrows can reach exactly the same players at spawn. Each
+// tracker owns its decisions once a player enters or leaves its range.
+enum ViewerMap {
+    Owned(PlayerMap),
+    Shared(Arc<PlayerMap>),
+}
+
+impl Default for ViewerMap {
+    fn default() -> Self {
+        Self::Owned(PlayerMap::default())
+    }
+}
+
+impl std::ops::Deref for ViewerMap {
+    type Target = PlayerMap;
+
+    fn deref(&self) -> &PlayerMap {
+        match self {
+            Self::Owned(players) => players,
+            Self::Shared(players) => players,
+        }
+    }
+}
+
+impl ViewerMap {
+    fn edit(&mut self) -> &mut PlayerMap {
+        match self {
+            Self::Owned(players) => players,
+            Self::Shared(players) => Arc::make_mut(players),
+        }
+    }
+
+    fn share(&mut self) -> Arc<PlayerMap> {
+        let players = match self {
+            Self::Owned(players) => Arc::new(std::mem::take(players)),
+            Self::Shared(players) => return players.clone(),
+        };
+        *self = Self::Shared(players.clone());
+        players
+    }
+}
+
 #[derive(Default)]
 struct Viewers {
-    players: FxHashMap<Uuid, Arc<Player>>,
+    players: ViewerMap,
     snapshot: OnceLock<Arc<[Arc<Player>]>>,
     // Keep a thin pointer in the existing cache slot of TrackedEntity.
-    cache: OnceLock<Box<ViewerCache>>,
+    cache: OnceLock<Arc<ViewerCache>>,
 }
 
 const _: () = {
     use std::mem::{align_of, size_of};
-    assert!(size_of::<OnceLock<Box<ViewerCache>>>() == size_of::<OnceLock<Arc<FxHashSet<i32>>>>());
+    assert!(size_of::<ViewerMap>() == size_of::<PlayerMap>());
+    assert!(align_of::<ViewerMap>() == align_of::<PlayerMap>());
+    assert!(size_of::<OnceLock<Arc<ViewerCache>>>() == size_of::<OnceLock<Arc<FxHashSet<i32>>>>());
     assert!(
-        align_of::<OnceLock<Box<ViewerCache>>>() == align_of::<OnceLock<Arc<FxHashSet<i32>>>>()
+        align_of::<OnceLock<Arc<ViewerCache>>>() == align_of::<OnceLock<Arc<FxHashSet<i32>>>>()
     );
 };
 
 impl Viewers {
     fn insert(&mut self, id: Uuid, player: Arc<Player>) -> bool {
-        if let std::collections::hash_map::Entry::Vacant(slot) = self.players.entry(id) {
+        if matches!(self.players, ViewerMap::Shared(_)) && self.players.contains_key(&id) {
+            return false;
+        }
+        if let std::collections::hash_map::Entry::Vacant(slot) = self.players.edit().entry(id) {
             slot.insert(player);
             self.invalidate_snapshots();
             return true;
@@ -367,7 +416,10 @@ impl Viewers {
     }
 
     fn remove(&mut self, id: &Uuid) -> Option<Arc<Player>> {
-        let player = self.players.remove(id)?;
+        if matches!(self.players, ViewerMap::Shared(_)) && !self.players.contains_key(id) {
+            return None;
+        }
+        let player = self.players.edit().remove(id)?;
         self.invalidate_snapshots();
         Some(player)
     }
@@ -412,7 +464,7 @@ impl Viewers {
     }
 
     fn cache(&self) -> &ViewerCache {
-        self.cache.get_or_init(Box::default)
+        self.cache.get_or_init(Arc::default)
     }
 
     #[expect(
@@ -2091,7 +2143,7 @@ impl TrackedEntity {
         let mut sent = 0;
         // Successful recipients leave this set. The world drains remaining
         // viewers through the usual translated/observed broadcast.
-        viewers.players.retain(|_, player| {
+        viewers.players.edit().retain(|_, player| {
             if !player.can_simulate_in(world) {
                 return true;
             }
@@ -2702,6 +2754,7 @@ impl EntityTracker {
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .players
+                .edit()
                 .reserve(players.len());
         }
 
@@ -4211,10 +4264,59 @@ mod tests {
         assert!(first.synched_data.is_dirty());
         first.send_dirty_entity_data();
         assert_eq!(java.queued_packets_for_test(), Some(java_packets + 2));
+        check_grouped_viewer_departure(&world, &players[0], &entities[before..])?;
         java.clear_player();
         world.players.store(Arc::default());
         bedrock.close().await;
         world.level.shutdown().await;
+        Ok(())
+    }
+
+    fn check_grouped_viewer_departure(
+        world: &World,
+        player: &Player,
+        arrows: &[Arc<dyn EntityBase>],
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let tracker = |arrow: &Arc<dyn EntityBase>| {
+            world
+                .entity_tracker
+                .get_tracked_entity(arrow.get_entity().entity_id)
+                .ok_or("missing arrow tracker")
+        };
+        let a = tracker(&arrows[0])?;
+        let b = tracker(&arrows[1])?;
+        let shared_clients = {
+            let left = a
+                .seen_by
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let right = b
+                .seen_by
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            assert!(matches!(
+                (&left.players, &right.players),
+                (super::ViewerMap::Shared(a), super::ViewerMap::Shared(b)) if Arc::ptr_eq(a, b)
+            ));
+            Arc::ptr_eq(&left.bedrock_clients(), &right.bedrock_clients())
+        };
+        assert!(shared_clients);
+        a.forget_player(player);
+        assert!(!a.is_seen_by(&player.gameprofile.id));
+        assert!(b.is_seen_by(&player.gameprofile.id));
+        assert!(!a.has_bedrock_watchers());
+        assert!(b.has_bedrock_watchers());
+        assert_eq!(a.viewers().len() + 1, b.viewers().len());
+        let left = a
+            .seen_by
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let right = b
+            .seen_by
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(left.bedrock_clients().is_empty());
+        assert_eq!(right.bedrock_clients().len(), 1);
         Ok(())
     }
 
