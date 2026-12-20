@@ -55,6 +55,7 @@ impl CraftingScreenHandler<CraftingInventory> for PlayerScreenHandler {}
 impl PlayerScreenHandler {
     const MAIN_SLOT_START: usize = 9;
     const MAIN_SLOT_END: usize = Self::MAIN_SLOT_START + PlayerInventory::MAIN_SIZE;
+    const OFF_HAND: usize = Self::MAIN_SLOT_END;
 
     /// Equipment slot order for armor display.
     const EQUIPMENT_SLOT_ORDER: [EquipmentSlot; 4] = [
@@ -116,7 +117,7 @@ impl PlayerScreenHandler {
         for i in 0..4 {
             player_screen_handler.add_slot(Arc::new(ArmorSlot::new(
                 player_inventory.clone(),
-                39 - i,
+                PlayerInventory::OFF_HAND_SLOT - 1 - i,
                 Self::EQUIPMENT_SLOT_ORDER[i].clone(),
             )));
         }
@@ -125,12 +126,12 @@ impl PlayerScreenHandler {
 
         // Add main inventory and hotbar
         player_screen_handler.add_player_slots(&player_inventory);
+        player_screen_handler.add_slot(Arc::new(NormalSlot::new(
+            player_inventory,
+            PlayerInventory::OFF_HAND_SLOT,
+        )));
         player_screen_handler.original_slots =
             player_screen_handler.behaviour.slots.as_slice().into();
-
-        // Offhand slot (index 40 in player inventory, 45 in screen handler)
-        // TODO: onEquipStack callback for offhand
-        player_screen_handler.add_slot(Arc::new(NormalSlot::new(player_inventory.clone(), 40)));
 
         player_screen_handler
     }
@@ -147,6 +148,7 @@ impl PlayerScreenHandler {
             })
     }
 
+    #[inline]
     fn slot_matches(&self, index: usize, stack: &ItemStack) -> bool {
         let state = &self.behaviour;
         state.tracked_stacks[index].are_equal(stack)
@@ -157,9 +159,11 @@ impl PlayerScreenHandler {
                     .is_some_and(|previous| previous.are_equal(stack)))
     }
 
-    fn inputs_and_armor_are_synchronized(&self) -> bool {
+    fn inputs_and_equipment_are_synchronized(&self) -> bool {
         const FIRST_ARMOR: usize = PlayerScreenHandler::MAIN_SLOT_START - 4;
-        if !self.has_original_slots(1..Self::MAIN_SLOT_START) {
+        if !self.has_original_slots(1..Self::MAIN_SLOT_START)
+            || !self.has_original_slots(Self::OFF_HAND..Self::OFF_HAND + 1)
+        {
             return false;
         }
         // Never hold an inventory guard across a listener or while taking the other guard.
@@ -180,15 +184,22 @@ impl PlayerScreenHandler {
         let Ok(equipment) = inventory.entity_equipment.try_lock() else {
             return false;
         };
-        (FIRST_ARMOR..Self::MAIN_SLOT_START).all(|index| {
-            let slot = self.original_slots[index].get_index();
+        let matches = |index, slot| {
             let stack = inventory
                 .equipment_slots
                 .get(&slot)
                 .and_then(|key| equipment.equipment.get(key))
                 .unwrap_or(ItemStack::EMPTY);
             self.slot_matches(index, stack)
-        })
+        };
+        // The original armor slots are in reverse inventory order. Offhand
+        // shares the same equipment lock, so it needs no separate stack clone.
+        (FIRST_ARMOR..Self::MAIN_SLOT_START).all(|index| {
+            matches(
+                index,
+                PlayerInventory::OFF_HAND_SLOT - 1 - (index - FIRST_ARMOR),
+            )
+        }) && matches(Self::OFF_HAND, PlayerInventory::OFF_HAND_SLOT)
     }
 
     fn main_slots_are_synchronized(&self) -> bool {
@@ -237,11 +248,13 @@ impl ScreenHandler for PlayerScreenHandler {
         // Resolve crafting output first. Replaced, changed and hash-only slots
         // still use the ordered callbacks, which may modify later slots.
         self.sync_slots(0..end.min(1));
-        if !self.inputs_and_armor_are_synchronized() {
+        let equipment_current = self.inputs_and_equipment_are_synchronized();
+        if !equipment_current {
             self.sync_slots(1..prefix_end);
         }
         let start = if self.main_slots_are_synchronized() {
-            Self::MAIN_SLOT_END
+            // A callback in either preceding range can replace the offhand.
+            Self::MAIN_SLOT_END + usize::from(equipment_current)
         } else {
             prefix_end
         };
@@ -465,27 +478,27 @@ mod tests {
     fn settled_inputs_and_armor_recheck_changes_and_slot_replacements() {
         let (mut handler, player) = make_handler(false);
         handler.send_content_updates();
-        assert!(handler.inputs_and_armor_are_synchronized());
+        assert!(handler.inputs_and_equipment_are_synchronized());
         let input = ItemStack::new(3, &Item::STONE);
         let helmet = ItemStack::new(1, &Item::IRON_HELMET);
         handler.crafting_inventory.set_stack(3, input.clone());
-        assert!(!handler.inputs_and_armor_are_synchronized());
+        assert!(!handler.inputs_and_equipment_are_synchronized());
         handler.send_content_updates();
         assert!(handler.behaviour.tracked_stacks[4].are_equal(&input));
-        assert!(handler.inputs_and_armor_are_synchronized());
+        assert!(handler.inputs_and_equipment_are_synchronized());
 
         player.inventory.set_stack(39, helmet.clone());
-        assert!(!handler.inputs_and_armor_are_synchronized());
+        assert!(!handler.inputs_and_equipment_are_synchronized());
         handler.send_content_updates();
         assert!(handler.behaviour.tracked_stacks[5].are_equal(&helmet));
-        assert!(handler.inputs_and_armor_are_synchronized());
+        assert!(handler.inputs_and_equipment_are_synchronized());
         handler.behaviour.previous_tracked_stacks[5].received_stack = None;
-        assert!(!handler.inputs_and_armor_are_synchronized());
+        assert!(!handler.inputs_and_equipment_are_synchronized());
         handler.send_content_updates();
-        assert!(handler.inputs_and_armor_are_synchronized());
+        assert!(handler.inputs_and_equipment_are_synchronized());
 
         handler.behaviour.slots[5] = Arc::new(NormalSlot::new(player.inventory, 0));
-        assert!(!handler.inputs_and_armor_are_synchronized());
+        assert!(!handler.inputs_and_equipment_are_synchronized());
         handler.send_content_updates();
         assert!(handler.behaviour.tracked_stacks[5].is_empty());
     }
@@ -621,6 +634,61 @@ mod tests {
         assert!(changes[0].1.is_empty());
         assert!(changes[1].0 == EquipmentSlot::OFF_HAND);
         assert_eq!(changes[1].1.item.id, Item::DIAMOND_CHESTPLATE.id);
+    }
+
+    #[test]
+    fn offhand_observes_listener_changes_and_replaced_slots_in_the_same_pass() {
+        use crate::screen_handler::ScreenHandlerListener;
+
+        struct EquipShield(Arc<PlayerInventory>);
+
+        impl ScreenHandlerListener for EquipShield {
+            fn on_slot_update(&self, _: &ScreenHandlerBehaviour, slot: u8, _: ItemStack) {
+                if slot == 36 {
+                    self.0.set_stack(
+                        PlayerInventory::OFF_HAND_SLOT,
+                        ItemStack::new(1, &Item::SHIELD),
+                    );
+                }
+            }
+        }
+
+        let (mut handler, player) = make_handler(false);
+        let index = PlayerScreenHandler::OFF_HAND;
+        handler.send_content_updates();
+        handler.add_listener(Arc::new(EquipShield(player.inventory.clone())));
+        assert!(handler.inputs_and_equipment_are_synchronized());
+        player
+            .inventory
+            .set_stack(0, ItemStack::new(2, &Item::STONE));
+        handler.send_content_updates();
+        assert_eq!(
+            handler.behaviour.tracked_stacks[index].item.id,
+            Item::SHIELD.id
+        );
+        assert!(handler.inputs_and_equipment_are_synchronized());
+
+        let mut shield = ItemStack::new(1, &Item::SHIELD);
+        shield.set_damage(11);
+        player
+            .inventory
+            .set_stack(PlayerInventory::OFF_HAND_SLOT, shield);
+        assert!(!handler.inputs_and_equipment_are_synchronized());
+        handler.disable_sync();
+        handler.send_content_updates();
+        assert_eq!(handler.behaviour.tracked_stacks[index].get_damage(), 11);
+        handler.enable_sync();
+        assert!(!handler.inputs_and_equipment_are_synchronized());
+        handler.send_content_updates();
+        assert!(handler.inputs_and_equipment_are_synchronized());
+
+        handler.behaviour.slots[index] = Arc::new(NormalSlot::new(player.inventory, 0));
+        assert!(!handler.inputs_and_equipment_are_synchronized());
+        handler.send_content_updates();
+        assert_eq!(
+            handler.behaviour.tracked_stacks[index].item.id,
+            Item::STONE.id
+        );
     }
 
     #[test]

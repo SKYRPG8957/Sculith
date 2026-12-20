@@ -904,16 +904,14 @@ impl ItemStack {
     }
 
     #[must_use]
+    #[inline]
     pub fn are_items_and_components_equal(&self, other: &Self) -> bool {
-        // Items must match
-        if self.item != other.item {
-            return false;
-        }
+        self.item.id == other.item.id
+            && self.patch.len() == other.patch.len()
+            && (self.patch.is_empty() || self.patches_match(other))
+    }
 
-        if self.patch.len() != other.patch.len() {
-            return false;
-        }
-
+    fn patches_match(&self, other: &Self) -> bool {
         for (id, data) in &self.patch {
             let mut not_found = true;
             'out: for (other_id, other_data) in &other.patch {
@@ -940,6 +938,7 @@ impl ItemStack {
     }
 
     #[must_use]
+    #[inline]
     pub fn are_equal(&self, other: &Self) -> bool {
         self.item_count == other.item_count && self.are_items_and_components_equal(other)
     }
@@ -1152,6 +1151,19 @@ mod tests {
     /// Helper: creates a fresh Iron Sword (max_damage 250, damage 0).
     fn iron_sword() -> ItemStack {
         ItemStack::new(1, &Item::IRON_SWORD)
+    }
+
+    #[test]
+    fn unmodified_stacks_compare_type_and_count_independently_of_network_id() {
+        let a = ItemStack::new(1, &Item::STONE);
+        let b = ItemStack::new(1, &Item::STONE);
+        let more = ItemStack::new(2, &Item::STONE);
+        let other = ItemStack::new(1, &Item::COBBLESTONE);
+        assert!(a.are_equal(&b));
+        assert!(a.are_items_and_components_equal(&more));
+        assert!(!a.are_equal(&more));
+        assert!(!a.are_equal(&other));
+        assert!(ItemStack::EMPTY.are_equal(ItemStack::EMPTY));
     }
 
     #[test]
