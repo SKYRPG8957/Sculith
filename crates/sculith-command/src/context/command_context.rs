@@ -858,6 +858,10 @@ mod test {
     #[test]
     fn fork_groups_preserve_completions_and_resume_at_the_first_declined_source()
     -> Result<(), CommandSyntaxError> {
+        use crate::node::MAX_FORK_GROUP;
+
+        const LAST: u32 = MAX_FORK_GROUP as u32 + 2;
+
         #[derive(Default)]
         struct Recorder {
             allow: bool,
@@ -878,7 +882,7 @@ mod test {
         struct Grouped;
         impl CommandExecutor for Grouped {
             fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
-                if context.source.position == Vector3::new(10.0, 0.0, 0.0) {
+                if context.source.position == Vector3::new(f64::from(LAST), 0.0, 0.0) {
                     return Err(DISPATCHER_PARSE_EXCEPTION
                         .create_without_context(TextComponent::text("Rejected branch")));
                 }
@@ -891,7 +895,7 @@ mod test {
                 sources: &[Arc<DummySource>],
             ) -> Option<i32> {
                 assert!(Arc::ptr_eq(&context.source, &sources[0]));
-                (sources.len() == 8).then_some(7)
+                (sources.len() == MAX_FORK_GROUP).then_some(7)
             }
         }
 
@@ -903,10 +907,10 @@ mod test {
             let mut dispatcher = CommandDispatcher::new();
             dispatcher.consumer = consumer.clone();
             dispatcher.register(
-                CommandArgumentBuilder::new("split", "Fork into ten sources").fork(
+                CommandArgumentBuilder::new("split", "Fork one full group and two more").fork(
                     Redirection::Root,
                     RedirectModifier::Custom(Arc::new(|context: &CommandContext| {
-                        Ok((1..=10)
+                        Ok((1..=LAST)
                             .map(|index| {
                                 Arc::new(DummySource {
                                     position: Vector3::new(f64::from(index), 0.0, 0.0),
@@ -922,13 +926,13 @@ mod test {
             );
             assert_eq!(
                 dispatcher.execute_input("split run", &DummySource::dummy())?,
-                9
+                LAST as i32 - 1
             );
-            let expected: Vec<_> = (1..=10)
+            let expected: Vec<_> = (1..=LAST)
                 .map(|index| {
                     let result = match index {
-                        10 => ReturnValue::Failure,
-                        1..=8 if allow => ReturnValue::Success(7),
+                        LAST => ReturnValue::Failure,
+                        _ if allow && index as usize <= MAX_FORK_GROUP => ReturnValue::Success(7),
                         _ => ReturnValue::Success(4),
                     };
                     (f64::from(index), result)

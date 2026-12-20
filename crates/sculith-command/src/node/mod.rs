@@ -30,7 +30,7 @@ use std::sync::Arc;
 pub type CommandExecutorResult = Result<i32, CommandSyntaxError>;
 
 /// Maximum number of independent branches dispatched together.
-pub const MAX_FORK_GROUP: usize = 8;
+pub const MAX_FORK_GROUP: usize = 32;
 
 /// A struct implementing this trait is able to run with a given context.
 pub trait CommandExecutor<S: CommandSource = DummySource>: Sync + Send {
