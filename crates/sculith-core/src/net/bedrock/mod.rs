@@ -183,19 +183,19 @@ fn ordinary_pose(packet: &OutgoingPacket, own_runtime_id: Option<u64>) -> bool {
     let Some((&id, mut data)) = packet.data.split_first() else {
         return false;
     };
+    let Some(own) = own_runtime_id else {
+        return false;
+    };
+    let remote = |data: &mut &[u8]| VarULong::read(data).is_ok_and(|target| target.0 != own);
     match i32::from(id) {
-        MOVE_PLAYER => {
-            VarULong::read(&mut data).is_ok() && matches!(data.get(24..), Some([0, 0..=1, 0, 0, 0]))
+        MOVE_PLAYER => remote(&mut data) && matches!(data.get(24..), Some([0, 0..=1, 0, 0, 0])),
+        MOVE_ACTOR_DELTA => {
+            remote(&mut data) && matches!(data.last_chunk::<5>(), Some([0..=1, 0, 0, 0, 1]))
         }
-        MOVE_ACTOR_DELTA => matches!(data.last_chunk::<5>(), Some([0..=1, 0, 0, 0, 1])),
         SET_ACTOR_MOTION => {
             // Watcher velocities have three floats and tick zero. Own knockback and
             // prediction corrections can use this same packet ID, including at tick zero.
-            own_runtime_id.is_some_and(|own| {
-                VarULong::read(&mut data).is_ok_and(|target| target.0 != own)
-                    && data.len() == 13
-                    && data[12] == 0
-            })
+            remote(&mut data) && data.len() == 13 && data[12] == 0
         }
         _ => false,
     }
@@ -222,6 +222,14 @@ fn is_actor_spawn(frame: &[u8]) -> bool {
     frame
         .first()
         .is_some_and(|&id| i32::from(id) == sculith_data::bedrock_packet::ADD_ACTOR)
+}
+
+// With staggered inputs, several small motion frames can otherwise reach
+// SCTP in a single tick. Only extend a window opened just after a flush.
+fn remote_pose_wait(since_flush: Duration) -> Duration {
+    Duration::from_millis(16)
+        .saturating_sub(since_flush)
+        .clamp(Duration::from_millis(5), Duration::from_millis(12))
 }
 
 async fn gather_outgoing_packets(
@@ -750,6 +758,7 @@ impl BedrockClient {
             let mut packets = Vec::with_capacity(64);
             let mut frames = Vec::with_capacity(64);
             let mut encoded = Vec::new();
+            let mut last_motion_batch: Option<Instant> = None;
             loop {
                 let count = tokio::select! {
                     count = receiver.recv_many(&mut packets, MAX_BATCH_PACKETS) => count,
@@ -770,9 +779,9 @@ impl BedrockClient {
                     .map(|p| p.entity_id() as u64);
                 let can_wait = |packet: &OutgoingPacket| ordinary_pose(packet, own_id);
                 if count < MAX_BATCH_PACKETS && packets.iter().all(can_wait) {
-                    gather_outgoing_packets(
-                        &mut receiver, &mut packets, Duration::from_millis(5), own_id,
-                    ).await;
+                    let idle = last_motion_batch.map_or(Duration::MAX, |at| at.elapsed());
+                    gather_outgoing_packets(&mut receiver, &mut packets, remote_pose_wait(idle), own_id).await;
+                    last_motion_batch = Some(Instant::now());
                 }
                 let mut next = 0;
                 let mut may_refill = own_id.is_some() && packets.len() < MAX_BATCH_PACKETS;
@@ -3417,6 +3426,52 @@ mod tests {
         assert!(!new.is_closed());
         new.close().await;
         assert!(clients.lock().await.is_empty());
+    }
+
+    #[test]
+    fn own_position_updates_never_wait_for_remote_motion() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use sculith_protocol::{
+            bedrock::client::{CMoveActorDelta, CMovePlayer},
+            codec::var_ulong::VarULong,
+        };
+        use sculith_util::math::vector3::Vector3;
+
+        let player = CMovePlayer::new(
+            VarULong(300),
+            Vector3::default(),
+            0.0,
+            0.0,
+            0.0,
+            CMovePlayer::MODE_NORMAL,
+            true,
+            VarULong(0),
+            0,
+            0,
+            VarULong(0),
+        );
+        let delta = CMoveActorDelta::new(VarULong(300), 0, 0.0, 0.0, 0.0, 0, 0, 0);
+        let mut normal = Vec::new();
+        let mut actor = Vec::new();
+        BedrockClient::write_raw_packet(&player, &mut normal)?;
+        BedrockClient::write_raw_packet(&delta, &mut actor)?;
+        for raw in [normal, actor] {
+            let packet = OutgoingPacket::normal(raw.into());
+            assert!(ordinary_pose(&packet, Some(12)));
+            assert!(!ordinary_pose(&packet, Some(300)));
+            assert!(!ordinary_pose(&packet, None));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn remote_motion_wait_is_bounded_and_resets_after_idle() {
+        for (idle, delay) in [(0, 12), (1, 12), (7, 9), (11, 5), (50, 5)] {
+            assert_eq!(
+                remote_pose_wait(Duration::from_millis(idle)),
+                Duration::from_millis(delay)
+            );
+        }
     }
 
     #[test]
