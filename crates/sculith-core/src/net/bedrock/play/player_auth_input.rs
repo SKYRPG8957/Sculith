@@ -487,13 +487,21 @@ impl BedrockClient {
             .then_some(packet.position)
     }
 
-    fn reached_teleport_position(&self, position: Vector3<f32>) -> bool {
+    fn reached_teleport_position(&self, input: &SPlayerAuthInput) -> bool {
         const TELEPORT_ERROR: f32 = 0.1;
-        // Compare with the f32 position actually sent.
-        let target = self.teleport_sent_pos.load();
-        (position.x - target.x).abs() < TELEPORT_ERROR
-            && (position.y - target.y).abs() < TELEPORT_ERROR
-            && (position.z - target.z).abs() < TELEPORT_ERROR
+        let near = |v: Vector3<f32>| {
+            v.x.abs() < TELEPORT_ERROR && v.y.abs() < TELEPORT_ERROR && v.z.abs() < TELEPORT_ERROR
+        };
+        // The wire target can differ from the server's f64 position after a packet hook.
+        let offset = input.position - self.teleport_sent_pos.load();
+        // A walking client can take its first step before reporting HandledTeleport.
+        // Only acknowledge a bounded step that started at the target. The caller
+        // consumes this packet without applying its movement or fall distance.
+        near(offset)
+            || (input.input_data.get(InputData::HandledTeleport as usize)
+                && offset.length_squared() <= 1.0
+                && input.delta.length_squared() <= 1.0
+                && near(offset - input.delta))
     }
 
     pub(in crate::net::bedrock) fn try_regional_teleport_input(
@@ -523,7 +531,7 @@ impl BedrockClient {
         if !payload.is_empty() || !owns_player() {
             return false;
         }
-        let reached = self.reached_teleport_position(input.position);
+        let reached = self.reached_teleport_position(&input);
         if reached {
             *pending = None;
             self.activity.sent_teleport_id.store(None);
@@ -567,7 +575,7 @@ impl BedrockClient {
             return false;
         };
         if self.activity.sent_teleport_id.load() == Some(id.0)
-            && self.reached_teleport_position(packet.position)
+            && self.reached_teleport_position(packet)
         {
             *awaiting = None;
             self.activity.sent_teleport_id.store(None);

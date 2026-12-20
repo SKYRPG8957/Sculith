@@ -2652,15 +2652,13 @@ pub(super) mod tests {
         );
     }
 
-    fn auth_input_packet(
+    fn auth_input_header(
         position: Vector3<f32>,
         input_tick: u64,
         yaw: f32,
         flags: &[InputData],
-        item_interaction: Option<&[u8]>,
-        request: Option<&[u8]>,
-        block_actions: &[(PlayerActionType, BlockPos)],
-    ) -> RawPacket {
+        delta: [f32; 3],
+    ) -> Vec<u8> {
         use sculith_protocol::bedrock::server::player_auth_input::InputMode;
 
         let mut payload = Vec::new();
@@ -2679,10 +2677,24 @@ pub(super) mod tests {
         VarInt(0).write(&mut payload).unwrap();
         payload.extend([0; 8]);
         VarULong(input_tick).write(&mut payload).unwrap();
-        let on_ground = flags.contains(&InputData::VerticalCollision);
-        for delta in [0.0f32, if on_ground { -0.08 } else { 0.0 }, 0.0] {
-            delta.write(&mut payload).unwrap();
+        for value in delta {
+            payload.extend_from_slice(&value.to_le_bytes());
         }
+        payload
+    }
+
+    fn auth_input_packet(
+        position: Vector3<f32>,
+        input_tick: u64,
+        yaw: f32,
+        flags: &[InputData],
+        item_interaction: Option<&[u8]>,
+        request: Option<&[u8]>,
+        block_actions: &[(PlayerActionType, BlockPos)],
+    ) -> RawPacket {
+        let on_ground = flags.contains(&InputData::VerticalCollision);
+        let delta = [0.0f32, if on_ground { -0.08 } else { 0.0 }, 0.0];
+        let mut payload = auth_input_header(position, input_tick, yaw, flags, delta);
         payload.push(u8::from(item_interaction.is_some()));
         if let Some(interaction) = item_interaction {
             payload.extend_from_slice(interaction);
@@ -2939,6 +2951,67 @@ pub(super) mod tests {
         assert!(client.activity.inbound_queue.is_empty());
         assert!(client.activity.inbound_head.lock().unwrap().is_none());
         world.entity_tracker.remove_entity(player.as_ref(), world);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn walking_teleport_ack_consumes_one_bounded_step_on_both_paths() -> std::io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&directory).await;
+        for regional in [false, true] {
+            let target = Vector3::new(70.0, 100.0, -12.0);
+            player.request_teleport(target, 0.0, 0.0);
+            player.set_client_loaded(false);
+            let sent = client.teleport_sent_pos.load();
+            let submit = |offset: f32, step: f32, handled: bool| -> std::io::Result<()> {
+                let mut flags = vec![InputData::VerticalCollision, InputData::Up];
+                if handled {
+                    flags.push(InputData::HandledTeleport);
+                }
+                let mut payload = auth_input_header(
+                    sent.add_raw(offset, 0.0, 0.0),
+                    9,
+                    0.0,
+                    &flags,
+                    [step, -0.08, 0.0],
+                );
+                // No interactions, item request or block actions. Zero analogue and look vectors.
+                payload.extend([0; 33]);
+                if regional {
+                    assert!(client.try_regional_teleport_input(&player, &payload, || true));
+                } else {
+                    let packet = SPlayerAuthInput::read(&mut payload.as_slice())
+                        .map_err(std::io::Error::other)?;
+                    assert!(client.await_teleport(&player, &packet));
+                }
+                Ok(())
+            };
+            for (offset, step, handled) in [
+                (0.2158, 0.2158, false),
+                (0.2158, 0.0, true),
+                (1.25, 1.25, true),
+                (0.2158, f32::NAN, true),
+                (f32::INFINITY, 0.0, true),
+            ] {
+                submit(offset, step, handled)?;
+                assert!(!player.has_client_loaded());
+                assert!(client.activity.sent_teleport_id.load().is_some());
+            }
+            submit(0.2158, 0.2158, true)?;
+            assert!(player.has_client_loaded());
+            assert!(client.activity.sent_teleport_id.load().is_none());
+            assert!(
+                player
+                    .awaiting_teleport
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .is_none()
+            );
+            assert_eq!(player.position(), target);
+        }
+        client.close().await;
+        world.level.shutdown().await;
+        server.stop();
+        Ok(())
     }
 
     fn verify_teleport_acknowledgement(
