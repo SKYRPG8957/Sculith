@@ -37,4 +37,4 @@ Use `tps` in the console, or `/tps true` and `/tps false` in game to toggle the 
 
 ## Develop
 
-Start with the [repository layout](../CONTRIBUTING.md#repository-layout), [plugin examples](../examples/README.md) and [packet and inventory events](packets.md). Review [the licensing notices](../UPSTREAM.md) before distributing a modified server.
+Start with the [repository layout](../CONTRIBUTING.md#repository-layout), [plugin examples](../examples/README.md), [한국어 플러그인 가이드](plugins.ko.md) and [packet and inventory events](packets.md). Review [the licensing notices](../UPSTREAM.md) before distributing a modified server.

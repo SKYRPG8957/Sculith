@@ -1,20 +1,32 @@
 # Examples
 
-Server-specific content belongs in plugins, not in the engine core. These examples show how
-to ship that content with the plugin SDK (`sculith-plugin-api`) and the shared resource-pack
-pipeline so Bedrock and Java players see the same thing.
+For a command or join dialog shared by both editions, start with a Rust plugin compiled to a Wasm component. [한국어 플러그인 가이드](../docs/plugins.ko.md)
 
 | Example | What it shows | Entry point |
 | --- | --- | --- |
-| [`sculith-rpg`](sculith-rpg) | Minimal native plugin: registers `/rpg` (status and `heal`) with a permission node. | `cargo build --release` in `examples/sculith-rpg` |
-| [`bedrock-intro`](bedrock-intro) | Native plugin that renders a paged intro dialog with custom font glyphs and click actions (`/sculithintro`). | `examples/bedrock-intro/plugin` |
-| [`bedrock-guild`](bedrock-guild) | Cross-edition guild quest UI: a Bedrock server form and its Java resource-pack counterpart driven by one plugin (`/guild`). | [README.ko.md](bedrock-guild/README.ko.md) |
+| [`sculith-rpg`](sculith-rpg/src/lib.rs) | Rust/Wasm command, permission, experience event and player data. | `/rpg`, `/rpg heal` |
+| [`bedrock-intro`](bedrock-intro/plugin/src/lib.rs) | Rust/Wasm join dialog with custom font glyphs and click actions. | `/sculithintro` |
+| [`bedrock-guild`](bedrock-guild) | Guild quest UI with a Bedrock server form and a Java resource pack driven by one plugin (`/guild`). | [README.ko.md](bedrock-guild/README.ko.md) |
 | [`distant-terrain`](distant-terrain) | Shared resource pack plus model mapping for Bedrock distant terrain rendering. | [README.ko.md](distant-terrain/README.ko.md) |
 | [`typescript-wasm`](typescript-wasm) | Typed WIT guest and a private player-join greeting. | [Build and test](typescript-wasm/README.md) |
 | [`python-welcome`](python-welcome) | Componentized WIT guest with standalone smoke testing. | [Build and test](python-welcome/README.md) |
 
-Rust plugin crates are standalone Cargo workspaces (each has its own `Cargo.lock`) and build as
-`cdylib`. Copy the resulting library into the server's `plugins/` folder and restart.
+## Install a Wasm plugin
+
+From the repository root, using the toolchain pinned in [rust-toolchain.toml](../rust-toolchain.toml), run the following commands.
+
+```sh
+rustup target add wasm32-wasip2
+cargo build --locked --release --target wasm32-wasip2 --manifest-path examples/sculith-rpg/Cargo.toml
+```
+
+With the server stopped, copy `examples/sculith-rpg/target/wasm32-wasip2/release/sculith_rpg.wasm` to `plugins/sculith-rpg.wasm` under the server directory. Start the server, review any requested permissions, and run `/rpg` in game. A player with the default `sculith-rpg:play` permission can see their status. The example uses player data, so try it on a test world first.
+
+For the join dialog use `examples/bedrock-intro/plugin/Cargo.toml` and copy `sculith_intro.wasm` from that project's target directory. If you set `CARGO_TARGET_DIR`, look under that directory instead. Supply matching [font assets and mappings](../docs/resources.md#explicit-mappings) for the custom glyphs. Each Rust example has its own lockfile. The SDK's `register_plugin!` exports a Wasm entry point.
+
+## Native Rust plugins
+
+Native plugins run with the server process's privileges. Build trusted code with the server's exact Rust toolchain, target, dependencies and revision. See the [native loader](../crates/sculith-core/src/plugin/loader/native.rs) and the [connection test fixture](../tests/interop/connections/src/lib.rs) for the version, metadata and entry point exports. Keep the fixture on a test server. It changes gameplay to check event handlers.
 
 The plugin SDK crates (`sculith-plugin-api`, `sculith-plugin-wit`, `sculith-plugin-utils`) are
 licensed `MIT OR Apache-2.0`, separately from the GPL-3.0 server.
