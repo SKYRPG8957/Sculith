@@ -36,20 +36,12 @@ impl CommandExecutor for ListCommandExecutor {
             ListMode::Uuids => get_player_names_and_ids(&players),
         };
 
+        let net = &context.server().advanced_config.networking;
         let max_players = context.source.output.as_player().map_or_else(
-            || context.server().advanced_config.networking.java.max_players,
+            || context.server().max_players(),
             |player| match player.client.as_ref() {
-                crate::net::ClientPlatform::Java(_) => {
-                    context.server().advanced_config.networking.java.max_players
-                }
-                crate::net::ClientPlatform::Bedrock(_) => {
-                    context
-                        .server()
-                        .advanced_config
-                        .networking
-                        .bedrock
-                        .max_players
-                }
+                crate::net::ClientPlatform::Java(_) => net.java.max_players,
+                crate::net::ClientPlatform::Bedrock(_) => net.bedrock.max_players,
             },
         );
 

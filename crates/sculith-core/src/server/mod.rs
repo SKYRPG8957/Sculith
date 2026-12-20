@@ -1769,10 +1769,10 @@ impl Server {
         false
     }
 
-    /// Returns the maximum number of players allowed on the server.
+    /// Returns the shared limit for console and server-wide status reports.
     #[must_use]
     pub const fn max_players(&self) -> u32 {
-        self.advanced_config.networking.java.max_players
+        self.advanced_config.networking.shared_max_players()
     }
 
     /// Starts the background telemetry task if enabled in configuration.
