@@ -1,18 +1,52 @@
 """Regression tests for the release workload coordinator."""
 
+from contextlib import redirect_stdout
+import io
 import itertools
 import json
+import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from benchmark_summary import mixed_row
 from mixed_profile import COLUMNS, diagnostic_outputs, read_detail, summarize
-from mixed_series import command, failure_detail, schedule, validate, world_hash
+from mixed_series import command, failure_detail, main, schedule, validate, world_hash
 
 
 class MixedSeriesTests(unittest.TestCase):
+    def test_summary_preserves_a_missed_deadline_hidden_by_rounding(self):
+        row = dict(name="hold-01-base", phase="play", passed=False, tps=19.999999999,
+                   tick_delta_ns=1, p95_ms=40, spawn_ms=89.5)
+        self.assertIn("| Fail | 20.000000 | +1 | 40.000000 | 89.500 |", mixed_row(row))
+        row.update(phase="hold", passed=True, tps=20, tick_delta_ns=0)
+        self.assertIn("| Pass | 20.000000 | +0 | 40.000000 | — |", mixed_row(row))
+
+    def test_step_summary_keeps_invalid_trials_after_an_early_stop(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            world = root / "world"
+            world.mkdir()
+            (world / "level.dat").write_bytes(b"test")
+            binary = root / "binary"
+            binary.write_bytes(b"test")
+            summary = root / "summary.md"
+            summary.write_text("Earlier step\n")
+            args = ["mixed_series", "--world", str(world), "--output", str(root / "out"),
+                    "--server", str(binary), "--client", str(binary), "--rpg", str(binary)]
+            with (patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)),
+                  patch("sys.argv", args), redirect_stdout(io.StringIO()),
+                  patch("mixed_series.subprocess.check_output", return_value="build"),
+                  patch("mixed_series.run_once", return_value=1),
+                  self.assertRaisesRegex(RuntimeError, "three invalid")):
+                main()
+            report = summary.read_text()
+            self.assertTrue(report.startswith("Earlier step\n"))
+            self.assertEqual(report.count("| Invalid |"), 3)
+            self.assertNotIn("| Pass |", report)
+
     def test_diagnostic_phases_match_the_same_world_and_clock(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "diagnostic.json"

@@ -11,6 +11,7 @@ import signal
 import subprocess
 import tempfile
 
+from benchmark_summary import append_summary
 from prepare_flat import wait
 from shared_resources import free_port, stop_server, write_engine_settings
 from world_ticks import WorldTick, measure, read_world, timing_breakdown
@@ -244,14 +245,29 @@ def main():
         with path.open("rb") as file:
             print("MOVEMENT_SHA256", name, hashlib.file_digest(file, "sha256").hexdigest(), flush=True)
     failed, pairs = [], []
+    append_summary(
+        "## Bedrock movement · Sculith and Dragonfly",
+        "",
+        "100 protocol 2225 clients. Tick targets are 20 TPS and worst rolling 100-tick P95 ≤ 50 ms. "
+        "Peer delay measures input to packet receipt. The client does not render frames.",
+        "",
+        "| Trial | Tick targets | TPS | Worst P95 (ms) | Peer delay P95 (ms) | Receipt gap P95 (ms) | Corrections |",
+        "|---|---|---:|---:|---:|---:|---:|",
+    )
     for n in range(args.rounds):
         results = {}
         for kind in (list(servers) if n % 2 == 0 else reversed(servers)):
             name = f"{n + 1:02d}-{kind}"
             try:
                 results[kind] = run(kind, servers[kind], client, output, name)
+                row = results[kind]
+                append_summary(f"| {name} | {'Pass' if row['passed'] else 'Fail'} | "
+                               f"{row['completion_tps']:.6f} | {row['worst_100_p95_ms']:.6f} | "
+                               f"{row['peer_input_p95_ms']:.3f} | {row['receipt_interval_p95_ms']:.3f} | "
+                               f"{row['corrections']} |")
             except (ValueError, OSError, KeyError, RuntimeError, subprocess.TimeoutExpired) as exc:
                 failed.append(name)
+                append_summary(f"| {name} | Invalid | — | — | — | — | — |")
                 print("MOVEMENT_INVALID", name, str(exc), flush=True)
                 for ext in ("server", "client"):
                     log = output / f"{name}.{ext}.log"
@@ -266,6 +282,10 @@ def main():
             break
     series = series_result(pairs, args.rounds)
     print("MOVEMENT_SERIES", json.dumps(series, separators=(",", ":")), flush=True)
+    append_summary("", f"Valid pairs **{len(pairs)}/{args.rounds}** · "
+                   f"Repeatable Sculith lead **{'Yes' if series['lead'] else 'No'}**",
+                   "", "A lead requires at least three pairs. Sculith must meet the tick targets, "
+                   "beat all three P95 values and issue no more corrections in every pair.", "")
     if failed:
         raise SystemExit(f"incomplete comparisons {failed}")
     if args.require_lead and not series["lead"]:

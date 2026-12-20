@@ -1,8 +1,14 @@
 """A burst must deliver the actual requested workload to both servers."""
 
+from contextlib import redirect_stdout
+import io
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
+from unittest.mock import patch
 
-from movement_compare import DURATION, EDGE, client_metrics, compare_pair, series_result
+from movement_compare import DURATION, EDGE, client_metrics, compare_pair, main, series_result
 
 
 def run_data():
@@ -23,6 +29,30 @@ def run_data():
 
 
 class MovementComparison(TestCase):
+    def test_step_summary_separates_tick_pass_from_comparative_lead(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            binary = root / "binary"
+            binary.write_bytes(b"test")
+            summary = root / "summary.md"
+            args = ["movement_compare", "--server", str(binary), "--client", str(binary),
+                    "--output", str(root / "out")]
+
+            def run(kind, _binary, _client, _output, name):
+                return dict(name=name, completion_tps=20.0, tps_passed=True, p95_passed=True,
+                            passed=True, worst_100_p95_ms=12 if kind == "sculith" else 4,
+                            **client_metrics(run_data()))
+
+            with (patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)),
+                  patch("sys.argv", args), redirect_stdout(io.StringIO()),
+                  patch("movement_compare.dragonfly", return_value=binary),
+                  patch("movement_compare.run", side_effect=run)):
+                main()
+            report = summary.read_text()
+            self.assertEqual(report.count("| Pass |"), 6)
+            self.assertIn("Repeatable Sculith lead **No**", report)
+            self.assertIn("03-dragonfly", report)
+
     def test_delivery_and_latency_are_distinct(self):
         metrics = client_metrics(run_data())
         self.assertEqual(metrics["peer_input_p95_ms"], 40)

@@ -10,6 +10,7 @@ import signal
 import subprocess
 import sys
 
+from benchmark_summary import append_summary, mixed_row
 from mixed_profile import diagnostic_outputs, summarize
 from mixed_report import load_trial
 from world_ticks import read_world, timing_breakdown
@@ -223,6 +224,19 @@ def main():
                              java_protocols=args.java_protocol))
     failures, seen, passed = [], set(), True
     rows = args.output / "results.jsonl"
+    append_summary(
+        "## Shared world · 75 Bedrock + 25 Java",
+        "",
+        f"Bedrock 2259 and Java {', '.join(map(str, args.java_protocol))}. "
+        "A command block adds 1,024 arrows to 1,024 already in the world. "
+        "Hold measures 60 seconds with both groups present in the same run.",
+        "",
+        "Each interval requires at least 20 TPS and P95 ≤ 50 ms in every 100-tick window. "
+        "Positive elapsed time above budget fails even when the displayed TPS rounds to 20.",
+        "",
+        "| Trial | Interval | Tick targets | TPS | Elapsed − budget (ns) | Worst P95 (ms) | Spawn tick (ms) |",
+        "|---|---|---|---:|---:|---:|---:|",
+    )
     for name, kind, hold in schedule(args.rounds, args.holds):
         path = args.output / f"{name}.json"
         print("MIXED_START", name, flush=True)
@@ -245,8 +259,10 @@ def main():
                 with rows.open("a") as output:
                     print(json.dumps(row), file=output)
                 passed &= row["passed"]
+                append_summary(mixed_row(row))
         except (OSError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
             failures.append(name)
+            append_summary(f"| {name} | — | Invalid | — | — | — | — |")
             emit("MIXED_INVALID", {"name": name, "reason": str(exc), **failure_detail(path)})
             for log in sorted(args.output.glob(f"{name}.*.log")):
                 with log.open("rb") as source:
@@ -271,6 +287,8 @@ def main():
     if world_hash(args.world) != hashes["world"] or digest(args.rpg) != hashes["rpg"]:
         raise ValueError("input world or plugin changed")
     emit("MIXED_SUMMARY", {"valid": len(seen), "invalid": failures, "passed": passed and not failures})
+    append_summary("", f"Valid trials **{len(seen)}** · Invalid trials **{len(failures)}** · "
+                   f"All intervals passed **{'Yes' if passed and not failures else 'No'}**", "")
     if failures:
         return 1
     return 0 if passed else 2
