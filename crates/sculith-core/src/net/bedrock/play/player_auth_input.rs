@@ -21,6 +21,8 @@ use crate::entity::vehicle::boat::BEDROCK_YAW_OFFSET;
 use crate::world::RegionChunks;
 
 const TELEPORT_RESEND_INPUTS: u32 = 20;
+// Covers the f32 eye height round trip over a full-height floor.
+const FLOOR_HEIGHT_EPSILON: f64 = 0.000_02;
 
 impl BedrockClient {
     fn auth_input_grounded(&self, player: &Player, packet: &SPlayerAuthInput) -> bool {
@@ -32,10 +34,13 @@ impl BedrockClient {
             return flags.get(InputData::VerticalCollision as usize);
         }
 
-        // A client walking on a level floor can send zero vertical speed
-        // for the entire walk. VerticalCollision alone could mean a ceiling.
-        if previous_y != 0.0
-            || packet.delta.y != 0.0
+        // Delta is the end velocity. A vertical collision can leave a
+        // nonzero velocity even if the feet stayed on the same floor.
+        // Distinguish ceilings and jumps using the actual pose and support.
+        if !previous_y.is_finite()
+            || !packet.delta.y.is_finite()
+            || ((previous_y != 0.0 || packet.delta.y != 0.0)
+                && !flags.get(InputData::VerticalCollision as usize))
             || [
                 InputData::StartJumping,
                 InputData::Jumping,
@@ -55,8 +60,8 @@ impl BedrockClient {
         let delta = feet - player.get_entity().pos.load();
         let floor_y = feet.y.round();
         if !(delta.horizontal_length_squared() <= 1.0
-            && delta.y.abs() <= 0.000_02
-            && (feet.y - floor_y).abs() <= 0.000_02)
+            && delta.y.abs() <= FLOOR_HEIGHT_EPSILON
+            && (feet.y - floor_y).abs() <= FLOOR_HEIGHT_EPSILON)
         {
             return false;
         }
@@ -539,11 +544,21 @@ impl BedrockClient {
         // A walking client can take its first step before reporting HandledTeleport.
         // Only acknowledge a bounded step that started at the target. The caller
         // consumes this packet without applying its movement or fall distance.
-        near(offset)
-            || (input.input_data.get(InputData::HandledTeleport as usize)
-                && offset.length_squared() <= 1.0
-                && input.delta.length_squared() <= 1.0
-                && near(offset - input.delta))
+        if near(offset) {
+            return true;
+        }
+        let mut error = offset - input.delta;
+        // When feet stay on the target plane, a vertical collision can
+        // change end velocity independently of the horizontal step.
+        if f64::from(offset.y.abs()) <= FLOOR_HEIGHT_EPSILON
+            && input.input_data.get(InputData::VerticalCollision as usize)
+        {
+            error.y = 0.0;
+        }
+        input.input_data.get(InputData::HandledTeleport as usize)
+            && offset.length_squared() <= 1.0
+            && input.delta.length_squared() <= 1.0
+            && near(error)
     }
 
     pub(in crate::net::bedrock) fn try_regional_teleport_input(

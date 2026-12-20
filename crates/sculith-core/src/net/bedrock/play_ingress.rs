@@ -2957,34 +2957,36 @@ pub(super) mod tests {
     async fn walking_teleport_ack_consumes_one_bounded_step_on_both_paths() -> std::io::Result<()> {
         let directory = tempfile::tempdir()?;
         let (server, world, player, client) = play_input_session(&directory).await;
-        for regional in [false, true] {
+        for (regional, vertical) in [(false, -0.08), (true, -0.08), (false, 0.1), (true, 0.1)] {
             let target = Vector3::new(70.0, 100.0, -12.0);
             player.request_teleport(target, 0.0, 0.0);
             player.set_client_loaded(false);
             let sent = client.teleport_sent_pos.load();
-            let submit = |offset: f32, step: f32, handled: bool| -> std::io::Result<()> {
-                let mut flags = vec![InputData::VerticalCollision, InputData::Up];
-                if handled {
-                    flags.push(InputData::HandledTeleport);
-                }
-                let mut payload = auth_input_header(
-                    sent.add_raw(offset, 0.0, 0.0),
-                    9,
-                    0.0,
-                    &flags,
-                    [step, -0.08, 0.0],
-                );
-                // No interactions, item request or block actions. Zero analogue and look vectors.
-                payload.extend([0; 33]);
-                if regional {
-                    assert!(client.try_regional_teleport_input(&player, &payload, || true));
-                } else {
-                    let packet = SPlayerAuthInput::read(&mut payload.as_slice())
-                        .map_err(std::io::Error::other)?;
-                    assert!(client.await_teleport(&player, &packet));
-                }
-                Ok(())
-            };
+            let walking = [
+                InputData::VerticalCollision,
+                InputData::Up,
+                InputData::HandledTeleport,
+            ];
+            let submit =
+                |offset: f32, y: f32, step: f32, flags: &[InputData]| -> std::io::Result<()> {
+                    let mut payload = auth_input_header(
+                        sent.add_raw(offset, y, 0.0),
+                        9,
+                        0.0,
+                        flags,
+                        [step, vertical, 0.0],
+                    );
+                    // No interactions, item request or block actions. Zero analogue and look vectors.
+                    payload.extend([0; 33]);
+                    if regional {
+                        assert!(client.try_regional_teleport_input(&player, &payload, || true));
+                    } else {
+                        let packet = SPlayerAuthInput::read(&mut payload.as_slice())
+                            .map_err(std::io::Error::other)?;
+                        assert!(client.await_teleport(&player, &packet));
+                    }
+                    Ok(())
+                };
             for (offset, step, handled) in [
                 (0.2158, 0.2158, false),
                 (0.2158, 0.0, true),
@@ -2992,11 +2994,22 @@ pub(super) mod tests {
                 (0.2158, f32::NAN, true),
                 (f32::INFINITY, 0.0, true),
             ] {
-                submit(offset, step, handled)?;
+                submit(
+                    offset,
+                    0.0,
+                    step,
+                    if handled { &walking } else { &walking[..2] },
+                )?;
                 assert!(!player.has_client_loaded());
                 assert!(client.activity.sent_teleport_id.load().is_some());
             }
-            submit(0.2158, 0.2158, true)?;
+            if vertical > 0.0 {
+                submit(0.2158, 0.0, 0.2158, &walking[1..])?;
+                assert!(!player.has_client_loaded());
+                submit(0.2158, -0.02, 0.2158, &walking)?;
+                assert!(!player.has_client_loaded());
+            }
+            submit(0.2158, 0.0, 0.2158, &walking)?;
             assert!(player.has_client_loaded());
             assert!(client.activity.sent_teleport_id.load().is_none());
             assert!(
@@ -3130,8 +3143,8 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
-    async fn level_walk_with_zero_vertical_speed_uses_loaded_support_on_both_paths()
-    -> Result<(), Box<dyn std::error::Error>> {
+    async fn level_walk_uses_loaded_support_on_both_paths() -> Result<(), Box<dyn std::error::Error>>
+    {
         use crate::world::chunker;
 
         let directory = tempfile::tempdir()?;
@@ -3147,13 +3160,13 @@ pub(super) mod tests {
             .add_entity(&(player.clone() as Arc<dyn EntityBase>), &world);
         chunker::update_position(&player);
 
-        let step = |tick, x, y, flags: &[InputData]| {
+        let step = |tick, x, y, flags: &[InputData], end_y: f32| {
             let mut payload = auth_input_header(
                 Vector3::new(x, y, origin.z),
                 tick,
                 entity.yaw.load(),
                 flags,
-                [0.125, 0.0, 0.0],
+                [0.125, end_y, 0.0],
             );
             // No item action, stack request, block actions or vehicle. The
             // trailing control and camera vectors are all zero.
@@ -3168,27 +3181,46 @@ pub(super) mod tests {
         };
         let walking = [InputData::Up, InputData::VerticalCollision];
         let start = client.input_tick.load(Relaxed) + 1;
-        step(start, 8.375, origin.y, &walking);
+        step(start, 8.375, origin.y, &walking, 0.0);
         client.drain_world_input(&player, None, Some(&world), 1);
         assert_eq!(entity.pos.load().x, 8.375);
         assert!(entity.on_ground.load(Relaxed));
 
-        step(start + 1, 8.5, origin.y, &walking);
+        // The first gravity update after a level input still has solid support.
+        step(start + 1, 8.4375, origin.y, &walking, -0.08);
+        tick_region(&world, chunk, Instant::now() + TICK_PERIOD * 29);
+        assert_eq!(entity.pos.load().x, 8.4375);
+        assert!(entity.on_ground.load(Relaxed));
+        assert!(!client.has_waiting_input());
+
+        step(start + 2, 8.5, origin.y, &walking, 0.0);
         tick_region(&world, chunk, Instant::now() + TICK_PERIOD * 30);
         assert_eq!(entity.pos.load().x, 8.5);
-        assert_eq!(client.input_tick.load(Relaxed), start + 1);
+        assert_eq!(client.input_tick.load(Relaxed), start + 2);
         assert!(!client.has_waiting_input());
         assert!(entity.on_ground.load(Relaxed));
 
-        step(start + 2, 8.625, origin.y, &[InputData::Up]);
+        step(start + 3, 8.625, origin.y, &[InputData::Up], 0.0);
         client.drain_world_input(&player, None, Some(&world), 1);
         assert!(entity.on_ground.load(Relaxed));
 
+        step(start + 4, 8.5, origin.y, &walking, 0.1);
+        client.drain_world_input(&player, None, Some(&world), 1);
+        assert_eq!(entity.pos.load().x, 8.5);
+        assert!(entity.on_ground.load(Relaxed));
+
+        step(start + 5, 8.625, origin.y, &walking, 0.1);
+        tick_region(&world, chunk, Instant::now() + TICK_PERIOD * 31);
+        assert_eq!(entity.pos.load().x, 8.625);
+        assert!(entity.on_ground.load(Relaxed));
+        assert!(!client.has_waiting_input());
+
         step(
-            start + 3,
+            start + 6,
             8.5,
             origin.y,
             &[InputData::VerticalCollision, InputData::StartJumping],
+            0.1,
         );
         client.drain_world_input(&player, None, Some(&world), 1);
         assert!(!entity.on_ground.load(Relaxed));
@@ -3198,16 +3230,16 @@ pub(super) mod tests {
             Block::AIR.default_state.id,
             BlockFlags::FORCE_STATE,
         );
-        step(start + 4, 8.375, origin.y, &walking);
+        step(start + 7, 8.375, origin.y, &walking, 0.1);
         client.drain_world_input(&player, None, Some(&world), 1);
-        assert_eq!(client.input_tick.load(Relaxed), start + 4);
+        assert_eq!(client.input_tick.load(Relaxed), start + 7);
         assert!(!entity.on_ground.load(Relaxed));
 
         seed_walk_floor(&world, 8..=8);
-        step(start + 5, 8.5, origin.y + 0.125, &walking);
+        step(start + 8, 8.5, origin.y + 0.125, &walking, 0.0);
         client.drain_world_input(&player, None, Some(&world), 1);
         assert!(!entity.on_ground.load(Relaxed));
-        assert_eq!(client.input_tick.load(Relaxed), start + 5);
+        assert_eq!(client.input_tick.load(Relaxed), start + 8);
 
         world.players.store(Arc::default());
         client.close().await;
@@ -3341,8 +3373,13 @@ pub(super) mod tests {
         finish();
         assert_eq!(distance(), 50);
 
-        // The protocol can report a level step with zero previous Y velocity.
-        // Accept the movement through the world path, without inventing a landing.
+        // Losing the floor under a level step requires the world path. A
+        // collision flag alone cannot establish a landing on the missing block.
+        world.set_block_state(
+            &BlockPos::new(8, 99, 8),
+            Block::AIR.default_state.id,
+            BlockFlags::FORCE_STATE,
+        );
         client.client_delta.store(Vector3::default());
         step(8.875, 3, InputData::Left);
         // A region may dequeue and decode the input just before the world
