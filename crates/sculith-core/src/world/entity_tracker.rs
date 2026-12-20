@@ -85,6 +85,17 @@ fn encode_pos(value: f64) -> i64 {
     (value * 4096.0 + 0.5).floor() as i64
 }
 
+/// The receiver adds these integers to its rounded base. Quantizing each
+/// displacement independently would accumulate error over a long walk.
+pub(crate) fn java_delta(base: Vector3<f64>, pos: Vector3<f64>) -> Option<Vector3<i16>> {
+    let axis = |from, to| i16::try_from(encode_pos(to).checked_sub(encode_pos(from))?).ok();
+    Some(Vector3::new(
+        axis(base.x, pos.x)?,
+        axis(base.y, pos.y)?,
+        axis(base.z, pos.z)?,
+    ))
+}
+
 /// Vanilla `ServerEntity.sendChanges` packet choice.
 #[derive(Clone, Copy)]
 enum MoveSync {
@@ -744,14 +755,7 @@ impl TrackedEntity {
         let send_pos = (pos - base).length_squared() >= f64::from(MIN_MOVE_DISTANCE_SQUARED)
             || tick.is_multiple_of(60);
         let force_absolute = self.java_pose_needs_sync.swap(false, Relaxed);
-        let delta = match (
-            i16::try_from(encode_pos(pos.x) - encode_pos(base.x)),
-            i16::try_from(encode_pos(pos.y) - encode_pos(base.y)),
-            i16::try_from(encode_pos(pos.z) - encode_pos(base.z)),
-        ) {
-            (Ok(x), Ok(y), Ok(z)) => Some(Vector3::new(x, y, z)),
-            _ => None,
-        };
+        let delta = java_delta(base, pos);
         let on_ground = entity.on_ground.load(Relaxed);
         let is_arrow = [
             &EntityType::ARROW,

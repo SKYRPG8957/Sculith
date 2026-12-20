@@ -25,6 +25,7 @@ use crate::plugin::player::player_toggle_sneak_event::PlayerToggleSneakEvent;
 use crate::plugin::player::player_toggle_sprint_event::PlayerToggleSprintEvent;
 use crate::plugin::server::packet::PacketSentEvent;
 use crate::server::Server;
+use crate::world::entity_tracker::java_delta;
 use crate::world::{RegionChunks, World, chunker};
 
 use super::Player;
@@ -1219,7 +1220,6 @@ impl Player {
         let entity = self.get_entity();
         let world = entity.world.load_full();
         let entity_id = entity.entity_id;
-        let delta = pos - last_pos;
         let received = match publication {
             MovePublication::Committed(committed) => committed.received.as_deref(),
             MovePublication::Delta => None,
@@ -1227,9 +1227,13 @@ impl Player {
         let outstanding =
             |viewer: &Self| received.is_none_or(|ids| !ids.contains(&viewer.entity_id()));
 
-        let long_move = delta.length_squared() >= 64.0;
+        let long_move = (pos - last_pos).length_squared() >= 64.0;
+        let relative = match publication {
+            MovePublication::Delta if pos_changed && !long_move => java_delta(last_pos, pos),
+            _ => None,
+        };
         let head = rot_changed.then(|| self.head_rotation_packet());
-        if pos_changed && (long_move || matches!(publication, MovePublication::Committed(_))) {
+        if pos_changed && relative.is_none() {
             let mode = if long_move {
                 CMovePlayer::MODE_TELEPORT
             } else {
@@ -1274,27 +1278,25 @@ impl Player {
                     &self.bedrock_move_packet(CMovePlayer::MODE_NORMAL, on_ground, 0),
                 );
             }
-        } else if pos_changed && rot_changed {
+        } else if let (Some(offset), Some(head)) = (relative, head.as_ref()) {
             let java_move = CUpdateEntityPosRot::new(
                 entity_id.into(),
-                packed_delta(last_pos, pos),
+                offset,
                 Self::packed_rot(entity.yaw.load()),
                 Self::packed_rot(entity.pitch.load()),
                 on_ground,
             );
             let bedrock_move = self.bedrock_move_packet(CMovePlayer::MODE_NORMAL, on_ground, 0);
-            if let Some(head) = head.as_ref() {
-                world.send_to_tracking_players_editioned_with_java_followup(
-                    entity,
-                    &java_move,
-                    head,
-                    &bedrock_move,
-                );
-            }
-        } else if pos_changed {
+            world.send_to_tracking_players_editioned_with_java_followup(
+                entity,
+                &java_move,
+                head,
+                &bedrock_move,
+            );
+        } else if let Some(offset) = relative {
             world.send_to_tracking_players_editioned(
                 entity,
-                &CUpdateEntityPos::new(entity_id.into(), packed_delta(last_pos, pos), on_ground),
+                &CUpdateEntityPos::new(entity_id.into(), offset, on_ground),
                 &self.bedrock_move_packet(CMovePlayer::MODE_NORMAL, on_ground, 0),
             );
         } else if let Some(head) = head.as_ref() {
@@ -1349,14 +1351,6 @@ fn clear_movement_path(
     true
 }
 
-fn packed_delta(last_pos: Vector3<f64>, pos: Vector3<f64>) -> Vector3<i16> {
-    Vector3::new(
-        pos.x.mul_add(4096.0, -(last_pos.x * 4096.0)) as i16,
-        pos.y.mul_add(4096.0, -(last_pos.y * 4096.0)) as i16,
-        pos.z.mul_add(4096.0, -(last_pos.z * 4096.0)) as i16,
-    )
-}
-
 fn dismount_if_riding(entity: &crate::entity::Entity) {
     if let Some(vehicle) = entity.get_vehicle() {
         vehicle.get_entity().remove_passenger(entity.entity_id);
@@ -1373,6 +1367,40 @@ mod tests {
     use crate::plugin::{BoxFuture, EventHandler, EventPriority};
 
     struct InputObserver(mpsc::Sender<(Arc<Player>, String, bool)>);
+
+    #[test]
+    fn java_walk_deltas_stay_on_the_receiver_grid() -> Result<(), &'static str> {
+        use sculith_util::math::vector3::Vector3;
+
+        let start = Vector3::new(-29_990_000.5, -60.0, 1280.5);
+        let mut prev = start;
+        let mut total = [0i64; 3];
+        for step in 1..=1800 {
+            let distance = f64::from(step) * 0.2158;
+            let next = start + Vector3::new(distance, 0.0, -distance);
+            let delta = super::java_delta(prev, next).ok_or("walking step out of range")?;
+            total[0] += i64::from(delta.x);
+            total[1] += i64::from(delta.y);
+            total[2] += i64::from(delta.z);
+            let positive = (distance * 4096.0).round() as i64;
+            assert_eq!(total, [positive, 0, -positive]);
+            prev = next;
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn java_walk_falls_back_when_rounding_would_overflow_a_short() {
+        use sculith_util::math::vector3::Vector3;
+
+        let start = Vector3::new(0.0, 0.0, 0.0);
+        let end = Vector3::new(7.999_99, 0.0, 0.0);
+        assert_eq!(super::java_delta(start, end), None);
+        assert_eq!(
+            super::java_delta(end, start),
+            Some(Vector3::new(i16::MIN, 0, 0))
+        );
+    }
 
     impl EventHandler<PlayerInputEvent> for InputObserver {
         fn handle<'a>(
