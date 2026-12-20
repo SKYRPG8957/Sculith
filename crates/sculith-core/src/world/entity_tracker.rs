@@ -759,7 +759,7 @@ impl TrackedEntity {
                 self.was_riding.store(true, Relaxed);
             } else {
                 let pos = entity.pos.load();
-                let sync = self.pick_move(entity, pos, tick, rot_changed);
+                let sync = self.pick_move(entity, pos, tick, rot_changed, needs_sync);
                 if needs_sync || self.track_deltas || entity.is_fall_flying() {
                     self.send_motion(entity, world);
                 }
@@ -801,6 +801,7 @@ impl TrackedEntity {
         pos: Vector3<f64>,
         tick: u32,
         rot_changed: bool,
+        needs_sync: bool,
     ) -> Option<MoveSync> {
         let teleport_delay = self.teleport_delay.fetch_add(1, Relaxed) + 1;
         let base = entity.last_sent_pos.load();
@@ -823,10 +824,10 @@ impl TrackedEntity {
                     && !self.was_riding.load(Relaxed)
                     && self.was_on_ground.load(Relaxed) == on_ground =>
             {
-                // A stationary, gravity-free arrow starts at its exact spawn pose.
-                // Keep real motion, metadata edits and periodic corrections intact.
-                if tick == 0
-                    && is_arrow
+                // Keep the 60-tick correction. A quantized zero delta alone
+                // cannot prove that a projectile stayed at the same position.
+                if is_arrow
+                    && (tick == 0 || !send_pos)
                     && !rot_changed
                     && !on_ground
                     && pos == base
@@ -834,6 +835,7 @@ impl TrackedEntity {
                     && !entity.synched_data.is_dirty()
                     && entity.velocity.load() == Vector3::new(0.0, 0.0, 0.0)
                     && entity.last_sent_velocity.load() == Vector3::new(0.0, 0.0, 0.0)
+                    && (tick == 0 || Self::may_skip_arrow_repeat(entity, needs_sync))
                 {
                     None
                 } else if (send_pos && rot_changed) || is_arrow {
@@ -852,6 +854,23 @@ impl TrackedEntity {
                 Some(MoveSync::Absolute)
             }
         }
+    }
+
+    fn may_skip_arrow_repeat(entity: &Entity, needs_sync: bool) -> bool {
+        if needs_sync
+            || entity.sync_velocity.load(Relaxed)
+            || entity.entity_type != &EntityType::ARROW
+        {
+            return false;
+        }
+        // A plugin may subscribe after the initial spawn and observe even
+        // unchanged poses. Recheck the current server before each omission.
+        entity
+            .world
+            .load()
+            .server
+            .upgrade()
+            .is_some_and(|server| !server.plugin_manager.has_handlers::<PacketSentEvent>())
     }
 
     fn send_motion(&self, entity: &Entity, world: &World) {
@@ -4469,6 +4488,68 @@ mod tests {
         java.clear_player();
         world.players.store(Arc::default());
         bedrock.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn idle_arrow_skips_only_redundant_java_updates() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use crate::net::bedrock::mixed_block_session;
+        use crate::plugin::{EventHandler, EventPriority};
+        use std::num::NonZeroU8;
+
+        struct Observer;
+        impl EventHandler<PacketSentEvent> for Observer {}
+
+        let folder = tempfile::tempdir()?;
+        let (server, world, [_bedrock, java], bedrock_client) = mixed_block_session(&folder).await;
+        let client = java.client.java().ok_or("expected a Java viewer")?;
+        client.set_player(java.clone());
+        client.version.store(CURRENT_MC_VERSION);
+        let chunk = Vector2::new(0, 0);
+        let radius = NonZeroU8::new(4).ok_or("invalid radius")?;
+        java.watched_section.store(Cylindrical::new(chunk, radius));
+        mark_viewer_terrain_sent(&java, chunk);
+        let origin = Vector3::new(10.5, 100.0, 10.5);
+        let actor =
+            crate::entity::r#type::from_type(&EntityType::ARROW, origin, &world, Uuid::new_v4());
+        let base = actor.get_entity();
+        base.set_has_no_gravity(true);
+        base.synched_data.clear_dirty();
+        let tracked = EntityTracker::new_tracked_entity(&actor);
+        let roster = std::slice::from_ref(&java);
+        assert_eq!(tracked.pair_stationary_arrow(&world, &server, roster), 1);
+        assert!(tracked.is_seen_by(&java.gameprofile.id));
+        let sent = |tick| {
+            tracked.tick_count.store(tick, Relaxed);
+            let before = client.pending_bytes.load(Relaxed);
+            tracked.send_changes(&world);
+            client.pending_bytes.load(Relaxed) > before
+        };
+
+        assert!(!sent(0));
+        assert!(!sent(20));
+        assert!(!sent(40));
+        assert!(sent(60));
+        base.velocity_dirty.store(true, Relaxed);
+        assert!(sent(61));
+        base.sync_velocity.store(true, Relaxed);
+        assert!(sent(80));
+        tracked.java_pose_needs_sync.store(true, Relaxed);
+        assert!(sent(81));
+        base.pos.store(origin + Vector3::new(0.000_01, 0.0, 0.0));
+        assert!(sent(100));
+        base.yaw.store(30.0);
+        assert!(sent(140));
+        assert!(!sent(160));
+
+        server
+            .plugin_manager
+            .register(Arc::new(Observer), EventPriority::Normal, false);
+        assert!(sent(200));
+        client.clear_player();
+        bedrock_client.close().await;
         world.level.shutdown().await;
         Ok(())
     }
