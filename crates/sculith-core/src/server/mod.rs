@@ -167,6 +167,13 @@ fn retain_dimension_strings(mut dimension: Dimension) -> Dimension {
     dimension
 }
 
+// Roles follow the authenticated login, not the potentially linked save.
+// Keep the immutable lookup off the admission mutex on the command path.
+struct NetworkSessions {
+    links: Arc<std::sync::Mutex<player_links::Sessions>>,
+    roles: sculith_config::RoleIndex,
+}
+
 /// Represents a Minecraft server instance.
 #[repr(C)]
 pub struct Server {
@@ -273,7 +280,7 @@ pub struct Server {
     pub stop_token: CancellationToken,
     /// Serializes login commits against transfers and the closing of admission.
     admission_closed: std::sync::RwLock<bool>,
-    network_sessions: Arc<std::sync::Mutex<player_links::Sessions>>,
+    network_sessions: Arc<NetworkSessions>,
     /// Stores the latest Sculith release when the startup update checker finds a newer version.
     pub available_update: std::sync::OnceLock<crate::update_checker::GitHubRelease>,
 
@@ -315,14 +322,48 @@ impl Server {
             .await
     }
 
-    #[expect(clippy::too_many_lines)]
+    /// Resolve a login's permissions without firing plugin callbacks. Regional
+    /// block changes may hold the player's tool and movement guards here.
+    pub(crate) fn login_permission(
+        &self,
+        id: &uuid::Uuid,
+        node: &str,
+        level: sculith_util::PermissionLvl,
+    ) -> bool {
+        self.permission_manager
+            .has_permission_with_default(id, node, level, |canonical| {
+                self.network_sessions.roles.decision(id, canonical)
+            })
+    }
+
     pub async fn new(
+        basic_config: BasicConfiguration,
+        advanced_config: AdvancedConfiguration,
+        telemetry_config: TelemetryConfig,
+        vanilla_data: VanillaData,
+        plugin_loaders: Vec<Arc<dyn PluginLoader>>,
+    ) -> Result<Arc<Self>, WorldInfoError> {
+        Self::new_with_roles(
+            basic_config,
+            advanced_config,
+            telemetry_config,
+            vanilla_data,
+            plugin_loaders,
+            &sculith_config::Roles::default(),
+        )
+        .await
+    }
+
+    #[expect(clippy::too_many_lines)]
+    pub(crate) async fn new_with_roles(
         basic_config: BasicConfiguration,
         mut advanced_config: AdvancedConfiguration,
         telemetry_config: TelemetryConfig,
         vanilla_data: VanillaData,
         plugin_loaders: Vec<Arc<dyn PluginLoader>>,
+        roles: &sculith_config::Roles,
     ) -> Result<Arc<Self>, WorldInfoError> {
+        let roles = roles.compile(&advanced_config.networking)?;
         let directory = basic_config.packs_directory.clone();
         let selection = basic_config.vanilla_modules.clone();
         let root = basic_config.get_world_path();
@@ -595,7 +636,10 @@ impl Server {
             tasks: TaskTracker::new(),
             stop_token: crate::STOP_INTERRUPT.child_token(),
             admission_closed: std::sync::RwLock::new(false),
-            network_sessions: Arc::new(std::sync::Mutex::new(sessions)),
+            network_sessions: Arc::new(NetworkSessions {
+                links: Arc::new(std::sync::Mutex::new(sessions)),
+                roles,
+            }),
             runtime: tokio::runtime::Handle::current(),
             simulation_pool,
             compute_pool,
@@ -1240,6 +1284,7 @@ impl Server {
         // Only the network admission guard can reserve a linked pair.
         if self
             .network_sessions
+            .links
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .occupied(profile.id)

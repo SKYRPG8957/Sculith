@@ -8090,18 +8090,23 @@ impl Player {
         node: &str,
         level: PermissionLvl,
     ) -> bool {
-        let result = server
-            .permission_manager
-            .has_permission(&self.gameprofile.id, node, level);
+        let result = server.login_permission(&self.gameprofile.id, node, level);
 
-        let mut event = PlayerPermissionCheckEvent::new(self.clone(), node.to_string(), result);
-        let server_arc = self.world().server.upgrade();
-        if let Some(server_arc) = server_arc {
-            server_arc
-                .plugin_manager
-                .fire_blocking(&server_arc, &mut event);
+        if !server
+            .plugin_manager
+            .has_handlers::<PlayerPermissionCheckEvent>()
+        {
+            return result;
         }
-        event.result
+        let Some(server_arc) = self.world().server.upgrade() else {
+            return result;
+        };
+        server_arc
+            .plugin_manager
+            .fire_blocking_lazy(&server_arc, || {
+                PlayerPermissionCheckEvent::new(self.clone(), node.to_string(), result)
+            })
+            .map_or(result, |event| event.result)
     }
 
     pub fn is_creative(&self) -> bool {

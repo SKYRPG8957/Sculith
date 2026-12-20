@@ -100,6 +100,15 @@ second. MSPT measures server work. Use `/tps true` to keep both values on
 your action bar and `/tps false` to hide them. Check frame rate in the game
 client when investigating visible stutter.
 
+On `main`, [grant access without OP](roles.md) and run `/tps detail` in the
+affected world. The command shows a sample count until 100 simulation ticks
+complete. It then reports the 95th fastest and the slowest tick in the last
+100, plus the worst P95 across **every overlapping 100-tick interval** in up
+to 1,200 recent ticks. The cost includes between-tick movement work charged
+to the next simulation tick. Network-only steps do not count. Inactive worlds
+can lose their sample history when the ticker prunes idle entries. Use a tick
+capture for a full run, especially when diagnosing long stalls or restarts.
+
 For a short built-in capture, run `debug start` and then `debug stop` in
 the console (in-game commands use `/debug` and require permission level 3
 by default). The existing elapsed time, tick count and TPS are followed by

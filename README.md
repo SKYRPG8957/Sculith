@@ -78,7 +78,9 @@ Sculith creates `server.properties` on first launch for listener, world, and adm
 | **Java listener** | Enable crossplay with `java-enabled=true` and `java-port` (defaults to TCP `25565`). |
 | **Dry-run inspection** | Run `--check` to print active listeners and world settings without mutating world state. |
 | **Build revision** | Run `--build-revision` (CLI) or `/sculith` (in-game) to inspect the exact server version and commit. |
-| **Server TPS** | Run `tps` in the console for TPS and MSPT metrics, or `/tps true` / `/tps false` for operators. |
+| **Server TPS** | Run `tps` for TPS and MSPT. Use `/tps true` or `/tps false` in game. On `main`, `/tps detail` reports the worst rolling 100-tick P95. |
+| **Roles on `main`** | [Delegate monitoring and spawn building](docs/roles.md) without granting OP. Run `--list-permissions` to see default access. |
+| **World recovery** | [Create and verify a snapshot](docs/world-snapshot.md) with the server stopped. Restore to a separate folder for testing. |
 | **Server list icon** | Place a 64×64 `server-icon.png` in the server directory for Java multiplayer lists. |
 | **Console & shutdown** | Type `stop` in the console and wait for the save to finish. |
 

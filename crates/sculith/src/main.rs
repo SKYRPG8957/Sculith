@@ -106,6 +106,16 @@ async fn main() {
 
     let exec_dir = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     let offline = std::env::args_os().skip(1).any(|arg| arg == "--offline");
+    if std::env::args_os()
+        .nth(1)
+        .is_some_and(|arg| arg == "--list-permissions")
+    {
+        if let Err(error) = list_permissions(&exec_dir, io::stdout().lock()) {
+            let _ = writeln!(io::stderr().lock(), "Sculith permissions: {error}");
+            exit(1);
+        }
+        return;
+    }
     let check = std::env::args_os().nth(1).is_some_and(|arg| arg == "check")
         || std::env::args_os().skip(1).any(|arg| arg == "--check");
     let initialize_properties = std::env::args_os()
@@ -260,19 +270,12 @@ async fn main() {
         config.advanced.plugins.verify_signatures,
     ))];
 
-    let sculith_server = SculithServer::new(
-        config.basic,
-        config.advanced,
-        config.telemetry,
-        vanilla_data,
-        plugin_loaders,
-        true,
-    )
-    .await
-    .unwrap_or_else(|error| {
-        tracing::error!("{error}");
-        exit(1);
-    });
+    let sculith_server = SculithServer::from_config(config, vanilla_data, plugin_loaders, true)
+        .await
+        .unwrap_or_else(|error| {
+            tracing::error!("{error}");
+            exit(1);
+        });
     let plugin_wait_time = sculith_server.init_plugins().await;
 
     let time_elapsed = time.elapsed().saturating_sub(plugin_wait_time);
@@ -476,8 +479,31 @@ fn has_init_settings_arg(mut args: impl Iterator<Item = String>) -> bool {
     args.any(|arg| arg == "--init-settings" || arg == "--initSettings")
 }
 
+fn list_permissions(dir: &Path, mut output: impl io::Write) -> io::Result<()> {
+    use sculith_util::permission::{PermissionDefault, PermissionManager};
+
+    let config = properties::load(dir, properties::LoadMode::Check)?;
+    let manager = PermissionManager::new();
+    let _dispatcher =
+        sculith_core::command::commands::default_dispatcher(&manager, &config.advanced.commands);
+    let mut permissions = manager.registry.get_permissions();
+    permissions.sort_unstable_by(|a, b| a.node.cmp(&b.node));
+    writeln!(output, "node\tdefault")?;
+    for permission in permissions {
+        write!(output, "{}\t", permission.node)?;
+        match permission.default {
+            PermissionDefault::Allow => writeln!(output, "allow")?,
+            PermissionDefault::Deny => writeln!(output, "deny")?,
+            PermissionDefault::Op(level) => writeln!(output, "op-{}", level as u8)?,
+        }
+    }
+    output.flush()
+}
+
 fn configure_local_session(config: &mut SculithConfig) {
     config.advanced.update_checker.enabled = false;
+    // A local offline login cannot prove ownership of a configured UUID.
+    config.roles.0.clear();
     let net = &mut config.advanced.networking;
     let local = std::net::Ipv4Addr::LOCALHOST.into();
     net.bedrock.nethernet.address.set_ip(local);

@@ -378,6 +378,19 @@ impl PermissionManager {
         permission_node: &str,
         player_op_level: PermissionLvl,
     ) -> bool {
+        self.has_permission_with_default(player_id, permission_node, player_op_level, |_| None)
+    }
+
+    /// Check runtime attachments first, then a role's exact setting for the
+    /// canonical node, and finally the registry's default (including OP level).
+    #[must_use]
+    pub fn has_permission_with_default(
+        &self,
+        player_id: &uuid::Uuid,
+        permission_node: &str,
+        player_op_level: PermissionLvl,
+        configured: impl FnOnce(&str) -> Option<bool>,
+    ) -> bool {
         let renamed = self.registry.renamed_command(permission_node);
         let current = renamed.map_or(permission_node, |(current, _)| current);
         let previous = renamed.map(|(_, previous)| previous);
@@ -396,7 +409,10 @@ impl PermissionManager {
             }
         }
 
-        // Fall back to the default permission value
+        if let Some(value) = configured(current) {
+            return value;
+        }
+
         self.registry
             .get_permission(current)
             .is_some_and(|permission| match permission.default {

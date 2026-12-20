@@ -4138,6 +4138,23 @@ pub(super) mod tests {
         modules: &str,
         allow_links: bool,
     ) -> (Arc<Server>, Arc<World>, Arc<Player>, Arc<BedrockClient>) {
+        play_session_with_roles(
+            directory,
+            modules,
+            allow_links,
+            uuid::Uuid::new_v4(),
+            &sculith_config::Roles::default(),
+        )
+        .await
+    }
+
+    async fn play_session_with_roles(
+        directory: &tempfile::TempDir,
+        modules: &str,
+        allow_links: bool,
+        login: uuid::Uuid,
+        roles: &sculith_config::Roles,
+    ) -> (Arc<Server>, Arc<World>, Arc<Player>, Arc<BedrockClient>) {
         let basic = BasicConfiguration {
             vanilla_modules: modules.into(),
             packs_directory: directory.path().join("packs"),
@@ -4164,12 +4181,13 @@ pub(super) mod tests {
             advanced.networking.bedrock.authentication.url = Some("http://127.0.0.1:1".into());
         }
         advanced.advancement.enabled = false;
-        let server = Server::new(
+        let server = Server::new_with_roles(
             basic,
             advanced,
             TelemetryConfig::default(),
             VanillaData::default(),
             Vec::new(),
+            roles,
         )
         .await
         .unwrap();
@@ -4186,7 +4204,7 @@ pub(super) mod tests {
         let player = Arc::new(Player::new(
             Arc::new(ClientPlatform::Bedrock(client.clone())),
             GameProfile {
-                id: uuid::Uuid::new_v4(),
+                id: login,
                 name: "RegionalInput".into(),
                 properties: arc_swap::ArcSwap::default(),
                 profile_actions: None,
@@ -4198,6 +4216,117 @@ pub(super) mod tests {
         player.initial_spawn_complete.store(true, Relaxed);
         world.players.store(Arc::new(vec![player.clone()]));
         (server, world, player, client)
+    }
+
+    #[tokio::test]
+    async fn authenticated_role_can_toggle_tps_without_op() -> Result<(), Box<dyn std::error::Error>>
+    {
+        use crate::command::CommandSender;
+
+        let directory = tempfile::tempdir()?;
+        let login = uuid::Uuid::new_v4();
+        let mut roles = sculith_config::Roles::default();
+        roles.0.insert(
+            "monitor".into(),
+            sculith_config::CommandRole {
+                members: vec![login],
+                allow: vec!["sculith:command.tps".into()],
+                deny: vec![crate::world::BUILD_AT_SPAWN.into()],
+            },
+        );
+        let (server, world, player, client) =
+            play_session_with_roles(&directory, "auto", true, login, &roles).await;
+        assert!(player.has_permission(&server, "sculith:command.tps"));
+        assert!(!player.has_permission(&server, "sculith:command.tps.extra"));
+        assert!(!player.has_permission(&server, "minecraft:command.op"));
+        let source = CommandSender::Player(player.clone()).into_source(&server);
+        let dispatcher = server.command_dispatcher.load_full();
+        // Decode the same catalog the authenticated client will receive.
+        let catalog = {
+            use sculith_protocol::bedrock::client::available_commands::CAvailableCommands;
+            crate::command::client_suggestions::send_bedrock_commands_packet(
+                &player,
+                &server,
+                &dispatcher,
+            );
+            let mut packets = client.outgoing_packet_queue_recv.try_lock()?;
+            let queue = packets.as_mut().ok_or("no Bedrock packet queue")?;
+            let payload = std::iter::from_fn(|| queue.try_recv().ok())
+                .filter_map(|packet| super::super::split_raw_packet(&packet.data))
+                .find(|(id, _)| i32::from(*id) == CAvailableCommands::PACKET_ID)
+                .ok_or("missing command catalog")?
+                .1;
+            CAvailableCommands::read(&mut payload.as_ref())?
+        };
+        assert!(catalog.commands.iter().any(|cmd| cmd.name == "tps"));
+        assert!(!catalog.commands.iter().any(|cmd| cmd.name == "op"));
+        assert_eq!(
+            player.permission_lvl.load(),
+            sculith_util::PermissionLvl::Zero
+        );
+        dispatcher
+            .execute_input("tps true", &source)
+            .map_err(|e| e.message.get_text())?;
+        assert!(player.shows_tps_action_bar());
+        assert!(
+            dispatcher
+                .execute_input("op RegionalInput", &source)
+                .is_err()
+        );
+        assert_eq!(
+            player.permission_lvl.load(),
+            sculith_util::PermissionLvl::Zero
+        );
+        let spawn = world.get_spawn_location().0;
+        player
+            .permission_lvl
+            .store(sculith_util::PermissionLvl::Four);
+        assert!(world.is_in_spawn_protection(&player, &spawn));
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn builders_can_edit_spawn_without_receiving_commands() -> std::io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let login = uuid::Uuid::new_v4();
+        let mut roles = sculith_config::Roles::default();
+        roles.0.insert(
+            "builders".into(),
+            sculith_config::CommandRole {
+                members: vec![login],
+                allow: vec![crate::world::BUILD_AT_SPAWN.into()],
+                deny: vec![],
+            },
+        );
+        let (server, world, player, client) =
+            play_session_with_roles(&directory, "auto", true, login, &roles).await;
+        let spawn = world.get_spawn_location().0;
+        assert!(!world.is_in_spawn_protection(&player, &spawn));
+        assert!(!player.has_permission(&server, "sculith:command.tps"));
+        assert!(!player.has_permission(&server, "minecraft:command.op"));
+        assert_eq!(
+            player.permission_lvl.load(),
+            sculith_util::PermissionLvl::Zero
+        );
+        // Temporary plugin decisions still apply, and removing them restores the role.
+        server
+            .permission_manager
+            .set_permission(login, crate::world::BUILD_AT_SPAWN, false);
+        assert!(world.is_in_spawn_protection(&player, &spawn));
+        let radius = i32::try_from(server.basic_config.spawn_protection).unwrap_or(i32::MAX);
+        let edge = BlockPos::new(spawn.0.x + radius, spawn.0.y, spawn.0.z);
+        let outside = BlockPos::new(edge.0.x + 1, edge.0.y, edge.0.z);
+        assert!(world.is_in_spawn_protection(&player, &edge));
+        assert!(!world.is_in_spawn_protection(&player, &outside));
+        server
+            .permission_manager
+            .unset_permission(&login, crate::world::BUILD_AT_SPAWN);
+        assert!(!world.is_in_spawn_protection(&player, &edge));
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
     }
 
     struct PausedBlockAction {

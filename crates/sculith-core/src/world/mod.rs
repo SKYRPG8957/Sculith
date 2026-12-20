@@ -250,6 +250,8 @@ use sculith_world::chunk::ChunkHeightmapType::{self, MotionBlocking, WorldSurfac
 use uuid::Uuid;
 use weather::Weather;
 
+pub(crate) const BUILD_AT_SPAWN: &str = "sculith:spawn.build";
+
 const MAX_LIGHT_LEVEL: u8 = 15;
 const LIGHTNING_ROD_SEARCH_RADIUS: i32 = 128;
 const CHUNK_TICK_BATCH_SIZE: usize = 32;
@@ -909,25 +911,21 @@ impl World {
 
     #[must_use]
     pub fn is_in_spawn_protection(&self, player: &Player, position: &BlockPos) -> bool {
-        if player.permission_lvl.load() == sculith_util::permission::PermissionLvl::Four {
-            return false;
-        }
-
         let Some(server) = self.server.upgrade() else {
             return false;
         };
-
         let radius = server.basic_config.spawn_protection;
         if radius == 0 {
             return false;
         }
-
-        let radius = i32::try_from(radius).unwrap_or(i32::MAX);
         let spawn = self.get_spawn_location().0;
-        let dx = (spawn.0.x - position.0.x).abs();
-        let dz = (spawn.0.z - position.0.z).abs();
-
-        dx <= radius && dz <= radius
+        spawn.0.x.abs_diff(position.0.x) <= radius
+            && spawn.0.z.abs_diff(position.0.z) <= radius
+            && !server.login_permission(
+                &player.gameprofile.id,
+                BUILD_AT_SPAWN,
+                player.permission_lvl.load(),
+            )
     }
 
     pub async fn shutdown(&self) {

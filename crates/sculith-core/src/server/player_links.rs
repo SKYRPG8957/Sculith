@@ -352,6 +352,7 @@ impl Server {
 impl Server {
     pub(crate) fn cancel_player_link(&self, id: Uuid) -> bool {
         self.network_sessions
+            .links
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .offers
@@ -365,6 +366,7 @@ impl Server {
         }
         let offered = self
             .network_sessions
+            .links
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .offer(player.gameprofile.id, target.gameprofile.id, Instant::now());
@@ -387,6 +389,7 @@ impl Server {
         }
         let Some(link) = self
             .network_sessions
+            .links
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .accept(
@@ -398,7 +401,7 @@ impl Server {
         else {
             return false;
         };
-        let sessions = self.network_sessions.clone();
+        let sessions = self.network_sessions.links.clone();
         let folder = self
             .player_data_storage
             .checkpoint_storage()

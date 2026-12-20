@@ -329,12 +329,34 @@ impl SculithServer {
         plugin_loaders: Vec<Arc<dyn PluginLoader>>,
         standalone: bool,
     ) -> Result<Self, ServerSetupError> {
-        let server = Server::new(
-            basic_config,
-            advanced_config,
-            telemetry_config,
+        Self::from_config(
+            sculith_config::SculithConfig {
+                basic: basic_config,
+                advanced: advanced_config,
+                telemetry: telemetry_config,
+                roles: sculith_config::Roles::default(),
+            },
             vanilla_data,
             plugin_loaders,
+            standalone,
+        )
+        .await
+    }
+
+    /// Validate and attach login roles before starting network admission.
+    pub async fn from_config(
+        config: sculith_config::SculithConfig,
+        vanilla_data: VanillaData,
+        plugin_loaders: Vec<Arc<dyn PluginLoader>>,
+        standalone: bool,
+    ) -> Result<Self, ServerSetupError> {
+        let server = Server::new_with_roles(
+            config.basic,
+            config.advanced,
+            config.telemetry,
+            vanilla_data,
+            plugin_loaders,
+            &config.roles,
         )
         .await?;
 

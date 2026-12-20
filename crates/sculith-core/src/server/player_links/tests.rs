@@ -329,6 +329,7 @@ async fn only_the_two_admitted_players_can_agree_on_a_save()
     let admissions = {
         let mut roster = server
             .network_sessions
+            .links
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         [
@@ -351,6 +352,7 @@ async fn only_the_two_admitted_players_can_agree_on_a_save()
         loop {
             if server
                 .network_sessions
+                .links
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .links

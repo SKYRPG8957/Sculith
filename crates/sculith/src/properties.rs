@@ -648,6 +648,61 @@ mod tests {
     }
 
     #[test]
+    fn roles_keep_login_uuids_and_exact_nodes_in_one_settings_file() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join(FILE_NAME);
+        let role = concat!(
+            "config-version=1\n",
+            "engine.roles.helper.members=[\"765ed801-643b-4e74-96fe-f7f3d6e56ed6\"]\n",
+            "engine.roles.helper.allow=[\"sculith:command.tps\"]\n",
+            "engine.roles.helper.deny=[\"minecraft:command.ban\"]\n",
+        );
+        fs::write(&path, role)?;
+        let _ = load(dir.path(), LoadMode::InitializeProperties)?;
+        let mut config = load(dir.path(), LoadMode::Check)?;
+        let helper = &config.roles.0["helper"];
+        assert_eq!(
+            helper.members[0].to_string(),
+            "765ed801-643b-4e74-96fe-f7f3d6e56ed6"
+        );
+        assert_eq!(helper.allow, ["sculith:command.tps"]);
+        assert_eq!(helper.deny, ["minecraft:command.ban"]);
+        let stored = fs::read_to_string(&path)?;
+        let mut bytes = Vec::new();
+        crate::list_permissions(dir.path(), &mut bytes)?;
+        let nodes = String::from_utf8_lossy(&bytes);
+        assert!(
+            nodes
+                .lines()
+                .any(|line| line == "sculith:command.tps\top-2")
+        );
+        assert!(!nodes.contains("765ed801"));
+        assert_eq!(fs::read_to_string(&path)?, stored);
+        crate::configure_local_session(&mut config);
+        assert!(config.roles.0.is_empty());
+
+        for invalid in [
+            role.replace("sculith:command.tps", "sculith:*"),
+            role.replace("sculith:command.tps", "minecraft:command.ban"),
+            role.replace("helper.deny", "helper.dney"),
+            role.replace(
+                "765ed801-643b-4e74-96fe-f7f3d6e56ed6",
+                "00000000-0000-0000-0000-000000000000",
+            ),
+            format!("{role}engine.networking.bedrock.online_mode=false\n"),
+            format!(
+                "{role}engine.networking.java.enabled=true\nengine.networking.java.authentication.enabled=false\n"
+            ),
+            format!("{role}engine.networking.proxy.enabled=true\n"),
+        ] {
+            fs::write(&path, &invalid)?;
+            assert!(load(dir.path(), LoadMode::Run).is_err(), "{invalid}");
+            assert_eq!(fs::read_to_string(&path)?, invalid);
+        }
+        Ok(())
+    }
+
+    #[test]
     fn player_links_are_explicit_and_round_trip() -> io::Result<()> {
         let mut config = SculithConfig::default();
         assert!(!config.advanced.player_data.allow_player_links);

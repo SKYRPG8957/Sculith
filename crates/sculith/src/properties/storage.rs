@@ -208,6 +208,10 @@ fn differences(expected: &Table, defaults: &Table) -> Table {
 
 fn validate(path: &Path, config: &SculithConfig) -> io::Result<()> {
     let net = &config.advanced.networking;
+    config
+        .roles
+        .validate(net)
+        .map_err(|error| config_error(path, &error.to_string()))?;
     let transport = &net.bedrock.nethernet;
     if transport.external_ip.is_some() && transport.public_host.is_some() {
         return Err(config_error(

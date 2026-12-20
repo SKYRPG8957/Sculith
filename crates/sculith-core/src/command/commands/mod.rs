@@ -326,6 +326,13 @@ fn resolve_permission_node(
 }
 
 fn register_permissions(registry: &PermissionRegistry) {
+    registry
+        .register_permission(Permission::new(
+            crate::world::BUILD_AT_SPAWN,
+            "Bypass the spawn protection radius for player block changes",
+            PermissionDefault::Op(PermissionLvl::Four),
+        ))
+        .unwrap_or_else(|e| tracing::warn!("{e}"));
     // Register our entity selector permission as well.
     registry
         .register_permission(Permission::new(

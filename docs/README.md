@@ -24,6 +24,8 @@ Use one Sculith installation for either setup. An existing installation keeps it
 | Task | Guide |
 | --- | --- |
 | Update or roll back | [Back up the stopped server and verify the new package](distribution.md#updates) |
+| Delegate monitoring or building at spawn | [Server roles](roles.md) · [한국어](roles.md#한국어) |
+| Test a world backup before switching | [Offline snapshot, verification and restore](world-snapshot.md) |
 | Add a world or import a Bedrock save | [World configuration and storage](worlds.md) |
 | Share one save across editions | [Link Bedrock and Java profiles, keep the originals and recover a save](player-links.md) |
 | Enable or remove optional gameplay | [Pack installation and rollback](../packs/sculith-vanilla/README.md) |

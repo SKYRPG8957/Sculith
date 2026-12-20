@@ -50,6 +50,8 @@ pub mod telemetry;
 pub mod update_checker;
 
 mod commands;
+mod roles;
+pub use roles::{CommandRole, RoleIndex, Roles};
 
 mod chat;
 /// Chunk loading and saving configuration options.
@@ -84,6 +86,9 @@ pub struct SculithConfig {
     /// Advanced and feature-specific configuration settings.
     #[serde(flatten)]
     pub advanced: AdvancedConfiguration,
+    /// Optional role assignments applied before plugin startup.
+    #[serde(default)]
+    pub roles: Roles,
     /// Anonymous telemetry configuration settings.
     #[serde(default)]
     pub telemetry: TelemetryConfig,

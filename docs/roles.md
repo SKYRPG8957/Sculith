@@ -1,0 +1,50 @@
+# Server roles
+
+[한국어](#한국어) · [Server handbook](README.md)
+
+The `main` build reads roles from `server.properties` at startup. Check your build with `--build-revision`. The Windows package may predate this feature.
+
+## Give a player access to tick diagnostics
+
+1. Keep online authentication enabled on each active listener. Use direct connections. Java also needs encryption. Start the server, have the player join and run `list uuids` in the **server console**. Check the name and edition with the player.
+2. Type `stop`, wait for exit and back up `server.properties`. From the server directory run `./sculith --list-permissions` or `.\sculith.exe --list-permissions`. This lists built-in permission names and defaults for this configuration. It does not load plugins or read player saves.
+3. Add the following two lines to `server.properties`, replacing the example UUID with the verified login UUID.
+
+```properties
+engine.roles.monitor.members=["765ed801-643b-4e74-96fe-f7f3d6e56ed6"]
+engine.roles.monitor.allow=["sculith:command.tps"]
+```
+
+4. Run `./sculith --check` or `.\sculith.exe --check`. Restart, then have the player try `/tps detail` and `/tps true`. Use `/tps false` to hide the action bar. The role does not grant OP. Check a second player without the role as a control.
+5. To revoke access, remove the player's UUID or delete the entire role if they were its last member. Check and restart again. Existing OP or plugin grants may still give that player access.
+
+## Delegate building at spawn
+
+The `sculith:spawn.build` node bypasses the existing `spawn-protection` check. It defaults to OP level 4. Grant it to a separate group if builders should be able to edit protected spawn blocks without administrative commands.
+
+```properties
+engine.roles.builders.members=["88614056-48a6-418f-81fd-5ff6ff75a180"]
+engine.roles.builders.allow=["sculith:spawn.build"]
+```
+
+This covers player actions that check spawn protection, including ordinary block placement and breaking. It does not protect arbitrary claims, chests or the entire save from commands, explosions, fluids or plugins. A radius of zero disables spawn protection.
+
+## Rules and precedence
+
+- A role name uses letters, digits, underscores or hyphens. Supply a nonempty list of distinct login UUIDs and at least one permission in `allow` or `deny`. A login can belong to multiple roles. [Linked profiles](player-links.md) still have separate permissions.
+- Use exact, current permission names. A grant on a parent node gives no access to child nodes. Wildcards and repeated nodes within one role fail the settings check. Unknown but syntactically valid names can be plugin permissions, so check spelling and test the action.
+- A denial such as `engine.roles.monitor.deny=["minecraft:command.ban"]` wins over grants from other roles. Runtime plugin attachments take priority over roles. Roles take priority over the registered default. Command permission events can change the result. The spawn guard uses the attachment and role lookup directly while handling block edits.
+- An enabled proxy or unauthenticated listener prevents startup with roles configured. Explicit local `--offline` sessions ignore all roles, including denials. Restrict offline testing to an isolated machine.
+
+## 한국어
+
+`main` 소스 기준입니다. 현재 설치본에서 지원하는지는 서버 폴더에서 `.\sculith.exe --build-revision`과 `.\sculith.exe --list-permissions`로 확인하세요. 후자는 플레이어 정보 없이 내장 권한 이름과 기본값만 출력합니다.
+
+1. 접속할 에디션의 온라인 인증을 켜고 Java는 암호화도 유지합니다. 플레이어가 직접 접속하면 콘솔에서 `list uuids`로 해당 로그인 UUID를 확인합니다. [저장을 연동한 계정](player-links.md)도 에디션별로 권한을 부여합니다.
+2. `stop`으로 종료하고 `server.properties`를 백업합니다. 위의 `monitor` 두 줄에 실제 UUID를 넣으면 OP 없이 TPS를 확인할 수 있습니다. `builders` 두 줄은 기존 스폰 보호 검사에서 블록 편집을 허용합니다. 일반적인 설치와 파괴에 적용되며 상자, 폭발, 유체 등 모든 변경을 막는 토지 보호 기능은 아닙니다.
+3. `.\sculith.exe --check`가 성공하면 다시 시작합니다. 모니터링 담당자는 게임에서 `/tps detail`, `/tps true`, `/tps false`를 차례로 확인합니다. 권한이 없는 계정에서도 같은 명령이 거부되는지 확인하세요.
+4. 권한을 회수할 때는 UUID를 삭제합니다. 마지막 한 명이면 해당 역할의 설정을 모두 지우고 검사 후 재시작합니다.
+
+여러 역할에 속하면 `deny`가 `allow`보다 우선합니다. 권한은 정확히 일치해야 하며 하위 권한으로 이어지지 않습니다. 같은 역할 안에서 중복 선언하거나 `*`를 쓰면 설정 검사가 실패합니다. 플러그인의 직접 권한 설정이 역할보다 우선하고, 명령 권한 이벤트가 결과를 바꿀 수 있습니다. 플러그인 권한을 허용하므로 오타가 있어도 문법만 맞으면 검사를 통과할 수 있습니다.
+
+프록시나 인증이 꺼진 접속 경로가 켜져 있으면 역할 설정과 함께 시작할 수 없습니다. 로컬 `--offline` 실행에서는 허용과 거부가 모두 적용되지 않습니다.
