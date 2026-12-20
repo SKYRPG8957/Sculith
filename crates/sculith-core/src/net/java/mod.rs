@@ -1684,6 +1684,59 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn distant_join_lists_player_and_delays_skin_layers_until_pairing()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_data::packet::clientbound::play::{
+            ADD_ENTITY, PLAYER_INFO_UPDATE, SET_ENTITY_DATA,
+        };
+
+        let folder = tempfile::tempdir()?;
+        let server = packet_test_server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (viewer, mut queue) = packet_test_viewer(&server, &world, 1)?;
+        let (joining, _other) = packet_test_viewer(&server, &world, 2)?;
+        viewer.initial_spawn_complete.store(true, Ordering::Release);
+        viewer.set_client_loaded(true);
+        viewer.get_entity().set_pos(Vector3::new(8.5, 64.0, 8.5));
+        joining.get_entity().set_pos(Vector3::new(520.5, 64.0, 8.5));
+        world
+            .players
+            .store(Arc::new(vec![viewer.clone(), joining.clone()]));
+        let mut ids = || {
+            packet_test_frames(&mut queue)
+                .iter()
+                .map(|frame| VarInt::decode(&mut frame.as_ref()).map(|id| id.0))
+                .collect::<Result<Vec<_>, _>>()
+        };
+        assert!(world.commit_initial_player(&joining));
+        let initial = ids()?;
+        assert!(initial.contains(&PLAYER_INFO_UPDATE.to_id(CURRENT_MC_VERSION)));
+        assert!(!initial.contains(&ADD_ENTITY.to_id(CURRENT_MC_VERSION)));
+        assert!(!initial.contains(&SET_ENTITY_DATA.to_id(CURRENT_MC_VERSION)));
+
+        viewer
+            .chunk_sender
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .mark_sent_out_of_band(Vector2::new(0, 0));
+        joining.get_entity().set_pos(Vector3::new(10.5, 64.0, 8.5));
+        world
+            .entity_tracker
+            .get_tracked_entity(joining.entity_id())
+            .ok_or("missing tracked player")?
+            .update_player(&viewer, &world);
+        let paired = ids()?;
+        let spawn = paired
+            .iter()
+            .position(|&id| id == ADD_ENTITY.to_id(CURRENT_MC_VERSION))
+            .ok_or("missing player spawn")?;
+        assert!(paired[spawn + 1..].contains(&SET_ENTITY_DATA.to_id(CURRENT_MC_VERSION)));
+        world.level.shutdown().await;
+        server.stop();
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn shared_moves_honor_new_handlers_without_dropping_the_followup()
     -> Result<(), Box<dyn std::error::Error>> {
         let folder = tempfile::tempdir()?;

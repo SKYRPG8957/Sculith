@@ -1770,52 +1770,6 @@ impl World {
         );
     }
 
-    /// Broadcasts the skin layers of a player, encoding the metadata for each Java client's own
-    /// protocol version since the tracked data index differs between versions.
-    fn broadcast_skin_parts<B: BClientPacket>(
-        &self,
-        except: &[uuid::Uuid],
-        entity_id: i32,
-        skin_parts: u8,
-        be_packet: &B,
-    ) {
-        let players = self.players.load();
-        let mut java_recipients = Vec::new();
-        let mut bedrock_recipients = Vec::new();
-
-        for p in players.iter() {
-            if except.contains(&p.gameprofile.id) || !p.can_simulate_in(self) {
-                continue;
-            }
-            match p.client.as_ref() {
-                ClientPlatform::Java(java_client) => java_recipients.push(java_client),
-                ClientPlatform::Bedrock(be_client) => bedrock_recipients.push(be_client),
-            }
-        }
-
-        if !java_recipients.is_empty() {
-            let version = CURRENT_MC_VERSION;
-            let mut buf = Vec::new();
-            for meta in [
-                Metadata::new(
-                    sculith_data::tracked_data::player::PLAYER_MODE_CUSTOMISATION,
-                    skin_parts,
-                ),
-                Metadata::new(
-                    sculith_data::tracked_data::player::PLAYER_MODE_CUSTOMIZATION_ID,
-                    skin_parts,
-                ),
-            ] {
-                let _ = meta.write(&mut buf, &version);
-            }
-            buf.put_u8(255);
-            let packet = CSetEntityMetadata::new(entity_id.into(), buf.into());
-            Self::broadcast_java_clients(&packet, java_recipients.into_iter());
-        }
-
-        Self::broadcast_bedrock_grouped(be_packet, bedrock_recipients.into_iter());
-    }
-
     /// Broadcasts a packet to all connected players within the world, excluding the specified players.
     ///
     /// Sends the specified packet to every player currently logged in to the world, excluding the players listed in the `except` parameter.
@@ -5723,7 +5677,8 @@ impl World {
             }
         }
 
-        // Tab-list entries must precede actor pairing and the first simulation tick.
+        // The roster is world-wide. Pairing supplies skin layers to Java
+        // and AddPlayer metadata to Bedrock only after the actor is visible.
         player.has_played_before.store(true, Ordering::Relaxed);
         player.initial_spawn_complete.store(true, Ordering::Release);
         player.get_entity().attach_scoreboard_tags();
@@ -5735,21 +5690,6 @@ impl World {
         player
             .living_entity
             .send_current_equipment_attribute_modifiers();
-        let entity_id = player.entity_id();
-        self.broadcast_skin_parts(
-            &[player.gameprofile.id],
-            entity_id,
-            player.config.load().skin_parts,
-            &CSetActorData {
-                target_runtime_id: VarULong(entity_id as u64),
-                actor_data: player.get_entity().bedrock_metadata(),
-                synced_properties: PropertySyncData {
-                    int_entries_list: HashMap::new(),
-                    float_entries_list: HashMap::new(),
-                },
-                tick: VarULong(0),
-            },
-        );
         true
     }
 

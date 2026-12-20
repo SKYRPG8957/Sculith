@@ -5164,6 +5164,65 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn distant_java_join_lists_skin_without_sending_untracked_actor_data()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_data::bedrock_packet::{ADD_PLAYER, PLAYER_LIST, SET_ACTOR_DATA};
+        use sculith_world::cylindrical_chunk_iterator::Cylindrical;
+        use std::{num::NonZeroU8, sync::PoisonError};
+
+        let directory = tempfile::tempdir()?;
+        let (server, world, [viewer, joining], client) = mixed_block_session(&directory).await;
+        client.set_player(viewer.clone());
+        joining.initial_spawn_complete.store(false, Relaxed);
+        joining
+            .get_entity()
+            .set_pos(Vector3::new(520.5, 100.0, 10.5));
+        let chunk = Vector2::new(0, 0);
+        viewer.watched_section.store(Cylindrical::new(
+            chunk,
+            NonZeroU8::new(4).ok_or("invalid view distance")?,
+        ));
+        viewer
+            .chunk_sender
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .mark_sent_out_of_band(chunk);
+        let mut queued = client.outgoing_packet_queue_recv.lock().await;
+        let receiver = queued.as_mut().ok_or("missing Bedrock queue")?;
+        let mut ids = || {
+            let mut packets = Vec::new();
+            while let Ok(packet) = receiver.try_recv() {
+                let (id, _) =
+                    super::super::split_raw_packet(&packet.data).ok_or("invalid Bedrock packet")?;
+                packets.push(i32::from(id));
+            }
+            Ok::<_, &'static str>(packets)
+        };
+        assert!(world.commit_initial_player(&joining));
+        let initial = ids()?;
+        assert!(initial.contains(&PLAYER_LIST));
+        assert!(!initial.contains(&ADD_PLAYER));
+        assert!(!initial.contains(&SET_ACTOR_DATA));
+
+        joining
+            .get_entity()
+            .set_pos(Vector3::new(12.5, 100.0, 10.5));
+        world
+            .entity_tracker
+            .get_tracked_entity(joining.entity_id())
+            .ok_or("missing tracked player")?
+            .update_player(&viewer, &world);
+        let paired = ids()?;
+        assert!(paired.contains(&ADD_PLAYER));
+        assert!(!paired.contains(&PLAYER_LIST));
+        drop(queued);
+        client.clear_player();
+        world.level.shutdown().await;
+        server.stop();
+        Ok(())
+    }
+
+    #[tokio::test]
     #[expect(
         clippy::too_many_lines,
         reason = "follows the same viewers across several sends"
