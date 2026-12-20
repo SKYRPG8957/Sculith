@@ -1968,10 +1968,10 @@ impl Server {
         }
         world.apply_block_edits();
         world.flush_regional_entity_updates();
-        match mode {
-            WorldStep::Coordinated => world.tick_simulation(self, None, Some(commands)),
+        let cost = match mode {
+            WorldStep::Coordinated => Some(world.tick_simulation(self, None, Some(commands))),
             WorldStep::RegionalDeadlines(deadline) => {
-                world.tick_simulation(self, Some(deadline), Some(commands));
+                Some(world.tick_simulation(self, Some(deadline), Some(commands)))
             }
             WorldStep::NetworkOnly(deadline) => {
                 // Players can move while frozen. Resume from a fresh simulation extent.
@@ -1984,16 +1984,15 @@ impl Server {
                     .par_iter()
                     .filter(|player| player.can_simulate_in(world))
                     .for_each(|player| player.tick_with_deadline(self, deadline));
+                None
             }
-        }
+        };
         world.apply_entity_chunk_changes();
         world.flush_regional_entity_updates();
         world.flush_block_updates();
         drop(flushing);
-        if let Some(rates) = rates
-            && !matches!(mode, WorldStep::NetworkOnly(_))
-        {
-            rates.record_world(world);
+        if let (Some(rates), Some(cost)) = (rates, cost) {
+            rates.record_world(world, cost);
         }
     }
 

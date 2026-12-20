@@ -29,6 +29,32 @@ impl CommandExecutor for TpsExecutor {
     }
 }
 
+struct TpsDetailExecutor;
+
+impl CommandExecutor for TpsDetailExecutor {
+    fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
+        let server = context.source.server();
+        let world = context.source.world();
+        let detail = WorldTickRates::for_server(server)
+            .map(|rates| rates.detail(world.uuid))
+            .unwrap_or_default();
+        let line = if detail.ticks < 100 {
+            format!("World tick time: collecting samples ({}/100)", detail.ticks)
+        } else {
+            let ms = |n: u64| n as f64 / 1_000_000.0;
+            format!(
+                "Last 100 ticks: P95 {:.2}ms, peak {:.2}ms | Worst 100-tick P95 in {} ticks: {:.2}ms",
+                ms(detail.p95_ns),
+                ms(detail.peak_ns),
+                detail.ticks,
+                ms(detail.worst_ns),
+            )
+        };
+        context.source.send_message(TextComponent::text(line));
+        Ok(i32::try_from(detail.ticks).unwrap_or(i32::MAX))
+    }
+}
+
 struct TpsActionBarExecutor(bool);
 
 impl CommandExecutor for TpsActionBarExecutor {
@@ -92,6 +118,7 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
         command("tps", DESCRIPTION)
             .requires(PERMISSION)
             .executes(TpsExecutor)
+            .then(literal("detail").executes(TpsDetailExecutor))
             .then(literal("true").executes(TpsActionBarExecutor(true)))
             .then(literal("false").executes(TpsActionBarExecutor(false))),
     );
@@ -124,6 +151,8 @@ mod tests {
 
         assert!(!player.shows_tps_action_bar());
         assert!(execute("tps true", &source).is_err());
+        assert!(execute("tps detail", &source).is_err());
+        assert_eq!(execute("tps detail", &console)?, 0);
         assert!(!player.shows_tps_action_bar());
         for command in ["tps true", "tps false"] {
             assert!(
@@ -139,9 +168,11 @@ mod tests {
             .ok_or("could not seed the observed tick rate clock")?;
         let observed = WorldTickRates::register(&server, start);
         for tick in 0..16 {
-            observed
-                .rates
-                .record_at(world.uuid, start + Duration::from_millis(250 + tick));
+            observed.rates.record_at(
+                world.uuid,
+                start + Duration::from_millis(250 + tick),
+                Duration::from_millis(2),
+            );
         }
         assert_eq!(execute("tps", &console)?, 16);
 
@@ -156,6 +187,7 @@ mod tests {
         assert_eq!(execute("tps true", &source)?, 1);
         assert!(player.shows_tps_action_bar());
         assert_eq!(execute("tps", &source)?, 16);
+        assert_eq!(execute("tps detail", &source)?, 16);
 
         world.players.store(Arc::default());
         client.close().await;

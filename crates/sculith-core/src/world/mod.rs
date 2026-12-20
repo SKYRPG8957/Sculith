@@ -2208,7 +2208,7 @@ impl World {
         server: &Arc<Server>,
         deadline: Option<TickDeadline>,
         commands: Option<&PlayerCommands>,
-    ) {
+    ) -> std::time::Duration {
         let coordinated = deadline.is_none();
         let start = std::time::Instant::now();
         let profile = tick_phases::profile();
@@ -2614,6 +2614,7 @@ impl World {
                 block_entity_elapsed,
             );
         }
+        total_elapsed
     }
 
     fn send_block_updated(
