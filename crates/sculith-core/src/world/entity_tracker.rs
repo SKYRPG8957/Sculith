@@ -771,7 +771,20 @@ impl TrackedEntity {
                     && !self.was_riding.load(Relaxed)
                     && self.was_on_ground.load(Relaxed) == on_ground =>
             {
-                if (send_pos && rot_changed) || is_arrow {
+                // A stationary, gravity-free arrow starts at its exact spawn pose.
+                // Keep real motion, metadata edits and periodic corrections intact.
+                if tick == 0
+                    && is_arrow
+                    && !rot_changed
+                    && !on_ground
+                    && pos == base
+                    && entity.has_no_gravity()
+                    && !entity.synched_data.is_dirty()
+                    && entity.velocity.load() == Vector3::new(0.0, 0.0, 0.0)
+                    && entity.last_sent_velocity.load() == Vector3::new(0.0, 0.0, 0.0)
+                {
+                    None
+                } else if (send_pos && rot_changed) || is_arrow {
                     Some(MoveSync::PosRot(delta))
                 } else if send_pos {
                     Some(MoveSync::Pos(delta))
@@ -4164,6 +4177,8 @@ mod tests {
             let base = arrow.get_entity();
             assert!(identities.insert(base.entity_uuid));
             assert!(base.has_scoreboard_tag("group"));
+            assert!(!base.synched_data.is_dirty());
+            assert!(TrackedEntity::non_default_java_metadata(base, CURRENT_MC_VERSION).is_some());
             let tracked = world
                 .entity_tracker
                 .get_tracked_entity(base.entity_id)
@@ -4175,15 +4190,18 @@ mod tests {
             expected_bytes += TrackedEntity::encode_restored_bedrock_actor(arrow.as_ref(), None)
                 .ok_or("missing Bedrock spawn")?
                 .len();
+            tracked.send_changes(&world);
         }
         assert_eq!(
             bedrock.pending_bytes.load(Relaxed) - be_bytes,
             expected_bytes
         );
-        assert_eq!(
-            java.queued_packets_for_test(),
-            Some(java_packets + MAX_FORK_GROUP)
-        );
+        assert_eq!(java.queued_packets_for_test(), Some(java_packets + 1));
+        let first = entities[before].get_entity();
+        first.set_has_no_gravity(false);
+        assert!(first.synched_data.is_dirty());
+        first.send_dirty_entity_data();
+        assert_eq!(java.queued_packets_for_test(), Some(java_packets + 2));
         java.clear_player();
         world.players.store(Arc::default());
         bedrock.close().await;

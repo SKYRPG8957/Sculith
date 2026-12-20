@@ -141,6 +141,17 @@ pub(crate) struct SharedJavaPackets {
     byte_len: usize,
 }
 
+impl SharedJavaPackets {
+    /// Preserve each actor's packet order and share the result across native viewers.
+    pub(crate) fn concatenate<'a>(groups: impl Iterator<Item = Option<&'a Self>>) -> Option<Self> {
+        let mut frames = Vec::with_capacity(groups.size_hint().0);
+        for group in groups {
+            frames.extend(group?.frames.iter().cloned());
+        }
+        Some(frames.into())
+    }
+}
+
 impl<const N: usize> From<[Bytes; N]> for SharedJavaPackets {
     fn from(frames: [Bytes; N]) -> Self {
         Self {
@@ -1735,6 +1746,24 @@ mod tests {
         assert_eq!(client.pending_bytes.load(Ordering::Relaxed), before + 3);
         assert!(client.is_closed());
         server.shutdown().await;
+        Ok(())
+    }
+
+    #[test]
+    fn initial_actor_group_keeps_metadata_adjacent_and_rejects_missing_frames()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let first =
+            SharedJavaPackets::from([Bytes::from_static(&[1]), Bytes::from_static(&[2, 3])]);
+        let next = SharedJavaPackets::from([Bytes::from_static(&[4])]);
+        let all = SharedJavaPackets::concatenate([Some(&first), Some(&next)].into_iter())
+            .ok_or("missing group")?;
+        assert_eq!(all.byte_len, 4);
+        assert!(
+            all.frames
+                .iter()
+                .eq(first.frames.iter().chain(next.frames.iter()))
+        );
+        assert!(SharedJavaPackets::concatenate([Some(&first), None].into_iter()).is_none());
         Ok(())
     }
 

@@ -76,50 +76,83 @@ impl<'a> InitialArrow<'a> {
             bedrock,
         })
     }
+}
 
+/// One queue operation per viewer. The tracker guards keep a group's pairings
+/// private until every frame for that viewer is in the ordered output queue.
+#[derive(Default)]
+struct SpawnPackets {
+    java: JavaByVersion<Option<SharedJavaPackets>>,
+    bedrock: [Option<crate::net::bedrock::InitialActors>; 2],
+}
+
+impl SpawnPackets {
     fn enqueue(
         &mut self,
+        arrows: &mut [InitialArrow<'_>],
         player: &Arc<Player>,
         delivery: &mut crate::net::bedrock::ActorDelivery,
     ) -> bool {
-        let base = self.tracker.entity.get_entity();
-        if base.is_removed() || player.waiting_for_vehicle(base.entity_uuid) {
+        if arrows.iter().any(|arrow| {
+            let base = arrow.tracker.entity.get_entity();
+            base.is_removed() || player.waiting_for_vehicle(base.entity_uuid)
+        }) {
             return false;
         }
-        let std::collections::hash_map::Entry::Vacant(slot) =
-            self.viewers.players.entry(player.gameprofile.id)
-        else {
+        // The fresh group starts empty and is always published as a unit.
+        if arrows[0]
+            .viewers
+            .players
+            .contains_key(&player.gameprofile.id)
+        {
             return true;
-        };
-        match player.client.as_ref() {
+        }
+        let queued = match player.client.as_ref() {
             ClientPlatform::Java(client) => {
-                if !self
-                    .java
-                    .get(client.version.load())
-                    .as_ref()
-                    .is_some_and(|packets| client.try_enqueue_shared_packets(packets))
-                {
-                    return false;
-                }
+                let version = client.version.load();
+                let packets = if let [arrow] = arrows {
+                    arrow.java.get(version).as_ref()
+                } else {
+                    let cached = self.java.get_mut(version);
+                    if cached.is_none() {
+                        *cached = SharedJavaPackets::concatenate(
+                            arrows.iter().map(|a| a.java.get(version).as_ref()),
+                        );
+                    }
+                    cached.as_ref()
+                };
+                packets.is_some_and(|packets| client.try_enqueue_shared_packets(packets))
             }
             ClientPlatform::Bedrock(client) => {
-                if !self
-                    .bedrock
-                    .as_ref()
-                    .is_some_and(|data| client.try_enqueue_initial_actor(data.clone(), delivery))
-                {
-                    return false;
+                let cached = &mut self.bedrock[usize::from(client.uses_26_70_layout())];
+                if cached.is_none() {
+                    *cached =
+                        client.prepare_initial_actors(arrows.iter().map(|a| a.bedrock.as_ref()));
                 }
-                self.tracker.bedrock_watchers.fetch_add(1, Relaxed);
+                cached
+                    .as_ref()
+                    .is_some_and(|packets| client.try_enqueue_initial_actors(packets, delivery))
             }
+        };
+        if !queued {
+            return false;
         }
-        slot.insert(player.clone());
+        let bedrock = matches!(player.client.as_ref(), ClientPlatform::Bedrock(_));
+        for arrow in arrows {
+            if bedrock {
+                arrow.tracker.bedrock_watchers.fetch_add(1, Relaxed);
+            }
+            arrow
+                .viewers
+                .players
+                .insert(player.gameprofile.id, Arc::clone(player));
+        }
         true
     }
 }
 
-/// Return the prefix served without callbacks. If only some actors reached
-/// the current viewer, their recorded pairings suppress duplicates on retry.
+/// Return the prefix served without callbacks. Any remaining viewers can
+/// safely use normal pairing because the failed group queued no frames.
 pub(super) fn deliver(
     arrows: &mut [InitialArrow<'_>],
     world: &World,
@@ -141,6 +174,7 @@ pub(super) fn deliver(
     }) {
         return 0;
     }
+    let mut packets = SpawnPackets::default();
     let mut delivery = crate::net::bedrock::ActorDelivery::begin(arrows.len());
     for (index, player) in players.iter().enumerate() {
         let Ok(terrain) = player.chunk_sender.try_lock() else {
@@ -170,11 +204,7 @@ pub(super) fn deliver(
                 client.is_current_protocol() && client.belongs_to_server(server)
             }
         };
-        if !attached
-            || !arrows
-                .iter_mut()
-                .all(|arrow| arrow.enqueue(player, &mut delivery))
-        {
+        if !attached || !packets.enqueue(arrows, player, &mut delivery) {
             return index;
         }
     }
@@ -227,6 +257,10 @@ impl World {
         let mut fresh = true;
         for entity in &entities {
             entity.init_data_tracker();
+            // Nothing can see this arrow yet. Initial pairing includes every
+            // non-default value. Start tracking edits before registration so
+            // a later change can never be cleared by the initial send.
+            entity.get_entity().synched_data.clear_dirty();
             self.spawn_state.load().add_entity(self, entity.as_ref());
             let (tracker, new) = self.entity_tracker.register_tracker(entity, self);
             fresh &= new;

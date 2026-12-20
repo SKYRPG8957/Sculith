@@ -154,6 +154,14 @@ impl OutgoingPacket {
     }
 }
 
+/// Actor spawns encoded once for a single native Bedrock layout. Packet
+/// boundaries stay intact for the writer's frame limits and byte accounting.
+pub(crate) struct InitialActors {
+    frames: Vec<Bytes>,
+    byte_len: usize,
+    winter_layout: bool,
+}
+
 // A crowded tick can contain both a position and a velocity for each visible actor.
 // The byte limit in outgoing_frame still applies to every frame.
 const MAX_BATCH_PACKETS: usize = 256;
@@ -2084,25 +2092,49 @@ impl BedrockClient {
         std::ptr::eq(self.server.as_ptr(), server)
     }
 
-    /// The tracker has checked both packet event paths for this actor.
-    pub(crate) fn try_enqueue_initial_actor(
+    pub(crate) fn prepare_initial_actors<'a>(
         &self,
-        data: Bytes,
+        data: impl Iterator<Item = Option<&'a Bytes>>,
+    ) -> Option<InitialActors> {
+        let winter_layout = self.uses_26_70_layout();
+        let mut frames = Vec::with_capacity(data.size_hint().0);
+        let mut byte_len = 0usize;
+        for frame in data {
+            let frame = frame?;
+            if !is_actor_spawn(frame) {
+                return None;
+            }
+            let packet = self.encode_native_frame(frame.clone());
+            byte_len = byte_len.checked_add(packet.len())?;
+            frames.push(packet);
+        }
+        (!frames.is_empty()).then_some(InitialActors {
+            frames,
+            byte_len,
+            winter_layout,
+        })
+    }
+
+    /// Observer-free fanout only. A traced connection takes the regular path
+    /// so it still gets one timing record for every actor.
+    pub(crate) fn try_enqueue_initial_actors(
+        &self,
+        group: &InitialActors,
         delivery: &mut ActorDelivery,
     ) -> bool {
         if !self.is_current_protocol()
-            || !is_actor_spawn(&data)
+            || group.winter_layout != self.uses_26_70_layout()
             || outgoing_timing::enabled(self.id)
         {
-            return self.try_enqueue_play_packet_unobserved(data);
+            return false;
         }
-        let packet = self.encode_native_frame(data);
-        let Some(bytes) = self.reserve_bytes(packet.len()) else {
+        let Some(bytes) = self.reserve_bytes(group.byte_len) else {
             return false;
         };
+        let packets = group.frames.iter().cloned().map(OutgoingPacket::normal);
         if let Err(err) = self
             .outgoing_packet_queue_send
-            .send_actor(OutgoingPacket::normal(packet), delivery)
+            .send_actors(packets, delivery)
         {
             self.rollback_outgoing(bytes, err);
             return false;
@@ -3651,6 +3683,67 @@ mod tests {
         assert_eq!(client.pending_bytes.load(Ordering::Acquire), 3);
         assert_eq!(receiver.try_recv()?.data, Bytes::from_static(&[1, 2, 3]));
         assert!(receiver.try_recv().is_err());
+        client.close().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn actor_group_keeps_wire_order_and_reserves_only_the_viewers_layout()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_data::bedrock_packet::ADD_ACTOR;
+
+        let address = "127.0.0.1:0".parse()?;
+        let client = BedrockClient::new(
+            1,
+            NetherNetSession::test_session(address).await,
+            address,
+            Arc::new(Mutex::new(HashMap::new())),
+            PacketRateLimiter::new(false, 0.0, 0.0),
+            Weak::new(),
+        );
+        let mut rx = client
+            .outgoing_packet_queue_recv
+            .lock()
+            .await
+            .take()
+            .ok_or("missing writer")?;
+        let actor = |id: u8, name: &str| {
+            let mut body = vec![id * 2, id, name.len() as u8];
+            body.extend_from_slice(name.as_bytes());
+            body.extend_from_slice(&[0xff, id]);
+            frame_raw_packet(ADD_ACTOR, &body).ok_or("actor header")
+        };
+        let frames = [
+            actor(1, "minecraft:frostbite")?,
+            actor(2, "minecraft:arrow")?,
+        ];
+        let mut delivery = ActorDelivery::begin(frames.len());
+        client.protocol_version.store(2225, Ordering::Relaxed);
+        let old = client
+            .prepare_initial_actors(frames.iter().map(Some))
+            .ok_or("previous layout")?;
+        let legacy = [actor(1, "minecraft:zombie")?, frames[1].clone()];
+        assert_eq!(old.frames, legacy);
+        assert!(client.try_enqueue_initial_actors(&old, &mut delivery));
+        client.protocol_version.store(2259, Ordering::Relaxed);
+        assert!(!client.try_enqueue_initial_actors(&old, &mut delivery));
+        assert!(
+            client
+                .prepare_initial_actors([Some(&frames[0]), None].into_iter())
+                .is_none()
+        );
+        let new = client
+            .prepare_initial_actors(frames.iter().map(Some))
+            .ok_or("current layout")?;
+        assert!(client.try_enqueue_initial_actors(&new, &mut delivery));
+        rx.close();
+        assert!(!client.try_enqueue_initial_actors(&new, &mut delivery));
+        let expected = legacy.iter().chain(&frames).map(Bytes::len).sum::<usize>();
+        assert_eq!(client.pending_bytes.load(Ordering::Acquire), expected);
+        for data in legacy.into_iter().chain(frames) {
+            assert_eq!(rx.try_recv()?.data, data);
+        }
+        assert!(rx.is_empty());
         client.close().await;
         Ok(())
     }
