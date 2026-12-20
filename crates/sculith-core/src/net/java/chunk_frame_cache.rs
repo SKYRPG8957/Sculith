@@ -4,8 +4,10 @@ use bytes::Bytes;
 use rustc_hash::FxHashMap;
 use sculith_data::packet::{CURRENT_MC_VERSION, LOWEST_SUPPORTED_MC_VERSION};
 use sculith_protocol::{
-    CompressionLevel, CompressionThreshold, PacketEncodeError, codec::var_int::VarInt,
-    java::packet_encoder::TCPNetworkEncoder, packet::MultiVersionJavaPacket,
+    CompressionLevel, CompressionThreshold, PacketEncodeError,
+    codec::var_int::VarInt,
+    java::packet_encoder::{SharedFrame, TCPNetworkEncoder},
+    packet::MultiVersionJavaPacket,
 };
 use tokio::io::AsyncWrite;
 use xxhash_rust::xxh64::xxh64;
@@ -29,14 +31,23 @@ struct FrameKey {
 
 // The common one-byte packet id and two i32 coordinates vary even
 // when the remaining terrain and lighting are identical. This split
-// is only a storage optimization: both slices must match exactly.
+// never authorizes a hit on a digest alone.
 const PREFIX: usize = 9;
 const MAX_VARIANTS: usize = 128;
+const SHARE_AFTER: usize = 4;
+
+enum Reuse {
+    Exact(Bytes),
+    Shared(SharedFrame<PREFIX>),
+    Prepare,
+    Miss,
+}
 
 struct FrameEntry {
     key: FrameKey,
     tail: Box<[u8]>,
     variants: FxHashMap<[u8; PREFIX], Bytes>,
+    shared: Option<SharedFrame<PREFIX>>,
     bytes: usize,
 }
 
@@ -53,9 +64,11 @@ impl FrameCache {
         }
     }
 
-    fn get(&mut self, key: FrameKey, packet: &[u8]) -> Option<Bytes> {
-        let (prefix, tail) = packet.split_first_chunk::<PREFIX>()?;
-        let (index, frame) = self
+    fn find(&mut self, key: FrameKey, packet: &[u8], allow_shared: bool) -> Reuse {
+        let Some((prefix, tail)) = packet.split_first_chunk::<PREFIX>() else {
+            return Reuse::Miss;
+        };
+        let hit = self
             .entries
             .iter()
             .enumerate()
@@ -64,12 +77,54 @@ impl FrameCache {
                 if entry.key != key {
                     return None;
                 }
-                let frame = entry.variants.get(prefix)?;
-                (entry.tail.as_ref() == tail).then(|| (i, frame.clone()))
-            })?;
+                let exact = entry.variants.get(prefix);
+                if exact.is_none() && (!allow_shared || entry.variants.len() < SHARE_AFTER) {
+                    return None;
+                }
+                if entry.tail.as_ref() != tail {
+                    return None;
+                }
+                let result = exact.cloned().map_or_else(
+                    || entry.shared.clone().map_or(Reuse::Prepare, Reuse::Shared),
+                    Reuse::Exact,
+                );
+                Some((i, result))
+            });
+        let Some((index, result)) = hit else {
+            return Reuse::Miss;
+        };
         let entry = self.entries.remove(index);
         self.entries.push(entry);
-        Some(frame)
+        result
+    }
+
+    fn get(&mut self, key: FrameKey, packet: &[u8]) -> Option<Bytes> {
+        match self.find(key, packet, false) {
+            Reuse::Exact(frame) => Some(frame),
+            _ => None,
+        }
+    }
+
+    fn lookup(&mut self, key: FrameKey, packet: &[u8]) -> Reuse {
+        self.find(key, packet, true)
+    }
+
+    fn remember_shared(&mut self, key: FrameKey, tail: &[u8], shared: SharedFrame<PREFIX>) {
+        // Another writer could have replaced the entry while we compressed.
+        let added = shared.retained_bytes();
+        let Some(index) = self.entries.iter().rposition(|entry| {
+            entry.key == key
+                && entry.shared.is_none()
+                && entry.bytes + added <= SHARD_BYTES
+                && entry.tail.as_ref() == tail
+        }) else {
+            return;
+        };
+        let mut entry = self.entries.remove(index);
+        self.bytes -= entry.bytes;
+        entry.bytes += added;
+        entry.shared = Some(shared);
+        self.retain(entry);
     }
 
     fn insert(&mut self, key: FrameKey, packet: &[u8], frame: &[u8]) {
@@ -95,6 +150,7 @@ impl FrameCache {
                 // Avoid pinning a larger plugin-owned allocation.
                 tail: tail.into(),
                 variants: FxHashMap::default(),
+                shared: None,
                 bytes: tail.len(),
             }
         };
@@ -102,6 +158,10 @@ impl FrameCache {
             .variants
             .insert(*prefix, Bytes::copy_from_slice(frame));
         entry.bytes += added;
+        self.retain(entry);
+    }
+
+    fn retain(&mut self, entry: FrameEntry) {
         while self.bytes + entry.bytes > SHARD_BYTES || self.entries.len() >= SHARD_ENTRIES {
             self.bytes -= self.entries.remove(0).bytes;
         }
@@ -134,6 +194,7 @@ pub(super) fn frame_packet<W: AsyncWrite + Unpin>(
 ) -> Result<(), PacketEncodeError> {
     if !(MIN_CHUNK_BYTES..=MAX_CHUNK_BYTES).contains(&packet.len())
         || packet.len() < compression.0
+        || writer.compression_configuration() != Some(compression)
         || !VarInt::decode(&mut packet.as_ref()).is_ok_and(|id| {
             id.0 == CChunkData::to_id(CURRENT_MC_VERSION)
                 || id.0 == CChunkData::to_id(LOWEST_SUPPORTED_MC_VERSION)
@@ -147,18 +208,37 @@ pub(super) fn frame_packet<W: AsyncWrite + Unpin>(
     let cached = shard
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .get(key, packet);
+        .lookup(key, packet);
     tracing::trace!(
         target: "sculith::terrain",
         edition = "java",
         phase = "frame",
-        cache_hit = cached.is_some(),
+        cache_hit = matches!(cached, Reuse::Exact(_) | Reuse::Shared(_)),
         payload_bytes = packet.len(),
         "Framing compressed terrain"
     );
-    if let Some(frame) = cached {
-        out.extend_from_slice(&frame);
-        return Ok(());
+    if let Some((prefix, tail)) = packet.split_first_chunk::<PREFIX>() {
+        match cached {
+            Reuse::Exact(frame) => {
+                out.extend_from_slice(&frame);
+                return Ok(());
+            }
+            Reuse::Shared(frame) => {
+                frame.append(prefix, out);
+                return Ok(());
+            }
+            Reuse::Prepare => {
+                if let Some(frame) = writer.shared_frame(tail) {
+                    frame.append(prefix, out);
+                    shard
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .remember_shared(key, tail, frame);
+                    return Ok(());
+                }
+            }
+            Reuse::Miss => {}
+        }
     }
 
     let start = out.len();
@@ -275,6 +355,95 @@ mod tests {
         assert!(cache.get(key, &packet).is_some());
         packet.fill(0);
         assert!(cache.get(key, &packet).is_none());
+    }
+
+    #[test]
+    fn shared_stream_is_limited_to_identical_terrain_and_codec()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let compression = (256, 4);
+        let mut writer = TCPNetworkEncoder::new(tokio::io::sink());
+        writer.set_compression(compression);
+        let mut cache = FrameCache::new();
+        let key = FrameKey {
+            digest: 123,
+            compression,
+        };
+        let mut packet = vec![54; MIN_CHUNK_BYTES];
+        for n in 0..SHARE_AFTER {
+            packet[1..5].copy_from_slice(&(n as i32).to_be_bytes());
+            assert!(matches!(cache.lookup(key, &packet), Reuse::Miss));
+            cache.insert(key, &packet, b"encoded");
+        }
+        packet[1..5].copy_from_slice(&(-1i32).to_be_bytes());
+        assert!(matches!(cache.lookup(key, &packet), Reuse::Prepare));
+        let tail = &packet[PREFIX..];
+        let shared = writer.shared_frame(tail).ok_or("no shared frame")?;
+        let before = cache.bytes;
+        cache.remember_shared(key, tail, shared.clone());
+        assert_eq!(cache.bytes, before + shared.retained_bytes());
+        assert!(matches!(cache.lookup(key, &packet), Reuse::Shared(_)));
+        assert!(matches!(
+            cache.lookup(
+                FrameKey {
+                    compression: (256, 6),
+                    ..key
+                },
+                &packet
+            ),
+            Reuse::Miss
+        ));
+        packet[PREFIX] ^= 1;
+        assert!(matches!(cache.lookup(key, &packet), Reuse::Miss));
+        // A slow compressor cannot install an old suffix for a replacement entry.
+        let mut other = FrameCache::new();
+        for n in 0..SHARE_AFTER {
+            packet[1..5].copy_from_slice(&(n as i32).to_be_bytes());
+            other.insert(key, &packet, b"other");
+        }
+        packet[PREFIX] ^= 1;
+        other.remember_shared(key, &packet[PREFIX..], shared);
+        assert!(other.entries.iter().all(|e| e.shared.is_none()));
+        Ok(())
+    }
+
+    #[test]
+    fn compressed_columns_decode_with_their_own_coordinates_and_light()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use flate2::bufread::ZlibDecoder;
+        use std::io::Read;
+
+        let mut writer = TCPNetworkEncoder::new(tokio::io::sink());
+        let compression = (256, 4);
+        writer.set_compression(compression);
+        let mut packet = vec![0xff; 52_369];
+        packet[0] = u8::try_from(CChunkData::to_id(CURRENT_MC_VERSION))?;
+        let mut out = Vec::new();
+        let mut shared = 0;
+        for n in -64i32..64 {
+            packet[1..5].copy_from_slice(&n.to_be_bytes());
+            packet[5..9].copy_from_slice(&(-n).to_be_bytes());
+            packet[321] = u8::from(n == 55);
+            out.clear();
+            frame_packet(
+                &mut writer,
+                &Bytes::copy_from_slice(&packet),
+                &mut out,
+                compression,
+            )?;
+            let mut wire = out.as_slice();
+            let len = usize::try_from(VarInt::decode(&mut wire)?.0)?;
+            assert_eq!(wire.len(), len);
+            assert_eq!(usize::try_from(VarInt::decode(&mut wire)?.0)?, packet.len());
+            if wire.get(2..7) == Some(&[0, 9, 0, 0xf6, 0xff]) {
+                shared += 1;
+            }
+            let mut decoded = Vec::new();
+            ZlibDecoder::new(&mut wire).read_to_end(&mut decoded)?;
+            assert!(wire.is_empty());
+            assert_eq!(decoded, packet);
+        }
+        assert!(shared > 0);
+        Ok(())
     }
 
     #[test]

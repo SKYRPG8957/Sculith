@@ -8,6 +8,9 @@ use sculith_util::version::JavaMinecraftVersion;
 use thiserror::Error;
 use tokio::io::{AsyncWrite, AsyncWriteExt};
 
+mod shared_frame;
+pub use shared_frame::SharedFrame;
+
 use crate::{
     Aes128Cfb8Enc, ClientPacket, CompressionLevel, CompressionThreshold, MAX_PACKET_DATA_SIZE,
     MAX_PACKET_SIZE, PacketEncodeError, StreamEncryptor, VarInt, WritingError,
