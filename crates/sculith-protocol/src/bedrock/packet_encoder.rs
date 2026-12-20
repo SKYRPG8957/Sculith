@@ -41,13 +41,14 @@ fn canonical_frame_header(packet: &[u8]) -> Option<i32> {
 
 const fn shares_world_batch(header: i32) -> bool {
     use sculith_data::bedrock_packet::{
-        MOVE_ACTOR_DELTA, MOVE_PLAYER, SET_ACTOR_MOTION, UPDATE_BLOCK,
+        ADD_ACTOR, MOVE_ACTOR_DELTA, MOVE_PLAYER, SET_ACTOR_MOTION, UPDATE_BLOCK,
     };
 
     matches!(
         header,
         LEVEL_CHUNK
             | CLIENT_CACHE_MISS_RESPONSE
+            | ADD_ACTOR
             | MOVE_PLAYER
             | MOVE_ACTOR_DELTA
             | SET_ACTOR_MOTION
@@ -1038,6 +1039,67 @@ mod batch_tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn actor_batches_reuse_only_identical_ordered_frames() -> std::io::Result<()> {
+        use crate::{
+            BClientPacket,
+            bedrock::client::{CAddActor, PropertySyncData, SyncedActorDataList},
+            codec::{var_long::VarLong, var_ulong::VarULong},
+        };
+        use sculith_data::bedrock_packet::ADD_ACTOR;
+        use sculith_util::math::{vector2::Vector2, vector3::Vector3};
+
+        let mut encoder = BedrockBatchEncoder::new();
+        encoder.set_compression((256, 4));
+        let mut frames = Vec::new();
+        for id in 1..=32 {
+            let mut frame = vec![ADD_ACTOR as u8];
+            CAddActor {
+                target_actor_id: VarLong(id),
+                target_runtime_id: VarULong(id as u64),
+                actor_type: "minecraft:arrow".into(),
+                position: Vector3::default(),
+                velocity: Vector3::default(),
+                rotation: Vector2::default(),
+                y_head_rotation: 0.0,
+                y_body_rotation: 0.0,
+                attributes_list: Vec::new(),
+                actor_data: SyncedActorDataList::new(),
+                synced_properties: PropertySyncData::default(),
+                actor_links: Vec::new(),
+                passenger_of_block: None,
+            }
+            .write_packet(&mut frame)?;
+            frames.push(frame);
+        }
+        assert!(shares_world_batch(ADD_ACTOR));
+        for pass in 0..4 {
+            match pass {
+                2 => frames.swap(0, 1),
+                3 => frames[12][2] = 77,
+                _ => {}
+            }
+            let packets: Vec<_> = frames
+                .iter()
+                .map(|frame| (ADD_ACTOR as u16, &frame[1..]))
+                .collect();
+            let mut expected = Vec::new();
+            encoder.write_game_packets(
+                &packets,
+                SubClient::Main,
+                SubClient::Main,
+                &mut expected,
+            )?;
+            let mut actual = Vec::new();
+            assert!(
+                encoder
+                    .try_write_framed_game_packets(frames.iter().map(Vec::as_slice), &mut actual)?
+            );
+            assert_eq!(actual, expected);
+        }
+        Ok(())
     }
 
     #[test]
