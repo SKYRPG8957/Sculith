@@ -23,6 +23,53 @@ use crate::world::RegionChunks;
 const TELEPORT_RESEND_INPUTS: u32 = 20;
 
 impl BedrockClient {
+    fn auth_input_grounded(&self, player: &Player, packet: &SPlayerAuthInput) -> bool {
+        let flags = &packet.input_data;
+        let previous_y = self.client_delta.load().y;
+        // A landing may already have cleared the end velocity. Keep the
+        // downward-motion check for gliding, falling and partial blocks.
+        if previous_y < 0.0 {
+            return flags.get(InputData::VerticalCollision as usize);
+        }
+
+        // A client walking on a level floor can send zero vertical speed
+        // for the entire walk. VerticalCollision alone could mean a ceiling.
+        if previous_y != 0.0
+            || packet.delta.y != 0.0
+            || [
+                InputData::StartJumping,
+                InputData::Jumping,
+                InputData::JumpDown,
+                InputData::JumpCurrentRaw,
+                InputData::StartFlying,
+                InputData::ClientPredictedVehicle,
+            ]
+            .into_iter()
+            .any(|flag| flags.get(flag as usize))
+            || player.is_flying()
+            || player.get_entity().is_fall_flying()
+        {
+            return false;
+        }
+        let feet = player.feet_from_bedrock_pos(packet.position.to_f64());
+        let delta = feet - player.get_entity().pos.load();
+        let floor_y = feet.y.round();
+        if !(delta.horizontal_length_squared() <= 1.0
+            && delta.y.abs() <= 0.000_02
+            && (feet.y - floor_y).abs() <= 0.000_02)
+        {
+            return false;
+        }
+        let below = BlockPos::floored_v(Vector3::new(feet.x, floor_y - 1.0, feet.z));
+        let world = player.world();
+        world.is_in_build_limit(below)
+            && world.level.try_read_block_state(below).is_some_and(|id| {
+                id.to_state().is_full_cube()
+                    && crate::world::World::get_fluid_from_state_id(id).id
+                        == sculith_data::fluid::Fluid::EMPTY.id
+            })
+    }
+
     pub(in crate::net::bedrock) fn try_accept_regional_auth_move(
         &self,
         player: &Player,
@@ -83,8 +130,7 @@ impl BedrockClient {
             yaw: Some(packet.yaw),
             pitch: Some(packet.pitch),
             head_yaw: Some(packet.head_yaw),
-            on_ground: flags.get(InputData::VerticalCollision as usize)
-                && self.client_delta.load().y < 0.0,
+            on_ground: self.auth_input_grounded(player, packet),
             horizontal_collision: false,
         };
         let server = region.server;
@@ -139,11 +185,7 @@ impl BedrockClient {
         let entity = player.get_entity();
         let flags = &packet.input_data;
         let was_riding = entity.has_vehicle();
-        // Like Geyser: the motion this tick started with was downward. Landing can already
-        // have cleared the end delta (gliding into the ground).
-        let on_ground = flags.get(InputData::VerticalCollision as usize)
-            && self.client_delta.load().y < 0.0
-            && !was_riding;
+        let on_ground = !was_riding && self.auth_input_grounded(player, &packet);
         let horizontal_collision = flags.get(InputData::HorizontalCollision as usize);
 
         self.store_input_state(&packet);

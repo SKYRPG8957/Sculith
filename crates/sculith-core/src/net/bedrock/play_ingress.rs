@@ -3130,6 +3130,93 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn level_walk_with_zero_vertical_speed_uses_loaded_support_on_both_paths()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::world::chunker;
+
+        let directory = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&directory).await;
+        let chunk = seed_mining_input_region(&world, &player);
+        seed_walk_floor(&world, 7..=9);
+        let entity = player.get_entity();
+        let origin = player.bedrock_pos().to_f32_lossy();
+        entity.set_pos(player.feet_from_bedrock_pos(origin.to_f64()));
+        entity.on_ground.store(false, Relaxed);
+        world
+            .entity_tracker
+            .add_entity(&(player.clone() as Arc<dyn EntityBase>), &world);
+        chunker::update_position(&player);
+
+        let step = |tick, x, y, flags: &[InputData]| {
+            let mut payload = auth_input_header(
+                Vector3::new(x, y, origin.z),
+                tick,
+                entity.yaw.load(),
+                flags,
+                [0.125, 0.0, 0.0],
+            );
+            // No item action, stack request, block actions or vehicle. The
+            // trailing control and camera vectors are all zero.
+            payload.extend([0; 33]);
+            client.enqueue_play_input(
+                &player,
+                RawPacket {
+                    id: SPlayerAuthInput::PACKET_ID,
+                    payload: payload.into(),
+                },
+            );
+        };
+        let walking = [InputData::Up, InputData::VerticalCollision];
+        let start = client.input_tick.load(Relaxed) + 1;
+        step(start, 8.375, origin.y, &walking);
+        client.drain_world_input(&player, None, Some(&world), 1);
+        assert_eq!(entity.pos.load().x, 8.375);
+        assert!(entity.on_ground.load(Relaxed));
+
+        step(start + 1, 8.5, origin.y, &walking);
+        tick_region(&world, chunk, Instant::now() + TICK_PERIOD * 30);
+        assert_eq!(entity.pos.load().x, 8.5);
+        assert_eq!(client.input_tick.load(Relaxed), start + 1);
+        assert!(!client.has_waiting_input());
+        assert!(entity.on_ground.load(Relaxed));
+
+        step(start + 2, 8.625, origin.y, &[InputData::Up]);
+        client.drain_world_input(&player, None, Some(&world), 1);
+        assert!(entity.on_ground.load(Relaxed));
+
+        step(
+            start + 3,
+            8.5,
+            origin.y,
+            &[InputData::VerticalCollision, InputData::StartJumping],
+        );
+        client.drain_world_input(&player, None, Some(&world), 1);
+        assert!(!entity.on_ground.load(Relaxed));
+
+        world.set_block_state(
+            &BlockPos::new(8, 99, 8),
+            Block::AIR.default_state.id,
+            BlockFlags::FORCE_STATE,
+        );
+        step(start + 4, 8.375, origin.y, &walking);
+        client.drain_world_input(&player, None, Some(&world), 1);
+        assert_eq!(client.input_tick.load(Relaxed), start + 4);
+        assert!(!entity.on_ground.load(Relaxed));
+
+        seed_walk_floor(&world, 8..=8);
+        step(start + 5, 8.5, origin.y + 0.125, &walking);
+        client.drain_world_input(&player, None, Some(&world), 1);
+        assert!(!entity.on_ground.load(Relaxed));
+        assert_eq!(client.input_tick.load(Relaxed), start + 5);
+
+        world.players.store(Arc::default());
+        client.close().await;
+        drop(server);
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn latency_reply_does_not_delay_the_next_walk_or_expand_its_budget()
     -> Result<(), Box<dyn std::error::Error>> {
         let directory = tempfile::tempdir()?;
