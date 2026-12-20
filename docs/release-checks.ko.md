@@ -6,6 +6,8 @@
 
 ## 서버와 테스트 클라이언트
 
+측정 예시는 [100명 부하 시험](performance.ko.md)에 있다. 다른 커밋을 검수할 때는 새 실행의 결과를 사용한다. GitHub Actions 실행 요약에서 각 구간의 통과 여부와 목표 시간 차이를 볼 수 있다.
+
 같은 서버 실행 파일로 `tests/interop/java_native.py`와 `tests/interop/edition_packs.py`도 실행한다.
 Java 777·778에서 기본 레지스트리를 아는 경우와 모르는 경우를 모두 검증하고, Bedrock 2225·2259에서
 암호화한 파일을 받은 뒤 원본 이미지 해시와 비교한다. Java는 자동 변환, 전용 ZIP, 외부 URL과

@@ -88,6 +88,8 @@ Sculith creates `server.properties` on first launch for listener, world, and adm
 
 The [server handbook](docs/README.md) covers installation, configuration, packs, updates, recovery and diagnostics. Start with the [Windows guide](docs/getting-started.md) or [한국어 시작 가이드](docs/getting-started.ko.md).
 
+The [100-player benchmark](docs/benchmarks/README.md) includes mixed Bedrock and Java sessions, 2,048 arrows, a Wasm plugin and a separate movement comparison with Dragonfly. [한국어 결과와 회차별 기록](docs/performance.ko.md)
+
 ## Project Structure
 
 | Directory | Contents |
