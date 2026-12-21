@@ -6,6 +6,7 @@ import (
 	"net"
 	"sync/atomic"
 
+	"github.com/df-mc/go-nethernet"
 	"github.com/sandertv/gophertunnel/minecraft"
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
@@ -18,6 +19,7 @@ import (
 type inventoryClient struct {
 	*minecraft.Conn
 	frames   chan inventoryFrame
+	server   atomic.Pointer[nethernet.Addr]
 	overflow atomic.Bool
 	shield   int32
 }
@@ -39,13 +41,28 @@ func (c *inventoryClient) attach(conn *minecraft.Conn) {
 
 func inventoryCorrection(id uint32) bool {
 	switch id {
-	case packet.IDItemStackResponse, packet.IDInventoryContent, packet.IDInventorySlot:
+	case packet.IDContainerOpen, packet.IDContainerClose, packet.IDItemStackResponse, packet.IDInventoryContent, packet.IDInventorySlot:
 		return true
 	}
 	return false
 }
 
-func (c *inventoryClient) capture(h packet.Header, body []byte, _, _ net.Addr) {
+func (c *inventoryClient) capture(h packet.Header, body []byte, src, _ net.Addr) {
+	// PacketFunc sees both directions. StartGame is server-only and arrives
+	// before play. The selected ICE candidate may change during a session.
+	switch h.PacketID {
+	case packet.IDStartGame:
+		remote, _ := src.(*nethernet.Addr)
+		c.server.Store(remote)
+		return
+	case packet.IDContainerClose:
+		// An echoed close can be byte-for-byte identical to our request.
+		peer, ok := src.(*nethernet.Addr)
+		server := c.server.Load()
+		if !ok || server == nil || peer.NetworkID != server.NetworkID || peer.ConnectionID != server.ConnectionID {
+			return
+		}
+	}
 	if !inventoryCorrection(h.PacketID) {
 		return
 	}
@@ -83,6 +100,10 @@ func (c *inventoryClient) wireOrder(decoded packet.Packet) (pk packet.Packet, er
 		return nil, fmt.Errorf("inventory packet missing from wire capture")
 	}
 	switch frame.id {
+	case packet.IDContainerOpen:
+		pk = &packet.ContainerOpen{}
+	case packet.IDContainerClose:
+		pk = &packet.ContainerClose{}
 	case packet.IDItemStackResponse:
 		pk = &packet.ItemStackResponse{}
 	case packet.IDInventoryContent:

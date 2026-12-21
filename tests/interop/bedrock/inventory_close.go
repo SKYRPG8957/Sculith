@@ -73,7 +73,7 @@ func checkInventoryClose(c *inventoryClient, mutate bool) error {
 	for n := 0; n < 8192 && !(closed && inventory && corrected); n++ {
 		pk, err := c.ReadPacket()
 		if err != nil {
-			return fmt.Errorf("waiting for close correction: %w", err)
+			return fmt.Errorf("waiting for close correction (closed=%t inventory=%t cursor=%t): %w", closed, inventory, corrected, err)
 		}
 		p.observe(pk)
 		switch v := pk.(type) {
@@ -113,7 +113,7 @@ func checkInventoryClose(c *inventoryClient, mutate bool) error {
 		}
 	}
 	if !(closed && inventory && corrected) {
-		return fmt.Errorf("missing authoritative close correction")
+		return fmt.Errorf("missing authoritative close correction (closed=%t inventory=%t cursor=%t)", closed, inventory, corrected)
 	}
 	if err := p.noDrop(); err != nil {
 		return err
