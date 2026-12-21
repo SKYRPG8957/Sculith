@@ -79,7 +79,6 @@ impl MobCounts {
 #[derive(Clone, Copy)]
 struct ActiveSpawnPlayer {
     entity_id: i32,
-    chunk_pos: Vector2<i32>,
     pos: Vector3<f64>,
 }
 
@@ -98,8 +97,6 @@ impl SpawnRoster {
         let mut tiles = FxHashMap::<Vector2<i32>, Vec<ActiveSpawnPlayer>>::default();
         if players.len() >= 32 {
             for player in &players {
-                // Position and chunk coordinates are published separately. Positions
-                // are authoritative for distance queries during teleports.
                 let x = (player.pos.x.floor() as i32).div_euclid(Self::TILE_BLOCKS);
                 let z = (player.pos.z.floor() as i32).div_euclid(Self::TILE_BLOCKS);
                 for tx in x - 1..=x + 1 {
@@ -144,6 +141,15 @@ struct SpawnArea<'a> {
 }
 
 impl SpawnArea<'_> {
+    fn players_in_range(self, chunk: Vector2<i32>) -> impl Iterator<Item = i32> {
+        // Use the same position snapshot as the tile index. During a teleport
+        // the entity's separately published chunk coordinate can be stale.
+        self.nearby.iter().filter_map(move |player| {
+            (LocalMobCapCalculator::calc_distance(chunk, &player.pos) < 16384.0)
+                .then_some(player.entity_id)
+        })
+    }
+
     fn nearest(self, x: f64, y: f64, z: f64) -> Option<f64> {
         let minimum = |players: &[ActiveSpawnPlayer]| {
             let mut best = f64::MAX;
@@ -169,6 +175,24 @@ impl SpawnArea<'_> {
             }
         }
         (best < f64::MAX).then_some(best)
+    }
+}
+
+const INLINE_PLAYERS: usize = 8;
+
+enum NearbyPlayers {
+    Inline([i32; INLINE_PLAYERS], usize),
+    Shared(Arc<[i32]>),
+}
+
+impl std::ops::Deref for NearbyPlayers {
+    type Target = [i32];
+
+    fn deref(&self) -> &[i32] {
+        match self {
+            Self::Inline(ids, len) => &ids[..*len],
+            Self::Shared(ids) => ids,
+        }
     }
 }
 
@@ -225,7 +249,6 @@ impl LocalMobCapCalculator {
             let entity = player.get_entity();
             active.push(ActiveSpawnPlayer {
                 entity_id: player.entity_id(),
-                chunk_pos: entity.chunk_pos.load(),
                 pos: entity.pos.load(),
             });
         }
@@ -266,21 +289,28 @@ impl LocalMobCapCalculator {
         (best < f64::MAX).then_some(best)
     }
 
-    fn get_players_near(&self, world: &World, chunk_pos: Vector2<i32>) -> Arc<[i32]> {
+    fn get_players_near(&self, world: &World, chunk_pos: Vector2<i32>) -> NearbyPlayers {
+        let area = self.area(chunk_pos);
+        // A sparse column is usually visited only once before the next snapshot.
+        // Skip both the per-column allocation and the shared cache in that case.
+        if let Some(area) = area
+            && area.nearby.len() <= INLINE_PLAYERS
+        {
+            let mut ids = [0; INLINE_PLAYERS];
+            let mut len = 0;
+            for id in area.players_in_range(chunk_pos) {
+                ids[len] = id;
+                len += 1;
+            }
+            return NearbyPlayers::Inline(ids, len);
+        }
         if let Some(players) = self.players_near_chunk.get(&chunk_pos) {
-            return players.value().clone();
+            return NearbyPlayers::Shared(players.value().clone());
         }
 
         let mut players = Vec::new();
-        if let Some(area) = self.area(chunk_pos) {
-            for p in area.nearby {
-                if (chunk_pos.x - p.chunk_pos.x).abs() <= 9
-                    && (chunk_pos.y - p.chunk_pos.y).abs() <= 9
-                    && Self::calc_distance(chunk_pos, &p.pos) < 16384.0
-                {
-                    players.push(p.entity_id);
-                }
-            }
+        if let Some(area) = area {
+            players.extend(area.players_in_range(chunk_pos));
         } else {
             for player in world.players.load().iter() {
                 if player.gamemode.load() == GameMode::Spectator {
@@ -293,7 +323,7 @@ impl LocalMobCapCalculator {
         }
         let players: Arc<[i32]> = players.into();
         self.players_near_chunk.insert(chunk_pos, players.clone());
-        players
+        NearbyPlayers::Shared(players)
     }
 
     pub fn add_mob(&self, chunk_pos: Vector2<i32>, world: &World, category: &'static MobCategory) {
@@ -1347,10 +1377,6 @@ mod tests {
                 .enumerate()
                 .map(|(i, &(x, y, z))| ActiveSpawnPlayer {
                     entity_id: i as i32,
-                    chunk_pos: Vector2::new(
-                        get_section_cord(x.floor() as i32),
-                        get_section_cord(z.floor() as i32),
-                    ),
                     pos: Vector3::new(x, y, z),
                 })
                 .collect(),
@@ -1415,6 +1441,62 @@ mod tests {
         assert!(!caps.can_spawn(category, &world, column));
         caps.remove_mob(column, &world, category);
         assert!(caps.can_spawn_among(category, &nearby));
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn sparse_spawn_queries_do_not_fill_a_per_chunk_cache() -> std::io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let world = crate::entity::ai::test_support::world(&folder);
+        let mut positions: Vec<_> = (1..=48).map(|n| (f64::from(n * 640), 64.0, -9.0)).collect();
+        positions.extend([(-8.5, 30.0, -8.0), (-8.0, 150.0, -8.0)]);
+        let caps = LocalMobCapCalculator {
+            active_players: Some(Arc::new(roster(&positions))),
+            ..Default::default()
+        };
+        for x in -13..=12 {
+            for z in -13..=12 {
+                let column = Vector2::new(x, z);
+                let nearby = caps.get_players_near(&world, column);
+                let expected: Vec<_> = positions
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, (px, _, pz))| {
+                        let dx = f64::from(x * 16 + 8) - px;
+                        let dz = f64::from(z * 16 + 8) - pz;
+                        dx * dx + dz * dz < 128.0 * 128.0
+                    })
+                    .map(|(id, _)| id as i32)
+                    .collect();
+                assert_eq!(&*nearby, expected.as_slice());
+            }
+        }
+        assert!(caps.players_near_chunk.is_empty());
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn crowded_spawn_queries_keep_all_players_and_recheck_caps() -> std::io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let world = crate::entity::ai::test_support::world(&folder);
+        let caps = LocalMobCapCalculator {
+            active_players: Some(Arc::new(roster(&[(8.0, 64.0, 8.0); 96]))),
+            ..Default::default()
+        };
+        let category = &MobCategory::MONSTER;
+        let column = Vector2::new(0, 0);
+        let nearby = caps.get_players_near(&world, column);
+        assert!(nearby.iter().copied().eq(0..96));
+        for _ in 0..category.max {
+            caps.add_mob(column, &world, category);
+        }
+        assert!(!caps.can_spawn_among(category, &nearby));
+        if let Some(counts) = caps.player_mob_counts.get(&95) {
+            counts.remove(category);
+        }
+        assert!(caps.can_spawn(category, &world, column));
         world.level.shutdown().await;
         Ok(())
     }
