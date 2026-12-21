@@ -1,16 +1,13 @@
 use std::{
+    cell::RefCell,
     fs::{File, OpenOptions},
-    io::{self, Read},
+    io,
     path::{Path, PathBuf},
     time::Duration,
 };
 
 use bytes::{Buf, BufMut, Bytes};
 use rustc_hash::FxHashMap;
-use ruzstd::{
-    decoding::StreamingDecoder,
-    encoding::{CompressionLevel, compress_to_vec},
-};
 use sculith_util::math::vector2::Vector2;
 use tracing::warn;
 use xxhash_rust::xxh64::xxh64;
@@ -386,12 +383,10 @@ impl RegionFile for PumpFile {
             )));
         }
 
-        let mut decoder = StreamingDecoder::new(&raw[CHUNK_FRAME_HEADER_BYTES..])
-            .map_err(|e| ChunkReadingError::IoError(std::io::Error::other(e.to_string())))?;
-        let mut decompressed = Vec::with_capacity(uncompressed_len);
-        decoder
-            .read_to_end(&mut decompressed)
-            .map_err(ChunkReadingError::IoError)?;
+        // The region header, not the inner Zstandard frame, bounds the allocation.
+        let decompressed =
+            zstd::bulk::decompress(&raw[CHUNK_FRAME_HEADER_BYTES..], uncompressed_len)
+                .map_err(ChunkReadingError::IoError)?;
         if decompressed.len() != uncompressed_len || xxh64(&decompressed, 0) != expected_checksum {
             return Err(ChunkReadingError::IoError(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -402,6 +397,12 @@ impl RegionFile for PumpFile {
     }
 
     fn encode_chunk(nbt: Bytes, _config: &()) -> Result<Bytes, ChunkWritingError> {
+        if nbt.len() > MAX_DECOMPRESSED_CHUNK_BYTES {
+            return Err(ChunkWritingError::IoError(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "pump chunk exceeds the maximum readable length",
+            )));
+        }
         let uncompressed_len = u32::try_from(nbt.len()).map_err(|_| {
             ChunkWritingError::IoError(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -409,7 +410,20 @@ impl RegionFile for PumpFile {
             ))
         })?;
         let checksum = xxh64(&nbt, 0);
-        let compressed = compress_to_vec(&nbt[..], CompressionLevel::Fastest);
+        // Each Rayon worker reuses a context. Chunks remain independent Zstandard
+        // frames so older readers can open the region and seek in any order.
+        thread_local! {
+            static ENCODER: RefCell<Option<zstd::bulk::Compressor<'static>>> = const { RefCell::new(None) };
+        }
+        let compressed = ENCODER
+            .with_borrow_mut(|slot| {
+                let encoder = match slot {
+                    Some(encoder) => encoder,
+                    None => slot.insert(zstd::bulk::Compressor::new(1)?),
+                };
+                encoder.compress(&nbt)
+            })
+            .map_err(ChunkWritingError::IoError)?;
         let mut out = Vec::with_capacity(CHUNK_FRAME_HEADER_BYTES + compressed.len());
         out.put_u32(uncompressed_len);
         out.put_u64(checksum);
@@ -487,6 +501,57 @@ mod tests {
         let raw = read_file.read_chunk(0).unwrap().unwrap();
         assert_eq!(PumpFile::decode_chunk(raw).unwrap(), nbt);
         assert!(read_file.read_chunk(1).unwrap().is_none());
+    }
+
+    #[test]
+    fn pump_writer_rejects_payload_above_the_reader_limit() {
+        let payload = Bytes::from(vec![0; MAX_DECOMPRESSED_CHUNK_BYTES + 1]);
+        assert!(matches!(
+            PumpFile::encode_chunk(payload, &()),
+            Err(ChunkWritingError::IoError(err)) if err.kind() == io::ErrorKind::InvalidInput
+        ));
+    }
+
+    #[test]
+    fn pump_frames_work_with_both_generations_of_the_codec()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use ruzstd::{
+            decoding::StreamingDecoder,
+            encoding::{CompressionLevel, compress_to_vec},
+        };
+        use std::io::Read;
+
+        for payload in [
+            Bytes::from_static(b"PCHK\x01"),
+            noise(17, 147_031),
+            Bytes::from(vec![31; 240_000]),
+            noise(39, 341),
+        ] {
+            let modern = PumpFile::encode_chunk(payload.clone(), &())?;
+            let mut header = modern.as_ref();
+            assert_eq!(header.get_u32() as usize, payload.len());
+            assert_eq!(header.get_u64(), xxh64(&payload, 0));
+            let mut restored = Vec::new();
+            StreamingDecoder::new(header)?.read_to_end(&mut restored)?;
+            assert_eq!(restored.as_slice(), payload.as_ref());
+
+            let mut legacy = modern[..CHUNK_FRAME_HEADER_BYTES].to_vec();
+            legacy.extend_from_slice(&compress_to_vec(
+                payload.as_ref(),
+                CompressionLevel::Fastest,
+            ));
+            assert_eq!(PumpFile::decode_chunk(legacy.into())?, payload);
+            assert_eq!(PumpFile::decode_chunk(modern)?, payload);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn pump_rejects_a_frame_larger_than_its_declared_size() -> Result<(), ChunkWritingError> {
+        let mut data = PumpFile::encode_chunk(Bytes::from(vec![42; 4096]), &())?.to_vec();
+        data[..4].copy_from_slice(&1u32.to_be_bytes());
+        assert!(PumpFile::decode_chunk(data.into()).is_err());
+        Ok(())
     }
 
     #[test]

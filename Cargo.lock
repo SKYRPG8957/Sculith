@@ -3450,6 +3450,7 @@ dependencies = [
  "uuid",
  "xxhash-rust",
  "zip",
+ "zstd",
 ]
 
 [[package]]

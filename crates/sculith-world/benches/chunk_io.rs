@@ -4,7 +4,11 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use sculith_data::{Block, BlockStateId, dimension::Dimension};
 use sculith_util::{math::vector2::Vector2, world_seed::Seed};
 use sculith_world::{
-    chunk::{ChunkData, format::anvil::SingleChunkDataSerializer},
+    chunk::{
+        ChunkData,
+        format::{anvil::SingleChunkDataSerializer, pump::PumpFile},
+        io::RegionFile,
+    },
     chunk_system::{Chunk, StagedChunkEnum, generate_single_chunk},
     generation::{get_world_gen, proto_chunk::ProtoChunk},
     world::WorldPortalExt,
@@ -52,6 +56,22 @@ impl WorldPortalExt for BlockRegistry {
     }
 }
 
+fn bench_pump_frames(
+    c: &mut Criterion,
+    chunk: &ChunkData,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let bytes = chunk.to_pump_bytes()?;
+    let frame = PumpFile::encode_chunk(bytes.clone(), &())?;
+    assert_eq!(PumpFile::decode_chunk(frame.clone())?, bytes);
+    c.bench_function("chunk_pump_frame_encode", |b| {
+        b.iter(|| PumpFile::encode_chunk(black_box(bytes.clone()), &()));
+    });
+    c.bench_function("chunk_pump_frame_decode", |b| {
+        b.iter(|| PumpFile::decode_chunk(black_box(frame.clone())));
+    });
+    Ok(())
+}
+
 fn bench_chunk_deserialization(c: &mut Criterion) {
     let dimension = Dimension::OVERWORLD;
     let world_gen = get_world_gen(Seed(42), dimension, false, Vec::new(), String::new());
@@ -66,6 +86,7 @@ fn bench_chunk_deserialization(c: &mut Criterion) {
         .to_pump_bytes()
         .expect("failed to serialize benchmark pump chunk");
     let position = Vector2::new(chunk.x, chunk.z);
+    assert!(bench_pump_frames(c, &chunk).is_ok());
 
     c.bench_function("chunk_nbt_serialization", |b| {
         b.iter(|| {
