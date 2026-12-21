@@ -859,6 +859,9 @@ impl BlockRegistry {
             return Ok(None);
         }
 
+        let Some(access) = world.player_build_access(player, final_block_pos) else {
+            return Ok(None);
+        };
         if !self.can_place_at(
             Some(server),
             Some(&*world),
@@ -964,15 +967,16 @@ impl BlockRegistry {
         let placed = door.map_or_else(
             || {
                 world
-                    .set_block_state_if(
+                    .set_block_with_access_if(
                         &final_block_pos,
                         new_state,
                         BlockFlags::NOTIFY_ALL,
+                        access,
                         |state| state == expected && state != new_state,
                     )
                     .is_some()
             },
-            |door| door.commit(&world),
+            |door| door.commit(&world, access),
         );
         if !placed {
             return Ok(None);

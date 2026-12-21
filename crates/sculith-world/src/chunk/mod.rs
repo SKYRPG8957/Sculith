@@ -16,6 +16,8 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{MutexGuard, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError};
 use thiserror::Error;
 
+mod build_access;
+pub use build_access::BuildAccess;
 mod deferred_fluid;
 pub mod format;
 pub mod io;
@@ -795,17 +797,46 @@ impl ChunkSections {
         block_state_id: BlockStateId,
         condition: impl FnOnce(BlockStateId) -> bool,
     ) -> Option<BlockStateId> {
+        self.set_checked_block(
+            relative_x,
+            relative_y,
+            relative_z,
+            block_state_id,
+            BuildAccess::Unrestricted,
+            condition,
+        )
+    }
+
+    fn set_checked_block(
+        &self,
+        relative_x: usize,
+        relative_y: usize,
+        relative_z: usize,
+        block_state_id: BlockStateId,
+        access: BuildAccess,
+        condition: impl FnOnce(BlockStateId) -> bool,
+    ) -> Option<BlockStateId> {
         debug_assert!(relative_x < BlockPalette::SIZE);
         debug_assert!(relative_z < BlockPalette::SIZE);
 
         let section_index = relative_y / BlockPalette::SIZE;
-        let relative_y = relative_y % BlockPalette::SIZE;
 
         // Keep lock order consistent to avoid deadlocks: block sections first, then random-tick cache.
         let mut sections = self
             .block_sections
+            .palettes
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !access.permits(
+            &sections,
+            relative_x,
+            relative_y,
+            relative_z,
+            block_state_id,
+        ) {
+            return None;
+        }
+        let relative_y = relative_y % BlockPalette::SIZE;
         let mut random_tick_sections_guard = self
             .random_tick_sections
             .write()
@@ -815,6 +846,7 @@ impl ChunkSections {
             if !condition(section.get(relative_x, relative_y, relative_z)) {
                 return None;
             }
+            self.block_sections.mark_changed();
             let replaced_block_state_id =
                 section.set(relative_x, relative_y, relative_z, block_state_id);
             if replaced_block_state_id == block_state_id {
@@ -1015,18 +1047,33 @@ impl ChunkData {
         block_state_id: BlockStateId,
         condition: impl FnOnce(BlockStateId) -> bool,
     ) -> Option<BlockStateId> {
-        let min_y = self.section.min_y;
-        let y_rel = y - min_y;
-        if y_rel < 0 {
-            return None;
-        }
-        let relative_y = y_rel as usize;
+        self.set_block_with_access_if(
+            relative_x,
+            y,
+            relative_z,
+            block_state_id,
+            BuildAccess::Unrestricted,
+            condition,
+        )
+    }
 
-        let old = self.section.set_block_if_no_heightmap_update(
+    /// Resolve access and the expected block against the same palette generation.
+    pub fn set_block_with_access_if(
+        &self,
+        relative_x: usize,
+        y: i32,
+        relative_z: usize,
+        block_state_id: BlockStateId,
+        access: BuildAccess,
+        condition: impl FnOnce(BlockStateId) -> bool,
+    ) -> Option<BlockStateId> {
+        let relative_y = usize::try_from(y.checked_sub(self.section.min_y)?).ok()?;
+        let old = self.section.set_checked_block(
             relative_x,
             relative_y,
             relative_z,
             block_state_id,
+            access,
             condition,
         )?;
         if old != block_state_id {
@@ -1061,6 +1108,22 @@ impl ChunkData {
         support: BlockStateId,
         changes: [(BlockStateId, BlockStateId); 2],
     ) -> bool {
+        self.place_vertical_block_pair_with_access_if(
+            lower,
+            support,
+            changes,
+            BuildAccess::Unrestricted,
+        )
+    }
+
+    /// Both destinations must accept this edit before either is written.
+    pub fn place_vertical_block_pair_with_access_if(
+        &self,
+        lower: BlockPos,
+        support: BlockStateId,
+        changes: [(BlockStateId, BlockStateId); 2],
+        access: BuildAccess,
+    ) -> bool {
         let BlockPos(pos) = lower;
         let (Some(down), Some(up)) = (pos.y.checked_sub(1), pos.y.checked_add(1)) else {
             return false;
@@ -1074,6 +1137,25 @@ impl ChunkData {
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let positions = [lower, upper];
+        let local = lower.chunk_relative_position();
+        let Some(y) = local
+            .y
+            .checked_sub(self.section.min_y)
+            .and_then(|y| usize::try_from(y).ok())
+        else {
+            return false;
+        };
+        if !changes.iter().enumerate().all(|(dy, change)| {
+            access.permits(
+                &sections,
+                local.x as usize,
+                y + dy,
+                local.z as usize,
+                change.1,
+            )
+        }) {
+            return false;
+        }
         for (position, expected) in [
             (below, support),
             (lower, changes[0].0),
@@ -1103,8 +1185,6 @@ impl ChunkData {
         drop(tick_sections);
         drop(sections);
 
-        let local = lower.chunk_relative_position();
-        let y = (local.y - self.section.min_y) as usize;
         self.update_heightmap(local.x as usize, y, local.z as usize);
         self.update_heightmap(local.x as usize, y + 1, local.z as usize);
         true
@@ -1204,6 +1284,21 @@ impl ChunkData {
         }
         if old == replacement {
             return can_commit().then_some(true);
+        }
+        // Protected placements and breaks return to the normal path for the
+        // player's builder permission. Toggling a lever or door remains allowed.
+        if old == BlockStateId::AIR || replacement == BlockStateId::AIR {
+            let local = position.chunk_relative_position();
+            let y = usize::try_from(local.y.checked_sub(self.section.min_y)?).ok()?;
+            if !BuildAccess::Player.permits(
+                &sections,
+                local.x as usize,
+                y,
+                local.z as usize,
+                replacement,
+            ) {
+                return None;
+            }
         }
         let old_state = old.to_state();
         let new_state = replacement.to_state();

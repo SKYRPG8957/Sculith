@@ -29,6 +29,10 @@ engine.roles.builders.allow=["sculith:spawn.build"]
 
 This covers player actions that check spawn protection, including ordinary block placement and breaking. It does not protect arbitrary claims, chests or the entire save from commands, explosions, fluids or plugins. A radius of zero disables spawn protection.
 
+## Build above a deny block
+
+On builds after 0.2.4, grant `sculith:world.builder` to bypass [allow and deny blocks](worlds.md#allow-and-deny-blocks). The default is operator level 4. Grant `sculith:spawn.build` separately to build inside spawn protection.
+
 ## Rules and precedence
 
 - A role name uses letters, digits, underscores or hyphens. Supply a nonempty list of distinct login UUIDs and at least one permission in `allow` or `deny`. A login can belong to multiple roles. [Linked profiles](player-links.md) still have separate permissions.
@@ -48,3 +52,18 @@ Sculith 0.2.4부터 시작할 때 `server.properties`에서 역할을 읽습니�
 여러 역할에 속하면 `deny`가 `allow`보다 우선합니다. 권한은 정확히 일치해야 하며 하위 권한으로 이어지지 않습니다. 같은 역할 안에서 중복 선언하거나 `*`를 쓰면 설정 검사가 실패합니다. 플러그인의 직접 권한 설정이 역할보다 우선하고, 명령 권한 이벤트가 결과를 바꿀 수 있습니다. 플러그인 권한을 허용하므로 오타가 있어도 문법만 맞으면 검사를 통과할 수 있습니다.
 
 프록시나 인증이 꺼진 접속 경로가 켜져 있으면 역할 설정과 함께 시작할 수 없습니다. 로컬 `--offline` 실행에서는 허용과 거부가 모두 적용되지 않습니다.
+
+### 허용·거부 블록
+
+0.2.4 이후 개발 빌드에서는 바닐라 팩 없이도 설치할 수 있습니다. 아래 명령은 해당 좌표의 블록을 교체하므로 월드 복사본에서 먼저 확인하세요. 플레이어가 근처에 있는 상태에서 서버 콘솔에 입력합니다.
+
+```text
+setblock 10 60 8 minecraft:deny
+setblock 10 70 8 minecraft:allow
+```
+
+X가 10, Z가 8인 기둥에서 일반 플레이어는 높이 61~69에 블록을 놓거나 부술 수 없습니다. 71부터는 원래 규칙이 적용됩니다. 가장 가까운 아래쪽 표식이 기준입니다. 위쪽 표식을 `setblock 10 70 8 minecraft:air`로 없애면 아래쪽 거부가 위로 이어집니다. 일반 플레이어는 표식 자체를 바꿀 수 없습니다.
+
+Bedrock에서는 원래 허용·거부 블록으로, Java에서는 연두색·빨간색 콘크리트로 보입니다. 실제 콘크리트에는 효과가 없습니다. 표식은 명령어로 관리하며 별도 아이템은 없습니다.
+
+`sculith:world.builder`의 기본값은 OP 4단계입니다. 이 권한은 표식에 따른 제한만 해제합니다. 스폰 보호, 게임 모드, 플러그인 취소는 유지됩니다. 양동이와 불 놓기도 대상 위치에서 검사합니다. 문이나 상자는 계속 쓸 수 있습니다. 폭발, 물의 흐름, 레드스톤, 명령어와 플러그인이 직접 바꾸는 블록은 별도로 관리하세요.

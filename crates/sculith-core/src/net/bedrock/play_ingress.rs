@@ -5415,6 +5415,191 @@ pub(super) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn build_markers_guard_mixed_placements_and_breaks() -> std::io::Result<()> {
+        use crate::world::BUILD_MARKER_BYPASS;
+        use sculith_protocol::java::server::play::SUseItemOn;
+
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
+        let (server, world, [bedrock, java], client) = mixed_block_session(&directory).await;
+        let java_client = java
+            .client
+            .java()
+            .ok_or_else(|| std::io::Error::other("Java client"))?;
+        for player in [&java, &bedrock] {
+            // Keep the session's spawn permission. Only deny the marker bypass.
+            server.permission_manager.set_permission(
+                player.gameprofile.id,
+                BUILD_MARKER_BYPASS,
+                false,
+            );
+            player
+                .inventory
+                .set_held_item(ItemStack::new(3, &Item::GLASS));
+        }
+        let place = |support: BlockPos, sequence: i32| {
+            queue_block_placement(&bedrock, &client, support, &bedrock.inventory.held_item());
+            client.drain_world_input(&bedrock, None, Some(&world), 1);
+            assert!(
+                java_client
+                    .handle_use_item_on(
+                        &java,
+                        &SUseItemOn {
+                            hand: VarInt(0),
+                            position: support.offset(Vector3::new(1, 0, 0)),
+                            face: VarInt(1),
+                            cursor_pos: Vector3::new(0.5, 1.0, 0.5),
+                            inside_block: false,
+                            is_against_world_border: false,
+                            sequence: VarInt(sequence),
+                        },
+                        &server
+                    )
+                    .is_ok()
+            );
+        };
+        let support = BlockPos::new(10, 99, 8);
+        let set = |x, y, block: &Block| {
+            world.set_block_state(
+                &BlockPos::new(x, y, 8),
+                block.default_state.id,
+                BlockFlags::NOTIFY_ALL,
+            );
+        };
+        for x in [10, 11] {
+            set(x, 15, &Block::DENY);
+            set(x, 99, &Block::STONE);
+        }
+        place(support, 1);
+        for (player, x) in [(&bedrock, 10), (&java, 11)] {
+            assert_eq!(
+                world.get_block_state_id(&BlockPos::new(x, 100, 8)),
+                Block::AIR.default_state.id
+            );
+            assert_eq!(player.inventory.held_item().item_count, 3);
+            assert!(!player.break_block(&BlockPos::new(x, 99, 8)));
+            assert_eq!(
+                world.get_block_state_id(&BlockPos::new(x, 99, 8)),
+                Block::STONE.default_state.id
+            );
+            set(x, 48, &Block::ALLOW);
+        }
+        place(support, 2);
+        for (player, x) in [(&bedrock, 10), (&java, 11)] {
+            let target = BlockPos::new(x, 100, 8);
+            assert_eq!(
+                world.get_block_state_id(&target),
+                Block::GLASS.default_state.id
+            );
+            assert_eq!(player.inventory.held_item().item_count, 2);
+            set(x, 48, &Block::AIR);
+            assert!(!player.break_block(&target));
+            server.permission_manager.set_permission(
+                player.gameprofile.id,
+                BUILD_MARKER_BYPASS,
+                true,
+            );
+            assert!(player.break_block(&target));
+        }
+        world.players.store(Arc::default());
+        java_client.close();
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn build_markers_check_the_bucket_destination_and_preserve_fluids() -> std::io::Result<()>
+    {
+        use crate::item::items::bucket::{try_pickup_fluid_at, try_place_liquid};
+        use crate::world::BUILD_MARKER_BYPASS;
+        use sculith_data::BlockDirection;
+
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
+        let (server, world, [bedrock, java], client) = mixed_block_session(&directory).await;
+        for player in [&bedrock, &java] {
+            server.permission_manager.set_permission(
+                player.gameprofile.id,
+                BUILD_MARKER_BYPASS,
+                false,
+            );
+        }
+        let support = BlockPos::new(10, 99, 8);
+        let target = BlockPos::new(11, 99, 8);
+        let marker = BlockPos::new(11, 25, 8);
+        world.set_block_state(
+            &support,
+            Block::STONE.default_state.id,
+            BlockFlags::NOTIFY_ALL,
+        );
+        let place = |bucket| {
+            try_place_liquid(
+                &world,
+                bucket,
+                support,
+                BlockDirection::East,
+                false,
+                Some(&bedrock),
+            )
+        };
+        for (bucket, state) in [
+            (&Item::WATER_BUCKET, Block::WATER.default_state.id),
+            (&Item::LAVA_BUCKET, Block::LAVA.default_state.id),
+            (
+                &Item::POWDER_SNOW_BUCKET,
+                Block::POWDER_SNOW.default_state.id,
+            ),
+        ] {
+            world.set_block_state(
+                &marker,
+                Block::DENY.default_state.id,
+                BlockFlags::NOTIFY_ALL,
+            );
+            assert!(place(bucket).is_none());
+            assert_eq!(
+                world.get_block_state_id(&target),
+                Block::AIR.default_state.id
+            );
+            world.set_block_state(
+                &marker,
+                Block::ALLOW.default_state.id,
+                BlockFlags::NOTIFY_ALL,
+            );
+            assert_eq!(place(bucket), Some(target));
+            assert_eq!(world.get_block_state_id(&target), state);
+            world.set_block_state(
+                &marker,
+                Block::DENY.default_state.id,
+                BlockFlags::NOTIFY_ALL,
+            );
+            assert!(try_pickup_fluid_at(&world, target, Some(&java)).is_none());
+            assert_eq!(world.get_block_state_id(&target), state);
+            world.set_block_state(
+                &marker,
+                Block::ALLOW.default_state.id,
+                BlockFlags::NOTIFY_ALL,
+            );
+            assert_eq!(
+                try_pickup_fluid_at(&world, target, Some(&java)).map(|item| item.id),
+                Some(bucket.id)
+            );
+            assert_eq!(
+                world.get_block_state_id(&target),
+                Block::AIR.default_state.id
+            );
+        }
+        world.players.store(Arc::default());
+        java.client
+            .java()
+            .ok_or_else(|| std::io::Error::other("Java client"))?
+            .close();
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn mixed_placement_contenders_only_consume_the_committed_block() -> std::io::Result<()> {
         use sculith_protocol::java::server::play::SUseItemOn;
 

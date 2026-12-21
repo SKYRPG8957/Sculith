@@ -21,19 +21,41 @@ impl Ignition {
     where
         F: FnOnce(Arc<World>, BlockPos, BlockStateId),
     {
+        Self::try_ignite_block(
+            |world, pos, _, state| {
+                ignite_logic(world, pos, state);
+                true
+            },
+            world,
+            location,
+            fire_pos,
+            block,
+        )
+    }
+
+    /// Charge a player's hand only if the destination was actually changed.
+    pub(crate) fn try_ignite_block<F>(
+        ignite_logic: F,
+        world: &Arc<World>,
+        location: BlockPos,
+        fire_pos: BlockPos,
+        block: &Block,
+    ) -> bool
+    where
+        F: FnOnce(Arc<World>, BlockPos, BlockStateId, BlockStateId) -> bool,
+    {
         let fire_block = FireBlockBase::get_fire_type(world, &fire_pos);
 
         let state_id = world.get_block_state_id(&location);
 
         if let Some(new_state_id) = can_be_lit(block, state_id) {
-            ignite_logic(world.clone(), location, new_state_id);
-            return true;
+            return ignite_logic(world.clone(), location, state_id, new_state_id);
         }
 
+        let previous = world.get_block_state_id(&fire_pos);
         let state_id = FireBlock.get_state_for_position(world, &fire_block, &fire_pos);
         if FireBlockBase::can_place_at(world, &fire_pos) {
-            ignite_logic(world.clone(), fire_pos, state_id);
-            return true;
+            return ignite_logic(world.clone(), fire_pos, previous, state_id);
         }
 
         false

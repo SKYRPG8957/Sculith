@@ -33,6 +33,21 @@ From the server directory, run `.\sculith.exe --check` in PowerShell or `./sculi
 
 Autosave writes each named world's game rules and Overworld weather to its own save directory. Dimensions that share a save directory share the same level metadata.
 
+## Allow and deny blocks
+
+Development builds after 0.2.4 support Bedrock build markers in the base engine and with Sculith Vanilla. Place them from the server console in a loaded area. The following commands change two blocks. Use a copy of the world and choose coordinates that are safe to replace.
+
+```text
+setblock 10 60 8 minecraft:deny
+setblock 10 70 8 minecraft:allow
+```
+
+At X 10 and Z 8, players cannot build or break at Y 61 through 69. At Y 71 and above the usual rules apply. Each column uses the nearest marker below the edit. Ordinary players cannot edit the markers themselves. Remove the upper marker with `setblock 10 70 8 minecraft:air` to extend the lower rule again. Adjacent columns are independent.
+
+Bedrock receives its native blocks. Unmodified Java clients see lime concrete for allow and red concrete for deny. Ordinary concrete never creates a rule. Use server commands to manage markers. There is no new inventory item or resource pack requirement.
+
+`sculith:world.builder` bypasses the column check and defaults to operator level 4. [Roles](roles.md) can override the default. Spawn protection, game mode, and plugin cancellation still apply. This is a player placement and breaking rule, including buckets and fire placement. Doors, levers and containers remain usable. Manage commands, redstone, explosions, fluid spread and plugin writes separately. Back up the save before putting markers in an older server's world.
+
 ## Scoreboard Saves
 
 Sculith stores shared objectives, scores, display slots, and teams in

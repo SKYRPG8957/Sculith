@@ -20,6 +20,7 @@ use sculith_protocol::bedrock::client::{
 };
 use sculith_protocol::bedrock::network_item::NetworkItemDescriptor;
 use sculith_protocol::codec::data_component::data_to_proto_sound;
+use sculith_world::chunk::BuildAccess;
 use sculith_world::generation::proto_chunk::GenerationCache;
 use sculith_world::poi::{PoiStorage, SectionPos};
 use std::sync::atomic::Ordering::Relaxed;
@@ -251,6 +252,7 @@ use uuid::Uuid;
 use weather::Weather;
 
 pub(crate) const BUILD_AT_SPAWN: &str = "sculith:spawn.build";
+pub(crate) const BUILD_MARKER_BYPASS: &str = "sculith:world.builder";
 
 const MAX_LIGHT_LEVEL: u8 = 15;
 const LIGHTNING_ROD_SEARCH_RADIUS: i32 = 128;
@@ -927,6 +929,60 @@ impl World {
                 BUILD_AT_SPAWN,
                 player.permission_lvl.load(),
             )
+    }
+
+    /// Only consult the permission registry in a protected column. This never
+    /// grants game-mode, spawn-protection or plugin permissions.
+    pub(crate) fn player_build_access(
+        &self,
+        player: &Player,
+        position: BlockPos,
+    ) -> Option<BuildAccess> {
+        if self
+            .level
+            .read_chunk_sync(&position.chunk_position(), |chunk| {
+                chunk.section.permits_player_build(position)
+            })?
+        {
+            return Some(BuildAccess::Player);
+        }
+        self.server
+            .upgrade()?
+            .login_permission(
+                &player.gameprofile.id,
+                BUILD_MARKER_BYPASS,
+                player.permission_lvl.load(),
+            )
+            .then_some(BuildAccess::Unrestricted)
+    }
+
+    /// Item effects can target a different column from the clicked block.
+    pub(crate) fn item_build_access(
+        &self,
+        player: &Player,
+        position: BlockPos,
+    ) -> Option<BuildAccess> {
+        if self.is_in_spawn_protection(player, &position) {
+            return None;
+        }
+        self.player_build_access(player, position)
+    }
+
+    pub(crate) fn set_block_from_item(
+        self: &Arc<Self>,
+        player: &Player,
+        position: BlockPos,
+        expected: BlockStateId,
+        replacement: BlockStateId,
+        flags: BlockFlags,
+    ) -> bool {
+        let Some(access) = self.item_build_access(player, position) else {
+            return false;
+        };
+        self.set_block_with_access_if(&position, replacement, flags, access, |live| {
+            live == expected
+        })
+        .is_some()
     }
 
     pub async fn shutdown(&self) {
@@ -6475,11 +6531,30 @@ impl World {
         flags: BlockFlags,
         condition: impl Fn(BlockStateId) -> bool,
     ) -> Option<BlockStateId> {
+        self.set_block_with_access_if(
+            position,
+            block_state_id,
+            flags,
+            BuildAccess::Unrestricted,
+            condition,
+        )
+    }
+
+    pub(crate) fn set_block_with_access_if(
+        self: &Arc<Self>,
+        position: &BlockPos,
+        block_state_id: BlockStateId,
+        flags: BlockFlags,
+        access: BuildAccess,
+        condition: impl Fn(BlockStateId) -> bool,
+    ) -> Option<BlockStateId> {
         if !self.is_in_build_limit(*position) {
             return None;
         }
         let replaced_block_state_id =
-            self.write_block_state_if(position, block_state_id, |_, state| condition(state))?;
+            self.write_block_with_access_if(position, block_state_id, access, |_, state| {
+                condition(state)
+            })?;
         Some(self.on_block_state_set(position, replaced_block_state_id, block_state_id, flags))
     }
 
@@ -6490,14 +6565,30 @@ impl World {
         block_state_id: BlockStateId,
         condition: impl Fn(&SyncChunk, BlockStateId) -> bool,
     ) -> Option<BlockStateId> {
+        self.write_block_with_access_if(
+            position,
+            block_state_id,
+            BuildAccess::Unrestricted,
+            condition,
+        )
+    }
+
+    fn write_block_with_access_if(
+        &self,
+        position: &BlockPos,
+        block_state_id: BlockStateId,
+        access: BuildAccess,
+        condition: impl Fn(&SyncChunk, BlockStateId) -> bool,
+    ) -> Option<BlockStateId> {
         let (chunk_coordinate, relative) = position.chunk_and_chunk_relative_position();
         self.level
             .read_chunk_sync(&chunk_coordinate, |chunk| {
-                let replaced_block_state_id = chunk.set_block_absolute_y_if(
+                let replaced_block_state_id = chunk.set_block_with_access_if(
                     relative.x as usize,
                     relative.y,
                     relative.z as usize,
                     block_state_id,
+                    access,
                     |state| condition(chunk, state),
                 )?;
                 // Mark chunk dirty if it isn't already
@@ -6697,6 +6788,10 @@ impl World {
             return None;
         }
 
+        let access = match cause {
+            Some(player) => self.player_build_access(player, *position)?,
+            None => BuildAccess::Unrestricted,
+        };
         let (broken_block, broken_block_state) = self.get_block_and_state(position);
         if broken_block_state.is_air()
             || expected.is_some_and(|state| state != broken_block_state.id)
@@ -6768,7 +6863,7 @@ impl World {
         });
 
         let broken_state_id =
-            self.set_block_state_if(position, new_state_id, flags, |current| {
+            self.set_block_with_access_if(position, new_state_id, flags, access, |current| {
                 current == broken_block_state.id && current != new_state_id
             })?;
         if let Some((params, items, block_entity)) = drops {

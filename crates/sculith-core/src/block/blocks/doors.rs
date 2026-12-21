@@ -265,11 +265,20 @@ impl DoorPlacement {
         (self.lower.up(), self.changes[1].1)
     }
 
-    pub(crate) fn commit(&self, world: &Arc<World>) -> bool {
+    pub(crate) fn commit(
+        &self,
+        world: &Arc<World>,
+        access: sculith_world::chunk::BuildAccess,
+    ) -> bool {
         let placed = world
             .level
             .read_chunk_sync(&self.lower.chunk_position(), |chunk| {
-                chunk.place_vertical_block_pair_if(self.lower, self.support, self.changes)
+                chunk.place_vertical_block_pair_with_access_if(
+                    self.lower,
+                    self.support,
+                    self.changes,
+                    access,
+                )
             });
         if placed != Some(true) {
             return false;

@@ -92,11 +92,15 @@ impl ItemBehaviour for PlaceOnWaterBlockItem {
             (&Block::FROGSPAWN, Sound::BlockFrogspawnPlace)
         };
 
-        world.set_block_state(
-            &above_pos,
+        if !world.set_block_from_item(
+            player,
+            above_pos,
+            above_state.id,
             placed_block.default_state.id,
             BlockFlags::NOTIFY_ALL,
-        );
+        ) {
+            return;
+        }
         world.play_sound(sound, SoundCategory::Blocks, &above_pos.to_f64());
         world.emit_game_event(GameEvent::BlockPlace.name(), above_pos.to_f64());
 

@@ -328,6 +328,13 @@ fn resolve_permission_node(
 fn register_permissions(registry: &PermissionRegistry) {
     registry
         .register_permission(Permission::new(
+            crate::world::BUILD_MARKER_BYPASS,
+            "Edit allow and deny blocks and build in protected columns",
+            PermissionDefault::Op(PermissionLvl::Four),
+        ))
+        .unwrap_or_else(|e| tracing::warn!("{e}"));
+    registry
+        .register_permission(Permission::new(
             crate::world::BUILD_AT_SPAWN,
             "Bypass the spawn protection radius for player block changes",
             PermissionDefault::Op(PermissionLvl::Four),

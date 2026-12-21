@@ -59,9 +59,17 @@ impl ItemBehaviour for FireChargeItem {
             }
         }
 
-        let ignited = Ignition::ignite_block(
-            |world: Arc<World>, pos: BlockPos, new_state_id: BlockStateId| {
-                world.set_block_state(&pos, new_state_id, BlockFlags::NOTIFY_ALL);
+        let ignited = Ignition::try_ignite_block(
+            |world: Arc<World>, pos: BlockPos, old, new_state_id: BlockStateId| {
+                if !world.set_block_from_item(
+                    player,
+                    pos,
+                    old,
+                    new_state_id,
+                    BlockFlags::NOTIFY_ALL,
+                ) {
+                    return false;
+                }
 
                 let pitch = (rng().random::<f32>() - rng().random::<f32>()).mul_add(0.2, 1.0);
                 world.play_sound_fine(
@@ -77,6 +85,7 @@ impl ItemBehaviour for FireChargeItem {
                     GameEvent::BlockPlace
                 };
                 world.emit_game_event(event.name(), pos.to_f64());
+                true
             },
             &world,
             location,

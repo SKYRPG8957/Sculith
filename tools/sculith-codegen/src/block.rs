@@ -544,7 +544,7 @@ impl ToTokens for BlockPropertyStruct {
 }
 
 /// Deserialized flammability data for a block.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct FlammableStruct {
     /// Chance (0–300) that fire spreads to neighbouring blocks.
     pub spread_chance: u8,
@@ -849,7 +849,7 @@ impl ToTokens for BlockId {
 }
 
 /// Deserialized representation of a Minecraft block as stored in `blocks.json`.
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 pub struct Block {
     /// Numeric block ID used in the protocol.
     pub id: BlockId,
@@ -1049,7 +1049,7 @@ pub struct BlockAssets {
     pub block_entity_types: Vec<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct BlockShapeOffset {
     #[serde(rename = "type")]
     offset_type: BlockShapeOffsetType,
@@ -1062,6 +1062,38 @@ struct BlockShapeOffset {
 enum BlockShapeOffsetType {
     Xz,
     Xyz,
+}
+
+// These Bedrock blocks have no Java registry entries. Keep their saved IDs stable
+// and fail generation if a future vanilla registry needs one of their slots.
+const BUILD_MARKERS: [(&str, u16, u16, &str); 2] = [
+    ("allow", 1311, 37838, "lime_concrete"),
+    ("deny", 1312, 37839, "red_concrete"),
+];
+
+fn append_build_markers(blocks: &mut Vec<Block>, base: &Block) {
+    assert_eq!(base.states.len(), 1);
+    for (name, block_id, state_id, _) in BUILD_MARKERS {
+        assert_eq!(
+            blocks.len(),
+            usize::from(block_id),
+            "reserved block ID for {name}"
+        );
+        assert!(
+            blocks
+                .iter()
+                .all(|b| b.name != name && b.states.iter().all(|s| s.id.0 < state_id)),
+            "reserved state ID for {name}"
+        );
+        let mut marker = base.clone();
+        marker.name = name.to_owned();
+        marker.id = BlockId(block_id);
+        marker.item_id = 0;
+        marker.default_state_id = BlockStateId(state_id);
+        marker.states[0].id = marker.default_state_id;
+        marker.states[0].piston_behavior = PistonBehavior::Block;
+        blocks.push(marker);
+    }
 }
 
 /// Reads all block assets and generates the complete block registry `TokenStream`.
@@ -1077,9 +1109,18 @@ pub fn build() -> TokenStream {
         .get_list("bedrock_mappings")
         .expect("Missing bedrock_mappings list in Geyser blocks.nbt");
 
-    let blocks_assets: BlockAssets =
+    let mut blocks_assets: BlockAssets =
         serde_json::from_str(&fs::read_to_string("../../assets/blocks.json").unwrap())
             .expect("Failed to parse blocks.json");
+    let Some(base) = blocks_assets
+        .blocks
+        .iter()
+        .find(|b| b.name == "bedrock")
+        .cloned()
+    else {
+        return quote! { compile_error!("No bedrock block for the allow/deny physics template"); };
+    };
+    append_build_markers(&mut blocks_assets.blocks, &base);
 
     let shape_offset_arms = blocks_assets
         .blocks
@@ -1478,8 +1519,10 @@ pub fn build() -> TokenStream {
         });
 
         let update = updates.get(name_str);
+        let marker = BUILD_MARKERS.iter().find(|entry| entry.0 == name_str);
         let fallback = update
-            .and_then(|entry| entry.legacy_block.as_ref())
+            .and_then(|entry| entry.legacy_block.as_deref())
+            .or_else(|| marker.map(|entry| entry.3))
             .map(|name| state_ranges[name]);
         if let Some(entry) = update {
             assert_eq!(
@@ -1519,7 +1562,11 @@ pub fn build() -> TokenStream {
 
             let mut matched_be_id = air_be_network_id;
 
-            if let Some(geyser_entry) = bedrock_mappings_list.get(state.id.0 as usize) {
+            if marker.is_some() {
+                let variants = &be_blocks[name_str];
+                assert_eq!(variants.len(), 1, "ambiguous Bedrock state for {name_str}");
+                matched_be_id = variants[0].0;
+            } else if let Some(geyser_entry) = bedrock_mappings_list.get(state.id.0 as usize) {
                 let (bedrock_name, bedrock_props) = parse_geyser_entry(geyser_entry, &block.name);
 
                 if let Some(be_variants) = be_blocks.get(&bedrock_name) {
