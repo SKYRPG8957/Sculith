@@ -28,6 +28,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 use tracing::{debug, error, info, trace, warn};
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Urgency {
     Forced,
@@ -145,6 +148,9 @@ pub struct GenerationSchedule {
     public_chunk_map: Arc<DashMap<Vector2<i32>, SyncChunk, FxBuildHasher>>,
     loaded_chunk_changes: Arc<crossbeam::queue::SegQueue<LoadedChunkChange>>,
     chunk_map: HashMap<ChunkPos, ChunkHolder>,
+    /// Only a change of ticket or dependency can make a holder need pruning.
+    /// Keep live dependencies outside the ticket field until their users finish.
+    dependency_candidates: HashSetType<ChunkPos>,
     /// Saved custom data belongs to the holder even while its terrain is in a generation cache.
     proto_custom_data: HashMapType<ChunkPos, Box<NbtCompound>>,
     unload_chunks: HashSetType<ChunkPos>,
@@ -286,6 +292,7 @@ impl GenerationSchedule {
                     send_chunk,
                     listener,
                     chunk_map: HashMap::default(),
+                    dependency_candidates: HashSetType::default(),
                     proto_custom_data: HashMapType::default(),
                     lighting_config,
                     last_unload: Instant::now(),
@@ -824,7 +831,7 @@ impl GenerationSchedule {
                     }
                 }
             }
-            self.chunk_map.insert(pos, holder);
+            self.store_scheduled_holder(pos, holder);
         }
 
         while let Some((pos, req_stage, dep_task)) = worklist.pop_front() {
@@ -855,10 +862,19 @@ impl GenerationSchedule {
                     }
                 }
             }
-            self.chunk_map.insert(pos, holder);
+            self.store_scheduled_holder(pos, holder);
         }
 
         true
+    }
+
+    fn store_scheduled_holder(&mut self, pos: ChunkPos, holder: ChunkHolder) {
+        if holder.dependency_stage > holder.target_stage
+            || holder.target_stage == StagedChunkEnum::None
+        {
+            self.dependency_candidates.insert(pos);
+        }
+        self.chunk_map.insert(pos, holder);
     }
 
     // A view ticket is a Chebyshev distance field. One step out can only increase
@@ -885,8 +901,10 @@ impl GenerationSchedule {
 
     fn recompute_dependency_stages(&mut self) {
         let mut nodes_to_drop = Vec::new();
-        let mut newly_unused = Vec::new();
-        for (pos, holder) in &mut self.chunk_map {
+        for pos in &self.dependency_candidates {
+            let Some(holder) = self.chunk_map.get_mut(pos) else {
+                continue;
+            };
             if holder.dependency_stage <= holder.target_stage {
                 continue;
             }
@@ -908,11 +926,7 @@ impl GenerationSchedule {
                     nodes_to_drop.push((*pos, i, task));
                 }
             }
-            if effective_target == StagedChunkEnum::None {
-                newly_unused.push(*pos);
-            }
         }
-        self.unload_chunks.extend(newly_unused);
 
         for (pos, index, task) in nodes_to_drop {
             if self
@@ -955,44 +969,39 @@ impl GenerationSchedule {
     fn garbage_collect_dependencies(&mut self) {
         self.recompute_dependency_stages();
 
-        // Garbage collect stranded dependencies and empty holders
-        let mut stranded = Vec::new();
-        let mut empty_holders = Vec::new();
-
-        for (pos, holder) in &self.chunk_map {
-            if holder.target_stage == StagedChunkEnum::None {
-                if holder.dependency_stage != StagedChunkEnum::None {
-                    stranded.push(*pos);
-                } else if holder.current_stage == StagedChunkEnum::None
-                    && holder.chunk.is_none()
-                    && holder.occupied.is_null()
-                    && holder.tasks.iter().all(Key::is_null)
-                    && !holder.public
+        // Dropping one task may release a neighbour. Inspect edges only after
+        // all cancelled tasks have left the graph.
+        self.dependency_candidates.retain(|pos| {
+            let Some(holder) = self.chunk_map.get_mut(pos) else {
+                return false;
+            };
+            if holder.target_stage != StagedChunkEnum::None {
+                return false;
+            }
+            if holder.dependency_stage != StagedChunkEnum::None {
+                if self.graph.nodes.contains_key(holder.occupied)
+                    || self.graph.prune_edge_chain(&mut holder.occupied_by)
                 {
-                    empty_holders.push(*pos);
+                    return true;
                 }
-            }
-        }
-
-        for pos in stranded {
-            let holder = self.chunk_map.get_mut(&pos).expect("holder exists");
-            if !holder.occupied.is_null() && self.graph.nodes.contains_key(holder.occupied) {
-                continue;
-            }
-
-            let has_valid_task = self.graph.prune_edge_chain(&mut holder.occupied_by);
-            if !has_valid_task {
                 holder.dependency_stage = StagedChunkEnum::None;
-                self.unload_chunks.insert(pos);
             }
-        }
-
-        for pos in empty_holders {
-            if let Some(mut holder) = self.chunk_map.remove(&pos) {
-                self.graph.drop_edge_chain(holder.occupied_by);
-                holder.occupied_by = EdgeKey::null();
+            if holder.current_stage != StagedChunkEnum::None
+                || holder.chunk.is_some()
+                || holder.public
+            {
+                self.unload_chunks.insert(*pos);
+                return false;
             }
-        }
+            if !holder.occupied.is_null() || holder.tasks.iter().any(|key| !key.is_null()) {
+                self.unload_chunks.insert(*pos);
+                return true;
+            }
+            self.graph.drop_edge_chain(holder.occupied_by);
+            self.chunk_map.remove(pos);
+            self.unload_chunks.remove(pos);
+            false
+        });
     }
 
     fn process_unload_queue(&mut self, level: &Level) {
@@ -1442,7 +1451,7 @@ impl GenerationSchedule {
                         self.queue.push(TaskHeapNode(priority, first_task));
                     }
 
-                    self.chunk_map.insert(pos, holder);
+                    self.store_scheduled_holder(pos, holder);
 
                     warn!(
                         "Chunk {:?} reset to None and re-queued for regeneration (target: {:?})",
