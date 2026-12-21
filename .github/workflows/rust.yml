@@ -111,6 +111,7 @@ jobs:
           print("Shared world, Bedrock and both Java protocols verified", results["play"])
           PY
       - run: python3 tests/interop/content_pack.py target/debug/sculith
+      - run: python3 tests/interop/listener_startup.py target/debug/sculith
       - run: python3 tests/interop/player_links.py target/debug/sculith
       - run: python3 tests/interop/world_guard.py target/debug/sculith
       - run: python3 tests/interop/native_world.py target/debug/sculith target/debug/libsculith_interop_connections.so

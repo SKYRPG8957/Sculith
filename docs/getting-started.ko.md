@@ -48,6 +48,8 @@ Windows에서 `sculith.exe`를 실행하면 새 버전이 있을 때 설치 여�
 
 콘솔에 `Server is now running`이 표시될 때까지 기다리고 창을 열어 둡니다.
 
+Bedrock을 켜면 서버는 TCP 연결과 UDP 전송을 모두 준비한 뒤 시작합니다. Windows에서 오류 10013 또는 10048이 나오면 다른 서버가 같은 포트를 쓰는지, Windows가 해당 포트를 예약했는지 TCP와 UDP 각각 확인하세요. 기본 구성에서는 두 프로토콜 모두 사용할 수 있는 번호를 `server-port`에 지정합니다. `server-udp-ports`를 설정했다면 UDP는 매핑의 **내부 포트**를 확인하세요. Java만 열려면 `java-enabled=true`와 `bedrock-enabled=false`를 함께 설정하세요.
+
 ## 3. 게임에서 접속하기
 
 첫 교차 플레이 테스트는 서버 PC와 다른 기기를 **같은 로컬 네트워크**에 연결해서 진행하세요. Windows에서 `ipconfig`를 실행하면 사용 중인 네트워크 어댑터의 IPv4 주소를 볼 수 있습니다.

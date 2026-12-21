@@ -302,6 +302,16 @@ pub enum ServerSetupError {
         address: SocketAddr,
         source: std::io::Error,
     },
+    #[error("Failed to load or create the Bedrock NetherNet identity key: {0}")]
+    BedrockIdentity(#[source] std::io::Error),
+    #[error(
+        "Failed to start the Bedrock NetherNet endpoint (TCP {address}, UDP {udp_address}): {source}"
+    )]
+    BedrockEndpoint {
+        address: SocketAddr,
+        udp_address: SocketAddr,
+        source: std::io::Error,
+    },
     #[error("Failed to spawn the Server-Ticker thread: {0}")]
     TickerSpawn(std::io::Error),
 }
@@ -380,7 +390,7 @@ impl SculithServer {
             None
         };
 
-        let ice_socket = Self::bind_bedrock_ice(&server).await?;
+        let nethernet_listener = Self::bind_nethernet(&server).await?;
 
         let management = server.advanced_config.networking.management.clone();
 
@@ -430,8 +440,6 @@ impl SculithServer {
             ticker: ticker.thread().clone(),
         };
 
-        let nethernet_listener = Self::bind_nethernet(&server, ice_socket).await;
-
         Ok(Self {
             server,
             tcp_listener,
@@ -459,59 +467,37 @@ impl SculithServer {
 
     async fn bind_nethernet(
         server: &Arc<Server>,
-        ice_socket: Option<IceSocket>,
-    ) -> Option<NetherNetListener> {
-        let config = &server.advanced_config.networking.bedrock;
-        if !config.enabled || !config.nethernet.enabled {
-            return None;
-        }
-        let Some(ice_socket) = ice_socket else {
-            error!("Bedrock UDP has to be bound before NetherNet can use it for ICE");
-            return None;
-        };
-        let identity_key = match load_or_create_identity_key(&config.nethernet.identity_key) {
-            Ok(key) => key,
-            Err(err) => {
-                error!("Failed to load or create the Bedrock NetherNet identity key: {err}");
-                return None;
-            }
-        };
-        let oidc_verifier = (config.online_mode && config.authentication.enabled)
-            .then(|| server.bedrock_oidc_keys.clone());
-        match NetherNetListener::bind(server, identity_key, oidc_verifier, ice_socket).await {
-            Ok(l) => Some(l),
-            Err(err) => {
-                error!("Failed to bind Bedrock NetherNet endpoint: {err}");
-                None
-            }
-        }
-    }
-
-    /// Binds the UDP port used by Bedrock's `NetherNet` ICE agent.
-    async fn bind_bedrock_ice(server: &Arc<Server>) -> Result<Option<IceSocket>, ServerSetupError> {
+    ) -> Result<Option<NetherNetListener>, ServerSetupError> {
         let config = &server.advanced_config.networking.bedrock;
         if !config.enabled || !config.nethernet.enabled {
             return Ok(None);
         }
-        let address = config.nethernet.udp_address();
-        match IceSocket::bind(address).await {
-            Ok(ice) => {
-                if let Ok(addr) = ice.local_addr() {
-                    info!("Bedrock NetherNet ICE is listening on {addr}");
-                }
-                Ok(Some(ice))
-            }
-            Err(err) => {
-                error!(
-                    "Bedrock NetherNet ICE uses this UDP port; make sure nothing else \
-                     is using it and start the server again"
-                );
-                Err(ServerSetupError::BedrockBind {
-                    address,
-                    source: err,
-                })
-            }
-        }
+        // ICE and signaling can use the same port number but bind independently.
+        // Leave readiness logging to the endpoint once both transports are live.
+        let udp_address = config.nethernet.udp_address();
+        let ice_socket =
+            IceSocket::bind(udp_address)
+                .await
+                .map_err(|source| ServerSetupError::BedrockBind {
+                    address: udp_address,
+                    source,
+                })?;
+        let key_path = config.nethernet.identity_key.clone();
+        let identity_key =
+            tokio::task::spawn_blocking(move || load_or_create_identity_key(&key_path))
+                .await
+                .map_err(|err| ServerSetupError::BedrockIdentity(std::io::Error::other(err)))?
+                .map_err(ServerSetupError::BedrockIdentity)?;
+        let oidc_verifier = (config.online_mode && config.authentication.enabled)
+            .then(|| server.bedrock_oidc_keys.clone());
+        NetherNetListener::bind(server, identity_key, oidc_verifier, ice_socket)
+            .await
+            .map(Some)
+            .map_err(|source| ServerSetupError::BedrockEndpoint {
+                address: config.nethernet.address,
+                udp_address,
+                source,
+            })
     }
 
     pub async fn init_plugins(&self) -> std::time::Duration {

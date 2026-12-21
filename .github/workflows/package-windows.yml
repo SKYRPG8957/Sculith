@@ -66,6 +66,10 @@ jobs:
             $archiveHash = (Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash.ToLowerInvariant()
             $serverHash = (Get-FileHash -LiteralPath $server -Algorithm SHA256).Hash.ToLowerInvariant()
             Write-Output "WINDOWS_CANDIDATE revision=$revision zip_sha256=$archiveHash exe_sha256=$serverHash version=$version"
+            python -B tests/interop/listener_startup.py $server
+            if ($LASTEXITCODE -ne 0) {
+              throw "Listener startup checks failed with exit code $LASTEXITCODE"
+            }
             python -B tests/interop/content_pack.py $server
             if ($LASTEXITCODE -ne 0) {
               throw "Server content smoke test failed with exit code $LASTEXITCODE"

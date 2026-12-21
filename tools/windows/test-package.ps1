@@ -130,6 +130,31 @@ function Test-UpdateSmoke([string] $Archive, [string] $Extracted, [string] $Work
     }
 }
 
+function Get-BedrockSmokePort {
+    # Windows can reserve different port ranges for TCP signaling and UDP ICE.
+    for ($attempt = 0; $attempt -lt 16; $attempt++) {
+        $tcp = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+        $udp = [Net.Sockets.UdpClient]::new([Net.Sockets.AddressFamily]::InterNetwork)
+        try {
+            $tcp.ExclusiveAddressUse = $true
+            $tcp.Start()
+            $udp.ExclusiveAddressUse = $true
+            $udp.Client.Bind($tcp.LocalEndpoint)
+            return $tcp.LocalEndpoint.Port
+        }
+        catch [Net.Sockets.SocketException] {
+            if ($_.Exception.GetBaseException().SocketErrorCode -notin @('AddressAlreadyInUse', 'AccessDenied')) {
+                throw
+            }
+        }
+        finally {
+            $udp.Dispose()
+            $tcp.Stop()
+        }
+    }
+    throw 'No common Bedrock TCP and UDP port available for the package check.'
+}
+
 function Test-ServerSmoke([string] $Executable, [string] $Arguments, [string] $Directory, [string] $ExpectedRevision) {
     $process = Start-SmokeProcess $Executable $Arguments $Directory
     try {
@@ -292,15 +317,13 @@ try {
     $boot = Join-Path $work 'boot'
     Expand-Archive -LiteralPath $archive -DestinationPath $boot
     $java = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
-    $bedrock = [Net.Sockets.UdpClient]::new([Net.IPEndPoint]::new([Net.IPAddress]::Loopback, 0))
     try {
         $java.Start()
         $javaPort = $java.LocalEndpoint.Port
-        $bedrockPort = $bedrock.Client.LocalEndPoint.Port
+        $bedrockPort = Get-BedrockSmokePort
     }
     finally {
         $java.Stop()
-        $bedrock.Dispose()
     }
     @"
 level-name=world

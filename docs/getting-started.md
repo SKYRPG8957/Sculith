@@ -46,6 +46,8 @@ For crossplay, the check should show both Bedrock and Java enabled. The fresh de
 
 Wait for `Server is now running` in the console and keep the window open. If a published update is offered, you can press Enter to start the installed version or follow the [update guide](distribution.md).
 
+With Bedrock enabled, startup requires both TCP signaling and UDP transport. For Windows errors 10013 or 10048, check whether another process or a Windows reservation holds either port. By default, choose a `server-port` available for both protocols. If you use `server-udp-ports`, check the **local** UDP port in that mapping. For a Java-only server, set `java-enabled=true` and `bedrock-enabled=false`.
+
 ## 3. Join the server
 
 For the first crossplay test, keep the server PC and the other device on the same local network. On Windows, `ipconfig` shows the server PC's IPv4 address for the active network adapter.

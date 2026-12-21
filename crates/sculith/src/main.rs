@@ -286,44 +286,34 @@ async fn main() {
             .color_named(NamedColor::Gold)
             .to_pretty_console()
     );
-    let advanced_config = &sculith_server.server.advanced_config;
-    info!(
-        "Server is now running. Connect using port: {}{}{}",
-        if advanced_config.networking.java.enabled {
-            format!(
-                "{} {}",
-                TextComponent::text("Java Edition:")
-                    .color_named(NamedColor::Yellow)
-                    .to_pretty_console(),
-                TextComponent::text(format!("{}", advanced_config.networking.java.address))
-                    .color_named(NamedColor::DarkBlue)
-                    .to_pretty_console()
-            )
-        } else {
-            TextComponent::text(String::new()).to_pretty_console()
-        },
-        if advanced_config.networking.java.enabled && advanced_config.networking.bedrock.enabled {
-            " | " // Separator if both are enabled
-        } else {
-            ""
-        },
-        if advanced_config.networking.bedrock.enabled {
-            format!(
-                "{} {}",
-                TextComponent::text("Bedrock Edition:")
-                    .color_named(NamedColor::Gold)
-                    .to_pretty_console(),
-                TextComponent::text(format!(
-                    "{}",
-                    advanced_config.networking.bedrock.nethernet.address
-                ))
+    let mut addresses = Vec::with_capacity(2);
+    let mut advertise = |label, color, address: std::net::SocketAddr| {
+        addresses.push(format!(
+            "{} {}",
+            TextComponent::text(label)
+                .color_named(color)
+                .to_pretty_console(),
+            TextComponent::text(address.to_string())
                 .color_named(NamedColor::DarkBlue)
                 .to_pretty_console()
-            )
-        } else {
-            TextComponent::text(String::new()).to_pretty_console()
-        }
-    );
+        ));
+    };
+    if let Some(listener) = &sculith_server.tcp_listener
+        && let Ok(address) = listener.local_addr()
+    {
+        advertise("Java Edition:", NamedColor::Yellow, address);
+    }
+    if let Some(listener) = &sculith_server.nethernet_listener {
+        advertise("Bedrock Edition:", NamedColor::Gold, listener.local_addr());
+    }
+    if addresses.is_empty() {
+        info!("Server is now running.");
+    } else {
+        info!(
+            "Server is now running. Connect using port: {}",
+            addresses.join(" | ")
+        );
+    }
 
     let distant_terrain =
         sculith_core::net::bedrock::distant_terrain::DistantTerrain::start(&sculith_server.server)
