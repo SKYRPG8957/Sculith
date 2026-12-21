@@ -2,7 +2,7 @@
 
 [한국어](#한국어) · [Server handbook](README.md)
 
-The `main` build reads roles from `server.properties` at startup. Check your build with `--build-revision`. The Windows package may predate this feature.
+Sculith 0.2.4 and later read roles from `server.properties` at startup. Run `--build-revision` to check the installed build.
 
 ## Give a player access to tick diagnostics
 
@@ -38,7 +38,7 @@ This covers player actions that check spawn protection, including ordinary block
 
 ## 한국어
 
-`main` 소스 기준입니다. 현재 설치본에서 지원하는지는 서버 폴더에서 `.\sculith.exe --build-revision`과 `.\sculith.exe --list-permissions`로 확인하세요. 후자는 플레이어 정보 없이 내장 권한 이름과 기본값만 출력합니다.
+Sculith 0.2.4부터 시작할 때 `server.properties`에서 역할을 읽습니다. 서버 폴더에서 `.\sculith.exe --build-revision`으로 설치한 빌드를 확인하세요. `.\sculith.exe --list-permissions`는 플레이어 정보를 읽지 않고 내장 권한 이름과 기본값을 보여 줍니다.
 
 1. 접속할 에디션의 온라인 인증을 켜고 Java는 암호화도 유지합니다. 플레이어가 직접 접속하면 콘솔에서 `list uuids`로 해당 로그인 UUID를 확인합니다. [저장을 연동한 계정](player-links.md)도 에디션별로 권한을 부여합니다.
 2. `stop`으로 종료하고 `server.properties`를 백업합니다. 위의 `monitor` 두 줄에 실제 UUID를 넣으면 OP 없이 TPS를 확인할 수 있습니다. `builders` 두 줄은 기존 스폰 보호 검사에서 블록 편집을 허용합니다. 일반적인 설치와 파괴에 적용되며 상자, 폭발, 유체 등 모든 변경을 막는 토지 보호 기능은 아닙니다.

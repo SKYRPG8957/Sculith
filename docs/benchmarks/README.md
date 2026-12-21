@@ -1,8 +1,8 @@
 # Sculith at 100 players
 
-[Tested revision `4d249660a`](https://github.com/SKYRPG8957/Sculith/commit/4d249660a0e603931e1dc493a98a934d6a2168c0) · [Runner log](https://github.com/SKYRPG8957/Sculith/actions/runs/50653026048/job/156298649104) · [한국어](../performance.ko.md)
+[Sculith 0.2.4](https://github.com/SKYRPG8957/Sculith/releases/tag/v0.2.4) · [Tested revision `eb80dd0cb`](https://github.com/SKYRPG8957/Sculith/commit/eb80dd0cb285388114ca986cd0cf3750d932a985) · [Runner log](https://github.com/SKYRPG8957/Sculith/actions/runs/50780511931/job/156705438479) · [한국어](../performance.ko.md)
 
-On 20 December 2026, **7 of 27 mixed-edition trials met both tick targets**. All 36 measured intervals passed the processing-time target. The other 20 trials fell short of 20 TPS in at least one interval. The server and test clients ran on the same GitHub-hosted Ubuntu runner. These measurements do not establish a player limit or measure game FPS.
+On 21 December 2026, **8 of 27 mixed-edition trials met both tick targets**. All 36 intervals met the processing-time target. In 23 intervals, the server missed 20 TPS by up to 5.143 ms of elapsed time. The server and test clients ran on the same GitHub-hosted Ubuntu runner. These measurements do not establish a player limit or measure game FPS.
 
 ## Mixed editions with 2,048 arrows
 
@@ -12,13 +12,25 @@ On 20 December 2026, **7 of 27 mixed-edition trials met both tick targets**. All
 
 | Configuration | Trials passing both targets | Highest rolling P95 | Median duration of the spawn tick |
 | --- | ---: | ---: | ---: |
-| Base engine | 2/9 | 21.30 ms | 49.26 ms |
-| Full Sculith Vanilla pack | 2/9 | 17.32 ms | 55.42 ms |
-| Base engine with [RPG Wasm](../../examples/sculith-rpg/) | 3/9 | 19.81 ms | 52.40 ms |
+| Base engine | 2/9 | 26.76 ms | 82.90 ms |
+| Full Sculith Vanilla pack | 3/9 | 23.83 ms | 70.49 ms |
+| Base engine with [RPG Wasm](../../examples/sculith-rpg/) | 3/9 | 24.87 ms | 64.72 ms |
 
 Each configuration ran six 60-second trials and three 112-second trials. All trials have a `play` row. The longer trials also have a `hold` row for the 60 seconds with all 2,048 arrows alive. Both rows must pass. The full pack loads its catalogue, but the test exercises only the gameplay above.
 
-The spawn tick alone took more than 50 ms in 16 trials. A single long tick can disappear in a percentile, so the CSV includes the longest tick and the count above 50 ms. Among the 18 full intervals that missed 20 TPS, the excess elapsed time ranged from 0.08 to 7.45 ms.
+The spawn tick alone took more than 50 ms in 26 trials. A single long tick can disappear in a percentile, so the CSV includes the longest tick and the count above 50 ms. Among the 19 full intervals that missed 20 TPS, the excess elapsed time ranged from 0.358 to 3.853 ms.
+
+### CPU and movement updates
+
+| Configuration | Server cores | Bedrock client cores | Java reader cores | Trials with a gap over 250 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Base engine | 0.769 | 0.735 | 0.559 | 5/9 |
+| Full Sculith Vanilla | 0.763 | 0.727 | 0.552 | 3/9 |
+| Base with RPG Wasm | 0.764 | 0.722 | 0.528 | 2/9 |
+
+Each CPU entry is the median of nine full-trial means. A value of 1.0 represents one busy logical CPU. The Java column covers only the test client's packet reader threads. This runner log did not record server memory.
+
+In 10 of 27 trials, at least one Bedrock observer waited more than 250 ms between updates from a moving peer. The longest gap was 301.9 ms. The CSV reports the longest gap per trial in `motion_gap_ms_play`. CPU and gap measurements appear only on the `play` rows.
 
 ## Bedrock movement
 
@@ -28,10 +40,10 @@ The spawn tick alone took more than 50 ms in 16 trials. A single long tick can d
 
 | Server | TPS | Worst rolling P95 | Input to peer receipt P95 | Interval between peer updates P95 |
 | --- | ---: | ---: | ---: | ---: |
-| Sculith | 20.000301 | 10.834 ms | 20.850 ms | 58.614 ms |
-| [Dragonfly `0f9a3a573626`](https://github.com/df-mc/dragonfly/tree/0f9a3a5736267db60bf46e92d408f81be1de9a64) | 19.999804 | 1.453 ms | 48.228 ms | 54.535 ms |
+| Sculith | 20.000492 | 14.273 ms | 21.363 ms | 59.173 ms |
+| [Dragonfly `0f9a3a573626`](https://github.com/df-mc/dragonfly/tree/0f9a3a5736267db60bf46e92d408f81be1de9a64) | 20.000300 | 4.789 ms | 38.283 ms | 56.277 ms |
 
-Values are medians of the three runs. In every pair, motion reached the other client sooner on Sculith. Dragonfly spent less time in the measured world tick and had shorter intervals between position updates. The engines divide work between network and world threads differently. Neither server sent position corrections. Sculith did not meet the [criteria for a repeatable lead](../../tests/interop/bedrock/README.md#repeat-a-candidate-run).
+Values are medians of the three runs. In all three pairs, Sculith had lower P95 latency from input to peer receipt. Dragonfly had lower P95 tick times and shorter P95 intervals between peer updates. The engines divide work between network and world threads differently. Neither server sent position corrections. Sculith did not meet the [criteria for a repeatable lead](../../tests/interop/bedrock/README.md#repeat-a-candidate-run).
 
 ## Reproduce and audit
 

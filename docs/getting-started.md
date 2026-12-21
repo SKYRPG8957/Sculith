@@ -111,7 +111,7 @@ Set the option back to `false` and restart when finished.
 
 ## Try a short play test
 
-Run `/tps true` in game to display your world's TPS and the server's tick time (MSPT) on the action bar. Use `/tps false` to hide it. If the screen stutters, record the client's frame rate too.
+Run `/tps true` in game to display your world's TPS and the server's tick time (MSPT) on the action bar. Use `/tps false` to hide it. Use `/tps detail` to check for slow ticks in the current world. You can [grant access through a role](roles.md) without giving the player OP. If the screen stutters, record the client's frame rate too.
 
 1. Find each other and confirm movement is visible in both clients.
 2. Move more than 16 blocks away from the initial spawn before testing building; fresh settings protect that spawn area. Break and replace a dirt block, and check the change in the other edition.

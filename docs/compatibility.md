@@ -16,7 +16,7 @@ Block placement and mining use the 26.4 tags for walls, stairs, slabs and tools.
 
 The full pack adds 21 crafting patterns and 31 stonecutter choices. Bedrock 1.26.70 also receives six Freezing mixes. A partial pack must enable both the ingredient and the result for a new recipe to appear. Older clients keep their existing crafting catalogue. Double slabs drop two items and brittle ice needs Silk Touch. World datapacks can override the built-in loot tables for the new blocks and Frostbite.
 
-In the source build, each Bedrock version receives its own item registry and creative catalogue. A 1.26.63 client sees the earlier block definitions for icicles and ice crystals. The newer double slabs and freezing potion variants stay out of its creative list. Scaffolding uses version-specific block states in chunks, updates and inventory icons. Switching clients preserves the server's item IDs.
+Each Bedrock version receives its own item registry and creative catalogue. A 1.26.63 client sees the earlier block definitions for icicles and ice crystals. The newer double slabs and freezing potion variants stay out of its creative list. Scaffolding uses version-specific block states in chunks, updates and inventory icons. Switching clients preserves the server's item IDs.
 
 Freezing uses the same server-side effect for both editions. Brew ice balls
 with awkward potions for 45 seconds of Freezing or add redstone to extend
@@ -101,7 +101,7 @@ second. MSPT measures server work. Use `/tps true` to keep both values on
 your action bar and `/tps false` to hide them. Check frame rate in the game
 client when investigating visible stutter.
 
-On `main`, [grant access without OP](roles.md) and run `/tps detail` in the
+In 0.2.4 and later, [grant access without OP](roles.md) and run `/tps detail` in the
 affected world. The command shows a sample count until 100 simulation ticks
 complete. It then reports the 95th fastest and the slowest tick in the last
 100, plus the worst P95 across **every overlapping 100-tick interval** in up
