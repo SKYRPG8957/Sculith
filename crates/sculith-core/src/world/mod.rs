@@ -9336,12 +9336,18 @@ fn spawn_list_for_tick(
     spawn_enemies: bool,
 ) -> Vec<&'static MobCategory> {
     let spawn_passives = spawn_persistent(world) && spawn_mobs;
-    natural_spawner::get_filtered_spawning_categories(
+    let mut categories = natural_spawner::get_filtered_spawning_categories(
         spawn_state,
         spawn_mobs,
         spawn_enemies,
         spawn_passives,
-    )
+    );
+    if !categories.is_empty()
+        && let Some(server) = world.server.upgrade()
+    {
+        categories.retain(|category| natural_spawner::supports_spawns(&server.content, category));
+    }
+    categories
 }
 
 pub struct WorldPortal(pub Arc<World>);
