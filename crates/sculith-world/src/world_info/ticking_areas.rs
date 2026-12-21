@@ -1,6 +1,11 @@
 //! On-disk ticking areas shared by the engine and the Bedrock importer.
 
-use std::{collections::BTreeMap, fs, io, path::Path};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    io::{self, Read},
+    path::Path,
+};
 
 use rustc_hash::FxHashSet;
 use sculith_util::math::vector2::Vector2;
@@ -14,6 +19,8 @@ const MAX_RADIUS: i32 = 4;
 const MIN_COLUMN: i32 = -30_000_000 >> 4;
 const MAX_COLUMN: i32 = 29_999_999 >> 4;
 const FILE_NAME: &str = "sculith-ticking-areas.json";
+const FORCELOAD_FILE: &str = "sculith-forceload.json";
+const METADATA_BYTES: usize = 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
@@ -112,16 +119,62 @@ pub fn valid_name(name: &str) -> bool {
 }
 
 pub type TickingAreaDimensions = BTreeMap<String, Vec<TickingArea>>;
+pub type ForcedChunks = BTreeMap<String, BTreeSet<[i32; 2]>>;
+
+fn read_metadata(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    let file = match fs::File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut bytes = Vec::new();
+    file.take(METADATA_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > METADATA_BYTES {
+        return Err(invalid_data(path, "chunk ticket metadata exceeds 1 MiB"));
+    }
+    Ok(Some(bytes))
+}
+
+pub fn validate_forced(chunks: &ForcedChunks) -> Result<(), &'static str> {
+    // Bound the serialized snapshot before accepting an edit. Allow six bytes
+    // for each escaped name byte and two signed seven-digit chunk coordinates.
+    let mut size = 2;
+    for (dimension, columns) in chunks {
+        if !valid_name(dimension) || columns.iter().flatten().any(|&n| !valid_column(n)) {
+            return Err("Invalid force-loaded chunk or dimension");
+        }
+        size += 6 * dimension.len() + 6 + 20 * columns.len();
+        if size > METADATA_BYTES {
+            return Err("Force-loaded chunk metadata exceeds 1 MiB");
+        }
+    }
+    Ok(())
+}
+
+pub fn read_forced(root: &Path) -> io::Result<ForcedChunks> {
+    let path = root.join(FORCELOAD_FILE);
+    let Some(bytes) = read_metadata(&path)? else {
+        return Ok(ForcedChunks::default());
+    };
+    let chunks = serde_json::from_slice(&bytes).map_err(|e| invalid_data(&path, e))?;
+    validate_forced(&chunks).map_err(|e| invalid_data(&path, e))?;
+    Ok(chunks)
+}
+
+pub fn write_forced(root: &Path, chunks: &ForcedChunks) -> io::Result<()> {
+    let path = root.join(FORCELOAD_FILE);
+    validate_forced(chunks).map_err(|e| invalid_data(&path, e))?;
+    let bytes = serde_json::to_vec(chunks).map_err(|e| invalid_data(&path, e))?;
+    write_file_atomically(&path, &bytes, true)
+}
 
 pub fn read(root: &Path) -> io::Result<TickingAreaDimensions> {
     let path = root.join(FILE_NAME);
-    match fs::read(&path) {
-        Ok(data) => parse_areas(&data).map_err(|error| invalid_data(&path, error)),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            Ok(TickingAreaDimensions::default())
-        }
-        Err(error) => Err(error),
-    }
+    let Some(data) = read_metadata(&path)? else {
+        return Ok(TickingAreaDimensions::default());
+    };
+    parse_areas(&data).map_err(|error| invalid_data(&path, error))
 }
 
 pub fn write(root: &Path, dimensions: &TickingAreaDimensions) -> io::Result<()> {
@@ -129,6 +182,9 @@ pub fn write(root: &Path, dimensions: &TickingAreaDimensions) -> io::Result<()> 
     validate(dimensions).map_err(|error| invalid_data(&path, error))?;
     let bytes =
         serde_json::to_vec_pretty(dimensions).map_err(|error| invalid_data(&path, error))?;
+    if bytes.len() > METADATA_BYTES {
+        return Err(invalid_data(&path, "chunk ticket metadata exceeds 1 MiB"));
+    }
     write_file_atomically(&path, &bytes, true)
         .map_err(|error| io::Error::new(error.kind(), format!("{}: {error}", path.display())))
 }
@@ -166,6 +222,25 @@ pub fn validate(dimensions: &TickingAreaDimensions) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn force_ticket_metadata_is_bounded_and_validated_before_replacement() -> io::Result<()> {
+        let folder = tempfile::tempdir()?;
+        let root = folder.path();
+        assert!(read_forced(root)?.is_empty());
+        let key = "minecraft:overworld".to_owned();
+        let valid = ForcedChunks::from([(key.clone(), BTreeSet::from([[MIN_COLUMN, MAX_COLUMN]]))]);
+        write_forced(root, &valid)?;
+        let invalid = ForcedChunks::from([(key, BTreeSet::from([[MIN_COLUMN - 1, 0]]))]);
+        assert!(write_forced(root, &invalid).is_err());
+        assert_eq!(read_forced(root)?, valid);
+        let file = root.join(FORCELOAD_FILE);
+        fs::write(&file, br#"{"minecraft:overworld":[[0,1875000]]}"#)?;
+        assert!(read_forced(root).is_err());
+        fs::File::create(file)?.set_len(METADATA_BYTES as u64 + 1)?;
+        assert!(read_forced(root).is_err());
+        Ok(())
+    }
 
     #[test]
     fn ticking_areas_validate_and_cover_column_boundaries() {

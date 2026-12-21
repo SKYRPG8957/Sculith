@@ -4,13 +4,13 @@ use crate::command::argument_builder::{ArgumentBuilder, argument, command, liter
 use crate::command::argument_types::coordinates::Coordinates;
 use crate::command::argument_types::coordinates::column_pos::ColumnPosArgumentType;
 use crate::command::context::command_context::CommandContext;
+use crate::command::errors::command_syntax_error::CommandSyntaxError;
 use crate::command::errors::error_types::CommandErrorType;
 use crate::command::node::detached::CommandDetachedNode;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
 use sculith_data::translation;
 use sculith_util::PermissionLvl;
-use sculith_util::math::vector2::Vector2;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use sculith_util::text::TextComponent;
 
@@ -34,149 +34,88 @@ static ERROR_TOO_MANY: CommandErrorType<2> = CommandErrorType::new(
     "Too many chunks",
 );
 
-struct ForceloadAddExecutor;
-
-impl CommandExecutor for ForceloadAddExecutor {
-    fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
-        let from_pos = ColumnPosArgumentType::get_column_pos(context, "from")?;
-
-        let to_pos = if context.get_argument::<Coordinates>("to").is_ok() {
-            ColumnPosArgumentType::get_column_pos(context, "to")?
-        } else {
-            from_pos
-        };
-
-        let world = context
-            .source
-            .world
-            .as_ref()
-            .ok_or_else(|| ERROR_FAILED_ADD.create_without_context())?;
-
-        let chunk_x_start = from_pos.0.x >> 4;
-        let chunk_z_start = from_pos.0.y >> 4;
-
-        let chunk_x_end = to_pos.0.x >> 4;
-        let chunk_z_end = to_pos.0.y >> 4;
-
-        let min_x = chunk_x_start.min(chunk_x_end);
-        let max_x = chunk_x_start.max(chunk_x_end);
-        let min_z = chunk_z_start.min(chunk_z_end);
-        let max_z = chunk_z_start.max(chunk_z_end);
-
-        let count_x = max_x - min_x + 1;
-        let count_z = max_z - min_z + 1;
-        let total_chunks = i64::from(count_x) * i64::from(count_z);
-
-        if total_chunks > 256 {
-            return Err(ERROR_TOO_MANY.create_without_context(
-                TextComponent::text("256"),
-                TextComponent::text(total_chunks.to_string()),
-            ));
-        }
-
-        let columns =
-            (min_x..=max_x).flat_map(|x| (min_z..=max_z).map(move |z| Vector2::new(x, z)));
-        world.set_force_loaded_chunks(columns, true);
-
-        let dimension_name = world.dimension.minecraft_name.to_string();
-
-        let text = if total_chunks == 1 {
-            TextComponent::translate_cross(
-                translation::java::COMMANDS_FORCELOAD_ADDED_SINGLE,
-                translation::java::COMMANDS_FORCELOAD_ADDED_SINGLE,
-                [
-                    TextComponent::text(format!("[{min_x}, {min_z}]")),
-                    TextComponent::text(dimension_name),
-                ],
-            )
-        } else {
-            TextComponent::translate_cross(
-                translation::java::COMMANDS_FORCELOAD_ADDED_MULTIPLE,
-                translation::java::COMMANDS_FORCELOAD_ADDED_MULTIPLE,
-                [
-                    TextComponent::text(total_chunks.to_string()),
-                    TextComponent::text(dimension_name),
-                    TextComponent::text(format!("[{min_x}, {min_z}]")),
-                    TextComponent::text(format!("[{max_x}, {max_z}]")),
-                ],
-            )
-        };
-        context.source.send_feedback(text, true);
-
-        Ok(total_chunks as i32)
-    }
+enum EditColumns {
+    Add,
+    Remove,
 }
 
-struct ForceloadRemoveExecutor;
-
-impl CommandExecutor for ForceloadRemoveExecutor {
+impl CommandExecutor for EditColumns {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
-        let from_pos = ColumnPosArgumentType::get_column_pos(context, "from")?;
-
-        let to_pos = if context.get_argument::<Coordinates>("to").is_ok() {
-            ColumnPosArgumentType::get_column_pos(context, "to")?
+        let from = ColumnPosArgumentType::get_column_pos(context, "from")?.0;
+        let to = if context.get_argument::<Coordinates>("to").is_ok() {
+            ColumnPosArgumentType::get_column_pos(context, "to")?.0
         } else {
-            from_pos
+            from
         };
-
+        let (error, single, multiple) = match self {
+            Self::Add => (
+                &ERROR_FAILED_ADD,
+                translation::java::COMMANDS_FORCELOAD_ADDED_SINGLE,
+                translation::java::COMMANDS_FORCELOAD_ADDED_MULTIPLE,
+            ),
+            Self::Remove => (
+                &ERROR_FAILED_REMOVE,
+                translation::java::COMMANDS_FORCELOAD_REMOVED_SINGLE,
+                translation::java::COMMANDS_FORCELOAD_REMOVED_MULTIPLE,
+            ),
+        };
         let world = context
             .source
             .world
             .as_ref()
-            .ok_or_else(|| ERROR_FAILED_REMOVE.create_without_context())?;
-
-        let chunk_x_start = from_pos.0.x >> 4;
-        let chunk_z_start = from_pos.0.y >> 4;
-
-        let chunk_x_end = to_pos.0.x >> 4;
-        let chunk_z_end = to_pos.0.y >> 4;
-
-        let min_x = chunk_x_start.min(chunk_x_end);
-        let max_x = chunk_x_start.max(chunk_x_end);
-        let min_z = chunk_z_start.min(chunk_z_end);
-        let max_z = chunk_z_start.max(chunk_z_end);
-
-        let count_x = max_x - min_x + 1;
-        let count_z = max_z - min_z + 1;
-        let total_chunks = i64::from(count_x) * i64::from(count_z);
-
-        if total_chunks > 256 {
+            .ok_or_else(|| error.create_without_context())?;
+        let min_x = from.x.min(to.x) >> 4;
+        let max_x = from.x.max(to.x) >> 4;
+        let min_z = from.y.min(to.y) >> 4;
+        let max_z = from.y.max(to.y) >> 4;
+        let total = i64::from(max_x - min_x + 1) * i64::from(max_z - min_z + 1);
+        if total > 256 {
             return Err(ERROR_TOO_MANY.create_without_context(
                 TextComponent::text("256"),
-                TextComponent::text(total_chunks.to_string()),
+                TextComponent::text(total.to_string()),
             ));
         }
-
-        let columns =
-            (min_x..=max_x).flat_map(|x| (min_z..=max_z).map(move |z| Vector2::new(x, z)));
-        world.set_force_loaded_chunks(columns, false);
-
-        let dimension_name = world.dimension.minecraft_name.to_string();
-
-        let text = if total_chunks == 1 {
+        let mut first = None;
+        let changed = world
+            .edit_forceload(|columns| {
+                for x in min_x..=max_x {
+                    for z in min_z..=max_z {
+                        let position = [x, z];
+                        let updated = match self {
+                            Self::Add => columns.insert(position),
+                            Self::Remove => columns.remove(&position),
+                        };
+                        if updated {
+                            first.get_or_insert(position);
+                        }
+                    }
+                }
+            })
+            .map_err(|message| {
+                CommandSyntaxError::create_without_context(error, TextComponent::text(message))
+            })?;
+        let [x, z] = first.ok_or_else(|| error.create_without_context())?;
+        let dimension = TextComponent::text(world.dimension.minecraft_name);
+        let text = if changed == 1 {
             TextComponent::translate_cross(
-                translation::java::COMMANDS_FORCELOAD_REMOVED_SINGLE,
-                translation::java::COMMANDS_FORCELOAD_REMOVED_SINGLE,
-                [
-                    TextComponent::text(format!("[{min_x}, {min_z}]")),
-                    TextComponent::text(dimension_name),
-                ],
+                single,
+                single,
+                [TextComponent::text(format!("[{x}, {z}]")), dimension],
             )
         } else {
             TextComponent::translate_cross(
-                translation::java::COMMANDS_FORCELOAD_REMOVED_MULTIPLE,
-                translation::java::COMMANDS_FORCELOAD_REMOVED_MULTIPLE,
+                multiple,
+                multiple,
                 [
-                    TextComponent::text(total_chunks.to_string()),
-                    TextComponent::text(dimension_name),
+                    TextComponent::text(changed.to_string()),
+                    dimension,
                     TextComponent::text(format!("[{min_x}, {min_z}]")),
                     TextComponent::text(format!("[{max_x}, {max_z}]")),
                 ],
             )
         };
         context.source.send_feedback(text, true);
-
-        Ok(total_chunks as i32)
+        Ok(changed as i32)
     }
 }
 
@@ -190,7 +129,14 @@ impl CommandExecutor for ForceloadRemoveAllExecutor {
             .as_ref()
             .ok_or_else(|| ERROR_FAILED_REMOVE.create_without_context())?;
 
-        let removed_count = world.clear_force_loaded_chunks();
+        let removed_count = world
+            .edit_forceload(std::collections::BTreeSet::clear)
+            .map_err(|message| {
+                CommandSyntaxError::create_without_context(
+                    &ERROR_FAILED_REMOVE,
+                    TextComponent::text(message),
+                )
+            })?;
 
         let dimension_name = world.dimension.minecraft_name.to_string();
 
@@ -215,58 +161,33 @@ impl CommandExecutor for ForceloadQueryExecutor {
             .as_ref()
             .ok_or_else(|| ERROR_FAILED_QUERY.create_without_context())?;
 
-        let chunk_pos = if context.get_argument::<Coordinates>("pos").is_ok() {
+        let columns = world.forceload_columns();
+        if context.get_argument::<Coordinates>("pos").is_ok() {
             let pos = ColumnPosArgumentType::get_column_pos(context, "pos")?;
-            Vector2::new(pos.0.x >> 4, pos.0.y >> 4)
-        } else {
-            let block_x = context.source.position.x.floor() as i32;
-            let block_z = context.source.position.z.floor() as i32;
-            Vector2::new(block_x >> 4, block_z >> 4)
-        };
-
-        let is_forced = {
-            let forced = world
-                .forced_chunks
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            forced.contains(&chunk_pos)
-        };
-
-        let dimension_name = world.dimension.minecraft_name.to_string();
-
-        if is_forced {
+            let column = [pos.0.x >> 4, pos.0.y >> 4];
+            let forced = columns.contains(&column);
+            let key = if forced {
+                translation::java::COMMANDS_FORCELOAD_QUERY_SUCCESS
+            } else {
+                translation::java::COMMANDS_FORCELOAD_QUERY_FAILURE
+            };
             let text = TextComponent::translate_cross(
-                translation::java::COMMANDS_FORCELOAD_QUERY_SUCCESS,
-                translation::java::COMMANDS_FORCELOAD_QUERY_SUCCESS,
+                key,
+                key,
                 [
-                    TextComponent::text(format!("[{}, {}]", chunk_pos.x, chunk_pos.y)),
-                    TextComponent::text(dimension_name),
+                    TextComponent::text(format!("[{}, {}]", column[0], column[1])),
+                    TextComponent::text(world.dimension.minecraft_name),
                 ],
             );
-            context.source.send_feedback(text, false);
-        } else {
-            let text = TextComponent::translate_cross(
-                translation::java::COMMANDS_FORCELOAD_QUERY_FAILURE,
-                translation::java::COMMANDS_FORCELOAD_QUERY_FAILURE,
-                [
-                    TextComponent::text(format!("[{}, {}]", chunk_pos.x, chunk_pos.y)),
-                    TextComponent::text(dimension_name),
-                ],
-            );
-            context.source.send_error(text);
+            if forced {
+                context.source.send_feedback(text, false);
+            } else {
+                context.source.send_error(text);
+            }
+            return Ok(i32::from(forced));
         }
 
-        let all_forced = {
-            let forced = world
-                .forced_chunks
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            forced
-                .iter()
-                .map(|pos| format!("[{}, {}]", pos.x, pos.y))
-                .collect::<Vec<_>>()
-        };
-
+        let all_forced: Vec<_> = columns.iter().map(|[x, z]| format!("[{x}, {z}]")).collect();
         if all_forced.is_empty() {
             let text = TextComponent::translate_cross(
                 translation::java::COMMANDS_FORCELOAD_ADDED_NONE,
@@ -301,7 +222,7 @@ impl CommandExecutor for ForceloadQueryExecutor {
             context.source.send_feedback(text, false);
         }
 
-        Ok(i32::from(is_forced))
+        Ok(all_forced.len() as i32)
     }
 }
 
@@ -311,8 +232,8 @@ pub(super) static FORCELOAD_COMMAND: LazyLock<CommandDetachedNode> = LazyLock::n
         .then(
             literal("add").then(
                 argument("from", ColumnPosArgumentType)
-                    .executes(ForceloadAddExecutor)
-                    .then(argument("to", ColumnPosArgumentType).executes(ForceloadAddExecutor)),
+                    .executes(EditColumns::Add)
+                    .then(argument("to", ColumnPosArgumentType).executes(EditColumns::Add)),
             ),
         )
         .then(
@@ -320,10 +241,8 @@ pub(super) static FORCELOAD_COMMAND: LazyLock<CommandDetachedNode> = LazyLock::n
                 .then(literal("all").executes(ForceloadRemoveAllExecutor))
                 .then(
                     argument("from", ColumnPosArgumentType)
-                        .executes(ForceloadRemoveExecutor)
-                        .then(
-                            argument("to", ColumnPosArgumentType).executes(ForceloadRemoveExecutor),
-                        ),
+                        .executes(EditColumns::Remove)
+                        .then(argument("to", ColumnPosArgumentType).executes(EditColumns::Remove)),
                 ),
         )
         .then(

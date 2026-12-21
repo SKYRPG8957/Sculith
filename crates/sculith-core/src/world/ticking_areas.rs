@@ -1,6 +1,7 @@
-//! Persistent Bedrock ticking areas share a capacity within one level folder.
+//! One writer per level folder for named ticking areas and /forceload columns.
 
 use std::{
+    collections::BTreeSet,
     io,
     path::{Path, PathBuf},
     sync::{Arc, Mutex, PoisonError},
@@ -37,6 +38,8 @@ impl AreaSelection<'_> {
 struct SavedAreas {
     dimensions: TickingAreaDimensions,
     dirty: bool,
+    forced: metadata::ForcedChunks,
+    forced_dirty: bool,
 }
 
 pub struct TickingAreas {
@@ -47,20 +50,24 @@ pub struct TickingAreas {
 
 impl TickingAreas {
     pub(super) fn empty(root: &Path) -> Self {
-        Self::new(root.to_path_buf(), TickingAreaDimensions::default())
+        Self::new(root.to_path_buf(), SavedAreas::default())
     }
 
     pub(crate) fn read(root: &Path) -> io::Result<Self> {
-        Ok(Self::new(root.to_path_buf(), metadata::read(root)?))
+        Ok(Self::new(
+            root.to_path_buf(),
+            SavedAreas {
+                dimensions: metadata::read(root)?,
+                forced: metadata::read_forced(root)?,
+                ..SavedAreas::default()
+            },
+        ))
     }
 
-    fn new(root: PathBuf, dimensions: TickingAreaDimensions) -> Self {
+    fn new(root: PathBuf, saved: SavedAreas) -> Self {
         Self {
             root,
-            data: Arc::new(Mutex::new(SavedAreas {
-                dimensions,
-                dirty: false,
-            })),
+            data: Arc::new(Mutex::new(saved)),
             save_order: Arc::default(),
         }
     }
@@ -68,20 +75,31 @@ impl TickingAreas {
     async fn save(&self) -> Result<(), String> {
         let writer = self.save_order.clone().lock_owned().await;
         let root = self.root.clone();
-        let snapshot = {
+        let (areas, forced) = {
             let data = self.data.lock().unwrap_or_else(PoisonError::into_inner);
-            if !data.dirty {
+            if !data.dirty && !data.forced_dirty {
                 return Ok(());
             }
-            data.dimensions.clone()
+            (
+                data.dirty.then(|| data.dimensions.clone()),
+                data.forced_dirty.then(|| data.forced.clone()),
+            )
         };
         let data = self.data.clone();
         tokio::task::spawn_blocking(move || {
             let _writer = writer;
-            metadata::write(&root, &snapshot)?;
+            if let Some(snapshot) = &areas {
+                metadata::write(&root, snapshot)?;
+            }
+            if let Some(snapshot) = &forced {
+                metadata::write_forced(&root, snapshot)?;
+            }
             let mut data = data.lock().unwrap_or_else(PoisonError::into_inner);
-            if data.dimensions == snapshot {
+            if areas.as_ref() == Some(&data.dimensions) {
                 data.dirty = false;
+            }
+            if forced.as_ref() == Some(&data.forced) {
+                data.forced_dirty = false;
             }
             Ok::<_, io::Error>(())
         })
@@ -98,9 +116,60 @@ impl World {
             .data
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if let Some(areas) = data.dimensions.get(self.dimension.minecraft_name) {
-            self.replace_ticking_area_tickets(areas);
+        self.replace_persistent_tickets(&data);
+    }
+
+    pub(crate) fn forceload_columns(&self) -> BTreeSet<[i32; 2]> {
+        self.ticking_areas
+            .data
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .forced
+            .get(self.dimension.minecraft_name)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    pub(crate) fn edit_forceload(
+        &self,
+        edit: impl FnOnce(&mut BTreeSet<[i32; 2]>),
+    ) -> Result<usize, &'static str> {
+        let admission = self
+            .player_admission
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if !*admission {
+            return Err("World is unloading");
         }
+        let mut data = self
+            .ticking_areas
+            .data
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let dimension = self.dimension.minecraft_name;
+        let mut next = data.forced.clone();
+        let columns = next.entry(dimension.to_owned()).or_default();
+        edit(columns);
+        let changed = data.forced.get(dimension).map_or_else(
+            || columns.len(),
+            |before| before.symmetric_difference(columns).count(),
+        );
+        if changed == 0 {
+            return Ok(0);
+        }
+        if columns.is_empty() {
+            next.remove(dimension);
+        }
+        metadata::validate_forced(&next)?;
+        data.forced = next;
+        data.forced_dirty = true;
+        let reload = self.replace_persistent_tickets(&data);
+        drop(data);
+        drop(admission);
+        if reload {
+            self.update_active_chunks();
+        }
+        Ok(changed)
     }
 
     pub(crate) async fn preload_ticking_areas(&self) -> io::Result<()> {
@@ -292,15 +361,12 @@ impl World {
         let mut areas = data.dimensions.remove(dimension).unwrap_or_default();
         let previous = areas.clone();
         let result = edit(&mut areas, total);
-        let reload = if previous == areas {
-            false
-        } else {
-            data.dirty = true;
-            self.replace_ticking_area_tickets(&areas)
-        };
+        let changed = previous != areas;
         if !areas.is_empty() {
             data.dimensions.insert(dimension.to_owned(), areas);
         }
+        data.dirty |= changed;
+        let reload = changed && self.replace_persistent_tickets(&data);
         drop(data);
         drop(admission);
         if reload {
@@ -309,9 +375,25 @@ impl World {
         Some(result)
     }
 
-    fn replace_ticking_area_tickets(&self, areas: &[TickingArea]) -> bool {
-        let next: FxHashSet<_> = areas.iter().flat_map(|area| area.shape.columns()).collect();
-        let previous = self.ticking_area_columns.load_full();
+    fn replace_persistent_tickets(&self, data: &SavedAreas) -> bool {
+        // Persistent owners share one ticket per column. Temporary plugin and
+        // game-test references stay separate and never enter either save file.
+        let dimension = self.dimension.minecraft_name;
+        let next: FxHashSet<_> = data
+            .dimensions
+            .get(dimension)
+            .into_iter()
+            .flatten()
+            .flat_map(|area| area.shape.columns())
+            .chain(
+                data.forced
+                    .get(dimension)
+                    .into_iter()
+                    .flatten()
+                    .map(|&[x, z]| Vector2::new(x, z)),
+            )
+            .collect();
+        let previous = self.persistent_columns.load_full();
         if next == *previous {
             return false;
         }
@@ -326,7 +408,7 @@ impl World {
         for pos in next.difference(&previous) {
             loading.add_force_ticket(*pos);
         }
-        self.ticking_area_columns.store(Arc::new(next));
+        self.persistent_columns.store(Arc::new(next));
         loading.send_change();
         true
     }
@@ -340,6 +422,106 @@ mod tests {
     use sculith_data::dimension::Dimension;
     use sculith_util::world_seed::Seed;
     use sculith_world::world_info::{LevelData, WorldInfoWriter, anvil::AnvilLevelInfo};
+
+    fn run_forceload(world: &Arc<World>, input: &str) -> Result<i32, String> {
+        use crate::command::{CommandSender, CommandSource};
+        use sculith_util::{math::vector3::Vector3, text::TextComponent};
+
+        let server = world.server.upgrade().ok_or("missing test server")?;
+        let source = CommandSource::new(
+            CommandSender::Console,
+            world.clone(),
+            None,
+            Vector3::new(0.0, 100.0, 0.0),
+            Vector2::new(0.0, 0.0),
+            "Test".to_owned(),
+            TextComponent::text("Test"),
+            server.clone(),
+        )
+        .with_silent();
+        server
+            .command_dispatcher
+            .load()
+            .execute_input(input, &source)
+            .map_err(|err| err.message.get_text())
+    }
+
+    #[tokio::test]
+    async fn forceload_survives_unload_without_promoting_temporary_tickets()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let main = folder.path().join("world");
+        AnvilLevelInfo.write_world_info(&LevelData::default_with_preset(Seed(7), "flat"), &main)?;
+        let basic = BasicConfiguration {
+            default_level_name: main.to_string_lossy().into_owned(),
+            allow_nether: true,
+            allow_end: false,
+            ..Default::default()
+        };
+        let mut config = AdvancedConfiguration::default();
+        config.networking.bedrock.enabled = false;
+        config.world.autosave_ticks = 0;
+        let server = Server::new(
+            basic,
+            config,
+            TelemetryConfig::default(),
+            VanillaData::default(),
+            Vec::new(),
+        )
+        .await?;
+        let overworld = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let nether = server.get_world_from_dimension(&Dimension::THE_NETHER);
+        let arena = server.try_create_world("arena".into(), Dimension::OVERWORLD)?;
+        let manual = Vector2::new(-2, 1);
+        let temporary = Vector2::new(5, -6);
+        let shared = Vector2::new(-1, 1);
+        assert_eq!(run_forceload(&arena, "forceload add -32 16 -1 16")?, 2);
+        assert_eq!(run_forceload(&nether, "forceload add 16 0")?, 1);
+        arena.set_force_loaded_chunks([temporary, shared], true);
+        arena.add_ticking_area(Some("Shared"), AreaShape::circle(shared, 0), false)?;
+        assert!(arena.is_chunk_force_loaded(manual));
+        assert!(!overworld.is_chunk_force_loaded(manual));
+        assert!(!overworld.is_chunk_force_loaded(Vector2::new(1, 0)));
+        let blocker = arena
+            .level
+            .level_folder
+            .root_folder
+            .join("sculith-forceload.tmp");
+        std::fs::create_dir(&blocker)?;
+        assert!(server.unload_world("arena").await.is_err());
+        assert!(arena.is_open());
+        assert!(arena.is_chunk_force_loaded(manual));
+        std::fs::remove_dir(&blocker)?;
+        server.unload_world("arena").await?;
+
+        let reopened = server.try_create_world("./arena".into(), Dimension::OVERWORLD)?;
+        assert!(reopened.is_chunk_force_loaded(manual));
+        assert!(!reopened.is_chunk_force_loaded(temporary));
+        assert_eq!(run_forceload(&reopened, "forceload query")?, 2);
+        assert_eq!(run_forceload(&reopened, "forceload query -32 16")?, 1);
+        assert_eq!(run_forceload(&reopened, "forceload remove -32 16")?, 1);
+        assert!(!reopened.is_chunk_force_loaded(manual));
+        reopened.set_force_loaded_chunks([temporary], true);
+        assert_eq!(run_forceload(&reopened, "forceload remove all")?, 1);
+        assert!(reopened.is_chunk_force_loaded(temporary));
+        assert!(reopened.is_chunk_force_loaded(shared));
+        server.unload_world("arena").await?;
+        let last = server.try_create_world("arena".into(), Dimension::OVERWORLD)?;
+        assert!(!last.is_chunk_force_loaded(manual));
+        assert!(!last.is_chunk_force_loaded(temporary));
+        assert!(last.is_chunk_force_loaded(shared));
+        last.remove_ticking_areas(AreaSelection::All);
+        assert!(!last.is_chunk_force_loaded(shared));
+        server.shutdown().await;
+        assert_eq!(
+            metadata::read_forced(&main)?,
+            metadata::ForcedChunks::from([(
+                Dimension::THE_NETHER.minecraft_name.to_owned(),
+                BTreeSet::from([[1, 0]]),
+            )])
+        );
+        Ok(())
+    }
 
     #[tokio::test]
     async fn shutdown_and_retryable_unload_save_ticking_areas()

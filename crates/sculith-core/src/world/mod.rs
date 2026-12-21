@@ -352,7 +352,7 @@ pub struct World {
     regional_actors: RwLock<Arc<RegionalActors>>,
     pub forced_chunks: std::sync::Mutex<FxHashSet<Vector2<i32>>>,
     pub(crate) ticking_areas: Arc<ticking_areas::TickingAreas>,
-    ticking_area_columns: ArcSwap<FxHashSet<Vector2<i32>>>,
+    persistent_columns: ArcSwap<FxHashSet<Vector2<i32>>>,
     /// Temporary references held by running game tests.
     pub(crate) game_test_chunk_forces: std::sync::Mutex<FxHashMap<Vector2<i32>, usize>>,
     /// Block entities indexed by chunk, so ticking only visits the currently
@@ -626,7 +626,7 @@ impl World {
             regional_actors: RwLock::default(),
             forced_chunks: std::sync::Mutex::new(FxHashSet::default()),
             ticking_areas,
-            ticking_area_columns: ArcSwap::from_pointee(FxHashSet::default()),
+            persistent_columns: ArcSwap::from_pointee(FxHashSet::default()),
             game_test_chunk_forces: std::sync::Mutex::new(FxHashMap::default()),
             server,
             block_entities: DashMap::new(),
@@ -646,7 +646,7 @@ impl World {
         }
     }
 
-    /// Keeps the supplied columns loaded and eligible for simulation.
+    /// Keeps columns active for this session, independently of operator commands.
     pub fn set_force_loaded_chunks(
         &self,
         positions: impl IntoIterator<Item = Vector2<i32>>,
@@ -675,7 +675,8 @@ impl World {
         self.update_active_chunks();
     }
 
-    pub(crate) fn clear_force_loaded_chunks(&self) -> usize {
+    /// Drops runtime tickets without removing operator-managed columns.
+    pub fn clear_force_loaded_chunks(&self) -> usize {
         let mut forced = self
             .forced_chunks
             .lock()
@@ -696,7 +697,7 @@ impl World {
             .forced_chunks
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        forced.contains(&position) || self.ticking_area_columns.load().contains(&position)
+        forced.contains(&position) || self.persistent_columns.load().contains(&position)
     }
 
     /// Collects public force tickets from explicit requests and ticking areas.
@@ -707,7 +708,7 @@ impl World {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut columns = forced.clone();
-        columns.extend(self.ticking_area_columns.load().iter().copied());
+        columns.extend(self.persistent_columns.load().iter().copied());
         columns
     }
 
