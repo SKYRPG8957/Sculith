@@ -335,13 +335,9 @@ fn wait_until_next_tick(
     worlds: &mut WorldScheduler,
     independent_period: Option<Duration>,
 ) {
+    let deadline = base + Duration::from_nanos(next_tick_nanos.max(0) as u64);
     loop {
-        if server.stop_token.is_cancelled() {
-            return;
-        }
-
-        let remaining = next_tick_nanos - elapsed_nanos(base);
-        if remaining <= 0 {
+        if server.stop_token.is_cancelled() || Instant::now() >= deadline {
             return;
         }
 
@@ -353,19 +349,28 @@ fn wait_until_next_tick(
             continue;
         }
 
-        let mut wait = Duration::from_nanos(remaining as u64);
-        if let Some(period) = independent_period
-            && !server.tick_rate_manager.is_sprinting()
-            && !server.tick_rate_manager.is_stepping_forward()
-        {
+        let wait = poll_before_park(deadline, || {
+            let period = independent_period?;
+            if server.tick_rate_manager.is_sprinting()
+                || server.tick_rate_manager.is_stepping_forward()
+            {
+                return None;
+            }
             server.storage_checkpoint.transfers.finish_tick(server);
             worlds.dispatch_world_operations(server);
-            if let Some(world_wait) = worlds.poll(server, period) {
-                wait = wait.min(world_wait);
-            }
+            worlds.poll(server, period)
+        });
+        if !wait.is_zero() {
+            std::thread::park_timeout(wait);
         }
-        std::thread::park_timeout(wait);
     }
+}
+
+fn poll_before_park(deadline: Instant, poll: impl FnOnce() -> Option<Instant>) -> Duration {
+    // A world transfer or a save can consume the rest of this tick. Account
+    // for that work before converting either deadline to a relative wait.
+    let next = poll().map_or(deadline, |world| deadline.min(world));
+    next.saturating_duration_since(Instant::now())
 }
 
 fn elapsed_nanos(base: Instant) -> i64 {
@@ -377,6 +382,19 @@ mod tests {
     use super::*;
 
     const TICK_20_TPS: i64 = NANOSECONDS_PER_SECOND / 20;
+
+    #[test]
+    fn world_dispatch_cannot_extend_the_server_deadline() {
+        let period = Duration::from_millis(5);
+        let deadline = Instant::now() + period;
+        let wait = poll_before_park(deadline, || {
+            std::thread::sleep(period);
+            Some(deadline + Duration::from_secs(1))
+        });
+        assert!(wait.is_zero());
+        let later = Instant::now() + Duration::from_secs(1);
+        assert!(poll_before_park(later, || Some(deadline)).is_zero());
+    }
 
     fn warned_at(nanos: i64) -> TickSchedule {
         TickSchedule {

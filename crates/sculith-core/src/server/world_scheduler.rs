@@ -202,7 +202,7 @@ impl WorldScheduler {
 
     /// Returns the earliest future deadline. A busy owner wakes this ticker when its
     /// work finishes. Ready regions and worlds can be dispatched in the meantime.
-    pub(super) fn poll(&mut self, server: &Arc<Server>, period: Duration) -> Option<Duration> {
+    pub(super) fn poll(&mut self, server: &Arc<Server>, period: Duration) -> Option<Instant> {
         let now = Instant::now();
         let worlds = server.worlds.load();
         self.poll_number = self.poll_number.wrapping_add(1);
@@ -300,7 +300,7 @@ impl WorldScheduler {
         }
         self.clocks
             .retain(|_, clock| clock.last_seen == self.poll_number);
-        next.map(|deadline| deadline.saturating_duration_since(Instant::now()))
+        next
     }
 }
 
