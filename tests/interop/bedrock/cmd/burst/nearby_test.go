@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -106,8 +107,8 @@ func TestNearbyRemembersMovingGapAfterRecovery(t *testing.T) {
 		t.Fatalf("unexpected report %+v", m)
 	}
 	r := travelReport{Legs: []legReport{{}, {Nearby: &m}, {Nearby: &nearbyReport{Samples: 1}}}}
-	if r.checkNearby() == nil {
-		t.Fatal("settling hid an in-flight hole")
+	if err := r.checkNearby(); err == nil || !strings.Contains(err.Error(), "tick 9") || !strings.Contains(err.Error(), "missing [-2 1]") {
+		t.Fatalf("lost first moving gap after settling: %v", err)
 	}
 	r.Legs[1].Nearby = &nearbyReport{Samples: 1}
 	if err := r.checkNearby(); err != nil {

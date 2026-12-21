@@ -40,7 +40,7 @@ func TestInventoryWireOrder(t *testing.T) {
 		{"pre-close contents stay early", []packet.Packet{contents, ack, cursor}, []packet.Packet{ack, cursor, contents}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c := &inventoryClient{frames: make(chan inventoryFrame, 3)}
+			c := &inventoryClient{frames: newInventoryFrames(3)}
 			c.capture(packet.Header{PacketID: packet.IDStartGame}, nil, server, client)
 			if tc.wire[0] == ack || tc.wire[1] == ack {
 				// Both directions use the same bytes, including ServerSide=false.
@@ -94,7 +94,7 @@ func TestInventoryCloseRequiresServerFrame(t *testing.T) {
 	server := &nethernet.Addr{NetworkID: "server", ConnectionID: 7}
 	client := &nethernet.Addr{NetworkID: "client", ConnectionID: 7}
 	other := &nethernet.Addr{NetworkID: "server", ConnectionID: 8}
-	c := &inventoryClient{frames: make(chan inventoryFrame, 3)}
+	c := &inventoryClient{frames: newInventoryFrames(3)}
 	c.capture(packet.Header{PacketID: packet.IDStartGame}, nil, server, client)
 	captureFrom(c, ack, client, server)
 	captureFrom(c, ack, other, client)
@@ -110,13 +110,13 @@ func TestInventoryCloseRequiresServerFrame(t *testing.T) {
 func TestInventoryCaptureFailsClosed(t *testing.T) {
 	pk := &packet.InventoryContent{}
 	for _, body := range [][]byte{nil, make([]byte, (64<<10)+1)} {
-		c := &inventoryClient{frames: make(chan inventoryFrame, 1)}
+		c := &inventoryClient{frames: newInventoryFrames(1)}
 		c.capture(packet.Header{PacketID: pk.ID()}, body, nil, nil)
 		if _, err := c.wireOrder(pk); err == nil {
 			t.Fatal("accepted invalid contents")
 		}
 	}
-	c := &inventoryClient{frames: make(chan inventoryFrame, 1)}
+	c := &inventoryClient{frames: newInventoryFrames(1)}
 	captureInventory(c, pk)
 	captureInventory(c, pk)
 	if _, err := c.wireOrder(pk); err == nil {

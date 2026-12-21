@@ -95,7 +95,7 @@ func run() error {
 		} {
 			if os.Args[2] == option {
 				d.IdentityData.DisplayName = name
-				inventory.frames = make(chan inventoryFrame, 128)
+				inventory.frames = newInventoryFrames(128)
 				d.PacketFunc = inventory.capture
 			}
 		}

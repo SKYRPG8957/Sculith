@@ -14,6 +14,8 @@ import (
 	"sync"
 	"time"
 
+	"sculith-interop/internal/wireorder"
+
 	"github.com/df-mc/go-nethernet"
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/google/uuid"
@@ -235,13 +237,15 @@ func chunkOfPos(pos mgl32.Vec3) protocol.ChunkPos {
 	}
 }
 
-func dialTravel(address string, cache, west bool) (*minecraft.Conn, error) {
+func dialTravel(address string, cache, west bool) (*travelClient, error) {
 	settings := loopbackSettings(net.IPv4(127, 0, 0, 1))
 	api := webrtc.NewAPI(webrtc.WithSettingEngine(settings))
 	minecraft.RegisterNetwork("travel", func(log *slog.Logger) minecraft.Network {
 		return minecraft.NetherNet{Log: log, Dialer: nethernet.Dialer{API: api}}
 	})
+	client := &travelClient{terrain: wireorder.New(1024, 8<<20)}
 	d := minecraft.Dialer{
+		PacketFunc:        client.capture,
 		EnableClientCache: cache,
 		ErrorLog:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
@@ -262,10 +266,11 @@ func dialTravel(address string, cache, west bool) (*minecraft.Conn, error) {
 		return nil, err
 	}
 	c.SetReadDeadline(time.Time{})
-	return c, nil
+	client.Conn = c
+	return client, nil
 }
 
-func (s *travelState) readLoop(c *minecraft.Conn, done chan<- struct{}) {
+func (s *travelState) readLoop(c *travelClient, done chan<- struct{}) {
 	defer close(done)
 	for {
 		pk, err := c.ReadPacket()

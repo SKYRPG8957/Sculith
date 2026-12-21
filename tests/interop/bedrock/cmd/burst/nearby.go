@@ -114,7 +114,12 @@ func (r *travelReport) checkNearby() error {
 			return fmt.Errorf("%s: no travel samples", leg.Leg)
 		}
 		if n.Gaps > 0 || n.SettledMissing > 0 || leg.Rubberbands > 0 || leg.UnresolvedBlobCount > 0 || leg.UnresolvedChunkCount > 0 {
-			return fmt.Errorf("%s: 5x5 gaps in %d/%d moving samples, %d columns missing at rest, %d unresolved columns, %d pending blobs, %d corrections", leg.Leg, n.Gaps, n.Samples, n.SettledMissing, leg.UnresolvedChunkCount, leg.UnresolvedBlobCount, leg.Rubberbands)
+			first := ""
+			if gap := n.FirstGap; gap != nil {
+				first = fmt.Sprintf(", first gap at tick %d, center %v, missing %v, publisher %v radius %d",
+					gap.Tick, gap.Center, gap.Missing, gap.Publisher, gap.Radius)
+			}
+			return fmt.Errorf("%s: 5x5 gaps in %d/%d moving samples, %d columns missing at rest, %d unresolved columns, %d pending blobs, %d corrections%s", leg.Leg, n.Gaps, n.Samples, n.SettledMissing, leg.UnresolvedChunkCount, leg.UnresolvedBlobCount, leg.Rubberbands, first)
 		}
 	}
 	return nil
