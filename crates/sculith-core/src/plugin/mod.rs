@@ -222,8 +222,10 @@ struct LoadedPlugin {
     path: PathBuf,
 }
 
-/// Candidate that has passed the same loader and policy preflight used by
-/// explicit loads, but hasn't run its host-context `on_load` hook yet.
+/// Candidate opened by its loader that hasn't run its host-context `on_load` hook yet.
+///
+/// Fields drop in this order: a native library in `loader_data` holds the code
+/// that drops `instance`.
 struct PreparedPlugin {
     instance: Arc<dyn Plugin>,
     metadata: PluginMetadata,
@@ -655,6 +657,8 @@ impl PluginManager {
                     // Handle initialization failure
                     let error_msg = format!("Initialization failed: {e}");
                     let _ = instance.on_unload(context).await;
+                    // Its code is gone once the loader data is unloaded.
+                    drop(instance);
 
                     // Get the loader data before removing the plugin
                     let loader_data: Option<Box<dyn Any + Send + Sync>> = {
@@ -736,17 +740,14 @@ impl PluginManager {
             let mut loader_found = false;
             for loader in &loaders {
                 if loader.can_load(&path) {
-                    self.before_plugin_load(&path);
-                    match loader.load(&path).await {
-                        Ok((instance, metadata, loader_data)) => {
+                    match self.open_plugin(loader, &path).await {
+                        Ok(candidate) => {
+                            let name = &candidate.metadata.name;
                             let plugin_override =
-                                server.advanced_config.plugins.overrides.get(&metadata.name);
+                                server.advanced_config.plugins.overrides.get(name);
 
                             if plugin_override.is_some_and(|o| !o.enabled) {
-                                info!(
-                                    "Plugin \"{}\" is disabled in configuration, skipping.",
-                                    metadata.name
-                                );
+                                info!("Plugin \"{name}\" is disabled in configuration, skipping.");
                                 loader_found = true;
                                 break;
                             }
@@ -757,20 +758,13 @@ impl PluginManager {
 
                             if !allow_unsigned && !loader.is_signed(&path) {
                                 error!(
-                                    "Plugin \"{}\" ({:?}) is unsigned or invalid and allow_unsigned is disabled in configuration, skipping.",
-                                    metadata.name, path
+                                    "Plugin \"{name}\" ({path:?}) is unsigned or invalid and allow_unsigned is disabled in configuration, skipping."
                                 );
                                 loader_found = true;
                                 break;
                             }
 
-                            prepared_plugins.push((
-                                instance,
-                                metadata,
-                                loader_data,
-                                loader.clone(),
-                                path.clone(),
-                            ));
+                            prepared_plugins.push((candidate, path.clone()));
                             loader_found = true;
                         }
                         Err(err) => error!("Failed to load plugin from {:?}: {}", path, err),
@@ -787,59 +781,41 @@ impl PluginManager {
         // Resolve dependencies
         let metadata_list: Vec<(String, Vec<String>)> = prepared_plugins
             .iter()
-            .map(|(_, m, _, _, _)| (m.name.clone(), m.dependencies.clone()))
+            .map(|(p, _)| (p.metadata.name.clone(), p.metadata.dependencies.clone()))
             .collect();
 
         let sorted_names =
             Self::topological_sort(&metadata_list).map_err(ManagerError::DependencyError)?;
 
         // Map names back to prepared plugins
-        #[expect(clippy::type_complexity)]
-        let mut plugins_map: HashMap<
-            String,
-            (
-                Arc<dyn Plugin>,
-                PluginMetadata,
-                Box<dyn Any + Send + Sync>,
-                Arc<dyn PluginLoader>,
-                PathBuf,
-            ),
-        > = prepared_plugins
+        let mut plugins_map: HashMap<String, (PreparedPlugin, PathBuf)> = prepared_plugins
             .into_iter()
-            .map(|(i, m, d, l, p)| (m.name.clone(), (i, m, d, l, p)))
+            .map(|(p, path)| (p.metadata.name.clone(), (p, path)))
             .collect();
 
         let mut total_wait_time = std::time::Duration::ZERO;
 
         for name in sorted_names {
-            if let Some((instance, metadata, loader_data, loader, path)) = plugins_map.remove(&name)
-            {
+            if let Some((candidate, path)) = plugins_map.remove(&name) {
                 let (allowed, wait_time) = self
                     .clone()
-                    .check_permissions_cached(&path, &metadata, &mut cache, &cache_path, server)
+                    .check_permissions_cached(
+                        &path,
+                        &candidate.metadata,
+                        &mut cache,
+                        &cache_path,
+                        server,
+                    )
                     .await;
 
                 total_wait_time += wait_time;
 
                 if !allowed {
-                    warn!(
-                        "Permission denied for plugin \"{}\", skipping loading.",
-                        metadata.name
-                    );
+                    warn!("Permission denied for plugin \"{name}\", skipping loading.");
                     continue;
                 }
 
-                match self
-                    .spawn_plugin_initialization(
-                        server.clone(),
-                        instance,
-                        metadata,
-                        loader_data,
-                        loader,
-                        path,
-                    )
-                    .await
-                {
+                match self.initialize_prepared(server, &path, candidate).await {
                     Ok(task) => {
                         // We must await each initialization to ensure dependencies are ready
                         if let Err(err) = task.await {
@@ -974,6 +950,21 @@ impl PluginManager {
         }).await
     }
 
+    async fn open_plugin(
+        &self,
+        loader: &Arc<dyn PluginLoader>,
+        path: &Path,
+    ) -> Result<PreparedPlugin, LoaderError> {
+        self.before_plugin_load(path);
+        let (instance, metadata, loader_data) = loader.load(path).await?;
+        Ok(PreparedPlugin {
+            instance,
+            metadata,
+            loader_data,
+            loader: loader.clone(),
+        })
+    }
+
     async fn prepare_plugin(
         self: &Arc<Self>,
         server: &Arc<Server>,
@@ -988,14 +979,14 @@ impl PluginManager {
         let loaders = self.loaders.read().await.clone();
         for loader in &loaders {
             if loader.can_load(path) {
-                self.before_plugin_load(path);
-                let (instance, metadata, loader_data) = loader.load(path).await?;
+                let candidate = self.open_plugin(loader, path).await?;
+                let name = &candidate.metadata.name;
 
-                let plugin_override = server.advanced_config.plugins.overrides.get(&metadata.name);
+                let plugin_override = server.advanced_config.plugins.overrides.get(name);
 
                 if plugin_override.is_some_and(|o| !o.enabled) {
                     return Err(ManagerError::LoaderError(LoaderError::RuntimeError(
-                        format!("Plugin \"{}\" is disabled in configuration", metadata.name),
+                        format!("Plugin \"{name}\" is disabled in configuration"),
                     )));
                 }
 
@@ -1006,8 +997,7 @@ impl PluginManager {
                 if !allow_unsigned && !loader.is_signed(path) {
                     return Err(ManagerError::LoaderError(LoaderError::RuntimeError(
                         format!(
-                            "Plugin \"{}\" is unsigned or invalid and allow_unsigned is disabled",
-                            metadata.name
+                            "Plugin \"{name}\" is unsigned or invalid and allow_unsigned is disabled"
                         ),
                     )));
                 }
@@ -1016,25 +1006,23 @@ impl PluginManager {
                 let mut cache = cache::PermissionCache::load(&cache_path).await;
 
                 let (allowed, _) = self
-                    .check_permissions_cached(path, &metadata, &mut cache, &cache_path, server)
+                    .check_permissions_cached(
+                        path,
+                        &candidate.metadata,
+                        &mut cache,
+                        &cache_path,
+                        server,
+                    )
                     .await;
 
                 if !allowed {
-                    warn!(
-                        "Permission denied for plugin \"{}\", skipping loading.",
-                        metadata.name
-                    );
+                    warn!("Permission denied for plugin \"{name}\", skipping loading.");
                     return Err(ManagerError::LoaderError(LoaderError::RuntimeError(
                         "Permission denied".to_string(),
                     )));
                 }
 
-                return Ok(PreparedPlugin {
-                    instance,
-                    metadata,
-                    loader_data,
-                    loader: loader.clone(),
-                });
+                return Ok(candidate);
             }
         }
 
