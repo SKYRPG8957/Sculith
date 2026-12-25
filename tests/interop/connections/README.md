@@ -27,6 +27,16 @@ server and allows that unsigned fixture explicitly. It is never installed by
 the default server. For play-phase mutation checks, also pass `--packet-edits`
 and the optimized Wasm fixture through `--plugin`.
 
+`native_world.py` creates a world from this plugin, then restarts the server and
+restores it. It also registers a listener while the server is calling another
+one. The plugin and the server run separate copies of the engine, so this checks
+that replacing the listener list does not free the list the server still reads:
+
+```sh
+python3 tests/interop/native_world.py target/debug/sculith \
+  target/debug/libsculith_interop_connections.so
+```
+
 `--pick-events` uses this fixture to cancel automatic slot changes from block
 and mob picking on both editions. Dedicated `Hold*` clients test reused stacks,
 new blocks and spawn eggs. `Mutate*` clients change slot 0 inside the callback;

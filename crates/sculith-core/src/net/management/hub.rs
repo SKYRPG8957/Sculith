@@ -1,4 +1,4 @@
-use arc_swap::ArcSwap;
+use sculith_util::arc_cell::ArcCell;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicI32, AtomicU8, AtomicU32, AtomicU64},
@@ -16,15 +16,15 @@ use sculith_config::{
 
 pub struct ManagementSettings {
     pub autosave: AtomicBool,
-    pub difficulty: ArcSwap<String>,
+    pub difficulty: ArcCell<String>,
     pub enforce_allowlist: AtomicBool,
     pub max_players: AtomicU32,
     pub pause_when_empty_seconds: AtomicI32,
     pub allow_flight: AtomicBool,
-    pub motd: ArcSwap<String>,
+    pub motd: ArcCell<String>,
     pub spawn_protection_radius: AtomicU32,
     pub force_game_mode: AtomicBool,
-    pub game_mode: ArcSwap<String>,
+    pub game_mode: ArcCell<String>,
     pub view_distance: AtomicU32,
     pub simulation_distance: AtomicU32,
     pub accept_transfers: AtomicBool,
@@ -44,17 +44,17 @@ impl ManagementSettings {
     ) -> Self {
         Self {
             autosave: AtomicBool::new(true),
-            difficulty: ArcSwap::from_pointee(
+            difficulty: ArcCell::from_pointee(
                 format!("{:?}", basic.default_difficulty).to_lowercase(),
             ),
             enforce_allowlist: AtomicBool::new(basic.enforce_whitelist),
             max_players: AtomicU32::new(advanced.networking.java.max_players),
             pause_when_empty_seconds: AtomicI32::new(60),
             allow_flight: AtomicBool::new(false),
-            motd: ArcSwap::from_pointee(advanced.networking.java.motd.clone()),
+            motd: ArcCell::from_pointee(advanced.networking.java.motd.clone()),
             spawn_protection_radius: AtomicU32::new(basic.spawn_protection),
             force_game_mode: AtomicBool::new(basic.force_gamemode),
-            game_mode: ArcSwap::from_pointee(
+            game_mode: ArcCell::from_pointee(
                 format!("{:?}", basic.default_gamemode).to_lowercase(),
             ),
             view_distance: AtomicU32::new(advanced.networking.java.view_distance.get() as u32),

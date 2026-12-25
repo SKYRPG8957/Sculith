@@ -1,4 +1,4 @@
-use arc_swap::ArcSwap;
+use sculith_util::arc_cell::ArcCell;
 use std::sync::Arc;
 use std::{net::IpAddr, net::SocketAddr};
 use thiserror::Error;
@@ -123,7 +123,7 @@ pub fn bungeecord_login(
         GameProfile {
             id,
             name,
-            properties: ArcSwap::new(Arc::new(properties)),
+            properties: ArcCell::new(Arc::new(properties)),
             profile_actions: None,
         },
     ))

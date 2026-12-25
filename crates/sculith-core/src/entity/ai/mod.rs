@@ -13,9 +13,9 @@ pub mod util;
 pub(crate) mod test_support {
     use std::sync::{Arc, Weak};
 
-    use arc_swap::ArcSwap;
     use sculith_config::world::LevelConfig;
     use sculith_data::dimension::Dimension;
+    use sculith_util::arc_cell::ArcCell;
     use sculith_util::world_seed::Seed;
     use sculith_world::{level::Level, world_info::LevelData};
 
@@ -33,7 +33,7 @@ pub(crate) mod test_support {
                 0,
                 dimension.clone(),
             ),
-            Arc::new(ArcSwap::from_pointee(LevelData::default(Seed(0)))),
+            Arc::new(ArcCell::from_pointee(LevelData::default(Seed(0)))),
             dimension,
             default_registry(),
             Weak::new(),

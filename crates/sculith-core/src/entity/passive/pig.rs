@@ -45,7 +45,7 @@ pub struct PigEntity {
 
 impl PigEntity {
     pub fn new(entity: Entity) -> Arc<Self> {
-        let world = entity.world.load();
+        let world = entity.world.load_full();
         let biome = world.get_biome(&entity.block_pos.load());
         let variant = PigVariant::select_for_biome(biome.registry_id);
         let mob_entity = MobEntity::new(entity);

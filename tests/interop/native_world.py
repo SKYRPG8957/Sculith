@@ -1,4 +1,4 @@
-"""Save and reopen an independent world from a native plugin."""
+"""Save and reopen an independent world from a native plugin that shares state with the server."""
 
 import os
 from pathlib import Path
@@ -30,12 +30,13 @@ def run_session(server, root, phase, marker):
                 logs = read_log()
                 if all(message in logs for message in messages):
                     return
-                if process.poll() is not None or time.monotonic() >= deadline:
+                if (process.poll() is not None or time.monotonic() >= deadline
+                        or "PROBE_NATIVE_STATE_FAILED" in logs):
                     raise AssertionError(f"Native world {phase} missing {messages!r}:\n{logs}")
                 time.sleep(0.1)
 
         try:
-            expect(marker, "Server is now running")
+            expect(marker, "PROBE_NATIVE_STATE_SHARED", "Server is now running")
             # On Windows this deactivates the plugin while the DLL remains loaded.
             process.stdin.write("plugin unload sculith-interop-connections\n")
             process.stdin.flush()

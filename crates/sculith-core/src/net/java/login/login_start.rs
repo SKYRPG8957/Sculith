@@ -68,7 +68,7 @@ impl PendingConnection {
             let profile = GameProfile {
                 id,
                 name: login_start.name.into_string(),
-                properties: ArcSwap::new(Arc::new(vec![])),
+                properties: ArcCell::new(Arc::new(vec![])),
                 profile_actions: None,
             };
 

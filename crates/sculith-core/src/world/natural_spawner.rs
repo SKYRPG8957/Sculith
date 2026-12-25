@@ -3,7 +3,6 @@ use crate::entity::EntityBase;
 use crate::entity::mob::spawn::finalize_spawn;
 use crate::entity::r#type::{check_spawn_rules, from_type};
 use crate::world::World;
-use arc_swap::ArcSwap;
 use dashmap::DashMap;
 use rand::seq::IndexedRandom;
 use rand::{RngExt, rng};
@@ -18,6 +17,7 @@ use sculith_data::tag::Taggable;
 use sculith_data::tag::WorldgenBiome::MINECRAFT_REDUCE_WATER_AMBIENT_SPAWNS;
 use sculith_data::{Block, BlockDirection, BlockState, SpawnFloorPredicate};
 use sculith_util::GameMode;
+use sculith_util::arc_cell::ArcCell;
 use sculith_util::math::get_section_cord;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector2::Vector2;
@@ -547,7 +547,7 @@ impl SpawnState {
 
     pub fn new(
         chunk_count: i32,
-        entities: &ArcSwap<Vec<Arc<dyn EntityBase>>>,
+        entities: &ArcCell<Vec<Arc<dyn EntityBase>>>,
         world: &World,
     ) -> Self {
         let potential = PotentialCalculator::default();
@@ -1586,7 +1586,7 @@ mod tests {
             &world,
             Uuid::new_v4(),
         );
-        let entities = ArcSwap::from_pointee(vec![entity]);
+        let entities = ArcCell::from_pointee(vec![entity]);
 
         let state = SpawnState::new(289, &entities, &world);
 

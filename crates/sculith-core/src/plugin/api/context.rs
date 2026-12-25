@@ -5,7 +5,7 @@ use std::{
 };
 
 use crate::{LoggerOption, plugin::PluginMetadata, plugin_log};
-use arc_swap::ArcSwap;
+use sculith_util::arc_cell::ArcCell;
 use sculith_util::{
     PermissionLvl,
     permission::{Permission, PermissionManager},
@@ -28,12 +28,12 @@ use super::{EventPriority, Payload};
 /// # Fields
 /// - `metadata`: Metadata of the plugin.
 /// - `server`: A reference to the server on which the plugin operates.
-/// - `handlers`: A map of event handlers, wrapped in `ArcSwap` for lock-free read access across threads.
+/// - `handlers`: A map of event handlers, wrapped in `ArcCell` for lock-free read access across threads.
 #[repr(C)]
 pub struct Context {
     metadata: PluginMetadata,
     pub server: Arc<Server>,
-    pub handlers: Arc<ArcSwap<HandlerMap>>,
+    pub handlers: Arc<ArcCell<HandlerMap>>,
     pub plugin_manager: Arc<PluginManager>,
     pub permission_manager: Arc<PermissionManager>,
     pub logger: Arc<OnceLock<LoggerOption>>,
@@ -52,7 +52,7 @@ impl Context {
     pub fn new(
         metadata: PluginMetadata,
         server: Arc<Server>,
-        handlers: Arc<ArcSwap<HandlerMap>>,
+        handlers: Arc<ArcCell<HandlerMap>>,
         plugin_manager: Arc<PluginManager>,
         logger: Arc<OnceLock<LoggerOption>>,
     ) -> Self {

@@ -13,8 +13,8 @@ use crate::command::suggestion::suggestions::{Suggestions, SuggestionsBuilder};
 use crate::net::authentication::lookup_profile_by_name_blocking;
 use crate::net::{GameProfile, offline_uuid};
 use crate::server::Server;
-use arc_swap::ArcSwap;
 use sculith_data::translation;
+use sculith_util::arc_cell::ArcCell;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -215,7 +215,7 @@ impl GameProfileResult {
         GameProfile {
             id: uuid,
             name,
-            properties: ArcSwap::new(Arc::new(vec![])),
+            properties: ArcCell::new(Arc::new(vec![])),
             profile_actions: None,
         }
     }

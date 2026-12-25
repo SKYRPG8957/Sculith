@@ -36,16 +36,14 @@ impl super::Phase for StrafingPhase {
         let world = dragon.mob_entity.living_entity.entity.world.load();
         let pos = dragon.mob_entity.living_entity.entity.pos.load();
 
-        let player_target = if let Some(id) = target_id {
+        let player_target = target_id.and_then(|id| {
             world
                 .players
                 .load()
                 .iter()
                 .find(|p| p.gameprofile.id == id)
                 .cloned()
-        } else {
-            None
-        };
+        });
 
         let Some(player) = player_target else {
             dragon.set_phase(EnderDragonPhase::Circling);

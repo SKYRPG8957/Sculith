@@ -256,7 +256,6 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 ] }
 slotmap = { version = "1.1", default-features = false, features = ["std"] }
 time = { version = "0.3", default-features = false, features = ["std"] }
-arc-swap = { version = "1.9", default-features = false }
 tokio-util = { version = "0.7.20", default-features = false }
 toml = { version = "1.2", default-features = false, features = ["parse", "display", "serde"] }
 reqwest = { version = "0.13.5", default-features = false, features = ["rustls-no-provider", "json"] }

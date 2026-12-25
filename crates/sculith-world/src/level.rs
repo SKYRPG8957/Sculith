@@ -13,7 +13,6 @@ use crate::{
     tick::{OrderedTick, ScheduledTick, TickPriority, order},
     world::WorldPortalExt,
 };
-use arc_swap::ArcSwap;
 use crossbeam::queue::SegQueue;
 use dashmap::{DashMap, Entry, try_result::TryResult};
 use futures::stream::{FuturesUnordered, StreamExt};
@@ -26,6 +25,7 @@ use sculith_data::dimension::Dimension;
 use sculith_data::{
     Block, BlockDirection, BlockStateId, block_properties::has_random_ticks, fluid::Fluid,
 };
+use sculith_util::arc_cell::ArcCell;
 use sculith_util::math::{position::BlockPos, vector2::Vector2};
 use sculith_util::world_seed::Seed;
 use std::collections::hash_map::Entry as HashEntry;
@@ -183,7 +183,7 @@ pub(crate) struct SaveRequest {
 /// For more details on world generation, refer to the `WorldGenerator` module.
 pub struct Level {
     pub seed: Seed,
-    pub world_portal: ArcSwap<Option<Arc<dyn WorldPortalExt>>>,
+    pub world_portal: ArcCell<Option<Arc<dyn WorldPortalExt>>>,
     pub level_folder: Arc<LevelFolder>,
     pub lighting_config: LightingEngineConfig,
 
@@ -205,7 +205,7 @@ pub struct Level {
     checkpoint_fence: Arc<CheckpointFence>,
     entity_saver: Arc<EntitySaver>,
 
-    pub world_gen: ArcSwap<WorldGenerator>,
+    pub world_gen: ArcCell<WorldGenerator>,
 
     /// Handles runtime lighting updates
     pub light_engine: DynamicLightEngine,
@@ -470,8 +470,8 @@ impl Level {
 
         let level_ref = Arc::new(Self {
             seed,
-            world_portal: ArcSwap::new(Arc::new(None)),
-            world_gen: ArcSwap::new(world_gen),
+            world_portal: ArcCell::new(Arc::new(None)),
+            world_gen: ArcCell::new(world_gen),
             level_folder,
             lighting_config: level_config.lighting,
             light_engine: DynamicLightEngine::new(dim_min_y, dim_min_y + dim_height),

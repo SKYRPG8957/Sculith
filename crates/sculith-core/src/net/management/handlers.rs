@@ -281,7 +281,7 @@ async fn execute_method(
                     let profile = GameProfile {
                         id: uuid,
                         name,
-                        properties: arc_swap::ArcSwap::from_pointee(Vec::new()),
+                        properties: sculith_util::arc_cell::ArcCell::from_pointee(Vec::new()),
                         profile_actions: None,
                     };
                     let expires = ban.expires.as_deref().and_then(|exp| {
@@ -379,7 +379,7 @@ async fn execute_method(
                     let profile = GameProfile {
                         id: uuid,
                         name,
-                        properties: arc_swap::ArcSwap::from_pointee(Vec::new()),
+                        properties: sculith_util::arc_cell::ArcCell::from_pointee(Vec::new()),
                         profile_actions: None,
                     };
                     let expires = ban.expires.as_deref().and_then(|exp| {

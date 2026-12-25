@@ -14,6 +14,10 @@ pub use permission::PermissionLvl;
 
 use crate::{math::vector3::Axis, random::RandomImpl};
 
+pub mod arc_cell;
+#[cfg(test)]
+#[path = "arc_cell/tests.rs"]
+mod arc_cell_tests;
 pub mod biome;
 pub mod difficulty;
 pub mod gamemode;

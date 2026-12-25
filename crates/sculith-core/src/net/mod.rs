@@ -4,8 +4,8 @@ use crate::{
     plugin::{HandlerMap, Payload, server::packet::PacketSentEvent},
     server::Server,
 };
-use arc_swap::ArcSwap;
 use bytes::Bytes;
+use sculith_util::arc_cell::ArcCell;
 use sculith_world::level::SyncChunk;
 use std::{
     net::SocketAddr,
@@ -48,7 +48,7 @@ pub mod query;
 /// The sending world's live handler map without retaining ownership of its server.
 pub(crate) struct PacketObserverHint<'a> {
     server: &'a Weak<Server>,
-    handlers: Arc<ArcSwap<HandlerMap>>,
+    handlers: Arc<ArcCell<HandlerMap>>,
 }
 
 impl<'a> PacketObserverHint<'a> {
@@ -72,7 +72,7 @@ pub struct GameProfile {
     pub id: Uuid,
     pub name: String,
     #[serde(deserialize_with = "from_vec")]
-    pub properties: ArcSwap<Vec<Property>>,
+    pub properties: ArcCell<Vec<Property>>,
     #[serde(rename = "profileActions")]
     pub profile_actions: Option<Vec<ProfileAction>>,
 }
@@ -82,18 +82,18 @@ impl Clone for GameProfile {
         Self {
             id: self.id,
             name: self.name.clone(),
-            properties: ArcSwap::new(self.properties.load().clone()),
+            properties: ArcCell::new(self.properties.load().clone()),
             profile_actions: self.profile_actions.clone(),
         }
     }
 }
 
-fn from_vec<'de, D>(deserializer: D) -> Result<ArcSwap<Vec<Property>>, D::Error>
+fn from_vec<'de, D>(deserializer: D) -> Result<ArcCell<Vec<Property>>, D::Error>
 where
     D: Deserializer<'de>,
 {
     let v = Vec::<Property>::deserialize(deserializer)?;
-    Ok(ArcSwap::new(Arc::new(v)))
+    Ok(ArcCell::new(Arc::new(v)))
 }
 
 pub fn offline_uuid(username: &str) -> Result<Uuid, uuid::Error> {

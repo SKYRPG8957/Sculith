@@ -12,7 +12,6 @@ doctest = false
 
 [dependencies]
 sculith-packs = { path = "../sculith-packs" }
-arc-swap.workspace = true
 rayon.workspace = true
 sculith-util.workspace = true
 sculith-auth.workspace = true

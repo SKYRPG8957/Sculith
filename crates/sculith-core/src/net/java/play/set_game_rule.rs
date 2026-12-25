@@ -45,7 +45,7 @@ impl JavaClient {
                 continue;
             }
 
-            let level_info = player.world().level_info.load();
+            let level_info = player.world().level_info.load_full();
             let current_val = level_info.game_rules.get(rule);
             match current_val {
                 GameRuleValue::Int(_) => {

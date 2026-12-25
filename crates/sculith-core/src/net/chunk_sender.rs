@@ -1116,8 +1116,8 @@ mod tests {
     use crate::net::{
         GameProfile, PacketRateLimiter, PlayerConfig, java::pending::PendingConnection,
     };
-    use arc_swap::ArcSwap;
     use sculith_data::Block;
+    use sculith_util::arc_cell::ArcCell;
     use std::sync::atomic::Ordering;
 
     fn terrain_client() -> JavaClient {
@@ -1134,7 +1134,7 @@ mod tests {
             GameProfile {
                 id: uuid::Uuid::nil(),
                 name: "TerrainBudget".into(),
-                properties: ArcSwap::from_pointee(Vec::new()),
+                properties: ArcCell::from_pointee(Vec::new()),
                 profile_actions: None,
             },
             PlayerConfig::default(),

@@ -1,5 +1,6 @@
 //! Native connection-event fixture, installed only into the interop scratch server.
 
+mod native_state;
 mod player_reconnect;
 mod priority;
 mod storage_contention;
@@ -85,6 +86,7 @@ impl Plugin for Connections {
         Box::pin(async move {
             context.init_log();
             if let Some(phase) = std::env::var_os("SCULITH_INTEROP_NATIVE_WORLD") {
+                native_state::register(&context);
                 return check_native_world(&context, phase == "restore").await;
             }
             if let Some(directory) = std::env::var_os("SCULITH_INTEROP_RECONNECT_FENCE") {
