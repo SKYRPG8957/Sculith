@@ -115,6 +115,11 @@ impl PluginLoader for NativePluginLoader {
                 });
             }
 
+            // Once code of the plugin runs, the server can get objects, callbacks and references
+            // from it, and nothing tells when the last of them is gone. So the library stays in
+            // memory from here on, even if the plugin is rejected or unloaded.
+            let library: &'static Library = Box::leak(Box::new(library));
+
             // Connect the plugin to this copy of the engine before any of its code runs.
             // SAFETY: with the same API version, the symbol is the function above.
             let bind_host = unsafe { library.get::<unsafe fn(HostState)>(b"sculith_bind_host") }
@@ -161,13 +166,12 @@ impl PluginLoader for NativePluginLoader {
         }
     }
 
+    /// Only checks `data`, because [`Self::load`] keeps the library in memory.
     fn unload(&self, data: Box<dyn Any + Send + Sync>) -> PluginUnloadFuture<'_> {
-        Box::pin(async {
-            data.downcast::<Library>()
-                .map_or(Err(LoaderError::InvalidLoaderData), |library| {
-                    drop(library);
-                    Ok(())
-                })
+        Box::pin(async move {
+            data.downcast::<&'static Library>()
+                .map(|_| ())
+                .map_err(|_| LoaderError::InvalidLoaderData)
         })
     }
 
