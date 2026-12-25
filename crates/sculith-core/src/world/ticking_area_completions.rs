@@ -3,7 +3,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 use bytes::Bytes;
 use rustc_hash::FxHashMap;
 use sculith_protocol::bedrock::client::{CUpdateSoftEnum, SoftEnumAction};
-use sculith_util::PermissionLvl;
+use sculith_util::{PermissionLvl, host_static::HostStatic};
 use uuid::Uuid;
 
 use crate::net::bedrock::BedrockClient;
@@ -12,14 +12,14 @@ use super::World;
 
 pub const ENUM_NAME: &str = "SculithTickingAreaNames";
 
-struct Subscription {
+pub struct Subscription {
     client: Weak<BedrockClient>,
     permission: PermissionLvl,
     sent: Option<(Uuid, Arc<[String]>)>,
 }
 
-static SUBSCRIPTIONS: LazyLock<Mutex<FxHashMap<usize, Subscription>>> =
-    LazyLock::new(Mutex::default);
+pub static SUBSCRIPTIONS: HostStatic<LazyLock<Mutex<FxHashMap<usize, Subscription>>>> =
+    HostStatic::new(LazyLock::new(Mutex::default));
 
 fn key(client: &BedrockClient) -> usize {
     std::ptr::from_ref(client).addr()

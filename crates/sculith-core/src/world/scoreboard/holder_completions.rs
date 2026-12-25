@@ -3,7 +3,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError, Weak};
 use bytes::Bytes;
 use rustc_hash::{FxHashMap, FxHashSet};
 use sculith_protocol::bedrock::client::{CUpdateSoftEnum, SoftEnumAction};
-use sculith_util::PermissionLvl;
+use sculith_util::{PermissionLvl, host_static::HostStatic};
 use uuid::Uuid;
 
 use super::{Scoreboard, ScoreboardCompletion};
@@ -12,10 +12,10 @@ use crate::{
     server::Server, world::World,
 };
 
-static SUBSCRIPTIONS: LazyLock<Mutex<FxHashMap<usize, Subscription>>> =
-    LazyLock::new(Mutex::default);
+pub static SUBSCRIPTIONS: HostStatic<LazyLock<Mutex<FxHashMap<usize, Subscription>>>> =
+    HostStatic::new(LazyLock::new(Mutex::default));
 
-struct Subscription {
+pub struct Subscription {
     client: Weak<BedrockClient>,
     permission: PermissionLvl,
     world: Option<Uuid>,

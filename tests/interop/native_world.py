@@ -37,13 +37,19 @@ def run_session(server, root, phase, marker):
 
         try:
             expect(marker, "PROBE_NATIVE_STATE_SHARED", "Server is now running")
-            # On Windows this deactivates the plugin while the DLL remains loaded.
-            process.stdin.write("plugin unload sculith-interop-connections\n")
-            process.stdin.flush()
-            expect("Plugin sculith-interop-connections unloaded successfully")
+            if phase != "restore":
+                # On Windows this deactivates the plugin while the DLL remains loaded.
+                process.stdin.write("plugin unload sculith-interop-connections\n")
+                process.stdin.flush()
+                expect("Plugin sculith-interop-connections unloaded successfully")
             process.stdin.write("save-all flush\n")
             process.stdin.flush()
             expect("Saved the game")
+            if phase == "restore":
+                # The plugin has to reach the stop signal of the server, not its own copy.
+                process.stdin.write("interop_stop\n")
+                process.stdin.flush()
+                process.wait(timeout=60)
         finally:
             stop_server(process)
 

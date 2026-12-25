@@ -4,13 +4,72 @@ use std::{
 };
 
 use libloading::Library;
+use sculith_command::{
+    argument_types::resource::{DYNAMIC_DAMAGE_TYPE_NAMES, DYNAMIC_DAMAGE_TYPE_RESOLVER},
+    node::detached::NEXT_DETACHED_NODE_ID,
+};
+use sculith_data::item_stack::ITEM_STACK_ID_GEN;
+use sculith_util::{host_static::HostBinding, translation::TRANSLATIONS};
 
-use crate::plugin::{
-    PLUGIN_API_VERSION,
-    loader::{PluginLoadFuture, PluginUnloadFuture},
+use crate::{
+    SERVER_EXIT_CODE, SERVER_IS_STOPPING, SHOULD_STOP, STOP_INTERRUPT,
+    command::BROADCAST_CONSOLE_TO_OPS,
+    entity::{
+        CURRENT_ID,
+        player::{respawn::RESPAWN_PITCHES, world_transfer::ON_SIMULATION_THREAD},
+    },
+    net::{bedrock::rejoin_respawn, lifecycle::VIEWER_CHANGES},
+    plugin::{
+        PLUGIN_API_VERSION,
+        loader::{PluginLoadFuture, PluginUnloadFuture},
+    },
+    server::tick_observation::RUNNING_SERVERS,
+    world::{
+        scoreboard::{LIVE_SCOREBOARD_TEAMS, holder_completions},
+        ticking_area_completions,
+    },
 };
 
 use super::{LoaderError, Path, Plugin, PluginLoader, PluginMetadata};
+
+type HostState = &'static [&'static dyn HostBinding];
+
+/// The statics that native plugins use the server's copy of.
+///
+/// A plugin finds them by their position, so changing this list changes the plugin API version.
+static HOST_STATE: HostState = &[
+    &SHOULD_STOP,
+    &STOP_INTERRUPT,
+    &SERVER_IS_STOPPING,
+    &SERVER_EXIT_CODE,
+    &BROADCAST_CONSOLE_TO_OPS,
+    &CURRENT_ID,
+    &ITEM_STACK_ID_GEN,
+    &RESPAWN_PITCHES,
+    &ON_SIMULATION_THREAD,
+    &VIEWER_CHANGES,
+    &rejoin_respawn::PENDING,
+    &RUNNING_SERVERS,
+    &LIVE_SCOREBOARD_TEAMS,
+    &holder_completions::SUBSCRIPTIONS,
+    &ticking_area_completions::SUBSCRIPTIONS,
+    &NEXT_DETACHED_NODE_ID,
+    &DYNAMIC_DAMAGE_TYPE_RESOLVER,
+    &DYNAMIC_DAMAGE_TYPE_NAMES,
+    &TRANSLATIONS,
+];
+
+/// Connects a native plugin to the state of the server that loads it.
+///
+/// Every plugin exports this through the copy of the engine it links.
+#[unsafe(no_mangle)]
+pub extern "Rust" fn sculith_bind_host(host: HostState) {
+    for (own, host) in HOST_STATE.iter().zip(host) {
+        // SAFETY: the loader compares the API versions first, so both lists hold the same
+        // statics. Plugins are unloaded before the server exits.
+        unsafe { own.bind(host.address()) };
+    }
+}
 
 pub struct NativePluginLoader;
 
@@ -41,6 +100,12 @@ impl PluginLoader for NativePluginLoader {
                     server_version: PLUGIN_API_VERSION,
                 });
             }
+
+            // Connect the plugin to this copy of the engine before any of its code runs.
+            // SAFETY: with the same API version, the symbol is the function above.
+            let bind_host = unsafe { library.get::<fn(HostState)>(b"sculith_bind_host") }
+                .map_err(|_| LoaderError::ApiVersionMissing)?;
+            bind_host(HOST_STATE);
 
             // 2. Extract Metadata (METADATA)
             // `#[plugin_impl]` exports this as a `LazyLock`, since `PluginMetadata`

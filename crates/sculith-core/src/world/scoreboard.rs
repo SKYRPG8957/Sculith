@@ -12,7 +12,10 @@ use sculith_protocol::{
         RenderType, TeamMethod, TeamParameters,
     },
 };
-use sculith_util::text::{TextComponent, color::NamedColor};
+use sculith_util::{
+    host_static::HostStatic,
+    text::{TextComponent, color::NamedColor},
+};
 use tracing::warn;
 
 use super::World;
@@ -166,7 +169,8 @@ impl ScoreboardTarget for NoTarget {
 }
 
 /// Total teams currently present across all live [`Scoreboard`] instances.
-static LIVE_SCOREBOARD_TEAMS: AtomicUsize = AtomicUsize::new(0);
+pub(crate) static LIVE_SCOREBOARD_TEAMS: HostStatic<AtomicUsize> =
+    HostStatic::new(AtomicUsize::new(0));
 
 #[derive(Debug, Default)]
 pub struct Scoreboard {

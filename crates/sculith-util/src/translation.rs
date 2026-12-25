@@ -12,6 +12,7 @@ use std::{
 /// - Add support for translations on commands descriptions
 /// - Integrate custom translations with the plugins API
 /// - Try to optimize code of '`to_translated`'
+use crate::host_static::HostStatic;
 use crate::text::{TextComponentBase, TextContent, style::Style};
 
 static VANILLA_EN_US_JSON: &str = include_str!("../../../assets/en_us_java.json");
@@ -325,10 +326,12 @@ pub fn get_translation_text<P: Into<Cow<'static, str>>>(
     result
 }
 
-pub static TRANSLATIONS: LazyLock<Mutex<[HashMap<String, String>; Locale::COUNT]>> =
-    LazyLock::new(|| {
-        let mut array: [HashMap<String, String>; Locale::COUNT] =
-            std::array::from_fn(|_| HashMap::new());
+/// Translations of each locale by their key.
+type Translations = [HashMap<String, String>; Locale::COUNT];
+
+pub static TRANSLATIONS: HostStatic<LazyLock<Mutex<Translations>>> =
+    HostStatic::new(LazyLock::new(|| {
+        let mut array: Translations = std::array::from_fn(|_| HashMap::new());
         let parse_json = |json: &str| -> HashMap<String, String> {
             serde_json::from_str(json).unwrap_or_default()
         };
@@ -456,7 +459,7 @@ pub static TRANSLATIONS: LazyLock<Mutex<[HashMap<String, String>; Locale::COUNT]
         }
 
         Mutex::new(array)
-    });
+    }));
 
 /// Supported locales for translations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

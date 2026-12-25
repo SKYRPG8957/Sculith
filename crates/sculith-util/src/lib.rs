@@ -21,6 +21,7 @@ mod arc_cell_tests;
 pub mod biome;
 pub mod difficulty;
 pub mod gamemode;
+pub mod host_static;
 pub mod loot_table;
 pub mod math;
 pub mod noise;

@@ -62,7 +62,14 @@ impl CommandExecutor for MoveToArena {
         position.x = 12.5;
         position.y = -60.0;
         position.z = 9.5;
-        player.request_world_teleport(self.1.clone(), position, None, None);
+        // Commands run on the thread that applies the move. Waiting for it there would stop the
+        // server, so this has to return once the move is scheduled.
+        context.server().runtime.block_on(player.teleport_world(
+            self.1.clone(),
+            position,
+            None,
+            None,
+        ));
         Ok(1)
     }
 }

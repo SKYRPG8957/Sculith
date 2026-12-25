@@ -30,6 +30,7 @@ use rustyline::Editor;
 use rustyline::history::FileHistory;
 use rustyline::{Config, error::ReadlineError};
 use sculith_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig};
+use sculith_util::host_static::HostStatic;
 use sculith_util::text::TextComponent;
 use sculith_util::text::color::{Color, NamedColor};
 use sculith_world::world_info::WorldInfoError;
@@ -215,11 +216,12 @@ pub fn init_logger(advanced_config: &AdvancedConfiguration) {
     );
 }
 
-pub static SHOULD_STOP: AtomicBool = AtomicBool::new(false);
-pub static STOP_INTERRUPT: LazyLock<CancellationToken> = LazyLock::new(CancellationToken::new);
-pub static SERVER_IS_STOPPING: AtomicBool = AtomicBool::new(false);
+pub static SHOULD_STOP: HostStatic<AtomicBool> = HostStatic::new(AtomicBool::new(false));
+pub static STOP_INTERRUPT: HostStatic<LazyLock<CancellationToken>> =
+    HostStatic::new(LazyLock::new(CancellationToken::new));
+pub static SERVER_IS_STOPPING: HostStatic<AtomicBool> = HostStatic::new(AtomicBool::new(false));
 pub static CRASH_REPORT: OnceLock<CrashReport> = OnceLock::new();
-pub static SERVER_EXIT_CODE: AtomicI32 = AtomicI32::new(0);
+pub static SERVER_EXIT_CODE: HostStatic<AtomicI32> = HostStatic::new(AtomicI32::new(0));
 
 pub fn stop_server() {
     SHOULD_STOP.store(true, Ordering::Relaxed);

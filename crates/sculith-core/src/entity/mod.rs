@@ -53,6 +53,7 @@ use sculith_protocol::{
     },
 };
 use sculith_util::arc_cell::ArcCell;
+use sculith_util::host_static::HostStatic;
 use sculith_util::math::vector3::Axis;
 use sculith_util::math::{
     boundingbox::{BoundingBox, EntityDimensions},
@@ -1456,7 +1457,7 @@ impl RemovalReason {
 }
 
 // IMPORTANT: have that 1 and not 0 because fetch_add returns previous value and 0 would be invalid
-static CURRENT_ID: AtomicI32 = AtomicI32::new(1);
+pub(crate) static CURRENT_ID: HostStatic<AtomicI32> = HostStatic::new(AtomicI32::new(1));
 
 /// Position, motion and packed rotation for spawn packets.
 struct SpawnState {

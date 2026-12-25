@@ -3,6 +3,7 @@ use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use rustc_hash::FxHashMap;
+use sculith_util::host_static::HostStatic;
 use uuid::Uuid;
 
 use super::{Server, debug_profiler::DebugTimings};
@@ -65,9 +66,11 @@ impl Costs {
     }
 }
 
+type RunningServers = FxHashMap<usize, Arc<WorldTickRates>>;
+
 // The ticker owns these samples so native plugins can keep the existing Server and World layouts.
-static RUNNING_SERVERS: LazyLock<Mutex<FxHashMap<usize, Arc<WorldTickRates>>>> =
-    LazyLock::new(|| Mutex::new(FxHashMap::default()));
+pub static RUNNING_SERVERS: HostStatic<LazyLock<Mutex<RunningServers>>> =
+    HostStatic::new(LazyLock::new(Mutex::default));
 
 #[derive(Clone, Copy, Default)]
 struct Bucket {

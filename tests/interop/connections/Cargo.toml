@@ -15,6 +15,7 @@ sculith-core.workspace = true
 sculith-data.workspace = true
 sculith-inventory.workspace = true
 sculith-protocol.workspace = true
+sculith-util.workspace = true
 sculith-world.workspace = true
 serde_json.workspace = true
 

@@ -17,6 +17,7 @@ use sculith_data::{
     block_properties::{BlockProperties, CommandBlockLikeProperties, Facing},
     dimension::Dimension,
 };
+use sculith_util::host_static::HostStatic;
 use sculith_util::math::vector2::Vector2;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::permission::{PermissionDefault, PermissionLvl};
@@ -91,7 +92,8 @@ pub mod suggestion {
 ///
 /// Set from [`CommandsConfig::broadcast_console_to_ops`] during server startup.
 /// Defaults to `true` for vanilla compatibility.
-static BROADCAST_CONSOLE_TO_OPS: AtomicBool = AtomicBool::new(true);
+pub(crate) static BROADCAST_CONSOLE_TO_OPS: HostStatic<AtomicBool> =
+    HostStatic::new(AtomicBool::new(true));
 
 /// Initializes the console broadcast setting from server configuration.
 ///
