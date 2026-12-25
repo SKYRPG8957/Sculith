@@ -1,7 +1,6 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-use dashmap::try_result::TryResult;
 use rustc_hash::{FxHashMap, FxHashSet};
 use sculith_data::data_component_impl::{EnchantmentsImpl, EquipmentSlot};
 use sculith_data::{Block, BlockStateId, entity::EntityPose, tag::Taggable, translation};
@@ -12,6 +11,7 @@ use sculith_protocol::java::client::play::{
 };
 use sculith_util::GameMode;
 use sculith_util::math::{position::BlockPos, vector3::Vector3, wrap_degrees};
+use sculith_util::shard_map::TryResult;
 use sculith_util::text::TextComponent;
 
 use crate::entity::{Entity, EntityBase};

@@ -14,7 +14,6 @@ use crate::{
     world::WorldPortalExt,
 };
 use crossbeam::queue::SegQueue;
-use dashmap::{DashMap, Entry, try_result::TryResult};
 use futures::stream::{FuturesUnordered, StreamExt};
 use rand::Rng;
 use rayon::prelude::*;
@@ -27,6 +26,7 @@ use sculith_data::{
 };
 use sculith_util::arc_cell::ArcCell;
 use sculith_util::math::{position::BlockPos, vector2::Vector2};
+use sculith_util::shard_map::{Entry, Ref, ShardMap, TryResult};
 use sculith_util::world_seed::Seed;
 use std::collections::hash_map::Entry as HashEntry;
 use std::sync::{Arc, Mutex, OnceLock, TryLockError, Weak};
@@ -59,7 +59,7 @@ pub type SyncEntityChunk = Arc<ChunkEntityData>;
 /// State reads may extend one chunk in either horizontal direction. The first
 /// callback that needs the world and all callbacks behind it stay queued.
 pub fn apply_regional_block_properties(
-    loaded: &DashMap<Vector2<i32>, SyncChunk, FxBuildHasher>,
+    loaded: &ShardMap<Vector2<i32>, SyncChunk, FxBuildHasher>,
     expected: &SyncChunk,
     limit: usize,
     owns: impl Fn(Vector2<i32>) -> bool,
@@ -79,7 +79,7 @@ pub fn apply_regional_block_properties(
 }
 
 fn apply_regional_chunk_tick<R>(
-    loaded: &DashMap<Vector2<i32>, SyncChunk, FxBuildHasher>,
+    loaded: &ShardMap<Vector2<i32>, SyncChunk, FxBuildHasher>,
     expected: &SyncChunk,
     owns: impl Fn(Vector2<i32>) -> bool,
     apply: impl Fn(
@@ -192,14 +192,14 @@ pub struct Level {
 
     // Chunks that are paired with chunk watchers. When a chunk is no longer watched, it is removed
     // from the loaded chunks map and sent to the underlying ChunkIO
-    pub loaded_chunks: Arc<DashMap<Vector2<i32>, SyncChunk, FxBuildHasher>>,
+    pub loaded_chunks: Arc<ShardMap<Vector2<i32>, SyncChunk, FxBuildHasher>>,
     pub(crate) loaded_chunk_changes: Arc<SegQueue<LoadedChunkChange>>,
-    loaded_entity_chunks: Arc<DashMap<Vector2<i32>, SyncEntityChunk, FxBuildHasher>>,
+    loaded_entity_chunks: Arc<ShardMap<Vector2<i32>, SyncEntityChunk, FxBuildHasher>>,
     entity_chunk_handoff: Mutex<EntityLoadWaiters>,
-    pub chunks_with_scheduled_ticks: Arc<dashmap::DashSet<Vector2<i32>>>,
+    pub chunks_with_scheduled_ticks: Arc<ShardMap<Vector2<i32>, ()>>,
     pub chunk_loading: Mutex<ChunkLoading>,
 
-    chunk_watchers: Arc<DashMap<Vector2<i32>, usize>>,
+    chunk_watchers: Arc<ShardMap<Vector2<i32>, usize>>,
 
     pub chunk_saver: Arc<ChunkSaver>,
     checkpoint_fence: Arc<CheckpointFence>,
@@ -483,9 +483,9 @@ impl Level {
             loaded_chunk_changes: Arc::new(SegQueue::new()),
             loaded_entity_chunks: Arc::default(),
             entity_chunk_handoff: Mutex::default(),
-            chunks_with_scheduled_ticks: Arc::new(dashmap::DashSet::new()),
+            chunks_with_scheduled_ticks: Arc::default(),
             chunk_loading: Mutex::new(ChunkLoading::new(level_channel.clone())),
-            chunk_watchers: Arc::new(DashMap::new()),
+            chunk_watchers: Arc::default(),
             tasks: TaskTracker::new(),
             rt_handle,
             chunk_system_tasks: TaskTracker::new(),
@@ -637,9 +637,7 @@ impl Level {
         // save all chunks currently in memory
         let chunks_to_write = self
             .loaded_entity_chunks
-            .iter()
-            .map(|chunk| (*chunk.key(), chunk.value().clone()))
-            .collect::<Vec<_>>();
+            .filter_map(|pos, chunk| Some((*pos, chunk.clone())));
         self.loaded_entity_chunks.clear();
 
         self.write_entity_chunks(chunks_to_write).await;
@@ -745,10 +743,7 @@ impl Level {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let entities = self
                 .loaded_entity_chunks
-                .iter()
-                .filter(|chunk| chunk.is_dirty())
-                .map(|chunk| (*chunk.key(), chunk.value().clone()))
-                .collect();
+                .filter_map(|pos, chunk| chunk.is_dirty().then(|| (*pos, chunk.clone())));
             self.entity_saver.queue_saves(&self.level_folder, entities)
         };
         let entity_save = save_entities.await;
@@ -771,8 +766,8 @@ impl Level {
     }
 
     pub fn list_cached(&self) {
-        for entry in self.loaded_chunks.iter() {
-            debug!("In map: {:?}", entry.key());
+        for pos in self.loaded_chunks.keys() {
+            debug!("In map: {pos:?}");
         }
     }
 
@@ -858,7 +853,7 @@ impl Level {
                 let Entry::Vacant(_watch_slot) = self.chunk_watchers.entry(*pos) else {
                     return None;
                 };
-                Some(chunk.remove_entry())
+                Some(chunk.remove())
             })
             .collect();
 
@@ -903,12 +898,8 @@ impl Level {
             ..TickData::default()
         };
 
-        // Drop the index's shard guards before accessing the loaded chunks.
-        let scheduled = self
-            .chunks_with_scheduled_ticks
-            .iter()
-            .map(|p| *p)
-            .collect();
+        // Copy the index because stepping its chunks changes it.
+        let scheduled = self.chunks_with_scheduled_ticks.keys();
         self.step_scheduled_chunk_groups(partition(scheduled), &mut ticks);
 
         // World callbacks can reach across regions and still use the global priority order.
@@ -1078,7 +1069,7 @@ impl Level {
         if let Some(chunk) = self.loaded_chunks.get(pos)
             && (chunk.block_ticks.has_ticks() || chunk.fluid_ticks.has_ticks())
         {
-            self.chunks_with_scheduled_ticks.insert(*pos);
+            self.chunks_with_scheduled_ticks.insert(*pos, ());
         }
     }
 
@@ -1087,18 +1078,15 @@ impl Level {
     }
 
     pub fn is_chunk_watched(&self, chunk: &Vector2<i32>) -> bool {
-        self.chunk_watchers.get(chunk).is_some()
+        self.chunk_watchers.contains_key(chunk)
     }
 
     pub fn clean_memory(self: &Arc<Self>) -> Vec<Vector2<i32>> {
         self.chunk_watchers.retain(|_, watcher| *watcher != 0);
 
-        let entity_chunks_to_remove: Vec<_> = self
+        let entity_chunks_to_remove = self
             .loaded_entity_chunks
-            .iter()
-            .filter(|entry| !self.chunk_watchers.contains_key(entry.key()))
-            .map(|entry| *entry.key())
-            .collect();
+            .filter_map(|pos, _| (!self.chunk_watchers.contains_key(pos)).then_some(*pos));
 
         // We do not clean them here because we want the caller to save any active entities in them first.
 
@@ -1608,19 +1596,15 @@ impl Level {
     #[must_use]
     pub fn live_entity_chunk_positions(&self) -> Vec<Vector2<i32>> {
         self.loaded_entity_chunks
-            .iter()
-            .filter(|entry| entry.value().live.load(Ordering::Relaxed))
-            .map(|entry| *entry.key())
-            .collect()
+            .filter_map(|pos, chunk| chunk.live.load(Ordering::Relaxed).then_some(*pos))
     }
 
     /// Cached entity images that can differ from the region file.
     pub fn entity_chunks_for_checkpoint(&self) -> Vec<(Vector2<i32>, SyncEntityChunk)> {
-        self.loaded_entity_chunks
-            .iter()
-            .filter(|entry| entry.live.load(Ordering::Relaxed) || entry.is_dirty())
-            .map(|entry| (*entry.key(), entry.value().clone()))
-            .collect()
+        self.loaded_entity_chunks.filter_map(|pos, chunk| {
+            let unsaved = chunk.live.load(Ordering::Relaxed) || chunk.is_dirty();
+            unsaved.then(|| (*pos, chunk.clone()))
+        })
     }
 
     /// Applies immutable entity images while the storage checkpoint owns the writer.
@@ -1662,8 +1646,8 @@ impl Level {
     pub fn try_get_entity_chunk(
         &self,
         coordinates: Vector2<i32>,
-    ) -> Option<dashmap::mapref::one::Ref<'_, Vector2<i32>, Arc<ChunkEntityData>>> {
-        self.loaded_entity_chunks.try_get(&coordinates).try_unwrap()
+    ) -> Option<Ref<'_, Vector2<i32>, SyncEntityChunk>> {
+        self.loaded_entity_chunks.try_get(&coordinates).present()
     }
 
     /// Pins the current entity chunk and a watcher without waiting for either map.
@@ -1673,7 +1657,7 @@ impl Level {
         coordinates: Vector2<i32>,
         apply: impl FnOnce(&SyncEntityChunk) -> R,
     ) -> Option<R> {
-        let watchers = self.chunk_watchers.try_get(&coordinates).try_unwrap()?;
+        let watchers = self.chunk_watchers.try_get(&coordinates).present()?;
         if *watchers == 0 {
             return None;
         }
@@ -1758,7 +1742,7 @@ impl Level {
             },
         )?;
         self.chunks_with_scheduled_ticks
-            .insert(tick.position.chunk_position());
+            .insert(tick.position.chunk_position(), ());
         Some(())
     }
 
@@ -2064,7 +2048,7 @@ impl Level {
             })
             .unwrap_or(false);
         if resumed {
-            self.chunks_with_scheduled_ticks.insert(source);
+            self.chunks_with_scheduled_ticks.insert(source, ());
         }
     }
 
@@ -2077,7 +2061,7 @@ impl Level {
             })
             .is_some()
         {
-            self.chunks_with_scheduled_ticks.insert(chunk_pos);
+            self.chunks_with_scheduled_ticks.insert(chunk_pos, ());
         }
     }
 
@@ -2240,7 +2224,7 @@ mod tests {
             .insert(unrelated, ChunkData::empty_sync(unrelated.x, unrelated.y));
         level.wake_deferred_fluid_edges(unrelated);
         assert!(chunk.has_deferred_fluid_edges());
-        assert!(!level.chunks_with_scheduled_ticks.contains(&source));
+        assert!(!level.chunks_with_scheduled_ticks.contains_key(&source));
 
         level.schedule_fluid_tick(&Fluid::WATER, east_source, 2, TickPriority::High);
         level
@@ -2262,7 +2246,7 @@ mod tests {
         // A source published after its destination uses the same path.
         level.wake_deferred_fluid_edges(source);
         assert!(!chunk.has_deferred_fluid_edges());
-        assert!(level.chunks_with_scheduled_ticks.contains(&source));
+        assert!(level.chunks_with_scheduled_ticks.contains_key(&source));
         let due = chunk.fluid_ticks.step_tick();
         assert_eq!(due.len(), 1);
         assert_eq!(due[0].position, south_source);
@@ -2440,7 +2424,7 @@ mod tests {
 
     #[test]
     fn regional_batch_requires_a_current_owned_neighbor_snapshot() {
-        let loaded = DashMap::with_hasher(FxBuildHasher);
+        let loaded = ShardMap::with_hasher(FxBuildHasher);
         let source = ChunkData::empty_sync(0, 0);
         let neighbor = ChunkData::empty_sync(1, 0);
         let at = BlockPos::new(15, 64, 3);
@@ -2503,7 +2487,7 @@ mod tests {
 
     #[test]
     fn regional_batch_preserves_the_first_deferred_callback_and_its_suffix() {
-        let loaded = DashMap::with_hasher(FxBuildHasher);
+        let loaded = ShardMap::with_hasher(FxBuildHasher);
         let chunk = ChunkData::empty_sync(0, 0);
         let lamp = &Block::REDSTONE_LAMP;
         let button = &Block::OAK_BUTTON;

@@ -1,6 +1,10 @@
 //! Checks on state that the server and this plugin use through separate copies of the engine.
 
-use std::sync::{Arc, PoisonError, Weak};
+use std::{
+    sync::{Arc, PoisonError, Weak, mpsc},
+    thread,
+    time::Duration,
+};
 
 use sculith_core::{
     command::{
@@ -19,7 +23,10 @@ use sculith_core::{
 use sculith_data::{
     data_component_impl::EquipmentSlot, dimension::Dimension, item::Item, item_stack::ItemStack,
 };
-use sculith_util::text::{TextComponent, color::NamedColor};
+use sculith_util::{
+    math::vector2::Vector2,
+    text::{TextComponent, color::NamedColor},
+};
 
 pub fn register(context: &Arc<Context>) {
     context.register_event::<ServerLoadEvent, _>(
@@ -58,11 +65,12 @@ impl EventHandler<ServerLoadEvent> for SharedState {
             let Some(context) = self.0.upgrade() else {
                 return;
             };
-            let checks: [Check; 4] = [
+            let checks: [Check; 5] = [
                 values_in_use_survive_a_change,
                 entity_ids_are_unique,
                 item_stack_ids_are_unique,
                 teams_apply_to_server_entities,
+                waiting_for_a_plugin_ends,
             ];
             let mut passed = true;
             for check in checks {
@@ -169,4 +177,27 @@ fn teams_apply_to_server_entities(context: &Context) -> Result<(), String> {
     scoreboard().remove_team(&NoTarget, "interop");
     team.map(|_| ())
         .ok_or_else(|| "the server ignored the team a plugin put its entity in".into())
+}
+
+fn waiting_for_a_plugin_ends(context: &Context) -> Result<(), String> {
+    let server = context.server.clone();
+    let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+    let in_use = world.level.loaded_chunks.entry(Vector2::new(0, 0));
+
+    let (done, finished) = mpsc::channel();
+    thread::spawn(move || {
+        // The server's copy of the engine looks for the chunk whose entry is in use.
+        server.command_dispatcher.load().handle_command(
+            &CommandSender::Console.into_source(&server),
+            "execute if loaded 8 100 8",
+        );
+        let _ = done.send(());
+    });
+    if finished.recv_timeout(Duration::from_secs(1)).is_ok() {
+        return Err("the server did not wait for the entry a plugin uses".into());
+    }
+    drop(in_use);
+    finished
+        .recv_timeout(Duration::from_secs(20))
+        .map_err(|_| "the server still waits for the entry a plugin used".into())
 }

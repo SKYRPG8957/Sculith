@@ -17,7 +17,7 @@ Canonical repository: `SKYRPG8957/Sculith` (upstream attribution in [UPSTREAM.md
 ## Code Quality
 
 - Follow workspace Clippy lints (`-D warnings`). Never use `unwrap`, `expect`, `panic!`, `todo!`, or `println!`; log via `tracing`.
-- Keep Tokio workers non-blocking; move heavy CPU work to Rayon and never hold sync locks or `DashMap` guards across `.await`.
+- Keep Tokio workers non-blocking; move heavy CPU work to Rayon and never hold sync locks or `ShardMap` guards across `.await`.
 - Bound all allocations and lengths when parsing network or disk input.
 - Update `tools/sculith-codegen` and regenerate rather than hand-editing `crates/sculith-data/src/generated/`.
 - Comment non-obvious invariants, protocol quirks, or ordering constraints; avoid narrating code.

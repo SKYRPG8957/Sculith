@@ -1,4 +1,3 @@
-use dashmap::try_result::TryResult;
 use sculith_data::{
     BlockDirection, BlockState, BlockStateId,
     fluid::Fluid,
@@ -10,6 +9,7 @@ use sculith_protocol::{IdOr, java::client::play::CSoundEffect};
 use sculith_util::math::{
     boundingbox::BoundingBox, position::BlockPos, vector2::Vector2, vector3::Vector3,
 };
+use sculith_util::shard_map::TryResult;
 use sculith_world::level::SyncChunk;
 
 use crate::{

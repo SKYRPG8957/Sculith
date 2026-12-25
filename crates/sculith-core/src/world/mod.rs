@@ -8,7 +8,6 @@ pub use crate::net::bedrock::distant_terrain::{
     TerrainWarmError,
 };
 use crossbeam::{channel::Receiver, utils::CachePadded};
-use dashmap::DashMap;
 use rayon::prelude::*;
 use sculith_data::chunk::Biome;
 use sculith_data::packet::CURRENT_MC_VERSION;
@@ -192,6 +191,7 @@ use sculith_protocol::{
 };
 use sculith_util::arc_cell::ArcCell;
 use sculith_util::resource_location::ResourceLocation;
+use sculith_util::shard_map::ShardMap;
 use sculith_util::text::{TextComponent, color::NamedColor};
 use sculith_util::version::JavaMinecraftVersion;
 use sculith_util::{
@@ -361,7 +361,7 @@ pub struct World {
     pub(crate) game_test_chunk_forces: std::sync::Mutex<FxHashMap<Vector2<i32>, usize>>,
     /// Block entities indexed by chunk, so ticking only visits the currently
     /// active chunks instead of scanning every loaded block entity each tick.
-    pub block_entities: DashMap<Vector2<i32>, FxHashMap<BlockPos, Arc<dyn BlockEntity>>>,
+    pub block_entities: ShardMap<Vector2<i32>, FxHashMap<BlockPos, Arc<dyn BlockEntity>>>,
     command_block_tick: std::sync::atomic::AtomicU64,
     /// Orders hopper mutations whose source or destination inventories can overlap.
     pub(crate) hopper_moves: std::sync::Mutex<()>,
@@ -376,10 +376,10 @@ pub struct World {
     pub custom_data: std::sync::Mutex<NbtCompound>,
     custom_data_file: custom_data::CustomDataFile,
     /// Persistent custom data for block entities at specific positions
-    pub custom_block_entity_data: DashMap<BlockPos, NbtCompound>,
+    pub custom_block_entity_data: ShardMap<BlockPos, NbtCompound>,
     pub(crate) bedrock_chunk_frames: [crate::net::bedrock::level_chunk::InlineChunkCache; 2],
     pub(crate) encoded_chunk_cache:
-        JavaByVersion<DashMap<Vector2<i32>, crate::net::chunk_sender::EncodedChunk>>,
+        JavaByVersion<ShardMap<Vector2<i32>, crate::net::chunk_sender::EncodedChunk>>,
     /// Entity tracker responsible for tracking entity visibility and sending delta/status packets to watchers.
     pub entity_tracker: entity_tracker::EntityTracker,
 }
@@ -633,7 +633,7 @@ impl World {
             persistent_columns: ArcCell::from_pointee(FxHashSet::default()),
             game_test_chunk_forces: std::sync::Mutex::new(FxHashMap::default()),
             server,
-            block_entities: DashMap::new(),
+            block_entities: ShardMap::new(),
             command_block_tick: std::sync::atomic::AtomicU64::new(0),
             hopper_moves: std::sync::Mutex::default(),
             player_admission: std::sync::Mutex::new(open),
@@ -643,7 +643,7 @@ impl World {
             pending_block_entity_migrations: crossbeam::queue::SegQueue::new(),
             custom_data: std::sync::Mutex::new(custom_data),
             custom_data_file,
-            custom_block_entity_data: DashMap::new(),
+            custom_block_entity_data: ShardMap::new(),
             encoded_chunk_cache: JavaByVersion::default(),
             bedrock_chunk_frames: Default::default(),
             entity_tracker: entity_tracker::EntityTracker::new(),
@@ -996,12 +996,7 @@ impl World {
         self.save_entities_by_chunk(&entities, self.level.live_entity_chunk_positions())
             .await;
 
-        let chunks: Vec<Vector2<i32>> = self
-            .block_entities
-            .iter()
-            .map(|chunk_block_entities| *chunk_block_entities.key())
-            .collect();
-        for chunk_pos in chunks {
+        for chunk_pos in self.block_entities.keys() {
             self.save_block_entities(chunk_pos);
         }
 
@@ -2473,9 +2468,11 @@ impl World {
 
         let mut block_entities: Vec<Arc<dyn BlockEntity>> = Vec::new();
         if self.block_entities.len() < active_chunks.len() {
-            for chunk_block_entities in &self.block_entities {
-                if active_chunks.contains(chunk_block_entities.key()) {
-                    block_entities.extend(chunk_block_entities.values().cloned());
+            for shard in self.block_entities.shards() {
+                for (chunk_pos, chunk_block_entities) in shard.iter() {
+                    if active_chunks.contains(chunk_pos) {
+                        block_entities.extend(chunk_block_entities.values().cloned());
+                    }
                 }
             }
         } else {
@@ -3099,7 +3096,7 @@ impl World {
             if let Some(server) = regional_campfires {
                 self.advance_regional_campfires(server, pos, owner, deadline, &owns);
             }
-            if self.level.chunks_with_scheduled_ticks.contains(&pos) {
+            if self.level.chunks_with_scheduled_ticks.contains_key(&pos) {
                 let Some(chunk) = self.level.loaded_chunks.get_mut(&pos) else {
                     continue;
                 };
@@ -3122,7 +3119,7 @@ impl World {
                 if !regional_block && regional_fluid.is_none() {
                     continue;
                 }
-                let expected = chunk.value().clone();
+                let expected = Arc::clone(&chunk);
                 // The operation pins its own map entries. A neighboring chunk
                 // can hash to the same shard, so release the write guard first.
                 drop(chunk);
@@ -8889,12 +8886,9 @@ impl World {
         self.save_entities_by_chunk(&entities, self.level.live_entity_chunk_positions())
             .await;
 
-        let chunks: Vec<Vector2<i32>> = self
+        let chunks = self
             .block_entities
-            .iter()
-            .map(|chunk_block_entities| *chunk_block_entities.key())
-            .filter(|pos| !checkpoint_chunks.contains(pos))
-            .collect();
+            .filter_map(|pos, _| (!checkpoint_chunks.contains(pos)).then_some(*pos));
         for chunk_pos in chunks {
             self.save_block_entities(chunk_pos);
         }
@@ -8990,12 +8984,8 @@ impl World {
 
     /// Called at the tick boundary while the region writer is paused.
     pub(crate) fn capture_storage_chunks(&self) -> Vec<(Vector2<i32>, bytes::Bytes)> {
-        let positions: Vec<_> = self
-            .block_entities
-            .iter()
-            .map(|entry| *entry.key())
-            .collect();
-        positions
+        self.block_entities
+            .keys()
             .into_iter()
             .filter_map(|pos| {
                 let chunk = self.level.loaded_chunks.get(&pos)?.value().clone();

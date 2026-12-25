@@ -53,8 +53,8 @@ Identify the feature and the Java and Bedrock behavior it needs. Find the releva
 ## Code Standards
 
 - **Formatting & Lints**: Code must pass `cargo fmt --all --check` and strict workspace Clippy rules (`-D warnings`). `unwrap()`, `expect()`, `panic!()`, `todo!()`, and `println!()` are denied in workspace lints; handle errors explicitly and log with `tracing`.
-- **Async / Threading**: Game simulation runs synchronously on world/region ticks. Keep disk/network I/O on Tokio and heavy CPU work on Rayon. Never hold synchronous mutexes or `DashMap` guards across `.await`.
-- **Native Plugins**: A native plugin links its own copy of the engine, with its own copy of every `static` and thread-local. Wrap process-wide state that plugins can reach in a `HostStatic` and list it in the [native loader](crates/sculith-core/src/plugin/loader/native.rs). Do not share values that rely on statics themselves, such as `ArcSwap`. Use `ArcCell` instead.
+- **Async / Threading**: Game simulation runs synchronously on world/region ticks. Keep disk/network I/O on Tokio and heavy CPU work on Rayon. Never hold synchronous mutexes or `ShardMap` guards across `.await`.
+- **Native Plugins**: A native plugin links its own copy of the engine, with its own copy of every `static` and thread-local. Wrap process-wide state that plugins can reach in a `HostStatic` and list it in the [native loader](crates/sculith-core/src/plugin/loader/native.rs). Do not share values that rely on statics themselves, such as `ArcSwap` and `DashMap`. Use `ArcCell` and `ShardMap` instead.
 - **Generated Data**: Never hand-edit files under `crates/sculith-data/src/generated/`. Update `tools/sculith-codegen` and regenerate with `cargo run --locked -p sculith-codegen`.
 - **License Separation**: The server is GPL-3.0, while plugin SDK crates (`sculith-plugin-api`, `sculith-plugin-wit`, `sculith-plugin-utils`) are dual-licensed `MIT OR Apache-2.0`. Do not move GPL server code into permissive SDK crates.
 

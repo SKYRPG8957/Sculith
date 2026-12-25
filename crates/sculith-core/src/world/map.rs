@@ -1,11 +1,13 @@
 use crate::entity::player::Player;
-use dashmap::DashMap;
 use sculith_data::dimension::Dimension;
-use sculith_util::math::{position::BlockPos, vector2::Vector2};
+use sculith_util::{
+    math::{position::BlockPos, vector2::Vector2},
+    shard_map::ShardMap,
+};
 use std::sync::{Arc, Mutex};
 
 pub struct MapManager {
-    pub maps: DashMap<i32, Arc<Mutex<MapData>>>,
+    pub maps: ShardMap<i32, Arc<Mutex<MapData>>>,
 }
 
 impl Default for MapManager {
@@ -18,7 +20,7 @@ impl MapManager {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            maps: DashMap::new(),
+            maps: ShardMap::new(),
         }
     }
 

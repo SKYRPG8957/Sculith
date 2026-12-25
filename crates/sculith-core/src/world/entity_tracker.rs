@@ -8,7 +8,6 @@ use std::time::Instant;
 
 use bytes::{BufMut, Bytes};
 use crossbeam::atomic::AtomicCell;
-use dashmap::{DashMap, mapref::entry::Entry, try_result::TryResult};
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use sculith_data::data_component_impl::EquipmentSlot;
@@ -41,6 +40,7 @@ use sculith_util::GameMode;
 use sculith_util::math::vector2::Vector2;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::math::{pack_degrees, position::chunk_section_from_pos};
+use sculith_util::shard_map::{Entry, ShardMap, TryResult};
 use sculith_util::version::JavaMinecraftVersion;
 use sculith_world::cylindrical_chunk_iterator::Cylindrical;
 use uuid::Uuid;
@@ -2632,7 +2632,7 @@ impl<'a> ReadyView<'a> {
 }
 
 pub struct EntityTracker {
-    pub entity_map: DashMap<i32, Arc<TrackedEntity>>,
+    pub entity_map: ShardMap<i32, Arc<TrackedEntity>>,
 }
 
 impl Default for EntityTracker {
@@ -2645,7 +2645,7 @@ impl EntityTracker {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            entity_map: DashMap::new(),
+            entity_map: ShardMap::new(),
         }
     }
 
@@ -2682,11 +2682,8 @@ impl EntityTracker {
     ) -> usize {
         let mut scanned = 0;
         for shard in self.entity_map.shards() {
-            let entries = shard.read();
-            scanned += entries.len();
-            // SAFETY: The read guard pins the shard's buckets through the entire
-            // iteration. Only cloned Arcs leave the guard's scope.
-            let mut values = unsafe { entries.iter().map(|bucket| bucket.as_ref().1.get()) };
+            scanned += shard.len();
+            let mut values = shard.iter().map(|(_, entry)| entry);
             if let Some(view) = ready {
                 let Some(first) = values.find(|entry| !view.can_skip(entry)) else {
                     continue;
@@ -2747,23 +2744,17 @@ impl EntityTracker {
         world: &World,
     ) -> (Arc<TrackedEntity>, bool) {
         let base = entity.get_entity();
-        let mut new_tracker = false;
-        let tracked = self
-            .entity_map
-            .entry(base.entity_id)
-            .and_modify(|tracked| {
-                if !Arc::ptr_eq(&tracked.entity, entity) {
-                    *tracked = Self::new_tracked_entity(entity);
-                    world.entity_index.player_columns.tracking_changed();
-                }
-            })
-            .or_insert_with(|| {
-                new_tracker = true;
-                world.entity_index.player_columns.tracking_changed();
-                Self::new_tracked_entity(entity)
-            })
-            .clone();
-        (tracked, new_tracker)
+        let slot = self.entity_map.entry(base.entity_id);
+        let new_tracker = matches!(slot, Entry::Vacant(_));
+        let mut tracked = slot.or_insert_with(|| {
+            world.entity_index.player_columns.tracking_changed();
+            Self::new_tracked_entity(entity)
+        });
+        if !Arc::ptr_eq(&tracked.entity, entity) {
+            *tracked = Self::new_tracked_entity(entity);
+            world.entity_index.player_columns.tracking_changed();
+        }
+        (tracked.clone(), new_tracker)
     }
 
     fn track_unpublished_arrow(

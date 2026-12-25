@@ -3,9 +3,9 @@
 //! This module provides a lazy-loading cache for structure templates that are
 //! embedded in the binary at compile time using `include_bytes!`.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
-use dashmap::DashMap;
+use sculith_util::{host_static::HostStatic, shard_map::ShardMap};
 
 use super::{StructureTemplate, structure_template::TemplateError};
 
@@ -30,8 +30,8 @@ fn canonicalize(name: &str) -> String {
 /// share a single entry.
 /// The cache is thread-safe and can be accessed from multiple threads.
 pub struct TemplateCache {
-    cache: DashMap<String, Arc<StructureTemplate>>,
-    dynamic_templates: DashMap<String, Arc<[u8]>>,
+    cache: ShardMap<String, Arc<StructureTemplate>>,
+    dynamic_templates: ShardMap<String, Arc<[u8]>>,
 }
 
 impl Default for TemplateCache {
@@ -45,8 +45,8 @@ impl TemplateCache {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            cache: DashMap::new(),
-            dynamic_templates: DashMap::new(),
+            cache: ShardMap::new(),
+            dynamic_templates: ShardMap::new(),
         }
     }
 
@@ -161,8 +161,8 @@ impl TemplateCache {
 ///
 /// This provides a singleton cache that can be used throughout the codebase
 /// without needing to pass around a cache reference.
-static GLOBAL_CACHE: std::sync::LazyLock<TemplateCache> =
-    std::sync::LazyLock::new(TemplateCache::new);
+pub static GLOBAL_CACHE: HostStatic<LazyLock<TemplateCache>> =
+    HostStatic::new(LazyLock::new(TemplateCache::new));
 
 /// Gets the global template cache.
 #[must_use]

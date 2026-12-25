@@ -70,7 +70,7 @@ use tokio_util::task::TaskTracker;
 
 pub mod blob_cache;
 mod camera;
-mod chunk_delivery;
+pub(crate) mod chunk_delivery;
 mod compatibility;
 pub mod distant_terrain;
 mod experience_pickup;

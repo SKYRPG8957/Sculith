@@ -3,7 +3,6 @@ use crate::entity::EntityBase;
 use crate::entity::mob::spawn::finalize_spawn;
 use crate::entity::r#type::{check_spawn_rules, from_type};
 use crate::world::World;
-use dashmap::DashMap;
 use rand::seq::IndexedRandom;
 use rand::{RngExt, rng};
 use rustc_hash::FxHashMap;
@@ -24,6 +23,7 @@ use sculith_util::math::vector2::Vector2;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::random::xoroshiro128::Xoroshiro;
 use sculith_util::random::{RandomImpl, get_seed};
+use sculith_util::shard_map::ShardMap;
 use sculith_world::chunk::{ChunkData, ChunkHeightmapType};
 use sculith_world::generation::proto_chunk::GenerationCache;
 use std::fmt;
@@ -196,35 +196,18 @@ impl std::ops::Deref for NearbyPlayers {
     }
 }
 
+#[derive(Clone)]
 pub struct LocalMobCapCalculator {
-    player_mob_counts: DashMap<i32, MobCounts>,
-    players_near_chunk: DashMap<Vector2<i32>, Arc<[i32]>>,
+    player_mob_counts: ShardMap<i32, MobCounts>,
+    players_near_chunk: ShardMap<Vector2<i32>, Arc<[i32]>>,
     active_players: Option<Arc<SpawnRoster>>,
-}
-
-impl Clone for LocalMobCapCalculator {
-    fn clone(&self) -> Self {
-        let player_mob_counts = DashMap::new();
-        for r in &self.player_mob_counts {
-            player_mob_counts.insert(*r.key(), r.value().clone());
-        }
-        let players_near_chunk = DashMap::new();
-        for r in &self.players_near_chunk {
-            players_near_chunk.insert(*r.key(), r.value().clone());
-        }
-        Self {
-            player_mob_counts,
-            players_near_chunk,
-            active_players: self.active_players.clone(),
-        }
-    }
 }
 
 impl Default for LocalMobCapCalculator {
     fn default() -> Self {
         Self {
-            player_mob_counts: DashMap::new(),
-            players_near_chunk: DashMap::new(),
+            player_mob_counts: ShardMap::new(),
+            players_near_chunk: ShardMap::new(),
             active_players: None,
         }
     }
@@ -253,8 +236,8 @@ impl LocalMobCapCalculator {
             });
         }
         Self {
-            player_mob_counts: DashMap::new(),
-            players_near_chunk: DashMap::new(),
+            player_mob_counts: ShardMap::new(),
+            players_near_chunk: ShardMap::new(),
             active_players: Some(Arc::new(SpawnRoster::new(active))),
         }
     }

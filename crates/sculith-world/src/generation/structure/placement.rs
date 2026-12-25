@@ -10,6 +10,7 @@ use sculith_util::{
         RandomGenerator, RandomImpl, get_large_feature_seed, get_large_feature_with_salt,
         get_region_seed, legacy_rand::LegacyRand,
     },
+    shard_map::ShardMap,
 };
 use std::f64::consts::PI;
 use std::sync::{Arc, Once, OnceLock};
@@ -18,7 +19,6 @@ use crate::biome::{BiomeSupplier, MultiNoiseBiomeSupplier};
 use crate::generation::noise::router::{
     multi_noise_sampler::MultiNoiseSampler, proto_noise_router::ProtoMultiNoiseRouter,
 };
-use dashmap::DashMap;
 use sculith_data::structures::StructureKeys;
 
 use super::structures::StructurePosition;
@@ -52,7 +52,7 @@ pub struct GlobalStructureCache {
     /// A jigsaw structure's placement is fully determined by its start chunk and the
     /// world seed, so it is computed once here instead of being recomputed for every
     /// surrounding chunk whose structure references overlap it.
-    structure_starts: OnceLock<DashMap<(StructureKeys, i32, i32), CachedStructureStart>>,
+    structure_starts: OnceLock<ShardMap<(StructureKeys, i32, i32), CachedStructureStart>>,
 }
 
 struct StrongholdJob {
@@ -225,10 +225,10 @@ impl GlobalStructureCache {
         chunk_z: i32,
         compute: impl FnOnce() -> Option<StructurePosition>,
     ) -> Option<StructurePosition> {
-        let cache = self.structure_starts.get_or_init(DashMap::new);
+        let cache = self.structure_starts.get_or_init(ShardMap::new);
         let cache_key = (key, chunk_x, chunk_z);
         let start = cache.get(&cache_key).map_or_else(
-            || cache.entry(cache_key).or_default().value().clone(),
+            || cache.entry(cache_key).or_default().clone(),
             |cached| cached.value().clone(),
         );
         start.get_or_init(compute).clone()

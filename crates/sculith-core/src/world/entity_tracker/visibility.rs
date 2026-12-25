@@ -1,7 +1,9 @@
 use std::sync::Arc;
 
-use dashmap::DashMap;
-use sculith_util::math::{vector2::Vector2, vector3::Vector3};
+use sculith_util::{
+    math::{vector2::Vector2, vector3::Vector3},
+    shard_map::ShardMap,
+};
 use sculith_world::cylindrical_chunk_iterator::Cylindrical;
 
 const BITS_PER_WORD: usize = u64::BITS as usize;
@@ -9,7 +11,7 @@ const BITS_PER_WORD: usize = u64::BITS as usize;
 /// Chunk coverage for one immutable roster, in its original order.
 #[derive(Default)]
 pub(super) struct ChunkViews {
-    chunks: DashMap<Vector2<i32>, Arc<ChunkView>>,
+    chunks: ShardMap<Vector2<i32>, Arc<ChunkView>>,
 }
 
 impl ChunkViews {
@@ -25,7 +27,7 @@ impl ChunkViews {
             .chunks
             .entry(chunk)
             .or_insert_with(|| Arc::new(ChunkView::new(chunk, watches)));
-        Arc::clone(view.value())
+        Arc::clone(&view)
     }
 }
 

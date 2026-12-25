@@ -3,9 +3,8 @@ use std::sync::{
     atomic::Ordering::{AcqRel, Acquire, Release},
 };
 
-use dashmap::DashMap;
 use rustc_hash::{FxBuildHasher, FxHashMap};
-use sculith_util::math::vector2::Vector2;
+use sculith_util::{host_static::HostStatic, math::vector2::Vector2, shard_map::ShardMap};
 use sculith_world::chunk::ChunkData;
 
 use crate::{
@@ -19,8 +18,9 @@ use crate::{
 use super::BedrockClient;
 
 // Keep the connection and its activity layout compatible with native plugins.
-type TerrainLoadsByClient = DashMap<(usize, u64), Arc<Mutex<TerrainLoads>>, FxBuildHasher>;
-static TERRAIN_LOADS: LazyLock<TerrainLoadsByClient> = LazyLock::new(DashMap::default);
+type TerrainLoadsByClient = ShardMap<(usize, u64), Arc<Mutex<TerrainLoads>>, FxBuildHasher>;
+pub static TERRAIN_LOADS: HostStatic<LazyLock<TerrainLoadsByClient>> =
+    HostStatic::new(LazyLock::new(ShardMap::default));
 
 struct SelectedTerrainLoad {
     chunk: Weak<ChunkData>,
@@ -28,7 +28,7 @@ struct SelectedTerrainLoad {
 }
 
 #[derive(Default)]
-struct TerrainLoads(FxHashMap<Vector2<i32>, SelectedTerrainLoad>);
+pub struct TerrainLoads(FxHashMap<Vector2<i32>, SelectedTerrainLoad>);
 
 impl TerrainLoads {
     fn remember(&mut self, chunks: &[DispatchedChunk]) {
@@ -121,7 +121,7 @@ impl BedrockClient {
             if self.is_closed() || self.player.load().as_ref().is_none() {
                 return;
             }
-            Arc::clone(loads.or_default().value())
+            Arc::clone(&loads.or_default())
         };
         loads
             .lock()
