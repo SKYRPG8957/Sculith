@@ -1,9 +1,9 @@
 use std::{
     collections::HashMap,
     ptr,
-    sync::mpsc::{self, RecvTimeoutError},
+    sync::mpsc,
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use lock_api::RawRwLock;
@@ -23,22 +23,29 @@ const fn as_plugin(lock: &RawShardLock) -> &plugin::RawShardLock {
     unsafe { &*ptr::from_ref(lock).cast() }
 }
 
-/// Runs `wait` on another thread, calls `release` once that thread had time to fall asleep and
-/// expects `wait` to return.
-fn assert_wakes(wait: impl FnOnce() + Send + 'static, release: impl FnOnce()) {
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// Runs `wait` on another thread, calls `release` once that thread `sleeps` and expects `wait` to
+/// return.
+fn assert_wakes(
+    wait: impl FnOnce() + Send + 'static,
+    sleeps: impl Fn() -> bool,
+    release: impl FnOnce(),
+) {
     let (done, finished) = mpsc::channel();
     thread::spawn(move || {
         wait();
         done.send(())
     });
-    assert_eq!(
-        finished.recv_timeout(Duration::from_millis(50)),
-        Err(RecvTimeoutError::Timeout),
-        "did not wait for the lock"
-    );
+    let start = Instant::now();
+    while !sleeps() {
+        assert!(finished.try_recv().is_err(), "did not wait for the lock");
+        assert!(start.elapsed() < PATIENCE, "never went to sleep");
+        thread::yield_now();
+    }
     release();
     assert_eq!(
-        finished.recv_timeout(Duration::from_secs(20)),
+        finished.recv_timeout(PATIENCE),
         Ok(()),
         "still asleep after the lock was released"
     );
@@ -46,20 +53,40 @@ fn assert_wakes(wait: impl FnOnce() + Send + 'static, release: impl FnOnce()) {
 
 #[test]
 fn a_plugin_and_the_server_wake_each_other() {
-    let server: &'static RawShardLock = Box::leak(Box::new(RawShardLock::INIT));
-    let plugin = as_plugin(server);
-    // SAFETY: every unlock below releases what the lock call of the same block acquired.
-    let locked = unsafe {
-        plugin.lock_shared();
-        assert_wakes(|| server.lock_exclusive(), || plugin.unlock_shared());
-        assert_wakes(|| plugin.lock_shared(), || server.unlock_exclusive());
-        assert_wakes(|| server.lock_exclusive(), || plugin.unlock_shared());
-        assert_wakes(|| plugin.lock_exclusive(), || server.unlock_exclusive());
-        assert_wakes(|| server.lock_shared(), || plugin.unlock_exclusive());
-        server.unlock_shared();
-        plugin.is_locked()
-    };
-    assert!(!locked);
+    fn check(
+        hold: impl FnOnce(&'static RawShardLock),
+        wait: impl FnOnce(&'static RawShardLock) + Send + 'static,
+        release: impl FnOnce(&'static RawShardLock),
+    ) {
+        // A thread that was woken leaves the mark of a sleeper behind, so each case gets a lock.
+        let lock: &'static RawShardLock = Box::leak(Box::new(RawShardLock::INIT));
+        hold(lock);
+        assert_wakes(move || wait(lock), || lock.has_sleepers(), || release(lock));
+    }
+
+    // SAFETY: every case releases what it holds.
+    unsafe {
+        check(
+            |lock| as_plugin(lock).lock_shared(),
+            RawRwLock::lock_exclusive,
+            |lock| as_plugin(lock).unlock_shared(),
+        );
+        check(
+            |lock| as_plugin(lock).lock_exclusive(),
+            RawRwLock::lock_shared,
+            |lock| as_plugin(lock).unlock_exclusive(),
+        );
+        check(
+            RawRwLock::lock_shared,
+            |lock| as_plugin(lock).lock_exclusive(),
+            |lock| lock.unlock_shared(),
+        );
+        check(
+            RawRwLock::lock_exclusive,
+            |lock| as_plugin(lock).lock_shared(),
+            |lock| lock.unlock_exclusive(),
+        );
+    }
 }
 
 #[test]
@@ -69,6 +96,12 @@ fn a_reader_can_read_again_while_a_writer_waits() {
     let first = map.get(&1);
     assert_wakes(
         || *map.entry(1).or_default() += 1,
+        || {
+            map.shards.iter().any(|shard| {
+                // SAFETY: this only looks at the lock.
+                unsafe { shard.raw() }.has_sleepers()
+            })
+        },
         || {
             assert_eq!(map.get(&1).as_deref(), Some(&10));
             drop(first);

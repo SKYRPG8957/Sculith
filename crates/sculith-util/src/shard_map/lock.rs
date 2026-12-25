@@ -71,6 +71,12 @@ impl RawShardLock {
         drop(self.dozing.lock().unwrap_or_else(PoisonError::into_inner));
         self.released.notify_all();
     }
+
+    /// Whether the next release wakes threads.
+    #[cfg(test)]
+    pub fn has_sleepers(&self) -> bool {
+        self.state.load(Ordering::Relaxed) & SLEEPERS != 0
+    }
 }
 
 // SAFETY: A writer only gets in while nobody holds the lock, and then no reader fits in.
