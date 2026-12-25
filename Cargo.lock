@@ -1118,20 +1118,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dashmap"
-version = "6.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e6361d5c062261c78a176addb82d4c821ae42bed6089de0e12603cd25de2059c"
-dependencies = [
- "cfg-if",
- "crossbeam-utils",
- "hashbrown 0.14.5",
- "lock_api",
- "once_cell",
- "parking_lot_core",
-]
-
-[[package]]
 name = "data-encoding"
 version = "2.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1633,12 +1619,6 @@ checksum = "b0c35f58762feb77d74ebe43bdbc3210f09be9fe6742234d573bacc26ed92b67"
 dependencies = [
  "byteorder",
 ]
-
-[[package]]
-name = "hashbrown"
-version = "0.14.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e5274423e17b7c9fc20b6e7e208532f9b19825d82dfd615708b70edd83df41f1"
 
 [[package]]
 name = "hashbrown"
@@ -3055,7 +3035,6 @@ dependencies = [
  "bytes",
  "colored",
  "crossbeam",
- "dashmap",
  "data-encoding",
  "ed25519-dalek",
  "flate2",
@@ -3294,7 +3273,9 @@ dependencies = [
  "bytes",
  "colored",
  "criterion",
- "dashmap",
+ "crossbeam",
+ "hashbrown 0.17.1",
+ "lock_api",
  "md5",
  "num-traits",
  "proc-macro2",
@@ -3412,7 +3393,6 @@ dependencies = [
  "bytes",
  "criterion",
  "crossbeam",
- "dashmap",
  "flate2",
  "futures",
  "leveldb",

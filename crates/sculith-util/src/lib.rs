@@ -30,6 +30,7 @@ pub mod random;
 pub mod registry;
 pub mod resource_location;
 pub mod serde_enum_as_integer;
+pub mod shard_map;
 pub mod spatial_batch;
 pub mod text;
 pub mod translation;

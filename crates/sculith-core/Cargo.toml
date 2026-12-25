@@ -25,7 +25,6 @@ sculith-protocol = { workspace = true, features = ["default"] }
 sculith-macros.workspace = true
 sculith-gametest = { path = "../sculith-gametest" }
 
-dashmap = { workspace = true, features = ["raw-api"] }
 socket2.workspace = true
 crossbeam.workspace = true
 uuid.workspace = true

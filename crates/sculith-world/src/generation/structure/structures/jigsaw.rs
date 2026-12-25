@@ -7,12 +7,14 @@ use crate::generation::structure::structures::{
 use crate::generation::structure::template::{
     BlockMirror, BlockPlacer, BlockRotation, PaletteEntry, StructureTemplate,
 };
+use sculith_util::host_static::HostStatic;
 use sculith_util::math::block_box::BlockBox;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::random::{RandomDeriverImpl, RandomImpl};
+use sculith_util::shard_map::ShardMap;
 use serde::Deserialize;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum JigsawProjection {
@@ -20,8 +22,8 @@ pub enum JigsawProjection {
     TerrainMatching,
 }
 
-static DYNAMIC_POOLS: std::sync::LazyLock<dashmap::DashMap<String, Arc<TemplatePool>>> =
-    std::sync::LazyLock::new(dashmap::DashMap::new);
+pub static DYNAMIC_POOLS: HostStatic<LazyLock<ShardMap<String, Arc<TemplatePool>>>> =
+    HostStatic::new(LazyLock::new(ShardMap::new));
 
 /// Registers a dynamically-loaded template pool from a runtime datapack.
 pub fn register_dynamic_template_pool(id: &str, pool: Arc<TemplatePool>) {
@@ -580,8 +582,7 @@ impl TemplatePool {
     /// Discovers a pool from dynamic datapacks, static codegen data, or fallback embedded assets.
     #[must_use]
     pub fn discover(id: &str) -> Option<Arc<Self>> {
-        static CACHE: std::sync::LazyLock<dashmap::DashMap<String, Arc<TemplatePool>>> =
-            std::sync::LazyLock::new(dashmap::DashMap::new);
+        static CACHE: LazyLock<ShardMap<String, Arc<TemplatePool>>> = LazyLock::new(ShardMap::new);
 
         let canonical_id = if id.contains(':') {
             id.to_string()

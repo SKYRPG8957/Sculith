@@ -8,8 +8,10 @@ use sculith_data::{
 };
 use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_util::{
+    host_static::HostStatic,
     math::{int_provider::IntProvider, vector3::Vector3},
     random::{RandomImpl, hash_block_pos, legacy_rand::LegacyRand},
+    shard_map::ShardMap,
 };
 use serde::Deserialize;
 use std::{
@@ -1180,8 +1182,8 @@ fn convert_raw_processor(raw: RawProcessor) -> Option<StructureProcessor> {
     }
 }
 
-static DYNAMIC_PROCESSORS: LazyLock<dashmap::DashMap<String, Arc<[StructureProcessor]>>> =
-    LazyLock::new(dashmap::DashMap::new);
+pub static DYNAMIC_PROCESSORS: HostStatic<LazyLock<ShardMap<String, Arc<[StructureProcessor]>>>> =
+    HostStatic::new(LazyLock::new(ShardMap::new));
 
 /// Registers a dynamically-loaded processor list from a runtime datapack.
 pub fn register_dynamic_processor_list(
@@ -1367,8 +1369,8 @@ impl StructureProcessor {
 
 #[must_use]
 pub fn load_processor_list(name: &str) -> Arc<[StructureProcessor]> {
-    static CACHE: LazyLock<dashmap::DashMap<String, Arc<[StructureProcessor]>>> =
-        LazyLock::new(dashmap::DashMap::new);
+    static CACHE: LazyLock<ShardMap<String, Arc<[StructureProcessor]>>> =
+        LazyLock::new(ShardMap::new);
 
     let name_key = name.strip_prefix("minecraft:").unwrap_or(name);
 

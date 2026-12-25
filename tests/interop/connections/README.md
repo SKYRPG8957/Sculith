@@ -31,7 +31,8 @@ and the optimized Wasm fixture through `--plugin`.
 restores it. The plugin and the server run separate copies of the engine, so
 each launch also checks state that both of them use. The plugin replaces the
 listener list while the server reads it, takes entity and item stack IDs, puts
-an entity of the server in a team and stops the server:
+an entity of the server in a team, makes the server wait for a chunk and stops
+the server:
 
 ```sh
 python3 tests/interop/native_world.py target/debug/sculith \

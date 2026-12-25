@@ -5,11 +5,11 @@ use std::{
     sync::{Arc, Mutex, PoisonError, TryLockError, Weak, atomic::Ordering::Relaxed},
 };
 
-use dashmap::try_result::TryResult;
 use rustc_hash::{FxHashMap, FxHashSet};
 use sculith_data::entity::EntityType;
 use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::{position::BlockPos, vector2::Vector2, vector3::Vector3};
+use sculith_util::shard_map::TryResult;
 use sculith_world::{
     chunk::{ChunkEntityData, io::Dirtiable},
     level::SyncEntityChunk,

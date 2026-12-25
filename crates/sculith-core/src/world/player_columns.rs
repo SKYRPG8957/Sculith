@@ -43,7 +43,7 @@ impl TrackerColumns {
     fn capture(world: &World, players: &Roster, generation: u64) -> Self {
         let roster: FxHashSet<_> = players.iter().map(Arc::as_ptr).collect();
         let mut arrows = FxHashSet::default();
-        let complete = world.entity_tracker.entity_map.iter().all(|entry| {
+        let complete = world.entity_tracker.entity_map.all(|_, entry| {
             // Only inspect built-in fields while the tracker shard is pinned.
             let actor = entry.entity.as_ref() as &dyn std::any::Any;
             if let Some(player) = actor.downcast_ref::<Player>() {

@@ -805,12 +805,10 @@ impl sculith::plugin::world::HostWorld for PluginHostState {
         world: Resource<World>,
     ) -> wasmtime::Result<Vec<Resource<WitChunk>>> {
         let world_provider = self.get(&world)?.clone();
-        let chunks: Vec<_> = world_provider
+        let chunks = world_provider
             .level
             .loaded_chunks
-            .iter()
-            .map(|entry| Arc::downgrade(entry.value()))
-            .collect();
+            .filter_map(|_, chunk| Some(Arc::downgrade(chunk)));
         let mut results = Vec::with_capacity(chunks.len());
         for weak_chunk in chunks {
             results.push(self.add((Arc::clone(&world_provider), weak_chunk))?);

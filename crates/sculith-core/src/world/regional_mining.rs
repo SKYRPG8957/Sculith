@@ -131,7 +131,7 @@ impl World {
             .level
             .loaded_chunks
             .try_get(&position.chunk_position())
-            .try_unwrap()?
+            .present()?
             .value()
             .clone();
         let commit = |tool: &mut ItemStack, loot| {

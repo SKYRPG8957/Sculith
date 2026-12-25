@@ -3,10 +3,10 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use dashmap::try_result::TryResult;
 use rustc_hash::FxHashMap;
 use sculith_data::{item::Item, item_stack::ItemStack, recipes::RecipeResultStruct};
 use sculith_util::math::{position::BlockPos, vector2::Vector2};
+use sculith_util::shard_map::TryResult;
 use sculith_world::chunk::io::Dirtiable;
 
 use crate::{

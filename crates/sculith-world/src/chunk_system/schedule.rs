@@ -13,11 +13,11 @@ use super::{
 };
 use crate::chunk::io::Dirtiable;
 use crate::level::{Level, LoadedChunkChange, SaveCompletion, SaveRequest, SyncChunk};
-use dashmap::DashMap;
 use rustc_hash::FxBuildHasher;
 use sculith_config::lighting::LightingEngineConfig;
 use sculith_nbt::NbtCompound;
 use sculith_util::math::vector2::Vector2;
+use sculith_util::shard_map::ShardMap;
 use slotmap::Key;
 use std::cmp::{Ordering, max};
 use std::collections::{BinaryHeap, HashMap, VecDeque};
@@ -145,7 +145,7 @@ pub struct GenerationSchedule {
     order: GenerationOrder,
     send_level: Arc<LevelChannel>,
 
-    public_chunk_map: Arc<DashMap<Vector2<i32>, SyncChunk, FxBuildHasher>>,
+    public_chunk_map: Arc<ShardMap<Vector2<i32>, SyncChunk, FxBuildHasher>>,
     loaded_chunk_changes: Arc<crossbeam::queue::SegQueue<LoadedChunkChange>>,
     chunk_map: HashMap<ChunkPos, ChunkHolder>,
     /// Only a change of ticket or dependency can make a holder need pruning.

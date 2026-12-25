@@ -34,7 +34,6 @@ sha2.workspace = true
 md5.workspace = true
 bitflags.workspace = true
 
-dashmap.workspace = true
 
 # Compression
 flate2.workspace = true

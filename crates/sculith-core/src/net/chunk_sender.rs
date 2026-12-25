@@ -21,6 +21,7 @@ use sculith_protocol::{
     ClientPacket, ConnectionState, MAX_PACKET_DATA_SIZE, MultiVersionJavaPacket,
 };
 use sculith_util::math::vector2::Vector2;
+use sculith_util::shard_map::ShardMap;
 use sculith_util::version::JavaMinecraftVersion;
 use sculith_world::chunk::ChunkData;
 use sculith_world::cylindrical_chunk_iterator::Cylindrical;
@@ -625,7 +626,7 @@ impl ChunkSender {
                 level
                     .loaded_chunks
                     .try_get(&pos)
-                    .try_unwrap()
+                    .present()
                     .map(|chunk| chunk.value().clone())
             },
         )
@@ -706,14 +707,14 @@ impl ChunkSender {
     #[must_use]
     pub fn encode_batch_shared(
         batch: &PreparedBatch,
-        cache: &dashmap::DashMap<Vector2<i32>, EncodedChunk>,
+        cache: &ShardMap<Vector2<i32>, EncodedChunk>,
     ) -> Vec<EncodedChunk> {
         Self::encode_current_batch_shared(batch, cache, || true).unwrap_or_default()
     }
 
     pub(crate) fn encode_current_batch_shared(
         batch: &PreparedBatch,
-        cache: &dashmap::DashMap<Vector2<i32>, EncodedChunk>,
+        cache: &ShardMap<Vector2<i32>, EncodedChunk>,
         current: impl Fn() -> bool + Sync,
     ) -> Option<Vec<EncodedChunk>> {
         if !current() {
@@ -1384,7 +1385,7 @@ mod tests {
                 true
             });
         };
-        let cache = dashmap::DashMap::new();
+        let cache = ShardMap::new();
         let mut local = FxHashMap::default();
         edit("before");
         let first = ChunkSender::encode_batch_shared(&batch, &cache);

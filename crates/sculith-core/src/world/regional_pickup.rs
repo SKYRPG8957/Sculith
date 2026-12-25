@@ -6,6 +6,7 @@ use rustc_hash::FxHashMap;
 use sculith_data::{Block, statistic::StatisticCategory};
 use sculith_inventory::Inventory;
 use sculith_util::math::{position::BlockPos, vector2::Vector2};
+use sculith_util::shard_map::TryResult;
 
 use crate::{
     entity::{EntityBase, experience_orb::ExperienceOrbEntity, item::ItemEntity, player::Player},
@@ -265,9 +266,7 @@ impl World {
         let bounds = source.bounding_box.load();
         let area = bounds.expand(1.0, 0.5, 1.0);
         let chunk = source.chunk_pos.load();
-        let dashmap::try_result::TryResult::Present(_loaded) =
-            self.level.loaded_chunks.try_get(&chunk)
-        else {
+        let TryResult::Present(_loaded) = self.level.loaded_chunks.try_get(&chunk) else {
             return None;
         };
         self.entity_index.try_with_pickup_contact(

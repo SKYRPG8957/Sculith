@@ -444,11 +444,7 @@ impl World {
         if let Some(layout) = tracker
             .tick_regions
             .refresh_active_layout(&active_snapshot, || {
-                self.level
-                    .chunks_with_scheduled_ticks
-                    .iter()
-                    .map(|pos| *pos)
-                    .collect()
+                self.level.chunks_with_scheduled_ticks.keys()
             })
         {
             self.publish_region_layout(&layout, false);

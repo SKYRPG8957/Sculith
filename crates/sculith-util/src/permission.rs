@@ -1,6 +1,7 @@
-use dashmap::DashMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::HashMap;
+
+use crate::shard_map::{Ref, ShardMap};
 
 const RENAMED_COMMAND_PERMISSIONS: [(&str, &str); 4] = [
     ("sculith:command.sculith", "pumpkin:command.pumpkin"),
@@ -71,7 +72,7 @@ impl Permission {
 #[derive(Default)]
 pub struct PermissionRegistry {
     /// All registered permissions.
-    permissions: DashMap<String, Permission>,
+    permissions: ShardMap<String, Permission>,
 }
 
 impl PermissionRegistry {
@@ -82,7 +83,7 @@ impl PermissionRegistry {
     #[must_use]
     pub fn new() -> Self {
         Self {
-            permissions: DashMap::new(),
+            permissions: ShardMap::new(),
         }
     }
 
@@ -139,10 +140,7 @@ impl PermissionRegistry {
     /// # Returns
     /// `Some(Ref<'_, String, Permission>)` if the node exists, or `None` otherwise.
     #[must_use]
-    pub fn get_permission(
-        &self,
-        node: &str,
-    ) -> Option<dashmap::mapref::one::Ref<'_, String, Permission>> {
+    pub fn get_permission(&self, node: &str) -> Option<Ref<'_, String, Permission>> {
         self.permissions.get(self.registered_node(node))
     }
 
@@ -150,9 +148,7 @@ impl PermissionRegistry {
     #[must_use]
     pub fn get_permissions(&self) -> Vec<Permission> {
         self.permissions
-            .iter()
-            .map(|entry| entry.value().clone())
-            .collect()
+            .filter_map(|_, permission| Some(permission.clone()))
     }
 
     /// Overrides the default behaviour of an already-registered permission.
@@ -254,7 +250,7 @@ pub struct PermissionManager {
     /// Global registry of permissions.
     pub registry: PermissionRegistry,
     /// Player permission attachments keyed by player UUID.
-    pub attachments: DashMap<uuid::Uuid, DashMap<String, bool>>,
+    pub attachments: ShardMap<uuid::Uuid, ShardMap<String, bool>>,
 }
 
 impl PermissionManager {
@@ -263,7 +259,7 @@ impl PermissionManager {
     pub fn new() -> Self {
         Self {
             registry: PermissionRegistry::new(),
-            attachments: DashMap::new(),
+            attachments: ShardMap::new(),
         }
     }
 
@@ -272,7 +268,7 @@ impl PermissionManager {
     pub fn with_registry(registry: PermissionRegistry) -> Self {
         Self {
             registry,
-            attachments: DashMap::new(),
+            attachments: ShardMap::new(),
         }
     }
 
@@ -288,10 +284,7 @@ impl PermissionManager {
 
     /// Retrieves a permission node by its name from the registry.
     #[must_use]
-    pub fn get_permission(
-        &self,
-        node: &str,
-    ) -> Option<dashmap::mapref::one::Ref<'_, String, Permission>> {
+    pub fn get_permission(&self, node: &str) -> Option<Ref<'_, String, Permission>> {
         self.registry.get_permission(node)
     }
 
@@ -356,8 +349,8 @@ impl PermissionManager {
     #[must_use]
     pub fn get_player_permissions(&self, player_id: &uuid::Uuid) -> Option<HashMap<String, bool>> {
         self.attachments.get(player_id).map(|p| {
-            p.iter()
-                .map(|item| (item.key().clone(), *item.value()))
+            p.filter_map(|node, value| Some((node.clone(), *value)))
+                .into_iter()
                 .collect()
         })
     }
@@ -422,16 +415,20 @@ impl PermissionManager {
             })
     }
 
-    fn inherited_permission(&self, attachment: &DashMap<String, bool>, node: &str) -> Option<bool> {
-        attachment.iter().find_map(|item| {
-            let permission = self.registry.get_permission(item.key())?;
+    fn inherited_permission(
+        &self,
+        attachment: &ShardMap<String, bool>,
+        node: &str,
+    ) -> Option<bool> {
+        attachment.find_map(|parent, value| {
+            let permission = self.registry.get_permission(parent)?;
             let child = permission.children.get(node)?;
-            Some(*item.value() && *child)
+            Some(*value && *child)
         })
     }
 }
 
-fn parent_permission(attachment: &DashMap<String, bool>, node: &str) -> Option<bool> {
+fn parent_permission(attachment: &ShardMap<String, bool>, node: &str) -> Option<bool> {
     let (namespace, key) = node.split_once(':')?;
     if key.contains(':') {
         return None;

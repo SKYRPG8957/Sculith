@@ -10,6 +10,10 @@ use sculith_command::{
 };
 use sculith_data::item_stack::ITEM_STACK_ID_GEN;
 use sculith_util::{host_static::HostBinding, translation::TRANSLATIONS};
+use sculith_world::generation::structure::{
+    structures::jigsaw::DYNAMIC_POOLS,
+    template::{self, processor::DYNAMIC_PROCESSORS},
+};
 
 use crate::{
     SERVER_EXIT_CODE, SERVER_IS_STOPPING, SHOULD_STOP, STOP_INTERRUPT,
@@ -18,7 +22,10 @@ use crate::{
         CURRENT_ID,
         player::{respawn::RESPAWN_PITCHES, world_transfer::ON_SIMULATION_THREAD},
     },
-    net::{bedrock::rejoin_respawn, lifecycle::VIEWER_CHANGES},
+    net::{
+        bedrock::{chunk_delivery::TERRAIN_LOADS, rejoin_respawn},
+        lifecycle::VIEWER_CHANGES,
+    },
     plugin::{
         PLUGIN_API_VERSION,
         loader::{PluginLoadFuture, PluginUnloadFuture},
@@ -49,6 +56,7 @@ static HOST_STATE: HostState = &[
     &ON_SIMULATION_THREAD,
     &VIEWER_CHANGES,
     &rejoin_respawn::PENDING,
+    &TERRAIN_LOADS,
     &RUNNING_SERVERS,
     &LIVE_SCOREBOARD_TEAMS,
     &holder_completions::SUBSCRIPTIONS,
@@ -56,6 +64,9 @@ static HOST_STATE: HostState = &[
     &NEXT_DETACHED_NODE_ID,
     &DYNAMIC_DAMAGE_TYPE_RESOLVER,
     &DYNAMIC_DAMAGE_TYPE_NAMES,
+    &DYNAMIC_POOLS,
+    &DYNAMIC_PROCESSORS,
+    &template::GLOBAL_CACHE,
     &TRANSLATIONS,
 ];
 

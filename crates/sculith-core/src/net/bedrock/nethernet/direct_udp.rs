@@ -2,7 +2,7 @@
 //! ICE probing, oversized datagrams and backpressure.
 use super::ice_socket::IceSocket;
 use bytes::Bytes;
-use dashmap::DashMap;
+use sculith_util::shard_map::ShardMap;
 use std::{
     future::Future,
     io::{self, IoSliceMut},
@@ -25,8 +25,8 @@ use webrtc::runtime::{
 pub(super) struct DirectUdp {
     public: IceSocket,
     relay: SocketAddr,
-    targets: Arc<DashMap<SocketAddr, SocketAddr>>,
-    inputs: Arc<DashMap<SocketAddr, mpsc::Sender<Bytes>>>,
+    targets: Arc<ShardMap<SocketAddr, SocketAddr>>,
+    inputs: Arc<ShardMap<SocketAddr, mpsc::Sender<Bytes>>>,
 }
 
 impl DirectUdp {

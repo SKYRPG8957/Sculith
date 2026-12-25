@@ -197,24 +197,23 @@ impl Survey {
 
     fn sample_loaded(&mut self, level: &Level, keep: &HashSet<Grid>, views: &HashSet<View>) {
         // Only sample chunks the game already loaded. Never acquire a ticket for LOD.
-        let mut dirty = Vec::new();
-        for entry in level.loaded_chunks.iter() {
-            let (x, z) = (entry.key().x, entry.key().y);
+        let mut dirty = level.loaded_chunks.filter_map(|pos, chunk| {
+            let (x, z) = (pos.x, pos.y);
             if !keep.contains(&(x.div_euclid(32), z.div_euclid(32))) {
-                continue;
+                return None;
             }
-            let chunk = entry.value();
             let rev = chunk.section.terrain_revision().0;
             let old = self.live.get(&(x, z));
-            if old.is_none_or(|(c, r, _)| *r != rev || c.as_ptr() != Arc::as_ptr(chunk)) {
-                let distance = views
-                    .iter()
-                    .map(|v| (x - v.center.0).abs().max((z - v.center.1).abs()))
-                    .min()
-                    .unwrap_or_default();
-                dirty.push((old.is_none(), distance, (x, z)));
-            }
-        }
+            old.is_none_or(|(c, r, _)| *r != rev || c.as_ptr() != Arc::as_ptr(chunk))
+                .then(|| {
+                    let distance = views
+                        .iter()
+                        .map(|v| (x - v.center.0).abs().max((z - v.center.1).abs()))
+                        .min()
+                        .unwrap_or_default();
+                    (old.is_none(), distance, (x, z))
+                })
+        });
         if dirty.len() > 12 {
             dirty.select_nth_unstable(12);
             dirty.truncate(12);
