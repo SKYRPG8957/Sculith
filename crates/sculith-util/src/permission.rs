@@ -117,6 +117,17 @@ impl PermissionRegistry {
         Ok(())
     }
 
+    /// Removes every permission in a namespace, so that it can be registered again.
+    ///
+    /// # Parameters
+    /// - `namespace`: The part of the permission nodes before the `:`.
+    pub fn unregister_namespace(&self, namespace: &str) {
+        self.permissions.retain(|node, _| {
+            node.strip_prefix(namespace)
+                .is_none_or(|rest| !rest.starts_with(':'))
+        });
+    }
+
     /// Registers a new permission in the registry and expects it to be registered.
     ///
     /// # Panics
@@ -577,6 +588,26 @@ mod tests {
         manager.set_permission(player, "sculith:command.*", true);
         assert!(manager.has_permission(&player, "pumpkin:command.tps", PermissionLvl::Zero));
         Ok(())
+    }
+
+    #[test]
+    fn an_unregistered_namespace_can_be_registered_again() -> Result<(), String> {
+        let registry = PermissionRegistry::new();
+        let register =
+            |node| registry.register_permission(Permission::new(node, "", PermissionDefault::Deny));
+        let others = ["example-two:play", "minecraft:command.example"];
+        for node in ["example:play", "example:admin.reset"]
+            .iter()
+            .chain(&others)
+        {
+            register(node)?;
+        }
+        assert!(register("example:play").is_err());
+
+        registry.unregister_namespace("example");
+        assert_eq!(registry.get_permissions().len(), others.len());
+        assert!(others.iter().all(|node| registry.has_permission(node)));
+        register("example:play")
     }
 
     #[test]
