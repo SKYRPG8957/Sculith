@@ -5,10 +5,10 @@ use std::{
     sync::{Arc, atomic::Ordering::Relaxed},
 };
 
-use arc_swap::ArcSwap;
 use rustc_hash::FxHashSet;
 use sculith_config::world::LevelConfig;
 use sculith_data::{dimension::Dimension, game_rules::GameRuleRegistry};
+use sculith_util::arc_cell::ArcCell;
 use sculith_util::{Difficulty, world_seed::Seed};
 use sculith_world::{
     level::LevelFolder,
@@ -102,7 +102,7 @@ impl Server {
         &self,
         root: &Path,
         initialize_spawn_rules: bool,
-    ) -> Result<Arc<ArcSwap<LevelData>>, WorldInfoError> {
+    ) -> Result<Arc<ArcCell<LevelData>>, WorldInfoError> {
         let mut info = match AnvilLevelInfo.read_world_info(root) {
             Ok(info) => info,
             Err(WorldInfoError::InfoNotFound) => {
@@ -155,7 +155,7 @@ impl Server {
         if initialize_spawn_rules {
             apply_spawn_settings(&mut info.game_rules, &self.advanced_config.world);
         }
-        Ok(Arc::new(ArcSwap::from_pointee(info)))
+        Ok(Arc::new(ArcCell::from_pointee(info)))
     }
 
     /// Saves one level metadata file per loaded world directory.

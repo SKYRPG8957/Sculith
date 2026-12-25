@@ -1,4 +1,3 @@
-use arc_swap::ArcSwap;
 use bytes::{BufMut, BytesMut};
 use hmac::{Hmac, KeyInit, Mac};
 use rand::RngExt;
@@ -7,6 +6,7 @@ use sculith_protocol::{
     Property, java::client::login::CLoginPluginRequest, java::server::login::SLoginPluginResponse,
     ser::NetworkReadExt,
 };
+use sculith_util::arc_cell::ArcCell;
 use sha2::Sha256;
 use std::sync::Arc;
 /// Proxy implementation for Velocity <https://papermc.io/software/velocity> by `PaperMC`
@@ -106,7 +106,7 @@ fn read_game_profile(read: impl Read) -> Result<GameProfile, VelocityError> {
     Ok(GameProfile {
         id,
         name: name.into_string(),
-        properties: ArcSwap::new(Arc::from(properties)),
+        properties: ArcCell::new(Arc::from(properties)),
         profile_actions: None,
     })
 }

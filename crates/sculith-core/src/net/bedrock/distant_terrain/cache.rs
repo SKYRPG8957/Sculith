@@ -3,7 +3,7 @@ use super::{
     region::Atlas,
     surface::{Surface, coarse},
 };
-use arc_swap::ArcSwap;
+use sculith_util::arc_cell::ArcCell;
 use std::{
     collections::HashMap,
     sync::Arc,
@@ -188,16 +188,16 @@ impl CachedTerrainSnapshot {
 }
 
 pub struct DistantTerrainCache {
-    worlds: ArcSwap<HashMap<Uuid, CachedTerrainSnapshot>>,
-    warm: ArcSwap<HashMap<Uuid, AtlasSnapshot>>,
+    worlds: ArcCell<HashMap<Uuid, CachedTerrainSnapshot>>,
+    warm: ArcCell<HashMap<Uuid, AtlasSnapshot>>,
     warmer: Arc<Semaphore>,
 }
 
 impl Default for DistantTerrainCache {
     fn default() -> Self {
         Self {
-            worlds: ArcSwap::default(),
-            warm: ArcSwap::default(),
+            worlds: ArcCell::default(),
+            warm: ArcCell::default(),
             warmer: Arc::new(Semaphore::new(1)),
         }
     }

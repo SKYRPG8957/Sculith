@@ -1,9 +1,9 @@
 use std::cell::{Cell as LocalCell, RefCell};
 use std::sync::{Arc, Mutex, RwLock, RwLockReadGuard, RwLockWriteGuard, Weak};
 
-use arc_swap::ArcSwap;
 use rustc_hash::{FxHashMap, FxHashSet};
 use sculith_data::entity::EntityType;
+use sculith_util::arc_cell::ArcCell;
 use sculith_util::math::boundingbox::BoundingBox;
 use uuid::Uuid;
 
@@ -648,7 +648,7 @@ impl EntityIndex {
     /// generation even when a world query has not refreshed this index yet.
     fn try_read_current<'index, T, R>(
         lock: &'index RwLock<T>,
-        source: &ArcSwap<R>,
+        source: &ArcCell<R>,
         matches: impl Fn(&T, &Arc<R>) -> bool,
         rebuild: impl FnOnce(&mut T, &Arc<R>),
     ) -> Option<(Arc<R>, RwLockReadGuard<'index, T>)> {
@@ -764,7 +764,7 @@ impl EntityIndex {
 
     pub(super) fn try_has_game_event_listener(
         &self,
-        source: &ArcSwap<Registry>,
+        source: &ArcCell<Registry>,
         area: &BoundingBox,
     ) -> Option<bool> {
         if source.load().is_empty() {

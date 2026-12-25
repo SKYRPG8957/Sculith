@@ -90,7 +90,7 @@ async fn java_logout_releases_player() -> Result<(), Box<dyn std::error::Error>>
     let profile = GameProfile {
         id: Uuid::new_v4(),
         name: "LogoutJava".into(),
-        properties: arc_swap::ArcSwap::default(),
+        properties: sculith_util::arc_cell::ArcCell::default(),
         profile_actions: None,
     };
     let config = PlayerConfig::default();

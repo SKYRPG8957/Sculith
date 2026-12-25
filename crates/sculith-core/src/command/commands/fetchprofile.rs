@@ -189,7 +189,7 @@ async fn fetch_profile_by_name_helper(server: &Server, name: &str) -> Option<Gam
         return Some(full_profile.unwrap_or_else(|| GameProfile {
             id: uuid,
             name: resolved_name,
-            properties: arc_swap::ArcSwap::new(Arc::new(vec![])),
+            properties: sculith_util::arc_cell::ArcCell::new(Arc::new(vec![])),
             profile_actions: None,
         }));
     }
@@ -198,7 +198,7 @@ async fn fetch_profile_by_name_helper(server: &Server, name: &str) -> Option<Gam
         return Some(GameProfile {
             id: entry.uuid,
             name: entry.name,
-            properties: arc_swap::ArcSwap::new(Arc::new(vec![])),
+            properties: sculith_util::arc_cell::ArcCell::new(Arc::new(vec![])),
             profile_actions: None,
         });
     }
@@ -209,7 +209,7 @@ async fn fetch_profile_by_name_helper(server: &Server, name: &str) -> Option<Gam
         let profile = GameProfile {
             id: uuid,
             name: name.to_string(),
-            properties: arc_swap::ArcSwap::new(Arc::new(vec![])),
+            properties: sculith_util::arc_cell::ArcCell::new(Arc::new(vec![])),
             profile_actions: None,
         };
         server
@@ -252,7 +252,7 @@ async fn fetch_profile_by_id_helper(server: &Server, id: Uuid) -> Option<GamePro
         return Some(GameProfile {
             id: entry.uuid,
             name: entry.name,
-            properties: arc_swap::ArcSwap::new(Arc::new(vec![])),
+            properties: sculith_util::arc_cell::ArcCell::new(Arc::new(vec![])),
             profile_actions: None,
         });
     }

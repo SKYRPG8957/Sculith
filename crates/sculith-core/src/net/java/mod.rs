@@ -72,8 +72,8 @@ pub use chunk_data::{CChunkData, ChunkLightExt};
 use outgoing::{DISCONNECT_FLUSH_TIMEOUT, OutgoingPacket, run_outgoing_packet_writer};
 pub use versions::JavaVersions;
 
-use arc_swap::ArcSwap;
 use pending::PendingConnection;
+use sculith_util::arc_cell::ArcCell;
 
 use crate::entity::player::Player;
 use crate::net::ConnectionClose;
@@ -178,18 +178,18 @@ pub struct JavaClient {
     pub version: AtomicCell<JavaMinecraftVersion>,
     /// The client's game profile information. Direct field (lock-free).
     pub gameprofile: GameProfile,
-    /// The client's configuration settings. Lock-free `ArcSwap`.
-    pub config: ArcSwap<PlayerConfig>,
+    /// The client's configuration settings. Lock-free `ArcCell`.
+    pub config: ArcCell<PlayerConfig>,
     /// The Address used to connect to the Server, Sent in the Handshake. Direct field.
     pub server_address: String,
     /// The current connection state of the client (e.g., Handshaking, Status, Play).
     pub connection_state: AtomicCell<ConnectionState>,
     /// The client's IP address. Direct field (lock-free).
     pub address: SocketAddr,
-    /// The client's brand or modpack information. Lock-free `ArcSwap`.
-    pub brand: ArcSwap<Option<String>>,
-    /// Associated player reference. Lock-free `ArcSwap`.
-    pub player: ArcSwap<Option<Arc<Player>>>,
+    /// The client's brand or modpack information. Lock-free `ArcCell`.
+    pub brand: ArcCell<Option<String>>,
+    /// Associated player reference. Lock-free `ArcCell`.
+    pub player: ArcCell<Option<Arc<Player>>>,
     /// A collection of tasks associated with this client. The tasks await completion when removing the client.
     tasks: TaskTracker,
     rt_handle: tokio::runtime::Handle,
@@ -242,7 +242,7 @@ impl JavaClient {
         Self {
             id: pending.id,
             gameprofile,
-            config: ArcSwap::from_pointee(config),
+            config: ArcCell::from_pointee(config),
             server_address: pending.server_address,
             address: pending.address,
             connection_state: pending.connection_state,
@@ -255,8 +255,8 @@ impl JavaClient {
             version: pending.version,
             network_writer: std::sync::Mutex::new(Some(pending.network_writer)),
             network_reader: std::sync::Mutex::new(Some(pending.network_reader)),
-            brand: ArcSwap::from_pointee(pending.brand),
-            player: ArcSwap::from_pointee(None),
+            brand: ArcCell::from_pointee(pending.brand),
+            player: ArcCell::from_pointee(None),
             wait_for_keep_alive: AtomicBool::new(false),
             received_movement_this_tick: AtomicBool::new(false),
             keep_alive_id: AtomicCell::new(0),
@@ -1648,7 +1648,7 @@ mod tests {
         let profile = GameProfile {
             id: uuid::Uuid::new_v4(),
             name: format!("Viewer{id}"),
-            properties: ArcSwap::default(),
+            properties: ArcCell::default(),
             profile_actions: None,
         };
         let config = PlayerConfig::default();
@@ -1993,7 +1993,7 @@ mod tests {
             let profile = GameProfile {
                 id: uuid::Uuid::new_v4(),
                 name: format!("Clock{id}"),
-                properties: ArcSwap::default(),
+                properties: ArcCell::default(),
                 profile_actions: None,
             };
             let config = PlayerConfig::default();

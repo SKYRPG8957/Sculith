@@ -123,9 +123,9 @@ use crate::{
         ticking_area_completions,
     },
 };
-use arc_swap::{ArcSwap, ArcSwapOption};
 use sculith_protocol::{bedrock::server::login::ClientData, codec::var_uint::VarUInt};
 use sculith_util::PermissionLvl;
+use sculith_util::arc_cell::ArcCell;
 use sculith_util::math::vector2::Vector2;
 use sculith_util::version::BedrockMinecraftVersion;
 #[cfg(test)]
@@ -580,10 +580,10 @@ pub struct BedrockClient {
     session: Arc<NetherNetSession>,
     /// The client's IP address.
     pub address: SocketAddr,
-    pub player: ArcSwap<Option<Arc<Player>>>,
+    pub player: ArcCell<Option<Arc<Player>>>,
     pub protocol_version: AtomicU32,
     pub version: AtomicCell<BedrockMinecraftVersion>,
-    pub client_data: ArcSwap<Option<Arc<ClientData>>>,
+    pub client_data: ArcCell<Option<Arc<ClientData>>>,
     server: std::sync::Weak<Server>,
     /// All Bedrock clients
     /// This list is used to remove the client if the connection gets closed
@@ -630,7 +630,7 @@ pub struct BedrockClient {
     last_food_rejection_tick: AtomicCell<Option<i32>>,
     pub client_cache_supported: AtomicBool,
     pub blob_cache: std::sync::Mutex<blob_cache::BlobCache>,
-    shared_pack: ArcSwapOption<crate::resource_pack::SharedPack>,
+    shared_pack: ArcCell<Option<Arc<crate::resource_pack::SharedPack>>>,
     pub streaming_packs: std::sync::Mutex<HashMap<String, BedrockStreamingPack>>,
     initial_spawn_started: AtomicBool,
     /// Stops producers and wakes the writer to drain its FIFO.
@@ -667,11 +667,11 @@ impl BedrockClient {
         Self {
             id,
             session,
-            player: ArcSwap::new(Arc::new(None)),
+            player: ArcCell::new(Arc::new(None)),
             address,
             protocol_version: AtomicU32::new(0),
             version: AtomicCell::new(BedrockMinecraftVersion::Unknown),
-            client_data: ArcSwap::new(Arc::new(None)),
+            client_data: ArcCell::new(Arc::new(None)),
             server,
             be_clients,
             network_writer: Arc::new(RwLock::new(BedrockBatchEncoder::new())),
@@ -698,7 +698,7 @@ impl BedrockClient {
             last_food_rejection_tick: AtomicCell::new(None),
             client_cache_supported: AtomicBool::new(false),
             blob_cache: std::sync::Mutex::new(blob_cache::BlobCache::new()),
-            shared_pack: ArcSwapOption::empty(),
+            shared_pack: ArcCell::default(),
             streaming_packs: std::sync::Mutex::new(HashMap::new()),
             initial_spawn_started: AtomicBool::new(false),
             closing: CloseSignal::default(),
@@ -869,7 +869,7 @@ impl BedrockClient {
             if let [(id, body)] = frames.as_slice()
                 && i32::from(*id) == sculith_data::bedrock_packet::RESOURCE_PACK_CHUNK_DATA
                 && body.len() <= crate::resource_pack::BEDROCK_PACK_CHUNK_SIZE as usize + 512
-                && let Some(pack) = self.shared_pack.load_full()
+                && let Some(pack) = self.shared_pack.load().as_ref().clone()
             {
                 let encoded = pack
                     .chunk_frame(writer, body)

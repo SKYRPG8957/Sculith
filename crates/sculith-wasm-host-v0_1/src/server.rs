@@ -172,7 +172,7 @@ impl sculith::plugin::server::HostServer for PluginHostState {
 
         Ok(server
             .worlds
-            .load()
+            .load_full()
             .iter()
             .map(|world| {
                 self.add(world.clone())
@@ -193,7 +193,7 @@ impl sculith::plugin::server::HostServer for PluginHostState {
 
         Ok(server
             .worlds
-            .load()
+            .load_full()
             .iter()
             .find(|world| world.get_world_name() == name || world.dimension.minecraft_name == name)
             .map(|world| {

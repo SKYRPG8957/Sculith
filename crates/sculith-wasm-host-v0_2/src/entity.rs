@@ -251,7 +251,7 @@ impl HostEntity for PluginHostState {
         entity: Resource<Entity>,
     ) -> wasmtime::Result<Option<Resource<TextComponent>>> {
         let entity = self.get(&entity)?;
-        let name = entity.get_entity().custom_name.load();
+        let name = entity.get_entity().custom_name.load_full();
         if let Some(name) = name.as_ref() {
             Ok(Some(self.add(name.clone()).map_err(|_| {
                 wasmtime::Error::msg("failed to add text component resource")

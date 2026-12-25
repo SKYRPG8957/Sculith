@@ -7,7 +7,7 @@ pub use crate::net::bedrock::distant_terrain::{
     CachedTerrainDetail, CachedTerrainMaterial, CachedTerrainSnapshot, CachedTerrainSurface,
     TerrainWarmError,
 };
-use crossbeam::channel::Receiver;
+use crossbeam::{channel::Receiver, utils::CachePadded};
 use dashmap::DashMap;
 use rayon::prelude::*;
 use sculith_data::chunk::Biome;
@@ -109,7 +109,6 @@ use crate::{
     server::{Server, TickDeadline, player_commands::PlayerCommands},
 };
 use active_chunks::{ActiveChunkTracker, ActivePlayerArea};
-use arc_swap::ArcSwap;
 use border::Worldborder;
 use bytes::BufMut;
 pub use explosion::{
@@ -191,6 +190,7 @@ use sculith_protocol::{
         CBlockEvent, CParticle, CRemoveMobEffect, CSetEquipment, CUpdateMobEffect,
     },
 };
+use sculith_util::arc_cell::ArcCell;
 use sculith_util::resource_location::ResourceLocation;
 use sculith_util::text::{TextComponent, color::NamedColor};
 use sculith_util::version::JavaMinecraftVersion;
@@ -300,12 +300,14 @@ pub struct World {
     pub uuid: Uuid,
     /// The underlying level, responsible for chunk management and terrain generation.
     pub level: Arc<Level>,
-    pub level_info: Arc<ArcSwap<LevelData>>,
+    pub level_info: Arc<ArcCell<LevelData>>,
     /// A map of active players within the world, keyed by their unique UUID.
-    pub players: ArcSwap<Vec<Arc<Player>>>,
+    // Loading a cell writes to it. Tick threads read these lists all the time, so keep them off
+    // the cache lines of the fields around them.
+    pub players: CachePadded<ArcCell<Vec<Arc<Player>>>>,
     /// A map of active entities within the world, keyed by their unique UUID.
     /// This does not include players.
-    pub entities: ArcSwap<Vec<Arc<dyn EntityBase>>>,
+    pub entities: CachePadded<ArcCell<Vec<Arc<dyn EntityBase>>>>,
     pub(crate) entity_index: Arc<EntityIndex>,
     island_schedule: std::sync::Mutex<entity_islands::Schedule>,
     /// The world's scoreboard, used for tracking scores, objectives, and display information.
@@ -338,14 +340,14 @@ pub struct World {
     pub raids: std::sync::Mutex<raid::Raids>,
     /// End Dragon fight manager (only present in `THE_END` dimension).
     pub dragon_fight: Option<std::sync::Mutex<dragon_fight::DragonFight>>,
-    pub spawn_state: ArcSwap<SpawnState>,
+    pub spawn_state: ArcCell<SpawnState>,
     natural_spawn_chunk_cache: std::sync::Mutex<NaturalSpawnChunkCache>,
     pub active_chunks: RwLock<Arc<FxHashSet<Vector2<i32>>>>,
     pub(crate) navigation_change_sequence: std::sync::atomic::AtomicU64,
     /// Entities spawned by ticking entities, with their sequential order.
     tick_spawns: std::sync::Mutex<Vec<(u64, i32)>>,
     active_chunk_tracker: std::sync::Mutex<ActiveChunkTracker>,
-    pub(crate) region_layout: ArcSwap<RegionLayout>,
+    pub(crate) region_layout: CachePadded<ArcCell<RegionLayout>>,
     pub(crate) movement_wake: regional_input::MovementWake,
     /// Allows independent region work while keeping level shutdown exclusive.
     pub(crate) region_activity: Arc<tokio::sync::RwLock<()>>,
@@ -354,7 +356,7 @@ pub struct World {
     regional_actors: RwLock<Arc<RegionalActors>>,
     pub forced_chunks: std::sync::Mutex<FxHashSet<Vector2<i32>>>,
     pub(crate) ticking_areas: Arc<ticking_areas::TickingAreas>,
-    persistent_columns: ArcSwap<FxHashSet<Vector2<i32>>>,
+    persistent_columns: ArcCell<FxHashSet<Vector2<i32>>>,
     /// Temporary references held by running game tests.
     pub(crate) game_test_chunk_forces: std::sync::Mutex<FxHashMap<Vector2<i32>, usize>>,
     /// Block entities indexed by chunk, so ticking only visits the currently
@@ -519,7 +521,7 @@ impl World {
     #[must_use]
     pub fn load(
         level: Arc<Level>,
-        level_info: Arc<ArcSwap<LevelData>>,
+        level_info: Arc<ArcCell<LevelData>>,
         dimension: Dimension,
         block_registry: Arc<BlockRegistry>,
         server: Weak<Server>,
@@ -537,7 +539,7 @@ impl World {
 
     pub(crate) fn load_with_scoreboard(
         level: Arc<Level>,
-        level_info: Arc<ArcSwap<LevelData>>,
+        level_info: Arc<ArcCell<LevelData>>,
         dimension: Dimension,
         block_registry: Arc<BlockRegistry>,
         server: Weak<Server>,
@@ -584,8 +586,8 @@ impl World {
             uuid: Uuid::new_v4(),
             level,
             level_info,
-            players: ArcSwap::new(Arc::new(Vec::new())),
-            entities: ArcSwap::new(Arc::new(Vec::new())),
+            players: CachePadded::default(),
+            entities: CachePadded::default(),
             entity_index: Arc::default(),
             island_schedule: std::sync::Mutex::default(),
             scoreboard: std::sync::Mutex::new(scoreboard),
@@ -614,13 +616,13 @@ impl World {
             village_siege: village_siege::VillageSiege::default(),
             raids: std::sync::Mutex::new(raid::Raids::default()),
             dragon_fight,
-            spawn_state: ArcSwap::new(Arc::new(SpawnState::empty())),
+            spawn_state: ArcCell::new(Arc::new(SpawnState::empty())),
             natural_spawn_chunk_cache: std::sync::Mutex::new(NaturalSpawnChunkCache::default()),
             active_chunks: RwLock::new(Arc::default()),
             navigation_change_sequence: std::sync::atomic::AtomicU64::new(0),
             tick_spawns: std::sync::Mutex::new(Vec::new()),
             active_chunk_tracker: std::sync::Mutex::new(ActiveChunkTracker::default()),
-            region_layout: ArcSwap::from_pointee(RegionLayout::default()),
+            region_layout: CachePadded::default(),
             movement_wake: regional_input::MovementWake::default(),
             region_activity: Arc::default(),
             entity_chunk_changes: entity_chunks::EntityChunkChanges::default(),
@@ -628,7 +630,7 @@ impl World {
             regional_actors: RwLock::default(),
             forced_chunks: std::sync::Mutex::new(FxHashSet::default()),
             ticking_areas,
-            persistent_columns: ArcSwap::from_pointee(FxHashSet::default()),
+            persistent_columns: ArcCell::from_pointee(FxHashSet::default()),
             game_test_chunk_forces: std::sync::Mutex::new(FxHashMap::default()),
             server,
             block_entities: DashMap::new(),

@@ -1,7 +1,7 @@
-use arc_swap::ArcSwap;
 use futures::future::join_all;
 use loader::{LoaderError, PluginLoader, native::NativePluginLoader};
 use notify::{EventKind, RecursiveMode, Watcher, event::ModifyKind};
+use sculith_util::arc_cell::ArcCell;
 use std::{
     any::Any,
     collections::{HashMap, HashSet},
@@ -39,7 +39,7 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Bump this whenever the public plugin API or any shared type layout changes in a way
 /// that makes old binary plugins incompatible.
-pub const PLUGIN_API_VERSION: u32 = 64;
+pub const PLUGIN_API_VERSION: u32 = 65;
 
 const PLUGIN_DIR: &str = "./plugins";
 
@@ -190,7 +190,7 @@ pub enum PluginState {
 pub struct PluginManager {
     plugins: SyncRwLock<Vec<LoadedPlugin>>,
     loaders: RwLock<Vec<Arc<dyn PluginLoader>>>,
-    pub handlers: Arc<ArcSwap<HandlerMap>>,
+    pub handlers: Arc<ArcCell<HandlerMap>>,
     pub java_versions: Arc<JavaVersions>,
     pub bedrock_versions: Arc<BedrockVersions>,
     unloaded_files: RwLock<HashSet<PathBuf>>,
@@ -259,7 +259,7 @@ impl PluginManager {
         Self {
             plugins: SyncRwLock::new(Vec::new()),
             loaders: RwLock::new(loaders),
-            handlers: Arc::new(ArcSwap::from_pointee(HashMap::new())),
+            handlers: Arc::new(ArcCell::from_pointee(HashMap::new())),
             java_versions: Arc::new(JavaVersions::new()),
             bedrock_versions: Arc::new(BedrockVersions::new()),
             unloaded_files: RwLock::new(HashSet::new()),

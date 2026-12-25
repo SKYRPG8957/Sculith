@@ -4330,7 +4330,7 @@ pub(super) mod tests {
             GameProfile {
                 id: login,
                 name: "RegionalInput".into(),
-                properties: arc_swap::ArcSwap::default(),
+                properties: sculith_util::arc_cell::ArcCell::default(),
                 profile_actions: None,
             },
             PlayerConfig::default(),
@@ -4550,7 +4550,7 @@ pub(super) mod tests {
         let profile = GameProfile {
             id: uuid::Uuid::new_v4(),
             name: "PlacementJava".into(),
-            properties: arc_swap::ArcSwap::default(),
+            properties: sculith_util::arc_cell::ArcCell::default(),
             profile_actions: None,
         };
         let java_client =
@@ -5271,7 +5271,7 @@ pub(super) mod tests {
             GameProfile {
                 id: uuid::Uuid::new_v4(),
                 name: "RegionalMover".into(),
-                properties: arc_swap::ArcSwap::default(),
+                properties: sculith_util::arc_cell::ArcCell::default(),
                 profile_actions: None,
             },
             PlayerConfig::default(),

@@ -3,7 +3,6 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use arc_swap::ArcSwap;
 use bytes::{BufMut, BytesMut};
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use sculith_config::networking::proxy::VineConfig;
@@ -11,6 +10,7 @@ use sculith_protocol::{
     Property, java::client::login::CLoginPluginRequest, java::server::login::SLoginPluginResponse,
     ser::NetworkReadExt,
 };
+use sculith_util::arc_cell::ArcCell;
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 use tracing::debug;
@@ -135,7 +135,7 @@ fn read_game_profile(read: impl Read) -> Result<GameProfile, VineError> {
     Ok(GameProfile {
         id,
         name: name.into_string(),
-        properties: ArcSwap::new(Arc::from(properties)),
+        properties: ArcCell::new(Arc::from(properties)),
         profile_actions: None,
     })
 }

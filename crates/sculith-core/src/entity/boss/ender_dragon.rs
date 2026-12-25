@@ -242,7 +242,7 @@ impl EnderDragonEntity {
         entity.no_physics.store(true, Ordering::Relaxed);
         let base_id = entity.entity_id;
         let dragon_uuid = entity.entity_uuid;
-        let world = entity.world.load();
+        let world = entity.world.load_full();
 
         let _ = Entity::reserve_ids(8);
 

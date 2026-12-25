@@ -215,7 +215,7 @@ impl CustomWasmGoal {
         let Some(entity) = current_mob_entity(mob) else {
             return;
         };
-        let world = entity.get_entity().world.load();
+        let world = entity.get_entity().world.load_full();
         let Some(server) = world.server.upgrade() else {
             return;
         };

@@ -371,7 +371,7 @@ mod tests {
             block_from_to::BlockFromToEvent, block_ignite::BlockIgniteEvent,
         },
     };
-    use sculith_util::text::TextComponent;
+    use sculith_util::{arc_cell::ArcCell, text::TextComponent};
 
     #[test]
     fn blocking_fluid_flow_keeps_native_block_after_guest_edits() -> wasmtime::Result<()> {
@@ -439,7 +439,7 @@ mod tests {
         let profile = GameProfile {
             id: uuid::Uuid::from_u128(u128::from(id)),
             name: name.to_owned(),
-            properties: Arc::new(Vec::new()).into(),
+            properties: ArcCell::default(),
             profile_actions: None,
         };
         let config = PlayerConfig::default();

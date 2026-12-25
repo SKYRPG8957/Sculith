@@ -22,13 +22,13 @@ use crate::{
     command::node::dispatcher::CommandDispatcher, entity::player::Player, world::World,
     world::map::MapManager,
 };
-use arc_swap::ArcSwap;
 use connection_cache::{CachedBranding, CachedStatus};
 use crossbeam::queue::SegQueue;
 use key_store::KeyStore;
 use sculith_config::world::WorldPreset;
 use sculith_config::{AdvancedConfiguration, BasicConfiguration, TelemetryConfig};
 use sculith_data::dimension::Dimension;
+use sculith_util::arc_cell::ArcCell;
 use sculith_util::permission::PermissionManager;
 use sculith_util::text::color::NamedColor;
 use sculith_world::generation::generator::GeneratorInit;
@@ -207,14 +207,14 @@ pub struct Server {
     /// Saves server branding information.
     branding: CachedBranding,
     /// Saves and dispatches commands to appropriate handlers.
-    pub command_dispatcher: ArcSwap<CommandDispatcher>,
+    pub command_dispatcher: ArcCell<CommandDispatcher>,
     pub(crate) tag_completions: tag_completions::TagCompletions,
     /// Block behaviour.
     pub block_registry: Arc<BlockRegistry>,
     /// Item behaviour.
     pub item_registry: Arc<ItemRegistry>,
     /// Manages multiple worlds within the server.
-    pub worlds: ArcSwap<Vec<Arc<World>>>,
+    pub worlds: ArcCell<Vec<Arc<World>>>,
     pub(crate) distant_terrain_cache: crate::net::bedrock::distant_terrain::DistantTerrainCache,
     /// All the dimensions that exist on the server.
     pub dimensions: Vec<Dimension>,
@@ -227,7 +227,7 @@ pub struct Server {
     map_id: AtomicI32,
     /// Mojang's public keys, used for chat session signing
     /// Pulled from Mojang API on startup
-    pub mojang_public_keys: ArcSwap<Vec<RsaPublicKey>>,
+    pub mojang_public_keys: ArcCell<Vec<RsaPublicKey>>,
     /// The server's custom bossbars
     pub bossbars: std::sync::Mutex<CustomBossbars>,
     /// Manages all maps on the server
@@ -285,7 +285,7 @@ pub struct Server {
     pub available_update: std::sync::OnceLock<crate::update_checker::GitHubRelease>,
 
     // world stuff which maybe should be put into a struct
-    pub level_info: Arc<ArcSwap<LevelData>>,
+    pub level_info: Arc<ArcCell<LevelData>>,
     world_info_writer: Arc<dyn WorldInfoWriter>,
     world_operations: SegQueue<WorldOperation>,
     world_openings: world_openings::WorldOpenings,
@@ -383,7 +383,7 @@ impl Server {
             crate::resource_pack::java::prepare_server(&mut advanced_config).await?;
         let permission_manager = Arc::new(PermissionManager::new());
         // First register the default commands. After that, plugins can put in their own.
-        let command_dispatcher = ArcSwap::from_pointee(default_dispatcher(
+        let command_dispatcher = ArcCell::from_pointee(default_dispatcher(
             &permission_manager,
             &advanced_config.commands,
         ));
@@ -534,7 +534,8 @@ impl Server {
         }
         world_metadata::apply_spawn_settings(&mut level_info.game_rules, &advanced_config.world);
 
-        let level_info = Arc::new(ArcSwap::new(Arc::new(level_info)));
+        let map_id = level_info.map_id;
+        let level_info = Arc::new(ArcCell::from_pointee(level_info));
 
         let listing = std::sync::Mutex::new(CachedStatus::new(
             &basic_config,
@@ -604,8 +605,8 @@ impl Server {
             creative_content: Default::default(),
             datapack_manager: Arc::new(crate::data::datapack::DatapackManager::new()),
             enchantment_manager: Arc::new(enchantment::EnchantmentManager::new()),
-            map_id: level_info.load().map_id.into(),
-            worlds: ArcSwap::from_pointee(vec![]),
+            map_id: map_id.into(),
+            worlds: ArcCell::from_pointee(vec![]),
             distant_terrain_cache:
                 crate::net::bedrock::distant_terrain::DistantTerrainCache::default(),
             dimensions,
@@ -646,7 +647,7 @@ impl Server {
             scheduled_functions: Arc::new(crate::server::scheduler::ScheduledFunctionQueue::new()),
             server_guid: rand::random(),
             player_idle_timeout: AtomicI32::new(0),
-            mojang_public_keys: ArcSwap::from_pointee(Vec::new()),
+            mojang_public_keys: ArcCell::from_pointee(Vec::new()),
             world_info_writer: Arc::new(AnvilLevelInfo),
             world_operations: SegQueue::new(),
             world_openings: world_openings::WorldOpenings::default(),
@@ -921,7 +922,7 @@ impl Server {
     fn open_world(
         self: &Arc<Self>,
         world_path: PathBuf,
-        level_info: Arc<ArcSwap<LevelData>>,
+        level_info: Arc<ArcCell<LevelData>>,
         dimension: Dimension,
         clock: WorldClockSnapshot,
         scoreboard: Scoreboard,
@@ -1657,7 +1658,7 @@ impl Server {
     }
 
     fn update_difficulty(
-        info: &ArcSwap<LevelData>,
+        info: &ArcCell<LevelData>,
         difficulty: Difficulty,
         force_update: bool,
     ) -> bool {
@@ -1672,7 +1673,7 @@ impl Server {
         force_update || !previous.difficulty_locked
     }
 
-    fn update_difficulty_lock(info: &ArcSwap<LevelData>, locked: bool) {
+    fn update_difficulty_lock(info: &ArcCell<LevelData>, locked: bool) {
         info.rcu(|current| {
             let mut updated = (**current).clone();
             updated.difficulty_locked = locked;

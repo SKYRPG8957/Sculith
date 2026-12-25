@@ -36,7 +36,6 @@ use crate::plugin::api::events::block::block_damage::BlockDamageEvent;
 use crate::plugin::api::events::enchantment::{EnchantItemEvent, PrepareItemEnchantEvent};
 use crate::world::scoreboard::{BedrockScoreboard, Scoreboard, bedrock_hud};
 use advancement::PlayerAdvancement;
-use arc_swap::ArcSwap;
 use crossbeam::atomic::AtomicCell;
 use crossbeam::channel::Receiver;
 use crossbeam::queue::SegQueue;
@@ -68,6 +67,7 @@ use sculith_protocol::bedrock::server::{
     text::{SText, TextPacketType},
 };
 use sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer;
+use sculith_util::arc_cell::ArcCell;
 use sculith_util::translation::Locale;
 use sculith_util::version::JavaMinecraftVersion;
 use sculith_world::chunk::ChunkData;
@@ -764,7 +764,7 @@ pub struct Player {
     /// The player's `EnderChest` inventory.
     pub ender_chest_inventory: Arc<EnderChestInventory>,
     /// The player's configuration settings. Changes when the player changes their settings.
-    pub config: ArcSwap<PlayerConfig>,
+    pub config: ArcCell<PlayerConfig>,
     forms: std::sync::Mutex<forms::FormSession>,
     /// The player's current gamemode (e.g., Survival, Creative, Adventure).
     pub gamemode: AtomicCell<GameMode>,
@@ -901,7 +901,7 @@ pub struct Player {
     /// Ticks spent gliding, vanilla `fallFlyTicks`
     pub fall_fly_ticks: AtomicI32,
     pub fishing_bobber: AtomicI32,
-    pub bedrock_skin: arc_swap::ArcSwap<sculith_protocol::bedrock::client::Skin>,
+    pub bedrock_skin: sculith_util::arc_cell::ArcCell<sculith_protocol::bedrock::client::Skin>,
     bedrock_roster: std::sync::Mutex<Option<(Arc<sculith_protocol::bedrock::client::Skin>, Bytes)>>,
     pub seen_credits: AtomicBool,
     pub warden_spawn_tracker: std::sync::Mutex<WardenSpawnTracker>,
@@ -1141,7 +1141,7 @@ impl Player {
         Self {
             living_entity,
             shoulders: Mutex::new(shoulders::Shoulders::default()),
-            config: ArcSwap::new(Arc::new(config)),
+            config: ArcCell::new(Arc::new(config)),
             forms: std::sync::Mutex::new(forms::FormSession::default()),
             advancements: Arc::new(Mutex::new(
                 server
@@ -1257,7 +1257,7 @@ impl Player {
             respawn_location: AtomicCell::new(None),
             hidden_players: Mutex::new(std::collections::HashSet::new()),
             fishing_bobber: AtomicI32::new(-1),
-            bedrock_skin: ArcSwap::new(Arc::new(bedrock_skin)),
+            bedrock_skin: ArcCell::new(Arc::new(bedrock_skin)),
             bedrock_roster: std::sync::Mutex::default(),
             seen_credits: AtomicBool::new(false),
             warden_spawn_tracker: std::sync::Mutex::new(WardenSpawnTracker::default()),
@@ -3691,7 +3691,7 @@ impl Player {
 
         self.breath_manager.tick_with_deadline(self, deadline);
 
-        let level_info = self.world().level_info.load();
+        let level_info = self.world().level_info.load_full();
         if level_info.difficulty == Difficulty::Peaceful {
             let tick_count = self.tick_counter.load(Ordering::Relaxed);
             let recovered_food = tick_count % 10 == 0 && {

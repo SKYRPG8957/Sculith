@@ -30,7 +30,7 @@ impl BedrockClient {
         {
             return;
         }
-        let shared = self.shared_pack.load_full();
+        let shared = self.shared_pack.load().as_ref().clone();
         if server.shared_resources.is_some() && shared.is_none() {
             return;
         }
@@ -84,7 +84,7 @@ impl BedrockClient {
                     {
                         return;
                     }
-                    self.shared_pack.store(None);
+                    self.shared_pack.store(Arc::default());
                     self.streaming_packs
                         .lock()
                         .unwrap_or_else(std::sync::PoisonError::into_inner)

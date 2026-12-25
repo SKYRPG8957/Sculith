@@ -93,7 +93,7 @@ impl BedrockClient {
         let profile = GameProfile {
             id: Uuid::parse_str(&player_data.uuid).map_err(|_| LoginError::InvalidUuid)?,
             name,
-            properties: ArcSwap::new(Arc::new(Vec::new())),
+            properties: ArcCell::new(Arc::new(Vec::new())),
             profile_actions: None,
         };
 
@@ -135,7 +135,7 @@ impl BedrockClient {
                 is_ray_tracing_capable: pack.rtx_enabled,
             })
             .collect();
-        self.shared_pack.store(shared);
+        self.shared_pack.store(Arc::new(shared));
 
         let packs_info = CResourcePacksInfo {
             resource_pack_required: br_config.force,

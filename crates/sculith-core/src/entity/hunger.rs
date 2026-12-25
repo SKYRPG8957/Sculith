@@ -42,7 +42,7 @@ impl HungerManager {
     }
 
     pub(super) fn tick_with_deadline(&self, player: &Player, deadline: Option<TickDeadline>) {
-        let level_info = player.world().level_info.load();
+        let level_info = player.world().level_info.load_full();
         let difficulty = level_info.difficulty;
         let natural_regen = level_info.game_rules.natural_health_regeneration;
         let client = player

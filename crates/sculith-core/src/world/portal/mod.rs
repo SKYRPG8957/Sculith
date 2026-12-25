@@ -157,7 +157,7 @@ impl PortalType {
                             }
                         }
 
-                        let info = dest_world.level_info.load();
+                        let info = dest_world.level_info.load_full();
                         Some(TeleportTransition {
                             new_world: dest_world,
                             position: Vector3::new(

@@ -13,7 +13,6 @@ use crate::{
         portal::{NetherPortal, PortalProcessor, PortalType, SourcePortalInfo},
     },
 };
-use arc_swap::ArcSwap;
 use bytes::{BufMut, Bytes};
 use crossbeam::atomic::AtomicCell;
 use living::LivingEntity;
@@ -53,6 +52,7 @@ use sculith_protocol::{
         CSpawnEntity, Metadata, MetadataSerializer,
     },
 };
+use sculith_util::arc_cell::ArcCell;
 use sculith_util::math::vector3::Axis;
 use sculith_util::math::{
     boundingbox::{BoundingBox, EntityDimensions},
@@ -1653,8 +1653,8 @@ pub struct Entity {
     /// The type of entity (e.g., player, zombie, item)
     pub entity_type: &'static EntityType,
     /// The world in which the entity exists.
-    /// Uses `ArcSwap` to allow atomic updates when changing dimensions.
-    pub world: ArcSwap<World>,
+    /// Uses `ArcCell` to allow atomic updates when changing dimensions.
+    pub world: ArcCell<World>,
     /// The entity's current position in the world
     pub pos: AtomicCell<Vector3<f64>>,
     /// The last known position of the entity.
@@ -1752,14 +1752,14 @@ pub struct Entity {
     /// Vanilla `tickCount`: ticks since the entity was created.
     pub tick_count: AtomicI32,
 
-    pub current_biome: ArcSwap<&'static Biome>,
+    pub current_biome: ArcCell<&'static Biome>,
     pub last_biome_update_pos: AtomicCell<BlockPos>,
 
     pub portal_cooldown: AtomicU32,
 
     pub portal_manager: std::sync::Mutex<Option<PortalProcessor>>,
     /// Custom name for the entity
-    pub custom_name: ArcSwap<Option<TextComponent>>,
+    pub custom_name: ArcCell<Option<TextComponent>>,
     /// Indicates whether the entity's custom name is visible
     pub custom_name_visible: AtomicBool,
     pub blocks_building: bool,
@@ -2033,7 +2033,7 @@ impl Entity {
             glowing: AtomicBool::new(false),
             has_glowing_tag: AtomicBool::new(false),
             glowing_from_effect: AtomicBool::new(false),
-            world: ArcSwap::new(world),
+            world: ArcCell::new(world),
             sprinting: AtomicBool::new(false),
             fall_flying: AtomicBool::new(false),
             yaw: AtomicCell::new(0.0),
@@ -2073,11 +2073,11 @@ impl Entity {
             last_crystal_sound_play_tick: AtomicI32::new(0),
             age: AtomicI32::new(0),
             tick_count: AtomicI32::new(0),
-            current_biome: ArcSwap::new(Arc::new(current_biome)),
+            current_biome: ArcCell::new(Arc::new(current_biome)),
             last_biome_update_pos: AtomicCell::new(BlockPos::new(floor_x, floor_y, floor_z)),
             portal_cooldown: AtomicU32::new(0),
             portal_manager: std::sync::Mutex::new(None),
-            custom_name: ArcSwap::new(Arc::new(None)),
+            custom_name: ArcCell::new(Arc::new(None)),
             custom_name_visible: AtomicBool::new(false),
             blocks_building: false,
             silent: AtomicBool::new(false),

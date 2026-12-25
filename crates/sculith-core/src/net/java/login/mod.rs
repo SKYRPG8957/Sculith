@@ -1,4 +1,3 @@
-use arc_swap::ArcSwap;
 use sculith_data::translation;
 use sculith_protocol::{
     ConnectionState, Label, Link, LinkType,
@@ -13,6 +12,7 @@ use sculith_protocol::{
         SEncryptionResponse, SLoginCookieResponse, SLoginPluginResponse, SLoginStart,
     },
 };
+use sculith_util::arc_cell::ArcCell;
 use sculith_util::text::TextComponent;
 use std::sync::Arc;
 use tracing::debug;

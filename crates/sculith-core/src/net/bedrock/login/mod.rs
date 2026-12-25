@@ -5,7 +5,6 @@ use crate::{
     },
     server::Server,
 };
-use arc_swap::ArcSwap;
 use sculith_auth::jwt::AuthError;
 use sculith_protocol::bedrock::{
     client::{
@@ -24,6 +23,7 @@ use sculith_protocol::bedrock::{
     client::{resource_pack_stack::PackInstanceId, resource_packs_info::PackInfoData},
     server::{login::ClientData, resource_pack_client_response::SResourcePackClientResponse},
 };
+use sculith_util::arc_cell::ArcCell;
 use sculith_util::version::BedrockMinecraftVersion;
 use sculith_world::CURRENT_BEDROCK_MC_PROTOCOL;
 use serde::{Deserialize, de::Error};
