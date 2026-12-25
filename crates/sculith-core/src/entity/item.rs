@@ -64,7 +64,7 @@ pub struct ItemEntity {
     entity: Entity,
     item_age: AtomicU32,
     clock: Mutex<ActorClock>,
-    thrower: crossbeam::atomic::AtomicCell<Option<uuid::Uuid>>,
+    thrower: sculith_util::atomic_cell::AtomicCell<Option<uuid::Uuid>>,
     // These cannot be atomic values because we mutate their state based on what they are; we run
     // into the ABA problem
     item_stack: Mutex<ItemStack>,
@@ -141,7 +141,7 @@ impl ItemEntity {
             item_stack: Mutex::new(item_stack),
             item_age: AtomicU32::new(0),
             clock: Mutex::default(),
-            thrower: crossbeam::atomic::AtomicCell::new(None),
+            thrower: sculith_util::atomic_cell::AtomicCell::new(None),
             pickup_delay: AtomicU8::new(Self::DEFAULT_PICKUP_DELAY),
             health: AtomicF32::new(5.0),
             never_despawn: AtomicBool::new(false),
@@ -166,7 +166,7 @@ impl ItemEntity {
             item_stack: Mutex::new(item_stack),
             item_age: AtomicU32::new(0),
             clock: Mutex::default(),
-            thrower: crossbeam::atomic::AtomicCell::new(None),
+            thrower: sculith_util::atomic_cell::AtomicCell::new(None),
             pickup_delay: AtomicU8::new(pickup_delay), // Vanilla pickup delay is 10 ticks
             health: AtomicF32::new(5.0),
             never_despawn: AtomicBool::new(false),
@@ -184,7 +184,7 @@ impl ItemEntity {
             item_stack: Mutex::new(ItemStack::new(1, &sculith_data::item::Item::AIR)),
             item_age: AtomicU32::new(0),
             clock: Mutex::default(),
-            thrower: crossbeam::atomic::AtomicCell::new(None),
+            thrower: sculith_util::atomic_cell::AtomicCell::new(None),
             pickup_delay: AtomicU8::new(0),
             health: AtomicF32::new(5.0),
             never_despawn: AtomicBool::new(false),

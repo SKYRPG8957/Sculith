@@ -3,7 +3,6 @@ use std::sync::{Arc, Mutex};
 
 use crate::entity::player::Player;
 use crate::entity::{Entity, EntityBase, living::LivingEntity};
-use crossbeam::atomic::AtomicCell;
 use sculith_data::BlockDirection;
 use sculith_data::damage::DamageType;
 use sculith_data::entity::EntityType;
@@ -13,6 +12,7 @@ use sculith_data::sound::Sound;
 use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer;
 use sculith_protocol::java::client::play::{CSetEntityMetadata, Metadata};
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::vector3::Vector3;
 
 /// An item frame or glow item frame.

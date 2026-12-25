@@ -8,8 +8,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use crossbeam::atomic::AtomicCell;
 use rustc_hash::{FxHashMap, FxHashSet};
+use sculith_util::atomic_cell::AtomicCell;
 
 use crate::world::{RegionChunks, RegionId, RegionLayout};
 

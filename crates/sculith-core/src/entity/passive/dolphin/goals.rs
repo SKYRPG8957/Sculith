@@ -280,7 +280,7 @@ impl Goal for DolphinSwimToTreasureGoal {
 
 struct DolphinSwimWithPlayerGoal {
     player: Option<Weak<dyn EntityBase>>,
-    retained_player: Arc<crossbeam::atomic::AtomicCell<Option<i32>>>,
+    retained_player: Arc<sculith_util::atomic_cell::AtomicCell<Option<i32>>>,
 }
 
 impl DolphinSwimWithPlayerGoal {
@@ -646,7 +646,7 @@ enum FollowEntityGoal {
 struct FollowPlayerRiddenEntityGoal {
     targets: fn(&dyn EntityBase) -> bool,
     player: Option<Weak<dyn EntityBase>>,
-    retained_player: Arc<crossbeam::atomic::AtomicCell<Option<i32>>>,
+    retained_player: Arc<sculith_util::atomic_cell::AtomicCell<Option<i32>>>,
     time_to_recalc_path: i32,
     current_goal: FollowEntityGoal,
 }
@@ -654,7 +654,7 @@ struct FollowPlayerRiddenEntityGoal {
 impl FollowPlayerRiddenEntityGoal {
     fn new(
         targets: fn(&dyn EntityBase) -> bool,
-        retained_player: Arc<crossbeam::atomic::AtomicCell<Option<i32>>>,
+        retained_player: Arc<sculith_util::atomic_cell::AtomicCell<Option<i32>>>,
     ) -> Self {
         Self {
             targets,

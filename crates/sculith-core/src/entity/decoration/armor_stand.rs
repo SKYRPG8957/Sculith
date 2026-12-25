@@ -6,7 +6,6 @@ use std::sync::{
 use crate::entity::{
     Entity, EntityBase, living::LivingEntity, mob::equipment::is_equippable_in_slot, player::Player,
 };
-use crossbeam::atomic::AtomicCell;
 use sculith_data::item_stack::ItemStack;
 use sculith_data::{
     Block,
@@ -20,6 +19,7 @@ use sculith_data::{
 use sculith_inventory::player::player_inventory::PlayerInventory;
 use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::{
     boundingbox::EntityDimensions, euler_angle::EulerAngle, vector3::Vector3,
 };

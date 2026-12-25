@@ -1,7 +1,6 @@
 use std::sync::atomic::{AtomicI32, AtomicU8, Ordering};
 use std::sync::{Arc, Weak};
 
-use crossbeam::atomic::AtomicCell;
 use sculith_data::BlockDirection;
 use sculith_data::damage::DamageType;
 use sculith_data::entity::EntityType;
@@ -9,6 +8,7 @@ use sculith_data::sound::{Sound, SoundCategory};
 use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_protocol::java::client::play::CEntityPositionSync;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 

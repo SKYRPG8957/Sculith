@@ -1,4 +1,4 @@
-use crossbeam::atomic::AtomicCell;
+use sculith_util::atomic_cell::AtomicCell;
 use std::sync::atomic::{AtomicI32, Ordering};
 
 use crate::entity::Entity;

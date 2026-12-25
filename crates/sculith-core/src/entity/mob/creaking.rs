@@ -3,7 +3,6 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI32, Ordering},
 };
 
-use crossbeam::atomic::AtomicCell;
 use sculith_data::BlockState;
 use sculith_data::attributes::Attributes;
 use sculith_data::damage::DamageType;
@@ -13,6 +12,7 @@ use sculith_data::particle::Particle;
 use sculith_data::sound::{Sound, SoundCategory};
 use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::java::client::play::CEntityStatus;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 

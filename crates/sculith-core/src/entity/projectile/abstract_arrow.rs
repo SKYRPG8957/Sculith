@@ -2,10 +2,10 @@ use sculith_data::entity::EntityType;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use crossbeam::atomic::AtomicCell;
 use sculith_data::BlockStateId;
 use sculith_data::sound::Sound;
 use sculith_nbt::compound::NbtCompound;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::signum;
 use sculith_util::math::vector3::Vector3;

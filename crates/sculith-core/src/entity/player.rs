@@ -36,7 +36,6 @@ use crate::plugin::api::events::block::block_damage::BlockDamageEvent;
 use crate::plugin::api::events::enchantment::{EnchantItemEvent, PrepareItemEnchantEvent};
 use crate::world::scoreboard::{BedrockScoreboard, Scoreboard, bedrock_hud};
 use advancement::PlayerAdvancement;
-use crossbeam::atomic::AtomicCell;
 use crossbeam::channel::Receiver;
 use crossbeam::queue::SegQueue;
 use sculith_config::PVPConfig;
@@ -68,6 +67,7 @@ use sculith_protocol::bedrock::server::{
 };
 use sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer;
 use sculith_util::arc_cell::ArcCell;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::translation::Locale;
 use sculith_util::version::JavaMinecraftVersion;
 use sculith_world::chunk::ChunkData;

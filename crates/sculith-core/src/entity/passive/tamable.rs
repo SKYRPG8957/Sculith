@@ -1,9 +1,9 @@
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
-use crossbeam::atomic::AtomicCell;
 use sculith_data::data_component_impl::FoodImpl;
 use sculith_data::item_stack::ItemStack;
 use sculith_nbt::compound::NbtCompound;
+use sculith_util::atomic_cell::AtomicCell;
 use uuid::Uuid;
 
 use crate::entity::EntityBase;

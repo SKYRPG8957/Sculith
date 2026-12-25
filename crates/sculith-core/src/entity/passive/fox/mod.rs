@@ -5,7 +5,6 @@ use std::sync::{
     atomic::{AtomicI32, AtomicU8, Ordering},
 };
 
-use crossbeam::atomic::AtomicCell;
 use rand::RngExt;
 use sculith_data::entity::EntityType;
 use sculith_data::item_stack::ItemStack;
@@ -15,6 +14,7 @@ use sculith_data::world::WorldEvent;
 use sculith_nbt::compound::NbtCompound;
 use sculith_nbt::tag::NbtTag;
 use sculith_protocol::codec::var_int::VarInt;
+use sculith_util::atomic_cell::AtomicCell;
 use uuid::Uuid;
 
 use crate::entity::ai::behavior::fleeing::{self, Flee};

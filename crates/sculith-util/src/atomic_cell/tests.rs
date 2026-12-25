@@ -1,0 +1,71 @@
+use std::{array, sync::atomic::AtomicBool, sync::atomic::Ordering, thread};
+
+use super::AtomicCell;
+
+#[test]
+fn values_are_never_torn() {
+    let cell = AtomicCell::new([0u64; 5]);
+    let done = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let readers: [_; 2] = array::from_fn(|_| {
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    let value = cell.load();
+                    assert_eq!(value, [value[0]; 5]);
+                }
+            })
+        });
+        let writers: [_; 2] = array::from_fn(|writer| {
+            let cell = &cell;
+            scope.spawn(move || {
+                for step in 0..100_000 {
+                    cell.store([step * 2 + writer as u64; 5]);
+                }
+            })
+        });
+        for writer in writers {
+            assert!(writer.join().is_ok());
+        }
+        done.store(true, Ordering::Relaxed);
+        for reader in readers {
+            assert!(reader.join().is_ok(), "loaded parts of different values");
+        }
+    });
+}
+
+#[test]
+fn updates_are_not_lost() {
+    fn count<T: Copy + Eq + Sync + Send>(cell: &AtomicCell<T>, next: impl Fn(T) -> T + Sync) {
+        thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    for _ in 0..10_000 {
+                        assert!(cell.fetch_update(|value| Some(next(value))).is_ok());
+                    }
+                });
+            }
+        });
+    }
+    let native = AtomicCell::new(0u64);
+    count(&native, |value| value + 1);
+    assert_eq!(native.load(), 40_000);
+
+    let wide = AtomicCell::new([0u64; 3]);
+    count(&wide, |value| value.map(|part| part + 1));
+    assert_eq!(wide.load(), [40_000; 3]);
+}
+
+#[test]
+fn exchanges_report_the_previous_value() {
+    fn check<T: Copy + Default + Eq + std::fmt::Debug>(first: T, second: T) {
+        let cell = AtomicCell::new(first);
+        assert_eq!(cell.compare_exchange(second, T::default()), Err(first));
+        assert_eq!(cell.compare_exchange(first, second), Ok(first));
+        assert_eq!(cell.fetch_update(|_| None), Err(second));
+        assert_eq!(cell.swap(first), second);
+        assert_eq!(cell.take(), first);
+        assert_eq!(cell.load(), T::default());
+    }
+    check(1u32, 2);
+    check(Some([1u64, 2]), Some([3, 4]));
+}

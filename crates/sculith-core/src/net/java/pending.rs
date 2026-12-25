@@ -5,7 +5,6 @@ use std::{
 };
 
 use bytes::Bytes;
-use crossbeam::atomic::AtomicCell;
 use sculith_config::networking::compression::CompressionInfo;
 use sculith_data::packet::CURRENT_MC_VERSION;
 use sculith_protocol::{
@@ -26,6 +25,7 @@ use sculith_protocol::{
     packet::MultiVersionJavaPacket,
     ser::{NetworkReadExt, NetworkReadSliceExt, NetworkWriteExt, ReadingError},
 };
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::{Hand, text::TextComponent, version::JavaMinecraftVersion};
 use tokio::{
     io::{BufReader, BufWriter},

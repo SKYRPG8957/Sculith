@@ -2,11 +2,11 @@ use super::{Entity, EntityBase, living::LivingEntity, projectile::owner::EntityR
 use crate::server::Server;
 use crate::world::World;
 use core::f32;
-use crossbeam::atomic::AtomicCell;
 use sculith_data::Block;
 use sculith_data::entity::EntityType;
 use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use std::{

@@ -3,7 +3,6 @@ use std::sync::{
     atomic::{AtomicI32, Ordering},
 };
 
-use crossbeam::atomic::AtomicCell;
 use rand::RngExt;
 use sculith_data::BlockState;
 use sculith_data::cow_sound_variant::CowSoundVariant;
@@ -22,6 +21,7 @@ use sculith_data::suspicious_effects::get_suspicious_effects;
 use sculith_data::tag::Taggable;
 use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use uuid::Uuid;

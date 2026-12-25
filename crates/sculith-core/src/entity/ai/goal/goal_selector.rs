@@ -1,6 +1,6 @@
 use crate::entity::ai::goal::{Controls, Goal, GoalReach, PrioritizedGoal};
 use crate::entity::mob::Mob;
-use crossbeam::atomic::AtomicCell;
+use sculith_util::atomic_cell::AtomicCell;
 use std::any::TypeId;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, TryLockError};

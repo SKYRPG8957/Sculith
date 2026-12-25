@@ -6,7 +6,6 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use std::{io::Write, sync::Arc};
 
 use bytes::Bytes;
-use crossbeam::atomic::AtomicCell;
 #[cfg(test)]
 use sculith_data::packet::CURRENT_MC_VERSION;
 use sculith_data::translation;
@@ -37,6 +36,7 @@ use sculith_protocol::{
     },
     ser::{NetworkReadExt, NetworkWriteExt, WritingError},
 };
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::vector2::Vector2;
 use sculith_util::text::TextComponent;
 use sculith_util::version::JavaMinecraftVersion;

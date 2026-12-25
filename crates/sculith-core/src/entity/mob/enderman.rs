@@ -9,7 +9,6 @@ use crate::entity::attributes::Modifier;
 use crate::entity::attributes::ModifierOperation;
 use sculith_data::{BlockStateId, attributes::Attributes};
 
-use crossbeam::atomic::AtomicCell;
 use rand::RngExt;
 use sculith_data::{
     damage::DamageType,
@@ -25,6 +24,7 @@ use sculith_data::{
 };
 use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 use sculith_world::block::BlockStateCodec;
 

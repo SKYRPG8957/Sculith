@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use crossbeam::atomic::AtomicCell;
 use sculith_data::sound::{Sound, SoundCategory};
 use sculith_nbt::compound::NbtCompound;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::position::BlockPos;
 use uuid::Uuid;
 

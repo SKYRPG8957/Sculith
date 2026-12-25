@@ -44,7 +44,6 @@ use crate::entity::player::statistics::{CustomStatistic, StatisticCategory};
 use crate::net::bedrock::BedrockClient;
 use crate::server::{Server, TickDeadline};
 use crate::world::loot::LootContextParameters;
-use crossbeam::atomic::AtomicCell;
 use rand::RngExt;
 use sculith_data::AttributeModifierSlot;
 use sculith_data::attributes::Attributes;
@@ -76,6 +75,7 @@ use sculith_protocol::{
     java::client::play::{CSetEquipment, MetadataSerializer},
     ser::{NetworkWriteExt, WritingError},
 };
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::text::TextComponent;

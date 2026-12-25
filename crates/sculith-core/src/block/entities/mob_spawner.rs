@@ -3,9 +3,9 @@ use std::sync::{
     atomic::{AtomicI32, Ordering},
 };
 
-use crossbeam::atomic::AtomicCell;
 use sculith_data::{entity::EntityType, world::WorldEvent};
 use sculith_nbt::compound::NbtCompound;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
 
 use crate::{

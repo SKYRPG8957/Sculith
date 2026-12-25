@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
-use crossbeam::atomic::AtomicCell;
 use sculith_nbt::compound::NbtCompound;
+use sculith_util::atomic_cell::AtomicCell;
 use uuid::Uuid;
 
 use crate::entity::player::Player;

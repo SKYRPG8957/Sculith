@@ -11,7 +11,7 @@ use crate::entity::EntityBase;
 use crate::entity::mob::has_game_event_listener;
 use crate::entity::player::Player;
 use crate::entity::projectile::{arrow::ArrowEntity, trident::TridentEntity};
-use crossbeam::atomic::AtomicCell;
+use sculith_util::atomic_cell::AtomicCell;
 
 use super::World;
 

@@ -1,6 +1,5 @@
 use std::sync::{Arc, atomic::Ordering::Relaxed};
 
-use crossbeam::atomic::AtomicCell;
 use rand::RngExt;
 use sculith_data::{
     effect::StatusEffect,
@@ -10,6 +9,7 @@ use sculith_data::{
     tag::{self, Taggable},
 };
 use sculith_protocol::bedrock::server::ActorEventID;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::{cos, sin, vector3::Vector3};
 
 use super::ageable_water_creature::AgeableWaterCreature;

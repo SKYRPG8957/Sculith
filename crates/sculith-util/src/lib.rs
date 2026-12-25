@@ -18,6 +18,7 @@ pub mod arc_cell;
 #[cfg(test)]
 #[path = "arc_cell/tests.rs"]
 mod arc_cell_tests;
+pub mod atomic_cell;
 pub mod biome;
 pub mod difficulty;
 pub mod gamemode;

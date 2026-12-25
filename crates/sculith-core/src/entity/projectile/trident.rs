@@ -2,7 +2,6 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 use std::sync::{Arc, RwLock};
 
 use bytes::BufMut;
-use crossbeam::atomic::AtomicCell;
 use sculith_data::damage::DamageType;
 use sculith_data::data_component::DataComponent;
 use sculith_data::data_component_impl::IntangibleProjectileImpl;
@@ -15,6 +14,7 @@ use sculith_data::statistic::StatisticCategory;
 use sculith_data::tracked_data;
 use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::java::client::play::Metadata;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::version::JavaMinecraftVersion;

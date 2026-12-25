@@ -14,7 +14,6 @@ use crate::{
     },
 };
 use bytes::{BufMut, Bytes};
-use crossbeam::atomic::AtomicCell;
 use living::LivingEntity;
 use player::Player;
 use projectile_deflection::ProjectileDeflection;
@@ -53,6 +52,7 @@ use sculith_protocol::{
     },
 };
 use sculith_util::arc_cell::ArcCell;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::host_static::HostStatic;
 use sculith_util::math::vector3::Axis;
 use sculith_util::math::{
