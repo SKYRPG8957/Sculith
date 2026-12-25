@@ -144,7 +144,7 @@ impl<T: Copy> AtomicCell<T> {
         Err(current)
     }
 
-    /// Lets `access` use the value while other threads wait. It must not panic.
+    /// Lets `access` use the value while other threads wait.
     fn lock<R>(&self, access: impl FnOnce(*mut T) -> R) -> R {
         let backoff = Backoff::new();
         let stamp = loop {
@@ -154,11 +154,25 @@ impl<T: Copy> AtomicCell<T> {
             }
             backoff.snooze();
         };
+        let _unlock = Unlock {
+            stamp: &self.stamp,
+            next: stamp.wrapping_add(2),
+        };
         // A load that sees any part of a store below also sees the changed stamp.
         fence(Ordering::Release);
-        let result = access(self.value.as_ptr());
-        self.stamp.store(stamp.wrapping_add(2), Ordering::Release);
-        result
+        access(self.value.as_ptr())
+    }
+}
+
+/// Unlocks a cell, even if comparing its value panicked.
+struct Unlock<'cell> {
+    stamp: &'cell AtomicU32,
+    next: u32,
+}
+
+impl Drop for Unlock<'_> {
+    fn drop(&mut self) {
+        self.stamp.store(self.next, Ordering::Release);
     }
 }
 

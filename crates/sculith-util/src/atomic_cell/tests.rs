@@ -1,6 +1,11 @@
-use std::{array, sync::atomic::AtomicBool, sync::atomic::Ordering, thread};
+use std::{
+    array,
+    panic::{self, AssertUnwindSafe},
+    sync::atomic::{AtomicBool, Ordering},
+    thread,
+};
 
-use super::AtomicCell;
+use super::{AtomicCell, LOCKED};
 
 #[test]
 fn values_are_never_torn() {
@@ -68,4 +73,25 @@ fn exchanges_report_the_previous_value() {
     }
     check(1u32, 2);
     check(Some([1u64, 2]), Some([3, 4]));
+}
+
+#[test]
+fn a_failed_comparison_does_not_lock_the_cell() {
+    #[derive(Clone, Copy)]
+    struct Incomparable([u64; 3]);
+
+    impl PartialEq for Incomparable {
+        fn eq(&self, other: &Self) -> bool {
+            assert_eq!(self.0, other.0, "these values cannot be compared");
+            true
+        }
+    }
+
+    impl Eq for Incomparable {}
+
+    let cell = AtomicCell::new(Incomparable([1; 3]));
+    let compare = || cell.compare_exchange(Incomparable([2; 3]), Incomparable([3; 3]));
+    assert!(panic::catch_unwind(AssertUnwindSafe(compare)).is_err());
+    assert_ne!(cell.stamp.load(Ordering::Relaxed), LOCKED);
+    assert_eq!(cell.load().0, [1; 3]);
 }
