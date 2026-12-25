@@ -15,6 +15,7 @@ use std::{
         Arc,
         atomic::{AtomicPtr, Ordering},
     },
+    thread,
 };
 
 #[cfg(not(target_pointer_width = "64"))]
@@ -26,7 +27,9 @@ const BORROW: usize = 1 << 48;
 /// Android's allocator tags the top byte of every address and checks it when freeing.
 const COUNT_BITS: u32 = if cfg!(target_os = "android") { 8 } else { 16 };
 const COUNT: usize = ((1 << COUNT_BITS) - 1) * BORROW;
-/// Leaves room for every thread to add a borrow before one of them has cleared the count.
+/// A load that finds this many guards clears the count. Until it has done so, every other thread
+/// can add one more guard. An overflow would take 49,152 threads loading at the same time, but on
+/// Android 192 are enough, and the threads for blocking tasks alone can be more.
 const SETTLE_AT: usize = 1 << (COUNT_BITS - 2);
 
 /// A shared value that can be read without waiting for a writer.
@@ -87,7 +90,17 @@ impl<T> ArcCell<T> {
     /// Borrows the current value. The guard keeps showing it when the cell changes.
     #[must_use]
     pub fn load(&self) -> ArcGuard<'_, T> {
-        let state = self.state.fetch_byte_add(BORROW, Ordering::SeqCst);
+        let state = if cfg!(target_os = "android") {
+            loop {
+                if let Ok(state) = self.try_borrow() {
+                    break state;
+                }
+                // The threads that filled the count are about to clear it.
+                thread::yield_now();
+            }
+        } else {
+            self.state.fetch_byte_add(BORROW, Ordering::SeqCst)
+        };
         // SAFETY: the address came from `Arc::into_raw`. The cell owns a reference to it, and the
         // borrow added above makes a writer add another one before that reference goes away.
         let value = unsafe { Arc::from_raw(address(state)) };
@@ -100,6 +113,14 @@ impl<T> ArcCell<T> {
         } else {
             self.settle(guard)
         }
+    }
+
+    /// Counts one more guard and returns the state before that. Fails if the count is full.
+    fn try_borrow(&self) -> Result<*mut T, *mut T> {
+        self.state
+            .try_update(Ordering::SeqCst, Ordering::Relaxed, |state| {
+                (borrows(state) < COUNT / BORROW).then(|| state.map_addr(|bits| bits + BORROW))
+            })
     }
 
     /// Clears a high count by reinstalling the value, which gives every guard its own reference.
@@ -246,5 +267,25 @@ impl<T: fmt::Debug> fmt::Debug for ArcCell<T> {
 impl<T: fmt::Debug> fmt::Debug for ArcGuard<'_, T> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Debug::fmt(&**self, f)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_full_count_does_not_overflow() {
+        let cell = ArcCell::from_pointee(1);
+        // As if this many threads were loading the value at the same time.
+        cell.state.fetch_byte_add(COUNT, Ordering::Relaxed);
+        assert!(cell.try_borrow().is_err());
+
+        cell.state.fetch_byte_sub(BORROW, Ordering::Relaxed);
+        assert!(cell.try_borrow().is_ok());
+        assert_eq!(borrows(cell.state.load(Ordering::Relaxed)), COUNT / BORROW);
+
+        cell.state.fetch_byte_sub(COUNT, Ordering::Relaxed);
+        assert_eq!(Arc::into_inner(cell.swap(Arc::new(2))), Some(1));
     }
 }
