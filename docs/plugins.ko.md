@@ -42,5 +42,6 @@ ABI 69부터 `BonemealArgs`에 행동 주체인 `player`가 들어갑니다. 디
 - 서명 없는 플러그인을 차단한 서버에서는 직접 빌드한 예제도 건너뛸 수 있습니다. 격리된 테스트 서버에서만 `server.properties`에 `engine.plugins.overrides.sculith-rpg.allow_unsigned=true`를 넣고 `--check`로 확인하세요.
 - 위 명령으로 만든 Wasm 파일 한 개만 설치합니다. 동일한 모듈을 이름만 바꿔 두 번 설치하면 등록이 충돌할 수 있습니다.
 - `sculith-plugin-api`의 `register_plugin!`은 Wasm 진입점을 내보냅니다. 네이티브 플러그인은 [로더](../crates/sculith-core/src/plugin/loader/native.rs)가 확인하는 `SCULITH_API_VERSION`, `METADATA`, `plugin`을 내보냅니다. 네이티브 코드는 서버 프로세스의 권한으로 실행되므로 출처를 확인하세요. [연결 테스트 코드](../tests/interop/connections/src/lib.rs)는 인벤토리와 이벤트를 의도적으로 변경하므로 격리된 테스트에서만 씁니다.
+- 네이티브 플러그인 파일을 교체할 때는 먼저 서버를 종료하세요. `plugin unload`를 실행해도 라이브러리가 메모리에 남을 수 있습니다. 이 경우 `plugin load`로 다시 불러와도 이전 코드가 실행되고, 파일을 덮어쓰면 서버가 비정상 종료될 수 있습니다.
 
 문제가 생기면 서버를 종료하고 새로 넣은 파일을 치운 뒤 이전 플러그인과 백업을 복구합니다. 삭제한 플러그인이 이미 저장한 데이터는 월드에 남을 수 있습니다. [월드 백업 및 복원](world-snapshot.md)을 참고하세요.

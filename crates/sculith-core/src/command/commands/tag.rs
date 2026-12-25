@@ -217,7 +217,7 @@ impl SuggestionProvider for RemoveSuggestionProvider {
     }
 }
 
-fn suggest_tag_names(
+pub(super) fn suggest_tag_names(
     mut builder: SuggestionsBuilder,
     tags: impl IntoIterator<Item = String>,
 ) -> SuggestionProviderResult {

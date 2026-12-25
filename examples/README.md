@@ -28,6 +28,8 @@ For the join dialog use `examples/bedrock-intro/plugin/Cargo.toml` and copy `scu
 
 Native plugins run with the server process's privileges. Build trusted code with the server's exact Rust toolchain, target, dependencies and revision. See the [native loader](../crates/sculith-core/src/plugin/loader/native.rs) and the [connection test fixture](../tests/interop/connections/src/lib.rs) for the version, metadata and entry point exports. Keep the fixture on a test server. It changes gameplay to check event handlers.
 
+Stop the server before you replace a native plugin file. The library can stay in memory after `plugin unload`. `plugin load` then runs the old code again, and overwriting the file in place can crash the server.
+
 The plugin SDK crates (`sculith-plugin-api`, `sculith-plugin-wit`, `sculith-plugin-utils`) are
 licensed `MIT OR Apache-2.0`, separately from the GPL-3.0 server.
 

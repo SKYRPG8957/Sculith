@@ -279,6 +279,14 @@ impl Context {
         self.permission_manager.register_permission(permission)
     }
 
+    pub(crate) fn unregister_permissions(&self) {
+        let name = self.metadata.name.as_str();
+        // A plugin with one of these names shares its namespace with the server's own permissions.
+        if !matches!(name, "minecraft" | "sculith") {
+            self.permission_manager.registry.unregister_namespace(name);
+        }
+    }
+
     /// Check if a player has a permission
     #[must_use]
     pub fn player_has_permission(&self, player_uuid: &uuid::Uuid, permission: &str) -> bool {

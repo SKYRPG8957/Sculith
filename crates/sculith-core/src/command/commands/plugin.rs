@@ -11,6 +11,12 @@ use crate::command::argument_types::core::string::StringArgumentType;
 use crate::command::context::command_context::CommandContext;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
+use crate::command::suggestion::provider::{SuggestionProvider, SuggestionProviderResult};
+use crate::command::suggestion::suggestions::SuggestionsBuilder;
+use crate::plugin::loader::{PluginLoader, native::NativePluginLoader};
+use crate::plugin::{ManagerError, PLUGIN_DIR};
+
+use super::tag::suggest_tag_names;
 
 const DESCRIPTION: &str = "Manage server plugins.";
 const PERMISSION: &str = "sculith:command.plugin";
@@ -64,45 +70,65 @@ impl CommandExecutor for ListExecutor {
     }
 }
 
+struct UnloadedFiles;
+
+impl SuggestionProvider for UnloadedFiles {
+    fn suggest(
+        &self,
+        context: &CommandContext,
+        builder: SuggestionsBuilder,
+    ) -> SuggestionProviderResult {
+        let manager = &context.server().plugin_manager;
+        suggest_tag_names(
+            builder,
+            manager.unloaded_plugin_files(Path::new(PLUGIN_DIR)),
+        )
+    }
+}
+
 struct LoadExecutor;
 
 impl CommandExecutor for LoadExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
-        let plugin_name = StringArgumentType::get(context, "plugin")?.to_string();
+        let file = StringArgumentType::get(context, "file")?.to_string();
         let server_arc = context.server().clone();
 
-        if server_arc.plugin_manager.is_plugin_active(&plugin_name) {
-            context.source.send_feedback(
-                TextComponent::text(format!("Plugin {plugin_name} is already loaded")),
-                false,
-            );
-            return Ok(1);
-        }
-
         let source_clone = context.source.clone();
-        let plugin_name_clone = plugin_name;
         let server_clone = server_arc.clone();
         server_arc.spawn_task(async move {
             let result = server_clone
                 .plugin_manager
-                .try_load_plugin(&server_clone, Path::new(&plugin_name_clone))
+                .load_plugin_file(&server_clone, Path::new(PLUGIN_DIR), &file)
                 .await;
 
             match result {
-                Ok(()) => {
+                Ok((path, metadata)) => {
                     source_clone.send_feedback(
                         TextComponent::text(format!(
-                            "Plugin {plugin_name_clone} loaded successfully"
+                            "Plugin {} loaded successfully from {}",
+                            metadata.name,
+                            path.display()
                         ))
                         .color_named(NamedColor::Green),
                         true,
                     );
+                    // A library that is still in memory is handed out again, whatever the file contains.
+                    if NativePluginLoader.can_load(&path) {
+                        source_clone.send_feedback(
+                            TextComponent::text(
+                                "Native plugins can stay in memory after they are unloaded. If this file was replaced since it was last loaded, restart the server to run the new version.",
+                            )
+                            .color_named(NamedColor::Yellow),
+                            false,
+                        );
+                    }
+                }
+                Err(e @ ManagerError::AlreadyLoaded(_)) => {
+                    source_clone.send_feedback(TextComponent::text(e.to_string()), false);
                 }
                 Err(e) => {
                     source_clone.send_feedback(
-                        TextComponent::text(format!(
-                            "Failed to load plugin {plugin_name_clone}: {e}"
-                        )),
+                        TextComponent::text(format!("Failed to load plugin {file}: {e}")),
                         false,
                     );
                 }
@@ -222,7 +248,9 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
             .then(literal("list").executes(ListExecutor))
             .then(
                 literal("load").then(
-                    argument("plugin", StringArgumentType::SingleWord).executes(LoadExecutor),
+                    argument("file", StringArgumentType::QuotablePhrase)
+                        .suggests(UnloadedFiles)
+                        .executes(LoadExecutor),
                 ),
             )
             .then(
