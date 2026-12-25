@@ -46,6 +46,9 @@ pub fn register(context: &Arc<Context>) {
     );
 }
 
+/// How long a busy machine may take for something that normally happens at once.
+const PATIENCE: Duration = Duration::from_secs(20);
+
 struct StopServer;
 
 impl CommandExecutor for StopServer {
@@ -195,6 +198,10 @@ fn teams_apply_to_server_entities(context: &Context) -> Result<(), String> {
 fn positions_are_loaded_whole(context: &Context) -> Result<(), String> {
     let entity = summon(&context.server)?;
     let entity = entity.get_entity();
+    // The server moves the entity between these two places for a second, or longer if the plugin
+    // has not seen it at both of them by then.
+    let places = [4.0f64, 12.0].map(|x| (x, AtomicBool::new(false)));
+    let seen_everywhere = || places.iter().all(|(_, seen)| seen.load(Ordering::Relaxed));
     let done = AtomicBool::new(false);
     let mixed = thread::scope(|scope| {
         let reader = scope.spawn(|| {
@@ -203,15 +210,24 @@ fn positions_are_loaded_whole(context: &Context) -> Result<(), String> {
                 if pos.x.to_bits() != pos.z.to_bits() {
                     return Some(pos);
                 }
+                for (x, seen) in &places {
+                    if x.to_bits() == pos.x.to_bits() {
+                        seen.store(true, Ordering::Relaxed);
+                    }
+                }
             }
             None
         });
         let start = Instant::now();
-        while start.elapsed() < Duration::from_secs(1) && !reader.is_finished() {
-            for x in [4, 12] {
+        let is_enough = || {
+            start.elapsed() > PATIENCE
+                || (start.elapsed() > Duration::from_secs(1) && seen_everywhere())
+        };
+        while !reader.is_finished() && !is_enough() {
+            for (x, _) in &places {
                 run(
                     &context.server,
-                    &format!("teleport {} {x} 100 {x}", entity.entity_uuid),
+                    &format!("teleport {} {x:.1} 100 {x:.1}", entity.entity_uuid),
                 );
             }
         }
@@ -219,7 +235,8 @@ fn positions_are_loaded_whole(context: &Context) -> Result<(), String> {
         reader.join()
     });
     match mixed {
-        Ok(None) => Ok(()),
+        Ok(None) if seen_everywhere() => Ok(()),
+        Ok(None) => Err("the plugin did not see the server move an entity".into()),
         Ok(Some(pos)) => Err(format!(
             "loaded a mix of two positions while the server moved an entity: {pos:?}"
         )),
@@ -232,17 +249,21 @@ fn waiting_for_a_plugin_ends(context: &Context) -> Result<(), String> {
     let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
     let in_use = world.level.loaded_chunks.entry(Vector2::new(0, 0));
 
-    let (done, finished) = mpsc::channel();
+    let (progress, reached) = mpsc::channel();
     thread::spawn(move || {
+        let _ = progress.send(());
         // This looks for the chunk whose entry is in use.
         run(&server, "execute if loaded 8 100 8");
-        let _ = done.send(());
+        let _ = progress.send(());
     });
-    if finished.recv_timeout(Duration::from_secs(1)).is_ok() {
+    reached
+        .recv_timeout(PATIENCE)
+        .map_err(|_| "the thread that looks for a chunk did not start")?;
+    if reached.recv_timeout(Duration::from_secs(1)).is_ok() {
         return Err("the server did not wait for the entry a plugin uses".into());
     }
     drop(in_use);
-    finished
-        .recv_timeout(Duration::from_secs(20))
+    reached
+        .recv_timeout(PATIENCE)
         .map_err(|_| "the server still waits for the entry a plugin used".into())
 }
