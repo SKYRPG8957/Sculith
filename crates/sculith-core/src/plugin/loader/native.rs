@@ -73,11 +73,14 @@ static HOST_STATE: HostState = &[
 /// Connects a native plugin to the state of the server that loads it.
 ///
 /// Every plugin exports this through the copy of the engine it links.
+///
+/// # Safety
+/// `host` must be the [`HOST_STATE`] of a copy of the engine that has the same API version, was
+/// built by the same compiler and stays loaded.
 #[unsafe(no_mangle)]
-pub extern "Rust" fn sculith_bind_host(host: HostState) {
+pub unsafe extern "Rust" fn sculith_bind_host(host: HostState) {
     for (own, host) in HOST_STATE.iter().zip(host) {
-        // SAFETY: the loader compares the API versions first, so both lists hold the same
-        // statics. Plugins are unloaded before the server exits.
+        // SAFETY: the caller vouches that both lists hold the same statics.
         unsafe { own.bind(host.address()) };
     }
 }
@@ -114,9 +117,10 @@ impl PluginLoader for NativePluginLoader {
 
             // Connect the plugin to this copy of the engine before any of its code runs.
             // SAFETY: with the same API version, the symbol is the function above.
-            let bind_host = unsafe { library.get::<fn(HostState)>(b"sculith_bind_host") }
+            let bind_host = unsafe { library.get::<unsafe fn(HostState)>(b"sculith_bind_host") }
                 .map_err(|_| LoaderError::ApiVersionMissing)?;
-            bind_host(HOST_STATE);
+            // SAFETY: the same version also means the same list, and this copy is never unloaded.
+            unsafe { bind_host(HOST_STATE) };
 
             // 2. Extract Metadata (METADATA)
             // `#[plugin_impl]` exports this as a `LazyLock`, since `PluginMetadata`
