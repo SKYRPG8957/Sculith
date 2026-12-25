@@ -1,0 +1,9 @@
+# A native plugin has its own copy of every static. Types that rely on one cannot protect a value
+# that the plugin and the server share.
+disallowed-types = [
+    { path = "arc_swap::ArcSwap", replacement = "sculith_util::arc_cell::ArcCell" },
+    { path = "arc_swap::ArcSwapOption", replacement = "sculith_util::arc_cell::ArcCell" },
+    { path = "crossbeam::atomic::AtomicCell", replacement = "sculith_util::atomic_cell::AtomicCell" },
+    { path = "dashmap::DashMap", replacement = "sculith_util::shard_map::ShardMap" },
+    { path = "dashmap::DashSet", replacement = "sculith_util::shard_map::ShardMap" },
+]

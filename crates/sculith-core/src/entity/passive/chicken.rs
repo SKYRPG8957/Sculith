@@ -3,7 +3,6 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering},
 };
 
-use crossbeam::atomic::AtomicCell;
 use rand::RngExt;
 use sculith_data::BlockState;
 use sculith_data::chicken_sound_variant::ChickenSoundVariant;
@@ -19,6 +18,7 @@ use sculith_data::sound::Sound;
 use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::bedrock::client::set_actor_data::PropertySyncData;
 use sculith_protocol::codec::var_int::VarInt;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::position::BlockPos;
 
 use crate::entity::ai::pathfinder::node::PathType;

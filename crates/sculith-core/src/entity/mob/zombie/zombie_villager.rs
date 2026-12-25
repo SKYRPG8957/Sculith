@@ -1,7 +1,6 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
-use crossbeam::atomic::AtomicCell;
 use rand::RngExt;
 use sculith_data::BlockState;
 use sculith_data::data_component::DataComponent;
@@ -18,6 +17,7 @@ use sculith_data::villager::{VillagerProfession, VillagerType};
 use sculith_data::world::WorldEvent;
 use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::bedrock::server::ActorEventID;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::position::BlockPos;
 use uuid::Uuid;
 

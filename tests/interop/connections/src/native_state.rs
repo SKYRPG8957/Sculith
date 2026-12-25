@@ -1,9 +1,13 @@
 //! Checks on state that the server and this plugin use through separate copies of the engine.
 
 use std::{
-    sync::{Arc, PoisonError, Weak, mpsc},
+    sync::{
+        Arc, PoisonError, Weak,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use sculith_core::{
@@ -65,11 +69,12 @@ impl EventHandler<ServerLoadEvent> for SharedState {
             let Some(context) = self.0.upgrade() else {
                 return;
             };
-            let checks: [Check; 5] = [
+            let checks: [Check; 6] = [
                 values_in_use_survive_a_change,
                 entity_ids_are_unique,
                 item_stack_ids_are_unique,
                 teams_apply_to_server_entities,
+                positions_are_loaded_whole,
                 waiting_for_a_plugin_ends,
             ];
             let mut passed = true;
@@ -100,12 +105,20 @@ fn values_in_use_survive_a_change(context: &Context) -> Result<(), String> {
     Ok(())
 }
 
-/// Has the server's copy of the engine create an armor stand with a stone in its hand.
+/// Has the server's copy of the engine execute a command.
+fn run(server: &Arc<Server>, command: &str) {
+    server
+        .command_dispatcher
+        .load()
+        .handle_command(&CommandSender::Console.into_source(server), command);
+}
+
+/// Summons an armor stand with a stone in its hand.
 fn summon(server: &Arc<Server>) -> Result<Arc<dyn EntityBase>, String> {
     let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
     let before = world.entities.load().len();
-    server.command_dispatcher.load().handle_command(
-        &CommandSender::Console.into_source(server),
+    run(
+        server,
         "summon minecraft:armor_stand 8 100 8 {equipment:{mainhand:{id:\"stone\",count:1}}}",
     );
     let entities = world.entities.load();
@@ -179,6 +192,41 @@ fn teams_apply_to_server_entities(context: &Context) -> Result<(), String> {
         .ok_or_else(|| "the server ignored the team a plugin put its entity in".into())
 }
 
+fn positions_are_loaded_whole(context: &Context) -> Result<(), String> {
+    let entity = summon(&context.server)?;
+    let entity = entity.get_entity();
+    let done = AtomicBool::new(false);
+    let mixed = thread::scope(|scope| {
+        let reader = scope.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                let pos = entity.pos.load();
+                if pos.x.to_bits() != pos.z.to_bits() {
+                    return Some(pos);
+                }
+            }
+            None
+        });
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_secs(1) && !reader.is_finished() {
+            for x in [4, 12] {
+                run(
+                    &context.server,
+                    &format!("teleport {} {x} 100 {x}", entity.entity_uuid),
+                );
+            }
+        }
+        done.store(true, Ordering::Relaxed);
+        reader.join()
+    });
+    match mixed {
+        Ok(None) => Ok(()),
+        Ok(Some(pos)) => Err(format!(
+            "loaded a mix of two positions while the server moved an entity: {pos:?}"
+        )),
+        Err(_) => Err("the thread that loads the position panicked".into()),
+    }
+}
+
 fn waiting_for_a_plugin_ends(context: &Context) -> Result<(), String> {
     let server = context.server.clone();
     let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
@@ -186,11 +234,8 @@ fn waiting_for_a_plugin_ends(context: &Context) -> Result<(), String> {
 
     let (done, finished) = mpsc::channel();
     thread::spawn(move || {
-        // The server's copy of the engine looks for the chunk whose entry is in use.
-        server.command_dispatcher.load().handle_command(
-            &CommandSender::Console.into_source(&server),
-            "execute if loaded 8 100 8",
-        );
+        // This looks for the chunk whose entry is in use.
+        run(&server, "execute if loaded 8 100 8");
         let _ = done.send(());
     });
     if finished.recv_timeout(Duration::from_secs(1)).is_ok() {

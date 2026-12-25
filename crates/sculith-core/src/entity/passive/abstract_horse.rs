@@ -3,7 +3,6 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI8, AtomicI32, Ordering::Relaxed},
 };
 
-use crossbeam::atomic::AtomicCell;
 use rand::RngExt;
 use sculith_data::attributes::Attributes;
 use sculith_data::block_state::SoundType;
@@ -29,6 +28,7 @@ use sculith_protocol::bedrock::client::set_actor_data::{
 };
 use sculith_protocol::bedrock::client::update_equip::HORSE_CONTAINER_TYPE;
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use uuid::Uuid;

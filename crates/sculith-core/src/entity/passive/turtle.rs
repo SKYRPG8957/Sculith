@@ -4,7 +4,6 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI32, Ordering},
 };
 
-use crossbeam::atomic::AtomicCell;
 use rand::RngExt;
 use sculith_data::attributes::Attributes;
 use sculith_data::block_properties::TurtleEggLikeProperties;
@@ -18,6 +17,7 @@ use sculith_data::tag::Taggable;
 use sculith_data::world::WorldEvent;
 use sculith_data::{Block, BlockState};
 use sculith_nbt::compound::NbtCompound;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::world::BlockFlags;

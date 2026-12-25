@@ -3,7 +3,6 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI64, Ordering},
 };
 
-use crossbeam::atomic::AtomicCell;
 use rand::RngExt;
 use sculith_data::BlockState;
 use sculith_data::damage::DamageType;
@@ -14,6 +13,7 @@ use sculith_data::sound::{Sound, SoundCategory};
 use sculith_data::tag::{self, Taggable};
 use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_protocol::bedrock::server::ActorEventID;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::{
     Hand,
     math::{position::BlockPos, vector3::Vector3},

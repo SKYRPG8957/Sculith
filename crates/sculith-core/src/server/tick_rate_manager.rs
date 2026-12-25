@@ -1,9 +1,9 @@
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, Ordering};
 use std::time::Instant;
 
-use crossbeam::atomic::AtomicCell;
 use sculith_data::translation;
 use sculith_protocol::java::client::play::{CSystemChatMessage, CTickingState, CTickingStep};
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::text::{TextComponent, color::NamedColor};
 
 use crate::entity::player::Player;

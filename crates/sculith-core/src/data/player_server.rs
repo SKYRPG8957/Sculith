@@ -2,10 +2,10 @@ use crate::{
     entity::{NBTStorage, player::Player},
     server::Server,
 };
-use crossbeam::atomic::AtomicCell;
 use rustc_hash::FxHashSet;
 use sculith_inventory::screen_handler::ScreenHandler;
 use sculith_nbt::compound::NbtCompound;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_world::data::{
     checkpoint::CheckpointFence,
     player_data::{PlayerDataError, PlayerDataStorage},

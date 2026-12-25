@@ -3,7 +3,6 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI32, Ordering},
 };
 
-use crossbeam::atomic::AtomicCell;
 use sculith_data::Block;
 use sculith_data::BlockState;
 use sculith_data::Enchantment;
@@ -18,6 +17,7 @@ use sculith_data::tag::{self, Taggable};
 use sculith_data::tracked_data;
 use sculith_nbt::compound::NbtCompound;
 use sculith_nbt::tag::NbtTag;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::position::BlockPos;
 
 use crate::entity::ai::target_match::TargetMatch;

@@ -2,7 +2,7 @@ mod horse_jump;
 pub mod nethernet;
 pub mod play;
 pub(crate) mod recipe;
-use crossbeam::{atomic::AtomicCell, queue::SegQueue};
+use crossbeam::queue::SegQueue;
 use std::{
     collections::{HashMap, VecDeque},
     io::{Cursor, Error, Write},
@@ -126,6 +126,7 @@ use crate::{
 use sculith_protocol::{bedrock::server::login::ClientData, codec::var_uint::VarUInt};
 use sculith_util::PermissionLvl;
 use sculith_util::arc_cell::ArcCell;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::vector2::Vector2;
 use sculith_util::version::BedrockMinecraftVersion;
 #[cfg(test)]

@@ -1,11 +1,11 @@
 use std::sync::atomic::{AtomicI32, Ordering};
 
-use crossbeam::atomic::AtomicCell;
 use rand::RngExt;
 use sculith_data::item_stack::ItemStack;
 use sculith_data::particle::Particle;
 use sculith_data::tag::{self, Taggable};
 use sculith_nbt::compound::NbtCompound;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::vector3::Vector3;
 
 use crate::entity::{Entity, EntityBase, player::Player};

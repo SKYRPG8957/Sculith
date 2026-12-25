@@ -1,9 +1,9 @@
 use std::sync::atomic::{AtomicI32, Ordering};
 
-use crossbeam::atomic::AtomicCell;
 use sculith_data::entity::{EntityStatus, EntityType};
 use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::bedrock::server::actor_event::ActorEventID;
+use sculith_util::atomic_cell::AtomicCell;
 
 use crate::{
     block::entities::mob_spawner::{

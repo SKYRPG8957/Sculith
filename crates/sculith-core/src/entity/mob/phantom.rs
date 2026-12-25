@@ -4,13 +4,13 @@ use std::sync::{
     atomic::{AtomicI32, Ordering},
 };
 
-use crossbeam::atomic::AtomicCell;
 use rand::RngExt;
 use sculith_data::attributes::Attributes;
 use sculith_data::entity::EntityType;
 use sculith_data::sound::Sound;
 use sculith_data::world::WorldEvent;
 use sculith_nbt::compound::NbtCompound;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::boundingbox::EntityDimensions;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;

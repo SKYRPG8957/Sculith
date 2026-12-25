@@ -1,6 +1,5 @@
 use super::BlockEntity;
 use crate::{entity::EntityBase, world::World};
-use crossbeam::atomic::AtomicCell;
 use rand::{RngExt, seq::IndexedRandom};
 use sculith_data::{
     damage::DamageType,
@@ -10,6 +9,7 @@ use sculith_data::{
     tag::{self, Taggable},
 };
 use sculith_nbt::compound::NbtCompound;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::{boundingbox::BoundingBox, position::BlockPos, vector3::Vector3};
 use std::sync::{
     Arc,

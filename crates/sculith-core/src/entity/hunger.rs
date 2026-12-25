@@ -3,12 +3,12 @@ use super::{
     living::{LivingEntity, RegionalEffectData, RegionalEffectHealth},
     player::Player,
 };
-use crossbeam::atomic::AtomicCell;
 use sculith_data::attributes::Attributes;
 use sculith_data::damage::DamageType;
 use sculith_data::tracked_data::living_entity::DATA_HEALTH_ID;
 use sculith_nbt::compound::NbtCompound;
 use sculith_util::Difficulty;
+use sculith_util::atomic_cell::AtomicCell;
 
 use crate::{net::bedrock::BedrockClient, server::TickDeadline};
 

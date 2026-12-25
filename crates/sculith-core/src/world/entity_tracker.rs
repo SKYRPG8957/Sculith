@@ -7,7 +7,6 @@ use std::sync::{Arc, MutexGuard, OnceLock, RwLock, RwLockReadGuard, Weak};
 use std::time::Instant;
 
 use bytes::{BufMut, Bytes};
-use crossbeam::atomic::AtomicCell;
 use rayon::prelude::*;
 use rustc_hash::{FxHashMap, FxHashSet};
 use sculith_data::data_component_impl::EquipmentSlot;
@@ -37,6 +36,7 @@ use sculith_protocol::java::client::play::{
 };
 use sculith_protocol::{BClientPacket, ClientPacket};
 use sculith_util::GameMode;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::vector2::Vector2;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::math::{pack_degrees, position::chunk_section_from_pos};

@@ -1,7 +1,6 @@
 mod shoulder;
 use std::sync::{Arc, Weak, atomic::Ordering};
 
-use crossbeam::atomic::AtomicCell;
 use rand::RngExt;
 use sculith_data::BlockState;
 use sculith_data::damage::DamageType;
@@ -13,6 +12,7 @@ use sculith_data::sound::Sound;
 use sculith_data::tag::{self, Taggable};
 use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::position::BlockPos;
 
 use crate::entity::{

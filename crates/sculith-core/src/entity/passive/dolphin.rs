@@ -3,7 +3,6 @@ use std::sync::{
     atomic::{AtomicBool, AtomicI32, Ordering},
 };
 
-use crossbeam::atomic::AtomicCell;
 use rand::RngExt;
 use sculith_data::attributes::Attributes;
 use sculith_data::damage::DamageType;
@@ -14,6 +13,7 @@ use sculith_data::tag::{self, Taggable};
 use sculith_data::tracked_data;
 use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::codec::var_int::VarInt;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::vector3::Vector3;
 
 use super::ageable_water_creature::AgeableWaterCreature;

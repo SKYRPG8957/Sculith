@@ -1,6 +1,5 @@
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 
-use crossbeam::atomic::AtomicCell;
 use sculith_data::data_component_impl::EquipmentSlot;
 use sculith_data::entity::EntityType;
 use sculith_data::item::Item;
@@ -9,6 +8,7 @@ use sculith_data::sound::Sound;
 use sculith_data::tag::{self, Taggable};
 use sculith_data::tracked_data;
 use sculith_nbt::compound::NbtCompound;
+use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::vector3::Vector3;
 use sculith_util::text::TextComponent;
 
