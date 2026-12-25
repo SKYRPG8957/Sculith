@@ -11,7 +11,7 @@ import time
 from shared_resources import stop_server, write_engine_settings
 
 
-def run_session(server, root, phase, marker):
+def run_session(server, root, phase, marker, commands=()):
     env = dict(os.environ, NO_COLOR="1", RUST_LOG="info", SCULITH_INTEROP_NATIVE_WORLD=phase)
     log = root / f"server-{phase}.log"
 
@@ -36,13 +36,10 @@ def run_session(server, root, phase, marker):
 
         try:
             expect(marker, "Server is now running")
-            # On Windows this deactivates the plugin while the DLL remains loaded.
-            process.stdin.write("plugin unload sculith-interop-connections\n")
-            process.stdin.flush()
-            expect("Plugin sculith-interop-connections unloaded successfully")
-            process.stdin.write("save-all flush\n")
-            process.stdin.flush()
-            expect("Saved the game")
+            for command, answer in commands:
+                process.stdin.write(f"{command}\n")
+                process.stdin.flush()
+                expect(answer)
         finally:
             stop_server(process)
 
@@ -63,7 +60,7 @@ def main():
         root = Path(directory)
         (root / "plugins").mkdir()
         shutil.copy2(plugin, root / "plugins" / plugin.name)
-        write_engine_settings(root / "server.properties", {
+        settings = {
             ("", "default_level_name"): '"world"',
             ("", "allow_nether"): "false",
             ("", "allow_end"): "false",
@@ -72,14 +69,25 @@ def main():
             ("world", "generator"): '"flat"',
             ("update_checker", "enabled"): "false",
             ("plugins.overrides.sculith-interop-connections", "allow_unsigned"): "true",
-        })
+        }
+        write_engine_settings(root / "server.properties", settings)
 
-        run_session(server, root, "1", "PROBE_NATIVE_WORLD_READY")
+        commands = [
+            # On Windows this deactivates the plugin while the DLL remains loaded.
+            ("plugin unload sculith-interop-connections",
+             "Plugin sculith-interop-connections unloaded successfully"),
+            ("save-all flush", "Saved the game"),
+        ]
+        run_session(server, root, "1", "PROBE_NATIVE_WORLD_READY", commands)
         named_metadata = root / "world" / "interop-native-world" / "level.dat"
         assert named_metadata.is_file(), f"Missing native world metadata after save: {named_metadata}"
-        run_session(server, root, "restore", "PROBE_NATIVE_WORLD_RESTORED")
+        run_session(server, root, "restore", "PROBE_NATIVE_WORLD_RESTORED", commands)
 
-    print("NATIVE_WORLD_RESTART_PASS launches=2 clean_saves=2 primary_keep_inventory=false named_keep_inventory=true")
+        settings["plugins.overrides.sculith-interop-connections", "enabled"] = "false"
+        write_engine_settings(root / "server.properties", settings)
+        run_session(server, root, "disabled", "is disabled in configuration, skipping")
+
+    print("NATIVE_WORLD_RESTART_PASS launches=3 clean_saves=2 primary_keep_inventory=false named_keep_inventory=true")
 
 
 if __name__ == "__main__":
