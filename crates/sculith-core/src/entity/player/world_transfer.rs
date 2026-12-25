@@ -3,6 +3,7 @@ use std::sync::{Arc, TryLockError};
 
 use sculith_inventory::screen_handler::InventoryPlayer;
 use sculith_protocol::java::client::play::CSetSelectedSlot;
+use sculith_util::host_static::HostStatic;
 use sculith_util::math::vector2::Vector2;
 use sculith_util::math::vector3::Vector3;
 use tokio::sync::{OwnedMutexGuard, oneshot};
@@ -278,8 +279,14 @@ impl WorldTransfer {
     }
 }
 
+/// The server's copy of the engine answers this for native plugins, whose own copy has none of
+/// the thread-locals that mark these threads.
+pub static ON_SIMULATION_THREAD: HostStatic<fn(&Server) -> bool> = HostStatic::new(|server| {
+    ticker::is_ticker_thread() || server.simulation_pool.current_thread_index().is_some()
+});
+
 pub(super) fn can_wait_for_world_change(server: &Server) -> bool {
-    !ticker::is_ticker_thread() && server.simulation_pool.current_thread_index().is_none()
+    !ON_SIMULATION_THREAD(server)
 }
 
 impl Player {

@@ -12,10 +12,12 @@ use sculith_data::entity::EntityType;
 use sculith_data::registry::REGISTRY_V_26_3;
 use sculith_data::translation;
 use sculith_protocol::java::client::play::SuggestionProviders;
+use sculith_util::host_static::HostStatic;
 use sculith_util::identifier::Identifier;
 use sculith_util::text::TextComponent;
 use std::any::Any;
 use std::iter::Iterator;
+use std::sync::{PoisonError, RwLock};
 
 pub static ENTITY_TYPE_REGISTRY: &Identifier = &Identifier::vanilla_static("entity_type");
 pub static ENCHANTMENT_REGISTRY: &Identifier = &Identifier::vanilla_static("enchantment");
@@ -113,10 +115,10 @@ pub static MOB_EFFECT_ARGUMENT: ResourceArgument =
 pub type DynamicDamageTypeResolver =
     Box<dyn Fn(&str) -> Option<&'static sculith_data::damage::DamageType> + Send + Sync>;
 
-pub static DYNAMIC_DAMAGE_TYPE_RESOLVER: std::sync::RwLock<Option<DynamicDamageTypeResolver>> =
-    std::sync::RwLock::new(None);
-pub static DYNAMIC_DAMAGE_TYPE_NAMES: std::sync::RwLock<Vec<String>> =
-    std::sync::RwLock::new(Vec::new());
+pub static DYNAMIC_DAMAGE_TYPE_RESOLVER: HostStatic<RwLock<Option<DynamicDamageTypeResolver>>> =
+    HostStatic::new(RwLock::new(None));
+pub static DYNAMIC_DAMAGE_TYPE_NAMES: HostStatic<RwLock<Vec<String>>> =
+    HostStatic::new(RwLock::new(Vec::new()));
 
 pub fn register_dynamic_damage_types(resolver: DynamicDamageTypeResolver, names: Vec<String>) {
     if let Ok(mut guard) = DYNAMIC_DAMAGE_TYPE_RESOLVER.write() {
@@ -132,7 +134,7 @@ pub fn register_dynamic_damage_types(resolver: DynamicDamageTypeResolver, names:
 pub fn damage_type_choices() -> Vec<String> {
     let mut names = DYNAMIC_DAMAGE_TYPE_NAMES
         .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .unwrap_or_else(PoisonError::into_inner)
         .clone();
     if let Some(registry) = REGISTRY_V_26_3
         .iter()

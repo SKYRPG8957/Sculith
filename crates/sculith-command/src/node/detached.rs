@@ -6,12 +6,13 @@ use crate::node::{
 use crate::source::{CommandSource, DummySource};
 use crate::suggestion::provider::SuggestionProvider;
 use rustc_hash::FxHashMap;
+use sculith_util::host_static::HostStatic;
 use std::borrow::Cow;
 use std::num::NonZero;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-static NEXT_DETACHED_NODE_ID: AtomicU64 = AtomicU64::new(1);
+pub static NEXT_DETACHED_NODE_ID: HostStatic<AtomicU64> = HostStatic::new(AtomicU64::new(1));
 
 /// Represents a **global** integral number of
 /// any type of node which is unique at runtime.

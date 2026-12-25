@@ -4246,6 +4246,7 @@ dependencies = [
  "sculith-data",
  "sculith-inventory",
  "sculith-protocol",
+ "sculith-util",
  "sculith-world",
  "serde_json",
 ]

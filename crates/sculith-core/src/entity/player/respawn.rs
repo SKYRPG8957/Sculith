@@ -12,6 +12,7 @@ use sculith_protocol::codec::var_int::VarInt;
 use sculith_protocol::java::client::play::{
     CGameEvent, CPlayerSpawnPosition, CRespawn, GameEvent, PlayerSpawnData,
 };
+use sculith_util::host_static::HostStatic;
 use sculith_util::math::{position::BlockPos, vector2::Vector2, vector3::Vector3};
 use sculith_world::{chunk_system::ChunkLoading, level::Level, world::BlockFlags};
 use tokio::task::JoinHandle;
@@ -30,16 +31,18 @@ use super::world_transfer::{
 };
 use super::{CalculatedRespawnPoint, GameMode, Player, RespawnPoint};
 
-struct RespawnPitch {
+pub struct RespawnPitch {
     inventory: Weak<PlayerInventory>,
     point: RespawnPoint,
     pitch: f32,
 }
 
+type RespawnPitches = FxHashMap<(usize, i32), RespawnPitch>;
+
 // Existing Rust plugins can read and write the public respawn point directly.
 // Keep pitch outside its layout and use it only with the matching point.
-static RESPAWN_PITCHES: LazyLock<Mutex<FxHashMap<(usize, i32), RespawnPitch>>> =
-    LazyLock::new(Mutex::default);
+pub static RESPAWN_PITCHES: HostStatic<LazyLock<Mutex<RespawnPitches>>> =
+    HostStatic::new(LazyLock::new(Mutex::default));
 
 pub fn bedrock_dimension_id(dimension: &Dimension) -> i32 {
     match dimension.minecraft_name {

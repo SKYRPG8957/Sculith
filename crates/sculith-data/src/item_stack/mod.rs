@@ -16,6 +16,7 @@ use rand;
 use sculith_nbt::compound::NbtCompound;
 use sculith_nbt::tag::NbtTag;
 use sculith_util::GameMode;
+use sculith_util::host_static::HostStatic;
 use std::borrow::Cow;
 use std::cmp::{max, min};
 use std::num::NonZero;
@@ -101,7 +102,8 @@ impl Default for ItemStackIdGenerator {
     }
 }
 
-static ITEM_STACK_ID_GEN: ItemStackIdGenerator = ItemStackIdGenerator::new();
+pub static ITEM_STACK_ID_GEN: HostStatic<ItemStackIdGenerator> =
+    HostStatic::new(ItemStackIdGenerator::new());
 
 impl ItemStack {
     #[must_use]

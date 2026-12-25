@@ -8,7 +8,7 @@ mod experience_pickup;
 pub mod forms;
 mod item_use;
 mod picking;
-mod respawn;
+pub(crate) mod respawn;
 pub(crate) use respawn::bedrock_dimension_id;
 mod shoulders;
 pub mod statistics;

@@ -28,9 +28,10 @@ the default server. For play-phase mutation checks, also pass `--packet-edits`
 and the optimized Wasm fixture through `--plugin`.
 
 `native_world.py` creates a world from this plugin, then restarts the server and
-restores it. It also registers a listener while the server is calling another
-one. The plugin and the server run separate copies of the engine, so this checks
-that replacing the listener list does not free the list the server still reads:
+restores it. The plugin and the server run separate copies of the engine, so
+each launch also checks state that both of them use. The plugin replaces the
+listener list while the server reads it, takes entity and item stack IDs, puts
+an entity of the server in a team and stops the server:
 
 ```sh
 python3 tests/interop/native_world.py target/debug/sculith \

@@ -3,6 +3,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
 use rustc_hash::FxHashMap;
+use sculith_util::host_static::HostStatic;
 
 use crate::entity::player::Player;
 
@@ -10,7 +11,8 @@ use super::BedrockClient;
 
 // Native plugins can have their own drop glue for the client and its activity.
 // Keep the handshake state outside their layouts.
-static PENDING: LazyLock<Mutex<FxHashMap<usize, PendingRejoin>>> = LazyLock::new(Mutex::default);
+pub static PENDING: HostStatic<LazyLock<Mutex<FxHashMap<usize, PendingRejoin>>>> =
+    HostStatic::new(LazyLock::new(Mutex::default));
 
 #[derive(Clone, Copy)]
 pub enum RejoinPhase {
@@ -36,7 +38,7 @@ impl DeferredManualRespawn {
     }
 }
 
-struct PendingRejoin {
+pub struct PendingRejoin {
     player: Weak<Player>,
     attempt: Arc<()>,
     phases: u8,

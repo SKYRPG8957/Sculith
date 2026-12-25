@@ -3,11 +3,12 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
+use sculith_util::host_static::HostStatic;
 use tokio::sync::Notify;
 
 // A roster verified during a tracking pass stays usable until a viewer leaves.
 // A change in another world only costs one pass on the ordinary per-viewer path.
-static VIEWER_CHANGES: AtomicU64 = AtomicU64::new(0);
+pub static VIEWER_CHANGES: HostStatic<AtomicU64> = HostStatic::new(AtomicU64::new(0));
 
 #[must_use]
 pub fn viewer_changes() -> u64 {
