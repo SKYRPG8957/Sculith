@@ -35,7 +35,10 @@ use sculith_protocol::java::client::play::SuggestionProviders;
 
 mod dynamic;
 mod overloads;
+mod plugin;
 mod registry;
+
+pub(crate) use plugin::{PLUGIN_ENUMS, PluginChoices};
 
 fn visible_root(
     node: &AttachedNode,
@@ -226,6 +229,7 @@ pub fn send_bedrock_commands_packet(
                 tag_values: values(dynamic::Catalog::TagValues.name()),
                 holder_values: values(dynamic::Catalog::ScoreHolders.name()),
                 ticking_area_names: values(ticking_area_completions::ENUM_NAME).is_some(),
+                plugin_lists: PLUGIN_ENUMS.map(|name| values(name).is_some()),
                 permission,
             },
         )
@@ -387,6 +391,10 @@ fn build_bedrock_catalog(
             TICKING_AREA_NAME_ALTERNATIVE,
             dynamic::Catalog::TickingAreaNames,
         );
+
+        if name == "plugin" {
+            plugin::attach(&mut overloads, &mut ctx);
+        }
 
         commands.push(CommandData {
             name,

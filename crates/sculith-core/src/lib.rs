@@ -516,13 +516,19 @@ impl SculithServer {
             }
         };
 
-        if self.server.advanced_config.plugins.hot_reload {
-            if let Err(err) = self.server.plugin_manager.start_watcher(&self.server).await {
-                error!("Failed to start plugin hot-reloading watcher: {err}");
-            } else {
-                info!("Plugin hot-reloading watcher started from configuration.");
-            }
+        let manager = &self.server.plugin_manager;
+        let hot = self.server.advanced_config.plugins.hot_reload;
+        let watch = if hot {
+            manager.start_watcher(&self.server).await
+        } else {
+            manager.watch_catalog(&self.server).await
+        };
+        if let Err(err) = watch {
+            error!("Failed to watch the plugin directory: {err}");
+        } else if hot {
+            info!("Plugin hot-reloading watcher started from configuration.");
         }
+        manager.refresh_plugin_choices(&self.server).await;
 
         duration
     }

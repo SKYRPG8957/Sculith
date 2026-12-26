@@ -415,6 +415,7 @@ pub(crate) struct CommandCatalogChoices<'a> {
     pub(crate) tag_values: Option<&'a [String]>,
     pub(crate) holder_values: Option<&'a [String]>,
     pub(crate) ticking_area_names: bool,
+    pub(crate) plugin_lists: [bool; 2],
     pub(crate) permission: PermissionLvl,
 }
 
@@ -1592,6 +1593,9 @@ impl BedrockClient {
         rejoin_respawn::forget(self);
         holder_completions::unsubscribe(self);
         ticking_area_completions::unsubscribe(self);
+        if let Some(server) = self.server.upgrade() {
+            server.plugin_manager.command_choices.unsubscribe(self.id);
+        }
     }
 
     pub(crate) fn is_current_protocol(&self) -> bool {
@@ -2054,7 +2058,11 @@ impl BedrockClient {
             .is_some_and(|values| retains(ScoreboardCompletion::Holder.name(), values));
         let has_names =
             choices.ticking_area_names && retains(ticking_area_completions::ENUM_NAME, &[]);
-        if (has_holders || has_names)
+        let plugin_lists = std::array::from_fn(|index| {
+            choices.plugin_lists[index]
+                && retains(crate::command::client_suggestions::PLUGIN_ENUMS[index], &[])
+        });
+        if (has_holders || has_names || plugin_lists.contains(&true))
             && self
                 .player
                 .load()
@@ -2086,7 +2094,19 @@ impl BedrockClient {
                 })
         };
         if let Some(client) = client {
-            ticking_area_completions::queue_catalog(client, has_names, choices.permission, enqueue)
+            server.plugin_manager.command_choices.queue_catalog(
+                server,
+                client,
+                plugin_lists,
+                || {
+                    ticking_area_completions::queue_catalog(
+                        client,
+                        has_names,
+                        choices.permission,
+                        enqueue,
+                    )
+                },
+            )
         } else {
             enqueue()
         }
@@ -2298,6 +2318,7 @@ impl BedrockClient {
         ticking_area_completions::unsubscribe(self);
         if let Some(server) = self.server.upgrade() {
             server.tag_completions.unsubscribe(self.id);
+            server.plugin_manager.command_choices.unsubscribe(self.id);
         }
         self.session.close().await;
         let mut clients = self.be_clients.lock().await;
@@ -3048,6 +3069,147 @@ mod tests {
             ScoreboardCompletion::Holder.name(),
             &[],
         ));
+        Ok(())
+    }
+
+    type PluginUpdates = [Option<Vec<String>>; 2];
+
+    fn drain_plugin_choices(
+        receiver: &mut PacketReceiver<OutgoingPacket>,
+    ) -> std::io::Result<([bool; 2], PluginUpdates)> {
+        use crate::command::client_suggestions::PLUGIN_ENUMS;
+        use sculith_protocol::bedrock::client::{
+            CUpdateSoftEnum, SoftEnumAction,
+            available_commands::{CAvailableCommands, arg_flags},
+        };
+        let mut installed = [false; 2];
+        let mut changes: PluginUpdates = [None, None];
+        while let Ok(packet) = receiver.try_recv() {
+            let Some((id, payload)) = split_raw_packet(&packet.data) else {
+                continue;
+            };
+            if i32::from(id) == CUpdateSoftEnum::PACKET_ID {
+                let update = CUpdateSoftEnum::read(&mut payload.as_ref())?;
+                if let Some(i) = PLUGIN_ENUMS
+                    .iter()
+                    .position(|&name| name == update.enum_name)
+                {
+                    assert_eq!(update.action, SoftEnumAction::Set);
+                    assert!(changes[i].replace(update.values).is_none());
+                }
+            } else if i32::from(id) == sculith_data::bedrock_packet::AVAILABLE_COMMANDS {
+                let catalog = CAvailableCommands::read(&mut payload.as_ref())?;
+                for (slot, data) in catalog.soft_enums.iter().enumerate() {
+                    let Some(i) = PLUGIN_ENUMS.iter().position(|&name| name == data.enum_name)
+                    else {
+                        continue;
+                    };
+                    // No file or plugin names may be bundled in the catalog itself.
+                    assert!(data.enum_options.is_empty());
+                    let symbol =
+                        arg_flags::ARG_FLAG_VALID | arg_flags::ARG_FLAG_SOFT_ENUM | slot as u32;
+                    let verb = ["load", "unload"][i];
+                    assert!(catalog.commands.iter().any(|command| {
+                        command.name == "plugin"
+                            && command.overloads.iter().any(|overload| {
+                                matches!(overload.parameter_data.as_slice(), [literal, argument]
+                                    if literal.name == verb && argument.parse_symbol == symbol)
+                            })
+                    }));
+                    assert!(!installed[i]);
+                    installed[i] = true;
+                }
+            }
+        }
+        Ok((installed, changes))
+    }
+
+    #[tokio::test]
+    async fn plugin_choices_follow_the_catalog_and_live_admin_permission() -> std::io::Result<()> {
+        use sculith_world::{BEDROCK_26_63_PROTOCOL, BEDROCK_26_70_PROTOCOL};
+
+        let directory = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&directory).await;
+        client.set_player(player.clone());
+        let choices = &server.plugin_manager.command_choices;
+        let mut queued = client.outgoing_packet_queue_recv.lock().await;
+        let receiver = queued
+            .as_mut()
+            .ok_or_else(|| Error::other("missing Bedrock queue"))?;
+        let mut drain = || drain_plugin_choices(receiver);
+        let no_change: ([bool; 2], PluginUpdates) = ([false; 2], [None, None]);
+        let cleared: ([bool; 2], PluginUpdates) =
+            ([false; 2], [Some(Vec::new()), Some(Vec::new())]);
+        let permission = "sculith:command.plugin";
+        for protocol in [BEDROCK_26_63_PROTOCOL, BEDROCK_26_70_PROTOCOL] {
+            client.protocol_version.store(protocol, Ordering::Relaxed);
+            player.permission_lvl.store(PermissionLvl::Zero);
+            choices.replace(
+                &server,
+                vec!["my pack.wasm".into(), "my pack.wasm".into()],
+                vec!["길드".into()],
+            );
+            server.send_player_commands(&player);
+            assert_eq!(drain()?, no_change);
+
+            // An explicit grant alone must not disclose server file names to a non-operator.
+            server
+                .permission_manager
+                .set_permission(player.gameprofile.id, permission, true);
+            server.send_player_commands(&player);
+            assert_eq!(drain()?, no_change);
+            server
+                .permission_manager
+                .unset_permission(&player.gameprofile.id, permission);
+
+            player.permission_lvl.store(PermissionLvl::Three);
+            server.send_player_commands(&player);
+            assert_eq!(
+                drain()?,
+                (
+                    [true; 2],
+                    [
+                        Some(vec!["\"my pack.wasm\"".to_owned()]),
+                        Some(vec!["\"길드\"".to_owned()])
+                    ]
+                )
+            );
+            choices.replace(&server, vec![], vec!["active".into()]);
+            assert_eq!(
+                drain()?,
+                (
+                    [false; 2],
+                    [Some(Vec::<String>::new()), Some(vec!["active".to_owned()])]
+                )
+            );
+            choices.replace(&server, vec![], vec!["active".into()]);
+            assert_eq!(drain()?, no_change);
+
+            server
+                .permission_manager
+                .set_permission(player.gameprofile.id, permission, false);
+            server.send_player_commands(&player);
+            assert_eq!(drain()?, cleared);
+            choices.replace(&server, vec!["other.wasm".into()], vec![]);
+            assert_eq!(drain()?, no_change);
+            server
+                .permission_manager
+                .unset_permission(&player.gameprofile.id, permission);
+            server.send_player_commands(&player);
+            assert_eq!(drain()?.0, [true; 2]);
+
+            // Losing OP takes effect even before the next command catalog is built.
+            player.permission_lvl.store(PermissionLvl::Zero);
+            choices.replace(&server, vec!["next.wasm".into()], vec![]);
+            assert_eq!(drain()?, cleared);
+            server.send_player_commands(&player);
+            assert_eq!(drain()?, no_change);
+        }
+        drop(queued);
+        client.clear_player();
+        client.close().await;
+        world.players.store(Arc::default());
+        world.level.shutdown().await;
         Ok(())
     }
 

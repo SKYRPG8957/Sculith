@@ -77,10 +77,9 @@ impl SuggestionProvider for UnloadedFiles {
         context: &CommandContext,
         builder: SuggestionsBuilder,
     ) -> SuggestionProviderResult {
-        let manager = &context.server().plugin_manager;
         suggest_tag_names(
             builder,
-            manager.unloaded_plugin_files(Path::new(PLUGIN_DIR)),
+            context.server().plugin_manager.command_choices.files(),
         )
     }
 }
@@ -93,8 +92,10 @@ impl SuggestionProvider for ActivePlugins {
         context: &CommandContext,
         builder: SuggestionsBuilder,
     ) -> SuggestionProviderResult {
-        let plugins = context.server().plugin_manager.active_plugins();
-        suggest_tag_names(builder, plugins.into_iter().map(|plugin| plugin.name))
+        suggest_tag_names(
+            builder,
+            context.server().plugin_manager.command_choices.names(),
+        )
     }
 }
 
@@ -234,7 +235,7 @@ impl CommandExecutor for HotReloadExecutor {
             });
         } else {
             server_arc.spawn_task(async move {
-                server_clone.plugin_manager.stop_watcher().await;
+                server_clone.plugin_manager.set_hot_reload_enabled(false);
                 source_clone.send_feedback(
                     TextComponent::text("Hot reloading has been disabled.")
                         .color_named(NamedColor::Yellow),

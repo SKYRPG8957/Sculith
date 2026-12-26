@@ -208,6 +208,8 @@ pub struct PluginManager {
     // Background task for hot reloading
     hot_reload_task: RwLock<Option<JoinHandle<()>>>,
     hot_reload_enabled: AtomicBool,
+    pub(crate) command_choices: crate::command::client_suggestions::PluginChoices,
+    choice_scan: tokio::sync::Mutex<()>,
     native_code_loaded: SyncRwLock<bool>,
     // Thread ID of the thread that created the plugin manager.
     // Permission prompts use rustyline, which is only safe on this thread.
@@ -287,6 +289,8 @@ impl PluginManager {
             state_notify: Arc::new(Notify::new()),
             hot_reload_task: RwLock::new(None),
             hot_reload_enabled: AtomicBool::new(false),
+            command_choices: Default::default(),
+            choice_scan: tokio::sync::Mutex::new(()),
             native_code_loaded: SyncRwLock::new(false),
             main_thread_id: std::thread::current().id(),
         }
@@ -321,12 +325,16 @@ impl PluginManager {
                 .collect()
         };
 
+        let mut last_server = None;
         for name in plugin_names {
-            if let Err(e) = self.unload_plugin(&name).await {
+            if let Err(e) = self.unload_instance(&name, &mut last_server).await {
                 error!("Failed to unload plugin {name}: {e}");
             }
         }
 
+        if let Some(server) = last_server {
+            self.refresh_plugin_choices(&server).await;
+        }
         Ok(())
     }
 
@@ -340,6 +348,16 @@ impl PluginManager {
 
     /// Start watching the plugins directory for changes
     pub async fn start_watcher(self: &Arc<Self>, server: &Arc<Server>) -> Result<(), ManagerError> {
+        self.watch_catalog(server).await?;
+        self.set_hot_reload_enabled(true);
+        Ok(())
+    }
+
+    /// Catalog updates are independent of opt-in Wasm hot reloading.
+    pub(crate) async fn watch_catalog(
+        self: &Arc<Self>,
+        server: &Arc<Server>,
+    ) -> Result<(), ManagerError> {
         let mut task_slot = self.hot_reload_task.write().await;
         if task_slot.is_some() {
             return Ok(());
@@ -354,9 +372,7 @@ impl PluginManager {
         .map_err(|e| ManagerError::IoError(std::io::Error::other(e)))?;
 
         let plugin_dir = Path::new(PLUGIN_DIR);
-        if !plugin_dir.exists() {
-            std::fs::create_dir_all(plugin_dir)?;
-        }
+        tokio::fs::create_dir_all(plugin_dir).await?;
 
         watcher
             .watch(plugin_dir, RecursiveMode::NonRecursive)
@@ -369,6 +385,14 @@ impl PluginManager {
             let _watcher = watcher;
 
             while let Some(event) = rx.recv().await {
+                if matches!(
+                    event.kind,
+                    EventKind::Create(_)
+                        | EventKind::Remove(_)
+                        | EventKind::Modify(ModifyKind::Name(_))
+                ) {
+                    manager.refresh_plugin_choices(&server_clone).await;
+                }
                 if !manager
                     .hot_reload_enabled
                     .load(std::sync::atomic::Ordering::Relaxed)
@@ -392,6 +416,7 @@ impl PluginManager {
                                 if let Err(e) = manager.reload_wasm(&server_clone, &path).await {
                                     error!("Failed to hot-reload plugin {:?}: {}", path, e);
                                 }
+                                manager.refresh_plugin_choices(&server_clone).await;
                             }
                         }
                     }
@@ -401,7 +426,6 @@ impl PluginManager {
         });
 
         *task_slot = Some(task);
-        self.set_hot_reload_enabled(true);
         Ok(())
     }
 
@@ -438,6 +462,7 @@ impl PluginManager {
 
         // Wait for all retry tasks to complete
         join_all(retry_tasks).await;
+        self.refresh_plugin_choices(server).await;
     }
 
     /// Lets every loader run its per-tick work.
@@ -742,7 +767,7 @@ impl PluginManager {
             let deactivated = path
                 .extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("deactivated"));
-            if !deactivated && !path.is_dir() {
+            if !deactivated && path.is_file() {
                 files.push(path);
             }
         }
@@ -1095,7 +1120,9 @@ impl PluginManager {
         path: &Path,
     ) -> Result<(), ManagerError> {
         let task = self.start_loading_plugin(server, path).await?;
-        Self::finish_loading(task).await.map(|_| ())
+        let result = Self::finish_loading(task).await;
+        self.refresh_plugin_choices(server).await;
+        result.map(|_| ())
     }
 
     /// Load the plugin file in `directory` that is called `name`, with or without its extension
@@ -1106,9 +1133,20 @@ impl PluginManager {
         name: &str,
     ) -> Result<(PathBuf, PluginMetadata), ManagerError> {
         let loaders = self.loaders.read().await.clone();
-        let path = Self::find_plugin_file(directory, &loaders, name)?;
-        let task = self.start_loading_plugin(server, &path).await?;
-        Ok((path, Self::finish_loading(task).await?))
+        let directory = directory.to_owned();
+        let name = name.to_owned();
+        let result = async {
+            let path = tokio::task::spawn_blocking(move || {
+                Self::find_plugin_file(&directory, &loaders, &name)
+            })
+            .await
+            .map_err(std::io::Error::other)??;
+            let task = self.start_loading_plugin(server, &path).await?;
+            Ok((path, Self::finish_loading(task).await?))
+        }
+        .await;
+        self.refresh_plugin_choices(server).await;
+        result
     }
 
     /// The name is only compared with the files that are there. It never becomes part of a path,
@@ -1134,6 +1172,21 @@ impl PluginManager {
             return Err(ManagerError::AmbiguousFile(names.join(", ")));
         }
         files.pop().ok_or(ManagerError::FileNotFound)
+    }
+
+    pub(crate) async fn refresh_plugin_choices(&self, server: &Arc<Server>) {
+        // Serialize scans, but never call command observers under a manager lock.
+        let scan = self.choice_scan.lock().await;
+        let manager = Arc::clone(&server.plugin_manager);
+        let files = tokio::task::spawn_blocking(move || {
+            manager.unloaded_plugin_files(Path::new(PLUGIN_DIR))
+        })
+        .await
+        .unwrap_or_default();
+        let names = self.active_plugins().into_iter().map(|p| p.name).collect();
+        let viewers = self.command_choices.update(files, names);
+        drop(scan);
+        self.command_choices.broadcast(server, viewers);
     }
 
     /// Names of the plugin files in `directory` that are not loaded
@@ -1257,6 +1310,19 @@ impl PluginManager {
 
     /// Unload a plugin by name
     pub async fn unload_plugin(&self, name: &str) -> Result<(), ManagerError> {
+        let mut server = None;
+        let result = self.unload_instance(name, &mut server).await;
+        if let Some(server) = server {
+            self.refresh_plugin_choices(&server).await;
+        }
+        result
+    }
+
+    async fn unload_instance(
+        &self,
+        name: &str,
+        last_server: &mut Option<Arc<Server>>,
+    ) -> Result<(), ManagerError> {
         let mut plugin = {
             let mut plugins = self
                 .plugins
@@ -1269,6 +1335,7 @@ impl PluginManager {
             plugins.remove(index)
         };
 
+        *last_server = Some(Arc::clone(&plugin.context.server));
         self.unregister_plugin(&plugin.context).await;
 
         if let Some(instance) = plugin.instance.take() {
