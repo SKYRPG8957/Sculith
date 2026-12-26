@@ -1,6 +1,7 @@
 //! Atomic changes for paired blocks and small structures across chunk boundaries.
 use super::{BlockPalette, BuildAccess, ChunkData};
 use crate::level::Level;
+use rustc_hash::FxHashSet;
 use sculith_data::BlockStateId;
 use sculith_util::math::position::BlockPos;
 use sculith_util::shard_map::TryResult;
@@ -66,6 +67,27 @@ impl BlockChange {
     }
 }
 
+// A Nether portal can replace 21 x 21 interior blocks. It requires the
+// four sides of the obsidian frame, excluding the four optional corners.
+const MAX_CHANGES: usize = 21 * 21;
+const MAX_GUARDS: usize = 4 * 21;
+
+fn valid_group(changes: &[BlockChange], guards: &[(BlockPos, BlockStateId)]) -> bool {
+    if changes.is_empty() || changes.len() > MAX_CHANGES || guards.len() > MAX_GUARDS {
+        return false;
+    }
+    // Small plant and End portal edits avoid allocating a set. Prepare
+    // larger groups in linear time before taking any chunk locks.
+    if changes.len() <= 10 {
+        return changes.iter().enumerate().all(|(i, change)| {
+            changes[..i].iter().all(|c| c.position != change.position)
+                && guards.iter().all(|g| g.0 != change.position)
+        });
+    }
+    let cells: FxHashSet<_> = changes.iter().map(|c| c.position).collect();
+    cells.len() == changes.len() && guards.iter().all(|g| !cells.contains(&g.0))
+}
+
 impl Level {
     /// Pin both chunks until both writes finish. On contention callers correct
     /// the prediction from the unchanged world. Run callbacks after returning.
@@ -84,34 +106,25 @@ impl Level {
         change_pair(&first, &second, changes)
     }
 
-    /// Commit a bounded structure (up to an End portal and its final frame)
-    /// while its other frame blocks are still intact. No callbacks under locks.
+    /// Commit a bounded structure while its supporting blocks are still
+    /// intact. Run callbacks after returning, with all chunk locks released.
     #[must_use]
     pub fn try_change_block_group(
         &self,
         changes: &[BlockChange],
         guards: &[(BlockPos, BlockStateId)],
     ) -> bool {
-        const WRITES: usize = 10;
-        const READS: usize = 11;
         const CHUNKS: usize = 4;
-
-        if changes.is_empty() || changes.len() > WRITES || guards.len() > READS {
+        if !valid_group(changes, guards) {
             return false;
         }
         let mut keys = Vec::with_capacity(CHUNKS);
-        let mut indices = [0; WRITES + READS];
+        let mut indices = [0_u8; MAX_CHANGES + MAX_GUARDS];
         let positions = changes
             .iter()
             .map(|c| c.position)
             .chain(guards.iter().map(|g| g.0));
         for (i, position) in positions.enumerate() {
-            if changes[..i.min(changes.len())]
-                .iter()
-                .any(|c| c.position == position)
-            {
-                return false;
-            }
             let key = position.chunk_position();
             let index = keys.iter().position(|&k| k == key).unwrap_or(keys.len());
             if index == keys.len() {
@@ -120,7 +133,7 @@ impl Level {
                 }
                 keys.push(key);
             }
-            indices[i] = index;
+            indices[i] = index as u8; // At most four pinned chunks.
         }
 
         let mut chunks = Vec::with_capacity(keys.len());
@@ -137,27 +150,30 @@ impl Level {
             };
             palettes.push(palette);
         }
-        for (&(pos, expected), &index) in guards.iter().zip(&indices[changes.len()..]) {
+        let (targets, supports) = indices.split_at(changes.len());
+        for (&(pos, expected), index) in
+            guards.iter().zip(supports.iter().copied().map(usize::from))
+        {
             if chunks[index].read_block_during_edit(&palettes[index], pos, &|_| None)
                 != Some(expected)
             {
                 return false;
             }
         }
-        let indexed = changes.iter().zip(&indices);
+        let indexed = changes.iter().zip(targets.iter().copied().map(usize::from));
         if !indexed
             .clone()
-            .all(|(change, &index)| change.permitted(&chunks[index], &palettes[index]))
+            .all(|(change, index)| change.permitted(&chunks[index], &palettes[index]))
         {
             return false;
         }
-        for (change, &index) in indexed.clone() {
+        for (change, index) in indexed.clone() {
             if change.expected != change.replacement {
                 change.write(&chunks[index], &mut palettes[index]);
             }
         }
         drop(palettes);
-        for (change, &index) in indexed {
+        for (change, index) in indexed {
             if change.expected != change.replacement {
                 change.refresh_height(&chunks[index]);
             }
@@ -219,6 +235,28 @@ mod tests {
             replacement: WAXED,
             access: BuildAccess::Player,
         }
+    }
+
+    #[test]
+    fn portal_groups_bound_the_frame_and_reject_overlapping_changes() {
+        let mut changes: Vec<_> = (0..21)
+            .flat_map(|x| (0..21).map(move |y| wax(x, y)))
+            .collect();
+        let mut guards = vec![(BlockPos::new(0, -1, 0), COPPER); MAX_GUARDS];
+        assert!(valid_group(&changes, &guards));
+        assert!(valid_group(&changes[..10], &guards[..11]));
+        guards.push((BlockPos::new(0, -2, 0), COPPER));
+        assert!(!valid_group(&changes, &guards));
+        guards.pop();
+        changes.push(wax(21, 0));
+        assert!(!valid_group(&changes, &guards));
+        changes.pop();
+        guards[0].0 = changes[0].position;
+        assert!(!valid_group(&changes, &guards));
+        assert!(!valid_group(&changes[..10], &guards[..11]));
+        changes[0] = changes[1];
+        assert!(!valid_group(&changes, &[]));
+        assert!(!valid_group(&changes[..10], &[]));
     }
 
     #[test]
