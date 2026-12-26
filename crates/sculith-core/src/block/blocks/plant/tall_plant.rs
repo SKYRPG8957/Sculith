@@ -1,4 +1,4 @@
-use crate::block::{BonemealArgs, BrokenArgs, PlacedArgs};
+use crate::block::{BonemealArgs, PlacedArgs};
 use sculith_data::Block;
 use sculith_data::BlockDirection;
 use sculith_data::BlockId;
@@ -15,19 +15,25 @@ use crate::block::{
 
 pub struct TallPlantBlock;
 
+impl TallPlantBlock {
+    const IDS: [BlockId; 7] = [
+        BlockId::TALL_GRASS,
+        BlockId::LARGE_FERN,
+        BlockId::PITCHER_PLANT,
+        BlockId::SUNFLOWER,
+        BlockId::LILAC,
+        BlockId::PEONY,
+        BlockId::ROSE_BUSH,
+    ];
+
+    pub(crate) fn handles(block: &Block) -> bool {
+        Self::IDS.contains(&block.id)
+    }
+}
+
 impl BlockMetadata for TallPlantBlock {
     fn ids() -> Box<[BlockId]> {
-        [
-            BlockId::TALL_GRASS,
-            BlockId::LARGE_FERN,
-            BlockId::PITCHER_PLANT,
-            // TallFlowerBlocks
-            BlockId::SUNFLOWER,
-            BlockId::LILAC,
-            BlockId::PEONY,
-            BlockId::ROSE_BUSH,
-        ]
-        .into()
+        Self::IDS.into()
     }
 }
 
@@ -93,29 +99,6 @@ impl BlockBehaviour for TallPlantBlock {
             tall_plant_props.to_state_id(args.block),
             BlockFlags::NOTIFY_ALL | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK,
         );
-    }
-
-    fn broken(&self, args: BrokenArgs<'_>) {
-        // When one half of a tall plant is broken, break the other half too
-        let tall_plant_props = TallSeagrassLikeProperties::from_state_id(args.state.id);
-        let other_block_pos = match tall_plant_props.half {
-            DoubleBlockHalf::Upper => args.position.down(),
-            DoubleBlockHalf::Lower => args.position.up(),
-        };
-        let (other_block, other_state_id) = args.world.get_block_and_state_id(&other_block_pos);
-        if other_block == args.block {
-            let other_props = TallSeagrassLikeProperties::from_state_id(other_state_id);
-            if other_props.half != tall_plant_props.half {
-                // Break the other half, using SKIP_DROPS to prevent double drops
-                args.world.break_block(
-                    &other_block_pos,
-                    None,
-                    BlockFlags::SKIP_DROPS
-                        | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK
-                        | BlockFlags::NOTIFY_ALL,
-                );
-            }
-        }
     }
 
     fn is_valid_bonemeal_target(&self, args: BonemealArgs<'_>) -> bool {

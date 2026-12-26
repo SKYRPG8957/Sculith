@@ -29,7 +29,7 @@ use crate::block::blocks::coral::coral_plant::CoralPlantBlock;
 use crate::block::blocks::creaking_heart::CreakingHeartBlock;
 use crate::block::blocks::decorated_pot::DecoratedPotBlock;
 use crate::block::blocks::dirt_path::DirtPathBlock;
-use crate::block::blocks::doors::{DoorBlock, DoorPlacement};
+use crate::block::blocks::doors::DoorBlock;
 use crate::block::blocks::dripstone::DripstoneBlock;
 use crate::block::blocks::end_gateway::EndGatewayBlock;
 use crate::block::blocks::end_portal::EndPortalBlock;
@@ -168,6 +168,7 @@ use crate::block::blocks::trapdoor::TrapDoorBlock;
 use crate::block::blocks::trial_spawner::TrialSpawnerBlock;
 use crate::block::blocks::turtle_egg::TurtleEggBlock;
 use crate::block::blocks::vault::VaultBlock;
+use crate::block::blocks::vertical::{self, VerticalPlacement};
 use crate::block::blocks::vine::VineBlock;
 use crate::block::blocks::walls::WallBlock;
 use crate::block::blocks::wither_skull::WitherSkeletonSkullBlock;
@@ -551,7 +552,7 @@ impl RegionalBlockTick {
 
 enum PlacementPlan {
     Single,
-    Door(DoorPlacement),
+    Vertical(VerticalPlacement),
     Bed(BedPlacement),
     Chest(BlockChange),
 }
@@ -942,13 +943,14 @@ impl BlockRegistry {
                 .to_state_id(placed_block);
         }
 
-        let plan = if placed_block.has_tag(&tag::Block::MINECRAFT_DOORS) {
-            let Some(door) = DoorPlacement::prepare(&world, final_block_pos, expected, new_state)
+        let plan = if vertical::handles(placed_block) {
+            let Some(pair) =
+                VerticalPlacement::prepare(&world, final_block_pos, expected, new_state)
             else {
                 return Ok(None);
             };
-            new_state = door.lower_state();
-            PlacementPlan::Door(door)
+            new_state = pair.lower_state();
+            PlacementPlan::Vertical(pair)
         } else if is_bed(placed_block) {
             let foot = BlockChange {
                 position: final_block_pos,
@@ -974,7 +976,7 @@ impl BlockRegistry {
         let companion = match &plan {
             // An existing chest only changes its connection, not its occupancy.
             PlacementPlan::Single | PlacementPlan::Chest(_) => None,
-            PlacementPlan::Door(door) => Some(door.upper()),
+            PlacementPlan::Vertical(pair) => Some(pair.upper()),
             PlacementPlan::Bed(pair) => Some((pair.head.position, pair.head.replacement)),
         };
         let buildable = [Some((final_block_pos, new_state)), companion]
@@ -1023,7 +1025,7 @@ impl BlockRegistry {
                     |state| state == expected && state != new_state,
                 )
                 .is_some(),
-            PlacementPlan::Door(door) => door.commit(&world, access),
+            PlacementPlan::Vertical(pair) => pair.commit(&world, player),
             PlacementPlan::Bed(pair) => pair.commit(&world, player),
             PlacementPlan::Chest(other) => {
                 let placed = BlockChange {

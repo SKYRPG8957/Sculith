@@ -74,6 +74,7 @@ use crate::block::blocks::command::CommandBlock;
 use crate::block::blocks::redstone::{
     buttons::StoneButtonChange, redstone_lamp::RedstoneLamp, target_block::TargetBlock,
 };
+use crate::block::blocks::vertical;
 use crate::block::fluid::{
     flowing_trait::regional_flow_events_unobserved, lava::FlowingLava, water::FlowingWater,
 };
@@ -387,16 +388,24 @@ pub struct World {
 #[derive(Clone, Copy)]
 enum BreakPartner {
     Bed(BlockChange),
+    Vertical(BlockChange),
     Chest(BlockChange),
 }
 
 impl BreakPartner {
-    // A remaining chest keeps its inventory. Only a bed loses a second
-    // block and participates in break hooks, particles and loot selection.
+    // Splitting a chest changes the surviving half without breaking it.
     const fn removed(self) -> Option<BlockChange> {
         match self {
-            Self::Bed(change) => Some(change),
+            Self::Bed(change) | Self::Vertical(change) => Some(change),
             Self::Chest(_) => None,
+        }
+    }
+
+    fn loot_source(self, clicked: BlockPos) -> Option<BlockChange> {
+        match self {
+            Self::Bed(other) if crate::block::blocks::bed::is_head(other.expected) => Some(other),
+            Self::Vertical(other) if other.position.0.y < clicked.0.y => Some(other),
+            _ => None,
         }
     }
 }
@@ -6836,6 +6845,18 @@ impl World {
                         access: self.item_build_access(player, other)?,
                     }));
                 }
+            } else if let Some(other) = vertical::companion(position, state) {
+                let other_state = self.get_block_state_id_if_loaded(&other)?;
+                if state.to_block_id() == other_state.to_block_id()
+                    && vertical::companion(other, other_state) == Some(position)
+                {
+                    partner = Some(BreakPartner::Vertical(BlockChange {
+                        position: other,
+                        expected: other_state,
+                        replacement: BlockStateId::AIR,
+                        access: self.item_build_access(player, other)?,
+                    }));
+                }
             } else if let Some(link) =
                 crate::block::blocks::chests::ChestLink::for_half(position, state)
             {
@@ -6904,7 +6925,7 @@ impl World {
             );
         };
         let (other, other_flags) = match partner {
-            BreakPartner::Bed(other) => (other, flags),
+            BreakPartner::Bed(other) | BreakPartner::Vertical(other) => (other, flags),
             BreakPartner::Chest(other) => (other, BlockFlags::NOTIFY_LISTENERS),
         };
         if !self.commit_player_block_pair(cause?, [clicked, other], [flags, other_flags]) {
@@ -6960,10 +6981,10 @@ impl World {
             Block::AIR.default_state.id
         };
 
-        // Both bed loot tables match the head, even when the foot was hit.
+        // Bed tables match the head. Door and plant tables match the lower
+        // half even when the player hits the upper one.
         let (drop_at, drop_state) = partner
-            .and_then(BreakPartner::removed)
-            .filter(|other| crate::block::blocks::bed::is_head(other.expected))
+            .and_then(|pair| pair.loot_source(*position))
             .map_or((*position, broken_block_state), |other| {
                 (other.position, other.expected.to_state())
             });

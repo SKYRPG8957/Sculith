@@ -8,7 +8,7 @@ use sculith_world::world::{BlockAccessor, BlockFlags};
 
 use crate::block::blocks::plant::crop::{get_available_moisture, has_sufficient_light};
 use crate::block::{
-    BlockBehaviour, BonemealArgs, BrokenArgs, CanPlaceAtArgs, GetStateForNeighborUpdateArgs,
+    BlockBehaviour, BonemealArgs, CanPlaceAtArgs, GetStateForNeighborUpdateArgs,
     OnEntityCollisionArgs, OnPlaceArgs, RandomTickArgs,
 };
 use crate::world::World;
@@ -183,30 +183,6 @@ impl BlockBehaviour for PitcherCropBlock {
             return Block::AIR.default_state.id;
         }
         args.state_id
-    }
-
-    fn broken(&self, args: BrokenArgs<'_>) {
-        let props = PitcherCropLikeProperties::from_state_id(args.state.id);
-        if props.age < 3 {
-            return;
-        }
-        let other_block_pos = match props.half {
-            DoubleBlockHalf::Upper => args.position.down(),
-            DoubleBlockHalf::Lower => args.position.up(),
-        };
-        let (other_block, other_state_id) = args.world.get_block_and_state_id(&other_block_pos);
-        if other_block == args.block {
-            let other_props = PitcherCropLikeProperties::from_state_id(other_state_id);
-            if other_props.half != props.half {
-                args.world.break_block(
-                    &other_block_pos,
-                    None,
-                    BlockFlags::SKIP_DROPS
-                        | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK
-                        | BlockFlags::NOTIFY_ALL,
-                );
-            }
-        }
     }
 
     fn on_entity_collision(&self, args: OnEntityCollisionArgs<'_>) {

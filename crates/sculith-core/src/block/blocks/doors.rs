@@ -15,7 +15,6 @@ use sculith_world::world::BlockFlags;
 use std::sync::Arc;
 
 use crate::block::BlockBehaviour;
-use crate::block::BrokenArgs;
 use crate::block::CanPlaceAtArgs;
 use crate::block::GetStateForNeighborUpdateArgs;
 use crate::block::NormalUseArgs;
@@ -27,7 +26,6 @@ use crate::block::PlacedArgs;
 use crate::block::blocks::redstone::block_receives_redstone_power;
 use crate::block::registry::BlockActionResult;
 use crate::world::World;
-use sculith_util::GameMode;
 
 use super::BlockToggle;
 
@@ -216,84 +214,6 @@ impl DoorBlock {
     }
 }
 
-pub(crate) struct DoorPlacement {
-    lower: BlockPos,
-    support: BlockStateId,
-    changes: [(BlockStateId, BlockStateId); 2],
-}
-
-impl DoorPlacement {
-    pub(crate) fn prepare(
-        world: &World,
-        lower: BlockPos,
-        previous: BlockStateId,
-        desired: BlockStateId,
-    ) -> Option<Self> {
-        let support = world.get_block_state_id_if_loaded(&lower.down())?;
-        let upper = world.get_block_state_id_if_loaded(&lower.up())?;
-        if !support.to_state().is_side_solid(BlockDirection::Up) || !upper.to_state().replaceable()
-        {
-            return None;
-        }
-        let block = desired.to_block();
-        if !block.has_tag(&tag::Block::MINECRAFT_DOORS) {
-            return None;
-        }
-        let properties = DoorProperties::from_state_id(desired);
-        let lower_door = DoorProperties {
-            half: DoubleBlockHalf::Lower,
-            ..properties
-        }
-        .to_state_id(block);
-        let upper_door = DoorProperties {
-            half: DoubleBlockHalf::Upper,
-            ..properties
-        }
-        .to_state_id(block);
-        Some(Self {
-            lower,
-            support,
-            changes: [(previous, lower_door), (upper, upper_door)],
-        })
-    }
-
-    pub(crate) const fn lower_state(&self) -> BlockStateId {
-        self.changes[0].1
-    }
-
-    pub(crate) fn upper(&self) -> (BlockPos, BlockStateId) {
-        (self.lower.up(), self.changes[1].1)
-    }
-
-    pub(crate) fn commit(
-        &self,
-        world: &Arc<World>,
-        access: sculith_world::chunk::BuildAccess,
-    ) -> bool {
-        let placed = world
-            .level
-            .read_chunk_sync(&self.lower.chunk_position(), |chunk| {
-                chunk.place_vertical_block_pair_with_access_if(
-                    self.lower,
-                    self.support,
-                    self.changes,
-                    access,
-                )
-            });
-        if placed != Some(true) {
-            return false;
-        }
-
-        // The normal door callback creates an upper half for single-cell writes.
-        // Both halves are already in the palette, so publish each one directly.
-        let flags = BlockFlags::NOTIFY_ALL | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK;
-        for (position, (old, new)) in [self.lower, self.lower.up()].into_iter().zip(self.changes) {
-            world.on_block_state_set(&position, old, new, flags);
-        }
-        true
-    }
-}
-
 impl BlockBehaviour for DoorBlock {
     fn on_place(&self, args: OnPlaceArgs<'_>) -> BlockStateId {
         let mut door_props = DoorProperties::default(args.block);
@@ -341,35 +261,6 @@ impl BlockBehaviour for DoorBlock {
         } else {
             BlockActionResult::Pass
         }
-    }
-
-    fn broken(&self, args: BrokenArgs<'_>) {
-        let door_props = DoorProperties::from_state_id(args.state.id);
-        let other_half_pos = match door_props.half {
-            DoubleBlockHalf::Upper => args.position.down(),
-            DoubleBlockHalf::Lower => args.position.up(),
-        };
-
-        let (other_block, other_state) = args.world.get_block_and_state(&other_half_pos);
-        if other_block.id != args.block.id {
-            args.world.update_neighbors(&other_half_pos, None);
-            return; // Neighbor is already gone or is a different block
-        }
-
-        let other_props = DoorProperties::from_state_id(other_state.id);
-        if other_props.half == door_props.half {
-            return;
-        }
-
-        let is_creative = args.player.gamemode.load() == GameMode::Creative;
-        let flags = if door_props.half == DoubleBlockHalf::Upper && !is_creative {
-            BlockFlags::NOTIFY_ALL
-        } else {
-            BlockFlags::SKIP_DROPS | BlockFlags::NOTIFY_ALL
-        };
-
-        args.world
-            .break_block(&other_half_pos, Some(args.player), flags);
     }
 
     fn on_neighbor_update(&self, args: OnNeighborUpdateArgs<'_>) {

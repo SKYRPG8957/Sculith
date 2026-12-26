@@ -48,6 +48,7 @@ pub mod slabs;
 pub mod stairs;
 pub mod structure_void;
 pub mod tinted_glass;
+pub(crate) mod vertical;
 pub mod walls;
 pub mod weathering_copper;
 

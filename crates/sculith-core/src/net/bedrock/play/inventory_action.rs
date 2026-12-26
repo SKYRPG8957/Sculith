@@ -2,10 +2,7 @@
 use super::*;
 use crate::block::{BlockPlacement, registry::BlockActionResult};
 use crate::{entity::player::ItemUseSnapshot, item::registry::should_try_block_placement};
-use sculith_data::{
-    item::Item,
-    tag::{self, Taggable},
-};
+use sculith_data::item::Item;
 use sculith_protocol::{
     bedrock::server::inventory_transaction::HandSlot,
     codec::item_stack_seralizer::ItemStackSerializer, java::client::play::CSetPlayerInventory,
@@ -51,20 +48,14 @@ impl BedrockClient {
             crate::block::blocks::bed::correct_placement(player, world, placement);
         } else if crate::block::blocks::chests::is_chest(placed_block) {
             crate::block::blocks::chests::correct_placement(player, world, placement);
+        } else if crate::block::blocks::vertical::handles(placed_block) {
+            crate::block::blocks::vertical::correct_placement(player, world, placement);
         } else if Arc::ptr_eq(world, &player.world())
             && player.can_interact_with_block_at(&clicked, 1.0)
         {
             let adjacent = clicked.offset(placement.clicked_face.to_offset());
-            let positions = [clicked, adjacent, clicked.up(), adjacent.up()];
-            let count = if placed_block.has_tag(&tag::Block::MINECRAFT_DOORS) {
-                4
-            } else {
-                2
-            };
-            for (index, &position) in positions[..count].iter().enumerate() {
-                if !positions[..index].contains(&position)
-                    && let Some(state) = world.get_block_state_id_if_loaded(&position)
-                {
+            for position in [clicked, adjacent] {
+                if let Some(state) = world.get_block_state_id_if_loaded(&position) {
                     player.send_block_change(position, state.as_u16());
                 }
             }

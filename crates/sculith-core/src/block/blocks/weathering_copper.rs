@@ -30,10 +30,9 @@ use crate::block::blocks::trapdoor::TrapDoorBlock;
 use crate::block::entities::copper_golem_statue::CopperGolemStatueBlockEntity;
 use crate::block::registry::BlockActionResult;
 use crate::block::{
-    BlockBehaviour, BlockMetadata, BrokenArgs, CanPlaceAtArgs, CanUpdateAtArgs,
-    GetComparatorOutputArgs, GetStateForNeighborUpdateArgs, NormalUseArgs, OnNeighborUpdateArgs,
-    OnPlaceArgs, OnStateReplacedArgs, PathComputationType, PlacedArgs, RandomTickArgs,
-    UseWithItemArgs,
+    BlockBehaviour, BlockMetadata, CanPlaceAtArgs, CanUpdateAtArgs, GetComparatorOutputArgs,
+    GetStateForNeighborUpdateArgs, NormalUseArgs, OnNeighborUpdateArgs, OnPlaceArgs,
+    OnStateReplacedArgs, PathComputationType, PlacedArgs, RandomTickArgs, UseWithItemArgs,
 };
 use crate::entity::EntityBase;
 use crate::entity::r#type::from_type;
@@ -741,10 +740,6 @@ impl BlockBehaviour for WeatheringCopperDoorBlock {
 
     fn placed(&self, args: PlacedArgs<'_>) {
         DoorBlock.placed(args);
-    }
-
-    fn broken(&self, args: BrokenArgs<'_>) {
-        DoorBlock.broken(args);
     }
 
     fn on_neighbor_update(&self, args: OnNeighborUpdateArgs<'_>) {

@@ -175,6 +175,12 @@ impl JavaClient {
                         snapshot.world(),
                         placement,
                     );
+                } else if crate::block::blocks::vertical::handles(block) {
+                    crate::block::blocks::vertical::correct_placement(
+                        player,
+                        snapshot.world(),
+                        placement,
+                    );
                 } else {
                     return Ok(false);
                 }

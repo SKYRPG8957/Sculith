@@ -18,7 +18,7 @@ use sculith_util::{GameMode, Hand, math::position::BlockPos};
 use crate::{
     block::{
         BlockPlacement,
-        blocks::{bed, chests, doors::door_companion},
+        blocks::{bed, chests, vertical},
     },
     plugin::player::player_interact_event::{InteractAction, PlayerInteractEvent},
     server::Server,
@@ -30,10 +30,7 @@ use super::Player;
 fn paired_position(position: BlockPos, state: BlockStateId) -> Option<BlockPos> {
     bed::companion(position, state)
         .or_else(|| chests::ChestLink::for_half(position, state).map(|link| link.position))
-}
-
-fn interaction_companion(position: BlockPos, state: BlockStateId) -> Option<BlockPos> {
-    paired_position(position, state).or_else(|| door_companion(position, state))
+        .or_else(|| vertical::companion(position, state))
 }
 
 pub struct ItemUseSnapshot {
@@ -73,7 +70,7 @@ impl ItemUseSnapshot {
             false
         } else if server.plugin_manager.has_handlers::<PlayerInteractEvent>() {
             let adjacent_state = self.world.get_block_state_id(&adjacent);
-            let companion = interaction_companion(position, state)
+            let companion = paired_position(position, state)
                 .filter(|&pos| pos != adjacent)
                 .map(|pos| (pos, self.world.get_block_state_id(&pos)));
             let mut event = PlayerInteractEvent::new(
@@ -261,7 +258,7 @@ impl Player {
         let state = world.get_block_state_id(&position);
         self.correct_predicted_block(&world, position, state);
         self.correct_predicted_block(&world, adjacent, world.get_block_state_id(&adjacent));
-        if let Some(other) = interaction_companion(position, predicted.unwrap_or(state))
+        if let Some(other) = paired_position(position, predicted.unwrap_or(state))
             && other != adjacent
             && world.is_in_build_limit(other)
         {

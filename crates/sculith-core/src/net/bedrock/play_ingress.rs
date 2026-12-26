@@ -6233,6 +6233,146 @@ pub(super) mod tests {
         Ok(())
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn door_and_flower_breaks_use_the_lower_loot_across_sections() -> std::io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
+        let (server, world, [bedrock, java], client) = mixed_block_session(&directory).await;
+        let lower = BlockPos::new(9, 95, 8);
+        let upper = lower.up();
+        let marker = lower.down().down();
+        let set = |pos, block: &Block| {
+            world.set_block_state(&pos, block.default_state.id, BlockFlags::NOTIFY_LISTENERS);
+        };
+        set(lower.down(), &Block::GRASS_BLOCK);
+        for (player, item, block) in [
+            (&bedrock, &Item::OAK_DOOR, &Block::OAK_DOOR),
+            (&java, &Item::SUNFLOWER, &Block::SUNFLOWER),
+        ] {
+            player.get_entity().set_pos(Vector3::new(9.5, 95.0, 10.5));
+            server.permission_manager.set_permission(
+                player.gameprofile.id,
+                crate::world::BUILD_MARKER_BYPASS,
+                false,
+            );
+            player.inventory.set_held_item(ItemStack::new(1, item));
+            set(marker, &Block::DENY);
+            place_on_support_from_client(&server, player, lower, 1)?;
+            assert_eq!(player.inventory.held_item().item_count, 1);
+            for pos in [lower, upper] {
+                assert!(world.get_block_state(&pos).is_air());
+            }
+            set(marker, &Block::ALLOW);
+            place_on_support_from_client(&server, player, lower, 2)?;
+            assert!(player.inventory.held_item().is_empty());
+            set(marker, &Block::DENY);
+            assert!(!player.break_block(&upper));
+            assert_eq!(dropped_items(&world, item), 0);
+            for pos in [lower, upper] {
+                assert_eq!(world.get_block(&pos), block);
+            }
+            set(marker, &Block::ALLOW);
+            assert!(player.break_block(&upper));
+            assert_eq!(dropped_items(&world, item), 1);
+            for pos in [lower, upper] {
+                assert!(world.get_block_state(&pos).is_air());
+            }
+        }
+        world.players.store(Arc::default());
+        if let Some(client) = java.client.java() {
+            client.close();
+        }
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn vertical_blocks_recheck_the_other_half_after_callbacks() -> std::io::Result<()> {
+        use crate::plugin::block::{block_break::BlockBreakEvent, block_place::BlockPlaceEvent};
+
+        struct ReserveUpper;
+        impl EventHandler<BlockPlaceEvent> for ReserveUpper {
+            fn handle_blocking<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a mut BlockPlaceEvent,
+            ) -> BoxFuture<'a, ()> {
+                Box::pin(async move {
+                    if event.block_placed == &Block::SUNFLOWER {
+                        event.player.world().set_block_state(
+                            &event.block_position.up(),
+                            Block::DENY.default_state.id,
+                            BlockFlags::NOTIFY_LISTENERS,
+                        );
+                    }
+                })
+            }
+        }
+
+        struct VetoLower(BlockPos);
+        impl EventHandler<BlockBreakEvent> for VetoLower {
+            fn handle_blocking<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a mut BlockBreakEvent,
+            ) -> BoxFuture<'a, ()> {
+                Box::pin(async move {
+                    if event.block_position == self.0 {
+                        event.cancelled = true;
+                    }
+                })
+            }
+        }
+
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
+        let (server, world, [bedrock, java], client) = mixed_block_session(&directory).await;
+        let lower = BlockPos::new(9, 100, 8);
+        let upper = lower.up();
+        for player in [&bedrock, &java] {
+            player.get_entity().set_pos(Vector3::new(9.5, 100.0, 10.5));
+        }
+        world.set_block_state(
+            &lower.down(),
+            Block::GRASS_BLOCK.default_state.id,
+            BlockFlags::NOTIFY_ALL,
+        );
+        server.plugin_manager.register::<BlockPlaceEvent, _>(
+            Arc::new(ReserveUpper),
+            EventPriority::Normal,
+            true,
+        );
+        bedrock
+            .inventory
+            .set_held_item(ItemStack::new(1, &Item::SUNFLOWER));
+        place_on_support_from_client(&server, &bedrock, lower, 1)?;
+        assert!(world.get_block_state(&lower).is_air());
+        assert_eq!(world.get_block(&upper), &Block::DENY);
+        assert_eq!(bedrock.inventory.held_item().item_count, 1);
+
+        world.set_block_state(&upper, Block::AIR.default_state.id, BlockFlags::NOTIFY_ALL);
+        java.inventory
+            .set_held_item(ItemStack::new(1, &Item::OAK_DOOR));
+        place_on_support_from_client(&server, &java, lower, 1)?;
+        server.plugin_manager.register::<BlockBreakEvent, _>(
+            Arc::new(VetoLower(lower)),
+            EventPriority::Normal,
+            true,
+        );
+        assert!(!java.break_block(&upper));
+        assert_eq!(world.get_block(&lower), &Block::OAK_DOOR);
+        assert_eq!(world.get_block(&upper), &Block::OAK_DOOR);
+        assert_eq!(dropped_items(&world, &Item::OAK_DOOR), 0);
+        world.players.store(Arc::default());
+        if let Some(client) = java.client.java() {
+            client.close();
+        }
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
     fn dropped_items(world: &World, item: &Item) -> u32 {
         use crate::entity::item::ItemEntity;
         world
