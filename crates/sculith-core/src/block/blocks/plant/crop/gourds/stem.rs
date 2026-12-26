@@ -78,16 +78,18 @@ impl BlockBehaviour for StemBlock {
     }
 
     fn perform_bonemeal(&self, args: crate::block::BonemealArgs<'_>) {
-        <Self as CropBlockBase>::perform_bonemeal(self, args.world, args.position);
+        if !<Self as CropBlockBase>::perform_bonemeal(self, args) {
+            return;
+        }
         let (_, state) = args.world.get_block_and_state_id(args.position);
         if StemProperties::from_state_id(state).age == 7 {
-            BlockBehaviour::random_tick(
-                self,
+            Self::grow_stem(
                 RandomTickArgs {
                     world: args.world,
                     block: args.block,
                     position: args.position,
                 },
+                args.player,
             );
         }
     }
@@ -107,6 +109,12 @@ impl BlockBehaviour for StemBlock {
     }
 
     fn random_tick(&self, args: RandomTickArgs<'_>) {
+        Self::grow_stem(args, None);
+    }
+}
+
+impl StemBlock {
+    fn grow_stem(args: RandomTickArgs<'_>, player: Option<&crate::entity::player::Player>) {
         if args.world.get_raw_brightness(args.position, 0) < MIN_GROWTH_LIGHT {
             return;
         }
@@ -114,6 +122,9 @@ impl BlockBehaviour for StemBlock {
         let f: f32 = get_available_moisture(args.world, args.position, args.block);
         if rand::rng().random_range(0..=(25.0 / f).floor() as i32) == 0 {
             let (block, state) = args.world.get_block_and_state_id(args.position);
+            if block != args.block {
+                return;
+            }
             let props = StemProperties::from_state_id(state);
             let age = i32::from(props.age);
             if age < 7 {
@@ -132,6 +143,29 @@ impl BlockBehaviour for StemBlock {
                 if plant_block_state.is_air() && Self::supports_fruit(block, under_block) {
                     let attached_stem = Self::get_attached_stem(dir, block);
                     let gourd = Self::get_gourd(block);
+                    if let Some(player) = player {
+                        use sculith_world::chunk::{BlockChange, BuildAccess};
+                        let changes = [
+                            BlockChange {
+                                position: plant_block_pos,
+                                expected: plant_block_state.id,
+                                replacement: gourd.default_state.id,
+                                access: BuildAccess::Player,
+                            },
+                            BlockChange {
+                                position: *args.position,
+                                expected: state,
+                                replacement: attached_stem,
+                                access: BuildAccess::Player,
+                            },
+                        ];
+                        args.world.commit_player_block_pair(
+                            player,
+                            changes,
+                            [BlockFlags::NOTIFY_ALL; 2],
+                        );
+                        return;
+                    }
                     args.world.set_block_state(
                         &plant_block_pos,
                         gourd.default_state.id,

@@ -66,6 +66,7 @@ impl MangrovePropaguleBlock {
         block: &Block,
         mut props: MangrovePropaguleLikeProperties,
         bone_meal: bool,
+        player: Option<&crate::entity::player::Player>,
     ) {
         if props.stage == 0 {
             props.stage = 1;
@@ -87,6 +88,7 @@ impl MangrovePropaguleBlock {
                 block,
                 props.to_state_id(block),
                 &mut random,
+                player,
             );
         }
     }
@@ -131,7 +133,7 @@ impl BlockBehaviour for MangrovePropaguleBlock {
         let mut props = MangrovePropaguleLikeProperties::from_state_id(state_id);
         if !props.hanging {
             if rand::random::<u8>().is_multiple_of(7) {
-                Self::advance_tree(args.world, args.position, args.block, props, false);
+                Self::advance_tree(args.world, args.position, args.block, props, false, None);
             }
         } else if props.age < MAX_AGE {
             props.age += 1;
@@ -161,13 +163,20 @@ impl BlockBehaviour for MangrovePropaguleBlock {
         let mut props = MangrovePropaguleLikeProperties::from_state_id(args.state_id);
         if props.hanging && props.age < MAX_AGE {
             props.age += 1;
-            args.world.set_block_state(
+            args.plant(
                 args.position,
                 props.to_state_id(args.block),
                 BlockFlags::NOTIFY_ALL,
             );
         } else {
-            Self::advance_tree(args.world, args.position, args.block, props, true);
+            Self::advance_tree(
+                args.world,
+                args.position,
+                args.block,
+                props,
+                true,
+                args.player,
+            );
         }
     }
 }

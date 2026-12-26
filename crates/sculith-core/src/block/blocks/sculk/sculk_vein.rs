@@ -139,7 +139,7 @@ impl BlockBehaviour for MultifaceBlock {
                 set_face(&mut props, dir);
             }
         }
-        args.world.set_block_state(
+        args.plant(
             args.position,
             props.to_state_id(args.block),
             BlockFlags::NOTIFY_ALL,

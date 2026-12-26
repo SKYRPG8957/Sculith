@@ -29,14 +29,15 @@ impl BlockBehaviour for DryVegetationBlock {
         }
         args.block == &Block::TALL_DRY_GRASS
             && horizontal_directions().into_iter().any(|direction| {
-                can_spread_to(args.world, args.position.offset(direction.to_offset()))
+                let pos = args.position.offset(direction.to_offset());
+                can_spread_to(args.world, pos) && args.permits_growth(pos)
             })
     }
 
     fn perform_bonemeal(&self, args: crate::block::BonemealArgs<'_>) {
         {
             if args.block == &Block::SHORT_DRY_GRASS {
-                args.world.set_block_state(
+                args.plant(
                     args.position,
                     Block::TALL_DRY_GRASS.default_state.id,
                     BlockFlags::NOTIFY_ALL,
@@ -48,9 +49,10 @@ impl BlockBehaviour for DryVegetationBlock {
             directions.shuffle(&mut rand::rng());
             if let Some(position) = directions.into_iter().find_map(|direction| {
                 let position = args.position.offset(direction.to_offset());
-                can_spread_to(args.world, position).then_some(position)
+                (can_spread_to(args.world, position) && args.permits_growth(position))
+                    .then_some(position)
             }) {
-                args.world.set_block_state(
+                args.plant(
                     &position,
                     Block::SHORT_DRY_GRASS.default_state.id,
                     BlockFlags::NOTIFY_ALL,

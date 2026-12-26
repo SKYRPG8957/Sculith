@@ -37,6 +37,7 @@ impl BlockBehaviour for BushBlock {
             let pos = args.position.offset(dir.to_offset());
             args.world.get_block_state(&pos).is_air()
                 && <Self as PlantBlockBase>::can_place_at(self, args.world.as_ref(), &pos)
+                && args.permits_growth(pos)
         })
     }
 
@@ -51,12 +52,8 @@ impl BlockBehaviour for BushBlock {
             let pos = args.position.offset(dir.to_offset());
             if args.world.get_block_state(&pos).is_air()
                 && <Self as PlantBlockBase>::can_place_at(self, args.world.as_ref(), &pos)
+                && args.plant(&pos, args.block.default_state.id, BlockFlags::NOTIFY_ALL)
             {
-                args.world.set_block_state(
-                    &pos,
-                    args.block.default_state.id,
-                    BlockFlags::NOTIFY_ALL,
-                );
                 break;
             }
         }

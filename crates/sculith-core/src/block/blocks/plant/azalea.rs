@@ -48,7 +48,14 @@ impl BlockBehaviour for AzaleaBlock {
     }
 
     fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
-        SaplingBlock::advance_tree(args.world, args.position, args.block, args.state_id, true);
+        SaplingBlock::advance_tree(
+            args.world,
+            args.position,
+            args.block,
+            args.state_id,
+            true,
+            args.player,
+        );
     }
 
     fn is_pathfindable(

@@ -1,6 +1,4 @@
-use sculith_data::block_properties::{DoubleBlockHalf, TallSeagrassLikeProperties};
 use sculith_data::{Block, BlockId, BlockStateId};
-use sculith_world::world::BlockFlags;
 
 use crate::block::{
     BlockBehaviour, BlockMetadata, CanPlaceAtArgs, GetStateForNeighborUpdateArgs,
@@ -25,23 +23,12 @@ impl BlockBehaviour for ShortPlantBlock {
     }
 
     fn perform_bonemeal(&self, args: crate::block::BonemealArgs<'_>) {
-        {
-            let grown = if args.block == &Block::FERN {
-                &Block::LARGE_FERN
-            } else {
-                &Block::TALL_GRASS
-            };
-            let lower = grown.default_state.id;
-            args.world
-                .set_block_state(args.position, lower, BlockFlags::NOTIFY_LISTENERS);
-            let mut props = TallSeagrassLikeProperties::from_state_id(lower);
-            props.half = DoubleBlockHalf::Upper;
-            args.world.set_block_state(
-                &args.position.up(),
-                props.to_state_id(grown),
-                BlockFlags::NOTIFY_LISTENERS,
-            );
-        }
+        let grown = if args.block == &Block::FERN {
+            &Block::LARGE_FERN
+        } else {
+            &Block::TALL_GRASS
+        };
+        args.grow_tall(*args.position, args.state_id, grown);
     }
 
     fn can_place_at(&self, args: CanPlaceAtArgs<'_>) -> bool {

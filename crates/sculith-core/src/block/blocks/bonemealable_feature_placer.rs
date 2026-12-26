@@ -56,6 +56,6 @@ impl BlockBehaviour for BonemealableFeaturePlacerBlock {
             &mut random,
             origin,
         );
-        cache.apply();
+        cache.apply_growth(args.player, &[]);
     }
 }

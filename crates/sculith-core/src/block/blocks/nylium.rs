@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use rand::RngExt;
 use sculith_data::tag::Taggable;
 use sculith_data::{Block, BlockDirection, BlockState, tag};
@@ -63,23 +61,23 @@ impl BlockBehaviour for NyliumBlock {
     }
 
     fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
-        let world = args.world;
         let block = args.block;
         let above_pos = args.position.up();
 
         if block == &Block::CRIMSON_NYLIUM {
-            place_crimson_vegetation(world, &above_pos);
+            place_crimson_vegetation(args, &above_pos);
         } else if block == &Block::WARPED_NYLIUM {
-            place_warped_vegetation(world, &above_pos);
-            place_nether_sprouts(world, &above_pos);
+            place_warped_vegetation(args, &above_pos);
+            place_nether_sprouts(args, &above_pos);
             if rand::rng().random_range(0..8) == 0 {
-                place_twisting_vines(world, &above_pos);
+                place_twisting_vines(args, &above_pos);
             }
         }
     }
 }
 
-fn place_crimson_vegetation(world: &Arc<World>, origin: &BlockPos) {
+fn place_crimson_vegetation(args: BonemealArgs<'_>, origin: &BlockPos) {
+    let world = args.world;
     for _ in 0..9 {
         let dx = rand::rng().random_range(0..3) - rand::rng().random_range(0..3);
         let dy = rand::rng().random_range(0..1) - rand::rng().random_range(0..1);
@@ -126,11 +124,12 @@ fn place_crimson_vegetation(world: &Arc<World>, origin: &BlockPos) {
             continue;
         }
 
-        world.set_block_state(&target_pos, state.id, BlockFlags::NOTIFY_ALL);
+        args.plant(&target_pos, state.id, BlockFlags::NOTIFY_ALL);
     }
 }
 
-fn place_warped_vegetation(world: &Arc<World>, origin: &BlockPos) {
+fn place_warped_vegetation(args: BonemealArgs<'_>, origin: &BlockPos) {
+    let world = args.world;
     for _ in 0..9 {
         let dx = rand::rng().random_range(0..3) - rand::rng().random_range(0..3);
         let dy = rand::rng().random_range(0..1) - rand::rng().random_range(0..1);
@@ -179,11 +178,12 @@ fn place_warped_vegetation(world: &Arc<World>, origin: &BlockPos) {
             continue;
         }
 
-        world.set_block_state(&target_pos, state.id, BlockFlags::NOTIFY_ALL);
+        args.plant(&target_pos, state.id, BlockFlags::NOTIFY_ALL);
     }
 }
 
-fn place_nether_sprouts(world: &Arc<World>, origin: &BlockPos) {
+fn place_nether_sprouts(args: BonemealArgs<'_>, origin: &BlockPos) {
+    let world = args.world;
     for _ in 0..9 {
         let dx = rand::rng().random_range(0..3) - rand::rng().random_range(0..3);
         let dy = rand::rng().random_range(0..1) - rand::rng().random_range(0..1);
@@ -222,11 +222,12 @@ fn place_nether_sprouts(world: &Arc<World>, origin: &BlockPos) {
             continue;
         }
 
-        world.set_block_state(&target_pos, state.id, BlockFlags::NOTIFY_ALL);
+        args.plant(&target_pos, state.id, BlockFlags::NOTIFY_ALL);
     }
 }
 
-fn place_twisting_vines(world: &Arc<World>, origin: &BlockPos) {
+fn place_twisting_vines(args: BonemealArgs<'_>, origin: &BlockPos) {
+    let world = args.world;
     for _ in 0..9 {
         let dx = rand::rng().random_range(0..3) - rand::rng().random_range(0..3);
         let dy = rand::rng().random_range(0..1) - rand::rng().random_range(0..1);
@@ -260,14 +261,14 @@ fn place_twisting_vines(world: &Arc<World>, origin: &BlockPos) {
                 || !world.get_block_state(&current_pos.up()).is_air();
 
             if is_top {
-                world.set_block_state(
+                args.plant(
                     &current_pos,
                     Block::TWISTING_VINES.default_state.id,
                     BlockFlags::NOTIFY_ALL,
                 );
                 break;
             }
-            world.set_block_state(
+            args.plant(
                 &current_pos,
                 Block::TWISTING_VINES_PLANT.default_state.id,
                 BlockFlags::NOTIFY_ALL,

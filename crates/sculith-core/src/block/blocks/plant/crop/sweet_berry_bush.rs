@@ -36,7 +36,7 @@ impl BlockBehaviour for SweetBerryBushBlock {
     }
 
     fn perform_bonemeal(&self, args: crate::block::BonemealArgs<'_>) {
-        <Self as CropBlockBase>::perform_bonemeal(self, args.world, args.position);
+        <Self as CropBlockBase>::perform_bonemeal(self, args);
     }
 
     fn normal_use(&self, args: NormalUseArgs<'_>) -> BlockActionResult {

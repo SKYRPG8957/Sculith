@@ -62,7 +62,7 @@ impl BlockBehaviour for SeaPickleBlock {
                     let mut properties = SeaPickleProperties::default(args.block);
                     properties.pickles =
                         (random.next_bounded_i32(i32::from(Self::MAX_PICKLES)) + 1) as u8;
-                    args.world.set_block_state(
+                    args.plant(
                         &position,
                         properties.to_state_id(args.block),
                         BlockFlags::NOTIFY_ALL,
@@ -80,7 +80,7 @@ impl BlockBehaviour for SeaPickleBlock {
 
         let mut properties = SeaPickleProperties::from_state_id(args.state_id);
         properties.pickles = Self::MAX_PICKLES;
-        args.world.set_block_state(
+        args.plant(
             args.position,
             properties.to_state_id(args.block),
             BlockFlags::NOTIFY_LISTENERS,

@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use crate::entity::player::Player;
+
 use rustc_hash::FxHashMap;
 use sculith_data::{
     Block, BlockState, BlockStateId,
@@ -69,17 +71,105 @@ impl WorldGenerationCache {
             })
     }
 
-    pub fn apply(self) {
-        for (pos, state_id) in self.pending {
-            self.world
-                .set_block_state(&pos, state_id, BlockFlags::NOTIFY_ALL);
-        }
-        for nbt in self.block_entities {
-            if let Some(block_entity) = block_entity_from_nbt(&nbt) {
-                self.world.add_block_entity(block_entity);
-            }
+    /// Let generation read the cleared saplings without clearing the live
+    /// world first. Failed generation must leave all four saplings alone.
+    pub(crate) fn stage_saplings(&mut self, saplings: &[(BlockPos, BlockStateId)]) {
+        for &(pos, seed) in saplings {
+            let cleared = if seed.is_waterlogged() {
+                Block::WATER.default_state.id
+            } else {
+                Block::AIR.default_state.id
+            };
+            self.overlay.insert(pos, cleared);
         }
     }
+
+    pub(crate) fn apply_growth(
+        self,
+        player: Option<&Player>,
+        saplings: &[(BlockPos, BlockStateId)],
+    ) -> bool {
+        if saplings
+            .iter()
+            .any(|&(pos, expected)| self.world.get_block_state_id_if_loaded(&pos) != Some(expected))
+        {
+            return false;
+        }
+        let entities: Vec<_> = self
+            .block_entities
+            .iter()
+            .filter_map(block_entity_from_nbt)
+            .collect();
+        if let Some(player) = player
+            && entities.iter().any(|entity| {
+                self.world
+                    .item_build_access(player, entity.get_position())
+                    .is_none()
+            })
+        {
+            return false;
+        }
+        let mut changes = self.pending;
+        for &(pos, _) in saplings {
+            if !changes.iter().any(|&(changed, _)| changed == pos)
+                && let Some(state) = self.overlay.get(&pos)
+            {
+                changes.push((pos, *state));
+            }
+        }
+        if !apply_growth_changes(&self.world, player, changes) {
+            return false;
+        }
+        for entity in entities {
+            if player.is_none_or(|p| {
+                self.world
+                    .item_build_access(p, entity.get_position())
+                    .is_some()
+            }) {
+                self.world.add_block_entity(entity);
+            }
+        }
+        true
+    }
+}
+
+/// Check the whole footprint before writing the first trunk or cap. Recheck
+/// each player edit at commit since notifications can invoke plugins.
+pub(crate) fn apply_growth_changes(
+    world: &Arc<World>,
+    player: Option<&Player>,
+    changes: Vec<(BlockPos, BlockStateId)>,
+) -> bool {
+    let Some(player) = player else {
+        for (pos, state_id) in changes {
+            world.set_block_state(&pos, state_id, BlockFlags::NOTIFY_ALL);
+        }
+        return true;
+    };
+    if !Arc::ptr_eq(world, &player.world())
+        || changes
+            .iter()
+            .any(|&(pos, _)| world.item_build_access(player, pos).is_none())
+    {
+        return false;
+    }
+    for (position, replacement) in changes {
+        let Some(expected) = world.get_block_state_id_if_loaded(&position) else {
+            return false;
+        };
+        if expected != replacement
+            && !world.set_block_from_item(
+                player,
+                position,
+                expected,
+                replacement,
+                BlockFlags::NOTIFY_ALL,
+            )
+        {
+            return false;
+        }
+    }
+    true
 }
 
 impl HeightLimitView for WorldGenerationCache {

@@ -44,6 +44,7 @@ impl SaplingBlock {
         block: &Block,
         state_id: BlockStateId,
         bone_meal: bool,
+        player: Option<&crate::entity::player::Player>,
     ) {
         if OakSaplingLikeProperties::handles_block_id(block.id) {
             let mut props = OakSaplingLikeProperties::from_state_id(state_id);
@@ -66,7 +67,7 @@ impl SaplingBlock {
             return;
         };
         let mut random = RandomGenerator::Xoroshiro(Xoroshiro::from_seed(rand::random::<u64>()));
-        grower.grow_tree(world, pos, block, state_id, &mut random);
+        grower.grow_tree(world, pos, block, state_id, &mut random, player);
     }
 }
 
@@ -92,7 +93,7 @@ impl BlockBehaviour for SaplingBlock {
             && rand::random_range(0..7) == 0
         {
             let state_id = args.world.get_block_state_id(args.position);
-            Self::advance_tree(args.world, args.position, args.block, state_id, false);
+            Self::advance_tree(args.world, args.position, args.block, state_id, false, None);
         }
     }
 
@@ -116,7 +117,14 @@ impl BlockBehaviour for SaplingBlock {
 
     fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
         {
-            Self::advance_tree(args.world, args.position, args.block, args.state_id, true);
+            Self::advance_tree(
+                args.world,
+                args.position,
+                args.block,
+                args.state_id,
+                true,
+                args.player,
+            );
         }
     }
 }

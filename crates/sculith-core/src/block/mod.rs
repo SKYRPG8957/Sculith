@@ -223,10 +223,81 @@ pub trait BlockBehaviour: Send + Sync {
 
 #[derive(Clone, Copy)]
 pub struct BonemealArgs<'a> {
+    /// Absent for dispenser and villager growth.
+    pub player: Option<&'a Player>,
     pub world: &'a Arc<World>,
     pub block: &'a Block,
     pub position: &'a BlockPos,
     pub state_id: BlockStateId,
+}
+
+impl BonemealArgs<'_> {
+    fn permits_growth(&self, position: BlockPos) -> bool {
+        self.player
+            .is_none_or(|p| self.world.item_build_access(p, position).is_some())
+    }
+
+    /// A successful click does not grant access to neighboring columns.
+    pub(crate) fn plant(&self, pos: &BlockPos, state: BlockStateId, flags: BlockFlags) -> bool {
+        let Some(player) = self.player else {
+            self.world.set_block_state(pos, state, flags);
+            return true;
+        };
+        let current = if pos == self.position {
+            self.state_id
+        } else if let Some(state) = self.world.get_block_state_id_if_loaded(pos) {
+            state
+        } else {
+            return false;
+        };
+        self.world
+            .set_block_from_item(player, *pos, current, state, flags)
+    }
+
+    fn grow_tall(&self, position: BlockPos, expected: BlockStateId, plant: &Block) {
+        use sculith_data::block_properties::{DoubleBlockHalf, TallSeagrassLikeProperties};
+        use sculith_world::chunk::{BlockChange, BuildAccess};
+
+        let top = position.up();
+        let Some(above) = self.world.get_block_state_id_if_loaded(&top) else {
+            return;
+        };
+        if plant == &Block::TALL_SEAGRASS {
+            if above.to_block() != &Block::WATER {
+                return;
+            }
+        } else if !above.to_state().is_air() {
+            return;
+        }
+        let mut props = TallSeagrassLikeProperties::from_state_id(plant.default_state.id);
+        props.half = DoubleBlockHalf::Lower;
+        let lower = props.to_state_id(plant);
+        props.half = DoubleBlockHalf::Upper;
+        let upper = props.to_state_id(plant);
+        let flags = BlockFlags::NOTIFY_LISTENERS | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK;
+        if let Some(player) = self.player {
+            let pair = [
+                BlockChange {
+                    position,
+                    expected,
+                    replacement: lower,
+                    access: BuildAccess::Player,
+                },
+                BlockChange {
+                    position: top,
+                    expected: above,
+                    replacement: upper,
+                    access: BuildAccess::Player,
+                },
+            ];
+            self.world
+                .commit_player_block_pair(player, pair, [flags; 2]);
+        } else {
+            self.world.set_block_state(&position, lower, flags);
+            self.world
+                .set_block_state(&top, upper, BlockFlags::NOTIFY_LISTENERS);
+        }
+    }
 }
 
 pub struct NormalUseArgs<'a> {

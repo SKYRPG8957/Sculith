@@ -1,6 +1,7 @@
 use std::any::Any;
 use std::sync::Arc;
 
+use crate::block::BonemealArgs;
 use crate::block::registry::BlockActionResult;
 use crate::entity::player::Player;
 use crate::item::{ItemBehaviour, ItemMetadata};
@@ -71,16 +72,30 @@ fn pick_coral_growth(
 
 impl BoneMealItem {
     pub fn grow_crop(stack: &mut ItemStack, world: &Arc<World>, pos: &BlockPos) -> bool {
+        Self::grow_crop_for(stack, world, pos, None) == Some(true)
+    }
+
+    fn grow_crop_for(
+        stack: &mut ItemStack,
+        world: &Arc<World>,
+        pos: &BlockPos,
+        player: Option<&Player>,
+    ) -> Option<bool> {
         let (block, state) = world.get_block_and_state(pos);
-        if world.block_registry.bone_meal(block, world, pos, state.id) {
+        let applied = world.block_registry.fertilize(BonemealArgs {
+            world,
+            block,
+            position: pos,
+            state_id: state.id,
+            player,
+        })?;
+        if applied {
             stack.decrement(1);
             if stack.item_count == 0 {
                 stack.clear();
             }
-            true
-        } else {
-            false
         }
+        Some(applied)
     }
 
     pub fn grow_water_plant(
@@ -88,6 +103,38 @@ impl BoneMealItem {
         world: &Arc<World>,
         pos: &BlockPos,
         clicked_face: Option<BlockDirection>,
+    ) -> bool {
+        Self::grow_water_plant_for(stack, world, pos, clicked_face, None)
+    }
+
+    fn place_water_plant(
+        world: &Arc<World>,
+        position: BlockPos,
+        state_to_grow: BlockStateId,
+        player: Option<&Player>,
+        rng: &mut impl RngExt,
+    ) {
+        let (block, state) = world.get_block_and_state(&position);
+        let args = BonemealArgs {
+            world,
+            block,
+            position: &position,
+            state_id: state.id,
+            player,
+        };
+        if is_full_water_source(block, state) {
+            args.plant(&position, state_to_grow, BlockFlags::NOTIFY_ALL);
+        } else if block == &Block::SEAGRASS && rng.random_range(0..10u8) == 0 {
+            let _ = world.block_registry.fertilize(args);
+        }
+    }
+
+    fn grow_water_plant_for(
+        stack: &mut ItemStack,
+        world: &Arc<World>,
+        pos: &BlockPos,
+        clicked_face: Option<BlockDirection>,
+        player: Option<&Player>,
     ) -> bool {
         let (initial_block, initial_state) = world.get_block_and_state(pos);
         if !is_full_water_source(initial_block, initial_state) {
@@ -166,14 +213,7 @@ impl BoneMealItem {
                 continue;
             }
 
-            let (test_block, test_state) = world.get_block_and_state(&test_pos);
-            if is_full_water_source(test_block, test_state) {
-                world.set_block_state(&test_pos, state_id_to_grow, BlockFlags::NOTIFY_ALL);
-            } else if test_block == &Block::SEAGRASS && rng.random_range(0..10u8) == 0 {
-                let _ = world
-                    .block_registry
-                    .bone_meal(test_block, world, &test_pos, test_state.id);
-            }
+            Self::place_water_plant(world, test_pos, state_id_to_grow, player, &mut rng);
         }
 
         stack.decrement(1);
@@ -203,7 +243,11 @@ impl ItemBehaviour for BoneMealItem {
     ) -> BlockActionResult {
         let world = player.world();
         let original = (player.gamemode.load() == GameMode::Creative).then(|| item.clone());
-        if Self::grow_crop(item, &world, &location) {
+        let clicked_allowed = world.item_build_access(player, location).is_some();
+        let Some(applied) = Self::grow_crop_for(item, &world, &location, Some(player)) else {
+            return BlockActionResult::Fail;
+        };
+        if applied {
             if let Some(original) = original {
                 *item = original;
             }
@@ -215,7 +259,8 @@ impl ItemBehaviour for BoneMealItem {
         let clicked_state = world.get_block_state(&location);
         let relative = location.offset(face.to_offset());
         if clicked_state.is_side_solid(face)
-            && Self::grow_water_plant(item, &world, &relative, Some(face))
+            && world.item_build_access(player, relative).is_some()
+            && Self::grow_water_plant_for(item, &world, &relative, Some(face), Some(player))
         {
             if let Some(original) = original {
                 *item = original;
@@ -223,6 +268,14 @@ impl ItemBehaviour for BoneMealItem {
             world.emit_game_event(GameEvent::ItemInteractFinish.name(), player.position());
             world.sync_world_event(WorldEvent::ParticlesAndSoundPlantGrowth, relative, 15);
             BlockActionResult::Success
+        } else if !clicked_allowed
+            || (clicked_state.is_side_solid(face)
+                && is_full_water_source(
+                    world.get_block(&relative),
+                    world.get_block_state(&relative),
+                ))
+        {
+            BlockActionResult::Fail
         } else {
             BlockActionResult::Pass
         }
@@ -230,5 +283,120 @@ impl ItemBehaviour for BoneMealItem {
 
     fn as_any(&self) -> &dyn Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        net::bedrock::mixed_block_session,
+        plugin::{
+            EventHandler,
+            api::events::{EventPriority, block::block_fertilize::BlockFertilizeEvent},
+        },
+        world::{BUILD_MARKER_BYPASS, generation_cache::apply_growth_changes},
+    };
+    use futures::future::BoxFuture;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct MoveTools(Arc<AtomicUsize>);
+
+    impl EventHandler<BlockFertilizeEvent> for MoveTools {
+        fn handle_blocking<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut BlockFertilizeEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                if let Some(player) = &event.player {
+                    self.0.fetch_add(1, Ordering::Relaxed);
+                    if event.block_pos.0.x == 9 {
+                        player
+                            .inventory
+                            .set_held_item(ItemStack::new(2, &Item::EMERALD));
+                    } else {
+                        event.world.set_block_state(
+                            &event.block_pos.down().down(),
+                            Block::DENY.default_state.id,
+                            BlockFlags::NOTIFY_ALL,
+                        );
+                    }
+                }
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn build_markers_recheck_fertilization_and_protect_neighboring_columns()
+    -> std::io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
+        let (server, world, [bedrock, java], client) = mixed_block_session(&directory).await;
+        let seen = Arc::new(AtomicUsize::new(0));
+        server.plugin_manager.register::<BlockFertilizeEvent, _>(
+            Arc::new(MoveTools(seen.clone())),
+            EventPriority::Normal,
+            true,
+        );
+        for (player, x) in [(&bedrock, 9), (&java, 12)] {
+            server.permission_manager.set_permission(
+                player.gameprofile.id,
+                BUILD_MARKER_BYPASS,
+                false,
+            );
+            let pos = BlockPos::new(x, 99, 8);
+            world.set_block_state(
+                &pos.down(),
+                Block::FARMLAND.default_state.id,
+                BlockFlags::NOTIFY_ALL,
+            );
+            world.set_block_state(&pos, Block::WHEAT.default_state.id, BlockFlags::NOTIFY_ALL);
+            let mut item = ItemStack::new(3, &Item::BONE_MEAL);
+            player.inventory.set_held_item(item.clone());
+            assert_eq!(
+                BoneMealItem::grow_crop_for(&mut item, &world, &pos, Some(player)),
+                None
+            );
+            assert_eq!(
+                world.get_block_state_id(&pos),
+                Block::WHEAT.default_state.id
+            );
+            assert_eq!(item.item_count, 3);
+            if x == 9 {
+                assert_eq!(player.inventory.held_item().item.id, Item::EMERALD.id);
+            } else {
+                assert_eq!(world.get_block(&pos.down().down()).id, Block::DENY.id);
+            }
+        }
+        assert_eq!(seen.load(Ordering::Relaxed), 2);
+
+        let trunk = BlockPos::new(10, 100, 10);
+        let crown = BlockPos::new(11, 100, 10);
+        world.set_block_state(
+            &crown.down(),
+            Block::DENY.default_state.id,
+            BlockFlags::NOTIFY_ALL,
+        );
+        let changes = vec![
+            (trunk, Block::OAK_LOG.default_state.id),
+            (crown, Block::OAK_LEAVES.default_state.id),
+        ];
+        for player in [&java, &bedrock] {
+            assert!(!apply_growth_changes(&world, Some(player), changes.clone()));
+            assert!(world.get_block_state(&trunk).is_air());
+            assert!(world.get_block_state(&crown).is_air());
+        }
+        assert!(apply_growth_changes(&world, None, changes));
+        assert_eq!(world.get_block(&trunk).id, Block::OAK_LOG.id);
+        assert_eq!(world.get_block(&crown).id, Block::OAK_LEAVES.id);
+        world.players.store(Arc::default());
+        java.client
+            .java()
+            .ok_or_else(|| std::io::Error::other("Java client"))?
+            .close();
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
     }
 }

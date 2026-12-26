@@ -171,7 +171,7 @@ impl BlockBehaviour for WeepingVinesBlock {
                 }
                 let mut props = WeepingVinesProperties::default(&Block::WEEPING_VINES);
                 props.age = next_age;
-                args.world.set_block_state(
+                args.plant(
                     &forward_pos,
                     props.to_state_id(&Block::WEEPING_VINES),
                     BlockFlags::NOTIFY_ALL,

@@ -300,8 +300,7 @@ impl BlockBehaviour for PaleMossCarpetBlock {
         let topper =
             Self::create_topper_with_side_chance(args.world.as_ref(), args.position, || true);
         if topper != Block::AIR.default_state.id {
-            args.world
-                .set_block_state(&args.position.up(), topper, BlockFlags::NOTIFY_ALL);
+            args.plant(&args.position.up(), topper, BlockFlags::NOTIFY_ALL);
         }
     }
 

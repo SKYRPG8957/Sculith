@@ -224,7 +224,7 @@ impl BlockBehaviour for CaveVinesBlock {
         if args.block == &Block::CAVE_VINES {
             let mut props = CaveVinesLikeProperties::from_state_id(args.state_id);
             props.berries = true;
-            args.world.set_block_state(
+            args.plant(
                 args.position,
                 props.to_state_id(args.block),
                 BlockFlags::NOTIFY_ALL,
@@ -232,7 +232,7 @@ impl BlockBehaviour for CaveVinesBlock {
         } else if args.block == &Block::CAVE_VINES_PLANT {
             let mut props = CaveVinesPlantLikeProperties::from_state_id(args.state_id);
             props.berries = true;
-            args.world.set_block_state(
+            args.plant(
                 args.position,
                 props.to_state_id(args.block),
                 BlockFlags::NOTIFY_ALL,

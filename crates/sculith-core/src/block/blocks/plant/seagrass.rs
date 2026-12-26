@@ -1,15 +1,12 @@
 use sculith_data::{
     Block, BlockDirection, BlockState, BlockStateId,
-    block_properties::{DoubleBlockHalf, TallSeagrassLikeProperties, WaterLikeProperties},
+    block_properties::WaterLikeProperties,
     fluid::Fluid,
     tag::{self, Taggable},
 };
 use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
-use sculith_world::{
-    tick::TickPriority,
-    world::{BlockAccessor, BlockFlags},
-};
+use sculith_world::{tick::TickPriority, world::BlockAccessor};
 
 use crate::block::{
     BlockBehaviour, BonemealArgs, CanPlaceAtArgs, GetStateForNeighborUpdateArgs,
@@ -47,17 +44,7 @@ impl BlockBehaviour for SeaGrassBlock {
     }
 
     fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
-        let lower_state = Block::TALL_SEAGRASS.default_state.id;
-        let mut upper_props = TallSeagrassLikeProperties::from_state_id(lower_state);
-        upper_props.half = DoubleBlockHalf::Upper;
-        let above = args.position.up();
-        args.world
-            .set_block_state(args.position, lower_state, BlockFlags::NOTIFY_LISTENERS);
-        args.world.set_block_state(
-            &above,
-            upper_props.to_state_id(&Block::TALL_SEAGRASS),
-            BlockFlags::NOTIFY_LISTENERS,
-        );
+        args.grow_tall(*args.position, args.state_id, &Block::TALL_SEAGRASS);
     }
 }
 

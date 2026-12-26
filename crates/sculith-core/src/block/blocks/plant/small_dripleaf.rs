@@ -173,7 +173,7 @@ impl BlockBehaviour for SmallDripleafBlock {
             } else {
                 Block::AIR.default_state.id
             };
-            args.world.set_block_state(
+            args.plant(
                 &above,
                 above_state,
                 BlockFlags::NOTIFY_LISTENERS | BlockFlags::FORCE_STATE,
@@ -184,6 +184,7 @@ impl BlockBehaviour for SmallDripleafBlock {
             let (below_block, below_state_id) = args.world.get_block_and_state_id(&below_pos);
             if below_block == &Block::SMALL_DRIPLEAF {
                 self.perform_bonemeal(BonemealArgs {
+                    player: args.player,
                     world: args.world,
                     block: below_block,
                     position: &below_pos,

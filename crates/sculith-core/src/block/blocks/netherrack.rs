@@ -70,7 +70,6 @@ impl BlockBehaviour for NetherrackBlock {
             (false, false) => Block::NETHERRACK.default_state.id,
         };
 
-        args.world
-            .set_block_state(args.position, end_block, BlockFlags::NOTIFY_ALL);
+        args.plant(args.position, end_block, BlockFlags::NOTIFY_ALL);
     }
 }

@@ -103,7 +103,7 @@ impl BlockBehaviour for ShelfMushroomBlock {
         let mut props = ShelfMushroomProperties::from_state_id(args.state_id);
         if props.age < MAX_AGE {
             props.age += 1;
-            args.world.set_block_state(
+            args.plant(
                 args.position,
                 props.to_state_id(args.block),
                 BlockFlags::NOTIFY_ALL,

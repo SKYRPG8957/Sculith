@@ -604,35 +604,72 @@ impl BlockRegistry {
         position: &BlockPos,
         state_id: BlockStateId,
     ) -> bool {
-        let Some(behaviour) = self.block_behaviour(block.id) else {
-            return false;
-        };
-        let args = BonemealArgs {
+        self.fertilize(BonemealArgs {
+            player: None,
             world,
             block,
             position,
             state_id,
+        }) == Some(true)
+    }
+
+    /// None means a veto or stale action. Only an inapplicable target can
+    /// fall through to underwater growth on the neighboring face.
+    pub(crate) fn fertilize(&self, args: BonemealArgs<'_>) -> Option<bool> {
+        use crate::plugin::api::events::block::block_fertilize::BlockFertilizeEvent;
+        use sculith_util::Hand;
+
+        let Some(behaviour) = self.block_behaviour(args.block.id) else {
+            return Some(false);
         };
         if !behaviour.is_valid_bonemeal_target(args) {
-            return false;
+            return Some(false);
         }
-        if behaviour.is_bonemeal_success(args) {
-            if let Some(server) = world.server.upgrade() {
-                let mut event =
-                    crate::plugin::api::events::block::block_fertilize::BlockFertilizeEvent::new(
-                        *position,
-                        world.clone(),
-                        None,
-                        vec![],
-                    );
-                server.plugin_manager.fire_blocking(&server, &mut event);
-                if event.cancelled {
-                    return false;
-                }
+        let world = args.world;
+        let pos = *args.position;
+        if let Some(player) = args.player {
+            world.item_build_access(player, pos)?;
+        }
+        if !behaviour.is_bonemeal_success(args) {
+            return Some(true);
+        }
+        if let Some(server) = world.server.upgrade()
+            && server.plugin_manager.has_handlers::<BlockFertilizeEvent>()
+        {
+            let actor = if let Some(player) = args.player {
+                Some(
+                    world
+                        .get_player_by_uuid(player.gameprofile.id)
+                        .filter(|live| std::ptr::eq(live.as_ref(), player))?,
+                )
+            } else {
+                None
+            };
+            // Plugin callbacks may replace either hand, move the player, or
+            // put a marker under the plant before the effect is applied.
+            let hands = args
+                .player
+                .map(|p| [Hand::Right, Hand::Left].map(|hand| ItemUseSnapshot::new(p, hand)));
+            let mut event = BlockFertilizeEvent::new(pos, world.clone(), actor, vec![]);
+            server.plugin_manager.fire_blocking(&server, &mut event);
+            if event.cancelled
+                || world.get_block_state_id_if_loaded(&pos) != Some(args.state_id)
+                || !behaviour.is_valid_bonemeal_target(args)
+            {
+                return None;
             }
-            behaviour.perform_bonemeal(args);
+            if let (Some(player), Some(hands)) = (args.player, hands) {
+                if !hands.iter().all(|hand| hand.unchanged(player)) {
+                    return None;
+                }
+                world
+                    .get_player_by_uuid(player.gameprofile.id)
+                    .filter(|live| std::ptr::eq(live.as_ref(), player))?;
+                world.item_build_access(player, pos)?;
+            }
         }
-        true
+        behaviour.perform_bonemeal(args);
+        Some(true)
     }
 
     fn entity_blocks_block_placement(entity: &dyn EntityBase) -> bool {

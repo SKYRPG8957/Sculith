@@ -93,7 +93,7 @@ impl BlockBehaviour for PaleHangingMossBlock {
         {
             let mut props = PaleHangingMossLikeProperties::default(&Block::PALE_HANGING_MOSS);
             props.tip = true;
-            args.world.set_block_state(
+            args.plant(
                 &below_tip,
                 props.to_state_id(&Block::PALE_HANGING_MOSS),
                 BlockFlags::NOTIFY_ALL,

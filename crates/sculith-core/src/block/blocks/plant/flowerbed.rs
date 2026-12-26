@@ -57,7 +57,7 @@ impl BlockBehaviour for FlowerbedBlock {
         let mut props = FlowerbedProperties::from_state_id(args.state_id);
         if props.flower_amount < 4 {
             props.flower_amount += 1;
-            args.world.set_block_state(
+            args.plant(
                 args.position,
                 props.to_state_id(args.block),
                 BlockFlags::NOTIFY_LISTENERS,

@@ -172,7 +172,7 @@ impl BlockBehaviour for TwistingVinesBlock {
                 }
                 let mut props = TwistingVinesProperties::default(&Block::TWISTING_VINES);
                 props.age = next_age;
-                args.world.set_block_state(
+                args.plant(
                     &forward_pos,
                     props.to_state_id(&Block::TWISTING_VINES),
                     BlockFlags::NOTIFY_ALL,

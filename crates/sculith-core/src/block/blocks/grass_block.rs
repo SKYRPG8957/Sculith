@@ -1,5 +1,4 @@
 use rand::RngExt;
-use sculith_data::block_properties::{DoubleBlockHalf, TallSeagrassLikeProperties};
 use sculith_data::{Block, BlockId, BlockState, BlockStateId};
 use sculith_util::math::position::BlockPos;
 use sculith_util::random::{RandomGenerator, RandomImpl, xoroshiro128::Xoroshiro};
@@ -97,13 +96,7 @@ impl BlockBehaviour for GrassBlock {
             if Block::from_state_id(target_state.id) == &Block::SHORT_GRASS
                 && rand::rng().random_range(0..10) == 0
             {
-                let above = target.up();
-                if args.world.is_in_height_limit(above.0.y)
-                    && args.world.is_loaded(&above)
-                    && args.world.get_block_state(&above).is_air()
-                {
-                    place_tall_grass(args.world, target);
-                }
+                args.grow_tall(target, target_state.id, &Block::TALL_GRASS);
             } else if target_state.is_air() && args.world.is_in_height_limit(target.0.y) {
                 let selected = if rand::rng().random_range(0..FLOWER_CHANCE) == 0 {
                     biome_bonemeal_state(args.world, target)
@@ -127,39 +120,13 @@ impl BlockBehaviour for GrassBlock {
                 ) {
                     continue;
                 }
-                args.world
-                    .set_block_state(&target, state.id, BlockFlags::NOTIFY_LISTENERS);
-                if schedule_tick {
+                if args.plant(&target, state.id, BlockFlags::NOTIFY_LISTENERS) && schedule_tick {
                     args.world
                         .schedule_block_tick(placed_block, target, 1, TickPriority::Normal);
                 }
             }
         }
     }
-}
-
-fn place_tall_grass(world: &std::sync::Arc<crate::world::World>, position: BlockPos) {
-    let state = Block::TALL_GRASS.default_state.id;
-    world.set_block_state(
-        &position,
-        state,
-        BlockFlags::NOTIFY_LISTENERS | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK,
-    );
-    place_tall_grass_upper(world, position, state);
-}
-
-fn place_tall_grass_upper(
-    world: &std::sync::Arc<crate::world::World>,
-    position: BlockPos,
-    lower_state: BlockStateId,
-) {
-    let mut props = TallSeagrassLikeProperties::from_state_id(lower_state);
-    props.half = DoubleBlockHalf::Upper;
-    world.set_block_state(
-        &position.up(),
-        props.to_state_id(&Block::TALL_GRASS),
-        BlockFlags::NOTIFY_LISTENERS,
-    );
 }
 
 fn biome_bonemeal_state(

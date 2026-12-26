@@ -7,11 +7,11 @@ use sculith_util::{
     math::{position::BlockPos, vector3::Vector3},
     random::{RandomGenerator, RandomImpl},
 };
-use sculith_world::{
-    generation::feature::configured_features::{CONFIGURED_FEATURES, ConfiguredFeature},
-    world::BlockFlags,
+use sculith_world::generation::feature::configured_features::{
+    CONFIGURED_FEATURES, ConfiguredFeature,
 };
 
+use crate::entity::player::Player;
 use crate::world::{World, generation_cache::WorldGenerationCache};
 
 struct TwoByTwoSaplingPos {
@@ -184,28 +184,13 @@ impl TreeGrower {
         None
     }
 
-    fn remove_saplings(world: &Arc<World>, saplings: &[(BlockPos, BlockStateId)]) {
-        for (pos, state_id) in saplings {
-            let new_state = if state_id.is_waterlogged() {
-                Block::WATER.default_state.id
-            } else {
-                Block::AIR.default_state.id
-            };
-            world.set_block_state(pos, new_state, BlockFlags::NOTIFY_LISTENERS);
-        }
-    }
-
-    fn reset_saplings(world: &Arc<World>, saplings: &[(BlockPos, BlockStateId)]) {
-        for (pos, state_id) in saplings {
-            world.set_block_state(pos, *state_id, BlockFlags::NOTIFY_LISTENERS);
-        }
-    }
-
     fn place(
         world: &Arc<World>,
         key: FeatureKey,
         pos: BlockPos,
         random: &mut RandomGenerator,
+        saplings: &[(BlockPos, BlockStateId)],
+        player: Option<&Player>,
     ) -> bool {
         let Some(ConfiguredFeature::Tree(tree)) = CONFIGURED_FEATURES.get(&key) else {
             return false;
@@ -215,11 +200,11 @@ impl TreeGrower {
             return false;
         };
         let mut cache = WorldGenerationCache::new(world.clone(), &pos);
+        cache.stage_saplings(saplings);
         if !tree.generate(&**portal, &mut cache, random, pos) {
             return false;
         }
-        cache.apply();
-        true
+        cache.apply_growth(player, saplings)
     }
 
     #[must_use]
@@ -264,17 +249,16 @@ impl TreeGrower {
         block: &Block,
         state_id: BlockStateId,
         random: &mut RandomGenerator,
+        player: Option<&Player>,
     ) -> bool {
+        if world.get_block_state_id_if_loaded(pos) != Some(state_id) {
+            return false;
+        }
         if let Some(mega) = Self::pick(self.mega_trees, random)
             && let Some(two_by_two) = Self::find_two_by_two(world, block, pos)
         {
-            Self::remove_saplings(world, &two_by_two.saplings);
             let origin = pos.offset(Vector3::new(two_by_two.offset_x, 0, two_by_two.offset_z));
-            if Self::place(world, mega, origin, random) {
-                return true;
-            }
-            Self::reset_saplings(world, &two_by_two.saplings);
-            return false;
+            return Self::place(world, mega, origin, random, &two_by_two.saplings, player);
         }
 
         let has_flowers = Self::has_flowers(world, pos);
@@ -287,11 +271,6 @@ impl TreeGrower {
             return false;
         };
         let sapling = [(*pos, state_id)];
-        Self::remove_saplings(world, &sapling);
-        if Self::place(world, key, *pos, random) {
-            return true;
-        }
-        Self::reset_saplings(world, &sapling);
-        false
+        Self::place(world, key, *pos, random, &sapling, player)
     }
 }

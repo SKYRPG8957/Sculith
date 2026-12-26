@@ -158,7 +158,7 @@ impl BlockBehaviour for KelpBlock {
             {
                 let mut props = KelpProperties::default(&Block::KELP);
                 props.age = next_age;
-                args.world.set_block_state(
+                args.plant(
                     &forward_pos,
                     props.to_state_id(&Block::KELP),
                     BlockFlags::NOTIFY_ALL,
