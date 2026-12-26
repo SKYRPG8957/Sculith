@@ -1,6 +1,6 @@
 use super::poi;
 use sculith_data::{
-    Block, BlockDirection, BlockState,
+    Block, BlockDirection, BlockState, BlockStateId,
     block_properties::{HorizontalAxis, NetherPortalLikeProperties},
     tag,
     tag::Taggable,
@@ -8,9 +8,14 @@ use sculith_data::{
 use sculith_util::math::{
     boundingbox::EntityDimensions, position::BlockPos, vector2::Vector2, vector3::Vector3,
 };
-use sculith_world::{chunk::ChunkHeightmapType, world::BlockFlags};
+use sculith_world::{
+    chunk::{BlockChange, ChunkHeightmapType},
+    world::BlockFlags,
+};
 use std::sync::Arc;
 
+use crate::entity::player::{ItemUseSnapshot, Player};
+use crate::plugin::api::events::world::portal_create::{PortalCreateEvent, PortalType};
 use crate::world::World;
 
 const SEARCH_RADIUS_NETHER: i32 = 16;
@@ -267,18 +272,113 @@ impl NetherPortal {
         self.height
     }
 
-    pub fn create(&self, world: &Arc<World>) {
+    fn state_id(&self) -> BlockStateId {
         let mut props = NetherPortalLikeProperties::default(&Block::NETHER_PORTAL);
         props.axis = self.axis;
-        let state = props.to_state_id(&Block::NETHER_PORTAL);
-        let blocks = BlockPos::iterate(
-            self.lower_conor,
-            self.lower_conor
-                .offset_dir(BlockDirection::Up.to_offset(), self.height as i32 - 1)
-                .offset_dir(self.negative_direction.to_offset(), self.width as i32 - 1),
-        );
+        props.to_state_id(&Block::NETHER_PORTAL)
+    }
 
-        for pos in blocks {
+    fn cell(&self, column: i32, row: i32) -> BlockPos {
+        self.lower_conor
+            .offset_dir(BlockDirection::Up.to_offset(), row)
+            .offset_dir(self.negative_direction.to_offset(), column)
+    }
+
+    fn interior(&self) -> impl Iterator<Item = BlockPos> {
+        BlockPos::iterate(
+            self.lower_conor,
+            self.cell(self.width as i32 - 1, self.height as i32 - 1),
+        )
+    }
+
+    fn frame(&self) -> Vec<(BlockPos, BlockStateId)> {
+        let (width, height) = (self.width as i32, self.height as i32);
+        // Corners are optional and may be a different material.
+        let rim = (0..width)
+            .flat_map(|x| [self.cell(x, -1), self.cell(x, height)])
+            .chain((0..height).flat_map(|y| [self.cell(-1, y), self.cell(width, y)]));
+        rim.map(|pos| (pos, Self::FRAME_BLOCK.default_state.id))
+            .collect()
+    }
+
+    /// Commit directly to portal states. Placing an intermediate fire block
+    /// would invoke the unowned fire callback and lose the player's build rules.
+    pub(crate) fn try_create_from_item(
+        &self,
+        world: &Arc<World>,
+        player: &Player,
+        ignition: BlockPos,
+        previous: BlockStateId,
+    ) -> bool {
+        if !self.is_valid() || self.found_portal_blocks != 0 || !Arc::ptr_eq(world, &player.world())
+        {
+            return false;
+        }
+        let Some(server) = world.server.upgrade() else {
+            return false;
+        };
+        let replacement = self.state_id();
+        let mut changes = Vec::with_capacity((self.width * self.height) as usize);
+        for position in self.interior() {
+            let Some(expected) = world.get_block_state_id_if_loaded(&position) else {
+                return false;
+            };
+            if !expected.to_state().is_air()
+                && !expected.to_block().has_tag(&tag::Block::MINECRAFT_FIRE)
+            {
+                return false;
+            }
+            let Some(access) = world.item_build_access(player, position) else {
+                return false;
+            };
+            changes.push(BlockChange {
+                position,
+                expected,
+                replacement,
+                access,
+            });
+        }
+        if !changes
+            .iter()
+            .any(|c| c.position == ignition && c.expected == previous)
+        {
+            return false;
+        }
+        let guards = self.frame();
+        if server.plugin_manager.has_handlers::<PortalCreateEvent>() {
+            if !ItemUseSnapshot::check_block_hook(world, player, |_| {
+                let mut event = PortalCreateEvent::new(ignition, PortalType::Nether);
+                server.plugin_manager.fire_blocking(&server, &mut event);
+                !event.cancelled
+            }) {
+                return false;
+            }
+            // A listener can change a role or a marker without changing the frame.
+            for change in &mut changes {
+                let Some(access) = world.item_build_access(player, change.position) else {
+                    return false;
+                };
+                change.access = access;
+            }
+        }
+        if !world.level.try_change_block_group(&changes, &guards) {
+            return false;
+        }
+        for change in changes {
+            // on_block_state_set also registers the point of interest.
+            world.on_block_state_set(
+                &change.position,
+                change.expected,
+                replacement,
+                BlockFlags::NOTIFY_LISTENERS | BlockFlags::UPDATE_KNOWN_SHAPE,
+            );
+        }
+        true
+    }
+
+    pub fn create(&self, world: &Arc<World>) {
+        let state = self.state_id();
+        for pos in self.interior() {
             world.set_block_state(
                 &pos,
                 state,
@@ -848,6 +948,43 @@ impl NetherPortal {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn largest_portal_guards_all_four_sides_without_corners_on_both_axes() {
+        for (axis, direction) in [
+            (HorizontalAxis::X, BlockDirection::East),
+            (HorizontalAxis::Z, BlockDirection::South),
+        ] {
+            let portal = NetherPortal {
+                axis,
+                found_portal_blocks: 0,
+                negative_direction: direction,
+                lower_conor: BlockPos::new(-1, 95, -1),
+                width: NetherPortal::MAX_WIDTH,
+                height: NetherPortal::MAX_HEIGHT,
+            };
+            let interior: std::collections::HashSet<_> = portal.interior().collect();
+            let frame = portal.frame();
+            assert_eq!(interior.len(), 441);
+            assert_eq!(frame.len(), 84);
+            assert_eq!(
+                NetherPortalLikeProperties::from_state_id(portal.state_id()).axis,
+                axis
+            );
+            for x in -1..=21 {
+                for y in -1..=21 {
+                    let inside_x = (0..21).contains(&x);
+                    let inside_y = (0..21).contains(&y);
+                    let pos = portal.cell(x, y);
+                    assert_eq!(interior.contains(&pos), inside_x && inside_y);
+                    assert_eq!(
+                        frame.contains(&(pos, Block::OBSIDIAN.default_state.id)),
+                        inside_x != inside_y
+                    );
+                }
+            }
+        }
+    }
     use sculith_util::math::boundingbox::EntityDimensions;
 
     #[test]

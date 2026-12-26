@@ -56,6 +56,25 @@ impl ItemUseSnapshot {
         &self.world
     }
 
+    /// Item behaviours without a hand argument may call user code before changing a block.
+    /// Retain no inventory lock and accept the result only for the same session and stacks.
+    pub(crate) fn check_block_hook(
+        world: &Arc<World>,
+        player: &Player,
+        run: impl FnOnce(Arc<Player>) -> bool,
+    ) -> bool {
+        let actor = || {
+            world
+                .get_player_by_uuid(player.gameprofile.id)
+                .filter(|p| std::ptr::eq(p.as_ref(), player) && Arc::ptr_eq(&p.world(), world))
+        };
+        let Some(live) = actor() else {
+            return false;
+        };
+        let hands = [Hand::Right, Hand::Left].map(|hand| Self::new(player, hand));
+        run(live) && hands.iter().all(|hand| hand.unchanged(player)) && actor().is_some()
+    }
+
     /// Checks the clicked block and held item after the interaction callback.
     pub(crate) fn block_interaction(
         &self,

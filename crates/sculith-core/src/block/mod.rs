@@ -241,23 +241,13 @@ impl BonemealArgs<'_> {
     /// source block or add a marker. No inventory lock spans the callback.
     fn after_growth_hook(&self, allowed: impl FnOnce() -> bool) -> bool {
         use crate::entity::player::ItemUseSnapshot;
-        let hands = self
-            .player
-            .map(|p| [Hand::Right, Hand::Left].map(|hand| ItemUseSnapshot::new(p, hand)));
-        if !allowed()
-            || self.world.get_block_state_id_if_loaded(self.position) != Some(self.state_id)
-        {
-            return false;
-        }
-        if let (Some(player), Some(hands)) = (self.player, hands) {
-            return hands.iter().all(|hand| hand.unchanged(player))
-                && self
-                    .world
-                    .get_player_by_uuid(player.gameprofile.id)
-                    .is_some_and(|live| std::ptr::eq(live.as_ref(), player))
-                && self.permits_growth(*self.position);
-        }
-        true
+        let accepted = match self.player {
+            Some(player) => ItemUseSnapshot::check_block_hook(self.world, player, |_| allowed()),
+            None => allowed(),
+        };
+        accepted
+            && self.world.get_block_state_id_if_loaded(self.position) == Some(self.state_id)
+            && self.permits_growth(*self.position)
     }
 
     fn allow_structure_growth(

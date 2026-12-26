@@ -319,7 +319,7 @@ impl Observer {
         let (x, y, z) = position;
         if !matches!(
             (kind, x, y),
-            ("damage", 4, -59) | ("ignite", 8, -60) | ("form", 12, -59)
+            ("damage", 4, -59) | ("ignite", 8, -59) | ("form", 12, -59)
         ) || !matches!(z, 4 | 12)
         {
             return;
