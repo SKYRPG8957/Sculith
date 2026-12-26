@@ -9,7 +9,7 @@ use crate::block::{
     BlockBehaviour, BlockMetadata, BonemealArgs, CanPlaceAtArgs, GetStateForNeighborUpdateArgs,
     RandomTickArgs, blocks::plant::PlantBlockBase,
 };
-use crate::plugin::api::events::world::structure_grow::{StructureGrowEvent, TreeType};
+use crate::plugin::api::events::world::structure_grow::TreeType;
 use crate::world::World;
 
 pub struct MushroomPlantBlock;
@@ -60,11 +60,9 @@ impl MushroomPlantBlock {
             TreeType::Custom
         };
 
-        let mut event = StructureGrowEvent::new(*pos, species, true);
-        if let Some(server) = world.server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, &mut event);
-        }
-        if event.cancelled || world.get_block_state_id_if_loaded(pos) != Some(args.state_id) {
+        if !args.allow_structure_growth(species, true)
+            || world.get_block_state_id_if_loaded(pos) != Some(args.state_id)
+        {
             return false;
         }
 
@@ -310,8 +308,8 @@ impl BlockBehaviour for MushroomPlantBlock {
         rand::rng().random::<f32>() < 0.4
     }
 
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
-        Self::grow_mushroom(args);
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
+        Self::grow_mushroom(args)
     }
 }
 

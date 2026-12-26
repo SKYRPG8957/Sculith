@@ -617,7 +617,6 @@ impl BlockRegistry {
     /// fall through to underwater growth on the neighboring face.
     pub(crate) fn fertilize(&self, args: BonemealArgs<'_>) -> Option<bool> {
         use crate::plugin::api::events::block::block_fertilize::BlockFertilizeEvent;
-        use sculith_util::Hand;
 
         let Some(behaviour) = self.block_behaviour(args.block.id) else {
             return Some(false);
@@ -645,31 +644,16 @@ impl BlockRegistry {
             } else {
                 None
             };
-            // Plugin callbacks may replace either hand, move the player, or
-            // put a marker under the plant before the effect is applied.
-            let hands = args
-                .player
-                .map(|p| [Hand::Right, Hand::Left].map(|hand| ItemUseSnapshot::new(p, hand)));
-            let mut event = BlockFertilizeEvent::new(pos, world.clone(), actor, vec![]);
-            server.plugin_manager.fire_blocking(&server, &mut event);
-            if event.cancelled
-                || world.get_block_state_id_if_loaded(&pos) != Some(args.state_id)
-                || !behaviour.is_valid_bonemeal_target(args)
+            if !args.after_growth_hook(|| {
+                let mut event = BlockFertilizeEvent::new(pos, world.clone(), actor, vec![]);
+                server.plugin_manager.fire_blocking(&server, &mut event);
+                !event.cancelled
+            }) || !behaviour.is_valid_bonemeal_target(args)
             {
                 return None;
             }
-            if let (Some(player), Some(hands)) = (args.player, hands) {
-                if !hands.iter().all(|hand| hand.unchanged(player)) {
-                    return None;
-                }
-                world
-                    .get_player_by_uuid(player.gameprofile.id)
-                    .filter(|live| std::ptr::eq(live.as_ref(), player))?;
-                world.item_build_access(player, pos)?;
-            }
         }
-        behaviour.perform_bonemeal(args);
-        Some(true)
+        behaviour.perform_bonemeal(args).then_some(true)
     }
 
     fn entity_blocks_block_placement(entity: &dyn EntityBase) -> bool {

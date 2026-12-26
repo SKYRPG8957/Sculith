@@ -85,7 +85,7 @@ impl BlockBehaviour for PaleHangingMossBlock {
         true
     }
 
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
         let tip = Self::get_tip(args.world.as_ref(), args.position);
         let below_tip = tip.down();
         if args.world.is_in_build_limit(below_tip)
@@ -93,11 +93,12 @@ impl BlockBehaviour for PaleHangingMossBlock {
         {
             let mut props = PaleHangingMossLikeProperties::default(&Block::PALE_HANGING_MOSS);
             props.tip = true;
-            args.plant(
+            return args.plant(
                 &below_tip,
                 props.to_state_id(&Block::PALE_HANGING_MOSS),
                 BlockFlags::NOTIFY_ALL,
             );
         }
+        false
     }
 }

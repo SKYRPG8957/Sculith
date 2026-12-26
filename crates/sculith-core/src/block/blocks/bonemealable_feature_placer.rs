@@ -22,7 +22,7 @@ impl BlockBehaviour for BonemealableFeaturePlacerBlock {
         args.world.get_block_state(&args.position.up()).is_air()
     }
 
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
         // Only biome filters read the placed feature name, and these patches have none,
         // so the placed feature closest to each patch stands in for it.
         let (key, placed) = if args.block == &Block::PALE_MOSS_BLOCK {
@@ -37,11 +37,11 @@ impl BlockBehaviour for BonemealableFeaturePlacerBlock {
             )
         };
         let Some(feature) = CONFIGURED_FEATURES.get(&key) else {
-            return;
+            return false;
         };
         let portal = args.world.level.world_portal.load_full();
         let Some(portal) = portal.as_ref() else {
-            return;
+            return false;
         };
         let origin = args.position.up();
         let mut cache = WorldGenerationCache::new(args.world.clone(), &origin);
@@ -56,6 +56,6 @@ impl BlockBehaviour for BonemealableFeaturePlacerBlock {
             &mut random,
             origin,
         );
-        cache.apply_growth(args.player, &[]);
+        cache.apply_growth(args.player, &[])
     }
 }

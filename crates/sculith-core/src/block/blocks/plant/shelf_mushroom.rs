@@ -99,16 +99,17 @@ impl BlockBehaviour for ShelfMushroomBlock {
         true
     }
 
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
         let mut props = ShelfMushroomProperties::from_state_id(args.state_id);
         if props.age < MAX_AGE {
             props.age += 1;
-            args.plant(
+            return args.plant(
                 args.position,
                 props.to_state_id(args.block),
                 BlockFlags::NOTIFY_ALL,
             );
         }
+        false
     }
 
     fn update_entity_movement_after_fall_on(&self, args: UpdateEntityMovementAfterFallOnArgs<'_>) {

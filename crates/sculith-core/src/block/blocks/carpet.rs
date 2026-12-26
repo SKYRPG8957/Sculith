@@ -296,12 +296,13 @@ impl BlockBehaviour for PaleMossCarpetBlock {
         true
     }
 
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
         let topper =
             Self::create_topper_with_side_chance(args.world.as_ref(), args.position, || true);
         if topper != Block::AIR.default_state.id {
-            args.plant(&args.position.up(), topper, BlockFlags::NOTIFY_ALL);
+            return args.plant(&args.position.up(), topper, BlockFlags::NOTIFY_ALL);
         }
+        false
     }
 
     fn rotate(

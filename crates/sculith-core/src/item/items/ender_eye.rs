@@ -16,7 +16,6 @@ use sculith_data::item_stack::ItemStack;
 use sculith_data::sound::{Sound, SoundCategory};
 use sculith_data::statistic::StatisticCategory;
 use sculith_data::structures::StructureSet;
-use sculith_data::world::WorldEvent;
 use sculith_data::{Block, BlockDirection};
 use sculith_util::Hand;
 use sculith_util::math::position::BlockPos;
@@ -24,7 +23,6 @@ use sculith_util::math::vector3::Vector3;
 use sculith_world::generation::generator::structure_finder::{
     StructureSearch, find_nearest_structure,
 };
-use sculith_world::world::BlockFlags;
 
 use crate::entity::player::Player;
 
@@ -52,7 +50,12 @@ impl ItemBehaviour for EnderEyeItem {
         }
 
         let world = player.world();
-        let state_id = world.get_block_state_id(&location);
+        let Some(state_id) = world
+            .get_block_state_id_if_loaded(&location)
+            .filter(|state| state.to_block() == block)
+        else {
+            return BlockActionResult::Fail;
+        };
 
         // Skip if the frame already holds an eye.
         let mut props = EndPortalFrameLikeProperties::from_state_id(state_id);
@@ -62,24 +65,10 @@ impl ItemBehaviour for EnderEyeItem {
         props.eye = true;
         let new_state_id = props.to_state_id(block);
 
-        if state_id.to_block() != block
-            || !world.set_block_from_item(
-                player,
-                location,
-                state_id,
-                new_state_id,
-                BlockFlags::NOTIFY_LISTENERS,
-            )
-        {
+        if !EndPortal::insert_eye(&world, player, location, state_id, new_state_id) {
             return BlockActionResult::Fail;
         }
-        world.update_neighbour_for_output_signal(&location, block);
-        // Consume one item.
         item.decrement_unless_creative(player.gamemode.load(), 1);
-        world.sync_world_event(WorldEvent::EndPortalFrameFill, location, 0);
-
-        // Try to complete the portal.
-        EndPortal::get_new_portal(&world, location);
 
         BlockActionResult::Success
     }

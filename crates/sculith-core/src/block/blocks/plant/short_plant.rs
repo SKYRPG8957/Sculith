@@ -22,13 +22,13 @@ impl BlockBehaviour for ShortPlantBlock {
             && <Self as PlantBlockBase>::can_place_at(self, args.world.as_ref(), args.position)
     }
 
-    fn perform_bonemeal(&self, args: crate::block::BonemealArgs<'_>) {
+    fn perform_bonemeal(&self, args: crate::block::BonemealArgs<'_>) -> bool {
         let grown = if args.block == &Block::FERN {
             &Block::LARGE_FERN
         } else {
             &Block::TALL_GRASS
         };
-        args.grow_tall(*args.position, args.state_id, grown);
+        args.grow_tall(*args.position, args.state_id, grown)
     }
 
     fn can_place_at(&self, args: CanPlaceAtArgs<'_>) -> bool {

@@ -1,12 +1,10 @@
-use std::sync::Arc;
-
-use crate::block::blocks::plant::big_dripleaf::{BigDripleafBlock, is_water_source};
+use crate::block::blocks::plant::big_dripleaf::BigDripleafBlock;
 use crate::block::{
     BlockBehaviour, BonemealArgs, CanPlaceAtArgs, GetStateForNeighborUpdateArgs,
     OnScheduledTickArgs,
 };
 use crate::world::World;
-use sculith_data::block_properties::{HorizontalFacing, LadderLikeProperties};
+use sculith_data::block_properties::LadderLikeProperties;
 use sculith_data::fluid::Fluid;
 use sculith_data::tag::Taggable;
 use sculith_data::{Block, BlockDirection, BlockStateId, tag};
@@ -28,23 +26,6 @@ impl BigDripleafStemBlock {
         (below_block == &Block::BIG_DRIPLEAF_STEM
             || below_block.has_tag(&tag::Block::MINECRAFT_SUPPORTS_BIG_DRIPLEAF))
             && (above_block == &Block::BIG_DRIPLEAF_STEM || above_block == &Block::BIG_DRIPLEAF)
-    }
-
-    pub fn place(
-        world: &Arc<World>,
-        pos: &BlockPos,
-        waterlogged: bool,
-        facing: HorizontalFacing,
-    ) -> bool {
-        let mut props = BigDripleafStemLikeProperties::default(&Block::BIG_DRIPLEAF_STEM);
-        props.waterlogged = waterlogged;
-        props.facing = facing;
-        world.set_block_state(
-            pos,
-            props.to_state_id(&Block::BIG_DRIPLEAF_STEM),
-            BlockFlags::NOTIFY_ALL,
-        );
-        true
     }
 
     fn get_top_connected_block(world: &World, pos: &BlockPos) -> Option<BlockPos> {
@@ -106,14 +87,8 @@ impl BlockBehaviour for BigDripleafStemBlock {
         true
     }
 
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
-        if let Some(head_pos) = Self::get_top_connected_block(args.world, args.position) {
-            let place_head_pos = head_pos.up();
-            let props = BigDripleafStemLikeProperties::from_state_id(args.state_id);
-            let head_waterlogged = is_water_source(args.world.as_ref(), &head_pos);
-            let above_waterlogged = is_water_source(args.world.as_ref(), &place_head_pos);
-            Self::place(args.world, &head_pos, head_waterlogged, props.facing);
-            BigDripleafBlock::place(args.world, &place_head_pos, above_waterlogged, props.facing);
-        }
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
+        Self::get_top_connected_block(args.world, args.position)
+            .is_some_and(|head| BigDripleafBlock::extend(args, head))
     }
 }

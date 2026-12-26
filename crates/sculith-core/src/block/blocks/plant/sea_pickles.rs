@@ -37,7 +37,8 @@ impl BlockBehaviour for SeaPickleBlock {
                 .has_tag(&tag::Block::MINECRAFT_CORAL_BLOCKS)
     }
 
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
+        let mut spread = false;
         let mut random = LegacyRand::from_seed(get_seed());
         let mut z_span = 1;
         let x_start = args.position.0.x - 2;
@@ -62,7 +63,7 @@ impl BlockBehaviour for SeaPickleBlock {
                     let mut properties = SeaPickleProperties::default(args.block);
                     properties.pickles =
                         (random.next_bounded_i32(i32::from(Self::MAX_PICKLES)) + 1) as u8;
-                    args.plant(
+                    spread |= args.plant(
                         &position,
                         properties.to_state_id(args.block),
                         BlockFlags::NOTIFY_ALL,
@@ -84,7 +85,7 @@ impl BlockBehaviour for SeaPickleBlock {
             args.position,
             properties.to_state_id(args.block),
             BlockFlags::NOTIFY_LISTENERS,
-        );
+        ) || spread
     }
 
     fn on_place(&self, args: OnPlaceArgs<'_>) -> BlockStateId {

@@ -4,6 +4,7 @@ use crate::block::{
     BlockBehaviour, BonemealArgs, BrokenArgs, CanPlaceAtArgs, GetStateForNeighborUpdateArgs,
     OnPlaceArgs, PlacedArgs,
 };
+use rand::RngExt;
 use sculith_data::BlockStateId;
 use sculith_data::block_properties::{Axis, DoubleBlockHalf, SmallDripleafLikeProperties};
 use sculith_data::fluid::Fluid;
@@ -18,6 +19,31 @@ use sculith_world::world::{BlockAccessor, BlockFlags};
 pub struct SmallDripleafBlock;
 
 impl SmallDripleafBlock {
+    fn pair(args: BonemealArgs<'_>) -> Option<(BlockPos, [BlockStateId; 2])> {
+        let clicked = SmallDripleafLikeProperties::from_state_id(args.state_id);
+        let bottom = match clicked.half {
+            DoubleBlockHalf::Lower => *args.position,
+            DoubleBlockHalf::Upper => args.position.down(),
+        };
+        let lower = args.world.get_block_state_id_if_loaded(&bottom)?;
+        let upper = args.world.get_block_state_id_if_loaded(&bottom.up())?;
+        for (pos, state, half) in [
+            (bottom, lower, DoubleBlockHalf::Lower),
+            (bottom.up(), upper, DoubleBlockHalf::Upper),
+        ] {
+            if state.to_block() != &Block::SMALL_DRIPLEAF
+                || (pos == *args.position && state != args.state_id)
+            {
+                return None;
+            }
+            let props = SmallDripleafLikeProperties::from_state_id(state);
+            if props.half != half || props.facing != clicked.facing {
+                return None;
+            }
+        }
+        Some((bottom, [lower, upper]))
+    }
+
     fn can_survive(
         &self,
         block_accessor: &dyn BlockAccessor,
@@ -156,42 +182,21 @@ impl BlockBehaviour for SmallDripleafBlock {
         }
     }
 
-    fn is_valid_bonemeal_target(&self, _args: BonemealArgs<'_>) -> bool {
-        true
+    fn is_valid_bonemeal_target(&self, args: BonemealArgs<'_>) -> bool {
+        Self::pair(args).is_some()
     }
 
-    fn is_bonemeal_success(&self, _args: BonemealArgs<'_>) -> bool {
-        true
-    }
-
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
-        let props = SmallDripleafLikeProperties::from_state_id(args.state_id);
-        if props.half == DoubleBlockHalf::Lower {
-            let above = args.position.up();
-            let above_state = if is_water_source(args.world.as_ref(), &above) {
-                Block::WATER.default_state.id
-            } else {
-                Block::AIR.default_state.id
-            };
-            args.plant(
-                &above,
-                above_state,
-                BlockFlags::NOTIFY_LISTENERS | BlockFlags::FORCE_STATE,
-            );
-            BigDripleafBlock::place_with_random_height(args.world, args.position, props.facing);
-        } else {
-            let below_pos = args.position.down();
-            let (below_block, below_state_id) = args.world.get_block_and_state_id(&below_pos);
-            if below_block == &Block::SMALL_DRIPLEAF {
-                self.perform_bonemeal(BonemealArgs {
-                    player: args.player,
-                    world: args.world,
-                    block: below_block,
-                    position: &below_pos,
-                    state_id: below_state_id,
-                });
-            }
-        }
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
+        let Some((bottom, pair)) = Self::pair(args) else {
+            return false;
+        };
+        BigDripleafBlock::grow(
+            args,
+            bottom,
+            pair,
+            SmallDripleafLikeProperties::from_state_id(args.state_id).facing,
+            rand::rng().random_range(2..=5),
+        )
     }
 }
 
@@ -203,5 +208,102 @@ impl PlantBlockBase for SmallDripleafBlock {
         }
         is_water_source(block_accessor, &pos.up())
             && support_block.has_tag(&tag::Block::MINECRAFT_SUPPORTS_VEGETATION)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        item::{ItemBehaviour, items::bone_meal::BoneMealItem},
+        world::BUILD_MARKER_BYPASS,
+    };
+    use sculith_data::{block_properties::HorizontalFacing, item::Item, item_stack::ItemStack};
+    use sculith_util::math::vector3::Vector3;
+    use std::sync::Arc;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dripleaf_rejects_orphans_and_preserves_water_in_both_halves() -> std::io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
+        let (server, world, [player, java], client) =
+            crate::net::bedrock::mixed_block_session(&directory).await;
+        server
+            .permission_manager
+            .set_permission(player.gameprofile.id, BUILD_MARKER_BYPASS, false);
+        let lower = BlockPos::new(8, 95, 8);
+        let upper = lower.up();
+        let put = |pos: BlockPos, state: BlockStateId| {
+            world.set_block_state(
+                &pos,
+                state,
+                BlockFlags::NOTIFY_LISTENERS
+                    | BlockFlags::FORCE_STATE
+                    | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK,
+            );
+        };
+        let small = |half| {
+            SmallDripleafLikeProperties {
+                half,
+                facing: HorizontalFacing::East,
+                waterlogged: true,
+            }
+            .to_state_id(&Block::SMALL_DRIPLEAF)
+        };
+        let feed = |stack: &mut ItemStack, pos| {
+            BoneMealItem
+                .use_on_block(
+                    stack,
+                    &player,
+                    pos,
+                    BlockDirection::Up,
+                    Vector3::new(0.5, 1.0, 0.5),
+                    world.get_block(&pos),
+                    &server,
+                )
+                .consumes_action()
+        };
+        let mut stack = ItemStack::new(4, &Item::BONE_MEAL);
+        put(lower.down(), Block::CLAY.default_state.id);
+        put(upper.up(), Block::STONE.default_state.id);
+        put(lower, small(DoubleBlockHalf::Lower));
+        for state in [
+            Block::GOLD_BLOCK.default_state.id,
+            Block::DENY.default_state.id,
+            small(DoubleBlockHalf::Lower),
+        ] {
+            put(upper, state);
+            assert!(!feed(&mut stack, lower));
+            assert_eq!(stack.item_count, 4);
+            assert_eq!(world.get_block_state_id(&upper), state);
+            assert_eq!(
+                world.get_block_state_id(&lower),
+                small(DoubleBlockHalf::Lower)
+            );
+        }
+        put(upper, small(DoubleBlockHalf::Upper));
+        assert!(feed(&mut stack, upper));
+        assert_eq!(stack.item_count, 3);
+        assert_eq!(world.get_block(&lower), &Block::BIG_DRIPLEAF_STEM);
+        assert_eq!(world.get_block(&upper), &Block::BIG_DRIPLEAF);
+        assert!(world.get_block_state_id(&lower).is_waterlogged());
+        assert!(world.get_block_state_id(&upper).is_waterlogged());
+        assert!(!feed(&mut stack, lower));
+        assert_eq!(stack.item_count, 3);
+        put(upper.up(), Block::WATER.default_state.id);
+        assert!(feed(&mut stack, lower));
+        assert_eq!(stack.item_count, 2);
+        assert_eq!(world.get_block(&upper), &Block::BIG_DRIPLEAF_STEM);
+        assert_eq!(world.get_block(&upper.up()), &Block::BIG_DRIPLEAF);
+        assert!(world.get_block_state_id(&upper).is_waterlogged());
+        assert!(world.get_block_state_id(&upper.up()).is_waterlogged());
+        world.players.store(Arc::default());
+        java.client
+            .java()
+            .ok_or_else(|| std::io::Error::other("Java client"))?
+            .close();
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
     }
 }

@@ -60,7 +60,7 @@ impl BlockBehaviour for NyliumBlock {
         true
     }
 
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
         let block = args.block;
         let above_pos = args.position.up();
 
@@ -73,6 +73,7 @@ impl BlockBehaviour for NyliumBlock {
                 place_twisting_vines(args, &above_pos);
             }
         }
+        true
     }
 }
 

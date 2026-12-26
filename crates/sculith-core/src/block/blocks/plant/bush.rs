@@ -45,7 +45,7 @@ impl BlockBehaviour for BushBlock {
         true
     }
 
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
         let mut dirs = BlockDirection::horizontal();
         dirs.shuffle(&mut rand::rng());
         for dir in dirs {
@@ -54,9 +54,10 @@ impl BlockBehaviour for BushBlock {
                 && <Self as PlantBlockBase>::can_place_at(self, args.world.as_ref(), &pos)
                 && args.plant(&pos, args.block.default_state.id, BlockFlags::NOTIFY_ALL)
             {
-                break;
+                return true;
             }
         }
+        false
     }
 }
 

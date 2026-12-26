@@ -1,23 +1,19 @@
-use std::sync::Arc;
-
 use sculith_data::{
     Block, BlockStateId, block_properties::MangrovePropaguleLikeProperties, fluid::Fluid, tag,
     tag::Taggable,
 };
 use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
-use sculith_util::random::{RandomGenerator, xoroshiro128::Xoroshiro};
 use sculith_world::{
     tick::TickPriority,
     world::{BlockAccessor, BlockFlags},
 };
 
-use crate::block::blocks::plant::tree_grower::TreeGrower;
+use crate::block::blocks::plant::sapling::SaplingBlock;
 use crate::block::{
     BlockBehaviour, BonemealArgs, CanPlaceAtArgs, GetStateForNeighborUpdateArgs, OnPlaceArgs,
     RandomTickArgs,
 };
-use crate::world::World;
 
 pub const MAX_AGE: u8 = 4;
 
@@ -58,39 +54,6 @@ impl MangrovePropaguleBlock {
         props.hanging = true;
         props.age = age.min(MAX_AGE);
         props.to_state_id(&Block::MANGROVE_PROPAGULE)
-    }
-
-    fn advance_tree(
-        world: &Arc<World>,
-        pos: &BlockPos,
-        block: &Block,
-        mut props: MangrovePropaguleLikeProperties,
-        bone_meal: bool,
-        player: Option<&crate::entity::player::Player>,
-    ) {
-        if props.stage == 0 {
-            props.stage = 1;
-            world.set_block_state(pos, props.to_state_id(block), BlockFlags::NOTIFY_ALL);
-        } else {
-            use crate::plugin::api::events::world::structure_grow::{StructureGrowEvent, TreeType};
-            let mut event = StructureGrowEvent::new(*pos, TreeType::Mangrove, bone_meal);
-            if let Some(server) = world.server.upgrade() {
-                server.plugin_manager.fire_blocking(&server, &mut event);
-                if event.cancelled {
-                    return;
-                }
-            }
-            let mut random =
-                RandomGenerator::Xoroshiro(Xoroshiro::from_seed(rand::random::<u64>()));
-            TreeGrower::MANGROVE.grow_tree(
-                world,
-                pos,
-                block,
-                props.to_state_id(block),
-                &mut random,
-                player,
-            );
-        }
     }
 }
 
@@ -133,7 +96,14 @@ impl BlockBehaviour for MangrovePropaguleBlock {
         let mut props = MangrovePropaguleLikeProperties::from_state_id(state_id);
         if !props.hanging {
             if rand::random::<u8>().is_multiple_of(7) {
-                Self::advance_tree(args.world, args.position, args.block, props, false, None);
+                SaplingBlock::advance_tree(
+                    args.world,
+                    args.position,
+                    args.block,
+                    state_id,
+                    false,
+                    None,
+                );
             }
         } else if props.age < MAX_AGE {
             props.age += 1;
@@ -159,7 +129,7 @@ impl BlockBehaviour for MangrovePropaguleBlock {
         }
     }
 
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
         let mut props = MangrovePropaguleLikeProperties::from_state_id(args.state_id);
         if props.hanging && props.age < MAX_AGE {
             props.age += 1;
@@ -167,16 +137,16 @@ impl BlockBehaviour for MangrovePropaguleBlock {
                 args.position,
                 props.to_state_id(args.block),
                 BlockFlags::NOTIFY_ALL,
-            );
+            )
         } else {
-            Self::advance_tree(
+            SaplingBlock::advance_tree(
                 args.world,
                 args.position,
                 args.block,
-                props,
+                args.state_id,
                 true,
                 args.player,
-            );
+            )
         }
     }
 }

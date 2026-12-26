@@ -2,9 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crate::block::blocks::plant::PlantBlockBase;
-use crate::block::blocks::plant::big_dripleaf_stem::{
-    BigDripleafStemBlock, BigDripleafStemLikeProperties,
-};
+use crate::block::blocks::plant::big_dripleaf_stem::BigDripleafStemLikeProperties;
 use crate::block::blocks::redstone::block_receives_redstone_power;
 use crate::block::{
     BlockBehaviour, BonemealArgs, CanPlaceAtArgs, GetStateForNeighborUpdateArgs,
@@ -26,6 +24,7 @@ use sculith_data::{Block, BlockDirection, tag};
 use sculith_macros::sculith_block;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
+use sculith_world::chunk::{BlockChange, BuildAccess};
 use sculith_world::tick::TickPriority;
 use sculith_world::world::{BlockAccessor, BlockFlags};
 
@@ -33,57 +32,82 @@ use sculith_world::world::{BlockAccessor, BlockFlags};
 pub struct BigDripleafBlock;
 
 impl BigDripleafBlock {
+    fn growth_space(world: &World, pos: &BlockPos) -> Option<BlockStateId> {
+        world
+            .get_block_state_id_if_loaded(pos)
+            .filter(|state| state.to_state().is_air() || state.to_block() == &Block::WATER)
+    }
+
     #[must_use]
     pub fn can_grow_into(world: &World, pos: &BlockPos) -> bool {
-        if !world.is_in_build_limit(*pos) {
+        Self::growth_space(world, pos).is_some()
+    }
+
+    pub(super) fn extend(args: BonemealArgs<'_>, head: BlockPos) -> bool {
+        let Some(current) = args.world.get_block_state_id_if_loaded(&head) else {
+            return false;
+        };
+        if current.to_block() != &Block::BIG_DRIPLEAF
+            || (head == *args.position && current != args.state_id)
+        {
             return false;
         }
-        let (block, state) = world.get_block_and_state(pos);
-        state.is_air() || block == &Block::WATER || block == &Block::SMALL_DRIPLEAF
+        let Some(above) = Self::growth_space(args.world, &head.up()) else {
+            return false;
+        };
+        Self::grow(
+            args,
+            head,
+            [current, above],
+            get_dripleaf_facing_dir(current),
+            2,
+        )
     }
 
-    pub fn place(
-        world: &Arc<World>,
-        pos: &BlockPos,
-        waterlogged: bool,
+    /// Replace the two small halves or extend a large leaf without clearing
+    /// the upper cell first. Its water and the stem must survive together.
+    pub(super) fn grow(
+        args: BonemealArgs<'_>,
+        bottom: BlockPos,
+        pair: [BlockStateId; 2],
         facing: HorizontalFacing,
+        height: usize,
     ) -> bool {
-        let mut props = BigDripleafLikeProperties::default(&Block::BIG_DRIPLEAF);
-        props.waterlogged = waterlogged;
-        props.facing = facing;
-        world.set_block_state(
-            pos,
-            props.to_state_id(&Block::BIG_DRIPLEAF),
-            BlockFlags::NOTIFY_ALL,
-        );
-        true
-    }
-
-    pub fn place_with_random_height(
-        world: &Arc<World>,
-        stem_bottom_pos: &BlockPos,
-        facing: HorizontalFacing,
-    ) {
-        let desired_height = rand::rng().random_range(2..=5);
-        let mut pos = *stem_bottom_pos;
-        let mut height = 0;
-
-        while height < desired_height && Self::can_grow_into(world, &pos) {
-            height += 1;
-            pos = pos.up();
+        if !(2..=5).contains(&height) {
+            return false;
         }
-
-        let leaf_y = stem_bottom_pos.0.y + height - 1;
-        pos.0.y = stem_bottom_pos.0.y;
-
-        while pos.0.y < leaf_y {
-            let waterlogged = is_water_source(world.as_ref(), &pos);
-            BigDripleafStemBlock::place(world, &pos, waterlogged, facing);
-            pos = pos.up();
+        let mut changes = Vec::with_capacity(height);
+        let mut position = bottom;
+        for i in 0..height {
+            let Some(expected) = pair
+                .get(i)
+                .copied()
+                .or_else(|| Self::growth_space(args.world, &position))
+            else {
+                break;
+            };
+            let mut stem = BigDripleafStemLikeProperties::default(&Block::BIG_DRIPLEAF_STEM);
+            stem.facing = facing;
+            stem.waterlogged = waterlogged(expected);
+            changes.push(BlockChange {
+                position,
+                expected,
+                replacement: stem.to_state_id(&Block::BIG_DRIPLEAF_STEM),
+                access: BuildAccess::Unrestricted,
+            });
+            position = position.up();
         }
-
-        let waterlogged = is_water_source(world.as_ref(), &pos);
-        Self::place(world, &pos, waterlogged, facing);
+        let Some(top) = changes.last_mut() else {
+            return false;
+        };
+        let mut leaf = BigDripleafLikeProperties::default(&Block::BIG_DRIPLEAF);
+        leaf.facing = facing;
+        leaf.waterlogged = waterlogged(top.expected);
+        top.replacement = leaf.to_state_id(&Block::BIG_DRIPLEAF);
+        // A stem click can target a leaf several blocks above the clicked cell.
+        let stem =
+            (args.block == &Block::BIG_DRIPLEAF_STEM).then_some((*args.position, args.state_id));
+        args.plant_column(&mut changes, stem.as_slice())
     }
 }
 
@@ -213,25 +237,23 @@ impl BlockBehaviour for BigDripleafBlock {
         true
     }
 
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
-        let above_pos = args.position.up();
-        if Self::can_grow_into(args.world, &above_pos) {
-            let props = BigDripleafLikeProperties::from_state_id(args.state_id);
-            let above_waterlogged = is_water_source(args.world.as_ref(), &above_pos);
-            BigDripleafStemBlock::place(args.world, args.position, props.waterlogged, props.facing);
-            Self::place(args.world, &above_pos, above_waterlogged, props.facing);
-        }
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
+        Self::extend(args, *args.position)
     }
 }
 
 #[must_use]
 pub fn is_water_source(block_accessor: &dyn BlockAccessor, pos: &BlockPos) -> bool {
-    let (block, state) = block_accessor.get_block_and_state(pos);
-    if block == &Block::WATER {
-        return WaterLikeProperties::from_state_id(state.id).level == 0;
-    }
-    state.id.is_waterlogged()
+    waterlogged(block_accessor.get_block_state(pos).id)
 }
+
+fn waterlogged(state: BlockStateId) -> bool {
+    if state.to_block() == &Block::WATER {
+        return WaterLikeProperties::from_state_id(state).level == 0;
+    }
+    state.is_waterlogged()
+}
+
 fn set_tilt_and_schedule_tick(
     state_id: BlockStateId,
     world: &Arc<World>,

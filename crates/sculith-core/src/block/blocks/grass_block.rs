@@ -56,13 +56,13 @@ impl BlockBehaviour for GrassBlock {
         true
     }
 
-    fn perform_bonemeal(&self, args: crate::block::BonemealArgs<'_>) {
+    fn perform_bonemeal(&self, args: crate::block::BonemealArgs<'_>) -> bool {
         const SPREAD_ATTEMPTS: i32 = 128;
         const ATTEMPTS_PER_STEP: i32 = 16;
         const FLOWER_CHANCE: i32 = 8;
 
         if args.block != &Block::GRASS_BLOCK {
-            return;
+            return false;
         }
 
         let origin = args.position.up();
@@ -126,6 +126,7 @@ impl BlockBehaviour for GrassBlock {
                 }
             }
         }
+        true
     }
 }
 

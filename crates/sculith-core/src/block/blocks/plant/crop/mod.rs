@@ -111,6 +111,10 @@ trait CropBlockBase: PlantBlockBase {
     fn perform_bonemeal(&self, args: crate::block::BonemealArgs<'_>) -> bool {
         let age = self.get_age(args.state_id, args.block);
         let new_age = (age + self.bonemeal_age_increase()).min(self.max_age());
+        // Beetroot can roll zero growth on a valid attempt.
+        if age == new_age {
+            return true;
+        }
         args.plant(
             args.position,
             self.state_with_age(args.block, args.state_id, new_age),

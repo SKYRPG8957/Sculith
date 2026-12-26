@@ -114,18 +114,17 @@ impl BlockBehaviour for CocoaBlock {
         true
     }
 
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
-        {
-            let mut props = CocoaProperties::from_state_id(args.state_id);
-            if props.age < MAX_AGE {
-                props.age += 1;
-                args.plant(
-                    args.position,
-                    props.to_state_id(args.block),
-                    BlockFlags::NOTIFY_ALL,
-                );
-            }
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
+        let mut props = CocoaProperties::from_state_id(args.state_id);
+        if props.age < MAX_AGE {
+            props.age += 1;
+            return args.plant(
+                args.position,
+                props.to_state_id(args.block),
+                BlockFlags::NOTIFY_ALL,
+            );
         }
+        false
     }
 
     fn rotate(

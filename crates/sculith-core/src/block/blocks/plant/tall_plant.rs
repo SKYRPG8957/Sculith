@@ -132,7 +132,7 @@ impl BlockBehaviour for TallPlantBlock {
         )
     }
 
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
         if matches!(
             args.block.id,
             BlockId::SUNFLOWER | BlockId::LILAC | BlockId::PEONY | BlockId::ROSE_BUSH
@@ -140,7 +140,9 @@ impl BlockBehaviour for TallPlantBlock {
         {
             args.world
                 .drop_stack(args.position, ItemStack::new(1, item));
+            return true;
         }
+        false
     }
 }
 

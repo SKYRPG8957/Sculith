@@ -148,7 +148,7 @@ impl BlockBehaviour for KelpBlock {
         true
     }
 
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
         if let Some(head_pos) = Self::get_head_pos(args.world, args.position, args.block) {
             let head_state_id = args.world.get_block_state_id(&head_pos);
             let next_age = (KelpProperties::from_state_id(head_state_id).age + 1).min(25);
@@ -158,13 +158,14 @@ impl BlockBehaviour for KelpBlock {
             {
                 let mut props = KelpProperties::default(&Block::KELP);
                 props.age = next_age;
-                args.plant(
+                return args.plant(
                     &forward_pos,
                     props.to_state_id(&Block::KELP),
                     BlockFlags::NOTIFY_ALL,
                 );
             }
         }
+        false
     }
 }
 

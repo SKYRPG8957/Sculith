@@ -157,7 +157,8 @@ impl BlockBehaviour for TwistingVinesBlock {
         true
     }
 
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
+        let mut changed = false;
         if let Some(head_pos) = Self::get_head_pos(args.world, args.position, args.block) {
             let head_state_id = args.world.get_block_state_id(&head_pos);
             let mut next_age =
@@ -172,15 +173,19 @@ impl BlockBehaviour for TwistingVinesBlock {
                 }
                 let mut props = TwistingVinesProperties::default(&Block::TWISTING_VINES);
                 props.age = next_age;
-                args.plant(
+                if !args.plant(
                     &forward_pos,
                     props.to_state_id(&Block::TWISTING_VINES),
                     BlockFlags::NOTIFY_ALL,
-                );
+                ) {
+                    break;
+                }
+                changed = true;
                 forward_pos = forward_pos.up();
                 next_age = (next_age + 1).min(25);
             }
         }
+        changed
     }
 }
 

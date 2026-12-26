@@ -15,13 +15,11 @@ impl BlockBehaviour for RootedDirtBlock {
             && args.world.get_block_state(&below).is_air()
     }
 
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
-        {
-            args.plant(
-                &args.position.down(),
-                Block::HANGING_ROOTS.default_state.id,
-                BlockFlags::NOTIFY_ALL,
-            );
-        }
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
+        args.plant(
+            &args.position.down(),
+            Block::HANGING_ROOTS.default_state.id,
+            BlockFlags::NOTIFY_ALL,
+        )
     }
 }

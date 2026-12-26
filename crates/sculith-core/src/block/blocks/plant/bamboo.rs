@@ -13,7 +13,7 @@ use sculith_world::tick::TickPriority;
 use sculith_world::world::{BlockAccessor, BlockFlags};
 
 use crate::block::{
-    BlockBehaviour, CanPlaceAtArgs, GetStateForNeighborUpdateArgs, OnPlaceArgs,
+    BlockBehaviour, BonemealArgs, CanPlaceAtArgs, GetStateForNeighborUpdateArgs, OnPlaceArgs,
     OnScheduledTickArgs, PathComputationType, RandomTickArgs, blocks::plant::PlantBlockBase,
 };
 use crate::world::World;
@@ -22,7 +22,7 @@ use crate::world::World;
 pub struct BambooBlock;
 
 impl BlockBehaviour for BambooBlock {
-    fn is_valid_bonemeal_target(&self, args: crate::block::BonemealArgs<'_>) -> bool {
+    fn is_valid_bonemeal_target(&self, args: BonemealArgs<'_>) -> bool {
         let above = count_bamboo_above(args.world, args.position);
         let below = count_bamboo_below(args.world, args.position);
         let top = args.position.up_height(above as i32);
@@ -34,8 +34,8 @@ impl BlockBehaviour for BambooBlock {
             && args.world.get_block_state(&top.up()).is_air()
     }
 
-    fn perform_bonemeal(&self, args: crate::block::BonemealArgs<'_>) {
-        bone_meal(args.world, args.position);
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
+        bone_meal(args)
     }
 
     fn on_place(&self, args: OnPlaceArgs<'_>) -> BlockStateId {
@@ -117,7 +117,7 @@ impl BlockBehaviour for BambooBlock {
             && args.world.get_block_state(&args.position.up()).is_air()
             && args.world.get_raw_brightness(&args.position.up(), 0) >= 9
         {
-            update_leaves_and_grow(args.world, args.position);
+            update_leaves_and_grow(args.world, args.position, None);
         }
     }
 
@@ -126,66 +126,67 @@ impl BlockBehaviour for BambooBlock {
     }
 }
 
-fn update_leaves_and_grow(world: &Arc<World>, position: &BlockPos) {
-    let above_pos = position.up();
-    let below_pos = position.down();
-    let two_below_pos = position.down_height(2);
+fn update_leaves_and_grow(
+    world: &Arc<World>,
+    position: &BlockPos,
+    meal: Option<BonemealArgs<'_>>,
+) -> bool {
+    use sculith_world::chunk::{BlockChange, BuildAccess};
 
+    let above = position.up();
     let (block, state_id) = world.get_block_and_state_id(position);
-    let state_above = world.get_block_state(&above_pos);
-
-    if !state_above.is_air() {
-        return;
+    let air = world.get_block_state(&above);
+    if block != &Block::BAMBOO || !air.is_air() || !world.is_in_height_limit(above.0.y) {
+        return false;
     }
-
     let mut props = BambooLikeProperties::from_state_id(state_id);
-    if props.stage != 0 {
-        return;
-    }
-
     let height = count_bamboo_below(world, position) + 1;
-    if height >= 16 {
-        return;
+    if props.stage != 0 || height >= 16 {
+        return false;
     }
-    let (block_below, state_id_below) = world.get_block_and_state_id(&below_pos);
-    let (block_two_below, state_id_two_below) = world.get_block_and_state_id(&two_below_pos);
 
-    let mut props_below = BambooLikeProperties::from_state_id(state_id_below);
+    let below = position.down();
+    let two_below = below.down();
+    let (lower, lower_id) = world.get_block_and_state_id(&below);
+    let (base, base_id) = world.get_block_and_state_id(&two_below);
+    let large = lower == &Block::BAMBOO
+        && BambooLikeProperties::from_state_id(lower_id).leaves != BambooLeaves::None;
+    props.leaves = if large {
+        BambooLeaves::Large
+    } else {
+        BambooLeaves::Small
+    };
+    props.age = u8::from(props.age == 1 || base != &Block::BAMBOO);
+    props.stage = u8::from(height == 15 || (height >= 11 && rand::rng().random::<f32>() < 0.25));
 
-    if height >= 1 {
-        let below_is_bamboo = block_below == &Block::BAMBOO;
-        let below_has_leaves = props_below.leaves != BambooLeaves::None;
-
-        props.leaves = if !below_is_bamboo || !below_has_leaves {
-            BambooLeaves::Small
-        } else {
-            BambooLeaves::Large
-        };
-
-        if props.leaves == BambooLeaves::Large && block_two_below == &Block::BAMBOO {
-            props_below.leaves = BambooLeaves::Small;
-
-            let mut props_two_below = BambooLikeProperties::from_state_id(state_id_two_below);
-            props_two_below.leaves = BambooLeaves::None;
-
-            world.set_block_state(
-                &below_pos,
-                props_below.to_state_id(block_below),
-                BlockFlags::NOTIFY_ALL,
-            );
-            world.set_block_state(
-                &two_below_pos,
-                props_two_below.to_state_id(block_two_below),
-                BlockFlags::NOTIFY_ALL,
-            );
+    let edit = |position, expected, replacement| BlockChange {
+        position,
+        expected,
+        replacement,
+        access: BuildAccess::Unrestricted,
+    };
+    let mut column = [edit(above, air.id, props.to_state_id(block)); 3];
+    let count = if large && base == &Block::BAMBOO {
+        let mut lower_props = BambooLikeProperties::from_state_id(lower_id);
+        lower_props.leaves = BambooLeaves::Small;
+        let mut base_props = BambooLikeProperties::from_state_id(base_id);
+        base_props.leaves = BambooLeaves::None;
+        column[1] = edit(below, lower_id, lower_props.to_state_id(lower));
+        column[2] = edit(two_below, base_id, base_props.to_state_id(base));
+        3
+    } else {
+        1
+    };
+    if let Some(meal) = meal {
+        return meal.plant_column(&mut column[..count], &[(*position, state_id)]);
+    }
+    // Regular random ticks keep their existing notification order.
+    for change in column[1..count].iter().chain(&column[..1]) {
+        if change.expected != change.replacement {
+            world.set_block_state(&change.position, change.replacement, BlockFlags::NOTIFY_ALL);
         }
     }
-
-    props.age = u8::from(!(props.age != 1 && block_two_below == &Block::BAMBOO));
-
-    props.stage = u8::from(!((height < 11 || rand::rng().random::<f32>() >= 0.25) && height != 15));
-
-    world.set_block_state(&above_pos, props.to_state_id(block), BlockFlags::NOTIFY_ALL);
+    true
 }
 
 fn count_bamboo_below(world: &World, pos: &BlockPos) -> usize {
@@ -218,33 +219,19 @@ fn count_bamboo_above(world: &World, pos: &BlockPos) -> usize {
     bamboo_count
 }
 
-fn bone_meal(world: &Arc<World>, position: &BlockPos) {
-    let bamboo_below = count_bamboo_below(world, position);
-
-    let growth_amount = rand::rng().random_range(1..=2);
-
-    for (bamboo_above, _) in (count_bamboo_above(world, position)..).zip(0..growth_amount) {
-        let current_total_height = bamboo_above + bamboo_below + 1;
-
-        // `next_pos` is the topmost bamboo of the stalk, so the free space we grow into is the
-        // block above it. Vanilla reads `STAGE` from the top stalk and grows from there too.
-        let next_pos = position.up_height(bamboo_above as i32);
-        let next_state = world.get_block_state(&next_pos);
-
-        if current_total_height >= 16
-            || !world.is_in_height_limit(next_pos.up().0.y)
-            || !world.get_block_state(&next_pos.up()).is_air()
-        {
-            return;
+fn bone_meal(args: BonemealArgs<'_>) -> bool {
+    let mut top = args
+        .position
+        .up_height(count_bamboo_above(args.world, args.position) as i32);
+    let mut changed = false;
+    for _ in 0..rand::rng().random_range(1..=2) {
+        if !update_leaves_and_grow(args.world, &top, Some(args)) {
+            break;
         }
-
-        let next_props = BambooLikeProperties::from_state_id(next_state.id);
-        if next_props.stage == 1 {
-            return;
-        }
-
-        update_leaves_and_grow(world, &next_pos);
+        changed = true;
+        top = top.up();
     }
+    changed
 }
 
 impl PlantBlockBase for BambooBlock {

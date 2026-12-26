@@ -220,23 +220,25 @@ impl BlockBehaviour for CaveVinesBlock {
         }
     }
 
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
         if args.block == &Block::CAVE_VINES {
             let mut props = CaveVinesLikeProperties::from_state_id(args.state_id);
             props.berries = true;
-            args.plant(
-                args.position,
-                props.to_state_id(args.block),
-                BlockFlags::NOTIFY_ALL,
-            );
-        } else if args.block == &Block::CAVE_VINES_PLANT {
-            let mut props = CaveVinesPlantLikeProperties::from_state_id(args.state_id);
-            props.berries = true;
-            args.plant(
+            return args.plant(
                 args.position,
                 props.to_state_id(args.block),
                 BlockFlags::NOTIFY_ALL,
             );
         }
+        if args.block == &Block::CAVE_VINES_PLANT {
+            let mut props = CaveVinesPlantLikeProperties::from_state_id(args.state_id);
+            props.berries = true;
+            return args.plant(
+                args.position,
+                props.to_state_id(args.block),
+                BlockFlags::NOTIFY_ALL,
+            );
+        }
+        false
     }
 }

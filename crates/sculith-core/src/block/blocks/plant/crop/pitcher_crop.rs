@@ -43,9 +43,16 @@ impl PitcherCropBlock {
         }
     }
 
-    fn can_grow_into(world: &World, pos: &BlockPos) -> bool {
-        let state = world.get_block_state(pos);
-        state.is_air() || Block::from_state_id(state.id) == &Block::PITCHER_CROP
+    fn upper_space(world: &World, pos: &BlockPos, age: u8) -> Option<BlockStateId> {
+        let state = world.get_block_state_id_if_loaded(pos)?;
+        if age < 3 {
+            return state.to_state().is_air().then_some(state);
+        }
+        if state.to_block() != &Block::PITCHER_CROP {
+            return None;
+        }
+        let upper = PitcherCropLikeProperties::from_state_id(state);
+        (upper.half == DoubleBlockHalf::Upper && upper.age == age).then_some(state)
     }
 
     fn can_grow(
@@ -58,34 +65,65 @@ impl PitcherCropBlock {
         lower_props.age < MAX_AGE
             && has_sufficient_light(world, lower_pos)
             && world.is_in_build_limit(above)
-            && (new_age < 3 || Self::can_grow_into(world, &above))
+            && (new_age < 3 || Self::upper_space(world, &above, lower_props.age).is_some())
     }
 
     fn grow(
         world: &std::sync::Arc<World>,
         lower_pos: &BlockPos,
         lower_props: PitcherCropLikeProperties,
-        increase: u8,
-    ) {
-        let updated_age = (lower_props.age + increase).min(MAX_AGE);
-        if Self::can_grow(world, lower_pos, lower_props, updated_age) {
-            let mut new_lower = lower_props;
-            new_lower.age = updated_age;
-            world.set_block_state(
-                lower_pos,
-                new_lower.to_state_id(&Block::PITCHER_CROP),
-                BlockFlags::NOTIFY_LISTENERS,
-            );
-            if updated_age >= 3 {
-                let mut upper_props = new_lower;
-                upper_props.half = DoubleBlockHalf::Upper;
-                world.set_block_state(
-                    &lower_pos.up(),
-                    upper_props.to_state_id(&Block::PITCHER_CROP),
-                    BlockFlags::NOTIFY_ALL,
-                );
-            }
+        player: Option<&crate::entity::player::Player>,
+    ) -> bool {
+        use sculith_world::chunk::{BlockChange, BuildAccess};
+
+        let block = &Block::PITCHER_CROP;
+        let mut next = lower_props;
+        next.age += 1;
+        if !Self::can_grow(world, lower_pos, lower_props, next.age) {
+            return false;
         }
+        let lower = next.to_state_id(block);
+        let flags = BlockFlags::NOTIFY_LISTENERS;
+        let current = lower_props.to_state_id(block);
+        if next.age < 3 {
+            let args = BonemealArgs {
+                player,
+                world,
+                position: lower_pos,
+                block,
+                state_id: current,
+            };
+            return args.plant(lower_pos, lower, flags);
+        }
+        let top = lower_pos.up();
+        let Some(above) = Self::upper_space(world, &top, lower_props.age) else {
+            return false;
+        };
+        next.half = DoubleBlockHalf::Upper;
+        let upper = next.to_state_id(block);
+        if let Some(player) = player {
+            return world.commit_player_block_pair(
+                player,
+                [
+                    BlockChange {
+                        position: *lower_pos,
+                        expected: current,
+                        replacement: lower,
+                        access: BuildAccess::Player,
+                    },
+                    BlockChange {
+                        position: top,
+                        expected: above,
+                        replacement: upper,
+                        access: BuildAccess::Player,
+                    },
+                ],
+                [flags, BlockFlags::NOTIFY_ALL],
+            );
+        }
+        world.set_block_state(lower_pos, lower, flags);
+        world.set_block_state(&top, upper, BlockFlags::NOTIFY_ALL);
+        true
     }
 
     fn get_lower_half(
@@ -186,7 +224,7 @@ impl BlockBehaviour for PitcherCropBlock {
         if props.half == DoubleBlockHalf::Lower && props.age < MAX_AGE {
             let f = get_available_moisture(args.world, args.position, args.block);
             if rand::rng().random_range(0..=(25.0 / f).floor() as i32) == 0 {
-                Self::grow(args.world, args.position, props, 1);
+                Self::grow(args.world, args.position, props, None);
             }
         }
     }
@@ -200,11 +238,12 @@ impl BlockBehaviour for PitcherCropBlock {
         Self::can_grow(args.world, &lower_pos, lower_props, lower_props.age + 1)
     }
 
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
-        if let Some((lower_pos, lower_props)) =
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
+        let Some((lower_pos, lower_props)) =
             Self::get_lower_half(args.world, args.position, args.state_id)
-        {
-            Self::grow(args.world, &lower_pos, lower_props, 1);
-        }
+        else {
+            return false;
+        };
+        Self::grow(args.world, &lower_pos, lower_props, args.player)
     }
 }

@@ -79,7 +79,12 @@ pub trait BlockBehaviour: Send + Sync {
         true
     }
 
-    fn perform_bonemeal(&self, _args: BonemealArgs<'_>) {}
+    /// Whether this attempt should spend bone meal and show particles.
+    /// A veto or a failed commit must leave the stack unchanged. A normal
+    /// random miss is handled by is_bonemeal_success before this call.
+    fn perform_bonemeal(&self, _args: BonemealArgs<'_>) -> bool {
+        false
+    }
 
     fn normal_use(&self, _args: NormalUseArgs<'_>) -> BlockActionResult {
         BlockActionResult::Pass
@@ -232,6 +237,48 @@ pub struct BonemealArgs<'a> {
 }
 
 impl BonemealArgs<'_> {
+    /// Growth hooks may replace either hand, move a player, remove the
+    /// source block or add a marker. No inventory lock spans the callback.
+    fn after_growth_hook(&self, allowed: impl FnOnce() -> bool) -> bool {
+        use crate::entity::player::ItemUseSnapshot;
+        let hands = self
+            .player
+            .map(|p| [Hand::Right, Hand::Left].map(|hand| ItemUseSnapshot::new(p, hand)));
+        if !allowed()
+            || self.world.get_block_state_id_if_loaded(self.position) != Some(self.state_id)
+        {
+            return false;
+        }
+        if let (Some(player), Some(hands)) = (self.player, hands) {
+            return hands.iter().all(|hand| hand.unchanged(player))
+                && self
+                    .world
+                    .get_player_by_uuid(player.gameprofile.id)
+                    .is_some_and(|live| std::ptr::eq(live.as_ref(), player))
+                && self.permits_growth(*self.position);
+        }
+        true
+    }
+
+    fn allow_structure_growth(
+        &self,
+        species: crate::plugin::api::events::world::structure_grow::TreeType,
+        bone_meal: bool,
+    ) -> bool {
+        use crate::plugin::api::events::world::structure_grow::StructureGrowEvent;
+        let Some(server) = self.world.server.upgrade() else {
+            return self.player.is_none();
+        };
+        if !server.plugin_manager.has_handlers::<StructureGrowEvent>() {
+            return true;
+        }
+        self.after_growth_hook(|| {
+            let mut event = StructureGrowEvent::new(*self.position, species, bone_meal);
+            server.plugin_manager.fire_blocking(&server, &mut event);
+            !event.cancelled
+        })
+    }
+
     fn permits_growth(&self, position: BlockPos) -> bool {
         self.player
             .is_none_or(|p| self.world.item_build_access(p, position).is_some())
@@ -254,20 +301,54 @@ impl BonemealArgs<'_> {
             .set_block_from_item(player, *pos, current, state, flags)
     }
 
-    fn grow_tall(&self, position: BlockPos, expected: BlockStateId, plant: &Block) {
+    /// Commit a stalk and its leaves together. Supports may be read-only.
+    /// No neighbor callback can observe an intermediate plant.
+    fn plant_column(
+        &self,
+        changes: &mut [sculith_world::chunk::BlockChange],
+        guards: &[(BlockPos, BlockStateId)],
+    ) -> bool {
+        if let Some(player) = self.player {
+            if !Arc::ptr_eq(self.world, &player.world()) {
+                return false;
+            }
+            for change in changes.iter_mut() {
+                let Some(access) = self.world.item_build_access(player, change.position) else {
+                    return false;
+                };
+                change.access = access;
+            }
+        }
+        if !self.world.level.try_change_block_group(changes, guards) {
+            return false;
+        }
+        for change in changes {
+            if change.expected != change.replacement {
+                self.world.on_block_state_set(
+                    &change.position,
+                    change.expected,
+                    change.replacement,
+                    BlockFlags::NOTIFY_ALL,
+                );
+            }
+        }
+        true
+    }
+
+    fn grow_tall(&self, position: BlockPos, expected: BlockStateId, plant: &Block) -> bool {
         use sculith_data::block_properties::{DoubleBlockHalf, TallSeagrassLikeProperties};
         use sculith_world::chunk::{BlockChange, BuildAccess};
 
         let top = position.up();
         let Some(above) = self.world.get_block_state_id_if_loaded(&top) else {
-            return;
+            return false;
         };
         if plant == &Block::TALL_SEAGRASS {
             if above.to_block() != &Block::WATER {
-                return;
+                return false;
             }
         } else if !above.to_state().is_air() {
-            return;
+            return false;
         }
         let mut props = TallSeagrassLikeProperties::from_state_id(plant.default_state.id);
         props.half = DoubleBlockHalf::Lower;
@@ -291,11 +372,12 @@ impl BonemealArgs<'_> {
                 },
             ];
             self.world
-                .commit_player_block_pair(player, pair, [flags; 2]);
+                .commit_player_block_pair(player, pair, [flags; 2])
         } else {
             self.world.set_block_state(&position, lower, flags);
             self.world
                 .set_block_state(&top, upper, BlockFlags::NOTIFY_LISTENERS);
+            true
         }
     }
 }

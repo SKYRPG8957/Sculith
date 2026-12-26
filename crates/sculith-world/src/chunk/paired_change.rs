@@ -1,4 +1,4 @@
-//! A player may change both halves of a block, even across a chunk boundary.
+//! Atomic changes for paired blocks and small structures across chunk boundaries.
 use super::{BlockPalette, BuildAccess, ChunkData};
 use crate::level::Level;
 use sculith_data::BlockStateId;
@@ -16,6 +16,10 @@ pub struct BlockChange {
 
 impl BlockChange {
     fn valid(self, chunk: &ChunkData, sections: &[BlockPalette]) -> bool {
+        self.expected != self.replacement && self.permitted(chunk, sections)
+    }
+
+    fn permitted(self, chunk: &ChunkData, sections: &[BlockPalette]) -> bool {
         let local = self.position.chunk_relative_position();
         let Some(y) = local
             .y
@@ -24,9 +28,7 @@ impl BlockChange {
         else {
             return false;
         };
-        self.expected != self.replacement
-            && chunk.read_block_during_edit(sections, self.position, &|_| None)
-                == Some(self.expected)
+        chunk.read_block_during_edit(sections, self.position, &|_| None) == Some(self.expected)
             && self.access.permits(
                 sections,
                 local.x as usize,
@@ -80,6 +82,87 @@ impl Level {
             return false;
         };
         change_pair(&first, &second, changes)
+    }
+
+    /// Commit a bounded structure (up to an End portal and its final frame)
+    /// while its other frame blocks are still intact. No callbacks under locks.
+    #[must_use]
+    pub fn try_change_block_group(
+        &self,
+        changes: &[BlockChange],
+        guards: &[(BlockPos, BlockStateId)],
+    ) -> bool {
+        const WRITES: usize = 10;
+        const READS: usize = 11;
+        const CHUNKS: usize = 4;
+
+        if changes.is_empty() || changes.len() > WRITES || guards.len() > READS {
+            return false;
+        }
+        let mut keys = Vec::with_capacity(CHUNKS);
+        let mut indices = [0; WRITES + READS];
+        let positions = changes
+            .iter()
+            .map(|c| c.position)
+            .chain(guards.iter().map(|g| g.0));
+        for (i, position) in positions.enumerate() {
+            if changes[..i.min(changes.len())]
+                .iter()
+                .any(|c| c.position == position)
+            {
+                return false;
+            }
+            let key = position.chunk_position();
+            let index = keys.iter().position(|&k| k == key).unwrap_or(keys.len());
+            if index == keys.len() {
+                if index == CHUNKS {
+                    return false;
+                }
+                keys.push(key);
+            }
+            indices[i] = index;
+        }
+
+        let mut chunks = Vec::with_capacity(keys.len());
+        for key in keys {
+            let TryResult::Present(chunk) = self.loaded_chunks.try_get(&key) else {
+                return false;
+            };
+            chunks.push(chunk);
+        }
+        let mut palettes = Vec::with_capacity(chunks.len());
+        for chunk in &chunks {
+            let Ok(palette) = chunk.section.block_sections.palettes.try_write() else {
+                return false;
+            };
+            palettes.push(palette);
+        }
+        for (&(pos, expected), &index) in guards.iter().zip(&indices[changes.len()..]) {
+            if chunks[index].read_block_during_edit(&palettes[index], pos, &|_| None)
+                != Some(expected)
+            {
+                return false;
+            }
+        }
+        let indexed = changes.iter().zip(&indices);
+        if !indexed
+            .clone()
+            .all(|(change, &index)| change.permitted(&chunks[index], &palettes[index]))
+        {
+            return false;
+        }
+        for (change, &index) in indexed.clone() {
+            if change.expected != change.replacement {
+                change.write(&chunks[index], &mut palettes[index]);
+            }
+        }
+        drop(palettes);
+        for (change, &index) in indexed {
+            if change.expected != change.replacement {
+                change.refresh_height(&chunks[index]);
+            }
+        }
+        true
     }
 }
 

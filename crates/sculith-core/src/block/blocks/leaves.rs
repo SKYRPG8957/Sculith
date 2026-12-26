@@ -142,13 +142,14 @@ impl BlockBehaviour for LeavesBlock {
         args.block == &Block::MANGROVE_LEAVES
     }
 
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
         if args.block == &Block::MANGROVE_LEAVES {
-            args.plant(
+            return args.plant(
                 &args.position.down(),
                 MangrovePropaguleBlock::create_new_hanging_propagule(0),
                 BlockFlags::NOTIFY_ALL,
             );
         }
+        false
     }
 }

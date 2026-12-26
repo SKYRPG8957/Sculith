@@ -126,9 +126,9 @@ impl BlockBehaviour for MultifaceBlock {
         active.len() < 6
     }
 
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
         if args.block != &Block::GLOW_LICHEN {
-            return;
+            return false;
         }
         let mut props = GlowLichenLikeProperties::from_state_id(args.state_id);
         for dir in BlockDirection::all() {
@@ -143,7 +143,7 @@ impl BlockBehaviour for MultifaceBlock {
             args.position,
             props.to_state_id(args.block),
             BlockFlags::NOTIFY_ALL,
-        );
+        )
     }
 }
 

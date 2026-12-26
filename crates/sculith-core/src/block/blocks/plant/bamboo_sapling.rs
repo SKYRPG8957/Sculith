@@ -23,10 +23,8 @@ impl BlockBehaviour for BambooSaplingBlock {
             && args.world.get_block_state(&above).is_air()
     }
 
-    fn perform_bonemeal(&self, args: crate::block::BonemealArgs<'_>) {
-        {
-            grow_bamboo(args.world, args.position);
-        }
+    fn perform_bonemeal(&self, args: crate::block::BonemealArgs<'_>) -> bool {
+        args.plant(&args.position.up(), grown_bamboo(), BlockFlags::NOTIFY_ALL)
     }
 
     fn can_place_at(&self, args: CanPlaceAtArgs<'_>) -> bool {
@@ -55,19 +53,16 @@ impl BlockBehaviour for BambooSaplingBlock {
             && state_above.is_air()
             && args.world.get_raw_brightness(&above, 0) >= 9
         {
-            grow_bamboo(args.world, args.position);
+            args.world
+                .set_block_state(&above, grown_bamboo(), BlockFlags::NOTIFY_ALL);
         }
     }
 }
 
-fn grow_bamboo(world: &std::sync::Arc<crate::world::World>, position: &BlockPos) {
+fn grown_bamboo() -> BlockStateId {
     let mut props = BambooLikeProperties::from_state_id(Block::BAMBOO.default_state.id);
     props.leaves = BambooLeaves::Small;
-    world.set_block_state(
-        &position.up(),
-        props.to_state_id(&Block::BAMBOO),
-        BlockFlags::NOTIFY_ALL,
-    );
+    props.to_state_id(&Block::BAMBOO)
 }
 
 impl PlantBlockBase for BambooSaplingBlock {

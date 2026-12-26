@@ -34,31 +34,29 @@ impl BlockBehaviour for DryVegetationBlock {
             })
     }
 
-    fn perform_bonemeal(&self, args: crate::block::BonemealArgs<'_>) {
-        {
-            if args.block == &Block::SHORT_DRY_GRASS {
-                args.plant(
-                    args.position,
-                    Block::TALL_DRY_GRASS.default_state.id,
-                    BlockFlags::NOTIFY_ALL,
-                );
-                return;
-            }
-
-            let mut directions = horizontal_directions();
-            directions.shuffle(&mut rand::rng());
-            if let Some(position) = directions.into_iter().find_map(|direction| {
-                let position = args.position.offset(direction.to_offset());
-                (can_spread_to(args.world, position) && args.permits_growth(position))
-                    .then_some(position)
-            }) {
-                args.plant(
-                    &position,
-                    Block::SHORT_DRY_GRASS.default_state.id,
-                    BlockFlags::NOTIFY_ALL,
-                );
-            }
+    fn perform_bonemeal(&self, args: crate::block::BonemealArgs<'_>) -> bool {
+        if args.block == &Block::SHORT_DRY_GRASS {
+            return args.plant(
+                args.position,
+                Block::TALL_DRY_GRASS.default_state.id,
+                BlockFlags::NOTIFY_ALL,
+            );
         }
+
+        let mut directions = horizontal_directions();
+        directions.shuffle(&mut rand::rng());
+        if let Some(position) = directions.into_iter().find_map(|direction| {
+            let position = args.position.offset(direction.to_offset());
+            (can_spread_to(args.world, position) && args.permits_growth(position))
+                .then_some(position)
+        }) {
+            return args.plant(
+                &position,
+                Block::SHORT_DRY_GRASS.default_state.id,
+                BlockFlags::NOTIFY_ALL,
+            );
+        }
+        false
     }
 
     fn can_place_at(&self, args: CanPlaceAtArgs<'_>) -> bool {

@@ -53,19 +53,22 @@ impl BlockBehaviour for FlowerbedBlock {
         true
     }
 
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
         let mut props = FlowerbedProperties::from_state_id(args.state_id);
         if props.flower_amount < 4 {
             props.flower_amount += 1;
-            args.plant(
+            return args.plant(
                 args.position,
                 props.to_state_id(args.block),
                 BlockFlags::NOTIFY_LISTENERS,
             );
-        } else if let Some(item) = Item::from_id(args.block.item_id) {
+        }
+        if let Some(item) = Item::from_id(args.block.item_id) {
             args.world
                 .drop_stack(args.position, ItemStack::new(1, item));
+            return true;
         }
+        false
     }
 }
 

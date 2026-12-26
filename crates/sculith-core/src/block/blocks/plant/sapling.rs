@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use sculith_data::{
     Block, BlockStateId,
-    block_properties::{BlockProperties, OakSaplingLikeProperties},
+    block_properties::{
+        BlockProperties, MangrovePropaguleLikeProperties, OakSaplingLikeProperties,
+    },
 };
 use sculith_macros::sculith_block_from_tag;
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
@@ -14,7 +16,7 @@ use crate::block::blocks::plant::tree_grower::TreeGrower;
 use crate::block::{
     BlockBehaviour, BonemealArgs, CanPlaceAtArgs, GetStateForNeighborUpdateArgs, RandomTickArgs,
 };
-use crate::plugin::api::events::world::structure_grow::{StructureGrowEvent, TreeType};
+use crate::plugin::api::events::world::structure_grow::TreeType;
 use crate::world::World;
 
 #[sculith_block_from_tag("minecraft:saplings")]
@@ -45,29 +47,41 @@ impl SaplingBlock {
         state_id: BlockStateId,
         bone_meal: bool,
         player: Option<&crate::entity::player::Player>,
-    ) {
-        if OakSaplingLikeProperties::handles_block_id(block.id) {
-            let mut props = OakSaplingLikeProperties::from_state_id(state_id);
-            if props.stage == 0 {
-                props.stage = 1;
-                world.set_block_state(pos, props.to_state_id(block), BlockFlags::NOTIFY_ALL);
-                return;
-            }
-        }
+    ) -> bool {
+        let args = BonemealArgs {
+            world,
+            position: pos,
+            block,
+            state_id,
+            player,
+        };
 
-        let tree_type = Self::get_tree_type(block);
-        let mut event = StructureGrowEvent::new(*pos, tree_type, bone_meal);
-        if let Some(server) = world.server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, &mut event);
-            if event.cancelled {
-                return;
-            }
+        let next_stage = if OakSaplingLikeProperties::handles_block_id(block.id) {
+            let mut props = OakSaplingLikeProperties::from_state_id(state_id);
+            (props.stage == 0).then(|| {
+                props.stage = 1;
+                props.to_state_id(block)
+            })
+        } else if block == &Block::MANGROVE_PROPAGULE {
+            let mut props = MangrovePropaguleLikeProperties::from_state_id(state_id);
+            (props.stage == 0).then(|| {
+                props.stage = 1;
+                props.to_state_id(block)
+            })
+        } else {
+            None
+        };
+        if let Some(next) = next_stage {
+            return args.plant(pos, next, BlockFlags::NOTIFY_ALL);
         }
         let Some(grower) = TreeGrower::for_block(block) else {
-            return;
+            return false;
         };
+        if !args.allow_structure_growth(Self::get_tree_type(block), bone_meal) {
+            return false;
+        }
         let mut random = RandomGenerator::Xoroshiro(Xoroshiro::from_seed(rand::random::<u64>()));
-        grower.grow_tree(world, pos, block, state_id, &mut random, player);
+        grower.grow_tree(world, pos, block, state_id, &mut random, player)
     }
 }
 
@@ -115,17 +129,15 @@ impl BlockBehaviour for SaplingBlock {
         rand::random::<f32>() < 0.45
     }
 
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
-        {
-            Self::advance_tree(
-                args.world,
-                args.position,
-                args.block,
-                args.state_id,
-                true,
-                args.player,
-            );
-        }
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
+        Self::advance_tree(
+            args.world,
+            args.position,
+            args.block,
+            args.state_id,
+            true,
+            args.player,
+        )
     }
 }
 

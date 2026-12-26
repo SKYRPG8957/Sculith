@@ -300,6 +300,155 @@ mod tests {
     use futures::future::BoxFuture;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    use crate::plugin::api::events::world::structure_grow::StructureGrowEvent;
+
+    struct CancelTree(Arc<AtomicUsize>);
+
+    impl EventHandler<StructureGrowEvent> for CancelTree {
+        fn handle_blocking<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut StructureGrowEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                event.cancelled = true;
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn growth_vetoes_keep_saplings_and_paired_crops_intact() -> std::io::Result<()> {
+        use crate::block::blocks::plant::sapling::SaplingBlock;
+        use sculith_data::block_properties::{
+            BambooLikeProperties, DoubleBlockHalf, MangrovePropaguleLikeProperties,
+            OakSaplingLikeProperties, PitcherCropLikeProperties,
+        };
+
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
+        let (server, world, [bedrock, java], client) = mixed_block_session(&directory).await;
+        let seen = Arc::new(AtomicUsize::new(0));
+        server.plugin_manager.register::<StructureGrowEvent, _>(
+            Arc::new(CancelTree(seen.clone())),
+            EventPriority::Normal,
+            true,
+        );
+        let put = |position, state| {
+            world.set_block_state(
+                &position,
+                state,
+                BlockFlags::NOTIFY_LISTENERS
+                    | BlockFlags::FORCE_STATE
+                    | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK,
+            );
+        };
+        for (player, x, block) in [
+            (&bedrock, 7, &Block::OAK_SAPLING),
+            (&java, 11, &Block::MANGROVE_PROPAGULE),
+        ] {
+            server.permission_manager.set_permission(
+                player.gameprofile.id,
+                BUILD_MARKER_BYPASS,
+                false,
+            );
+            let pos = BlockPos::new(x, 95, 7);
+            put(pos.down(), Block::DIRT.default_state.id);
+            let stage_one = if block == &Block::OAK_SAPLING {
+                let mut props = OakSaplingLikeProperties::from_state_id(block.default_state.id);
+                props.stage = 1;
+                props.to_state_id(block)
+            } else {
+                let mut props =
+                    MangrovePropaguleLikeProperties::from_state_id(block.default_state.id);
+                props.hanging = false;
+                props.age = 4;
+                props.stage = 1;
+                props.to_state_id(block)
+            };
+            put(pos, stage_one);
+            let mut meal = ItemStack::new(5, &Item::BONE_MEAL);
+            player.inventory.set_held_item(meal.clone());
+            // Test the action after the random growth roll, so callback
+            // cancellation cannot be mistaken for the normal 55% miss.
+            assert!(!SaplingBlock::advance_tree(
+                &world,
+                &pos,
+                block,
+                stage_one,
+                true,
+                Some(player)
+            ));
+            assert_eq!(world.get_block_state_id(&pos), stage_one);
+
+            let crop = &Block::PITCHER_CROP;
+            let state = |age, half| PitcherCropLikeProperties { age, half }.to_state_id(crop);
+            let bottom = BlockPos::new(x, 95, 10);
+            let top = bottom.up();
+            let feed = |item: &mut ItemStack, p| {
+                BoneMealItem::grow_crop_for(item, &world, &p, Some(player))
+            };
+            put(bottom.down(), Block::FARMLAND.default_state.id);
+            put(bottom, state(2, DoubleBlockHalf::Lower));
+            world
+                .level
+                .light_engine
+                .set_block_light_level(&world.level, &bottom, 15)
+                .map_err(std::io::Error::other)?;
+            // An unrelated lower half above the plant must never be replaced.
+            let other = state(0, DoubleBlockHalf::Lower);
+            put(top, other);
+            assert_eq!(feed(&mut meal, bottom), Some(false));
+            assert_eq!(world.get_block_state_id(&top), other);
+            assert_eq!(meal.item_count, 5);
+            put(top, Block::AIR.default_state.id);
+            put(bottom.down().down(), Block::DENY.default_state.id);
+            assert_eq!(feed(&mut meal, bottom), None);
+            assert_eq!(
+                world.get_block_state_id(&bottom),
+                state(2, DoubleBlockHalf::Lower)
+            );
+            assert!(world.get_block_state(&top).is_air());
+            assert_eq!(meal.item_count, 5);
+            put(bottom.down().down(), Block::ALLOW.default_state.id);
+            for (click, age) in [(bottom, 3), (top, 4)] {
+                assert_eq!(feed(&mut meal, click), Some(true));
+                assert_eq!(
+                    world.get_block_state_id(&bottom),
+                    state(age, DoubleBlockHalf::Lower)
+                );
+                assert_eq!(
+                    world.get_block_state_id(&top),
+                    state(age, DoubleBlockHalf::Upper)
+                );
+            }
+            assert_eq!(meal.item_count, 3);
+
+            let bamboo = BlockPos::new(x, 97, 12);
+            put(bamboo.down(), Block::DIRT.default_state.id);
+            for i in 0..15 {
+                put(bamboo.up_height(i), Block::BAMBOO.default_state.id);
+            }
+            assert_eq!(feed(&mut meal, bamboo), Some(true));
+            let tip = bamboo.up_height(15);
+            let grown = world.get_block_state_id(&tip);
+            assert_eq!(grown.to_block(), &Block::BAMBOO);
+            assert_eq!(BambooLikeProperties::from_state_id(grown).stage, 1);
+            assert_eq!(feed(&mut meal, bamboo), Some(false));
+            assert!(world.get_block_state(&tip.up()).is_air());
+            assert_eq!(meal.item_count, 2);
+        }
+        assert_eq!(seen.load(Ordering::Relaxed), 2);
+        world.players.store(Arc::default());
+        java.client
+            .java()
+            .ok_or_else(|| std::io::Error::other("Java client"))?
+            .close();
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
     struct MoveTools(Arc<AtomicUsize>);
 
     impl EventHandler<BlockFertilizeEvent> for MoveTools {

@@ -77,9 +77,9 @@ impl BlockBehaviour for StemBlock {
         <Self as CropBlockBase>::is_valid_bonemeal_target(self, args.world, args.position)
     }
 
-    fn perform_bonemeal(&self, args: crate::block::BonemealArgs<'_>) {
+    fn perform_bonemeal(&self, args: crate::block::BonemealArgs<'_>) -> bool {
         if !<Self as CropBlockBase>::perform_bonemeal(self, args) {
-            return;
+            return false;
         }
         let (_, state) = args.world.get_block_and_state_id(args.position);
         if StemProperties::from_state_id(state).age == 7 {
@@ -92,6 +92,7 @@ impl BlockBehaviour for StemBlock {
                 args.player,
             );
         }
+        true
     }
 
     fn can_place_at(&self, args: CanPlaceAtArgs<'_>) -> bool {

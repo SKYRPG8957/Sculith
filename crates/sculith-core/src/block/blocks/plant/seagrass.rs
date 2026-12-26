@@ -43,8 +43,8 @@ impl BlockBehaviour for SeaGrassBlock {
         true
     }
 
-    fn perform_bonemeal(&self, args: BonemealArgs<'_>) {
-        args.grow_tall(*args.position, args.state_id, &Block::TALL_SEAGRASS);
+    fn perform_bonemeal(&self, args: BonemealArgs<'_>) -> bool {
+        args.grow_tall(*args.position, args.state_id, &Block::TALL_SEAGRASS)
     }
 }
 

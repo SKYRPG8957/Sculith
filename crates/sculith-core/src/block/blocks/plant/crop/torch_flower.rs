@@ -23,8 +23,8 @@ impl BlockBehaviour for TorchFlowerBlock {
         <Self as CropBlockBase>::is_valid_bonemeal_target(self, args.world, args.position)
     }
 
-    fn perform_bonemeal(&self, args: crate::block::BonemealArgs<'_>) {
-        <Self as CropBlockBase>::perform_bonemeal(self, args);
+    fn perform_bonemeal(&self, args: crate::block::BonemealArgs<'_>) -> bool {
+        <Self as CropBlockBase>::perform_bonemeal(self, args)
     }
 
     fn can_place_at(&self, args: CanPlaceAtArgs<'_>) -> bool {
