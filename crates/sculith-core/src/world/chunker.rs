@@ -434,93 +434,111 @@ pub fn update_position(player: &Arc<Player>) {
         .client
         .bedrock()
         .map(|client| (client, client.begin_chunk_view()));
+    let previous = *registered;
     let mut demand = publication.map(|_| {
         bedrock_update_demand(
-            *registered,
+            previous,
             new_cylindrical,
             already_registered,
             previous_published,
         )
     });
-    let ColumnDelta {
-        loading: loading_chunks,
-        unloading: mut unloading_chunks,
-    } = ColumnSet::EntityWatch.changes(*registered, new_cylindrical);
-    let changes = EntityChunkWatchChanges::register(&world, &loading_chunks, &unloading_chunks);
-    install_watched_section(player, new_cylindrical, demand.as_mut(), &unloading_chunks);
+    let watch = ColumnSet::EntityWatch.changes(previous, new_cylindrical);
+    let changes = EntityChunkWatchChanges::register(&world, &watch.loading, &watch.unloading);
+    if let Some(demand) = &mut demand {
+        install_bedrock_view(player, new_cylindrical, demand, &watch.unloading);
+    }
     *registered = Some(new_cylindrical);
     drop(registered);
 
-    let new_chunk_center = new_cylindrical.center;
-    let publisher = match player.client.as_ref() {
-        ClientPlatform::Java(java_client) => {
-            java_client.try_send_packet(&CCenterChunk {
-                chunk_x: new_chunk_center.x.into(),
-                chunk_z: new_chunk_center.y.into(),
-            });
-            None
-        }
-        ClientPlatform::Bedrock(client) => {
-            client.prepare_chunk_publisher(&bedrock_view_packet(new_cylindrical, pos))
-        }
-    };
-    let java_unloads = {
+    if let Some(((client, revision), demand)) = publication.zip(demand) {
+        let packet = client.prepare_chunk_publisher(&bedrock_view_packet(new_cylindrical, pos));
         let mut sender = player
             .chunk_sender
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let publisher_queued = queue_bedrock_view(publication, publisher);
-        let java_unloads = (publication.is_none() && !unloading_chunks.is_empty()).then(|| {
-            // A previous Java batch or cancellation may finish after the same
-            // position has been queued again. Retire it before changing demand.
-            player.chunk_send_epoch.fetch_add(1, Relaxed);
-            unloading_chunks.retain(|&pos| sender.retire_chunk(pos));
-            unloading_chunks
-        });
-        match &demand {
-            Some(demand) if publisher_queued => {
-                enqueue_current_bedrock_columns(player, &world, &mut sender, &demand.loading);
-            }
-            Some(_) => {}
-            None => {
-                for &pos in &loading_chunks {
-                    sender.enqueue_chunk(pos);
-                }
-            }
-        }
-        if publisher_queued && let Some((client, revision)) = publication {
+        if queue_bedrock_view(publication, packet) {
+            enqueue_current_bedrock_columns(player, &world, &mut sender, &demand.loading);
             client.publish_chunk_view(revision);
         }
-        java_unloads
-    };
-    if let Some(unloading) = java_unloads {
-        queue_java_chunk_unloads(player, &world, &unloading);
+    } else {
+        publish_java_view(player, &world, previous, new_cylindrical, watch);
     }
     changes.dispatch(&world);
 }
 
-fn install_watched_section(
+fn publish_java_view(
+    player: &Player,
+    world: &World,
+    previous: Option<Cylindrical>,
+    view: Cylindrical,
+    mut demand: ColumnDelta,
+) {
+    let Some(client) = player.client.java() else {
+        return;
+    };
+    let Some(packet) = client
+        .serialize_packet(&CCenterChunk {
+            chunk_x: view.center.x.into(),
+            chunk_z: view.center.y.into(),
+        })
+        .ok()
+        .and_then(|data| client.prepare_outgoing_packet(data, true))
+    else {
+        return;
+    };
+
+    // A callback can teleport again while the center packet is being prepared.
+    // The registered view owns world watches. Only the last published one owns
+    // Java's sender demand, so a nested move must start from that earlier view.
+    let registered = player
+        .registered_chunk_view
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *registered != Some(view)
+        || !std::ptr::eq(player.world().as_ref(), world)
+        || client.is_closed()
+    {
+        return;
+    }
+    let published = player.watched_section.load();
+    let committed = (published.view_distance != NonZero::<u8>::MIN).then_some(published);
+    if previous != committed {
+        demand = ColumnSet::EntityWatch.changes(committed, view);
+    }
+    let mut sender = player
+        .chunk_sender
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    client.try_enqueue_prepared_packet(packet);
+    if !demand.unloading.is_empty() {
+        player.chunk_send_epoch.fetch_add(1, Relaxed);
+        demand.unloading.retain(|&pos| sender.retire_chunk(pos));
+    }
+    for pos in demand.loading {
+        sender.enqueue_chunk(pos);
+    }
+    player.watched_section.store(view);
+    drop(sender);
+    drop(registered);
+    queue_java_chunk_unloads(player, world, &demand.unloading);
+}
+
+fn install_bedrock_view(
     player: &Player,
     view: Cylindrical,
-    bedrock_demand: Option<&mut ColumnDelta>,
+    demand: &mut ColumnDelta,
     unwatched: &[Vector2<i32>],
 ) {
     // Share the sender lock with delivery and listener updates. Packet hooks
     // run after the old demand has been retired and this lock is released.
-    let mut bedrock_sender = bedrock_demand.map(|demand| {
-        (
-            player
-                .chunk_sender
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner),
-            demand,
-        )
-    });
-    if let Some((sender, demand)) = &mut bedrock_sender {
-        demand.retire(sender, unwatched);
-        if let Some(client) = player.client.bedrock() {
-            client.forget_terrain_loads(&demand.unloading);
-        }
+    let mut sender = player
+        .chunk_sender
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    demand.retire(&mut sender, unwatched);
+    if let Some(client) = player.client.bedrock() {
+        client.forget_terrain_loads(&demand.unloading);
     }
     player.watched_section.store(view);
 }

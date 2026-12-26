@@ -5558,6 +5558,98 @@ pub(super) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn java_center_callback_cannot_overwrite_a_newer_view()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::world::chunker;
+        use sculith_data::packet::CURRENT_MC_VERSION;
+        use sculith_protocol::{
+            ConnectionState, MultiVersionJavaPacket, java::client::play::CCenterChunk,
+        };
+        use std::sync::{PoisonError, atomic::AtomicUsize};
+
+        struct Recenter(AtomicUsize);
+        impl EventHandler<PacketSentEvent> for Recenter {
+            fn handle_blocking<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a mut PacketSentEvent,
+            ) -> BoxFuture<'a, ()> {
+                Box::pin(async move {
+                    if event.player.client.java().is_none() {
+                        return;
+                    }
+                    // Count only center packets admitted to the actual outbound queue.
+                    if event.packet_id != CCenterChunk::to_id(CURRENT_MC_VERSION) {
+                        event.cancelled = true;
+                        return;
+                    }
+                    assert!(event.player.chunk_sender.try_lock().is_ok());
+                    assert!(event.player.registered_chunk_view.try_lock().is_ok());
+                    let x = match self.0.fetch_add(1, Relaxed) {
+                        0 => 8.5,
+                        2 => 40.5,
+                        _ => return,
+                    };
+                    event
+                        .player
+                        .request_teleport(Vector3::new(x, 100.0, 8.5), 0.0, 0.0);
+                })
+            }
+        }
+
+        let directory = tempfile::tempdir()?;
+        let (server, world, [_bedrock, java], bedrock_client) =
+            mixed_block_session(&directory).await;
+        let client = java.client.java().ok_or("missing Java client")?;
+        client.version.store(CURRENT_MC_VERSION);
+        client.connection_state.store(ConnectionState::Play);
+        client.set_player(java.clone());
+        java.get_entity().set_pos(Vector3::new(8.5, 100.0, 8.5));
+        chunker::update_position(&java);
+        let sender = || {
+            java.chunk_sender
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        let home = Vector2::new(0, 0);
+        sender().mark_sent_out_of_band(home);
+        server.plugin_manager.register::<PacketSentEvent, _>(
+            Arc::new(Recenter(AtomicUsize::new(0))),
+            EventPriority::Normal,
+            true,
+        );
+
+        // First return to the held origin, then shift two columns with an
+        // overlapping frontier. Neither interrupted center may reach the wire.
+        for (x, target) in [(1024.5, home), (24.5, Vector2::new(2, 0))] {
+            let before = client.queued_packets_for_test().ok_or("missing queue")?;
+            java.get_entity().set_pos(Vector3::new(x, 100.0, 8.5));
+            chunker::update_position(&java);
+            let view = java.watched_section.load();
+            assert_eq!(view.center, target);
+            assert_eq!(client.queued_packets_for_test(), Some(before + 1));
+            let held = sender();
+            assert!(held.is_chunk_ready(&home));
+            assert_eq!(
+                held.pending_chunks.len() + 1,
+                view.all_chunks_within().len()
+            );
+            assert!(
+                view.all_chunks_within()
+                    .all(|pos| pos == home || held.pending_chunks.contains(&pos))
+            );
+        }
+
+        client.clear_player();
+        client.close();
+        java.clean_up_chunk_tickets(&world.level);
+        world.players.store(Arc::default());
+        bedrock_client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn java_view_return_keeps_new_demand_when_an_old_batch_is_cancelled() {
         use crate::world::chunker;
         use sculith_data::packet::CURRENT_MC_VERSION;
