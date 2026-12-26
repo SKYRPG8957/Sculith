@@ -390,8 +390,8 @@ pub(crate) fn try_advance_bedrock_view(
     let watch = ColumnSet::EntityWatch.changes(Some(old), view);
     let changes = EntityChunkWatchChanges::register(world, &watch.loading, &watch.unloading);
     let mut demand = ColumnSet::BedrockTerrain.changes(Some(old), view);
+    client.retire_terrain_loads(&sender, &demand.unloading, &watch.unloading);
     demand.retire(&mut sender, &watch.unloading);
-    client.forget_terrain_loads(&demand.unloading);
     for &pos in &demand.loading {
         sender.enqueue_chunk(pos);
     }
@@ -564,10 +564,10 @@ fn install_bedrock_view(
         .chunk_sender
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    demand.retire(&mut sender, unwatched);
     if let Some(client) = player.client.bedrock() {
-        client.forget_terrain_loads(&demand.unloading);
+        client.retire_terrain_loads(&sender, &demand.unloading, unwatched);
     }
+    demand.retire(&mut sender, unwatched);
     player.watched_section.store(view);
 }
 

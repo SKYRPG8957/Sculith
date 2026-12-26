@@ -27,7 +27,7 @@ use sculith_world::chunk::ChunkData;
 use sculith_world::cylindrical_chunk_iterator::Cylindrical;
 use sculith_world::level::{Level, SyncChunk};
 
-use crate::net::{ClientPlatform, java::JavaClient};
+use crate::net::{ClientPlatform, bedrock::chunk_delivery::TerrainLoads, java::JavaClient};
 
 const MIN_CHUNKS_PER_TICK: f32 = 0.01;
 const MAX_CHUNKS_PER_TICK: f32 = 64.0;
@@ -243,6 +243,15 @@ impl ChunkSender {
     #[must_use]
     pub fn is_chunk_ready(&self, pos: &Vector2<i32>) -> bool {
         self.sent_chunks.contains(pos) && !self.awaiting_delivery.contains_key(pos)
+    }
+
+    /// A held copy can outlive a cancelled or deferred replacement. Its
+    /// replacement's allocation must not be treated as already delivered.
+    pub(super) fn has_unconfirmed_dispatch(&self, pos: Vector2<i32>) -> bool {
+        self.sent_chunks.contains(&pos)
+            && (self.awaiting_delivery.contains_key(&pos)
+                || self.pending_chunks.contains(&pos)
+                || self.parked_chunks.contains_key(&pos))
     }
 
     /// Bedrock chunks become ready once `send_chunks` has queued them. Returns the
@@ -470,10 +479,46 @@ impl ChunkSender {
         center: Vector2<i32>,
         view: Cylindrical,
         max_chunks: usize,
+        recent: Option<&TerrainLoads>,
     ) -> Vec<PreparedChunk> {
         let quota_limit = (self.send_quota.floor() as usize).min(max_chunks);
         let mut ready = Vec::with_capacity(quota_limit);
-        let load_visible = |pos: Vector2<i32>| in_view(pos).then(|| loaded(pos)).flatten();
+        // On short border crossings the same nearer edge can win every round.
+        // Keep one place for new terrain without displacing the central 5x5.
+        // With one slot alternate on dispatch, not on empty or blocked ticks.
+        let recent = recent.filter(|_| {
+            view.view_distance.get() > 3
+                && (quota_limit > 1 || self.next_delivery_token.is_multiple_of(2))
+        });
+        let mut returning = None;
+        let mut visit = |ready: &mut Vec<PreparedChunk>, position| {
+            if !in_view(position) {
+                return false;
+            }
+            // Once the nearest fallback is ready, look only for unvisited
+            // positions. Reopening every known chunk here makes a round trip
+            // cost a quadratic number of world lookups.
+            if returning.is_some()
+                && recent.is_some_and(|loads| loads.visited(position))
+                && !self.is_chunk_sent(&position)
+            {
+                return false;
+            }
+            let Some(chunk) = loaded(position) else {
+                return false;
+            };
+            let candidate = PreparedChunk { position, chunk };
+            if ready.len() + 1 == quota_limit
+                && let Some(recent) = recent
+                && !crate::world::chunker::is_within_chebyshev_distance(center, position, 2)
+                && recent.is_returning(self, &candidate)
+            {
+                returning.get_or_insert(candidate);
+                return false;
+            }
+            ready.push(candidate);
+            ready.len() == quota_limit
+        };
 
         // If pending_chunks is small, sorting it directly avoids scanning offsets.
         if self.pending_chunks.len() <= 16 {
@@ -485,15 +530,8 @@ impl ChunkSender {
             });
 
             for pos in sorted {
-                if ready.len() >= quota_limit {
+                if visit(&mut ready, pos) {
                     break;
-                }
-
-                if let Some(chunk) = load_visible(pos) {
-                    ready.push(PreparedChunk {
-                        position: pos,
-                        chunk,
-                    });
                 }
             }
         } else {
@@ -502,18 +540,8 @@ impl ChunkSender {
                 .unwrap_or(view.view_distance);
             let scan = Cylindrical::new(center, scan_distance);
             for pos in scan.all_chunks_within() {
-                if ready.len() >= quota_limit {
+                if self.pending_chunks.contains(&pos) && visit(&mut ready, pos) {
                     break;
-                }
-
-                if self.pending_chunks.contains(&pos)
-                    && in_view(pos)
-                    && let Some(chunk) = loaded(pos)
-                {
-                    ready.push(PreparedChunk {
-                        position: pos,
-                        chunk,
-                    });
                 }
             }
 
@@ -521,21 +549,16 @@ impl ChunkSender {
             // table. Only probe columns the center-out scan could not reach.
             if ready.is_empty() && scan != view {
                 for &pos in &self.pending_chunks {
-                    if ready.len() >= quota_limit {
+                    if !scan.is_within_distance(pos.x, pos.y) && visit(&mut ready, pos) {
                         break;
-                    }
-                    if !scan.is_within_distance(pos.x, pos.y)
-                        && let Some(chunk) = load_visible(pos)
-                    {
-                        ready.push(PreparedChunk {
-                            position: pos,
-                            chunk,
-                        });
                     }
                 }
             }
         }
 
+        if ready.len() < quota_limit {
+            ready.extend(returning);
+        }
         ready
     }
 
@@ -580,6 +603,7 @@ impl ChunkSender {
                     .get(&pos)
                     .map(|chunk| chunk.value().clone())
             },
+            None,
         )
     }
 
@@ -590,6 +614,7 @@ impl ChunkSender {
         view: Cylindrical,
         epoch: u32,
         max_chunks: usize,
+        recent: Option<&TerrainLoads>,
     ) -> Option<PreparedBatch> {
         self.prepare_batch_with(
             player_chunk,
@@ -604,6 +629,7 @@ impl ChunkSender {
                     .get(&pos)
                     .map(|chunk| chunk.value().clone())
             },
+            recent,
         )
     }
 
@@ -614,6 +640,7 @@ impl ChunkSender {
         view: Cylindrical,
         epoch: u32,
         max_chunks: usize,
+        recent: Option<&TerrainLoads>,
     ) -> Option<PreparedBatch> {
         self.prepare_batch_with(
             player_chunk,
@@ -629,6 +656,7 @@ impl ChunkSender {
                     .present()
                     .map(|chunk| chunk.value().clone())
             },
+            recent,
         )
     }
 
@@ -642,6 +670,7 @@ impl ChunkSender {
         max_chunks: usize,
         in_view: impl Fn(Vector2<i32>) -> bool,
         loaded: impl Fn(Vector2<i32>) -> Option<SyncChunk>,
+        recent: Option<&TerrainLoads>,
     ) -> Option<PreparedBatch> {
         self.batch_tick += 1;
         self.release_parked();
@@ -661,7 +690,7 @@ impl ChunkSender {
         }
 
         let candidates =
-            self.collect_sorted_candidates(loaded, in_view, player_chunk, view, max_chunks);
+            self.collect_sorted_candidates(loaded, in_view, player_chunk, view, max_chunks, recent);
         if candidates.is_empty() {
             return None;
         }
@@ -1225,6 +1254,7 @@ mod tests {
                         world_reads.set(world_reads.get() + 1);
                         Some(ChunkData::empty_sync(pos.x, pos.y))
                     },
+                    None,
                 )
                 .unwrap();
             assert_eq!(world_reads.get(), 1);
@@ -1263,6 +1293,7 @@ mod tests {
                     );
                     None
                 },
+                None,
             );
             assert!(missing.is_none());
             assert_eq!(probed.into_inner().len(), sender.pending_chunks.len() - 1);
@@ -1275,11 +1306,165 @@ mod tests {
                 2,
                 |pos| view.is_within_distance(pos.x, pos.y),
                 |pos| (pos == edge).then(|| ChunkData::empty_sync(pos.x, pos.y)),
+                None,
             );
             assert!(ready.is_some_and(|batch| {
                 batch.chunks.len() == 1 && batch.chunks[0].position == edge
             }));
         }
+    }
+
+    #[test]
+    fn bedrock_repeated_view_changes_finish_the_initial_disk() -> Result<(), &'static str> {
+        use crate::world::chunker::bedrock_column_in_view as visible;
+
+        let radius = NonZero::new(16).ok_or("invalid radius")?;
+        let home = Cylindrical::new(Vector2::new(0, 0), radius);
+        let west = Cylindrical::new(Vector2::new(-1, 0), radius);
+        let mut sender = ChunkSender::new();
+        let mut recent = TerrainLoads::default();
+        let mut previous = None::<Cylindrical>;
+        let mut seen = FxHashSet::default();
+        // Selection uses allocation identity. Positions come from the actual view delta.
+        let loaded = ChunkData::empty_sync(0, 0);
+
+        let mut advance = |view: Cylindrical, steps: usize| -> Result<_, &'static str> {
+            let prior = previous.replace(view);
+            if let Some(old) = prior {
+                let retired: Vec<_> = old
+                    .all_chunks_within()
+                    .filter(|&pos| visible(old, pos) && !visible(view, pos))
+                    .collect();
+                let (_, unwatched) = Cylindrical::changed_chunks(old, view);
+                recent.retire(&sender, &retired, &unwatched.collect::<Vec<_>>());
+                for pos in retired {
+                    sender.retire_chunk(pos);
+                }
+            }
+            for pos in view.all_chunks_within() {
+                if visible(view, pos) && prior.is_none_or(|old| !visible(old, pos)) {
+                    sender.enqueue_chunk(pos);
+                }
+            }
+            for _ in 0..steps {
+                let quota = sender.bedrock_batch_limit(100, !seen.is_empty());
+                assert_eq!(quota, if seen.is_empty() { 5 } else { 2 });
+                let expected = quota.min(sender.pending_chunks.len());
+                let reads = std::cell::Cell::new(0);
+                let batch = sender
+                    .prepare_batch_with(
+                        view.center,
+                        view,
+                        7,
+                        JavaMinecraftVersion::V_1_20_2,
+                        quota,
+                        |pos| visible(view, pos),
+                        |_| {
+                            reads.set(reads.get() + 1);
+                            Some(loaded.clone())
+                        },
+                        Some(&recent),
+                    )
+                    .ok_or("no batch despite visible demand")?;
+                assert_eq!(batch.chunks.len(), expected);
+                assert!(reads.get() <= expected + 1, "at most one backup lookup");
+                for chunk in &batch.chunks {
+                    assert!(visible(view, chunk.position));
+                    assert!(!sender.is_chunk_sent(&chunk.position));
+                }
+                let sent = sender.commit_bedrock_batch(&batch, 7);
+                recent.remember(&sent);
+                assert_eq!(sender.bedrock_batch_limit(100, true), 0);
+                let tokens = sent.iter().map(|c| (c.position, c.delivery_token));
+                let ready = sender.mark_delivered(&tokens.collect::<Vec<_>>());
+                assert_eq!(ready.len(), expected);
+                seen.extend(ready.into_iter().filter(|&pos| visible(home, pos)));
+            }
+            Ok((sender.ready_chunks_count(), seen.len()))
+        };
+
+        // Five spawn columns and 394 two-column batches leave the four axis tips.
+        assert_eq!(advance(home, 395)?, (793, 793));
+        // Returning adds 33 columns. Nearest-first alone misses the same three each time.
+        for _ in 0..2 {
+            assert_eq!(advance(west, 17)?.0, 797);
+            assert_eq!(advance(home, 15)?.0, 794);
+        }
+        assert_eq!(advance(west, 17)?.0, 797);
+        assert_eq!(advance(home, 15)?, (794, 797));
+        assert_eq!(advance(home, 2)?, (797, 797));
+        assert!(!sender.has_bedrock_chunk_work());
+        Ok(())
+    }
+
+    #[test]
+    fn one_bedrock_slot_protects_nearby_ground_and_alternates_on_dispatch()
+    -> Result<(), &'static str> {
+        let view = Cylindrical::new(Vector2::new(0, 0), NonZero::new(8).ok_or("radius")?);
+        let mut sender = ChunkSender::new();
+        let mut recent = TerrainLoads::default();
+        let chunk = ChunkData::empty_sync(0, 0);
+        let positions = [
+            Vector2::new(2, 2),
+            Vector2::new(4, 0),
+            Vector2::new(5, 0),
+            Vector2::new(6, 0),
+        ];
+        let batch = PreparedBatch {
+            chunks: positions
+                .iter()
+                .map(|&position| PreparedChunk {
+                    position,
+                    chunk: chunk.clone(),
+                })
+                .collect(),
+            epoch_snapshot: 0,
+            target_version: JavaMinecraftVersion::V_1_20_2,
+        };
+        sender.pending_chunks.extend(positions);
+        let sent = sender.commit_bedrock_batch(&batch, 0);
+        recent.remember(&sent);
+        let tokens: Vec<_> = sent
+            .iter()
+            .map(|c| (c.position, c.delivery_token))
+            .collect();
+        sender.mark_delivered(&tokens);
+        recent.retire(&sender, &positions, &[]);
+        for pos in positions {
+            sender.retire_chunk(pos);
+            sender.enqueue_chunk(pos);
+        }
+        sender.enqueue_chunk(Vector2::new(7, 0));
+        sender.enqueue_chunk(Vector2::new(8, 0));
+
+        // A full pass that couldn't load anything should not consume a turn.
+        for x in [2, 4, 7, 5, 8, 6] {
+            for available in [false, true] {
+                let prepared = sender.prepare_batch_with(
+                    view.center,
+                    view,
+                    0,
+                    batch.target_version,
+                    1,
+                    |pos| crate::world::chunker::bedrock_column_in_view(view, pos),
+                    |_| available.then(|| chunk.clone()),
+                    Some(&recent),
+                );
+                if !available {
+                    assert!(prepared.is_none());
+                    continue;
+                }
+                let sent = sender.commit_bedrock_batch(&prepared.ok_or("missing batch")?, 0);
+                let [column] = sent.as_slice() else {
+                    return Err("expected one column");
+                };
+                assert_eq!(column.position.x, x);
+                recent.remember(&sent);
+                sender.mark_delivered(&[(column.position, column.delivery_token)]);
+            }
+        }
+        assert_eq!(sender.ready_chunks_count(), 6);
+        Ok(())
     }
 
     #[test]
@@ -1300,6 +1485,7 @@ mod tests {
                 usize::MAX,
                 |pos| crate::world::chunker::bedrock_column_in_view(view, pos),
                 |pos| Some(ChunkData::empty_sync(pos.x, pos.y)),
+                None,
             )
             .unwrap();
         assert!(batch.chunks.len() <= 797);
@@ -1329,6 +1515,7 @@ mod tests {
                         probed.borrow_mut().insert(pos);
                         None
                     },
+                    None,
                 )
                 .is_none()
         );
@@ -1584,6 +1771,7 @@ mod tests {
                 sender.bedrock_batch_limit(1500, false),
                 |pos| crate::world::chunker::bedrock_column_in_view(view, pos),
                 |pos| Some(ChunkData::empty_sync(pos.x, pos.y)),
+                None,
             )
         };
         assert_eq!(sender.bedrock_batch_limit(1500, true), 1);

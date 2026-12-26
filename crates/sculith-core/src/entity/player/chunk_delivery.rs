@@ -217,16 +217,32 @@ impl Player {
             self.bedrock_spawned.load(Acquire),
         );
         let preparing = terrain_trace_start();
-        let batch = if regional.is_some() {
-            sender.prepare_regional_bedrock_batch(
+        let batch = {
+            // A first publication cannot contain returning terrain.
+            let loads = if max_chunks > 0
+                && sender.pending_chunks.len() > 1
+                && view_revision > 1
+                && view.view_distance.get() > 3
+            {
+                client.try_terrain_history()
+            } else {
+                None
+            };
+            let recent = loads.as_ref().and_then(|loads| loads.try_lock().ok());
+            let prepare = if regional.is_some() {
+                ChunkSender::prepare_regional_bedrock_batch
+            } else {
+                ChunkSender::prepare_bedrock_batch
+            };
+            prepare(
+                &mut sender,
                 &world.level,
                 player_chunk,
                 view,
                 epoch,
                 max_chunks,
+                recent.as_deref(),
             )
-        } else {
-            sender.prepare_bedrock_batch(&world.level, player_chunk, view, epoch, max_chunks)
         };
         let Some(batch) = batch else {
             return sender.has_bedrock_chunk_work();
@@ -305,7 +321,7 @@ impl Player {
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
                 let mut ready = sender.fail_delivery(&dropped);
-                client.forget_exhausted_terrain_loads(&sender, &dropped);
+                client.forget_failed_terrain_loads(&sender, &dropped);
                 ready.extend(sender.mark_delivered(&deliveries));
                 drop(sender);
                 player.pair_entities_in_chunks(&world, &ready);
