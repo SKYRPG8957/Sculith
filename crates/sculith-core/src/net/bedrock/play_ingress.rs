@@ -3511,6 +3511,8 @@ pub(super) mod tests {
             .insert(destination);
         world.update_active_chunks();
         world.tick_chunks();
+        // Activation offers every work flag, including terrain, before the first input.
+        tick_region(&world, origin, Instant::now());
         seed_walk_floor(&world, 14..=17);
         let entity = player.get_entity();
         entity.set_pos(Vector3::new(15.875, 100.0, 8.0));
