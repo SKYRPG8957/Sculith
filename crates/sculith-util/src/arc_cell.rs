@@ -27,9 +27,8 @@ const BORROW: usize = 1 << 48;
 /// Android's allocator tags the top byte of every address and checks it when freeing.
 const COUNT_BITS: u32 = if cfg!(target_os = "android") { 8 } else { 16 };
 const COUNT: usize = ((1 << COUNT_BITS) - 1) * BORROW;
-/// A load that finds this many guards clears the count. Until it has done so, every other thread
-/// can add one more guard. An overflow would take 49,152 threads loading at the same time, but on
-/// Android 192 are enough, and the threads for blocking tasks alone can be more.
+/// A load that finds this many guards clears the count. Other readers may
+/// still run before it settles the outstanding references.
 const SETTLE_AT: usize = 1 << (COUNT_BITS - 2);
 
 /// A shared value that can be read without waiting for a writer.
@@ -90,16 +89,13 @@ impl<T> ArcCell<T> {
     /// Borrows the current value. The guard keeps showing it when the cell changes.
     #[must_use]
     pub fn load(&self) -> ArcGuard<'_, T> {
-        let state = if cfg!(target_os = "android") {
-            loop {
-                if let Ok(state) = self.try_borrow() {
-                    break state;
-                }
-                // The threads that filled the count are about to clear it.
-                thread::yield_now();
+        let state = loop {
+            if let Ok(state) = self.try_borrow() {
+                break state;
             }
-        } else {
-            self.state.fetch_byte_add(BORROW, Ordering::SeqCst)
+            // A settling reader may be descheduled. Never wrap the count
+            // into the address while waiting for it to run.
+            thread::yield_now();
         };
         // SAFETY: the address came from `Arc::into_raw`. The cell owns a reference to it, and the
         // borrow added above makes a writer add another one before that reference goes away.

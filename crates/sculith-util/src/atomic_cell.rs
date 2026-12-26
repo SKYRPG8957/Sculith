@@ -7,17 +7,13 @@
 
 use std::{
     fmt,
-    mem::MaybeUninit,
-    sync::atomic::{AtomicU32, Ordering, fence},
+    sync::atomic::{AtomicBool, Ordering},
 };
 
 use crossbeam::{atomic, utils::Backoff};
 
 #[cfg(test)]
 mod tests;
-
-/// The stamp while a thread has the value for itself. All other stamps are even.
-const LOCKED: u32 = 1;
 
 /// A value that threads always load and store as a whole.
 ///
@@ -27,9 +23,7 @@ const LOCKED: u32 = 1;
 /// other down when they share a lock. This cell has its own lock instead.
 pub struct AtomicCell<T> {
     value: atomic::AtomicCell<T>,
-    /// Changes with every store, so that a load notices it. No load takes long enough for the
-    /// same stamp to come back.
-    stamp: AtomicU32,
+    locked: AtomicBool,
 }
 
 impl<T> AtomicCell<T> {
@@ -39,7 +33,7 @@ impl<T> AtomicCell<T> {
     pub const fn new(value: T) -> Self {
         Self {
             value: atomic::AtomicCell::new(value),
-            stamp: AtomicU32::new(0),
+            locked: AtomicBool::new(false),
         }
     }
 }
@@ -51,23 +45,8 @@ impl<T: Copy> AtomicCell<T> {
         if Self::IS_NATIVE {
             return self.value.load();
         }
-        let stamp = self.stamp.load(Ordering::Acquire);
-        if stamp != LOCKED {
-            // SAFETY: the pointer is valid, and `MaybeUninit` allows the torn copy that a store at
-            // the same time causes. The memory model has no rule for such a race. Like the cell of
-            // `crossbeam`, this relies on the compiler to make the volatile copy exactly here.
-            let copy = unsafe { self.value.as_ptr().cast::<MaybeUninit<T>>().read_volatile() };
-            fence(Ordering::Acquire);
-            if self.stamp.load(Ordering::Relaxed) == stamp {
-                // SAFETY: no store began before the copy was complete.
-                return unsafe { copy.assume_init() };
-            }
-        }
-        self.load_locked()
-    }
-
-    #[cold]
-    fn load_locked(&self) -> T {
+        // A volatile read can still race a non-atomic write. The reader
+        // must own the same lock as the writer for the entire copy.
         self.lock(|value| {
             // SAFETY: no other thread stores while the cell is locked.
             unsafe { value.read() }
@@ -90,8 +69,7 @@ impl<T: Copy> AtomicCell<T> {
             return self.value.swap(new);
         }
         self.lock(|value| {
-            // SAFETY: only this thread uses the value while the cell is locked. Loads notice the
-            // new stamp.
+            // SAFETY: only this thread uses the value while the cell is locked.
             unsafe { value.replace(new) }
         })
     }
@@ -116,8 +94,7 @@ impl<T: Copy> AtomicCell<T> {
             return self.value.compare_exchange(current, new);
         }
         self.lock(|value| {
-            // SAFETY: only this thread uses the value while the cell is locked. Loads notice the
-            // new stamp.
+            // SAFETY: only this thread uses the value while the cell is locked.
             let found = unsafe { value.read() };
             if found != current {
                 return Err(found);
@@ -145,34 +122,29 @@ impl<T: Copy> AtomicCell<T> {
     }
 
     /// Lets `access` use the value while other threads wait.
+    #[inline]
     fn lock<R>(&self, access: impl FnOnce(*mut T) -> R) -> R {
         let backoff = Backoff::new();
-        let stamp = loop {
-            let stamp = self.stamp.swap(LOCKED, Ordering::Acquire);
-            if stamp != LOCKED {
-                break stamp;
+        while self
+            .locked
+            .compare_exchange_weak(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .is_err()
+        {
+            while self.locked.load(Ordering::Relaxed) {
+                backoff.snooze();
             }
-            backoff.snooze();
-        };
-        let _unlock = Unlock {
-            stamp: &self.stamp,
-            next: stamp.wrapping_add(2),
-        };
-        // A load that sees any part of a store below also sees the changed stamp.
-        fence(Ordering::Release);
+        }
+        let _unlock = Unlock(&self.locked);
         access(self.value.as_ptr())
     }
 }
 
-/// Unlocks a cell, even if comparing its value panicked.
-struct Unlock<'cell> {
-    stamp: &'cell AtomicU32,
-    next: u32,
-}
+/// A comparison may unwind while a cell is locked.
+struct Unlock<'cell>(&'cell AtomicBool);
 
 impl Drop for Unlock<'_> {
     fn drop(&mut self) {
-        self.stamp.store(self.next, Ordering::Release);
+        self.0.store(false, Ordering::Release);
     }
 }
 
