@@ -6304,13 +6304,15 @@ pub(super) mod tests {
             BlockStateId,
             block_properties::{DoubleBlockHalf, OakDoorLikeProperties},
         };
-        use sculith_protocol::java::server::play::SUseItemOn;
 
         let directory = tempfile::tempdir()?;
         crate::content::install_for_test(&directory)?;
         let (server, world, [bedrock, java], bedrock_client) =
             mixed_block_session(&directory).await;
-        let java_client = java.client.java().unwrap();
+        let java_client = java
+            .client
+            .java()
+            .ok_or_else(|| std::io::Error::other("Java client"))?;
         let stone = Block::STONE.default_state.id;
 
         for (index, player) in [&bedrock, &java].into_iter().enumerate() {
@@ -6342,45 +6344,20 @@ pub(super) mod tests {
             );
 
             let place = |target: BlockPos| {
-                let support = target.down();
-                if Arc::ptr_eq(player, &bedrock) {
-                    queue_block_placement(
-                        player,
-                        &bedrock_client,
-                        support,
-                        &player.inventory.held_item(),
-                    );
-                    bedrock_client.drain_world_input(player, None, Some(&world), 1);
-                } else {
-                    java_client
-                        .handle_use_item_on(
-                            player,
-                            &SUseItemOn {
-                                hand: VarInt(0),
-                                position: support,
-                                face: VarInt(1),
-                                cursor_pos: Vector3::new(0.5, 1.0, 0.5),
-                                inside_block: false,
-                                is_against_world_border: false,
-                                sequence: VarInt(target.0.z),
-                            },
-                            &server,
-                        )
-                        .unwrap();
-                }
+                place_on_support_from_client(&server, player, target, target.0.z)
             };
             std::thread::scope(|scope| {
                 let pending = scope.spawn(|| place(conflicting));
-                parked.recv_timeout(Duration::from_secs(10)).unwrap();
+                assert!(parked.recv_timeout(Duration::from_secs(10)).is_ok());
                 world.set_block_state(&conflicting.up(), stone, BlockFlags::NOTIFY_ALL);
-                resume.send(()).unwrap();
-                pending.join().unwrap();
+                assert!(resume.send(()).is_ok());
+                assert!(matches!(pending.join(), Ok(Ok(()))));
             });
             assert_eq!(world.get_block_state_id(&conflicting), BlockStateId::AIR);
             assert_eq!(world.get_block_state_id(&conflicting.up()), stone);
             assert_eq!(player.inventory.held_item().item_count, 2);
 
-            place(clear);
+            place(clear)?;
             for (position, half) in [
                 (clear, DoubleBlockHalf::Lower),
                 (clear.up(), DoubleBlockHalf::Upper),
@@ -7174,7 +7151,7 @@ pub(super) mod tests {
         );
         let expected = std::thread::scope(|scope| {
             let pending = scope.spawn(|| actor.break_block(&target));
-            parked.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert!(parked.recv_timeout(Duration::from_secs(10)).is_ok());
             if replace_tool {
                 // A fresh pickaxe is also a different stack, even at the same damage.
                 let item = if paired {
@@ -7189,7 +7166,7 @@ pub(super) mod tests {
                     .set_permission(id, BUILD_MARKER_BYPASS, false);
             }
             let held = actor.inventory.held_item();
-            resume.send(()).unwrap();
+            assert!(resume.send(()).is_ok());
             assert!(matches!(pending.join(), Ok(false)));
             held
         });
