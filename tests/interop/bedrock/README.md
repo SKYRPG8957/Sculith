@@ -442,8 +442,20 @@ both edges of the interval have complete ticks.
 
 ```sh
 python3 tests/interop/movement_compare.py --server target/release/sculith \
-  --client /tmp/travel-2225 --output /tmp/sculith-comparison --rounds 3
+  --client /tmp/travel-2225 --output /tmp/sculith-comparison --rounds 3 --host-metrics
 ```
+
+For smaller servers, set `--players 25` or `--players 50`. Use a new output directory
+for each size. The same delivery and timing checks apply to every player.
+Only the 100-player series can pass `--require-lead`.
+
+On Linux, `--host-metrics` samples each process separately. The `host` section
+of `MOVEMENT_RESULT` gives the average number of CPU cores used in the central
+minute and the highest resident memory in MiB since process start through
+the sample nearest its end. `boundary_error_ms` is the larger of the two
+timing errors. A missing sample or a boundary error over 500 ms leaves
+that process's measurements null. `MIXED_RESULT` reports CPU over the full
+play phase and peak resident memory through the workload markers.
 
 The driver builds [Dragonfly](https://github.com/df-mc/dragonfly/tree/0f9a3a5736267db60bf46e92d408f81be1de9a64)
 at the version in `go.mod`. A temporary copy records times inside

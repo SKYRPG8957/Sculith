@@ -14,6 +14,7 @@ import time
 from uuid import uuid4
 
 from burst_ticks import BurstTicks, within_tick_budget
+from host_metrics import process_counters
 from shared_resources import configure, enable_fixture_modules, free_port, stop_server, write_engine_settings
 from world_ticks import world_report
 
@@ -31,14 +32,7 @@ def host_counters(server_pid, client_pid):
     if os.name != "posix" or not Path("/proc/self/stat").is_file():
         return values
     for role, pid in (("server", server_pid), ("client", client_pid)):
-        try:
-            fields = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()
-            values[f"{role}_cpu_s"] = (int(fields[11]) + int(fields[12])) / os.sysconf("SC_CLK_TCK")
-            for line in Path(f"/proc/{pid}/status").read_text().splitlines():
-                if line.startswith("VmHWM:"):
-                    values[f"{role}_peak_rss_mib"] = int(line.split()[1]) / 1024
-        except FileNotFoundError:
-            pass
+        values.update({f"{role}_{k}": v for k, v in process_counters(pid).items()})
     loopback_bytes = Path("/sys/class/net/lo/statistics/tx_bytes")
     if loopback_bytes.exists():
         values["loopback_bytes"] = int(loopback_bytes.read_text())

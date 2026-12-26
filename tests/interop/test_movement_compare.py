@@ -1,26 +1,30 @@
 """A burst must deliver the actual requested workload to both servers."""
 
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
+import json
 import os
 from pathlib import Path
+from subprocess import TimeoutExpired
 from tempfile import TemporaryDirectory
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
-from movement_compare import DURATION, EDGE, client_metrics, compare_pair, main, series_result
+from host_metrics import process_counters
+from movement_compare import (DURATION, EDGE, WorldTick, client_metrics, compare_pair, host_window,
+                              main, run, run_client, sample_process, series_result)
 
 
-def run_data():
+def run_data(players=100):
     return {
         "bedrock_protocol": 2225, "movement_only": True, "client_errors": {},
-        "players": 100, "spawned": 100, "survived": 100, "clients_granted_radius_16": 100,
-        "viewers_with_matched_peer": 100, "known_peer_before_actor_spawn": 100,
+        "players": players, "spawned": players, "survived": players, "clients_granted_radius_16": players,
+        "viewers_with_matched_peer": players, "known_peer_before_actor_spawn": players,
         "duration_s": DURATION + 2 * EDGE, "join_interval_ms": 100, "server_corrections": 0,
         "minimum_input_rate_percent": 99, "minimum_matched_peer_inputs_percent": 98,
         "minimum_peer_motion_changes": 1200, "per_viewer_max_motion_gap": {"max_ms": 140},
         "initial_terrain_coverage": {
-            "viewers_receiving_every_position": 100, "maximum_missing_positions": 0,
+            "viewers_receiving_every_position": players, "maximum_missing_positions": 0,
             "expected_positions_per_viewer": 797,
         },
         "peer_input_to_visible_motion": {"p95_ms": 40, "samples": 130000},
@@ -38,7 +42,8 @@ class MovementComparison(TestCase):
             args = ["movement_compare", "--server", str(binary), "--client", str(binary),
                     "--output", str(root / "out")]
 
-            def run(kind, _binary, _client, _output, name):
+            def run(kind, _binary, _client, _output, name, players, host_metrics):
+                self.assertEqual((players, host_metrics), (100, False))
                 return dict(name=name, completion_tps=20.0, tps_passed=True, p95_passed=True,
                             passed=True, worst_100_p95_ms=12 if kind == "sculith" else 4,
                             **client_metrics(run_data()))
@@ -49,9 +54,93 @@ class MovementComparison(TestCase):
                   patch("movement_compare.run", side_effect=run)):
                 main()
             report = summary.read_text()
+            self.assertIn("100 protocol 2225 clients", report)
             self.assertEqual(report.count("| Pass |"), 6)
             self.assertIn("Repeatable Sculith lead **No**", report)
             self.assertIn("03-dragonfly", report)
+
+    def test_small_runs_require_every_viewer_and_full_radius(self):
+        for players in (25, 50):
+            with self.assertRaises(ValueError):
+                client_metrics(run_data(players))
+            for key in ("players", "spawned", "survived", "clients_granted_radius_16",
+                        "viewers_with_matched_peer", "known_peer_before_actor_spawn"):
+                with self.subTest(players=players, key=key), self.assertRaises(ValueError):
+                    client_metrics(dict(run_data(players), **{key: players - 1}), players)
+            for key, value in (("expected_positions_per_viewer", 796),
+                               ("viewers_receiving_every_position", players - 1)):
+                data = run_data(players)
+                data["initial_terrain_coverage"][key] = value
+                with self.subTest(players=players, key=key), self.assertRaises(ValueError):
+                    client_metrics(data, players)
+
+    def test_rejects_unsupported_sizes_and_smaller_lead_gate(self):
+        for flags in (["--players", "24"], ["--players", "101"], ["--players", "50", "--require-lead"]):
+            args = ["movement_compare", "--server", ".", "--client", ".", "--output", ".", *flags]
+            with (patch("sys.argv", args), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as err):
+                main()
+            self.assertEqual(err.exception.code, 2)
+
+    def test_scaled_workload_preserves_the_middle_minute_and_separate_processes(self):
+        def burst(cmd, _root, out, _server, samples):
+            self.assertEqual(cmd[3:9], ["-movement-only", "-walk", "-players", "25", "-join-interval", "100ms"])
+            self.assertEqual(cmd[cmd.index("-play") + 1], "66s")
+            cmd[-1].write_text(json.dumps(run_data(25)))
+            out.write("PLAY 0\n")
+            for t in (0, 3, 63, 66):
+                for role, cores in (("server", 2), ("client", 1)):
+                    samples[role].append((t * 10**9, t * 10**9, t * cores, t * cores))
+            return server
+
+        ticks = [WorldTick(i, i * 50_000_000 - 1, i * 50_000_000, 25, 0, False) for i in range(1321)]
+        with (TemporaryDirectory() as folder, redirect_stdout(io.StringIO()),
+              patch("movement_compare.free_port", return_value=1), patch("movement_compare.settings"),
+              patch("movement_compare.wait"), patch("movement_compare.stop_server"),
+              patch("movement_compare.subprocess.Popen") as popen, patch("movement_compare.run_client", burst),
+              patch("movement_compare.profile", return_value=ticks)):
+            server = popen.return_value.__enter__.return_value
+            server.returncode = 0
+            row = run("sculith", "fake", "burst", Path(folder), "trial", 25, True)
+            self.assertEqual((row["players"], row["first_tick"], row["last_tick"]), (25, 60, 1259))
+            self.assertEqual(row["host"]["server"]["mean_cpu_cores"], 2)
+            self.assertEqual(row["host"]["client"]["peak_rss_mib_through_window"], 63)
+            ticks[500] = WorldTick(500, 0, 500 * 50_000_000, 24, 0, False)
+            with self.assertRaisesRegex(ValueError, "player count changed"):
+                run("sculith", "fake", "burst", Path(folder), "partial", 25, True)
+
+    def test_linux_counters_and_missing_or_misaligned_boundaries(self):
+        points = []
+        stat = "12 (a ) name) S " + "0 " * 10 + "150 50"
+        with (patch.object(Path, "read_text", side_effect=[stat, "VmHWM: 1536 kB", PermissionError()]),
+              patch("os.sysconf", return_value=100, create=True)):
+            sample_process(12, points)
+            sample_process(12, points)
+        self.assertEqual([p[2:] for p in points], [(2, 1.5)])
+        a = (0, 0, 1, 1)
+        b = (60 * 10**9, 60 * 10**9, 121, 64)
+        self.assertEqual(host_window([a, b], 0, 60)["mean_cpu_cores"], 2)
+        for samples in ([], [a], [a, (60_500_000_001, *b[1:])], [a, (b[0], 0, *b[2:])]):
+            self.assertIsNone(host_window(samples, 0, 60))
+
+    def test_missing_rss_keeps_cpu_without_inventing_a_peak(self):
+        stat = "12 (a) R " + "0 " * 10 + "125 25"
+        with (patch.object(Path, "read_text", side_effect=[stat, FileNotFoundError(), ""]),
+              patch("os.sysconf", return_value=100, create=True)):
+            self.assertEqual(process_counters(12), {"cpu_s": 1.5})
+            self.assertEqual(process_counters(12), {})
+
+    def test_host_sampling_uses_distinct_pids_and_preserves_timeout(self):
+        samples = {"server": [], "client": []}
+        with (patch("movement_compare.subprocess.Popen") as popen,
+              patch("movement_compare.time.monotonic", side_effect=[0, 185]),
+              patch("movement_compare.sample_process", side_effect=lambda pid, points: points.append(pid))):
+            client = popen.return_value.__enter__.return_value
+            client.pid = 22
+            client.poll.return_value = None
+            with self.assertRaises(TimeoutExpired):
+                run_client(["burst"], ".", None, Mock(pid=11), samples)
+            client.kill.assert_called_once()
+            self.assertEqual(samples, {"server": [11], "client": [22]})
 
     def test_delivery_and_latency_are_distinct(self):
         metrics = client_metrics(run_data())
@@ -82,6 +171,18 @@ class MovementComparison(TestCase):
         reference = dict(current, name="dragonfly", worst_100_p95_ms=7,
                          peer_input_p95_ms=42, receipt_interval_p95_ms=56)
         win = compare_pair(current, reference)
+        self.assertEqual(set(win), {"sculith", "dragonfly", "dragonfly_minus_sculith_ms", "misses", "lead"})
+        for n in (25, 50):
+            small = compare_pair(dict(current, players=n), dict(reference, players=n))
+            self.assertFalse(small["lead"])
+            self.assertFalse(series_result([small], 1, n)["lead_at_players"])
+            repeated = series_result([small] * 3, 3, n)
+            self.assertTrue(repeated["lead_at_players"])
+            self.assertFalse(repeated["lead"])
+            with self.assertRaises(ValueError):
+                series_result([win, small, win], 3)
+            with self.assertRaises(ValueError):
+                compare_pair(current, dict(reference, players=n))
         self.assertTrue(series_result([win] * 3, 3)["lead"])
         self.assertFalse(series_result([win] * 2, 2)["lead"])
         self.assertFalse(series_result([win] * 3, 4)["lead"])

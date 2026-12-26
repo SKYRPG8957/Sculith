@@ -10,9 +10,11 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import time
 
 from benchmark_summary import append_summary
 from prepare_flat import wait
+from host_metrics import process_counters
 from shared_resources import free_port, stop_server, write_engine_settings
 from world_ticks import WorldTick, measure, read_world, timing_breakdown
 
@@ -116,17 +118,17 @@ def profile(kind, log, path):
     return read_world(path, worlds.pop())
 
 
-def client_metrics(data):
+def client_metrics(data, players=100):
     """Reject incomplete comparisons even if average input and chunk counts look good."""
     for key in ("players", "spawned", "survived", "clients_granted_radius_16",
                 "viewers_with_matched_peer", "known_peer_before_actor_spawn"):
-        if data[key] != 100:
+        if data[key] != players:
             raise ValueError(f"incomplete {key}: {data[key]}")
     if (data["bedrock_protocol"] != 2225 or not data["movement_only"] or data["client_errors"]
             or data["duration_s"] != DURATION + 2 * EDGE or data["join_interval_ms"] != 100):
         raise ValueError("unexpected movement workload or client errors")
     coverage = data["initial_terrain_coverage"]
-    if (coverage["viewers_receiving_every_position"] != 100 or coverage["maximum_missing_positions"]
+    if (coverage["viewers_receiving_every_position"] != players or coverage["maximum_missing_positions"]
             or coverage["expected_positions_per_viewer"] != 797):
         raise ValueError("incomplete initial terrain at radius 16")
     for key in ("minimum_input_rate_percent", "minimum_matched_peer_inputs_percent"):
@@ -140,6 +142,7 @@ def client_metrics(data):
         if series["samples"] < 100 or not math.isfinite(series["p95_ms"]) or series["p95_ms"] < 0:
             raise ValueError("invalid peer motion sample")
     return {
+        "players": players,
         "min_peer_updates": data["minimum_peer_motion_changes"],
         "input_percent": data["minimum_input_rate_percent"],
         "matched_percent": data["minimum_matched_peer_inputs_percent"],
@@ -154,6 +157,8 @@ def client_metrics(data):
 def compare_pair(sculith, dragonfly):
     # At the cap, a sub-tick difference in the end timestamp is not a win.
     # Keep the absolute 20 TPS and 50 ms requirements separate from margins.
+    if sculith["players"] != dragonfly["players"]:
+        raise ValueError("different player counts in one pair")
     fields = ("worst_100_p95_ms", "peer_input_p95_ms", "receipt_interval_p95_ms")
     saved = {k: dragonfly[k] - sculith[k] for k in fields}
     misses = [k for k, value in saved.items() if not value > 0]
@@ -163,17 +168,67 @@ def compare_pair(sculith, dragonfly):
         misses.append("50_ms")
     if sculith["corrections"] > dragonfly["corrections"]:
         misses.append("corrections")
-    return {"sculith": sculith["name"], "dragonfly": dragonfly["name"],
-            "dragonfly_minus_sculith_ms": saved, "misses": misses, "lead": not misses}
+    result = {"sculith": sculith["name"], "dragonfly": dragonfly["name"],
+              "dragonfly_minus_sculith_ms": saved, "misses": misses, "lead": not misses}
+    if sculith["players"] != 100:
+        result.update(players=sculith["players"], lead_at_players=not misses, lead=False)
+    return result
 
 
-def series_result(pairs, rounds):
+def series_result(pairs, rounds, players=100):
+    if any(pair.get("players", 100) != players for pair in pairs):
+        raise ValueError("different player counts in one series")
     complete = len(pairs) == rounds
-    return {"rounds": rounds, "valid_pairs": len(pairs), "complete": complete,
-            "lead": complete and rounds >= 3 and all(pair["lead"] for pair in pairs)}
+    key = "lead" if players == 100 else "lead_at_players"
+    lead = complete and rounds >= 3 and all(pair[key] for pair in pairs)
+    result = {"rounds": rounds, "valid_pairs": len(pairs), "complete": complete, "lead": lead}
+    if players != 100:
+        result.update(players=players, lead_at_players=lead, lead=False)
+    return result
 
 
-def run(kind, binary, client, directory, name):
+def sample_process(pid, points):
+    """Read Linux process counters without touching the packet paths."""
+    values = process_counters(pid)
+    if "cpu_s" in values and "peak_rss_mib" in values:
+        points.append((time.time_ns(), time.monotonic_ns(), values["cpu_s"], values["peak_rss_mib"]))
+
+
+def host_window(points, start, seconds):
+    if not points:
+        return None
+    end = start + seconds * 1_000_000_000
+    a, b = (min(points, key=lambda p: abs(p[0] - t)) for t in (start, end))
+    error = max(abs(a[0] - start), abs(b[0] - end))
+    elapsed = (b[1] - a[1]) / 1e9
+    if (error > 500_000_000 or abs(elapsed - seconds) > 1 or elapsed <= 0
+            or b[2] < a[2] or b[3] <= 0):
+        return None
+    return {"mean_cpu_cores": (b[2] - a[2]) / elapsed,
+            "peak_rss_mib_through_window": b[3], "boundary_error_ms": error / 1e6}
+
+
+def run_client(cmd, root, out, server, samples):
+    if samples is None:
+        return subprocess.run(cmd, cwd=root, stdout=out, stderr=subprocess.STDOUT, timeout=185)
+    with subprocess.Popen(cmd, cwd=root, stdout=out, stderr=subprocess.STDOUT) as client:
+        deadline = time.monotonic() + 185
+        try:
+            while client.poll() is None:
+                sample_process(server.pid, samples["server"])
+                sample_process(client.pid, samples["client"])
+                left = deadline - time.monotonic()
+                if left <= 0:
+                    raise subprocess.TimeoutExpired(cmd, 185)
+                time.sleep(min(left, 0.25))
+        finally:
+            if client.poll() is None:
+                client.kill()
+        return client
+
+
+def run(kind, binary, client, directory, name, players=100, host_metrics=False):
+    samples = {"server": [], "client": []} if host_metrics else None
     log = directory / f"{name}.server.log"
     output = directory / f"{name}.json"
     ticks = directory / f"{name}.ticks.tsv"
@@ -192,11 +247,11 @@ def run(kind, binary, client, directory, name):
             try:
                 wait(server, log, marker, seconds=75)
                 cmd = [
-                    client, "-address", f"127.0.0.1:{port}", "-movement-only", "-walk", "-players", "100",
+                    client, "-address", f"127.0.0.1:{port}", "-movement-only", "-walk", "-players", str(players),
                     "-join-interval", "100ms", "-spawn-timeout", "90s", "-play", f"{DURATION + 2 * EDGE}s", "-output", output,
                 ]
                 with trace.open("w") as out:
-                    status = subprocess.run(cmd, cwd=root, stdout=out, stderr=subprocess.STDOUT, timeout=185)
+                    status = run_client(cmd, root, out, server, samples)
             finally:
                 if kind == "sculith":
                     stop_server(server)
@@ -213,13 +268,16 @@ def run(kind, binary, client, directory, name):
     print("MOVEMENT_CLIENTS", name, data["spawned"], data["survived"], data["clients_granted_radius_16"], flush=True)
     if status.returncode:
         raise ValueError(f"movement client exit {status.returncode}")
-    metrics = client_metrics(data)
+    metrics = client_metrics(data, players)
     start, = (int(line.split()[1]) for line in trace.read_text().splitlines() if line.startswith("PLAY "))
     # Keep three seconds of identical active play before and after the measured interval.
     records = profile(kind, log, ticks)
-    row = measure(records, start + EDGE * 1_000_000_000, DURATION, 100)
+    row = measure(records, start + EDGE * 1_000_000_000, DURATION, players)
     row["timing"] = timing_breakdown(records, row)
     row.update(name=name, **metrics)
+    if samples is not None:
+        row["host"] = {role: host_window(points, row["start_unix_ns"], DURATION)
+                       for role, points in samples.items()}
     print("MOVEMENT_RESULT", json.dumps(row, separators=(",", ":")), flush=True)
     return row
 
@@ -230,9 +288,14 @@ def main():
     parser.add_argument("--client", type=Path, required=True, help="cmd/burst for Bedrock 2225")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--rounds", type=int, default=3)
+    parser.add_argument("--players", type=int, choices=(25, 50, 100), default=100)
+    parser.add_argument("--host-metrics", action="store_true",
+                        help="sample server and client CPU and peak RSS from Linux /proc")
     parser.add_argument("--require-lead", action="store_true",
                         help="require Sculith to meet tick targets and lead all movement metrics in 3+ pairs")
     args = parser.parse_args()
+    if args.require_lead and args.players != 100:
+        parser.error("--require-lead requires 100 players")
     if args.require_lead and args.rounds < 3:
         parser.error("--require-lead needs at least three rounds")
     if args.rounds < 1:
@@ -248,7 +311,7 @@ def main():
     append_summary(
         "## Bedrock movement · Sculith and Dragonfly",
         "",
-        "100 protocol 2225 clients. Tick targets are 20 TPS and worst rolling 100-tick P95 ≤ 50 ms. "
+        f"{args.players} protocol 2225 clients. Tick targets are 20 TPS and worst rolling 100-tick P95 ≤ 50 ms. "
         "Peer delay measures input to packet receipt. The client does not render frames.",
         "",
         "| Trial | Tick targets | TPS | Worst P95 (ms) | Peer delay P95 (ms) | Receipt gap P95 (ms) | Corrections |",
@@ -259,7 +322,7 @@ def main():
         for kind in (list(servers) if n % 2 == 0 else reversed(servers)):
             name = f"{n + 1:02d}-{kind}"
             try:
-                results[kind] = run(kind, servers[kind], client, output, name)
+                results[kind] = run(kind, servers[kind], client, output, name, args.players, args.host_metrics)
                 row = results[kind]
                 append_summary(f"| {name} | {'Pass' if row['passed'] else 'Fail'} | "
                                f"{row['completion_tps']:.6f} | {row['worst_100_p95_ms']:.6f} | "
@@ -280,10 +343,12 @@ def main():
             print("MOVEMENT_PAIR", json.dumps(pair, separators=(",", ":")), flush=True)
         if len(failed) == 2 and n == 0:
             break
-    series = series_result(pairs, args.rounds)
+    series = series_result(pairs, args.rounds, args.players)
     print("MOVEMENT_SERIES", json.dumps(series, separators=(",", ":")), flush=True)
+    scope = "" if args.players == 100 else f" at {args.players} players only"
+    lead = series.get("lead_at_players", series["lead"])
     append_summary("", f"Valid pairs **{len(pairs)}/{args.rounds}** · "
-                   f"Repeatable Sculith lead **{'Yes' if series['lead'] else 'No'}**",
+                   f"Repeatable Sculith lead{scope} **{'Yes' if lead else 'No'}**",
                    "", "A lead requires at least three pairs. Sculith must meet the tick targets, "
                    "beat all three P95 values and issue no more corrections in every pair.", "")
     if failed:

@@ -282,7 +282,7 @@ jobs:
         timeout-minutes: 23
         run: |
           python3 tests/interop/movement_compare.py --server target/release/sculith \
-            --client "$RUNNER_TEMP/travel-2225" --output "$RUNNER_TEMP/movement" --rounds 3
+            --client "$RUNNER_TEMP/travel-2225" --output "$RUNNER_TEMP/movement" --rounds 3 --host-metrics
 
   windows:
     if: >-

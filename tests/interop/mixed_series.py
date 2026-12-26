@@ -177,6 +177,8 @@ def result_row(name, record, phase, metrics):
         "block_ms": record["arrow_wave"]["block_entity_ns"] / 1_000_000,
         "server_cores_play": intervals.get("server_mean_cpu_cores"),
         "bedrock_cores_play": intervals.get("client_mean_cpu_cores"),
+        "server_peak_rss_mib": record.get("peak_rss_mib", {}).get("server"),
+        "bedrock_peak_rss_mib": record.get("peak_rss_mib", {}).get("client"),
         "java_reader_cores_play": round(sum(
             v["cpu_ns"] for v in record["java"]["viewers"]
         ) / (1_000_000_000 * record["duration_s"]), 3),
