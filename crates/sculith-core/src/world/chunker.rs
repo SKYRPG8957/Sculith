@@ -457,7 +457,12 @@ pub fn update_position(player: &Arc<Player>) {
             .chunk_sender
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if queue_bedrock_view(publication, packet) {
+        // A packet callback can publish a newer view before this one resumes.
+        if client.chunk_view_revision() == revision
+            && let Some((frames, published)) = packet
+            && client.queue_play_translation(frames)
+            && published
+        {
             enqueue_current_bedrock_columns(player, &world, &mut sender, &demand.loading);
             client.publish_chunk_view(revision);
         }
@@ -591,21 +596,6 @@ fn queue_java_chunk_unloads(player: &Player, world: &World, unloading: &[Vector2
             client.try_enqueue_prepared_packet(packet);
         }
     }
-}
-
-// A callback can publish another view before this update resumes. Check the
-// revision again under the sender lock shared with terrain and world changes.
-fn queue_bedrock_view(
-    publication: Option<(&BedrockClient, u64)>,
-    publisher: Option<(crate::net::bedrock::TranslatedPacket, bool)>,
-) -> bool {
-    publication
-        .zip(publisher)
-        .is_some_and(|((client, revision), (packet, published))| {
-            client.chunk_view_revision() == revision
-                && client.queue_play_translation(packet)
-                && published
-        })
 }
 
 fn bedrock_view_packet(view: Cylindrical, pos: BlockPos) -> CNetworkChunkPublisherUpdate {
