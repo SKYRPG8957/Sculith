@@ -129,12 +129,7 @@ impl ItemBehaviour for BrushItem {
                 SoundCategory::Blocks,
                 &block_center,
             );
-            player.living_entity.set_active_hand(
-                sculith_util::Hand::Right,
-                item.clone(),
-                Self::USE_DURATION,
-            );
-            return BlockActionResult::Consume;
+            return Self::start_brushing(player, item);
         }
 
         let Some(current_state_id) = world
@@ -223,13 +218,7 @@ impl ItemBehaviour for BrushItem {
             }
         }
 
-        player.living_entity.set_active_hand(
-            sculith_util::Hand::Right,
-            item.clone(),
-            Self::USE_DURATION,
-        );
-
-        BlockActionResult::Consume
+        Self::start_brushing(player, item)
     }
 
     fn get_use_duration(&self) -> i32 {
@@ -243,6 +232,13 @@ impl ItemBehaviour for BrushItem {
 
 impl BrushItem {
     pub const USE_DURATION: i32 = 200;
+
+    fn start_brushing(player: &Player, item: &ItemStack) -> BlockActionResult {
+        player
+            .living_entity
+            .set_active_hand(Hand::Right, item.clone(), Self::USE_DURATION);
+        BlockActionResult::Consume
+    }
 
     fn can_brush(
         world: &Arc<World>,

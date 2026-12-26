@@ -84,7 +84,7 @@ impl BlockBehaviour for StemBlock {
         let (_, state) = args.world.get_block_and_state_id(args.position);
         if StemProperties::from_state_id(state).age == 7 {
             Self::grow_stem(
-                RandomTickArgs {
+                &RandomTickArgs {
                     world: args.world,
                     block: args.block,
                     position: args.position,
@@ -110,12 +110,12 @@ impl BlockBehaviour for StemBlock {
     }
 
     fn random_tick(&self, args: RandomTickArgs<'_>) {
-        Self::grow_stem(args, None);
+        Self::grow_stem(&args, None);
     }
 }
 
 impl StemBlock {
-    fn grow_stem(args: RandomTickArgs<'_>, player: Option<&crate::entity::player::Player>) {
+    fn grow_stem(args: &RandomTickArgs<'_>, player: Option<&crate::entity::player::Player>) {
         if args.world.get_raw_brightness(args.position, 0) < MIN_GROWTH_LIGHT {
             return;
         }

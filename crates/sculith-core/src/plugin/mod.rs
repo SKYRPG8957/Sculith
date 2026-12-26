@@ -302,7 +302,7 @@ impl PluginManager {
             state_notify: Arc::new(Notify::new()),
             hot_reload_task: RwLock::new(None),
             hot_reload_enabled: AtomicBool::new(false),
-            command_choices: Default::default(),
+            command_choices: crate::command::client_suggestions::PluginChoices::default(),
             choice_scan: tokio::sync::Mutex::new(()),
             native_code_loaded: SyncRwLock::new(false),
             main_thread_id: std::thread::current().id(),
@@ -370,8 +370,8 @@ impl PluginManager {
             loaders.push(RegisteredLoader {
                 owner: source.map(|context| context.get_metadata().name.clone()),
                 loader,
-            });
-        }
+            })
+        };
         self.retry_unloaded_files(server).await;
         true
     }

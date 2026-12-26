@@ -17,7 +17,7 @@ use crate::{
 };
 
 const PERMISSION: &str = "sculith:command.plugin";
-pub(crate) const PLUGIN_ENUMS: [&str; 2] = ["SculithPluginFiles", "SculithActivePlugins"];
+pub const PLUGIN_ENUMS: [&str; 2] = ["SculithPluginFiles", "SculithActivePlugins"];
 
 pub(super) fn attach(overloads: &mut [OverloadData], ctx: &mut BuilderContext<'_>) {
     if !supports_current_bedrock_catalog(ctx.source) {
@@ -56,7 +56,7 @@ pub(super) fn attach(overloads: &mut [OverloadData], ctx: &mut BuilderContext<'_
 }
 
 #[derive(Default)]
-pub(crate) struct PluginChoices(Mutex<State>);
+pub struct PluginChoices(Mutex<State>);
 
 #[derive(Default)]
 struct State {

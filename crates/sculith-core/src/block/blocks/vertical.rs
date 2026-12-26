@@ -20,13 +20,13 @@ use super::{
 };
 use crate::{block::BlockPlacement, entity::player::Player, world::World};
 
-pub(crate) fn handles(block: &Block) -> bool {
+pub fn handles(block: &Block) -> bool {
     TallPlantBlock::handles(block)
         || block == &Block::SMALL_DRIPLEAF
         || block.has_tag(&tag::Block::MINECRAFT_DOORS)
 }
 
-pub(crate) fn companion(position: BlockPos, state: BlockStateId) -> Option<BlockPos> {
+pub fn companion(position: BlockPos, state: BlockStateId) -> Option<BlockPos> {
     let block = state.to_block();
     let half = if TallPlantBlock::handles(block) {
         TallSeagrassLikeProperties::from_state_id(state).half
@@ -47,7 +47,7 @@ pub(crate) fn companion(position: BlockPos, state: BlockStateId) -> Option<Block
     })
 }
 
-pub(crate) fn correct_placement(player: &Player, world: &Arc<World>, placement: &BlockPlacement) {
+pub fn correct_placement(player: &Player, world: &Arc<World>, placement: &BlockPlacement) {
     let clicked = placement.clicked_pos;
     if !Arc::ptr_eq(world, &player.world()) || !player.can_interact_with_block_at(&clicked, 1.0) {
         return;
@@ -63,7 +63,7 @@ pub(crate) fn correct_placement(player: &Player, world: &Arc<World>, placement: 
     }
 }
 
-pub(crate) struct VerticalPlacement {
+pub struct VerticalPlacement {
     lower: BlockPos,
     support: BlockStateId,
     changes: [(BlockStateId, BlockStateId); 2],

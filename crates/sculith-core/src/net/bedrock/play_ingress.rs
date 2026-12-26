@@ -3552,7 +3552,7 @@ pub(super) mod tests {
                 tick,
                 entity.yaw.load(),
                 &[InputData::VerticalCollision],
-            )
+            );
         };
         let start = Instant::now() + TICK_PERIOD;
         // Discarding an old-world input must not dispatch the waiting origin column.
@@ -6632,8 +6632,8 @@ pub(super) mod tests {
             assert_eq!(container.inventory.size(), 54);
             assert_eq!(container.inventory.get_stack(0).item, &Item::GOLD_INGOT);
             assert_eq!(container.inventory.get_stack(27).item, &Item::DIAMOND);
-            assert!(viewer.can_use_screen(&*handler));
-        }
+            assert!(viewer.can_use_screen(&*handler))
+        };
         Ok(screen)
     }
 
@@ -6699,7 +6699,7 @@ pub(super) mod tests {
         let inventory = |pos: BlockPos| {
             world
                 .get_block_entity(&pos)
-                .and_then(|actor| actor.get_inventory())
+                .and_then(crate::block::entities::BlockEntity::get_inventory)
                 .ok_or_else(|| std::io::Error::other("chest inventory"))
         };
         let west = BlockPos::new(15, 100, z);
@@ -6904,7 +6904,7 @@ pub(super) mod tests {
         );
         let barrel = world
             .get_block_entity(&east)
-            .and_then(|actor| actor.get_inventory())
+            .and_then(crate::block::entities::BlockEntity::get_inventory)
             .ok_or_else(|| std::io::Error::other("barrel inventory"))?;
         barrel.set_stack(0, ItemStack::new(2, &Item::DIAMOND));
         assert!(java.break_block(&west));

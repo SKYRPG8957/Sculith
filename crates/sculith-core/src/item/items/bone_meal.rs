@@ -317,12 +317,48 @@ mod tests {
         }
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn growth_vetoes_keep_saplings_and_paired_crops_intact() -> std::io::Result<()> {
+    fn check_sapling_veto(
+        world: &Arc<World>,
+        player: &Player,
+        x: i32,
+        block: &Block,
+        put: impl Fn(BlockPos, BlockStateId),
+    ) {
         use crate::block::blocks::plant::sapling::SaplingBlock;
         use sculith_data::block_properties::{
-            BambooLikeProperties, DoubleBlockHalf, MangrovePropaguleLikeProperties,
-            OakSaplingLikeProperties, PitcherCropLikeProperties,
+            MangrovePropaguleLikeProperties, OakSaplingLikeProperties,
+        };
+        let pos = BlockPos::new(x, 95, 7);
+        put(pos.down(), Block::DIRT.default_state.id);
+        let stage_one = if block == &Block::OAK_SAPLING {
+            let mut props = OakSaplingLikeProperties::from_state_id(block.default_state.id);
+            props.stage = 1;
+            props.to_state_id(block)
+        } else {
+            let mut props = MangrovePropaguleLikeProperties::from_state_id(block.default_state.id);
+            props.hanging = false;
+            props.age = 4;
+            props.stage = 1;
+            props.to_state_id(block)
+        };
+        put(pos, stage_one);
+        // Test the action after the random growth roll, so callback
+        // cancellation cannot be mistaken for the normal 55% miss.
+        assert!(!SaplingBlock::advance_tree(
+            world,
+            &pos,
+            block,
+            stage_one,
+            true,
+            Some(player)
+        ));
+        assert_eq!(world.get_block_state_id(&pos), stage_one);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn growth_vetoes_keep_saplings_and_paired_crops_intact() -> std::io::Result<()> {
+        use sculith_data::block_properties::{
+            BambooLikeProperties, DoubleBlockHalf, PitcherCropLikeProperties,
         };
 
         let directory = tempfile::tempdir()?;
@@ -352,34 +388,9 @@ mod tests {
                 BUILD_MARKER_BYPASS,
                 false,
             );
-            let pos = BlockPos::new(x, 95, 7);
-            put(pos.down(), Block::DIRT.default_state.id);
-            let stage_one = if block == &Block::OAK_SAPLING {
-                let mut props = OakSaplingLikeProperties::from_state_id(block.default_state.id);
-                props.stage = 1;
-                props.to_state_id(block)
-            } else {
-                let mut props =
-                    MangrovePropaguleLikeProperties::from_state_id(block.default_state.id);
-                props.hanging = false;
-                props.age = 4;
-                props.stage = 1;
-                props.to_state_id(block)
-            };
-            put(pos, stage_one);
             let mut meal = ItemStack::new(5, &Item::BONE_MEAL);
             player.inventory.set_held_item(meal.clone());
-            // Test the action after the random growth roll, so callback
-            // cancellation cannot be mistaken for the normal 55% miss.
-            assert!(!SaplingBlock::advance_tree(
-                &world,
-                &pos,
-                block,
-                stage_one,
-                true,
-                Some(player)
-            ));
-            assert_eq!(world.get_block_state_id(&pos), stage_one);
+            check_sapling_veto(&world, player, x, block, put);
 
             let crop = &Block::PITCHER_CROP;
             let state = |age, half| PitcherCropLikeProperties { age, half }.to_state_id(crop);

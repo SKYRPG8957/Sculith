@@ -81,7 +81,7 @@ pub trait BlockBehaviour: Send + Sync {
 
     /// Whether this attempt should spend bone meal and show particles.
     /// A veto or a failed commit must leave the stack unchanged. A normal
-    /// random miss is handled by is_bonemeal_success before this call.
+    /// random miss is handled by `is_bonemeal_success` before this call.
     fn perform_bonemeal(&self, _args: BonemealArgs<'_>) -> bool {
         false
     }
@@ -356,29 +356,28 @@ impl BonemealArgs<'_> {
         props.half = DoubleBlockHalf::Upper;
         let upper = props.to_state_id(plant);
         let flags = BlockFlags::NOTIFY_LISTENERS | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK;
-        if let Some(player) = self.player {
-            let pair = [
-                BlockChange {
-                    position,
-                    expected,
-                    replacement: lower,
-                    access: BuildAccess::Player,
-                },
-                BlockChange {
-                    position: top,
-                    expected: above,
-                    replacement: upper,
-                    access: BuildAccess::Player,
-                },
-            ];
-            self.world
-                .commit_player_block_pair(player, pair, [flags; 2])
-        } else {
+        let Some(player) = self.player else {
             self.world.set_block_state(&position, lower, flags);
             self.world
                 .set_block_state(&top, upper, BlockFlags::NOTIFY_LISTENERS);
-            true
-        }
+            return true;
+        };
+        let pair = [
+            BlockChange {
+                position,
+                expected,
+                replacement: lower,
+                access: BuildAccess::Player,
+            },
+            BlockChange {
+                position: top,
+                expected: above,
+                replacement: upper,
+                access: BuildAccess::Player,
+            },
+        ];
+        self.world
+            .commit_player_block_pair(player, pair, [flags; 2])
     }
 }
 

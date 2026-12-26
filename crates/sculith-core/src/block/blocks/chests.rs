@@ -148,7 +148,7 @@ impl ChestLink {
     }
 }
 
-fn connection_direction(properties: ChestLikeProperties) -> Option<HorizontalFacing> {
+const fn connection_direction(properties: ChestLikeProperties) -> Option<HorizontalFacing> {
     match properties.r#type {
         ChestType::Single => None,
         ChestType::Left => Some(properties.facing.rotate_clockwise()),
