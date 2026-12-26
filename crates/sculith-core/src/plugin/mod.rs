@@ -338,8 +338,9 @@ impl PluginManager {
                 .collect()
         };
 
+        // A provider is active before any consumer is inserted.
         let mut last_server = None;
-        for name in plugin_names {
+        for name in plugin_names.into_iter().rev() {
             if let Err(e) = self.unload_instance(&name, &mut last_server).await {
                 error!("Failed to unload plugin {name}: {e}");
             }
@@ -519,56 +520,60 @@ impl PluginManager {
             .collect()
     }
 
-    /// Helper for topological sort of plugins based on dependencies
-    fn topological_sort(plugins: &[(String, Vec<String>)]) -> Result<Vec<String>, String> {
-        fn visit(
-            name: &str,
-            deps_map: &HashMap<String, &Vec<String>>,
-            plugin_names: &HashSet<String>,
-            visited: &mut HashSet<String>,
-            current_path: &mut HashSet<String>,
-            sorted: &mut Vec<String>,
-        ) -> Result<(), String> {
-            if current_path.contains(name) {
-                return Err(format!(
-                    "Circular dependency detected involving plugin: {name}"
-                ));
+    /// Keep independent components available even if a required file was
+    /// rejected by its loader. Missing dependencies never reach zero.
+    fn startup_order(plugins: &[(String, Vec<String>)]) -> (Vec<String>, Vec<String>) {
+        let index: HashMap<_, _> = plugins
+            .iter()
+            .enumerate()
+            .map(|(i, (name, _))| (name.as_str(), i))
+            .collect();
+        let mut consumers = vec![Vec::new(); plugins.len()];
+        let mut pending = Vec::with_capacity(plugins.len());
+        let mut ready = std::collections::VecDeque::new();
+        for (i, (_, dependencies)) in plugins.iter().enumerate() {
+            pending.push(dependencies.len());
+            if dependencies.is_empty() {
+                ready.push_back(i);
             }
-            if !visited.contains(name) {
-                current_path.insert(name.to_string());
-                if let Some(deps) = deps_map.get(name) {
-                    for dep in *deps {
-                        if !plugin_names.contains(dep) {
-                            return Err(format!("Plugin {name} depends on missing plugin: {dep}"));
-                        }
-                        visit(dep, deps_map, plugin_names, visited, current_path, sorted)?;
-                    }
+            for dependency in dependencies {
+                if let Some(&provider) = index.get(dependency.as_str()) {
+                    consumers[provider].push(i);
                 }
-                current_path.remove(name);
-                visited.insert(name.to_string());
-                sorted.push(name.to_string());
             }
-            Ok(())
         }
-        let mut sorted = Vec::new();
-        let mut visited = HashSet::new();
-        let mut current_path = HashSet::new();
-        let plugin_names: HashSet<String> = plugins.iter().map(|(n, _)| n.clone()).collect();
-        let deps_map: HashMap<String, &Vec<String>> =
-            plugins.iter().map(|(n, d)| (n.clone(), d)).collect();
-
-        for (name, _) in plugins {
-            visit(
-                name,
-                &deps_map,
-                &plugin_names,
-                &mut visited,
-                &mut current_path,
-                &mut sorted,
-            )?;
+        let mut order = Vec::with_capacity(plugins.len());
+        while let Some(provider) = ready.pop_front() {
+            order.push(plugins[provider].0.clone());
+            for &consumer in &consumers[provider] {
+                pending[consumer] -= 1;
+                if pending[consumer] == 0 {
+                    ready.push_back(consumer);
+                }
+            }
         }
+        let blocked = plugins.iter().filter_map(|(name, dependencies)| {
+            dependencies.iter().find_map(|dep| match index.get(dep.as_str()) {
+                None => Some(format!("Plugin {name} depends on missing plugin: {dep}")),
+                Some(&i) if pending[i] != 0 => Some(format!(
+                    "Plugin {name} depends on unavailable plugin: {dep} (missing or circular dependency)"
+                )),
+                _ => None,
+            })
+        }).collect();
+        (order, blocked)
+    }
 
-        Ok(sorted)
+    fn check_dependencies(&self, metadata: &PluginMetadata) -> Result<(), ManagerError> {
+        for dep in &metadata.dependencies {
+            if dep == &metadata.name || !self.is_plugin_active(dep) {
+                return Err(ManagerError::DependencyError(format!(
+                    "Plugin {} requires active plugin {dep}",
+                    metadata.name
+                )));
+            }
+        }
+        Ok(())
     }
 
     /// Ask the server owner if they allow the permissions requested by a plugin
@@ -660,9 +665,11 @@ impl PluginManager {
         path: &Path,
         candidate: PreparedPlugin,
     ) -> Result<PluginInitialization, ManagerError> {
+        // Unload takes the same lock before checking dependent reservations.
+        // Publish the loading consumer before its provider can disappear.
+        let mut states = self.plugin_states.write().await;
         {
             let name = candidate.metadata.name.clone();
-            let mut states = self.plugin_states.write().await;
             // A plugin has one of these states from the start of its load to the end of its unload.
             if matches!(
                 states.get(&name),
@@ -674,7 +681,7 @@ impl PluginManager {
                     ManagerError::Busy(name)
                 });
             }
-            // Mark plugin as loading
+            self.check_dependencies(&candidate.metadata)?;
             states.insert(name, PluginState::Loading);
         };
         let PreparedPlugin {
@@ -717,6 +724,7 @@ impl PluginManager {
             }
             plugins.push(plugin);
         };
+        drop(states);
 
         // Spawn async task for plugin initialization
         let self_ref_clone = Arc::clone(self);
@@ -904,8 +912,10 @@ impl PluginManager {
             .map(|(p, _)| (p.metadata.name.clone(), p.metadata.dependencies.clone()))
             .collect();
 
-        let sorted_names =
-            Self::topological_sort(&metadata_list).map_err(ManagerError::DependencyError)?;
+        let (sorted_names, blocked) = Self::startup_order(&metadata_list);
+        for issue in blocked {
+            error!("{issue}");
+        }
 
         // Map names back to prepared plugins
         let mut plugins_map: HashMap<String, (PreparedPlugin, PathBuf)> = prepared_plugins
@@ -917,6 +927,11 @@ impl PluginManager {
 
         for name in sorted_names {
             if let Some((candidate, path)) = plugins_map.remove(&name) {
+                // An earlier on_load or permission check may have failed.
+                if let Err(error) = self.check_dependencies(&candidate.metadata) {
+                    error!("{error}");
+                    continue;
+                }
                 let (allowed, wait_time) = self
                     .clone()
                     .check_permissions_cached(
@@ -1124,6 +1139,8 @@ impl PluginManager {
                     )));
                 }
 
+                // Reject an incompatible Wasm replacement before stopping the current instance.
+                self.check_dependencies(&candidate.metadata)?;
                 let cache_path = Path::new(PLUGIN_DIR).join("permission_cache.json");
                 let mut cache = cache::PermissionCache::load(&cache_path).await;
 
@@ -1386,7 +1403,8 @@ impl PluginManager {
         name: &str,
         last_server: &mut Option<Arc<Server>>,
     ) -> Result<(), ManagerError> {
-        let mut plugin = {
+        let (context, instance, loader) = {
+            let states = self.plugin_states.read().await;
             let mut plugins = self
                 .plugins
                 .write()
@@ -1395,27 +1413,52 @@ impl PluginManager {
                 .iter()
                 .position(|p| p.metadata.name == name && p.is_active)
                 .ok_or_else(|| ManagerError::PluginNotFound(name.to_string()))?;
-            plugins.remove(index)
+            if let Some(consumer) = plugins.iter().find(|p| {
+                matches!(
+                    states.get(&p.metadata.name),
+                    Some(PluginState::Loading | PluginState::Loaded)
+                ) && p
+                    .metadata
+                    .dependencies
+                    .iter()
+                    .any(|dependency| dependency == name)
+            }) {
+                return Err(ManagerError::DependencyError(format!(
+                    "Cannot unload {name} while {} depends on it",
+                    consumer.metadata.name
+                )));
+            }
+            // Keep the metadata visible until on_unload no longer needs its dependencies.
+            let plugin = &mut plugins[index];
+            plugin.is_active = false;
+            (
+                plugin.context.clone(),
+                plugin.instance.take(),
+                plugin.loader.clone(),
+            )
         };
 
-        *last_server = Some(Arc::clone(&plugin.context.server));
-        self.unregister_plugin(&plugin.context).await;
-
-        if let Some(instance) = plugin.instance.take() {
-            instance.on_unload(plugin.context.clone()).await.ok();
+        *last_server = Some(Arc::clone(&context.server));
+        self.unregister_plugin(&context).await;
+        if let Some(instance) = instance {
+            instance.on_unload(context.clone()).await.ok();
         }
 
         let mut result = Ok(());
-        if plugin.loader.can_unload() {
-            if let Some(data) = plugin.loader_data {
-                result = plugin.loader.unload(data).await;
+        if loader.can_unload() {
+            let removed = {
+                let mut plugins = self
+                    .plugins
+                    .write()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                plugins
+                    .iter()
+                    .position(|p| Arc::ptr_eq(&p.context, &context))
+                    .map(|index| plugins.remove(index))
+            };
+            if let Some(data) = removed.and_then(|p| p.loader_data) {
+                result = loader.unload(data).await;
             }
-        } else {
-            plugin.is_active = false;
-            self.plugins
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .push(plugin);
         }
 
         // Remove from plugin states
@@ -2003,7 +2046,7 @@ mod tests {
         }
     }
 
-    /// Loads files that contain nothing but the name of their plugin.
+    /// The first line names the plugin. Additional lines name its required plugins.
     struct FakeLoader {
         can_unload: bool,
         state: Arc<FakeState>,
@@ -2012,19 +2055,20 @@ mod tests {
     impl PluginLoader for FakeLoader {
         fn load<'a>(&'a self, path: &'a Path) -> PluginLoadFuture<'a> {
             Box::pin(async move {
-                let name = std::fs::read_to_string(path)
+                let file = std::fs::read_to_string(path)
                     .map_err(|error| LoaderError::LibraryLoad(error.to_string()))?;
+                let mut names = file.lines();
                 let library_open = Arc::new(AtomicBool::new(true));
                 let plugin = FakePlugin {
                     library_open: library_open.clone(),
                     state: self.state.clone(),
                 };
                 let metadata = PluginMetadata {
-                    name,
+                    name: names.next().unwrap_or_default().to_owned(),
                     version: "0.1.0".into(),
                     authors: Vec::new(),
                     description: String::new(),
-                    dependencies: Vec::new(),
+                    dependencies: names.map(str::to_owned).collect(),
                     permissions: Vec::new(),
                 };
                 let library = FakeLibrary(library_open);
@@ -2470,6 +2514,101 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn startup_keeps_unrelated_plugins_when_a_provider_is_missing_or_cyclic() {
+        let graph = [
+            ("shop".into(), vec!["bank".into()]),
+            ("bank".into(), vec!["old-native-api".into()]),
+            ("a".into(), vec!["b".into()]),
+            ("b".into(), vec!["a".into()]),
+            ("chat".into(), vec!["format".into()]),
+            ("format".into(), vec![]),
+        ];
+        let (order, blocked) = PluginManager::startup_order(&graph);
+        assert_eq!(order, ["format", "chat"]);
+        assert_eq!(blocked.len(), 4);
+        assert!(blocked.iter().any(|s| s.contains("old-native-api")));
+    }
+
+    #[tokio::test]
+    async fn failed_provider_blocks_load_and_invalid_replacement_keeps_the_previous_instance()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let plugins = FakePlugins::new(true).await?;
+        let manager = &plugins.server.plugin_manager;
+        let file = plugins.folder.join("shop.fake");
+        std::fs::write(&file, "shop\nexample")?;
+        plugins.state.load_fails.store(true, Relaxed);
+        assert!(plugins.load("example.fake").await.is_err());
+        plugins.state.load_fails.store(false, Relaxed);
+        assert!(matches!(
+            plugins.load("shop.fake").await,
+            Err(ManagerError::DependencyError(_))
+        ));
+        assert!(!manager.is_plugin_active("shop"));
+        assert!(manager.get_plugin_state("shop").await.is_none());
+
+        plugins.load("example.fake").await?;
+        plugins.load("shop.fake").await?;
+        std::fs::write(&file, "shop\nmissing")?;
+        assert!(matches!(
+            manager.reload_wasm(&plugins.server, &file).await,
+            Err(ManagerError::DependencyError(_))
+        ));
+        assert!(manager.is_plugin_active("shop"));
+        assert!(matches!(
+            manager.unload_plugin("example").await,
+            Err(ManagerError::DependencyError(_))
+        ));
+        manager.unload_all_plugins().await?;
+        assert!(manager.active_plugins().is_empty());
+        assert!(!plugins.state.outlived_library.load(Relaxed));
+        plugins.server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_provider_stays_available_through_consumer_load_and_unload()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for can_unload in [true, false] {
+            let plugins = FakePlugins::new(can_unload).await?;
+            let manager = &plugins.server.plugin_manager;
+            let file = plugins.folder.join("shop.fake");
+            std::fs::write(&file, "shop\nexample")?;
+            plugins.load("example.fake").await?;
+            tokio::time::timeout(Duration::from_secs(10), async {
+                let gate = plugins.state.gate.lock().await;
+                let loading = manager.start_loading_plugin(&plugins.server, &file).await?;
+                assert!(matches!(
+                    manager.unload_plugin("example").await,
+                    Err(ManagerError::DependencyError(_))
+                ));
+                drop(gate);
+                loading.await??;
+
+                let gate = plugins.state.gate.lock().await;
+                let task = manager.clone();
+                let stopping = tokio::spawn(async move { task.unload_plugin("shop").await });
+                while manager.is_plugin_active("shop") {
+                    tokio::task::yield_now().await;
+                }
+                assert!(matches!(
+                    manager.unload_plugin("example").await,
+                    Err(ManagerError::DependencyError(_))
+                ));
+                drop(gate);
+                stopping.await??;
+                // An inactive Windows library is not a running consumer.
+                manager.unload_plugin("example").await?;
+                assert!(manager.active_plugins().is_empty());
+                Ok::<_, Box<dyn std::error::Error>>(())
+            })
+            .await??;
+            assert!(!plugins.state.outlived_library.load(Relaxed));
+            plugins.server.shutdown().await;
+        }
+        Ok(())
+    }
+
     #[tokio::test]
     async fn topological_sort() {
         let plugins = vec![
@@ -2477,7 +2616,8 @@ mod tests {
             ("B".to_string(), vec!["C".to_string()]),
             ("C".to_string(), vec![]),
         ];
-        let sorted = PluginManager::topological_sort(&plugins).unwrap();
+        let (sorted, blocked) = PluginManager::startup_order(&plugins);
+        assert!(blocked.is_empty());
         assert_eq!(sorted, vec!["C", "B", "A"]);
 
         let plugins_complex = vec![
@@ -2486,7 +2626,8 @@ mod tests {
             ("C".to_string(), vec!["D".to_string()]),
             ("D".to_string(), vec![]),
         ];
-        let sorted = PluginManager::topological_sort(&plugins_complex).unwrap();
+        let (sorted, blocked) = PluginManager::startup_order(&plugins_complex);
+        assert!(blocked.is_empty());
         // Multiple valid sorts possible, but D must be before B and C, and B, C must be before A.
         assert_eq!(sorted[0], "D");
         assert!(sorted[1] == "B" || sorted[1] == "C");
@@ -2497,9 +2638,13 @@ mod tests {
             ("A".to_string(), vec!["B".to_string()]),
             ("B".to_string(), vec!["A".to_string()]),
         ];
-        assert!(PluginManager::topological_sort(&plugins_circular).is_err());
+        let (sorted, blocked) = PluginManager::startup_order(&plugins_circular);
+        assert!(sorted.is_empty());
+        assert_eq!(blocked.len(), 2);
 
         let plugins_missing = vec![("A".to_string(), vec!["B".to_string()])];
-        assert!(PluginManager::topological_sort(&plugins_missing).is_err());
+        let (sorted, blocked) = PluginManager::startup_order(&plugins_missing);
+        assert!(sorted.is_empty());
+        assert_eq!(blocked.len(), 1);
     }
 }
