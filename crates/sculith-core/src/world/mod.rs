@@ -2372,6 +2372,9 @@ impl World {
                         entity_islands::EntityReach::of(entity.as_ref(), islands_config)
                     })
                     .collect();
+                if entity_islands::has_dominant_tail(&reports) {
+                    return None;
+                }
                 let block_write_checks: Vec<_> = reports
                     .iter()
                     .zip(&tickable)

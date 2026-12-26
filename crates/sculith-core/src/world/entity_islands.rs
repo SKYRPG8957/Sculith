@@ -90,6 +90,10 @@ const MIN_PARALLEL_ENTITIES: usize = 16;
 const SERIAL_PROBE_INTERVAL: u8 = 20;
 const PARALLEL_SHARE_DIVISOR: usize = 4;
 
+const fn dominant_island_size(entity_count: usize) -> usize {
+    entity_count - entity_count / PARALLEL_SHARE_DIVISOR
+}
+
 #[derive(Default)]
 pub(super) struct Schedule {
     entity_count: usize,
@@ -114,8 +118,7 @@ impl Schedule {
 
     pub(super) const fn record_plan(&mut self, largest_island: usize) -> bool {
         // A dominant island leaves too little parallel work to pay for planning.
-        let parallel =
-            largest_island < self.entity_count - self.entity_count / PARALLEL_SHARE_DIVISOR;
+        let parallel = largest_island < dominant_island_size(self.entity_count);
         // Only the serial preference is cached; parallel ticks always use a fresh plan.
         self.ticks_until_probe = if parallel {
             0
@@ -271,6 +274,24 @@ fn changes_on_contact(block: &Block) -> bool {
 pub enum EntityReach {
     Audited(AuditedReach),
     Conservative(TickReach),
+}
+
+/// Newly spawned groups are appended in tick order. Conservative bodies and
+/// entity queries survive resolution and block pruning unchanged, so each hit
+/// here would be joined to the last entity by `partition`. On the first miss
+/// leave the decision to the full planner.
+#[must_use]
+pub(super) fn has_dominant_tail(reports: &[EntityReach]) -> bool {
+    let Some(EntityReach::Conservative(last)) = reports.last() else {
+        return false;
+    };
+    reports
+        .iter()
+        .rev()
+        .take(dominant_island_size(reports.len()))
+        .all(|report| {
+            matches!(report, EntityReach::Conservative(reach) if overlaps(&last.entities, &reach.body))
+        })
 }
 
 #[derive(Clone, Copy)]
@@ -1123,6 +1144,68 @@ mod tests {
             Vector3::new(x, 64.0, 0.0),
             Vector3::new(x + size, 64.0 + size, size),
         )
+    }
+
+    #[test]
+    fn dominant_tail_agrees_with_partition_at_the_serial_threshold() -> Result<(), &'static str> {
+        let config = EntityIslandsConfig::default();
+        for (count, together, dominant) in [
+            (16, 0, false),
+            (16, 11, false),
+            (16, 12, true),
+            (17, 12, false),
+            (17, 13, true),
+        ] {
+            let reports: Vec<_> = (0..count)
+                .map(|index| {
+                    let x = if index < count - together {
+                        -128.0 * f64::from(index + 1)
+                    } else {
+                        0.0
+                    };
+                    EntityReach::Conservative(TickReach::conservative(&cube(x, 0.5), 1.0, vec![]))
+                })
+                .collect();
+            assert_eq!(has_dominant_tail(&reports), dominant);
+
+            let mut schedule = Schedule::default();
+            assert!(schedule.should_plan(reports.len()));
+            let reaches = resolve(reports, &config).ok_or("resolution refused")?;
+            let nodes: Vec<_> = (0..).zip(reaches).collect();
+            let largest = islands(&nodes, &[], &[])
+                .iter()
+                .map(Vec::len)
+                .max()
+                .ok_or("missing islands")?;
+            assert_eq!(schedule.record_plan(largest), !dominant);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn arrow_wave_requires_confirmed_overlap_across_the_whole_tail() {
+        let config = EntityIslandsConfig::default();
+        let mut reports: Vec<_> = (0..2048)
+            .map(|index| {
+                let x = if index < 1024 { 9.0 } else { 11.0 };
+                EntityReach::Conservative(TickReach::conservative(
+                    &cube(x, 0.5),
+                    config.unaudited_reach,
+                    vec![],
+                ))
+            })
+            .collect();
+        assert!(has_dominant_tail(&reports));
+        reports[511] = audited(9.0);
+        assert!(has_dominant_tail(&reports));
+        reports[512] = audited(9.0);
+        assert!(!has_dominant_tail(&reports));
+        reports[512] = EntityReach::Conservative(TickReach::conservative(
+            &cube(512.0, 0.5),
+            config.unaudited_reach,
+            vec![],
+        ));
+        assert!(!has_dominant_tail(&reports));
     }
 
     fn node(id: i32, x: f64, range: f64) -> (i32, TickReach) {
