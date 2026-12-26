@@ -309,17 +309,18 @@ impl Context {
         }
     }
 
-    /// Check if a player has a permission
+    /// Apply runtime overrides, login roles, and registered defaults without
+    /// recursively dispatching another permission-check event.
     #[must_use]
     pub fn player_has_permission(&self, player_uuid: &uuid::Uuid, permission: &str) -> bool {
-        // If the player isn't online, we need to find their op level
+        // A disconnected player has no live operator level.
         let player_op_level = self
             .server
             .get_player_by_uuid(*player_uuid)
             .map_or(PermissionLvl::Zero, |player| player.permission_lvl.load());
 
-        self.permission_manager
-            .has_permission(player_uuid, permission, player_op_level)
+        self.server
+            .login_permission(player_uuid, permission, player_op_level)
     }
 
     /// Registers an event handler for a specific event type.

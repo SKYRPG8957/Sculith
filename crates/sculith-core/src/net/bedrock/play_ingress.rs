@@ -4522,6 +4522,31 @@ pub(super) mod tests {
             play_session_with_roles(&directory, "auto", true, login, &roles).await;
         assert!(player.has_permission(&server, "sculith:command.tps"));
         assert!(!player.has_permission(&server, "sculith:command.tps.extra"));
+        let manager = &server.plugin_manager;
+        let context = crate::plugin::Context::new(
+            crate::plugin::PluginMetadata {
+                name: "role-check".into(),
+                version: "0.1.0".into(),
+                authors: Vec::new(),
+                description: String::new(),
+                dependencies: Vec::new(),
+                permissions: Vec::new(),
+            },
+            Arc::clone(&server),
+            Arc::clone(&manager.handlers),
+            Arc::clone(manager),
+            Arc::default(),
+        );
+        assert!(context.player_has_permission(&login, "sculith:command.tps"));
+        assert!(!context.player_has_permission(&login, "sculith:command.tps.extra"));
+        server
+            .permission_manager
+            .set_permission(login, "sculith:command.*", false);
+        assert!(!context.player_has_permission(&login, "sculith:command.tps"));
+        server
+            .permission_manager
+            .unset_permission(&login, "sculith:command.*");
+        assert!(context.player_has_permission(&login, "sculith:command.tps"));
         assert!(!player.has_permission(&server, "minecraft:command.op"));
         let source = CommandSender::Player(player.clone()).into_source(&server);
         let dispatcher = server.command_dispatcher.load_full();
