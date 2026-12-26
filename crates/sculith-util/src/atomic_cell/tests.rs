@@ -107,7 +107,7 @@ fn wide_reads_wait_for_the_writer_and_native_reads_do_not() -> Result<(), Box<dy
 
     let wide = AtomicCell::new([1u64; 3]);
     let native = AtomicCell::new(7u32);
-    assert!(!AtomicCell::<[u64; 3]>::IS_NATIVE);
+    const { assert!(!AtomicCell::<[u64; 3]>::IS_NATIVE) };
     // The uncontended fast path must bypass the secondary lock entirely.
     if AtomicCell::<u32>::IS_NATIVE {
         let (tx, rx) = mpsc::channel();
