@@ -192,19 +192,23 @@ interface server {
         /// Returns a list of all worlds on this server.
         get-all-worlds: func() -> list<%world>;
 
-        /// Gets a world by its dimension name (e.g., "minecraft:overworld") or custom world name (e.g., "world", "arena_1").
+        /// Gets the first loaded world whose save folder name or dimension ID matches.
+        /// For a specific dimension in a named save, filter get-all-worlds by both
+        /// get-name and get-dimension. For a player's current world, use player.get-world.
         get-world-by-name: func(name: string) -> option<%world>;
 
-        /// Checks if a world exists by name or dimension.
+        /// Checks the loaded worlds for a matching save folder name or dimension ID.
         has-world: func(name: string) -> bool;
 
         execute-command: async func(command: string, sender: command-sender);
 
         /// Creates or loads a world by its name and dimension.
-        /// If a world with the given name already exists, it will be returned.
+        /// Reuses an open world only when both the save directory and dimension match.
+        /// A different dimension can share the same save directory.
         create-world: async func(name: string, dimension: dimension) -> %world;
 
-        /// Unloads and saves a world by its name or dimension.
+        /// Unloads and saves the first match, using the same lookup as get-world-by-name.
+        /// Supply an unambiguous name when several worlds share a dimension.
         /// Returns an error if the world cannot be found, is the primary/default world, or still has players inside.
         unload-world: async func(name: string) -> result<_, string>;
 

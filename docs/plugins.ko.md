@@ -26,7 +26,9 @@ cargo build --locked --release --target wasm32-wasip2 --manifest-path examples/s
 | 경험치 처리 | `EarnExperience`와 `PlayerExpChangeEvent` |
 | 플레이어 데이터 | `get_int`, `set_int`에 쓰는 네임스페이스와 키. 변경하면 기존 값을 읽지 못할 수 있습니다. |
 
-새 명령어가 필요하면 `examples` 안에서 프로젝트를 복사한 뒤 패키지명, 명령어, 권한, 데이터 네임스페이스를 함께 변경하세요. [시작 폼](../examples/bedrock-intro/plugin/src/lib.rs)은 접속 처리와 `/sculithintro`를, [길드 예제](../examples/bedrock-guild/README.ko.md)는 두 에디션의 리소스팩 연결을 보여 줍니다.
+새 명령어가 필요하면 `examples` 안에서 프로젝트를 복사한 뒤 패키지명, 명령어, 권한, 데이터 네임스페이스를 함께 변경하세요. 패키지명을 바꾸면 복사한 프로젝트의 `Cargo.lock`도 갱신해야 합니다. 새 경로로 위 빌드 명령을 한 번만 `--locked` 없이 실행하고 변경된 잠금 파일을 확인하세요.
+
+[시작 폼](../examples/bedrock-intro/plugin/src/lib.rs)은 접속 처리와 `/sculithintro`를, [길드 예제](../examples/bedrock-guild/README.ko.md)는 두 에디션의 리소스팩 연결을 보여 줍니다.
 
 소개 폼의 글꼴과 이미지는 플러그인에 들어 있지 않습니다. 예제를 내 서버에 맞게 바꿀 때는 [공통 리소스팩](resources.ko.md)에 필요한 텍스처와 글꼴을 넣고 [글꼴 매핑](resources.md#explicit-mappings)의 `bitmap_fonts` 설정과 플러그인의 글꼴 이름을 맞추세요.
 
@@ -37,14 +39,16 @@ cargo build --locked --release --target wasm32-wasip2 --manifest-path examples/s
 | 명령 | 동작 |
 | --- | --- |
 | `/plugin list` | 활성 플러그인의 등록 이름과 버전을 표시합니다. |
-| `/plugin load sculith-rpg.wasm` | `plugins/` 바로 아래에 있는 파일을 불러옵니다. 이름이 겹치면 확장자를 포함하세요. |
-| `/plugin unload sculith-rpg` | 목록에 나온 등록 이름으로 실행을 중지합니다. 파일은 남습니다. |
+| `/plugin load sculith-rpg.wasm` | `plugins/` 바로 아래의 파일을 불러옵니다. 확장자를 뺀 파일명이 겹치면 확장자까지 입력하세요. 이미 활성화된 등록 이름은 다른 파일로도 다시 로드할 수 없습니다. |
+| `/plugin unload sculith-rpg` | 목록에 나온 등록 이름으로 실행을 중지합니다. 파일은 남으므로 다음 시작 때 다시 로드됩니다. |
 | `/plugin hotreload enable` | 개발 중에 Wasm 파일을 추가하거나 변경하면 자동으로 불러옵니다. |
 | `/plugin hotreload disable` | 자동 로드를 끕니다. 실행 중인 플러그인과 명령어 자동완성은 유지합니다. |
 
 파일명이나 등록 이름에 공백이 있으면 큰따옴표로 감싸세요. `/plugin load "Town Tools.wasm"`으로 불러온 플러그인이 목록에 `Town`으로 표시되면 `/plugin unload Town`으로 내립니다. 두 에디션 모두 명령 권한이 있는 플레이어에게만 파일명과 등록 이름이 자동완성에 표시됩니다. 파일 변경이 아직 표시되지 않으면 전체 파일명을 직접 입력할 수 있습니다.
 
-Wasm 파일을 교체하기 전에 이전 파일을 `plugins/` 밖에 백업하세요. 새 파일의 사전 검사에 실패하면 기존 버전은 계속 실행됩니다. 기존 버전이 내려간 뒤 새 버전의 초기화가 실패하면 자동 로드를 끄고 백업을 복원하세요. `/plugin list`에 이름이 없으면 `/plugin load`로 다시 불러옵니다.
+다음 시작 때도 플러그인을 끄려면 서버를 종료하고 해당 파일을 `plugins/` 밖으로 옮기거나, `server.properties`에서 등록 이름으로 `engine.plugins.overrides.sculith-rpg.enabled=false`처럼 설정합니다.
+
+자동 로드를 켠 상태에서 Wasm 파일을 교체하기 전에 이전 파일을 `plugins/` 밖에 백업하세요. 새 파일의 사전 검사에 실패하면 기존 버전은 계속 실행됩니다. 기존 버전이 내려간 뒤 새 버전의 초기화가 실패하면 자동 로드를 끄고 백업을 복원하세요. `/plugin list`에 이름이 없으면 `/plugin load`로 다시 불러옵니다.
 
 ## 네이티브 플러그인 업데이트
 
@@ -61,7 +65,7 @@ ABI 69부터 `BonemealArgs`에 행동 주체인 `player`가 들어갑니다. 디
 ## 로딩 문제가 있을 때
 
 - `--list-permissions`는 서버 내장 권한만 출력합니다. 플러그인 권한은 플러그인이 로드될 때 등록됩니다. [역할 설정](roles.md#한국어)을 확인하세요.
-- 서명 없는 플러그인을 차단한 서버에서는 직접 빌드한 예제도 건너뛸 수 있습니다. 격리된 테스트 서버에서만 `server.properties`에 `engine.plugins.overrides.sculith-rpg.allow_unsigned=true`를 넣고 `--check`로 확인하세요.
+- 서명 없는 플러그인을 차단한 서버에서는 직접 빌드한 예제도 건너뛸 수 있습니다. 격리된 테스트 서버에서만 `server.properties`에 `engine.plugins.overrides.sculith-rpg.allow_unsigned=true`를 넣으세요. `--check`는 설정을 검사하지만 Wasm 파일을 열지 않습니다. 시작 로그에서 오류를 확인하고 콘솔의 `plugin list`에서 `sculith-rpg`와 버전을 확인하세요. 서명 확인이 켜져 있으면 로드가 허용된 파일에도 서명 없음 경고가 표시됩니다.
 - 시작할 때 `Duplicate plugin`이 기록되면 로그에 나온 두 경로를 확인하세요. 등록 이름이 같으면 서버가 경로순으로 첫 번째 파일을 선택하고 나머지는 건너뜁니다. 서버를 중지하고 사용할 파일 하나만 남긴 뒤 다시 시작하세요.
 - `sculith-plugin-api`의 `register_plugin!`은 Wasm 진입점을 내보냅니다. 네이티브 플러그인은 [로더](../crates/sculith-core/src/plugin/loader/native.rs)가 확인하는 `SCULITH_API_VERSION`, `sculith_bind_host`, `METADATA`, `plugin`을 내보냅니다. 네이티브 코드는 서버 프로세스의 권한으로 실행되므로 출처를 확인하세요. [연결 테스트 코드](../tests/interop/connections/src/lib.rs)는 인벤토리와 이벤트를 의도적으로 변경하므로 격리된 테스트에서만 씁니다.
 - 네이티브 플러그인 파일을 교체할 때는 먼저 서버를 종료하세요. `plugin unload`를 실행해도 라이브러리가 메모리에 남을 수 있습니다. 이 경우 `plugin load`로 다시 불러와도 이전 코드가 실행되고, 파일을 덮어쓰면 서버가 비정상 종료될 수 있습니다.
