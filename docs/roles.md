@@ -31,7 +31,7 @@ This covers player actions that check spawn protection, including ordinary block
 
 ## Build above a deny block
 
-On builds after 0.2.4, grant `sculith:world.builder` to bypass [allow and deny blocks](worlds.md#allow-and-deny-blocks). The default is operator level 4. Grant `sculith:spawn.build` separately to build inside spawn protection.
+In 0.2.5 and later, grant `sculith:world.builder` to bypass [allow and deny blocks](worlds.md#allow-and-deny-blocks). The default is operator level 4. Grant `sculith:spawn.build` separately to build inside spawn protection.
 
 ## Rules and precedence
 
@@ -55,7 +55,7 @@ Sculith 0.2.4부터 시작할 때 `server.properties`에서 역할을 읽습니�
 
 ### 허용·거부 블록
 
-0.2.4 이후 개발 빌드에서는 바닐라 팩 없이도 설치할 수 있습니다. 아래 명령은 해당 좌표의 블록을 교체하므로 월드 복사본에서 먼저 확인하세요. 플레이어가 근처에 있는 상태에서 서버 콘솔에 입력합니다.
+0.2.5부터는 바닐라 팩 없이도 설치할 수 있습니다. 아래 명령은 해당 좌표의 블록을 교체하므로 월드 복사본에서 먼저 확인하세요. 플레이어가 근처에 있는 상태에서 서버 콘솔에 입력합니다.
 
 ```text
 setblock 10 60 8 minecraft:deny
@@ -70,8 +70,14 @@ Bedrock에서는 원래 허용·거부 블록으로, Java에서는 연두색·�
 
 양동이, 불 놓기, 표지판 수정, 도구 사용, 밀랍칠, 뼛가루 사용은 실제로 바뀌는 칸에서 권한을 검사합니다. 문과 상자는 열 수 있고 레버도 작동합니다.
 
+모험 모드에서 블록을 부수려면 도구의 `can_break`가 대상 블록과 일치해야 합니다. 블록을 놓거나 도구·양동이를 쓸 때는 클릭한 블록을 기준으로 `can_place_on`을 확인합니다. 실제로 바뀌는 칸에도 건축 권한이 필요합니다.
+
 - 침대는 머리와 발치 양쪽에 권한이 있어야 설치하거나 부술 수 있습니다. 아이템 드롭을 켠 서바이벌에서는 어느 쪽을 부숴도 침대 하나가 나옵니다.
 - 이중 상자를 연결하거나 분리할 때, 구리 문이나 이중 구리 상자의 밀랍을 입히거나 벗길 때도 두 칸의 권한이 모두 필요합니다. 상자를 따로 두려면 웅크린 채 상자 옆의 바닥을 눌러 설치하세요.
+- 문과 작은 흘림잎은 위아래 두 칸 모두에 설치 권한이 필요합니다. 설치 도중 플러그인이 위 칸을 바꾸면 아이템은 소모되지 않습니다. 물에 잠긴 상자를 부수면 물은 남습니다.
+- 채굴 도중 플러그인이 건축 권한을 회수하면 블록은 그대로 남습니다. 서바이벌에서는 블록 파괴 이벤트 중 도구가 바뀌어도 채굴이 취소되며, 아이템이 떨어지거나 도구가 닳지 않습니다.
+- 서바이벌과 크리에이티브에서는 손이 닿는 거리에서 밀랍을 바르지 않은 표지판을 편집할 수 있습니다. 편집을 시작할 때와 저장할 때 권한을 확인합니다. Bedrock에서 양면의 글을 보내도 편집 중인 면에만 글이 저장됩니다.
+- 네더 차원문을 켜려면 틀 안쪽 모든 칸에 건축 권한이 필요합니다. 보호 규칙이나 플러그인이 점화 또는 차원문 생성을 막으면 화염구가 소모되지 않고 부싯돌과 부시도 닳지 않습니다.
 - 보호 구역 옆 잔디에 뼛가루를 써도 거부된 칸에는 풀이 생기지 않습니다.
 
 명령어, 자연 성장, 레드스톤, 폭발, 물의 흐름과 플러그인이 직접 바꾸는 블록은 별도로 관리하세요.

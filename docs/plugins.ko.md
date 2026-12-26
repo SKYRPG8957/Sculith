@@ -44,6 +44,8 @@ cargo build --locked --release --target wasm32-wasip2 --manifest-path examples/s
 | `/plugin hotreload enable` | 개발 중에 Wasm 파일을 추가하거나 변경하면 자동으로 불러옵니다. |
 | `/plugin hotreload disable` | 자동 로드를 끕니다. 실행 중인 플러그인과 명령어 자동완성은 유지합니다. |
 
+필수 플러그인은 등록 이름으로 찾습니다. 파일이 없거나 시작에 실패하면 그 플러그인을 필요로 하는 모듈만 건너뜁니다. 두 플러그인이 서로를 필요로 하는 경우에도 해당 모듈은 시작하지 않습니다. 사용 중인 플러그인을 내리려면 의존하는 모듈부터 중지하세요.
+
 파일명이나 등록 이름에 공백이 있으면 큰따옴표로 감싸세요. `/plugin load "Town Tools.wasm"`으로 불러온 플러그인이 목록에 `Town`으로 표시되면 `/plugin unload Town`으로 내립니다. 두 에디션 모두 명령 권한이 있는 플레이어에게만 파일명과 등록 이름이 자동완성에 표시됩니다. 파일 변경이 아직 표시되지 않으면 전체 파일명을 직접 입력할 수 있습니다.
 
 다음 시작 때도 플러그인을 끄려면 서버를 종료하고 해당 파일을 `plugins/` 밖으로 옮기거나, `server.properties`에서 등록 이름으로 `engine.plugins.overrides.sculith-rpg.enabled=false`처럼 설정합니다.

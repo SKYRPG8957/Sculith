@@ -35,7 +35,7 @@ Autosave writes each named world's game rules and Overworld weather to its own s
 
 ## Allow and deny blocks
 
-Development builds after 0.2.4 support Bedrock build markers in the base engine and with Sculith Vanilla. Place them from the server console in a loaded area. The following commands change two blocks. Use a copy of the world and choose coordinates that are safe to replace.
+Sculith 0.2.5 and later support Bedrock build markers in the base engine and with Sculith Vanilla. Place them from the server console in a loaded area. The following commands change two blocks. Use a copy of the world and choose coordinates that are safe to replace.
 
 ```text
 setblock 10 60 8 minecraft:deny
@@ -50,9 +50,14 @@ Bedrock receives its native blocks. Unmodified Java clients see lime concrete fo
 
 Sculith checks the blocks that a player actually changes. The checks cover placement, breaking, buckets, fire, sign edits, tool use, waxing and plant growth from bone meal. A player can still open a chest or door and use a lever.
 
+In Adventure mode, `can_break` must match the block being mined. For placement, tools and buckets, `can_place_on` must match the block the player clicks. The destination still needs build permission.
+
 - Placing or breaking a bed needs access to both halves. Breaking either half in survival drops one bed when drops are enabled.
 - Joining or separating a double chest and waxing or scraping a linked pair of copper blocks require access to both halves, including across chunk boundaries. Sneak and click the ground beside a chest to place a separate one.
 - Doors and small dripleaves need both cells for placement. If a plugin changes the top cell during placement, the player keeps the item. Breaking a waterlogged chest leaves water behind.
+- If a plugin revokes build access during mining, the block stays in place. In Survival, switching tools during the break event also cancels the break without drops or tool wear.
+- Players in Survival or Creative can edit an unwaxed sign within reach. The server checks access when the editor opens and again on save. Only the opened side changes, even when Bedrock sends both sides.
+- Lighting a Nether portal requires access to every block inside the frame. If protection or a plugin prevents ignition or portal creation, the fire charge stays in the inventory and flint and steel lose no durability.
 - A player can fertilize grass next to a restricted area. The new plants stay out of denied columns.
 
 Manage commands, natural growth, redstone, explosions, flowing fluids and direct plugin edits separately. Back up the save before putting markers in an older server's world.
