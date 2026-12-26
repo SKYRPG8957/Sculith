@@ -177,7 +177,16 @@ function Invoke-LaunchUpdate(
     if ($null -eq $update) {
         return
     }
-    $answer = [string] (Read-Host "Sculith $($update.Tag) is available. Install it now? [y/N]")
+    $prompt = "Sculith $($update.Tag) is available. Install it now? [y/N]"
+    $plugins = Join-Path $ServerDirectory 'plugins'
+    if ([IO.Directory]::Exists($plugins)) {
+        $nativePlugin = Get-ChildItem -LiteralPath $plugins -File -Force -ErrorAction SilentlyContinue |
+            Where-Object { $_.Extension -ieq '.dll' } | Select-Object -First 1
+        if ($null -ne $nativePlugin) {
+            $prompt = "Native Rust plugins may need a rebuild. Incompatible DLLs will not load.`r`n$prompt"
+        }
+    }
+    $answer = [string] (Read-Host $prompt)
     if ($answer.Trim() -notmatch '\Ay(?:es)?\z') {
         return
     }

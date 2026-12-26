@@ -141,9 +141,13 @@ Assert-CatalogSelection @($sameBinaryStable, $sameBinaryAlpha, $newerStable) `
 
 $script:downloadCount = 0
 $script:response = ''
+$script:lastPrompt = ''
 function Get-InstalledRevision([string] $ServerDirectory) { $old }
 function Get-OfficialReleases { $script:releases }
-function Read-Host([string] $Prompt) { $script:response }
+function Read-Host([string] $Prompt) {
+    $script:lastPrompt = $Prompt
+    $script:response
+}
 function Save-OfficialAsset($Asset, [string] $Path) {
     $script:downloadCount++
     Copy-Item -LiteralPath (Join-Path $assets $Asset.name) -Destination $Path
@@ -158,9 +162,29 @@ Set-Content -LiteralPath $properties -Value 'level-name=keep-me' -Encoding ascii
 $oldDigest = Get-UpdateFileHash $exe
 $settingsDigest = Get-UpdateFileHash $properties
 
-Invoke-LaunchUpdate $server
-if ($script:downloadCount -ne 0 -or (Get-UpdateFileHash $exe) -cne $oldDigest) {
-    throw 'The startup updater downloaded or installed an update without confirmation.'
+$plainPrompt = "Sculith $tag is available. Install it now? [y/N]"
+if ($null -ne (Invoke-LaunchUpdate $server) -or $script:lastPrompt -cne $plainPrompt -or
+    $script:downloadCount -ne 0 -or (Get-UpdateFileHash $exe) -cne $oldDigest) {
+    throw 'An empty response should keep the installed server without downloading an update.'
+}
+
+$plugins = Join-Path $server 'plugins'
+[void] [IO.Directory]::CreateDirectory((Join-Path $plugins 'data'))
+foreach ($file in @('example.wasm', 'old.dll.deactivated', 'data/helper.dll')) {
+    Set-Content -LiteralPath (Join-Path $plugins $file) -Value 'plugin fixture' -Encoding ascii
+}
+$script:response = 'n'
+$script:lastPrompt = ''
+if ($null -ne (Invoke-LaunchUpdate $server) -or $script:lastPrompt -cne $plainPrompt) {
+    throw 'Only top-level native plugin files should trigger a rebuild notice.'
+}
+$native = Join-Path $plugins 'example.DLL'
+Set-Content -LiteralPath $native -Value 'keep native plugin' -Encoding ascii
+$nativeDigest = Get-UpdateFileHash $native
+if ($null -ne (Invoke-LaunchUpdate $server) -or $script:lastPrompt -notmatch '^Native Rust plugins .*rebuild' -or
+    -not $script:lastPrompt.EndsWith($plainPrompt) -or $script:downloadCount -ne 0 -or
+    (Get-UpdateFileHash $native) -cne $nativeDigest -or (Get-UpdateFileHash $exe) -cne $oldDigest) {
+    throw 'Declining after the native plugin notice must leave the server and DLL untouched.'
 }
 
 $script:response = 'y'
@@ -221,7 +245,7 @@ Invoke-LaunchUpdate $server
 $expected = Get-UpdateFileHash (Join-Path $Extracted 'sculith.exe')
 $previous = @(Get-ChildItem -LiteralPath $server -File -Filter 'sculith-previous-*.exe')
 if ($script:downloadCount -ne 2 -or (Get-UpdateFileHash $exe) -cne $expected -or
-    (Get-UpdateFileHash $properties) -cne $settingsDigest -or
+    (Get-UpdateFileHash $properties) -cne $settingsDigest -or (Get-UpdateFileHash $native) -cne $nativeDigest -or
     $previous.Count -ne 1 -or (Get-UpdateFileHash $previous[0].FullName) -cne $oldDigest) {
     throw 'The confirmed update did not replace only the executable and retain its backup.'
 }

@@ -33,6 +33,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build Sculith and the native test plugin
         run: cargo build --release --locked -p sculith -p sculith-interop-connections --target x86_64-pc-windows-msvc
+      - name: Check the Windows executable update handoff
+        run: cargo test --release --locked -p sculith --bin sculith --target x86_64-pc-windows-msvc -- windows_update::tests
       - name: Verify and package
         shell: pwsh
         run: |
