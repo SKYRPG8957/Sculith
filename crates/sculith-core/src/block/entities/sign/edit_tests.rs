@@ -417,3 +417,15 @@ async fn hanging_sign_preserves_the_new_editor_or_side_on_a_late_reply() -> std:
     world.level.shutdown().await;
     Ok(())
 }
+
+#[test]
+fn lines_fit_both_editions_without_splitting_utf16_pairs() {
+    use super::valid_sign_line;
+    assert!(valid_sign_line(&"글".repeat(384)));
+    assert!(!valid_sign_line(&"글".repeat(385)));
+    assert!(valid_sign_line(&"🪧".repeat(192)));
+    assert!(!valid_sign_line(&"🪧".repeat(193)));
+    for line in ["line\nbreak", "line\rbreak", "line\0tail"] {
+        assert!(!valid_sign_line(line));
+    }
+}

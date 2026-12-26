@@ -764,13 +764,20 @@ impl<'a> SignEntityRef<'a> {
     }
 }
 
+fn valid_sign_line(line: &str) -> bool {
+    use sculith_protocol::java::server::play::MAX_SIGN_LINE_LENGTH;
+    line.len() <= MAX_SIGN_LINE_LENGTH * 3
+        && !line.contains(['\n', '\r', '\0'])
+        && line.encode_utf16().nth(MAX_SIGN_LINE_LENGTH).is_none()
+}
+
 /// A Bedrock reply can echo both faces. Approve and write only the opened face.
 /// A native caller that registered just the editor UUID can still submit one face.
-pub(crate) fn submit_sign_text(
+pub(crate) fn submit_sign_text<'a>(
     world: &World,
     player: &Player,
     entity: &Arc<dyn BlockEntity>,
-    edits: impl IntoIterator<Item = (bool, [Box<str>; 4])>,
+    edits: impl IntoIterator<Item = (bool, [&'a str; 4])>,
 ) {
     use crate::plugin::api::events::block::sign_change::SignChangeEvent;
     let Some(sign) = SignEntityRef::from_block_entity(&**entity) else {
@@ -800,6 +807,12 @@ pub(crate) fn submit_sign_text(
         return;
     };
     let pos = sign.block_pos();
+    if !messages.iter().all(|line| valid_sign_line(line)) {
+        if sign.replace_editor(editor, None, None) {
+            world.update_block_entity(entity);
+        }
+        return;
+    }
     let lines = messages.into_iter().map(String::from).collect();
     let mut event = SignChangeEvent::new(live, pos, lines);
     server.plugin_manager.fire_blocking(&server, &mut event);
@@ -814,6 +827,8 @@ pub(crate) fn submit_sign_text(
         return;
     }
     let update = (!event.cancelled
+        && event.lines.len() <= 4
+        && event.lines.iter().all(|line| valid_sign_line(line))
         && crate::block::blocks::signs::has_editable_text(sign.get_text(front)))
     .then(|| {
         let mut lines = event.lines.into_iter();

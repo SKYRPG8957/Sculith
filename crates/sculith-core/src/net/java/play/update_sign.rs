@@ -20,10 +20,10 @@ impl JavaClient {
             return;
         };
         let lines = [
-            Box::<str>::from(sign_data.line_1),
-            Box::<str>::from(sign_data.line_2),
-            Box::<str>::from(sign_data.line_3),
-            Box::<str>::from(sign_data.line_4),
+            sign_data.line_1,
+            sign_data.line_2,
+            sign_data.line_3,
+            sign_data.line_4,
         ];
         crate::block::entities::sign::submit_sign_text(
             &world,
