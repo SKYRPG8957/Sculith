@@ -20,6 +20,18 @@ packets. These are queued after the original, or on their own when it is cancell
 Stable Wasm v0.1 retains its existing record and supports ID, payload and
 cancellation changes without a component ABI change.
 
+A Bedrock filter that cancels `LevelChunk` can supply a replacement in the
+same event. For native protocols the replacement must identify the same
+dimension and chunk coordinates. Unrelated extras still go out. An empty
+result leaves the column unconfirmed, so filtered terrain cannot complete
+the player's initial spawn. A cancelled dimension acknowledgement or
+`PlayerSpawn` also remains pending until a later attempt succeeds.
+
+A handler may query chunk readiness while observing a spawn or view update.
+If it teleports the player, the server rechecks the destination before
+queuing the prepared terrain. Cancelling Java's center chunk batch start
+suppresses the rest of that batch.
+
 Bedrock scoreboard packets pass through the play event in display order. The
 per-connection queue runs filters outside the scoreboard locks and lets
 ordinary packets flow while the filter waits. A world or personal board change

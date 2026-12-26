@@ -52,11 +52,17 @@ ABI 68 이하에서 업데이트한다면 먼저 서버를 종료하고 새 서�
 
 ABI 69부터 `BonemealArgs`에 행동 주체인 `player`가 들어갑니다. 디스펜서나 자연 성장에는 플레이어가 없습니다. 직접 `BlockBehaviour`를 구현했다면 `perform_bonemeal`에서 뼛가루를 소비할 때만 `true`를 반환하세요. 보호된 칸이나 취소된 작업은 `false`입니다. 이 변경은 Wasm 플러그인에 영향을 주지 않습니다.
 
+### 명령 등록과 해제
+
+서버 기본 명령과 다른 플러그인이 등록한 명령은 덮어쓸 수 없습니다. 별칭만 겹치면 해당 별칭을 건너뜁니다. `Context::unregister_command`에는 이 플러그인이 등록한 명령 이름이나 별칭을 전달하세요. 해제하면 하위 명령과 별칭도 함께 없어집니다. 명령 목록이 바뀐 뒤에는 이름이나 전역 ID로 노드를 다시 찾으세요. 기존 트리의 로컬 ID는 새 트리에서 다른 노드를 가리킬 수 있습니다.
+
+`Context::player_has_permission`은 실행 중에 부여하거나 거부한 권한, 로그인 UUID에 연결한 역할, 등록된 기본값을 순서대로 확인합니다. 권한 검사 이벤트에서 호출해도 같은 이벤트가 반복되지 않습니다.
+
 ## 로딩 문제가 있을 때
 
 - `--list-permissions`는 서버 내장 권한만 출력합니다. 플러그인 권한은 플러그인이 로드될 때 등록됩니다. [역할 설정](roles.md#한국어)을 확인하세요.
 - 서명 없는 플러그인을 차단한 서버에서는 직접 빌드한 예제도 건너뛸 수 있습니다. 격리된 테스트 서버에서만 `server.properties`에 `engine.plugins.overrides.sculith-rpg.allow_unsigned=true`를 넣고 `--check`로 확인하세요.
-- 위 명령으로 만든 Wasm 파일 한 개만 설치합니다. 동일한 모듈을 이름만 바꿔 두 번 설치하면 등록이 충돌할 수 있습니다.
+- 시작할 때 `Duplicate plugin`이 기록되면 로그에 나온 두 경로를 확인하세요. 등록 이름이 같으면 서버가 경로순으로 첫 번째 파일을 선택하고 나머지는 건너뜁니다. 서버를 중지하고 사용할 파일 하나만 남긴 뒤 다시 시작하세요.
 - `sculith-plugin-api`의 `register_plugin!`은 Wasm 진입점을 내보냅니다. 네이티브 플러그인은 [로더](../crates/sculith-core/src/plugin/loader/native.rs)가 확인하는 `SCULITH_API_VERSION`, `sculith_bind_host`, `METADATA`, `plugin`을 내보냅니다. 네이티브 코드는 서버 프로세스의 권한으로 실행되므로 출처를 확인하세요. [연결 테스트 코드](../tests/interop/connections/src/lib.rs)는 인벤토리와 이벤트를 의도적으로 변경하므로 격리된 테스트에서만 씁니다.
 - 네이티브 플러그인 파일을 교체할 때는 먼저 서버를 종료하세요. `plugin unload`를 실행해도 라이브러리가 메모리에 남을 수 있습니다. 이 경우 `plugin load`로 다시 불러와도 이전 코드가 실행되고, 파일을 덮어쓰면 서버가 비정상 종료될 수 있습니다.
 

@@ -52,6 +52,7 @@ Sculith checks the blocks that a player actually changes. The checks cover place
 
 - Placing or breaking a bed needs access to both halves. Breaking either half in survival drops one bed when drops are enabled.
 - Joining or separating a double chest and waxing or scraping a linked pair of copper blocks require access to both halves, including across chunk boundaries. Sneak and click the ground beside a chest to place a separate one.
+- Doors and small dripleaves need both cells for placement. If a plugin changes the top cell during placement, the player keeps the item. Breaking a waterlogged chest leaves water behind.
 - A player can fertilize grass next to a restricted area. The new plants stay out of denied columns.
 
 Manage commands, natural growth, redstone, explosions, flowing fluids and direct plugin edits separately. Back up the save before putting markers in an older server's world.
