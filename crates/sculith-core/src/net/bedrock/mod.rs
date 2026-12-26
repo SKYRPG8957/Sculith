@@ -1487,6 +1487,40 @@ impl BedrockClient {
         Some(translated_chunks)
     }
 
+    // A filter can cancel the primary packet and put a replacement among the extras.
+    // Only inspect native replacement frames. Translators can use a different packet ID.
+    fn retain_replacement_column(
+        &self,
+        terrain: &mut PreparedTerrain<TranslatedPacket>,
+        pos: Vector2<i32>,
+        dimension: i32,
+    ) -> bool {
+        use sculith_protocol::bedrock::client::level_chunk::CLevelChunkPayload;
+
+        let extras = &terrain.packet.1;
+        if !self.is_current_protocol() {
+            return !extras.is_empty();
+        }
+        let replacement = extras.iter().find_map(|frame| {
+            let mut data = frame.as_ref();
+            if VarUInt::read(&mut data).ok()?.0 != CLevelChunk::PACKET_ID as u32 {
+                return None;
+            }
+            let column = CLevelChunkPayload::read_slice(&mut data).ok()?;
+            (column.chunk_x.0 == pos.x
+                && column.chunk_z.0 == pos.y
+                && column.dimension.0 == dimension
+                && data.is_empty())
+            .then_some(column)
+        });
+        terrain.blobs.retain(|(hash, _)| {
+            replacement
+                .as_ref()
+                .is_some_and(|chunk| chunk.cache_enabled && chunk.blob_hashes.contains(hash))
+        });
+        replacement.is_some()
+    }
+
     fn queue_translated_chunks(
         &self,
         world: &crate::world::World,
@@ -1500,13 +1534,26 @@ impl BedrockClient {
             if tracked.is_some_and(|view| !view.admits(pos)) {
                 continue;
             }
-            let Some(terrain) = translated else {
+            let Some(mut terrain) = translated else {
                 outcome.failed.push((pos, DeliveryFailure::Unencodable));
                 continue;
             };
             let revision = terrain.revision;
             let actor_revision = terrain.actor_revision;
-            let queue = || self.queue_terrain_chunk(terrain, tracked.is_some());
+            // Extras still have to follow the plugin's ordering and queue budget.
+            let has_column = terrain.packet.0.is_some()
+                || self.retain_replacement_column(
+                    &mut terrain,
+                    pos,
+                    crate::entity::player::bedrock_dimension_id(&world.dimension),
+                );
+            let queue = || {
+                if !has_column && terrain.packet.1.is_empty() {
+                    return Err(DeliveryFailure::Cancelled);
+                }
+                self.queue_terrain_chunk(terrain, tracked.is_some())?;
+                has_column.then_some(()).ok_or(DeliveryFailure::Cancelled)
+            };
             let delivery = if tracked.is_some() {
                 world
                     .level
@@ -4065,6 +4112,89 @@ mod tests {
             (cache.get(first).is_some(), cache.get(second).is_some())
         };
         assert_eq!(cached, (false, true));
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cancelled_terrain_only_delivers_a_matching_replacement()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_world::chunk::ChunkData;
+
+        let folder = tempfile::tempdir()?;
+        let (_server, world, player, client) = play_input_session(&folder).await;
+        let mut receiver = client
+            .outgoing_packet_queue_recv
+            .lock()
+            .await
+            .take()
+            .ok_or("outgoing receiver missing")?;
+        let pos = Vector2::new(-5, 7);
+        let chunk = ChunkData::empty_sync(pos.x, pos.y);
+        let (body, blobs) = CLevelChunk::encode_chunk(&chunk, 0, true, &[])?;
+        let (inline, _) = CLevelChunk::encode_chunk(&chunk, 0, false, &[])?;
+        let (other, _) = CLevelChunk::encode_chunk(&chunk, 1, false, &[])?;
+        let id = CLevelChunk::PACKET_ID;
+        let original = frame_raw_packet(id, &body).ok_or("invalid chunk")?;
+        let mut event = PacketSentEvent::new_raw(player.clone(), id, Bytes::from(body));
+        event.cancelled = true;
+        let queue = |event: &PacketSentEvent| {
+            let mut outcome = ChunkSendOutcome::default();
+            client.queue_translated_chunks(
+                &world,
+                std::slice::from_ref(&chunk),
+                vec![Some(PreparedTerrain {
+                    revision: chunk.section.terrain_revision(),
+                    actor_revision: chunk.block_actor_revision(),
+                    packet: BedrockClient::finish_play_sent_event(original.clone(), event),
+                    blobs: blobs.clone(),
+                })],
+                None,
+                &mut outcome,
+            );
+            outcome
+        };
+        let cached = || {
+            let cache = client
+                .blob_cache
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            cache.len()
+        };
+
+        let empty = queue(&event);
+        assert!(empty.sent.is_empty());
+        assert_eq!(empty.failure(pos), DeliveryFailure::Cancelled);
+        assert!(receiver.try_recv().is_err());
+        let extra = Bytes::from_static(b"notice");
+        event.extra_packets = vec![(1, extra.clone()), (id, Bytes::from(other.clone()))];
+        let unrelated = queue(&event);
+        assert!(unrelated.sent.is_empty());
+        assert_eq!(unrelated.failure(pos), DeliveryFailure::Cancelled);
+        assert_eq!(
+            receiver.try_recv()?.data,
+            frame_raw_packet(1, &extra).ok_or("invalid extra")?
+        );
+        assert_eq!(
+            receiver.try_recv()?.data,
+            frame_raw_packet(id, &other).ok_or("invalid column")?
+        );
+        assert_eq!(cached(), 0);
+
+        event.extra_packets = vec![(id, Bytes::from(inline.clone()))];
+        assert_eq!(queue(&event).sent, [pos]);
+        assert_eq!(
+            receiver.try_recv()?.data,
+            frame_raw_packet(id, &inline).ok_or("invalid inline")?
+        );
+        assert_eq!(cached(), 0);
+        event.extra_packets = vec![(id, event.payload.clone())];
+        assert_eq!(queue(&event).sent, [pos]);
+        assert_eq!(receiver.try_recv()?.data, original);
+        assert!(cached() > 0);
+        assert!(receiver.try_recv().is_err());
+        world.players.store(Arc::default());
         client.close().await;
         world.level.shutdown().await;
         Ok(())
