@@ -819,6 +819,22 @@ impl PluginManager {
         Ok(files)
     }
 
+    // Directory order is unspecified. Do not let HashMap collection silently
+    // swap an instance and its dependency list when two files share a name.
+    fn select_startup_files(candidates: &mut Vec<(PreparedPlugin, PathBuf)>) {
+        candidates.sort_unstable_by(|left, right| left.1.cmp(&right.1));
+        let mut selected = HashMap::<String, PathBuf>::new();
+        candidates.retain(|(candidate, path)| {
+            let name = &candidate.metadata.name;
+            if let Some(first) = selected.get(name) {
+                error!("Duplicate plugin {name:?}: using {first:?}, skipping {path:?}");
+                return false;
+            }
+            selected.insert(name.clone(), path.clone());
+            true
+        });
+    }
+
     /// Load all plugins from the plugin directory
     #[allow(clippy::too_many_lines)]
     pub async fn load_plugins(
@@ -881,6 +897,7 @@ impl PluginManager {
             }
         }
 
+        Self::select_startup_files(&mut prepared_plugins);
         // Resolve dependencies
         let metadata_list: Vec<(String, Vec<String>)> = prepared_plugins
             .iter()
@@ -2073,6 +2090,38 @@ mod tests {
                 .load_plugin_file(&self.server, &self.folder, name)
                 .await
         }
+    }
+
+    #[tokio::test]
+    async fn startup_chooses_the_same_file_before_sorting_dependencies()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let plugins = FakePlugins::new(true).await?;
+        let manager = &plugins.server.plugin_manager;
+        let loader: Arc<dyn PluginLoader> = Arc::new(FakeLoader {
+            can_unload: true,
+            state: Arc::clone(&plugins.state),
+        });
+        let other = plugins.folder.join("other.fake");
+        std::fs::write(&other, "other")?;
+        for order in [["example.fake", "copy.fake"], ["copy.fake", "example.fake"]] {
+            let mut candidates = Vec::new();
+            for file in order.into_iter().chain(["other.fake"]) {
+                let path = plugins.folder.join(file);
+                let mut candidate = manager.open_plugin(&loader, &path).await?;
+                if file == "example.fake" {
+                    candidate.metadata.dependencies.push("unavailable".into());
+                }
+                candidates.push((candidate, path));
+            }
+            PluginManager::select_startup_files(&mut candidates);
+            assert_eq!(candidates.len(), 2);
+            assert_eq!(candidates[0].1, plugins.folder.join("copy.fake"));
+            assert!(candidates[0].0.metadata.dependencies.is_empty());
+            assert_eq!(candidates[1].1, other);
+        }
+        assert!(!plugins.state.outlived_library.load(Relaxed));
+        plugins.server.shutdown().await;
+        Ok(())
     }
 
     #[test]
