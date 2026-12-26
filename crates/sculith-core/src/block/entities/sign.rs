@@ -644,6 +644,66 @@ impl<'a> SignEntityRef<'a> {
     }
 }
 
+/// Text edits from both clients use the same event and release the editor on a veto.
+/// A hook can remove the sign, change its marker or hand it to a different player.
+pub(crate) fn submit_sign_text(
+    world: &World,
+    player: &Player,
+    entity: &Arc<dyn BlockEntity>,
+    edits: impl IntoIterator<Item = (bool, [Box<str>; 4])>,
+) {
+    use crate::plugin::api::events::block::sign_change::SignChangeEvent;
+    let Some(sign) = SignEntityRef::from_block_entity(&**entity) else {
+        return;
+    };
+    if !sign.may_update_text(world, player) {
+        tracing::warn!(
+            "Player {} just tried to change non-editable sign",
+            player.gameprofile.name
+        );
+        return;
+    }
+    let pos = sign.block_pos();
+    let same_sign = || {
+        world
+            .get_block_entity(&pos)
+            .is_some_and(|live| Arc::ptr_eq(&live, entity))
+    };
+    let live_player = || {
+        world
+            .get_player_by_uuid(player.gameprofile.id)
+            .filter(|p| std::ptr::eq(p.as_ref(), player) && std::ptr::eq(p.world().as_ref(), world))
+    };
+    for (front, messages) in edits {
+        let (Some(server), Some(live)) = (world.server.upgrade(), live_player()) else {
+            break;
+        };
+        let lines = messages.into_iter().map(String::from).collect();
+        let mut event = SignChangeEvent::new(live, pos, lines);
+        server.plugin_manager.fire_blocking(&server, &mut event);
+        if !same_sign() || live_player().is_none() || !sign.may_update_text(world, player) {
+            break;
+        }
+        if !event.cancelled {
+            let mut lines = event.lines.into_iter();
+            let approved =
+                std::array::from_fn(|_| lines.next().unwrap_or_default().into_boxed_str());
+            sign.get_text(front).set_client_messages(&approved);
+        }
+    }
+    let mut editor = sign
+        .currently_editing_player()
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if *editor == Some(player.gameprofile.id) {
+        *editor = None;
+    }
+    drop(editor);
+    if same_sign() {
+        world.update_block_entity(entity);
+    }
+}
+
 /// Writes the sign's operator-feature flag, matching vanilla's write-only-when-true NBT.
 pub(crate) fn write_allow_op_features(nbt: &mut NbtCompound, allow_op_features: &AtomicBool) {
     if allow_op_features.load(Ordering::Relaxed) {
@@ -1016,3 +1076,6 @@ mod tests {
         assert!(!sign.allow_op_features.load(Ordering::Relaxed));
     }
 }
+
+#[cfg(test)]
+mod edit_tests;

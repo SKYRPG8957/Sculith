@@ -19,54 +19,17 @@ impl JavaClient {
         let Some(block_entity) = world.get_block_entity(&sign_data.location) else {
             return;
         };
-        let Some(sign_entity) =
-            crate::block::entities::sign::SignEntityRef::from_block_entity(&*block_entity)
-        else {
-            return;
-        };
-        if !sign_entity.may_update_text(&world, player) {
-            warn!(
-                "Player {} just tried to change non-editable sign",
-                player.gameprofile.name
-            );
-            return;
-        }
-
-        let lines = vec![
-            sign_data.line_1.to_string(),
-            sign_data.line_2.to_string(),
-            sign_data.line_3.to_string(),
-            sign_data.line_4.to_string(),
-        ];
-
-        if let Some(player_arc) = world.get_player_by_uuid(player.gameprofile.id) {
-            let mut event = crate::plugin::api::events::block::sign_change::SignChangeEvent::new(
-                player_arc,
-                sign_data.location,
-                lines,
-            );
-            if let Some(server) = world.server.upgrade() {
-                server.plugin_manager.fire_blocking(&server, &mut event);
-            }
-            if event.cancelled || !sign_entity.may_update_text(&world, player) {
-                return;
-            }
-        }
-
-        let text = sign_entity.get_text(sign_data.is_front_text);
-
-        let new_messages = [
+        let lines = [
             Box::<str>::from(sign_data.line_1),
             Box::<str>::from(sign_data.line_2),
             Box::<str>::from(sign_data.line_3),
             Box::<str>::from(sign_data.line_4),
         ];
-
-        text.set_client_messages(&new_messages);
-        *sign_entity
-            .currently_editing_player()
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
-        world.update_block_entity(&block_entity);
+        crate::block::entities::sign::submit_sign_text(
+            &world,
+            player,
+            &block_entity,
+            [(sign_data.is_front_text, lines)],
+        );
     }
 }
