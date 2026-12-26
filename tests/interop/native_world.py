@@ -11,7 +11,7 @@ import time
 from shared_resources import stop_server, write_engine_settings
 
 
-def run_session(server, root, phase, *markers):
+def run_session(server, root, phase, *markers, commands=()):
     env = dict(os.environ, NO_COLOR="1", RUST_LOG="info", SCULITH_INTEROP_NATIVE_WORLD=phase)
     log = root / f"server-{phase}.log"
 
@@ -24,11 +24,11 @@ def run_session(server, root, phase, *markers):
             stdout=output, stderr=subprocess.STDOUT, encoding="utf-8",
         )
 
-        def expect(*messages):
+        def expect(*messages, start=0):
             deadline = time.monotonic() + 60
             while True:
                 logs = read_log()
-                if all(message in logs for message in messages):
+                if all(message in logs[start:] for message in messages):
                     return
                 if (process.poll() is not None or time.monotonic() >= deadline
                         or "PROBE_NATIVE_STATE_FAILED" in logs):
@@ -37,13 +37,12 @@ def run_session(server, root, phase, *markers):
 
         try:
             expect(*markers, "Server is now running")
-            if phase == "1":
-                process.stdin.write("plugin unload sculith-interop-connections\n")
+            # A previous command or startup line must not satisfy a later check.
+            for command, answer in (*commands, ("save-all flush", "Saved the game")):
+                start = len(read_log())
+                process.stdin.write(f"{command}\n")
                 process.stdin.flush()
-                expect("Plugin sculith-interop-connections unloaded successfully")
-            process.stdin.write("save-all flush\n")
-            process.stdin.flush()
-            expect("Saved the game")
+                expect(answer, start=start)
             if phase == "restore":
                 # The plugin has to reach the stop signal of the server, not its own copy.
                 process.stdin.write("interop_stop\n")
@@ -82,15 +81,36 @@ def main():
         }
         write_engine_settings(root / "server.properties", settings)
 
-        run_session(server, root, "1", "PROBE_NATIVE_WORLD_READY", "PROBE_NATIVE_STATE_SHARED")
+        name = "sculith-interop-connections"
+        active = [("plugin list", "Plugins (1)"), ("plugins", "Plugins (1)")]
+        unload = [
+            (f'plugin unload "{name}"', f"Plugin {name} unloaded successfully"),
+            ("plugin list", "Plugins (0)"),
+            ("plugins", "No plugins are loaded on the server."),
+        ]
+        run_session(server, root, "1", "PROBE_NATIVE_WORLD_READY", "PROBE_NATIVE_STATE_SHARED",
+                    commands=[*active, *unload])
         named_metadata = root / "world" / "interop-native-world" / "level.dat"
         assert named_metadata.is_file(), f"Missing native world metadata after save: {named_metadata}"
-        run_session(server, root, "restore", "PROBE_NATIVE_WORLD_RESTORED", "PROBE_NATIVE_STATE_SHARED")
+        shutil.copy2(plugin, root / plugin.name)
+        outside = "There is no plugin file with this name in the plugins folder"
+        run_session(server, root, "restore", "PROBE_NATIVE_WORLD_RESTORED", "PROBE_NATIVE_STATE_SHARED", commands=[
+            (f"plugin load {plugin.name}", f"Plugin {name} is already loaded"),
+            *unload,
+            (f'plugin load "../{plugin.name}"', outside),
+            (f'plugin load "{(root / plugin.name).as_posix()}"', outside),
+            (f'plugin load "{plugin.name}"', f"Plugin {name} loaded successfully"),
+            (f"plugin load {plugin.stem}", f"Plugin {name} is already loaded"),
+            *active,
+        ])
 
         # The server only learns from the loaded library that this plugin is turned off.
         settings[override, "enabled"] = "false"
         write_engine_settings(root / "server.properties", settings)
-        run_session(server, root, "disabled", 'Plugin "sculith-interop-connections" is disabled')
+        run_session(server, root, "disabled", f'Plugin "{name}" is disabled', commands=[
+            (f"plugin load {plugin.name}", "is disabled in configuration"),
+            ("plugin list", "Plugins (0)"),
+        ])
 
     print("NATIVE_WORLD_RESTART_PASS launches=3 clean_saves=3 primary_keep_inventory=false named_keep_inventory=true")
 

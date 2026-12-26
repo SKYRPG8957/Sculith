@@ -27,9 +27,8 @@ impl CommandExecutor for ListExecutor {
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
         let server_arc = context.server().clone();
         let plugins = server_arc.plugin_manager.active_plugins();
-        let loaded_plugins = server_arc.plugin_manager.loaded_plugins();
 
-        let mut message = TextComponent::text(format!("Plugins ({}):", loaded_plugins.len()))
+        let mut message = TextComponent::text(format!("Plugins ({}):", plugins.len()))
             .color_named(NamedColor::Gold)
             .add_child(TextComponent::text("\n"));
 
@@ -83,6 +82,19 @@ impl SuggestionProvider for UnloadedFiles {
             builder,
             manager.unloaded_plugin_files(Path::new(PLUGIN_DIR)),
         )
+    }
+}
+
+struct ActivePlugins;
+
+impl SuggestionProvider for ActivePlugins {
+    fn suggest(
+        &self,
+        context: &CommandContext,
+        builder: SuggestionsBuilder,
+    ) -> SuggestionProviderResult {
+        let plugins = context.server().plugin_manager.active_plugins();
+        suggest_tag_names(builder, plugins.into_iter().map(|plugin| plugin.name))
     }
 }
 
@@ -255,7 +267,9 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
             )
             .then(
                 literal("unload").then(
-                    argument("plugin", StringArgumentType::SingleWord).executes(UnloadExecutor),
+                    argument("plugin", StringArgumentType::QuotablePhrase)
+                        .suggests(ActivePlugins)
+                        .executes(UnloadExecutor),
                 ),
             )
             .then(
