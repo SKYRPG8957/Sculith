@@ -6949,6 +6949,18 @@ impl World {
         flags: BlockFlags,
         expected: Option<BlockStateId>,
     ) -> Option<BlockStateId> {
+        self.break_block_guarded(position, cause, flags, expected, || true)
+    }
+
+    /// Item actions may be invalidated by a nested block-break callback.
+    pub(crate) fn break_block_guarded(
+        self: &Arc<Self>,
+        position: &BlockPos,
+        cause: Option<&Arc<Player>>,
+        flags: BlockFlags,
+        expected: Option<BlockStateId>,
+        can_commit: impl FnOnce() -> bool,
+    ) -> Option<BlockStateId> {
         if let Some(player) = cause
             && self.is_in_spawn_protection(player, position)
         {
@@ -7015,6 +7027,9 @@ impl World {
             replacement: new_state_id,
             access,
         };
+        if !can_commit() {
+            return None;
+        }
         let broken_state_id = self.commit_block_removal(clicked, partner, cause, flags)?;
         if let Some((params, items, block_entity)) = drops {
             crate::block::publish_block_drops(

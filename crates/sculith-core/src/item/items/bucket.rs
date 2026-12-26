@@ -348,11 +348,12 @@ pub(crate) fn try_pickup_fluid_at(
         BuildAccess::Unrestricted
     };
     if block == &Block::POWDER_SNOW {
-        world.break_block_if_current(
+        world.break_block_guarded(
             &block_pos,
             user.map(|u| u.actor),
             BlockFlags::NOTIFY_ALL | BlockFlags::SKIP_DROPS,
             Some(state),
+            || user.is_none_or(|usage| usage.access(world, block_pos).is_some()),
         )?;
     } else {
         let waterlogged = block.is_waterlogged(state);
@@ -408,11 +409,12 @@ fn replace_from_bucket(
     let expected = if state.is_air() || state.is_liquid() {
         state.id
     } else {
-        world.break_block_if_current(
+        world.break_block_guarded(
             &pos,
             user.map(|u| u.actor),
             BlockFlags::NOTIFY_ALL,
             Some(state.id),
+            || user.is_none_or(|usage| usage.access(world, pos).is_some()),
         )?;
         if let Some(user) = user {
             access = user.access(world, pos)?;
@@ -864,7 +866,7 @@ impl ItemBehaviour for MilkBucketItem {
 mod tests {
     use super::*;
     use crate::{
-        plugin::{EventHandler, api::events::EventPriority},
+        plugin::{EventHandler, api::events::EventPriority, block::block_break::BlockBreakEvent},
         server::Server,
     };
     use futures::future::BoxFuture;
@@ -899,6 +901,90 @@ mod tests {
                     .set_stack_in_hand(Hand::Left, ItemStack::new(2, &Item::DIAMOND));
             })
         }
+    }
+
+    impl EventHandler<BlockBreakEvent> for SwapHand {
+        fn handle_blocking<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut BlockBreakEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                if let Some(player) = &event.player {
+                    let hand = if event.block == &Block::POWDER_SNOW {
+                        Hand::Left
+                    } else {
+                        Hand::Right
+                    };
+                    player
+                        .inventory
+                        .set_stack_in_hand(hand, ItemStack::new(3, &Item::EMERALD));
+                }
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn nested_break_callbacks_preserve_powder_snow_and_replaceable_plants()
+    -> std::io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
+        let (server, world, [bedrock, java], client) =
+            crate::net::bedrock::mixed_block_session(&directory).await;
+        server.plugin_manager.register::<BlockBreakEvent, _>(
+            Arc::new(SwapHand),
+            EventPriority::Normal,
+            true,
+        );
+        let support = BlockPos::new(10, 99, 8);
+        let target = support.up();
+        let set = |pos, block: &Block| {
+            world.set_block_state(&pos, block.default_state.id, BlockFlags::NOTIFY_ALL);
+        };
+        set(support, &Block::GRASS_BLOCK);
+        set(target, &Block::DANDELION);
+        bedrock
+            .inventory
+            .set_held_item(ItemStack::new(1, &Item::WATER_BUCKET));
+        let usage = BucketUse::new(&bedrock, Hand::Right);
+        assert!(
+            try_place_liquid(
+                &world,
+                &Item::WATER_BUCKET,
+                support,
+                BlockDirection::Up,
+                false,
+                Some(&usage),
+            )
+            .is_none()
+        );
+        assert!(
+            bedrock
+                .inventory
+                .held_item()
+                .are_equal(&ItemStack::new(3, &Item::EMERALD))
+        );
+        assert_eq!(world.get_block(&target), &Block::DANDELION);
+
+        set(target, &Block::POWDER_SNOW);
+        java.inventory
+            .set_stack_in_hand(Hand::Left, ItemStack::new(1, &Item::BUCKET));
+        let usage = BucketUse::new(&java, Hand::Left);
+        assert!(try_pickup_fluid_at(&world, target, Some(&usage)).is_none());
+        assert!(
+            java.inventory
+                .get_stack_in_hand(Hand::Left)
+                .are_equal(&ItemStack::new(3, &Item::EMERALD))
+        );
+        assert_eq!(world.get_block(&target), &Block::POWDER_SNOW);
+        world.players.store(Arc::default());
+        java.client
+            .java()
+            .ok_or_else(|| std::io::Error::other("Java client"))?
+            .close();
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
