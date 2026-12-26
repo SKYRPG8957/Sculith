@@ -81,6 +81,7 @@ jobs:
       - run: python3 -m unittest discover -s tests/interop -p test_movement_compare.py
       - run: python3 -m unittest discover -s tests/interop -p test_tick_costs.py
       - run: python3 -m unittest discover -s tests/interop -p test_mixed_series.py
+      - run: python3 -m unittest discover -s tests/interop -p test_tracking.py
       - name: Check shared Java and Bedrock arrow receipts on a temporary server
         timeout-minutes: 6
         run: |

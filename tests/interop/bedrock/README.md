@@ -159,6 +159,10 @@ barrier checks that returning items with available space creates no world drop.
 mob inside outgoing spawn and motion callbacks. It runs `--tracking-events`
 and `--tracking-data-events` in the client, checks packet cancellation and
 despawn, then requires a normal latency reply after removal completes.
+On failure, the harness reports the failing mode, client handshake milestones
+and server events since that connection's offer. The evidence directory keeps
+both client logs and `logs/nethernet.log`. Each mode runs once. The selected local ICE
+candidate is classified by loopback status. Send events record write attempts.
 
 Prepare a Java 26.3 flat world with grass at Y=-61. In the official Java server:
 

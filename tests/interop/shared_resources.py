@@ -417,6 +417,49 @@ def stop_server(server):
                 server.wait(timeout=10)
 
 
+def run_tracking_probe(root, probe, port, option, name):
+    journal = root / "logs/nethernet.log"
+    start = journal.stat().st_size if journal.is_file() else 0
+    path = root / f"{name}.log"
+    # Keep the last stage even if the outer deadline kills a blocked DoSpawn.
+    with path.open("w") as log:
+        try:
+            result = subprocess.run([str(probe), f"http://127.0.0.1:{port}", option],
+                                    stdout=log, stderr=subprocess.STDOUT, timeout=35)
+        except subprocess.TimeoutExpired:
+            failure = "process timeout after 35s"
+        else:
+            if result.returncode == 0:
+                return
+            failure = f"exit {result.returncode}"
+    lines = path.read_text(errors="replace").splitlines()
+    client = [line for line in lines if line.startswith("TRACK ")]
+    for line in lines:
+        if line.startswith("FAIL:"):
+            # A wrapped dial error can contain ICE addresses and connection IDs.
+            if line.startswith(("FAIL: dial:", "FAIL: spawn:", "FAIL: tracker callback failed to finish:")):
+                failure += " " + line.split(":", 2)[1].strip()
+                for cause in ("context deadline exceeded", "timeout", "EOF", "connection refused", "connection reset"):
+                    if cause in line:
+                        failure += ": " + cause
+                        break
+            else:
+                failure += " " + line
+    stages = []
+    if journal.is_file():
+        session = None
+        for line in journal.read_bytes()[start:].decode(errors="replace").splitlines():
+            fields = line.split()
+            if len(fields) < 3 or not fields[0].startswith("ms="):
+                continue
+            if fields[2] == "offer":
+                session = fields[1]
+            if fields[1] == session:
+                stages.append(fields[2])
+    server = " ".join(stages) or "no offer recorded"
+    raise AssertionError(f"{option} {failure} ({path.name})\n" + "\n".join(client) + f"\nNetherNet {server}")
+
+
 def check_particle_observer(server, log_path):
     expected = {
         ("PROBE_PARTICLES_QUEUED", "player=ParticleJava"): 1,
@@ -525,6 +568,8 @@ def main():
         changes[("plugins.overrides.sculith-wasm-audio-probe", "allow_unsigned")] = "true"
     if args.connections_plugin:
         changes[("plugins.overrides.sculith-interop-connections", "allow_unsigned")] = "true"
+    if args.tracking_events:
+        changes[("networking.bedrock.nethernet", "diagnostics")] = "true"
     write_engine_settings(root / "server.properties", changes)
     use_pigs = args.actor_picking or args.pick_events or args.tracking_events
     inventory = any((
@@ -725,14 +770,11 @@ def main():
                     server.stdin.write('summon minecraft:pig 1 -60 2 {NoAI:1b}\n')
                     server.stdin.flush()
                     time.sleep(.5)
-                result = subprocess.run([str(args.bedrock_probe.resolve()), f"http://127.0.0.1:{bedrock}", option],
-                                        capture_output=True, text=True, timeout=35)
-                (root / f"{name}.log").write_text(result.stdout + result.stderr)
-                assert result.returncode == 0, result.stdout + result.stderr
+                run_tracking_probe(root, args.bedrock_probe.resolve(), bedrock, option, name)
                 rows = [row for row in (root / "server.log").read_text().splitlines()
                         if "PROBE_TRACKING_REMOVE_" in row and f"player={name} " in row]
-                assert sum("PROBE_TRACKING_REMOVE_BEGIN" in row for row in rows) == 1, rows
-                assert sum("PROBE_TRACKING_REMOVE_END" in row and "removed=true" in row for row in rows) == 1, rows
+                assert sum("PROBE_TRACKING_REMOVE_BEGIN" in row for row in rows) == 1, (option, rows)
+                assert sum("PROBE_TRACKING_REMOVE_END" in row and "removed=true" in row for row in rows) == 1, (option, rows)
             report["tracking_events"] = "Rust outgoing spawn and motion callbacks remove their mobs and cancel packets without stalling tracking"
         if args.creative_inventory:
             try:

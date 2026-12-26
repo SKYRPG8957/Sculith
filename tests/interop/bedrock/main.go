@@ -114,7 +114,9 @@ func run() error {
 		}
 		d.PacketFunc = creativeItems.observe
 	}
-	if len(os.Args) == 3 && (os.Args[2] == "--tracking-events" || os.Args[2] == "--tracking-data-events") {
+	tracking := len(os.Args) == 3 && (os.Args[2] == "--tracking-events" || os.Args[2] == "--tracking-data-events")
+	if tracking {
+		d.PacketFunc = traceTrackingPacket
 		d.IdentityData.DisplayName = "TrackerNative"
 		if os.Args[2] == "--tracking-data-events" {
 			d.IdentityData.DisplayName = "TrackerDataNative"
@@ -161,12 +163,18 @@ func run() error {
 	if len(os.Args) == 3 && os.Args[2] == "--forms-check" {
 		d.IdentityData.DisplayName = "FormBedrock"
 	}
+	if tracking {
+		fmt.Fprintf(os.Stderr, "TRACK Bedrock=%d %s DialContext\n", protocol.CurrentProtocol, os.Args[2])
+	}
 	c, err := d.DialContext(ctx, "local-evaluation", os.Args[1])
 	if err != nil {
 		return fmt.Errorf("dial: %w", err)
 	}
 	defer c.Close()
 	c.SetReadDeadline(time.Now().Add(15 * time.Second))
+	if tracking {
+		fmt.Fprintln(os.Stderr, "TRACK DoSpawn")
+	}
 	if err = c.DoSpawn(); err != nil {
 		return fmt.Errorf("spawn: %w", err)
 	}
@@ -245,7 +253,8 @@ func run() error {
 	if len(os.Args) == 3 && (os.Args[2] == "--creative-deny" || os.Args[2] == "--creative-mutate") {
 		return checkCreativeEvents(c, &creativeItems, os.Args[2] == "--creative-mutate")
 	}
-	if len(os.Args) == 3 && (os.Args[2] == "--tracking-events" || os.Args[2] == "--tracking-data-events") {
+	if tracking {
+		fmt.Fprintln(os.Stderr, "TRACK callback")
 		return checkTrackingEvents(c, os.Args[2] == "--tracking-data-events")
 	}
 	if len(os.Args) == 3 && (os.Args[2] == "--creative-inventory-check" || os.Args[2] == "--survival-creative-check") {
