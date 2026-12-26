@@ -5912,7 +5912,7 @@ impl World {
         // A cancelled `ChunkSend` keeps the chunk pending -> the batch path fires it again,
         // and parks it for a later retry if cancelled there too.
         if java_client
-            .send_chunks(&[chunk])
+            .send_chunks_for_view(&[chunk], Some((self, epoch)))
             .await
             .sent
             .contains(&center_chunk)

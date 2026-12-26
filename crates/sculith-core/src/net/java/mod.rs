@@ -436,18 +436,44 @@ impl JavaClient {
 
     /// Queues the chunks and reports which were sent and why the others were not.
     pub async fn send_chunks(&self, chunks: &[SyncChunk]) -> ChunkSendOutcome {
-        let mut outcome = ChunkSendOutcome::default();
-        let player = self.player.load_full();
-        let Some(player) = player.as_ref() else {
-            return outcome;
-        };
-        let Some(server) = player.world().server.upgrade() else {
-            return outcome;
-        };
+        self.send_chunks_for_view(chunks, None).await
+    }
 
-        let valid_chunks = ChunkSend::filter(&server, &player.world(), chunks).await;
+    pub(crate) async fn send_chunks_for_view(
+        &self,
+        chunks: &[SyncChunk],
+        expected: Option<(&crate::world::World, u32)>,
+    ) -> ChunkSendOutcome {
+        let mut outcome = ChunkSendOutcome::default();
+        let session = self.player.load_full();
+        let Some(player) = session.as_ref() else {
+            return outcome;
+        };
+        let world = player.world();
+        let epoch = player.chunk_send_epoch.load(Ordering::Relaxed);
+        if expected
+            .is_some_and(|(origin, token)| token != epoch || !std::ptr::eq(world.as_ref(), origin))
+        {
+            return outcome;
+        }
+        let Some(server) = world.server.upgrade() else {
+            return outcome;
+        };
+        let target = self.version.load();
+        let stream = || {
+            !self.is_closed()
+                && self.version.load() == target
+                && matches!(self.connection_state.load(), ConnectionState::Play)
+                && Arc::ptr_eq(&session, &self.player.load_full())
+        };
+        let current = || {
+            stream()
+                && player.chunk_send_epoch.load(Ordering::Relaxed) == epoch
+                && Arc::ptr_eq(&world, &player.world())
+        };
+        let valid_chunks = ChunkSend::filter(&server, &world, chunks).await;
         outcome.record_cancelled(chunks, &valid_chunks);
-        if valid_chunks.is_empty() {
+        if valid_chunks.is_empty() || !current() {
             return outcome;
         }
         let valid_positions: Vec<_> = valid_chunks
@@ -456,7 +482,7 @@ impl JavaClient {
             .collect();
 
         let (tx, rx) = oneshot::channel();
-        let version = self.version.load().native_codec();
+        let version = target.native_codec();
         server.compute_pool.spawn(move || {
             let mut serialized = Vec::with_capacity(valid_chunks.len());
             for chunk in valid_chunks {
@@ -495,24 +521,36 @@ impl JavaClient {
             return outcome;
         }
 
-        self.send_packet(&CChunkBatchStart).await;
+        let batched = target >= JavaMinecraftVersion::V_1_20_2;
+        if batched {
+            let Ok(start) = self.serialize_packet(&CChunkBatchStart) else {
+                return outcome;
+            };
+            if !self.send_terrain_frame(player, start, current).await {
+                return outcome;
+            }
+        }
 
-        // One FIFO per connection: batch start/data/end stay in enqueue order.
+        // A plugin may have moved the viewer while observing the previous frame.
         for (pos, chunk_data) in serialized {
             let Some(chunk_data) = chunk_data else {
                 outcome.failed.push((pos, DeliveryFailure::Unencodable));
                 continue;
             };
-            if self.send_packet_now_data(chunk_data).await {
+            if self.send_terrain_frame(player, chunk_data, current).await {
                 outcome.sent.push(pos);
             } else {
                 outcome.failed.push((pos, DeliveryFailure::Deferred));
             }
         }
 
-        // Count only queued chunks -> a `PacketSentEvent` cancel drops one without closing.
-        self.send_packet(&CChunkBatchEnd::new(outcome.sent.len() as u16))
-            .await;
+        // Close an opened batch on the same stream even after a teleport.
+        if batched
+            && stream()
+            && let Ok(end) = self.serialize_packet(&CChunkBatchEnd::new(outcome.sent.len() as u16))
+        {
+            self.send_terrain_frame(player, end, stream).await;
+        }
         outcome
     }
 
@@ -525,14 +563,30 @@ impl JavaClient {
         self.try_enqueue_packet_data(packet_data);
     }
 
-    /// Outbound choke point of all enqueue/send paths. `None` when the packet must be dropped.
-    /// The returned extra packets must be queued right after the packet itself.
-    fn reserve_pending_bytes(
+    /// Check the view again after callbacks and serialize admission with a sender reset.
+    async fn send_terrain_frame(
         &self,
-        packet_data: Bytes,
-        observe: bool,
-    ) -> Option<(Bytes, usize, Vec<Bytes>)> {
-        self.reserve_prepared_bytes(self.prepare_outgoing_packet(packet_data, observe)?)
+        player: &Player,
+        data: Bytes,
+        current: impl Fn() -> bool,
+    ) -> bool {
+        if !current() {
+            return false;
+        }
+        let Some(prepared) = self.prepare_outgoing_packet(data, true) else {
+            return false;
+        };
+        let completion = {
+            let _sender = player
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if !current() {
+                return false;
+            }
+            self.queue_for_completion(prepared, OutgoingPacket::high_priority)
+        };
+        self.wait_for_writer(completion).await
     }
 
     /// Runs the packet callbacks and version translation before the caller locks game state.
@@ -935,19 +989,33 @@ impl JavaClient {
         packet: Bytes,
         make: fn(Bytes, oneshot::Sender<()>) -> OutgoingPacket,
     ) -> bool {
-        let Some((packet, packet_len, extras)) = self.reserve_pending_bytes(packet, true) else {
-            return false;
-        };
+        let completion = self
+            .prepare_outgoing_packet(packet, true)
+            .and_then(|prepared| self.queue_for_completion(prepared, make));
+        self.wait_for_writer(completion).await
+    }
 
-        let (completion_tx, completion_rx) = oneshot::channel();
-        if !self.queue_outgoing(make(packet, completion_tx), packet_len) {
-            return false;
+    fn queue_for_completion(
+        &self,
+        prepared: PreparedOutgoingPacket,
+        make: fn(Bytes, oneshot::Sender<()>) -> OutgoingPacket,
+    ) -> Option<oneshot::Receiver<()>> {
+        let (packet, packet_len, extras) = self.reserve_prepared_bytes(prepared)?;
+        let (tx, rx) = oneshot::channel();
+        if !self.queue_outgoing(make(packet, tx), packet_len) {
+            return None;
         }
         self.queue_extra_packets(extras);
+        Some(rx)
+    }
 
-        if completion_rx.await.is_err() && !self.close_token.is_cancelled() {
-            // The outgoing packet task dropped before confirming the write.
+    async fn wait_for_writer(&self, completion: Option<oneshot::Receiver<()>>) -> bool {
+        let Some(completion) = completion else {
+            return false;
+        };
+        if completion.await.is_err() {
             self.close();
+            return false;
         }
         true
     }
@@ -1681,6 +1749,110 @@ mod tests {
             }
         }
         frames
+    }
+
+    async fn center_chunk_frames(
+        observe: impl Fn(&Arc<Server>, &mut PacketSentEvent) + Send + Sync + 'static,
+        fail_writer: bool,
+    ) -> Result<(ChunkSendOutcome, Vec<Bytes>, bool), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let server = packet_test_server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (viewer, mut queue) = packet_test_viewer(&server, &world, 1)?;
+        let client = viewer.client.java().ok_or("missing Java client")?;
+        client.set_player(viewer.clone());
+        drop(packet_test_frames(&mut queue));
+        server.plugin_manager.register(
+            Arc::new(ObservePacket(observe)),
+            EventPriority::Normal,
+            true,
+        );
+        let chunks = [sculith_world::chunk::ChunkData::empty_sync(-1, 3)];
+        let delivery = client.send_chunks(&chunks);
+        tokio::pin!(delivery);
+        let mut frames = Vec::new();
+        let result = loop {
+            tokio::select! {
+                outcome = &mut delivery => break outcome,
+                message = queue.recv() => {
+                    let Some(OutgoingPacket::Data {data, completion}) = message else {
+                        return Err("missing individual Java frame".into());
+                    };
+                    let id = data.as_ref().get_var_int()?.0;
+                    if fail_writer && id == CChunkData::to_id(CURRENT_MC_VERSION) {
+                        drop(completion);
+                        continue;
+                    }
+                    frames.push(data);
+                    if let Some(outgoing::Completion::Framed(sent)) = completion {
+                        let _ = sent.send(());
+                    }
+                }
+            }
+        };
+        frames.extend(packet_test_frames(&mut queue));
+        let closed = client.is_closed();
+        client.clear_player();
+        server.shutdown().await;
+        Ok((result, frames, closed))
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelled_center_batch_start_suppresses_its_data_and_end()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (outcome, frames, closed) = center_chunk_frames(
+            |_, event| {
+                if event.packet_id == CChunkBatchStart::to_id(CURRENT_MC_VERSION) {
+                    event.cancelled = true;
+                }
+            },
+            false,
+        )
+        .await?;
+        assert!(outcome.sent.is_empty());
+        assert!(frames.is_empty());
+        assert!(!closed);
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn center_chunk_callback_can_invalidate_the_world_before_enqueue()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (outcome, frames, closed) = center_chunk_frames(
+            |_, event| {
+                if event.packet_id == CChunkData::to_id(CURRENT_MC_VERSION) {
+                    event
+                        .player
+                        .chunk_send_epoch
+                        .fetch_add(1, Ordering::Relaxed);
+                }
+            },
+            false,
+        )
+        .await?;
+        assert!(outcome.sent.is_empty());
+        assert_eq!(
+            frames,
+            [
+                JavaClient::serialize_packet_for_version(&CChunkBatchStart, CURRENT_MC_VERSION)?,
+                JavaClient::serialize_packet_for_version(
+                    &CChunkBatchEnd::new(0),
+                    CURRENT_MC_VERSION
+                )?,
+            ]
+        );
+        assert!(!closed);
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn failed_center_chunk_write_never_counts_as_delivery()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (outcome, frames, closed) = center_chunk_frames(|_, _| {}, true).await?;
+        assert!(closed);
+        assert!(outcome.sent.is_empty());
+        assert_eq!(frames.len(), 1);
+        Ok(())
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
