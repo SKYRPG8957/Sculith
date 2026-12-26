@@ -296,12 +296,37 @@ fn packet(client: &BedrockClient, tile: Tile, action: Action) -> io::Result<Byte
     }
 }
 
+fn replaces_tile(frame: &Bytes, tile: Tile, action: Action) -> bool {
+    use sculith_protocol::{codec::var_uint::VarUInt, packet::Packet, serial::PacketRead};
+
+    let mut data = frame.as_ref();
+    let Ok(id) = VarUInt::read(&mut data) else {
+        return false;
+    };
+    let actor = tile.actor();
+    match action {
+        Action::Add(_) => {
+            id.0 == CAddActor::PACKET_ID as u32
+                && VarLong::read(&mut data).is_ok_and(|key| key.0 == actor as i64)
+                && VarULong::read(&mut data).is_ok_and(|key| key.0 == actor)
+        }
+        Action::Move(_) => {
+            id.0 == CMoveActorAbsolute::PACKET_ID as u32
+                && VarULong::read(&mut data).is_ok_and(|key| key.0 == actor)
+        }
+        Action::Remove => {
+            id.0 == CRemoveActor::PACKET_ID as u32
+                && VarLong::read(&mut data).is_ok_and(|key| key.0 == actor as i64)
+        }
+    }
+}
+
 type Tiles = BTreeMap<Tile, Surface>;
 #[derive(Default)]
 struct Presented {
     client: Weak<BedrockClient>,
     epoch: u32,
-    tiles: Tiles,
+    tiles: BTreeMap<Tile, (u32, Surface)>,
     focus: Option<Grid>,
 }
 
@@ -327,8 +352,8 @@ impl Presented {
         }
         self.focus = Some(view.focus);
         let mut actions = Vec::new();
-        for (&k, &old) in &self.tiles {
-            if self.epoch != epoch || wanted.get(&k).is_none_or(|s| s.material != old.material) {
+        for (&k, &(shown_epoch, old)) in &self.tiles {
+            if shown_epoch != epoch || wanted.get(&k).is_none_or(|s| s.material != old.material) {
                 actions.push((k, Action::Remove));
             }
         }
@@ -336,9 +361,9 @@ impl Presented {
             match self
                 .tiles
                 .get(&k)
-                .filter(|old| self.epoch == epoch && old.material == s.material)
+                .filter(|(shown_epoch, old)| *shown_epoch == epoch && old.material == s.material)
             {
-                Some(old) if old.y == s.y => {}
+                Some((_, old)) if old.y == s.y => {}
                 Some(_) => actions.push((k, Action::Move(s.y))),
                 None => actions.push((k, Action::Add(s))),
             }
@@ -362,7 +387,10 @@ impl Presented {
                     }
                 },
             };
-            translated.push(client.translate_outgoing(buf.clone(), true));
+            let packets = client.translate_outgoing(buf.clone(), true);
+            let delivered =
+                packets.0.is_some() || packets.1.iter().any(|frame| replaces_tile(frame, k, a));
+            translated.push((k, a, delivered, packets));
         }
         let _guard = player
             .chunk_sender
@@ -371,17 +399,34 @@ impl Presented {
         if !current() {
             return;
         }
-        for (packet, extras) in translated {
-            let ok = match packet {
-                Some(p) => client.queue_translated_packet(p, extras),
-                None => client.queue_extra_packets(extras),
-            };
-            if !ok {
+        for (tile, action, delivered, packets) in translated {
+            // A rejected removal still owns its actor ID and one budget slot.
+            if matches!(action, Action::Add(_))
+                && (self.tiles.contains_key(&tile) || self.tiles.len() >= view.budget)
+            {
+                continue;
+            }
+            if !client.queue_play_translation(packets) {
                 return;
+            }
+            if !delivered {
+                continue;
+            }
+            match action {
+                Action::Remove => {
+                    self.tiles.remove(&tile);
+                }
+                Action::Move(y) => {
+                    if let Some((_, surface)) = self.tiles.get_mut(&tile) {
+                        surface.y = y;
+                    }
+                }
+                Action::Add(surface) => {
+                    self.tiles.insert(tile, (epoch, surface));
+                }
             }
         }
         self.epoch = epoch;
-        self.tiles.clone_from(wanted);
     }
 }
 
@@ -462,4 +507,100 @@ fn update(
     server.distant_terrain_cache.publish(published);
     terrain.retain(|w, _| active.contains(w));
     shown.retain(|_, state| state.client.upgrade().is_some_and(|c| !c.is_closed()));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugin::{BoxFuture, EventHandler, EventPriority, server::packet::PacketSentEvent};
+    use sculith_protocol::packet::Packet;
+    use sculith_world::cylindrical_chunk_iterator::Cylindrical;
+    use std::{num::NonZeroU8, sync::atomic::AtomicI32};
+
+    struct CancelOnce(AtomicI32);
+
+    impl EventHandler<PacketSentEvent> for CancelOnce {
+        fn handle_blocking<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut PacketSentEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                if self
+                    .0
+                    .compare_exchange(event.packet_id, -1, Ordering::Relaxed, Ordering::Relaxed)
+                    .is_ok()
+                {
+                    event.cancelled = true;
+                    event.extra_packets.push((1, Bytes::from_static(b"notice")));
+                }
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelled_tile_actions_keep_the_last_delivered_actor()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let (server, world, player, client) = super::super::play_input_session(&root).await;
+        client.set_player(player.clone());
+        let mut receiver = client
+            .outgoing_packet_queue_recv
+            .lock()
+            .await
+            .take()
+            .ok_or("missing queue")?;
+        let filter = Arc::new(CancelOnce(AtomicI32::new(CAddActor::PACKET_ID)));
+        server.plugin_manager.register::<PacketSentEvent, _>(
+            filter.clone(),
+            EventPriority::Normal,
+            true,
+        );
+        let radius = NonZeroU8::new(2).ok_or("invalid radius")?;
+        let published = Cylindrical::new(Vector2::new(0, 0), radius);
+        player.watched_section.store(published);
+        client.publish_chunk_view(client.begin_chunk_view());
+        let view = View::from_chunk_view(published, radius, 12);
+        let tile = Tile {
+            x: 160,
+            z: 0,
+            width: 16,
+        };
+        let mut state = Presented::default();
+        let mut show = |y| {
+            let epoch = player.chunk_send_epoch.load(Ordering::Relaxed);
+            state.sync(
+                &player,
+                &client,
+                epoch,
+                view,
+                &Tiles::from([(tile, Surface { y, material: 1 })]),
+                &mut HashMap::new(),
+            );
+            let mut frames = Vec::new();
+            while let Ok(packet) = receiver.try_recv() {
+                if let Some((id, _)) = super::super::split_raw_packet(&packet.data) {
+                    frames.push(i32::from(id));
+                }
+            }
+            frames
+        };
+        assert_eq!(show(40), [1]);
+        assert_eq!(show(41), [CAddActor::PACKET_ID]);
+        filter
+            .0
+            .store(CMoveActorAbsolute::PACKET_ID, Ordering::Relaxed);
+        assert_eq!(show(42), [1]);
+        assert_eq!(show(42), [CMoveActorAbsolute::PACKET_ID]);
+        filter.0.store(CRemoveActor::PACKET_ID, Ordering::Relaxed);
+        player.chunk_send_epoch.fetch_add(1, Ordering::Relaxed);
+        assert_eq!(show(42), [1]);
+        assert_eq!(show(42), [CRemoveActor::PACKET_ID, CAddActor::PACKET_ID]);
+        assert!(show(42).is_empty());
+        client.clear_player();
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
 }
