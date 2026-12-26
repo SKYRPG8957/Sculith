@@ -232,7 +232,7 @@ impl Context {
     /// - `name`: The name of the command to unregister.
     pub fn unregister_command(&self, name: &str) {
         self.edit_commands(|dispatcher| {
-            dispatcher.deactivate_command_from_source(&self.metadata.name, name)
+            dispatcher.deactivate_command_from_source(&self.metadata.name, name);
         });
     }
 

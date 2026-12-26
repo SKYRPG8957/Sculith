@@ -439,6 +439,22 @@ impl JavaClient {
         self.send_chunks_for_view(chunks, None).await
     }
 
+    fn encode_chunk_frame(
+        chunk: &sculith_world::chunk::ChunkData,
+        version: JavaMinecraftVersion,
+    ) -> Option<Bytes> {
+        let mut buf = Vec::with_capacity(32 * 1024);
+        if let Err(err) = buf.write_var_int(&VarInt(CChunkData::to_id(version))) {
+            error!("Failed to write chunk data id: {err:?}");
+            return None;
+        }
+        if let Err(err) = CChunkData(chunk).write_packet_data(&mut buf, &version) {
+            error!("Failed to write chunk data: {err:?}");
+            return None;
+        }
+        Some(Bytes::from(buf))
+    }
+
     pub(crate) async fn send_chunks_for_view(
         &self,
         chunks: &[SyncChunk],
@@ -487,18 +503,7 @@ impl JavaClient {
             let mut serialized = Vec::with_capacity(valid_chunks.len());
             for chunk in valid_chunks {
                 let pos = Vector2::new(chunk.x, chunk.z);
-                let mut buf = Vec::with_capacity(32 * 1024);
-                if let Err(err) = buf.write_var_int(&VarInt(CChunkData::to_id(version))) {
-                    error!("Failed to write chunk data id: {err:?}");
-                    serialized.push((pos, None));
-                    continue;
-                }
-                if let Err(err) = CChunkData(&chunk).write_packet_data(&mut buf, &version) {
-                    error!("Failed to write chunk data: {err:?}");
-                    serialized.push((pos, None));
-                    continue;
-                }
-                serialized.push((pos, Some(Bytes::from(buf))));
+                serialized.push((pos, Self::encode_chunk_frame(&chunk, version)));
             }
             let _ = tx.send(serialized);
         });

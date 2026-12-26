@@ -370,7 +370,7 @@ impl PluginManager {
             loaders.push(RegisteredLoader {
                 owner: source.map(|context| context.get_metadata().name.clone()),
                 loader,
-            })
+            });
         };
         self.retry_unloaded_files(server).await;
         true
