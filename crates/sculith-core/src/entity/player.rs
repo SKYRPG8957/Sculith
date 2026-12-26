@@ -4364,6 +4364,15 @@ impl Player {
         )
     }
 
+    /// Keep the local player's `StartGame` role consistent with later `UpdateAbilities` packets.
+    pub(crate) fn bedrock_permission_level(&self) -> PlayerPermissionLevel {
+        if self.permission_lvl.load() == PermissionLvl::Four {
+            PlayerPermissionLevel::Operator
+        } else {
+            PlayerPermissionLevel::Member
+        }
+    }
+
     /// Updates the current abilities the player has.
     pub fn send_abilities_update(&self) {
         let abilities = *self
@@ -4392,15 +4401,9 @@ impl Player {
                 }
             }
             ClientPlatform::Bedrock(bedrock) => {
-                let is_op = self.permission_lvl.load() == PermissionLvl::Four;
+                let player_perm = self.bedrock_permission_level();
+                let is_op = player_perm == PlayerPermissionLevel::Operator;
                 let is_spectator = self.gamemode.load() == GameMode::Spectator;
-
-                // 1. Permission Mapping
-                let player_perm = if is_op {
-                    PlayerPermissionLevel::Operator
-                } else {
-                    PlayerPermissionLevel::Member
-                };
                 let command_perm = if is_op {
                     CommandPermissionLevel::GameDirectors
                 } else {

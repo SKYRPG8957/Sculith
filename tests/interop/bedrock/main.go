@@ -59,7 +59,8 @@ func run() error {
 	reconnect := len(os.Args) == 3 && os.Args[2] == "--reconnect"
 	modelMode := len(os.Args) == 3 && (os.Args[2] == "--models-check" || os.Args[2] == "--model-snapshot" || os.Args[2] == "--model-unavailable")
 	d.IdentityData.DisplayName = "ForkProbe"
-	operatorCheck := len(os.Args) == 3 && (os.Args[2] == "--op-first" || os.Args[2] == "--op-rejoin" || os.Args[2] == "--op-restart")
+	operatorCheck := len(os.Args) == 3 && (os.Args[2] == "--op-first" || os.Args[2] == "--op-rejoin" ||
+		os.Args[2] == "--op-restart" || os.Args[2] == "--op-revoked")
 	if len(os.Args) == 3 {
 		switch os.Args[2] {
 		case "--winter-live":

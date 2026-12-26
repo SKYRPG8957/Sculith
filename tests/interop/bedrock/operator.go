@@ -129,6 +129,16 @@ func commandCatalog(p *packet.AvailableCommands) (string, error) {
 func observeOperator(c *minecraft.Conn, phase string) error {
 	first := phase == "--op-first"
 	restart := phase == "--op-restart"
+	revoked := phase == "--op-revoked"
+	want := byte(packet.PermissionLevelOperator)
+	if first || revoked {
+		want = packet.PermissionLevelMember
+	}
+	// A later UpdateAbilities packet can mask an incorrect StartGame value.
+	if got := c.GameData().PlayerPermissions; got != want {
+		return fmt.Errorf("%s StartGame permissions=%d, want %d", phase, got, want)
+	}
+	fmt.Printf("OP_START protocol=%d phase=%s permission=%d\n", protocol.CurrentProtocol, phase, want)
 	c.SetReadDeadline(time.Now().Add(35 * time.Second))
 	if err := c.WritePacket(&packet.ServerBoundLoadingScreen{Type: packet.LoadingScreenTypeEnd}); err != nil {
 		return err
@@ -138,8 +148,8 @@ func observeOperator(c *minecraft.Conn, phase string) error {
 	}
 	forms := 0
 	var lastForm uint32
-	member := c.GameData().PlayerPermissions == 1
-	var requested, operator, commands, sent, creative bool
+	member := want == packet.PermissionLevelMember
+	var requested, operator, commands, catalog, sent, creative bool
 	for {
 		incoming, err := c.ReadPacket()
 		if err != nil {
@@ -177,6 +187,9 @@ func observeOperator(c *minecraft.Conn, phase string) error {
 				flags := uint32(protocol.AbilityOperatorCommands | protocol.AbilityTeleport)
 				operator = data.PlayerPermissions == 2 && data.CommandPermissions == 1 && layer.Values&flags == flags
 				member = data.PlayerPermissions == 1 && data.CommandPermissions == 0 && layer.Values&flags == 0
+				if revoked && operator {
+					return fmt.Errorf("operator abilities returned after deop")
+				}
 				if !operator && !member {
 					return fmt.Errorf("unexpected player/command permissions %d/%d with flags %x",
 						data.PlayerPermissions, data.CommandPermissions, layer.Values)
@@ -190,6 +203,10 @@ func observeOperator(c *minecraft.Conn, phase string) error {
 					commands = true
 				}
 			}
+			if revoked && commands {
+				return fmt.Errorf("gamemode still advertised after deop")
+			}
+			catalog = true
 			digest, err := commandCatalog(p)
 			if err != nil {
 				return err
@@ -214,6 +231,16 @@ func observeOperator(c *minecraft.Conn, phase string) error {
 			}
 			fmt.Printf("OP_CATALOG commands=%d gamemode=%t signature=%s\n", len(p.Commands), commands, digest)
 		case *packet.SetPlayerGameType:
+			if revoked {
+				if p.GameType == 1 {
+					return fmt.Errorf("creative mode granted after deop")
+				}
+				if p.GameType == 2 && sent && member {
+					fmt.Printf("OP_CONNECTED protocol=%d phase=%s forms=%d operator=%t\n", protocol.CurrentProtocol, phase, forms, operator)
+					return nil
+				}
+				continue
+			}
 			if p.GameType == 1 && sent && !creative {
 				creative = true
 				fmt.Println("OP_COMMAND_APPLIED")
@@ -229,7 +256,8 @@ func observeOperator(c *minecraft.Conn, phase string) error {
 			requested = true
 			fmt.Println("OP_READY_FOR_GRANT")
 		}
-		if (!first || requested) && operator && commands && !sent {
+		canTest := (!first || requested) && operator && commands
+		if !sent && (canTest || (revoked && member && catalog)) {
 			sent = true
 			if err := c.WritePacket(&packet.CommandRequest{
 				CommandLine:   "/gamemode creative",
@@ -239,6 +267,9 @@ func observeOperator(c *minecraft.Conn, phase string) error {
 			}
 			if err := c.Flush(); err != nil {
 				return err
+			}
+			if revoked {
+				fmt.Println("OP_MEMBER_COMMAND_SENT")
 			}
 		}
 	}

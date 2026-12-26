@@ -4327,8 +4327,7 @@ impl World {
             },
             bonus_chest: false,
             has_start_with_map_enabled: false,
-            // TODO Bedrock permission level are different
-            permission_level: 2,
+            permission_level: player.bedrock_permission_level() as u8,
             server_simulation_distance: server
                 .advanced_config
                 .networking
