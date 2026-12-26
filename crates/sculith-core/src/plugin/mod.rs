@@ -776,7 +776,9 @@ impl PluginManager {
                     // Handle initialization failure
                     let error_msg = format!("Initialization failed: {e}");
                     self_ref_clone.unregister_plugin(&context).await;
-                    let _ = instance.on_unload(context).await;
+                    if let Err(reason) = instance.on_unload(context).await {
+                        warn!("Cleanup for {plugin_name} after failed initialization also failed ({reason})");
+                    }
                     // Its code is gone once the loader data is unloaded.
                     drop(instance);
 
@@ -1440,9 +1442,13 @@ impl PluginManager {
 
         *last_server = Some(Arc::clone(&context.server));
         self.unregister_plugin(&context).await;
-        if let Some(instance) = instance {
-            instance.on_unload(context.clone()).await.ok();
-        }
+        // A failed shutdown hook may mean that plugin data was not saved.
+        // Finish releasing the library and name before reporting the failure.
+        let hook_error = if let Some(instance) = instance {
+            instance.on_unload(context.clone()).await.err()
+        } else {
+            None
+        };
 
         let mut result = Ok(());
         if loader.can_unload() {
@@ -1463,7 +1469,14 @@ impl PluginManager {
 
         // Remove from plugin states
         self.plugin_states.write().await.remove(name);
-
+        if let Some(message) = hook_error {
+            let detail = format!("Plugin {name} stopped, but on_unload failed ({message})");
+            let message = match result {
+                Ok(()) => detail,
+                Err(error) => format!("{detail} and the loader failed ({error})"),
+            };
+            return Err(LoaderError::RuntimeError(message).into());
+        }
         Ok(result?)
     }
 
@@ -1987,6 +2000,7 @@ mod tests {
         /// Keeps the hooks of the plugins from returning while a test holds it.
         gate: Mutex<()>,
         load_fails: AtomicBool,
+        unload_fails: AtomicBool,
         outlived_library: AtomicBool,
     }
 
@@ -2041,6 +2055,9 @@ mod tests {
         fn on_unload(&self, _context: Arc<Context>) -> PluginFuture<'_, Result<(), String>> {
             Box::pin(async move {
                 let _open = self.state.gate.lock().await;
+                if self.state.unload_fails.load(Relaxed) {
+                    return Err("save failed".into());
+                }
                 Ok(())
             })
         }
@@ -2528,6 +2545,29 @@ mod tests {
         assert_eq!(order, ["format", "chat"]);
         assert_eq!(blocked.len(), 4);
         assert!(blocked.iter().any(|s| s.contains("old-native-api")));
+    }
+
+    #[tokio::test]
+    async fn shutdown_hook_errors_reach_the_operator_after_cleanup()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for can_unload in [false, true] {
+            let plugins = FakePlugins::new(can_unload).await?;
+            let manager = &plugins.server.plugin_manager;
+            plugins.load("example.fake").await?;
+            plugins.state.unload_fails.store(true, Relaxed);
+            assert!(matches!(
+                manager.unload_plugin("example").await,
+                Err(ManagerError::LoaderError(LoaderError::RuntimeError(message)))
+                    if message.contains("save failed")
+            ));
+            assert!(!manager.is_plugin_active("example"));
+            plugins.state.unload_fails.store(false, Relaxed);
+            plugins.load("example.fake").await?;
+            manager.unload_plugin("example").await?;
+            assert!(!plugins.state.outlived_library.load(Relaxed));
+            plugins.server.shutdown().await;
+        }
+        Ok(())
     }
 
     #[tokio::test]
