@@ -191,11 +191,90 @@ impl<S: CommandSource> Tree<S> {
         node
     }
 
-    /// Stop routing new commands to this root. Keep the node itself so existing
-    /// redirections retain valid IDs. A later registration must not merge into it.
+    /// Stop routing to this root. Call `prune_detached` after the batch, before
+    /// publishing this dispatcher or registering any replacement commands.
     pub(super) fn detach_command(&mut self, name: &str) {
         self[ROOT_NODE_ID].children_mut_ref().remove(name);
         self.command_node_mappings.remove(name);
+    }
+
+    /// Child links own nodes. Redirects are dependencies and must never keep a
+    /// removed subtree alive, even through a cycle or a chain of aliases.
+    fn routed_nodes(&self) -> Vec<bool> {
+        let mut routed = vec![false; self.nodes.len()];
+        let mut incoming = FxHashMap::<NodeId, Vec<NodeId>>::default();
+        let mut visit = vec![ROOT_NODE_ID];
+        let mut invalid = Vec::new();
+        while let Some(id) = visit.pop() {
+            if std::mem::replace(&mut routed[id.0.get() - 1], true) {
+                continue;
+            }
+            let node = &self[id];
+            visit.extend(node.children_ref().values().copied());
+            if let Some(redirect) = node.redirect() {
+                if let Some(target) = self.resolve(redirect) {
+                    incoming.entry(target).or_default().push(id);
+                } else if matches!(redirect, Redirection::Local(_)) {
+                    // An out-of-range index must not bind to a future registration.
+                    invalid.push(id);
+                }
+            }
+        }
+
+        for (target, dependents) in &incoming {
+            if !routed[target.0.get() - 1] {
+                invalid.extend(dependents.iter().copied());
+            }
+        }
+        while let Some(id) = invalid.pop() {
+            if std::mem::take(&mut routed[id.0.get() - 1]) {
+                invalid.extend(self[id].children_ref().values().copied());
+                if let Some(dependents) = incoming.remove(&id) {
+                    invalid.extend(dependents);
+                }
+            }
+        }
+        routed
+    }
+
+    /// Drop unreachable callbacks and rebuild all local links in this snapshot.
+    /// Readers of an older dispatcher keep their own tree and local IDs.
+    pub(super) fn prune_detached(&mut self) {
+        let mut next: usize = 0;
+        let positions: Vec<_> = self
+            .routed_nodes()
+            .into_iter()
+            .map(|keep| {
+                if !keep {
+                    return None;
+                }
+                next += 1;
+                NonZero::new(next)
+            })
+            .collect();
+        let remap = |id: &mut NonZero<usize>| {
+            let Some(new) = positions[id.get() - 1] else {
+                return false;
+            };
+            *id = new;
+            true
+        };
+
+        let mut old_positions = positions.iter();
+        self.nodes.retain_mut(|node| {
+            if !matches!(old_positions.next(), Some(Some(_))) {
+                return false;
+            }
+            node.children_mut_ref()
+                .retain(|_, child| remap(&mut child.0));
+            if let Some(Redirection::Local(target)) = node.redirect_mut_ref() {
+                remap(&mut target.0);
+            }
+            true
+        });
+        self.ids_map.retain(|_, target| remap(&mut target.0));
+        self.command_node_mappings
+            .retain(|_, target| remap(&mut target.0));
     }
 
     /// Adds a child to a given node.
@@ -415,7 +494,7 @@ impl<S: CommandSource> Tree<S> {
         match redirect {
             Redirection::Root => Some(ROOT_NODE_ID),
             Redirection::Global(id) => self.ids_map.get(&id).copied(),
-            Redirection::Local(id) => (id.0 < self.size_nonzero()).then_some(id),
+            Redirection::Local(id) => (id.0 <= self.size_nonzero()).then_some(id),
         }
     }
 

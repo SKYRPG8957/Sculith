@@ -142,6 +142,7 @@ impl<S: CommandSource> CommandDispatcher<S> {
     /// Makes a plugin command and its aliases unavailable until registration.
     pub fn deactivate_plugin_command_and_aliases(&mut self, name: &str) {
         self.deactivate_root_and_aliases(&self.primary_command_name(name));
+        self.tree.prune_detached();
     }
 
     /// Remove only a registration held by the calling plugin, including when
@@ -155,6 +156,7 @@ impl<S: CommandSource> CommandDispatcher<S> {
                 .is_some_and(|id| self.tree[id].meta.source.as_deref() == Some(source))
             {
                 self.deactivate_root_and_aliases(key);
+                self.tree.prune_detached();
                 return;
             }
         }
@@ -179,8 +181,11 @@ impl<S: CommandSource> CommandDispatcher<S> {
             })
             .collect::<Vec<_>>();
 
-        for primary_name in primary_names {
-            self.deactivate_root_and_aliases(&primary_name);
+        if !primary_names.is_empty() {
+            for primary_name in primary_names {
+                self.deactivate_root_and_aliases(&primary_name);
+            }
+            self.tree.prune_detached();
         }
     }
 
@@ -315,9 +320,8 @@ impl<S: CommandSource> CommandDispatcher<S> {
     /// Registers a command which can then be dispatched.
     /// Returns the local ID of the node attached to the tree.
     ///
-    /// Note that, at least for now with this system, there is no way to
-    /// unregister a command. This is due to redirection to
-    /// potentially unregistered (freed) nodes.
+    /// Local IDs belong to this tree and may move on plugin deactivation.
+    /// Resolve the command again by name or global ID after such an edit.
     pub fn register(&mut self, command_node: impl Into<CommandDetachedNode<S>>) -> CommandNodeId {
         let mut node = command_node.into();
         let name = Self::normalize_command_name(&node.meta.literal);
@@ -367,9 +371,8 @@ impl<S: CommandSource> CommandDispatcher<S> {
     /// Behind the scenes, `redirect` and `executes_arc` calls are made
     /// for each provided alias. This method is for convenience.
     ///
-    /// Note that, at least for now with this system, there is no way to
-    /// unregister a command. This is due to redirection to
-    /// potentially unregistered (freed) nodes.
+    /// Local IDs belong to this tree and may move on plugin deactivation.
+    /// Resolve the command again by name or global ID after such an edit.
     pub fn register_with_aliases<Str: AsRef<str>>(
         &mut self,
         command_node: impl Into<CommandDetachedNode<S>>,
@@ -1365,6 +1368,92 @@ mod test {
         assert_eq!(dispatcher.execute_input("town new", &user), Ok(1));
         dispatcher.deactivate_commands_from_source("second");
         assert!(dispatcher.execute_input("hub new", &user).is_err());
+    }
+
+    #[test]
+    fn fifty_reload_cycles_release_obsolete_commands_and_callbacks() {
+        let mut dispatcher = CommandDispatcher::new();
+        let user = DummySource::dummy();
+        let run: fn(&CommandContext) -> CommandExecutorResult = |_| Ok(1);
+        let initial_size = dispatcher.tree.len();
+
+        for round in 0..50 {
+            let callback = Arc::new(run);
+            let retired = Arc::downgrade(&callback);
+            let command = dispatcher.register_with_aliases(
+                CommandArgumentBuilder::new("town", "")
+                    .with_source("town-plugin")
+                    .executes_arc(callback.clone())
+                    .then(LiteralArgumentBuilder::new("run").executes_arc(callback)),
+                &["hub"],
+            );
+            let target = Redirection::Global(dispatcher.tree[command].owned.global_id);
+            let snapshot = dispatcher.clone();
+            assert_eq!(dispatcher.execute_input("hub run", &user), Ok(1));
+
+            match round % 3 {
+                0 => dispatcher.deactivate_commands_from_source("town-plugin"),
+                1 => dispatcher.deactivate_command_from_source("town-plugin", "hub"),
+                _ => dispatcher.deactivate_plugin_command_and_aliases("town"),
+            }
+            assert_eq!(dispatcher.tree.len(), initial_size);
+            assert_eq!(dispatcher.tree.resolve(target), None);
+            assert!(!dispatcher.has_command("town"));
+            assert!(!dispatcher.has_command("hub"));
+            assert_eq!(snapshot.execute_input("hub run", &user), Ok(1));
+            drop(snapshot);
+            assert!(retired.upgrade().is_none());
+        }
+    }
+
+    #[test]
+    fn unloading_prunes_dangling_chains_but_keeps_other_redirects() {
+        let mut dispatcher = CommandDispatcher::new();
+        let user = DummySource::dummy();
+        let run: fn(&CommandContext) -> CommandExecutorResult = |_| Ok(1);
+        let retiring = dispatcher.register(
+            CommandArgumentBuilder::new("retire", "")
+                .with_source("old")
+                .then(LiteralArgumentBuilder::new("run").executes(run)),
+        );
+        let local = Redirection::Local(retiring.into());
+        assert_eq!(dispatcher.tree.resolve(local), Some(retiring.into()));
+        let old = Redirection::Global(dispatcher.tree[retiring].owned.global_id);
+        let retained = dispatcher.register_with_aliases(
+            CommandArgumentBuilder::new("stay", "")
+                .with_source("other")
+                .then(LiteralArgumentBuilder::new("run").executes(run)),
+            &["alias"],
+        );
+        let live = Redirection::Global(dispatcher.tree[retained].owned.global_id);
+        dispatcher.register(CommandArgumentBuilder::new("stable", "").redirect(live));
+        let bridge = dispatcher.register(
+            CommandArgumentBuilder::new("bridge", "")
+                .then(LiteralArgumentBuilder::new("old").redirect(old))
+                .then(
+                    LiteralArgumentBuilder::new("live")
+                        .redirect(Redirection::Local(retained.into())),
+                ),
+        );
+        let nested = dispatcher.tree[bridge].children["old"];
+        dispatcher.register(
+            CommandArgumentBuilder::new("cascade", "").redirect(Redirection::Local(nested)),
+        );
+        assert_eq!(dispatcher.execute_input("bridge old run", &user), Ok(1));
+
+        dispatcher.deactivate_commands_from_source("old");
+        assert_eq!(dispatcher.tree.resolve(old), None);
+        assert!(!dispatcher.has_command("cascade"));
+        assert!(dispatcher.execute_input("bridge old run", &user).is_err());
+        for input in ["stay run", "alias run", "stable run", "bridge live run"] {
+            assert_eq!(dispatcher.execute_input(input, &user), Ok(1), "{input}");
+        }
+        dispatcher.register(
+            CommandArgumentBuilder::new("retire", "")
+                .then(LiteralArgumentBuilder::new("run").executes(run)),
+        );
+        assert!(dispatcher.execute_input("bridge old run", &user).is_err());
+        assert!(!dispatcher.has_command("cascade"));
     }
 
     #[test]
