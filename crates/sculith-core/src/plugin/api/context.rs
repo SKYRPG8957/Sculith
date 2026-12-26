@@ -123,12 +123,7 @@ impl Context {
     ) {
         let name = name.into();
         let mut services = self.plugin_manager.services.write().await;
-        if self
-            .permission_nodes
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_none()
-        {
+        if self.is_closing() {
             return;
         }
         let previous = services.insert(
@@ -183,30 +178,7 @@ impl Context {
         node: impl Into<crate::command::node::detached::CommandDetachedNode>,
         permission: P,
     ) {
-        let permission = permission.into();
-
-        let full_permission_node = if permission.contains(':') {
-            permission
-        } else {
-            format!("{}:{permission}", self.metadata.name)
-        };
-
-        let mut node = node.into();
-        node.meta.source = Some(self.metadata.name.clone());
-        node.owned
-            .requirements
-            .0
-            .push(crate::command::node::Requirement(Arc::new(move |source| {
-                source.has_permission(&full_permission_node)
-            })));
-
-        self.server.command_dispatcher.rcu(|dispatcher| {
-            let mut new_dispatcher = (**dispatcher).clone();
-            new_dispatcher.register(node.clone());
-            Arc::new(new_dispatcher)
-        });
-
-        self.reload_commands_for_everyone();
+        self.register_command_with_aliases(node, &[], permission);
     }
 
     /// Registers a new command with aliases to the server with a specified permission level.
@@ -233,13 +205,9 @@ impl Context {
                 source.has_permission(&full_permission_node)
             })));
 
-        self.server.command_dispatcher.rcu(|dispatcher| {
-            let mut new_dispatcher = (**dispatcher).clone();
-            new_dispatcher.register_with_aliases(node.clone(), aliases);
-            Arc::new(new_dispatcher)
+        self.edit_commands(|dispatcher| {
+            dispatcher.register_with_aliases(node.clone(), aliases);
         });
-
-        self.reload_commands_for_everyone();
     }
 
     /// Unregisters a command from the server.
@@ -247,13 +215,22 @@ impl Context {
     /// # Arguments
     /// - `name`: The name of the command to unregister.
     pub fn unregister_command(&self, name: &str) {
-        self.server.command_dispatcher.rcu(|dispatcher| {
-            let mut new_dispatcher = (**dispatcher).clone();
-            new_dispatcher.deactivate_plugin_command_and_aliases(name);
-            Arc::new(new_dispatcher)
-        });
+        self.edit_commands(|dispatcher| dispatcher.deactivate_plugin_command_and_aliases(name));
+    }
 
-        self.reload_commands_for_everyone();
+    fn edit_commands(&self, mut edit: impl FnMut(&mut crate::command::CommandDispatcher)) {
+        self.server.command_dispatcher.rcu(|current| {
+            // Cleanup replaces the dispatcher, so a racing writer retries here.
+            if self.is_closing() {
+                return Arc::clone(current);
+            }
+            let mut dispatcher = (**current).clone();
+            edit(&mut dispatcher);
+            Arc::new(dispatcher)
+        });
+        if !self.is_closing() {
+            self.reload_commands_for_everyone();
+        }
     }
 
     pub(crate) fn unregister_commands(&self) {
@@ -308,6 +285,13 @@ impl Context {
         self.permission_manager.register_permission(permission)?;
         nodes.push(node);
         Ok(())
+    }
+
+    pub(in crate::plugin) fn is_closing(&self) -> bool {
+        self.permission_nodes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_none()
     }
 
     pub(crate) fn unregister_permissions(&self) {
@@ -368,6 +352,9 @@ impl Context {
         });
 
         self.handlers.rcu(|handlers| {
+            if self.is_closing() {
+                return Arc::clone(handlers);
+            }
             let mut new_handlers = (**handlers).clone();
             new_handlers
                 .entry(E::get_name_static())
@@ -401,9 +388,15 @@ impl Context {
         &self,
         loader: Arc<dyn crate::plugin::loader::PluginLoader>,
     ) -> bool {
-        let before_count = self.plugin_manager.loaded_plugins().len();
-        self.plugin_manager.add_loader(&self.server, loader).await;
-        let after_count = self.plugin_manager.loaded_plugins().len();
+        let before_count = self.plugin_manager.active_plugins().len();
+        if !self
+            .plugin_manager
+            .add_loader_for(&self.server, Some(self), loader)
+            .await
+        {
+            return false;
+        }
+        let after_count = self.plugin_manager.active_plugins().len();
 
         // Return true if any new plugins were loaded
         after_count > before_count

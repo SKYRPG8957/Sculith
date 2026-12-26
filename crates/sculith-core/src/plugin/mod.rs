@@ -186,6 +186,11 @@ pub enum PluginState {
     Failed(String),
 }
 
+struct RegisteredLoader {
+    owner: Option<String>,
+    loader: Arc<dyn PluginLoader>,
+}
+
 struct PluginService {
     owner: String,
     value: Arc<dyn Payload>,
@@ -195,7 +200,7 @@ struct PluginService {
 #[repr(C)]
 pub struct PluginManager {
     plugins: SyncRwLock<Vec<LoadedPlugin>>,
-    loaders: RwLock<Vec<Arc<dyn PluginLoader>>>,
+    loaders: RwLock<Vec<RegisteredLoader>>,
     pub handlers: Arc<ArcCell<HandlerMap>>,
     pub java_versions: Arc<JavaVersions>,
     pub bedrock_versions: Arc<BedrockVersions>,
@@ -279,7 +284,15 @@ impl PluginManager {
         loaders.extend(extra_loaders);
         Self {
             plugins: SyncRwLock::new(Vec::new()),
-            loaders: RwLock::new(loaders),
+            loaders: RwLock::new(
+                loaders
+                    .into_iter()
+                    .map(|loader| RegisteredLoader {
+                        owner: None,
+                        loader,
+                    })
+                    .collect(),
+            ),
             handlers: Arc::new(ArcCell::from_pointee(HashMap::new())),
             java_versions: Arc::new(JavaVersions::new()),
             bedrock_versions: Arc::new(BedrockVersions::new()),
@@ -340,10 +353,27 @@ impl PluginManager {
 
     /// Add a new plugin loader implementation
     pub async fn add_loader(self: &Arc<Self>, server: &Arc<Server>, loader: Arc<dyn PluginLoader>) {
-        self.loaders.write().await.push(loader);
+        self.add_loader_for(server, None, loader).await;
+    }
 
-        // Try to load previously unloaded files with the new loader
+    async fn add_loader_for(
+        self: &Arc<Self>,
+        server: &Arc<Server>,
+        source: Option<&Context>,
+        loader: Arc<dyn PluginLoader>,
+    ) -> bool {
+        {
+            let mut loaders = self.loaders.write().await;
+            if source.is_some_and(Context::is_closing) {
+                return false;
+            }
+            loaders.push(RegisteredLoader {
+                owner: source.map(|context| context.get_metadata().name.clone()),
+                loader,
+            });
+        }
         self.retry_unloaded_files(server).await;
+        true
     }
 
     /// Start watching the plugins directory for changes
@@ -468,8 +498,8 @@ impl PluginManager {
     /// Lets every loader run its per-tick work.
     pub fn tick_loaders(&self, server: &Arc<Server>) {
         if let Ok(loaders) = self.loaders.try_read() {
-            for loader in loaders.iter() {
-                loader.on_tick(server);
+            for entry in loaders.iter() {
+                entry.loader.on_tick(server);
             }
         }
     }
@@ -477,7 +507,12 @@ impl PluginManager {
     /// Get a clone of the loaders for context use
     #[must_use]
     pub async fn get_loaders(&self) -> Vec<Arc<dyn PluginLoader>> {
-        self.loaders.read().await.clone()
+        self.loaders
+            .read()
+            .await
+            .iter()
+            .map(|entry| Arc::clone(&entry.loader))
+            .collect()
     }
 
     /// Helper for topological sort of plugins based on dependencies
@@ -789,7 +824,7 @@ impl PluginManager {
         let mut cache = cache::PermissionCache::load(&cache_path).await;
 
         let mut prepared_plugins = Vec::new();
-        let loaders = self.loaders.read().await.clone();
+        let loaders = self.get_loaders().await;
 
         for path in Self::plugin_files(path)? {
             // Find a loader that can handle this file
@@ -1034,7 +1069,7 @@ impl PluginManager {
             )));
         }
 
-        let loaders = self.loaders.read().await.clone();
+        let loaders = self.get_loaders().await;
         for loader in &loaders {
             if loader.can_load(path) {
                 let candidate = self.open_plugin(loader, path).await?;
@@ -1130,7 +1165,7 @@ impl PluginManager {
         directory: &Path,
         name: &str,
     ) -> Result<(PathBuf, PluginMetadata), ManagerError> {
-        let loaders = self.loaders.read().await.clone();
+        let loaders = self.get_loaders().await;
         let directory = directory.to_owned();
         let name = name.to_owned();
         let result = async {
@@ -1195,7 +1230,7 @@ impl PluginManager {
         Self::plugin_files(directory)
             .unwrap_or_default()
             .into_iter()
-            .filter(|file| loaders.iter().any(|loader| loader.can_load(file)))
+            .filter(|file| loaders.iter().any(|entry| entry.loader.can_load(file)))
             .filter(|file| self.active_plugin_at(file).is_none())
             .filter_map(|file| file.file_name()?.to_str().map(str::to_owned))
             .collect()
@@ -1364,6 +1399,15 @@ impl PluginManager {
     async fn unregister_plugin(&self, context: &Context) {
         let name = &context.get_metadata().name;
         context.unregister_permissions();
+        // Only registrations provided by this instance disappear. Host loaders
+        // and loader handles used to unload an existing child remain valid.
+        let loaders: Vec<_> = self
+            .loaders
+            .write()
+            .await
+            .extract_if(.., |r| r.owner.as_ref() == Some(name))
+            .collect();
+        drop(loaders);
         // A later provider can replace a service under the same public name.
         // Drop the old payloads only after releasing the registry lock.
         let removed: Vec<_> = self
@@ -2210,6 +2254,72 @@ mod tests {
             Ok::<_, Box<dyn std::error::Error>>(())
         })
         .await??;
+        plugins.server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn late_callbacks_cannot_restore_unloaded_registrations()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::command::argument_builder::command;
+        let plugins = FakePlugins::new(true).await?;
+        let manager = &plugins.server.plugin_manager;
+        let installed = manager.get_loaders().await.len();
+        plugins.load("example.fake").await?;
+        let old = manager
+            .plugins
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .find(|p| p.metadata.name == "example")
+            .map(|p| Arc::clone(&p.context))
+            .ok_or("missing context")?;
+        let loader = || {
+            Arc::new(FakeLoader {
+                can_unload: true,
+                state: Arc::clone(&plugins.state),
+            })
+        };
+        old.register_plugin_loader(loader()).await;
+        assert_eq!(manager.get_loaders().await.len(), installed + 1);
+        old.register_command_with_aliases(command("town", ""), &["village".to_owned()], "play");
+        assert!(!plugins.server.command_dispatcher.load().is_disabled("town"));
+        manager.unload_plugin("example").await?;
+        assert_eq!(manager.get_loaders().await.len(), installed);
+        old.register_event(
+            Arc::new(CommandEdit {
+                marker: 'x',
+                cancelled: None,
+            }),
+            EventPriority::Normal,
+            true,
+        );
+        old.register_command(command("town", ""), "play");
+        old.register_service("late", Arc::new(ServerCommandEvent::new("late".into())))
+            .await;
+        assert!(!old.register_plugin_loader(loader()).await);
+        assert!(!manager.has_handlers::<ServerCommandEvent>());
+        assert!(!manager.services.read().await.contains_key("late"));
+        assert_eq!(manager.get_loaders().await.len(), installed);
+        assert!(plugins.server.command_dispatcher.load().is_disabled("town"));
+        assert!(
+            plugins
+                .server
+                .command_dispatcher
+                .load()
+                .is_disabled("village")
+        );
+
+        plugins.load("example.fake").await?;
+        old.unregister_command("plugin");
+        assert!(
+            !plugins
+                .server
+                .command_dispatcher
+                .load()
+                .is_disabled("plugin")
+        );
+        manager.unload_plugin("example").await?;
         plugins.server.shutdown().await;
         Ok(())
     }
