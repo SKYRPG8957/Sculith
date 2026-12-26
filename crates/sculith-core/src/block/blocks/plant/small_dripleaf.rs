@@ -237,8 +237,9 @@ mod tests {
             world.set_block_state(
                 &pos,
                 state,
+                // Preserve the deliberately malformed pair until the fertilizer inspects it.
                 BlockFlags::NOTIFY_LISTENERS
-                    | BlockFlags::FORCE_STATE
+                    | BlockFlags::UPDATE_KNOWN_SHAPE
                     | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK,
             );
         };
@@ -273,6 +274,11 @@ mod tests {
             small(DoubleBlockHalf::Lower),
         ] {
             put(upper, state);
+            assert_eq!(
+                world.get_block_state_id(&lower),
+                small(DoubleBlockHalf::Lower)
+            );
+            assert_eq!(world.get_block_state_id(&upper), state);
             assert!(!feed(&mut stack, lower));
             assert_eq!(stack.item_count, 4);
             assert_eq!(world.get_block_state_id(&upper), state);

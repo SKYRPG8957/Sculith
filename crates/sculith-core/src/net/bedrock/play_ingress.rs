@@ -6650,9 +6650,12 @@ pub(super) mod tests {
         };
 
         set(marker, &Block::DENY);
-        player
-            .inventory
-            .set_held_item(ItemStack::new(1, &Item::IRON_AXE));
+        let tool = if block == &Block::COPPER_CHEST {
+            &Item::IRON_PICKAXE
+        } else {
+            &Item::IRON_AXE
+        };
+        player.inventory.set_held_item(ItemStack::new(1, tool));
         let diamonds = dropped_items(world, &Item::DIAMOND);
         assert!(!player.break_block(&west));
         assert!(can_view());
@@ -6671,7 +6674,7 @@ pub(super) mod tests {
         assert!(Arc::ptr_eq(&right, &inventory(east)?));
         assert_eq!(right.get_stack(0).item_count, 3);
         assert_eq!(dropped_items(world, &Item::GOLD_INGOT), 0);
-        assert_eq!(dropped_items(world, item), 1);
+        assert_eq!(dropped_items(world, item), 1, "{}", block.name);
         assert_eq!(dropped_items(world, &Item::DIAMOND), diamonds + 2);
         Ok(())
     }
