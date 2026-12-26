@@ -10,6 +10,52 @@ from zipfile import ZipFile
 import shared_resources
 
 
+class JavaFrameTests(unittest.TestCase):
+    @staticmethod
+    def client(compression):
+        client = shared_resources.Java.__new__(shared_resources.Java)
+        client.compression = compression
+        client.socket = Mock()
+        return client
+
+    def test_fragmented_frames_preserve_packet_boundaries_and_rewind(self):
+        for threshold in (None, 64, 0):
+            with self.subTest(compression=threshold):
+                client = self.client(threshold)
+                packets = ((1, b""), (127, b"pos"), (128, bytes(range(256))), (256, b"end"))
+                wire = b"".join(client.frame(pid, body) for pid, body in packets)
+                client.socket.recv.side_effect = (bytes([byte]) for byte in wire)
+                for pid, body in packets:
+                    actual, fields = client.receive()
+                    self.assertEqual((actual, fields.rest()), (pid, body))
+                    # The cross-edition chest probe replays the packet from its ID.
+                    fields.offset = 0
+                    self.assertEqual((fields.vi(), fields.rest()), (pid, body))
+                self.assertEqual(client.socket.recv.call_count, len(wire))
+
+    def test_varint_bounds_and_truncated_frames(self):
+        encoded = shared_resources.varint
+        limit = shared_resources.LIMIT
+        for raw in (b"", b"\x80", b"\x80" * 5 + b"\x00", encoded(limit + 1)):
+            with self.assertRaises(AssertionError):
+                shared_resources.Fields(raw).vi()
+        self.assertEqual(shared_resources.Fields(encoded(limit)).vi(), limit)
+        for compression, wire, error in (
+            (None, b"\x00", AssertionError),
+            (None, b"\x80" * 5, AssertionError),
+            (None, encoded(limit + 1), AssertionError),
+            (None, b"\x80", EOFError),
+            (None, b"\x03\x00\x01", EOFError),
+            (64, b"\x01\x00", AssertionError),
+            (64, b"\x02\x80\x00", AssertionError),
+            (64, b"\x04" + encoded(limit + 1), AssertionError),
+        ):
+            client = self.client(compression)
+            client.socket.recv.side_effect = [bytes([byte]) for byte in wire] + [b""]
+            with self.subTest(wire=wire), self.assertRaises(error):
+                client.receive()
+
+
 class ResourceClientTests(unittest.TestCase):
     def test_resource_client_exits_once_before_inventory(self):
         with tempfile.TemporaryDirectory() as directory:

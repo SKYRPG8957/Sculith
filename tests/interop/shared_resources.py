@@ -86,9 +86,16 @@ class Fields:
         return out
 
     def vi(self):
-        value = 0
-        for index in range(5):
-            byte = self.take(1)[0]
+        assert self.offset < len(self.data)
+        first = self.data[self.offset]
+        self.offset += 1
+        if first < 128:
+            return first
+        value = first & 127
+        for index in range(1, 5):
+            assert self.offset < len(self.data)
+            byte = self.data[self.offset]
+            self.offset += 1
             value |= (byte & 127) << (index * 7)
             if byte < 128:
                 assert value <= LIMIT
@@ -140,15 +147,19 @@ class Java:
         return bytes(out)
 
     def receive(self):
-        prefix = bytearray()
-        for _ in range(5):
-            prefix.extend(self.exact(1))
-            if prefix[-1] < 128:
-                break
-        size = Fields(prefix).vi()
+        # Movement frames typically have single-byte lengths and a zero
+        # uncompressed-size marker. Avoid two temporary readers per frame.
+        size = self.exact(1)[0]
+        if size >= 128:
+            prefix = bytearray([size])
+            while prefix[-1] >= 128 and len(prefix) < 5:
+                prefix.extend(self.exact(1))
+            size = Fields(prefix).vi()
         assert 0 < size <= LIMIT
         data = self.exact(size)
-        if self.compression is not None:
+        if self.compression is not None and data[0] == 0:
+            data = data[1:]
+        elif self.compression is not None:
             fields = Fields(data)
             size = fields.vi()
             compressed = fields.rest()
