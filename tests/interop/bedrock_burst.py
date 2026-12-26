@@ -240,7 +240,11 @@ parser.add_argument("--port", type=int, default=19132)
 parser.add_argument("--rpg-smoke", action="store_true")
 parser.add_argument("--terrain-smoke", action="store_true")
 parser.add_argument("--required-pack", action="store_true", help="require an uncached Bedrock model, sound and texture pack with 2.3 MB of incompressible transfer data")
-parser.add_argument("--distant-terrain", action="store_true", help="include the distant terrain models and require each player to see a tile")
+parser.add_argument(
+    "--distant-terrain", action="store_true",
+    help="check tile delivery to each viewer, actor ordering and a 32-tile cap. "
+         "With --empty-flat, also require all three tile widths after surveying each distance band.",
+)
 parser.add_argument("--require-budgets", action="store_true", help="exit with status 2 if any measured latency or delivery budget is missed")
 parser.add_argument("--encounter", action="store_true", help="grant XP, damage every player and verify a synchronized heal")
 parser.add_argument("--arrow-wave", type=int, choices=(256, 1024), help="time one repeating command-block arrow wave during play")
@@ -626,10 +630,22 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
                     list(report["resource_pack_copies_by_sha256"].values()) == [args.players]
                     and report["resource_pack_bytes_received"] >= args.players * pack_test_bytes
                 )
+            terrain_checks = {}
             if args.distant_terrain:
-                report["checks"]["every_viewer_received_distant_terrain"] = report.get("viewers_receiving_lod_tiles", 0) == args.players
-                report["checks"]["each_viewer_received_three_terrain_scales"] = report.get("viewers_receiving_all_lod_scales") == args.players
-                report["checks"]["lod_actor_order_and_budget"] = report.get("lod_invalid_sequences", -1) == 0 and 0 < report.get("lod_peak_per_viewer", 0) <= 32
+                terrain_checks = {
+                    "every_viewer_received_distant_terrain": report.get("viewers_receiving_lod_tiles", 0) == args.players,
+                    "lod_actor_order_and_budget": (
+                        report.get("lod_invalid_sequences", -1) == 0
+                        and 0 < report.get("lod_peak_per_viewer", 0) <= 32
+                    ),
+                }
+                # Only the previsited, freshly generated flat arena guarantees
+                # homogeneous 2x2 footprints that can merge into 32-block tiles.
+                if args.empty_flat:
+                    terrain_checks["each_viewer_received_three_terrain_scales"] = (
+                        report.get("viewers_receiving_all_lod_scales") == args.players
+                    )
+                report["checks"].update(terrain_checks)
             if coverage := report.get("initial_terrain_coverage"):
                 report["checks"]["initial_view_delivered_during_workload"] = coverage["viewers_receiving_every_position"] == args.players
             wave_verified = True
@@ -681,6 +697,7 @@ with tempfile.TemporaryDirectory(prefix="sculith-burst-") as tmp:
             print(json.dumps({k:v for k,v in report.items() if k not in ("tick_windows","client_errors","arrow_receipts","java")},ensure_ascii=False), flush=True)
             functional_checks = [value for key, value in report["checks"].items()
                                  if key.startswith("everyone_") or key == "compression_threshold_negotiated"]
+            functional_checks.extend(terrain_checks.values())
             if result or not wave_verified or not all(functional_checks) or "shared_world_error" in report:
                 raise SystemExit(1)
             if args.require_budgets and not report["all_budgets_met"]:

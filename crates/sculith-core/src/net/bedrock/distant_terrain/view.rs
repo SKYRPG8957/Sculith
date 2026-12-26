@@ -123,7 +123,7 @@ impl View {
     pub fn select(self, rows: &Atlas) -> BTreeMap<Tile, Surface> {
         let near = self.chunk_view();
         let radius = std::num::NonZeroI32::from(self.radius).get();
-        let focus = (self.focus.0.div_euclid(16), self.focus.1.div_euclid(16));
+        let radius_blocks = u32::from(self.radius.get()) * 16;
         let mut choices = Vec::new();
         let mut far_footprints = HashSet::new();
         let reach = radius * 4 + 2;
@@ -133,15 +133,20 @@ impl View {
             }
             let px = x.div_euclid(2) * 2;
             let pz = z.div_euclid(2) * 2;
-            // A parent and all four children use the same distance at tier boundaries.
-            let d = (focus.0 - px).abs().max((focus.1 - pz).abs());
-            if d > 4 * radius
+            // Choose one tier for all four children using the parent's center.
+            // Keep the parent if its nearest edge touches the outer horizon.
+            let d = self
+                .focus
+                .0
+                .abs_diff((px + 1) * 16)
+                .max(self.focus.1.abs_diff((pz + 1) * 16));
+            if d > 4 * radius_blocks + 16
                 || crate::world::chunker::bedrock_column_in_view(near, Vector2::new(x, z))
             {
                 continue;
             }
-            if d <= radius * 5 / 2 {
-                Self::add_chunk((x, z), cells, d > radius * 3 / 2, &mut choices);
+            if d <= radius_blocks * 5 / 2 {
+                Self::add_chunk((x, z), cells, d > radius_blocks * 3 / 2, &mut choices);
             } else if far_footprints.insert((px, pz)) {
                 Self::add_far_footprint(rows, near, (px, pz), &mut choices);
             }
@@ -358,6 +363,24 @@ mod tests {
     }
 
     #[test]
+    fn mirrored_footprints_share_tiers_and_the_outer_cutoff() {
+        let radius = NonZero::<u8>::MIN.saturating_add(1);
+        let chunks = Cylindrical::new(Vector2::new(0, 0), radius);
+        let view = View::from_chunk_view(chunks, radius, 32).at_block(0, 0, None);
+        let flat = [Some(Surface { y: 64, material: 1 }); 5];
+        for (offset, width, expected) in [(2, 8, 32), (4, 16, 8), (8, 32, 2), (10, 32, 0)] {
+            let rows: Atlas = [offset, -offset - 2]
+                .into_iter()
+                .flat_map(|x| [(x, 2), (x, 3), (x + 1, 2), (x + 1, 3)])
+                .map(|coord| (coord, flat))
+                .collect();
+            let tiles = view.select(&rows);
+            assert_eq!(tiles.len(), expected, "offset {offset}");
+            assert!(tiles.keys().all(|tile| tile.width == width));
+        }
+    }
+
+    #[test]
     fn coarse_tile_never_overlaps_a_published_full_chunk() {
         let surface = Some(Surface { y: 64, material: 1 });
         let rows: Atlas = [(0, 0), (1, 0), (0, 1), (1, 1)]
@@ -366,7 +389,7 @@ mod tests {
             .collect();
         let view = View {
             center: (8, 0),
-            focus: (136, 8),
+            focus: (144, 8),
             radius: NonZero::new(3).unwrap(),
             full_chunk_radius: NonZero::new(7).unwrap(),
             budget: 12,
