@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use sculith_data::{
     Block, BlockStateId,
-    data_component_impl::{EquipmentSlot, EquipmentType, EquippableImpl},
+    data_component_impl::{CanPlaceOnImpl, EquipmentSlot, EquipmentType, EquippableImpl},
     entity::EntityType,
     item_stack::ItemStack,
 };
@@ -172,6 +172,18 @@ impl ItemUseSnapshot {
 }
 
 impl Player {
+    /// Adventure predicates refer to the clicked support. The block that actually
+    /// changes still needs its own spawn and build-marker permissions.
+    pub(crate) fn may_apply_item_to_block(&self, stack: &ItemStack, clicked: &Block) -> bool {
+        match self.gamemode.load() {
+            GameMode::Spectator => false,
+            GameMode::Adventure => stack
+                .get_data_component::<CanPlaceOnImpl>()
+                .is_some_and(|predicate| predicate.matches_block(clicked)),
+            _ => self.may_build(),
+        }
+    }
+
     pub(crate) fn try_equip_held_item(&self, hand: Hand, held: &mut ItemStack) {
         let equipment_slot = held
             .get_data_component::<EquippableImpl>()

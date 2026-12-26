@@ -305,6 +305,22 @@ impl<'a> BucketUse<'a> {
         world.item_build_access(self.actor, target)
     }
 
+    fn clicked_access(
+        &self,
+        world: &Arc<World>,
+        clicked: BlockPos,
+        target: BlockPos,
+    ) -> Option<BuildAccess> {
+        let block = world.get_block_state_id_if_loaded(&clicked)?.to_block();
+        if !self
+            .actor
+            .may_apply_item_to_block(&self.snapshot.stack, block)
+        {
+            return None;
+        }
+        self.access(world, target)
+    }
+
     fn correct(&self, pos: BlockPos, direction: BlockDirection) {
         if Arc::ptr_eq(self.snapshot.world(), &self.actor.world())
             && self.actor.can_interact_with_block_at(&pos, 1.0)
@@ -332,7 +348,7 @@ pub(crate) fn try_pickup_fluid_at(
         return None;
     };
     let access = if let Some(user) = user {
-        user.access(world, block_pos)?;
+        user.clicked_access(world, block_pos, block_pos)?;
         let server = world.server.upgrade()?;
         let mut event = PlayerBucketFillEvent::new(
             user.actor.clone(),
@@ -343,7 +359,7 @@ pub(crate) fn try_pickup_fluid_at(
         if event.cancelled {
             return None;
         }
-        user.access(world, block_pos)?
+        user.clicked_access(world, block_pos, block_pos)?
     } else {
         BuildAccess::Unrestricted
     };
@@ -353,7 +369,7 @@ pub(crate) fn try_pickup_fluid_at(
             user.map(|u| u.actor),
             BlockFlags::NOTIFY_ALL | BlockFlags::SKIP_DROPS,
             Some(state),
-            || user.is_none_or(|usage| usage.access(world, block_pos).is_some()),
+            || user.is_none_or(|usage| usage.clicked_access(world, block_pos, block_pos).is_some()),
         )?;
     } else {
         let waterlogged = block.is_waterlogged(state);
@@ -381,13 +397,14 @@ pub(crate) fn try_pickup_fluid_at(
 fn empty_bucket_access(
     world: &Arc<World>,
     user: Option<&BucketUse<'_>>,
+    clicked: BlockPos,
     target: BlockPos,
     item: &Item,
 ) -> Option<BuildAccess> {
     let Some(user) = user else {
         return Some(BuildAccess::Unrestricted);
     };
-    user.access(world, target)?;
+    user.clicked_access(world, clicked, target)?;
     let server = world.server.upgrade()?;
     let mut event =
         PlayerBucketEmptyEvent::new(user.actor.clone(), target, item.registry_key.to_string());
@@ -395,13 +412,14 @@ fn empty_bucket_access(
     if event.cancelled {
         return None;
     }
-    user.access(world, target)
+    user.clicked_access(world, clicked, target)
 }
 
 fn replace_from_bucket(
     world: &Arc<World>,
     user: Option<&BucketUse<'_>>,
     mut access: BuildAccess,
+    clicked: BlockPos,
     pos: BlockPos,
     state: &BlockState,
     replacement: &Block,
@@ -414,9 +432,10 @@ fn replace_from_bucket(
             user.map(|u| u.actor),
             BlockFlags::NOTIFY_ALL,
             Some(state.id),
-            || user.is_none_or(|usage| usage.access(world, pos).is_some()),
+            || user.is_none_or(|usage| usage.clicked_access(world, clicked, pos).is_some()),
         )?;
         if let Some(user) = user {
+            // The checked block itself can now be air (e.g. replaceable snow).
             access = user.access(world, pos)?;
         }
         World::replacement_after_break(state.id)
@@ -470,11 +489,12 @@ fn try_place_powder_snow(
     if !target_state.is_air() && !target_state.is_liquid() && !target_state.replaceable() {
         return None;
     }
-    let access = empty_bucket_access(world, user, target_pos, &Item::POWDER_SNOW_BUCKET)?;
+    let access = empty_bucket_access(world, user, pos, target_pos, &Item::POWDER_SNOW_BUCKET)?;
     replace_from_bucket(
         world,
         user,
         access,
+        pos,
         target_pos,
         target_state,
         &Block::POWDER_SNOW,
@@ -498,7 +518,7 @@ pub(crate) fn try_place_liquid(
 ) -> Option<BlockPos> {
     if item.id == Item::SULFUR_CUBE_BUCKET.id {
         let target = pos.offset(direction.to_offset());
-        empty_bucket_access(world, user, target, item)?;
+        empty_bucket_access(world, user, pos, target, item)?;
         return Some(target);
     }
     if item.id == Item::POWDER_SNOW_BUCKET.id {
@@ -528,7 +548,7 @@ pub(crate) fn try_place_liquid(
         return None;
     }
 
-    let access = empty_bucket_access(world, user, place_pos, item)?;
+    let access = empty_bucket_access(world, user, pos, place_pos, item)?;
     if should_evaporate_in_nether(item, world) {
         play_bucket_evaporation(world, &place_pos.to_f64());
         return Some(place_pos);
@@ -586,7 +606,15 @@ pub(crate) fn try_place_liquid(
     } else {
         &Block::WATER
     };
-    replace_from_bucket(world, user, access, place_pos, target_state, replacement)?;
+    replace_from_bucket(
+        world,
+        user,
+        access,
+        pos,
+        place_pos,
+        target_state,
+        replacement,
+    )?;
     Some(place_pos)
 }
 
@@ -1051,6 +1079,107 @@ mod tests {
                 .get_stack_in_hand(Hand::Left)
                 .are_equal(&ItemStack::new(2, &Item::DIAMOND))
         );
+        world.players.store(Arc::default());
+        java.client
+            .java()
+            .ok_or_else(|| std::io::Error::other("Java client"))?
+            .close();
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    fn restricted_stack(item: &'static Item, on: &str) -> ItemStack {
+        let mut predicate = NbtCompound::new();
+        predicate.put_string("blocks", on.to_owned());
+        let mut stack = ItemStack::new(1, item);
+        stack.set_data_component(sculith_data::data_component_impl::CanPlaceOnImpl {
+            predicate: sculith_nbt::tag::NbtTag::Compound(predicate),
+        });
+        stack
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn adventure_predicates_apply_to_tools_and_the_clicked_bucket_support()
+    -> std::io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
+        let (server, world, [bedrock, java], client) =
+            crate::net::bedrock::mixed_block_session(&directory).await;
+        let support = BlockPos::new(8, 99, 8);
+        let target = support.up();
+        world.set_block_state(
+            &support,
+            Block::STONE.default_state.id,
+            BlockFlags::NOTIFY_ALL,
+        );
+        let click = |item: &mut ItemStack| {
+            server
+                .item_registry
+                .use_on_block(
+                    item,
+                    &bedrock,
+                    support,
+                    BlockDirection::Up,
+                    Vector3::new(0.5, 1.0, 0.5),
+                    &Block::STONE,
+                    &server,
+                )
+                .consumes_action()
+        };
+        let empty = |stack| {
+            java.inventory.set_stack_in_hand(Hand::Left, stack);
+            try_place_liquid(
+                &world,
+                &Item::WATER_BUCKET,
+                support,
+                BlockDirection::Up,
+                false,
+                Some(&BucketUse::new(&java, Hand::Left)),
+            )
+        };
+        let fill = |stack| {
+            java.inventory.set_stack_in_hand(Hand::Left, stack);
+            try_pickup_fluid_at(&world, target, Some(&BucketUse::new(&java, Hand::Left)))
+                .map(|item| item.id)
+        };
+
+        for mode in [GameMode::Adventure, GameMode::Spectator] {
+            bedrock.gamemode.store(mode);
+            java.gamemode.store(mode);
+            let mut charge = ItemStack::new(2, &Item::FIRE_CHARGE);
+            assert!(!click(&mut charge));
+            assert_eq!(charge.item_count, 2);
+            assert!(empty(ItemStack::new(1, &Item::WATER_BUCKET)).is_none());
+            assert!(world.get_block_state(&target).is_air());
+            world.set_block_state(
+                &target,
+                Block::WATER.default_state.id,
+                BlockFlags::NOTIFY_ALL,
+            );
+            assert!(fill(ItemStack::new(1, &Item::BUCKET)).is_none());
+            assert_eq!(world.get_block(&target), &Block::WATER);
+            world.set_block_state(&target, Block::AIR.default_state.id, BlockFlags::NOTIFY_ALL);
+        }
+        assert!(!click(&mut restricted_stack(&Item::FIRE_CHARGE, "stone")));
+        assert!(empty(restricted_stack(&Item::WATER_BUCKET, "stone")).is_none());
+        bedrock.gamemode.store(GameMode::Adventure);
+        java.gamemode.store(GameMode::Adventure);
+        assert!(!click(&mut restricted_stack(&Item::FIRE_CHARGE, "dirt")));
+        assert!(click(&mut restricted_stack(&Item::FIRE_CHARGE, "stone")));
+        assert_eq!(world.get_block(&target), &Block::FIRE);
+        world.set_block_state(&target, Block::AIR.default_state.id, BlockFlags::NOTIFY_ALL);
+        assert!(empty(restricted_stack(&Item::WATER_BUCKET, "dirt")).is_none());
+        assert_eq!(
+            empty(restricted_stack(&Item::WATER_BUCKET, "stone")),
+            Some(target)
+        );
+        assert!(fill(restricted_stack(&Item::BUCKET, "stone")).is_none());
+        assert_eq!(
+            fill(restricted_stack(&Item::BUCKET, "water")),
+            Some(Item::WATER_BUCKET.id)
+        );
+        assert!(world.get_block_state(&target).is_air());
         world.players.store(Arc::default());
         java.client
             .java()

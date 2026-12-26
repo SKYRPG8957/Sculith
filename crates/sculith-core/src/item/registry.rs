@@ -139,6 +139,9 @@ impl ItemRegistry {
         block: &Block,
         server: &Server,
     ) -> BlockActionResult {
+        if !player.may_apply_item_to_block(stack, block) {
+            return BlockActionResult::Fail;
+        }
         let cooldown = stack.get_use_cooldown().cloned();
         let cooldown_group = cooldown
             .as_ref()

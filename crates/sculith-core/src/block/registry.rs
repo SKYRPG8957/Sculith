@@ -189,9 +189,7 @@ use rustc_hash::FxHashMap;
 use sculith_data::BlockStateId;
 use sculith_data::block_properties::SnowLikeProperties;
 use sculith_data::block_rotation::{Mirror, Rotation};
-use sculith_data::data_component_impl::{
-    BlockEntityDataImpl, BlockStateImpl, CanPlaceOnImpl, EquipmentSlot,
-};
+use sculith_data::data_component_impl::{BlockEntityDataImpl, BlockStateImpl, EquipmentSlot};
 use sculith_data::fluid::Fluid;
 use sculith_data::item::Item;
 use sculith_data::item_stack::ItemStack;
@@ -833,19 +831,8 @@ impl BlockRegistry {
                 && world.get_block_state_id_if_loaded(&clicked_block_pos) == Some(clicked_state)
         };
 
-        match player.gamemode.load() {
-            sculith_util::GameMode::Spectator => {
-                return Err(BlockPlacingError::InvalidGamemode);
-            }
-            sculith_util::GameMode::Adventure => {
-                let can_place = held_stack
-                    .get_data_component::<CanPlaceOnImpl>()
-                    .is_some_and(|comp| comp.matches_block(clicked_block));
-                if !can_place {
-                    return Err(BlockPlacingError::InvalidGamemode);
-                }
-            }
-            _ => {}
+        if !player.may_apply_item_to_block(held_stack, clicked_block) {
+            return Err(BlockPlacingError::InvalidGamemode);
         }
 
         let adjacent_y = clicked_block_pos.0.y + face.to_offset().y;
