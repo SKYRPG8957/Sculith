@@ -119,7 +119,7 @@ impl Level {
             return false;
         }
         let mut keys = Vec::with_capacity(CHUNKS);
-        let mut indices = [0_u8; MAX_CHANGES + MAX_GUARDS];
+        let mut indices = [0u8; MAX_CHANGES + MAX_GUARDS];
         let positions = changes
             .iter()
             .map(|c| c.position)
