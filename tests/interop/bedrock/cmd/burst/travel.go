@@ -302,10 +302,7 @@ func (s *travelState) readLoop(c *travelClient, done chan<- struct{}) {
 			s.mu.Unlock()
 		case *packet.NetworkChunkPublisherUpdate:
 			s.mu.Lock()
-			s.hasPublisher = true
-			s.lastPublisherPos = v.Position
-			s.lastPublisherRadius = v.Radius
-			s.publisherUpdates++
+			s.setTravelPublisher(v)
 			pubChunk := protocol.ChunkPos{v.Position[0] >> 4, v.Position[2] >> 4}
 			pChunk := chunkOfPos(s.pos)
 			lag := math.Hypot(float64(pubChunk[0]-pChunk[0]), float64(pubChunk[1]-pChunk[1]))
@@ -642,8 +639,8 @@ func (s *travelState) snapshot(leg, forwardMode string, nearby *nearbyReport) le
 		MaxMissResponseBlobs:      s.maxMissResponseBlobs,
 		MaxMissResponseBytes:      s.maxMissResponseBytes,
 		RawComplete:               computeCoverage(s.rawComplete, finalChunk, s.chunkRadius, forwardMode),
-		PublisherFilteredComplete: computeCoverage(s.publisherComplete, finalChunk, s.chunkRadius, forwardMode),
-		ChunkRadiusFiltered:       computeCoverage(s.chunkRadiusComplete, finalChunk, s.chunkRadius, forwardMode),
+		PublisherFilteredComplete: s.filteredCoverage(s.publisherComplete, finalChunk, forwardMode),
+		ChunkRadiusFiltered:       s.filteredCoverage(s.chunkRadiusComplete, finalChunk, forwardMode),
 	}
 }
 

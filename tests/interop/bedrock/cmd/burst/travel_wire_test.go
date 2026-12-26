@@ -61,8 +61,7 @@ func TestTravelPublisherControlsNewFrontier(t *testing.T) {
 				}
 				switch v := pk.(type) {
 				case *packet.NetworkChunkPublisherUpdate:
-					s.lastPublisherPos = v.Position
-					s.lastPublisherRadius = v.Radius
+					s.setTravelPublisher(v)
 				case *packet.LevelChunk:
 					s.handleLevelChunk(v, time.Now())
 				default:

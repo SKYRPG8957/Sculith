@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/sandertv/gophertunnel/minecraft/protocol"
 	"github.com/sandertv/gophertunnel/minecraft/protocol/packet"
@@ -36,17 +37,48 @@ func (s *travelState) trackFloor(p *packet.LevelChunk, published bool) {
 	}
 }
 
-func (s *travelState) visibleFloor(pos protocol.ChunkPos) bool {
-	src, ok := s.floors[pos]
-	if !ok || !s.hasPublisher || s.unresolvedColumns[pos] != nil {
-		return false
+// Called with the travel lock held, in terrain wire order. Retain the overlap.
+// The blob cache belongs to the connection, but each new visit needs a header.
+func (s *travelState) setTravelPublisher(v *packet.NetworkChunkPublisherUpdate) {
+	s.hasPublisher = true
+	s.lastPublisherPos = v.Position
+	s.lastPublisherRadius = v.Radius
+	s.publisherUpdates++
+	for pos := range s.floors {
+		if !s.inTravelPublisher(pos) {
+			delete(s.floors, pos)
+		}
 	}
+}
+
+func (s *travelState) inTravelPublisher(pos protocol.ChunkPos) bool {
 	dx := float64(pos[0])*16 + 8 - float64(s.lastPublisherPos[0])
 	dz := float64(pos[1])*16 + 8 - float64(s.lastPublisherPos[2])
-	if math.Hypot(dx, dz) > float64(s.lastPublisherRadius) {
+	return s.hasPublisher && math.Hypot(dx, dz) <= float64(s.lastPublisherRadius)
+}
+
+func (s *travelState) visibleFloor(pos protocol.ChunkPos) bool {
+	src, ok := s.floors[pos]
+	if !ok || s.unresolvedColumns[pos] != nil || !s.inTravelPublisher(pos) {
 		return false
 	}
 	return !src.cached || hasOverworldFloor(s.blobs[src.hash])
+}
+
+// Keep raw receipt history and outstanding misses for diagnostics. Filtered
+// coverage in nearby mode must agree with the current view, even if a cache
+// reply for a retired column completed after the player returned.
+func (s *travelState) filteredCoverage(have map[protocol.ChunkPos]time.Time, center protocol.ChunkPos, forward string) coverageView {
+	if s.cfg.RequireNearby {
+		live := make(map[protocol.ChunkPos]time.Time, len(s.floors))
+		for pos := range s.floors {
+			if at, ok := have[pos]; ok && s.visibleFloor(pos) {
+				live[pos] = at
+			}
+		}
+		have = live
+	}
+	return computeCoverage(have, center, s.chunkRadius, forward)
 }
 
 type nearbyReport struct {

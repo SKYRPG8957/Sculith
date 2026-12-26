@@ -134,3 +134,74 @@ func TestOppositeTravelMeasuresTheForwardSideOfEachTurn(t *testing.T) {
 		}
 	}
 }
+
+func TestNearbyReturnNeedsNewHeaderAndKeepsOverlap(t *testing.T) {
+	s := nearbyFixture()
+	s.chunkRadius = 4
+	s.cfg.DropOutsidePublisher = true
+	a := &packet.NetworkChunkPublisherUpdate{Position: protocol.BlockPos{8, 64, 8}, Radius: 64}
+	b := &packet.NetworkChunkPublisherUpdate{Position: protocol.BlockPos{24, 64, 24}, Radius: 64}
+	s.setTravelPublisher(a)
+	now := time.Now()
+	for x := int32(-2); x <= 2; x++ {
+		for z := int32(-2); z <= 2; z++ {
+			s.handleLevelChunk(&packet.LevelChunk{
+				Position: protocol.ChunkPos{x, z}, SubChunkCount: 1, RawPayload: testFloor,
+			}, now)
+		}
+	}
+	if n := s.nearbyMissing(0, nil); n != 0 {
+		t.Fatalf("starting 5x5 missing %d", n)
+	}
+
+	// Only this corner leaves the circle. A late packet outside B must
+	// not revive it, even though its original header was valid in A.
+	corner := protocol.ChunkPos{-2, -2}
+	header := &packet.LevelChunk{Position: corner, SubChunkCount: 1, RawPayload: testFloor}
+	s.setTravelPublisher(b)
+	s.handleLevelChunk(header, now)
+	s.setTravelPublisher(a)
+	s.setTravelPublisher(a)
+	var moving nearbyReport
+	if n := s.nearbyMissing(9, &moving); n != 1 || moving.FirstGap == nil || moving.FirstGap.Missing != corner {
+		t.Fatalf("expected one retired corner, got %d missing and %+v", n, moving)
+	}
+	leg := s.snapshot("return", "initial", &moving)
+	if moving.SettledMissing != 1 || leg.PublisherFilteredComplete.Ring5x5.Missing != 1 ||
+		leg.ChunkRadiusFiltered.Ring5x5.Missing != 1 || leg.RawComplete.Ring5x5.Missing != 0 {
+		t.Fatalf("stale coverage after return: %+v", leg)
+	}
+	s.handleLevelChunk(header, now)
+	if s.nearbyMissing(18, &moving) != 0 || moving.Gaps != 1 || moving.InnerGaps != 0 {
+		t.Fatalf("new header should close only the live gap: %+v", moving)
+	}
+}
+
+func TestNearbyLateCacheReplyDoesNotReviveRetiredHeader(t *testing.T) {
+	s := nearbyFixture()
+	now := time.Now()
+	pos := protocol.ChunkPos{0, -4}
+	header := &packet.LevelChunk{Position: pos, CacheEnabled: true, SubChunkCount: 1, BlobHashes: []uint64{8, 9}}
+	if _, misses := s.handleLevelChunk(header, now); len(misses) != 2 {
+		t.Fatalf("initial misses %v", misses)
+	}
+	// Shrink and restore the same center. The pending hashes must still
+	// be accounted for until the reply actually arrives.
+	pub := &packet.NetworkChunkPublisherUpdate{Position: s.lastPublisherPos, Radius: 48}
+	s.setTravelPublisher(pub)
+	pub.Radius = 64
+	s.setTravelPublisher(pub)
+	if len(s.inFlightBlobs) != 2 || len(s.unresolvedColumns) != 1 {
+		t.Fatal("publisher change hid unresolved cache work")
+	}
+	reply := &packet.ClientCacheMissResponse{Blobs: []protocol.CacheBlob{
+		{Hash: 8, Payload: testFloor}, {Hash: 9, Payload: []byte{1}},
+	}}
+	s.handleMissResponse(reply, now)
+	if s.visibleFloor(pos) || len(s.inFlightBlobs) != 0 || len(s.unresolvedColumns) != 0 {
+		t.Fatal("reply must resolve the outstanding hashes without restoring the retired header")
+	}
+	if hits, misses := s.handleLevelChunk(header, now); len(hits) != 2 || len(misses) != 0 || !s.visibleFloor(pos) {
+		t.Fatalf("new boundary header did not reuse cached data: hits %v, misses %v", hits, misses)
+	}
+}

@@ -40,6 +40,8 @@ cache=true
 
 With `-travel-require-nearby`, the client samples the 5×5 area every nine movement inputs and at the end of the east and southeast legs, before waiting for late data. A column must fall inside the current publisher radius and include the v9 Overworld bottom section at Y −4. Cached columns also need every section and biome blob. This check expects Sculith's full columns. It excludes headers that only advertise subchunks for later requests.
 
+On a publisher move or resize, the nearby check keeps the overlap. Returning to an expired column requires a fresh LevelChunk header, even when a late reply supplies all of its cached blobs. In nearby mode, publisher-filtered and radius-filtered coverage report live floors. Raw coverage retains the receipt history.
+
 Read `legs[].nearby` for the number of moving samples with a missing center, 3×3 or 5×5 area. The first gap records the input tick, player chunk, missing chunk and active publisher. `settled_missing_columns` counts columns after the wait. A gap during movement still fails the command if the column arrives later. Pending cache requests and server teleports during travel also fail the check. The client writes the report before returning a failing status. Without the flag, the client keeps its existing diagnostic behavior.
 
 Run the regression tests on both protocol versions from this folder.
