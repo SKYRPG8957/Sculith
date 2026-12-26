@@ -195,6 +195,7 @@ impl RegionalInput {
             let owns = |position| player.can_simulate_in(world) && owns(position);
             let mut pending = RegionalWork::empty();
             let mut area_changed = work.contains(RegionalWork::ACTIVE_AREA);
+            let mut terrain_due = work.contains(RegionalWork::TERRAIN);
             if work.contains(RegionalWork::INPUT)
                 && client.drain_regional_input(
                     &player,
@@ -207,6 +208,9 @@ impl RegionalInput {
                     owns,
                     |_| {
                         area_changed = true;
+                        // The new view's offer went into the next ready list. Try its
+                        // loaded columns now, sharing the existing per-tick claim.
+                        terrain_due = true;
                     },
                 )
             {
@@ -301,7 +305,7 @@ impl RegionalInput {
             {
                 pending |= RegionalWork::INVENTORY_EDITS;
             }
-            if work.contains(RegionalWork::TERRAIN)
+            if terrain_due
                 && player.can_dispatch_regional_terrain(client, server)
                 && (!owns_player()
                     || player.tick_bedrock_chunk_delivery(

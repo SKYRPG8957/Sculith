@@ -3485,6 +3485,112 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn accepted_crossing_dispatches_the_new_circle_in_the_same_region_step()
+    -> std::io::Result<()> {
+        use crate::world::chunker;
+        use sculith_world::chunk::ChunkData;
+        use std::sync::PoisonError;
+
+        let directory = tempfile::tempdir()?;
+        let (_server, world, player, client) = play_input_session(&directory).await;
+        let origin = seed_mining_input_region(&world, &player);
+        let destination = origin.add_raw(1, 0);
+        for x in -2..=3 {
+            for z in -2..=2 {
+                world
+                    .level
+                    .loaded_chunks
+                    .entry(Vector2::new(x, z))
+                    .or_insert_with(|| ChunkData::empty_sync(x, z));
+            }
+        }
+        world
+            .forced_chunks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(destination);
+        world.update_active_chunks();
+        world.tick_chunks();
+        seed_walk_floor(&world, 14..=17);
+        let entity = player.get_entity();
+        entity.set_pos(Vector3::new(15.875, 100.0, 8.0));
+        let position = player.bedrock_pos().to_f32_lossy();
+        entity.set_pos(player.feet_from_bedrock_pos(position.to_f64()));
+        entity.next_step.store(10.0);
+        let mut config = (*player.config.load_full()).clone();
+        config.view_distance = std::num::NonZeroU8::MIN.saturating_add(1);
+        player.config.store(Arc::new(config));
+        player.bedrock_spawned.store(true, Relaxed);
+        client.set_player(player.clone());
+        world
+            .entity_tracker
+            .add_entity(&(player.clone() as Arc<dyn EntityBase>), &world);
+        chunker::update_position(&player);
+
+        let sender = || {
+            player
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        let mark_visible = |skip| {
+            let view = player.watched_section.load();
+            let mut chunks = sender();
+            for pos in view.all_chunks_within() {
+                if Some(pos) != skip && chunker::bedrock_column_in_view(view, pos) {
+                    chunks.mark_sent_out_of_band(pos);
+                }
+            }
+        };
+        let cross = |tick| {
+            queue_auth_input(
+                &client,
+                &player,
+                Vector3::new(16.125, position.y, position.z),
+                tick,
+                entity.yaw.load(),
+                &[InputData::VerticalCollision],
+            )
+        };
+        let start = Instant::now() + TICK_PERIOD;
+        // Discarding an old-world input must not dispatch the waiting origin column.
+        mark_visible(Some(origin));
+        cross(1);
+        client.begin_world_input_epoch();
+        tick_region(&world, origin, start);
+        assert_eq!(player.watched_section.load().center, origin);
+        assert!(!sender().is_chunk_sent(&origin));
+        assert_eq!(client.activity.last_chunk_step.load(), None);
+
+        sender().mark_sent_out_of_band(origin);
+        let at = start + TICK_PERIOD;
+        cross(2);
+        tick_region(&world, origin, at);
+        assert_eq!(player.watched_section.load().center, destination);
+        assert_eq!(client.activity.last_chunk_step.load(), Some(at));
+        assert_eq!(sender().sent_chunks_count(), 13);
+        let frontier = destination.add_raw(2, 0);
+        assert!(sender().is_chunk_sent(&frontier));
+
+        // A separate terrain offer survives the same deadline without a second dispatch.
+        mark_visible(None);
+        assert!(sender().retire_chunk(frontier));
+        sender().enqueue_chunk(frontier);
+        assert!(world.offer_regional_terrain(client.id, &player));
+        tick_region(&world, destination, at);
+        assert!(!sender().is_chunk_sent(&frontier));
+        tick_region(&world, destination, at + TICK_PERIOD);
+        assert!(sender().is_chunk_sent(&frontier));
+
+        world.entity_tracker.remove_entity(player.as_ref(), &world);
+        world.players.store(Arc::default());
+        client.clear_player();
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn waiting_walk_can_cross_a_loaded_boundary_but_cannot_load_terrain()
     -> Result<(), Box<dyn std::error::Error>> {
         let directory = tempfile::tempdir()?;
