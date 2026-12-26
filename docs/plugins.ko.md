@@ -30,9 +30,25 @@ cargo build --locked --release --target wasm32-wasip2 --manifest-path examples/s
 
 소개 폼의 글꼴과 이미지는 플러그인에 들어 있지 않습니다. 예제를 내 서버에 맞게 바꿀 때는 [공통 리소스팩](resources.ko.md)에 필요한 텍스처와 글꼴을 넣고 [글꼴 매핑](resources.md#explicit-mappings)의 `bitmap_fonts` 설정과 플러그인의 글꼴 이름을 맞추세요.
 
+## 실행 중 플러그인 관리
+
+서버 콘솔에서는 맨 앞의 `/`를 생략합니다. 게임 안에서는 `sculith:command.plugin` 권한이 필요합니다. 기본값은 OP 3단계 이상입니다.
+
+| 명령 | 동작 |
+| --- | --- |
+| `/plugin list` | 활성 플러그인의 등록 이름과 버전을 표시합니다. |
+| `/plugin load sculith-rpg.wasm` | `plugins/` 바로 아래에 있는 파일을 불러옵니다. 이름이 겹치면 확장자를 포함하세요. |
+| `/plugin unload sculith-rpg` | 목록에 나온 등록 이름으로 실행을 중지합니다. 파일은 남습니다. |
+| `/plugin hotreload enable` | 개발 중에 Wasm 파일을 추가하거나 변경하면 자동으로 불러옵니다. |
+| `/plugin hotreload disable` | 자동 로드를 끕니다. 실행 중인 플러그인과 명령어 자동완성은 유지합니다. |
+
+파일명이나 등록 이름에 공백이 있으면 큰따옴표로 감싸세요. `/plugin load "Town Tools.wasm"`으로 불러온 플러그인이 목록에 `Town`으로 표시되면 `/plugin unload Town`으로 내립니다. Bedrock에서는 OP 3단계 이상이면서 명령 권한이 있어야 파일명과 등록 이름이 자동완성에 표시됩니다. 파일 변경이 아직 표시되지 않으면 전체 파일명을 직접 입력할 수 있습니다.
+
+Wasm 파일을 교체하기 전에 이전 파일을 `plugins/` 밖에 백업하세요. 새 파일의 사전 검사에 실패하면 기존 버전은 계속 실행됩니다. 기존 버전이 내려간 뒤 새 버전의 초기화가 실패하면 자동 로드를 끄고 백업을 복원하세요. `/plugin list`에 이름이 없으면 `/plugin load`로 다시 불러옵니다.
+
 ## 네이티브 플러그인 업데이트
 
-서버를 교체할 때 같은 커밋과 Rust 도구 체인으로 네이티브 플러그인을 다시 빌드하세요. 서버의 [`PLUGIN_API_VERSION`](../crates/sculith-core/src/plugin/mod.rs)과 플러그인의 `SCULITH_API_VERSION`이 다르면 로더가 실행을 거부합니다. 숫자만 바꾸면 메모리 레이아웃이 달라 서버가 종료될 수 있습니다.
+ABI 68 이하에서 업데이트한다면 먼저 서버를 종료하고 새 서버와 같은 커밋과 Rust 도구 체인으로 네이티브 플러그인을 다시 빌드하세요. 이전 Windows 실행 파일은 업데이트할 때 이 안내를 표시하지 않을 수 있습니다. 서버의 [`PLUGIN_API_VERSION`](../crates/sculith-core/src/plugin/mod.rs)과 플러그인의 `SCULITH_API_VERSION`이 다르면 로더가 실행을 거부합니다. 숫자만 바꾸면 메모리 레이아웃이 달라 서버가 종료될 수 있습니다.
 
 ABI 69부터 `BonemealArgs`에 행동 주체인 `player`가 들어갑니다. 디스펜서나 자연 성장에는 플레이어가 없습니다. 직접 `BlockBehaviour`를 구현했다면 `perform_bonemeal`에서 뼛가루를 소비할 때만 `true`를 반환하세요. 보호된 칸이나 취소된 작업은 `false`입니다. 이 변경은 Wasm 플러그인에 영향을 주지 않습니다.
 
@@ -41,7 +57,7 @@ ABI 69부터 `BonemealArgs`에 행동 주체인 `player`가 들어갑니다. 디
 - `--list-permissions`는 서버 내장 권한만 출력합니다. 플러그인 권한은 플러그인이 로드될 때 등록됩니다. [역할 설정](roles.md#한국어)을 확인하세요.
 - 서명 없는 플러그인을 차단한 서버에서는 직접 빌드한 예제도 건너뛸 수 있습니다. 격리된 테스트 서버에서만 `server.properties`에 `engine.plugins.overrides.sculith-rpg.allow_unsigned=true`를 넣고 `--check`로 확인하세요.
 - 위 명령으로 만든 Wasm 파일 한 개만 설치합니다. 동일한 모듈을 이름만 바꿔 두 번 설치하면 등록이 충돌할 수 있습니다.
-- `sculith-plugin-api`의 `register_plugin!`은 Wasm 진입점을 내보냅니다. 네이티브 플러그인은 [로더](../crates/sculith-core/src/plugin/loader/native.rs)가 확인하는 `SCULITH_API_VERSION`, `METADATA`, `plugin`을 내보냅니다. 네이티브 코드는 서버 프로세스의 권한으로 실행되므로 출처를 확인하세요. [연결 테스트 코드](../tests/interop/connections/src/lib.rs)는 인벤토리와 이벤트를 의도적으로 변경하므로 격리된 테스트에서만 씁니다.
+- `sculith-plugin-api`의 `register_plugin!`은 Wasm 진입점을 내보냅니다. 네이티브 플러그인은 [로더](../crates/sculith-core/src/plugin/loader/native.rs)가 확인하는 `SCULITH_API_VERSION`, `sculith_bind_host`, `METADATA`, `plugin`을 내보냅니다. 네이티브 코드는 서버 프로세스의 권한으로 실행되므로 출처를 확인하세요. [연결 테스트 코드](../tests/interop/connections/src/lib.rs)는 인벤토리와 이벤트를 의도적으로 변경하므로 격리된 테스트에서만 씁니다.
 - 네이티브 플러그인 파일을 교체할 때는 먼저 서버를 종료하세요. `plugin unload`를 실행해도 라이브러리가 메모리에 남을 수 있습니다. 이 경우 `plugin load`로 다시 불러와도 이전 코드가 실행되고, 파일을 덮어쓰면 서버가 비정상 종료될 수 있습니다.
 
 문제가 생기면 서버를 종료하고 새로 넣은 파일을 치운 뒤 이전 플러그인과 백업을 복구합니다. 삭제한 플러그인이 이미 저장한 데이터는 월드에 남을 수 있습니다. [월드 백업 및 복원](world-snapshot.md)을 참고하세요.
