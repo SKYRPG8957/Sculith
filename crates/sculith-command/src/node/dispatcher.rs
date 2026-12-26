@@ -134,14 +134,34 @@ impl<S: CommandSource> CommandDispatcher<S> {
 
     /// Makes a plugin command unavailable until it is registered again.
     fn deactivate_plugin_command(&mut self, name: impl AsRef<str>) {
-        self.inactive_plugin_commands
-            .insert(Self::normalize_command_name(name.as_ref()));
+        let name = Self::normalize_command_name(name.as_ref());
+        self.tree.detach_command(&name);
+        self.inactive_plugin_commands.insert(name);
     }
 
     /// Makes a plugin command and its aliases unavailable until registration.
     pub fn deactivate_plugin_command_and_aliases(&mut self, name: &str) {
-        let primary_name = self.primary_command_name(name);
-        for alias in self.tree_alias_names(&primary_name) {
+        self.deactivate_root_and_aliases(&self.primary_command_name(name));
+    }
+
+    /// Remove only a registration held by the calling plugin, including when
+    /// it is referenced through a generated alias.
+    pub fn deactivate_command_from_source(&mut self, source: &str, name: &str) {
+        let name = Self::normalize_command_name(name);
+        for key in [&name, &self.primary_command_name(&name)] {
+            if self
+                .tree
+                .get(key)
+                .is_some_and(|id| self.tree[id].meta.source.as_deref() == Some(source))
+            {
+                self.deactivate_root_and_aliases(key);
+                return;
+            }
+        }
+    }
+
+    fn deactivate_root_and_aliases(&mut self, primary_name: &str) {
+        for alias in self.tree_alias_names(primary_name) {
             self.deactivate_plugin_command(alias);
         }
         self.deactivate_plugin_command(primary_name);
@@ -160,7 +180,7 @@ impl<S: CommandSource> CommandDispatcher<S> {
             .collect::<Vec<_>>();
 
         for primary_name in primary_names {
-            self.deactivate_plugin_command_and_aliases(&primary_name);
+            self.deactivate_root_and_aliases(&primary_name);
         }
     }
 
@@ -1321,6 +1341,30 @@ mod test {
                 .collect();
             assert_eq!(texts, ["image"]);
         }
+    }
+
+    #[test]
+    fn replacing_a_plugin_command_discards_old_subcommands_and_aliases() {
+        let mut dispatcher = CommandDispatcher::new();
+        let run: fn(&CommandContext) -> CommandExecutorResult = |_| Ok(1);
+        let command = |owner, subcommand| {
+            CommandArgumentBuilder::new("town", "")
+                .with_source(owner)
+                .then(LiteralArgumentBuilder::new(subcommand).executes(run))
+        };
+        let user = DummySource::dummy();
+        dispatcher.register_with_aliases(command("first", "old"), &["hub", "former"]);
+        dispatcher.deactivate_command_from_source("second", "hub");
+        assert_eq!(dispatcher.execute_input("hub old", &user), Ok(1));
+        dispatcher.deactivate_command_from_source("first", "HUB");
+        dispatcher.register_with_aliases(command("second", "new"), &["hub"]);
+        assert!(dispatcher.execute_input("town old", &user).is_err());
+        assert!(dispatcher.execute_input("former old", &user).is_err());
+        assert_eq!(dispatcher.execute_input("hub new", &user), Ok(1));
+        dispatcher.deactivate_commands_from_source("first");
+        assert_eq!(dispatcher.execute_input("town new", &user), Ok(1));
+        dispatcher.deactivate_commands_from_source("second");
+        assert!(dispatcher.execute_input("hub new", &user).is_err());
     }
 
     #[test]

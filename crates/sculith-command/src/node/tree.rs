@@ -191,6 +191,13 @@ impl<S: CommandSource> Tree<S> {
         node
     }
 
+    /// Stop routing new commands to this root. Keep the node itself so existing
+    /// redirections retain valid IDs. A later registration must not merge into it.
+    pub(super) fn detach_command(&mut self, name: &str) {
+        self[ROOT_NODE_ID].children_mut_ref().remove(name);
+        self.command_node_mappings.remove(name);
+    }
+
     /// Adds a child to a given node.
     ///
     /// # Panics

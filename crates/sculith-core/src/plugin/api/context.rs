@@ -206,7 +206,23 @@ impl Context {
             })));
 
         self.edit_commands(|dispatcher| {
-            dispatcher.register_with_aliases(node.clone(), aliases);
+            // Merging into a different command retains its requirements and owner.
+            let name = node.meta.literal.to_ascii_lowercase();
+            if let Some(id) = dispatcher.tree.get(&name)
+                && dispatcher.tree[id].meta.source.as_ref() != Some(&self.metadata.name)
+            {
+                tracing::warn!(plugin = %self.metadata.name, command = %name, "Command already registered");
+                return;
+            }
+            let available: Vec<_> = aliases.iter().filter(|alias| {
+                let key = alias.to_ascii_lowercase();
+                if key == name || (dispatcher.has_command(&key) && dispatcher.primary_command_name(&key) != name) {
+                    tracing::warn!(plugin = %self.metadata.name, command = %name, alias = %key, "Skipping conflicting alias");
+                    return false;
+                }
+                true
+            }).collect();
+            dispatcher.register_with_aliases(node.clone(), &available);
         });
     }
 
@@ -215,7 +231,9 @@ impl Context {
     /// # Arguments
     /// - `name`: The name of the command to unregister.
     pub fn unregister_command(&self, name: &str) {
-        self.edit_commands(|dispatcher| dispatcher.deactivate_plugin_command_and_aliases(name));
+        self.edit_commands(|dispatcher| {
+            dispatcher.deactivate_command_from_source(&self.metadata.name, name)
+        });
     }
 
     fn edit_commands(&self, mut edit: impl FnMut(&mut crate::command::CommandDispatcher)) {

@@ -2372,7 +2372,27 @@ mod tests {
         };
         old.register_plugin_loader(loader()).await;
         assert_eq!(manager.get_loaders().await.len(), installed + 1);
-        old.register_command_with_aliases(command("town", ""), &["village".to_owned()], "play");
+        old.unregister_command("plugin");
+        old.register_command_with_aliases(
+            command("town", ""),
+            &["village".to_owned(), "plugin".to_owned()],
+            "play",
+        );
+        assert!(
+            !plugins
+                .server
+                .command_dispatcher
+                .load()
+                .is_disabled("plugin")
+        );
+        assert_eq!(
+            plugins
+                .server
+                .command_dispatcher
+                .load()
+                .primary_command_name("plugin"),
+            "plugin"
+        );
         assert!(!plugins.server.command_dispatcher.load().is_disabled("town"));
         manager.unload_plugin("example").await?;
         assert_eq!(manager.get_loaders().await.len(), installed);
