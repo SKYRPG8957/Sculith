@@ -6833,7 +6833,7 @@ impl World {
         cause: Option<&Arc<Player>>,
         mut flags: BlockFlags,
         state: BlockStateId,
-    ) -> Option<(BlockFlags, Option<BreakPartner>)> {
+    ) -> Option<(BlockFlags, Option<BreakPartner>, bool)> {
         let mut partner = None;
         if let Some(player) = cause {
             // An unloaded half cannot be validated. A loaded orphan can be
@@ -6885,22 +6885,27 @@ impl World {
         }
 
         let Some(server) = self.server.upgrade() else {
-            return Some((flags, partner));
+            return Some((flags, partner, false));
         };
+        let mut ran_hooks = false;
         // A veto on either half prevents the whole break. A second callback
         // cannot re-enable a drop suppressed by the first.
         let removed = partner.and_then(BreakPartner::removed);
         for (target, before) in
             std::iter::once((position, state)).chain(removed.map(|p| (p.position, p.expected)))
         {
-            let mut event = BlockBreakEvent::new(
-                cause.cloned(),
-                before.to_block(),
-                target,
-                0,
-                !flags.contains(BlockFlags::SKIP_DROPS),
-            );
-            server.plugin_manager.fire_blocking(&server, &mut event);
+            let Some(event) = server.plugin_manager.fire_blocking_lazy(&server, || {
+                BlockBreakEvent::new(
+                    cause.cloned(),
+                    before.to_block(),
+                    target,
+                    0,
+                    !flags.contains(BlockFlags::SKIP_DROPS),
+                )
+            }) else {
+                continue;
+            };
+            ran_hooks = true;
             if event.cancelled || self.get_block_state_id(&target) != before {
                 return None;
             }
@@ -6908,7 +6913,7 @@ impl World {
                 flags.set(BlockFlags::SKIP_DROPS, !event.drop);
             }
         }
-        Some((flags, partner))
+        Some((flags, partner, ran_hooks))
     }
 
     fn commit_block_removal(
@@ -6952,17 +6957,18 @@ impl World {
         flags: BlockFlags,
         expected: Option<BlockStateId>,
     ) -> Option<BlockStateId> {
-        self.break_block_guarded(position, cause, flags, expected, || true)
+        self.break_block_guarded(position, cause, flags, expected, |_| true)
     }
 
-    /// Item actions may be invalidated by a nested block-break callback.
+    /// The guard runs just before removal. Its argument indicates whether any
+    /// block-break listeners ran, including those for a removed companion.
     pub(crate) fn break_block_guarded(
         self: &Arc<Self>,
         position: &BlockPos,
         cause: Option<&Arc<Player>>,
         flags: BlockFlags,
         expected: Option<BlockStateId>,
-        can_commit: impl FnOnce() -> bool,
+        can_commit: impl FnOnce(bool) -> bool,
     ) -> Option<BlockStateId> {
         if let Some(player) = cause
             && self.is_in_spawn_protection(player, position)
@@ -6986,7 +6992,7 @@ impl World {
             return None;
         }
 
-        let (flags, partner) =
+        let (flags, partner, ran_hooks) =
             self.prepare_block_break(*position, cause, flags, broken_block_state.id)?;
 
         let new_state_id = Self::replacement_after_break(broken_block_state.id);
@@ -7024,13 +7030,23 @@ impl World {
             (params, items, block_entity)
         });
 
+        // Paired commits already refresh access for both cells. For a single
+        // cell a listener may have revoked spawn or marker bypass permission.
+        let access = if ran_hooks
+            && partner.is_none()
+            && let Some(player) = cause
+        {
+            self.item_build_access(player, *position)?
+        } else {
+            access
+        };
         let clicked = BlockChange {
             position: *position,
             expected: broken_block_state.id,
             replacement: new_state_id,
             access,
         };
-        if !can_commit() {
+        if !can_commit(ran_hooks) {
             return None;
         }
         let broken_state_id = self.commit_block_removal(clicked, partner, cause, flags)?;

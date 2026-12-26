@@ -7114,6 +7114,122 @@ pub(super) mod tests {
         Ok(())
     }
 
+    async fn suspended_mining_change(paired: bool, replace_tool: bool) -> std::io::Result<()> {
+        use crate::plugin::block::block_break::BlockBreakEvent;
+        use crate::world::BUILD_MARKER_BYPASS;
+
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
+        let (server, world, [bedrock, java], client) = mixed_block_session(&directory).await;
+        let target = BlockPos::new(10, 100, 8);
+        let last = if paired {
+            let head = BlockPos::new(11, 100, 8);
+            for pos in [target, head] {
+                world.set_block_state(
+                    &pos.down(),
+                    Block::STONE.default_state.id,
+                    BlockFlags::NOTIFY_ALL,
+                );
+            }
+            java.get_entity().set_rotation(-90.0, 0.0);
+            java.inventory
+                .set_held_item(ItemStack::new(1, &Item::RED_BED));
+            place_on_support_from_client(&server, &java, target, 1)?;
+            assert_eq!(world.get_block_state_id(&head).to_block(), &Block::RED_BED);
+            head
+        } else {
+            world.set_block_state(
+                &target,
+                Block::STONE.default_state.id,
+                BlockFlags::NOTIFY_ALL,
+            );
+            target
+        };
+        let actor = if paired { &java } else { &bedrock };
+        let id = actor.gameprofile.id;
+        world.set_block_state(
+            &last.down().down(),
+            Block::DENY.default_state.id,
+            BlockFlags::NOTIFY_ALL,
+        );
+        server
+            .permission_manager
+            .set_permission(id, BUILD_MARKER_BYPASS, true);
+        actor
+            .inventory
+            .set_held_item(ItemStack::new(1, &Item::IRON_PICKAXE));
+        let before = [target, last].map(|pos| world.get_block_state_id(&pos));
+        let original = actor.inventory.held_item();
+        let (entered, parked) = mpsc::channel();
+        let (resume, release) = mpsc::channel();
+        server.plugin_manager.register::<BlockBreakEvent, _>(
+            Arc::new(PausedBlockAction {
+                player: id,
+                target: last,
+                entered,
+                release: Mutex::new(release),
+            }),
+            EventPriority::Normal,
+            true,
+        );
+        let expected = std::thread::scope(|scope| {
+            let pending = scope.spawn(|| actor.break_block(&target));
+            parked.recv_timeout(Duration::from_secs(10)).unwrap();
+            if replace_tool {
+                // A fresh pickaxe is also a different stack, even at the same damage.
+                let item = if paired {
+                    &Item::IRON_PICKAXE
+                } else {
+                    &Item::IRON_AXE
+                };
+                actor.inventory.set_held_item(ItemStack::new(1, item));
+            } else {
+                server
+                    .permission_manager
+                    .set_permission(id, BUILD_MARKER_BYPASS, false);
+            }
+            let held = actor.inventory.held_item();
+            resume.send(()).unwrap();
+            assert!(matches!(pending.join(), Ok(false)));
+            held
+        });
+        assert_eq!(expected.uid != original.uid, replace_tool);
+        let current = actor.inventory.held_item();
+        assert_eq!(current.uid, expected.uid);
+        assert_eq!(current.get_damage(), 0);
+        assert!(current.are_equal(&expected));
+        assert_eq!(
+            [target, last].map(|pos| world.get_block_state_id(&pos)),
+            before
+        );
+        assert!(
+            !world
+                .entities
+                .load()
+                .iter()
+                .any(|entity| entity.cast_any().is::<crate::entity::item::ItemEntity>())
+        );
+        world.players.store(Arc::default());
+        if let Some(java_client) = java.client.java() {
+            java_client.close();
+        }
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mining_rechecks_permission_after_final_break_hook() -> std::io::Result<()> {
+        suspended_mining_change(true, false).await?;
+        suspended_mining_change(false, false).await
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mining_rejects_a_replaced_tool_before_drops_and_wear() -> std::io::Result<()> {
+        suspended_mining_change(false, true).await?;
+        suspended_mining_change(true, true).await
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn mixed_break_contenders_publish_one_drop_and_wear_one_tool() -> std::io::Result<()> {
         use crate::entity::item::ItemEntity;

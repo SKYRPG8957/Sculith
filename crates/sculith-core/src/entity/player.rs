@@ -6505,14 +6505,37 @@ impl Player {
         }
 
         let block = Block::from_state_id(state.id);
-        let tool = (gamemode != GameMode::Creative).then(|| self.inventory().held_item());
+        let selected = self.inventory().get_selected_slot();
+        let slot = usize::from(selected);
+        let tool = (gamemode != GameMode::Creative).then(|| self.inventory().get_slot(slot));
         let harvest = tool
             .as_ref()
             .is_some_and(|tool| !state.tool_required() || tool.is_correct_for_drops(block));
         let mut flags = BlockFlags::NOTIFY_ALL;
         flags.set(BlockFlags::SKIP_DROPS, !harvest);
+        let can_commit = |ran_hooks: bool| {
+            if !ran_hooks {
+                return true;
+            }
+            if self.gamemode.load() != gamemode
+                || self.inventory().get_selected_slot() != selected
+                || !self.can_tick_in(world)
+                || !self.living_entity.is_alive()
+                || !world
+                    .get_player_by_uuid(self.gameprofile.id)
+                    .is_some_and(|live| Arc::ptr_eq(&live, self))
+            {
+                return false;
+            }
+            let Some(expected) = &tool else {
+                // Creative mining has no harvest tool, but a swapped sword can veto it.
+                return !self.cannot_mine_block(world.server.upgrade().as_deref(), block, gamemode);
+            };
+            let current = self.inventory().get_slot(slot);
+            current.uid == expected.uid && current.are_equal(expected)
+        };
         if world
-            .break_block_if_current(position, Some(self), flags, Some(state.id))
+            .break_block_guarded(position, Some(self), flags, Some(state.id), can_commit)
             .is_none()
         {
             self.correct_pair_break(world, *position, state.id);
@@ -6525,7 +6548,10 @@ impl Player {
                 .broken(world, block, self, position, &server, state);
         }
         if let Some(tool) = tool {
-            self.apply_tool_damage_for_block_break(state);
+            // Drop publication and block callbacks can also change the held item.
+            // Charge only the original stack, using the inventory's checked write.
+            let damage = Self::mining_tool_damage(&tool, state);
+            self.damage_inventory_slot(&EquipmentSlot::MAIN_HAND, slot, &tool, damage);
             if harvest {
                 self.add_exhaustion(MINE_BLOCK_EXHAUSTION);
             }

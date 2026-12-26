@@ -369,7 +369,9 @@ pub(crate) fn try_pickup_fluid_at(
             user.map(|u| u.actor),
             BlockFlags::NOTIFY_ALL | BlockFlags::SKIP_DROPS,
             Some(state),
-            || user.is_none_or(|usage| usage.clicked_access(world, block_pos, block_pos).is_some()),
+            |_| {
+                user.is_none_or(|usage| usage.clicked_access(world, block_pos, block_pos).is_some())
+            },
         )?;
     } else {
         let waterlogged = block.is_waterlogged(state);
@@ -432,7 +434,7 @@ fn replace_from_bucket(
             user.map(|u| u.actor),
             BlockFlags::NOTIFY_ALL,
             Some(state.id),
-            || user.is_none_or(|usage| usage.clicked_access(world, clicked, pos).is_some()),
+            |_| user.is_none_or(|usage| usage.clicked_access(world, clicked, pos).is_some()),
         )?;
         if let Some(user) = user {
             // The checked block itself can now be air (e.g. replaceable snow).
