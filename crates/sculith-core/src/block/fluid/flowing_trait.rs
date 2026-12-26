@@ -560,7 +560,7 @@ pub(super) fn apply_spread_from(
         {
             return;
         }
-        BlockStateId::AIR
+        World::replacement_after_break(current_state_id)
     } else {
         current_state_id
     };

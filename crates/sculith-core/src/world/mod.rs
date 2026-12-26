@@ -6974,12 +6974,7 @@ impl World {
         let (flags, partner) =
             self.prepare_block_break(*position, cause, flags, broken_block_state.id)?;
 
-        let new_state_id = if *Self::get_fluid_from_state_id(broken_block_state.id) == Fluid::WATER
-        {
-            Block::WATER.default_state.id
-        } else {
-            Block::AIR.default_state.id
-        };
+        let new_state_id = Self::replacement_after_break(broken_block_state.id);
 
         // Bed tables match the head. Door and plant tables match the lower
         // half even when the player hits the upper one.
@@ -7142,11 +7137,7 @@ impl World {
         }
 
         flags.insert(BlockFlags::SKIP_DROPS);
-        let new_state_id = if *self.get_fluid(position) == Fluid::WATER {
-            Block::WATER.default_state.id
-        } else {
-            Block::AIR.default_state.id
-        };
+        let new_state_id = Self::replacement_after_break(broken_block_state.id);
 
         let broken_state_id = self.set_block_state(position, new_state_id, flags);
         let broken_block = Block::from_state_id(broken_state_id);
@@ -7733,12 +7724,9 @@ impl World {
         players.choose(&mut rng()).cloned()
     }
 
-    pub(crate) fn get_fluid_from_state_id(id: BlockStateId) -> &'static sculith_data::fluid::Fluid {
-        if let Some(fluid) = Fluid::from_state_id(id) {
-            return fluid.to_flowing();
-        }
+    const fn contains_embedded_water(id: BlockStateId) -> bool {
         // These blocks contain source water without a `waterlogged` property.
-        if matches!(
+        matches!(
             id.to_block_id(),
             sculith_data::BlockId::KELP
                 | sculith_data::BlockId::KELP_PLANT
@@ -7746,7 +7734,22 @@ impl World {
                 | sculith_data::BlockId::TALL_SEAGRASS
                 | sculith_data::BlockId::BUBBLE_COLUMN
         ) || id.is_waterlogged()
-        {
+    }
+
+    // Preserve water inside a broken block, but never recreate a removed fluid.
+    pub(crate) const fn replacement_after_break(id: BlockStateId) -> BlockStateId {
+        if Self::contains_embedded_water(id) {
+            Block::WATER.default_state.id
+        } else {
+            BlockStateId::AIR
+        }
+    }
+
+    pub(crate) fn get_fluid_from_state_id(id: BlockStateId) -> &'static sculith_data::fluid::Fluid {
+        if let Some(fluid) = Fluid::from_state_id(id) {
+            return fluid.to_flowing();
+        }
+        if Self::contains_embedded_water(id) {
             &Fluid::FLOWING_WATER
         } else {
             &Fluid::EMPTY
@@ -10009,6 +10012,10 @@ mod tests {
             Block::BUBBLE_COLUMN.default_state.id,
             wet_stairs,
         ] {
+            assert_eq!(
+                World::replacement_after_break(id),
+                Block::WATER.default_state.id
+            );
             let (fluid, state) = World::fluid_state_from_block_state(id);
             assert!(fluid.matches_type(&Fluid::WATER));
             assert!(state.is_source && state.is_still && !state.is_empty && !state.falling);
@@ -10016,6 +10023,18 @@ mod tests {
             assert!((state.height - 8.0 / 9.0).abs() < f32::EPSILON);
         }
 
+        for id in [
+            Block::WATER.default_state.id,
+            WaterLikeProperties { level: 3 }.to_state_id(&Block::WATER),
+            Block::LAVA.default_state.id,
+            Block::OAK_STAIRS.default_state.id,
+            Block::COPPER_CHEST.default_state.id,
+        ] {
+            assert_eq!(
+                World::replacement_after_break(id),
+                Block::AIR.default_state.id
+            );
+        }
         for block in [&Block::AIR, &Block::OAK_STAIRS, &Block::WATER_CAULDRON] {
             let (fluid, state) = World::fluid_state_from_block_state(block.default_state.id);
             assert_eq!(fluid.id, Fluid::EMPTY.id);

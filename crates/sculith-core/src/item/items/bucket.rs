@@ -417,7 +417,7 @@ fn replace_from_bucket(
         if let Some(user) = user {
             access = user.access(world, pos)?;
         }
-        Block::AIR.default_state.id
+        World::replacement_after_break(state.id)
     };
     world.set_block_with_access_if(
         &pos,

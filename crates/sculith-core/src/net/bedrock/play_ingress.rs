@@ -6584,6 +6584,51 @@ pub(super) mod tests {
         Ok(screen)
     }
 
+    fn verify_wet_chest_break(
+        world: &Arc<World>,
+        player: &Arc<Player>,
+        west: BlockPos,
+        east: BlockPos,
+        pair: [sculith_data::BlockStateId; 2],
+    ) -> std::io::Result<()> {
+        use sculith_data::block_properties::{ChestLikeProperties, ChestType};
+        let marker = east.down().down();
+        let set = |pos: BlockPos, block: &Block| {
+            world.set_block_state(&pos, block.default_state.id, BlockFlags::NOTIFY_ALL);
+        };
+        let kind = |pos| ChestLikeProperties::from_state_id(world.get_block_state_id(&pos)).r#type;
+        // Restore the pair with water in both cells. A creative break must not
+        // drain either cell, damage the tool or yield another chest.
+        for (pos, state) in [west, east].into_iter().zip(pair) {
+            let wet = state
+                .to_block()
+                .set_waterlogged(state, true)
+                .ok_or_else(|| std::io::Error::other("waterlogged chest"))?;
+            world.set_block_state(&pos, wet, BlockFlags::NOTIFY_LISTENERS);
+        }
+        player.gamemode.store(GameMode::Creative);
+        set(marker, &Block::DENY);
+        assert!(!player.break_block(&west));
+        assert_eq!(
+            (kind(west), kind(east)),
+            (ChestType::Left, ChestType::Right)
+        );
+        assert!(
+            [west, east]
+                .into_iter()
+                .all(|pos| world.get_block_state_id(&pos).is_waterlogged())
+        );
+        set(marker, &Block::ALLOW);
+        assert!(player.break_block(&west));
+        assert_eq!(
+            world.get_block_state_id(&west),
+            Block::WATER.default_state.id
+        );
+        assert_eq!(kind(east), ChestType::Single);
+        assert!(world.get_block_state_id(&east).is_waterlogged());
+        Ok(())
+    }
+
     fn verify_chest_pair(
         server: &Arc<Server>,
         world: &Arc<World>,
@@ -6638,6 +6683,7 @@ pub(super) mod tests {
             (ChestType::Left, ChestType::Right)
         );
         assert!(Arc::ptr_eq(&right, &inventory(east)?));
+        let pair = [west, east].map(|pos| world.get_block_state_id(&pos));
         let left = inventory(west)?;
         left.set_stack(0, ItemStack::new(2, &Item::DIAMOND));
         let screen = spectator_chest_screen(server, world, viewer, east)?;
@@ -6676,6 +6722,11 @@ pub(super) mod tests {
         assert_eq!(dropped_items(world, &Item::GOLD_INGOT), 0);
         assert_eq!(dropped_items(world, item), 1, "{}", block.name);
         assert_eq!(dropped_items(world, &Item::DIAMOND), diamonds + 2);
+
+        verify_wet_chest_break(world, player, west, east, pair)?;
+        assert_eq!(player.inventory.held_item().get_damage(), 1);
+        assert_eq!(dropped_items(world, item), 1);
+        assert_eq!(right.get_stack(0).item_count, 3);
         Ok(())
     }
 
