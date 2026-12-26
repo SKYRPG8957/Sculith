@@ -38,11 +38,7 @@ impl ItemBehaviour for ShearsItem {
         let world = player.world();
         let state_id = world.get_block_state_id(&location);
 
-        if handle_growing_plant(item, player, &location, block, state_id) {
-            BlockActionResult::Success
-        } else {
-            BlockActionResult::Pass
-        }
+        handle_growing_plant(item, player, &location, block, state_id)
     }
 
     fn as_any(&self) -> &dyn Any {
@@ -56,27 +52,37 @@ fn handle_growing_plant(
     location: &BlockPos,
     block: &Block,
     state_id: BlockStateId,
-) -> bool {
+) -> BlockActionResult {
     let new_state_id = if KelpLikeProperties::handles_block_id(block.id) {
         let mut props = KelpLikeProperties::from_state_id(state_id);
         if props.age >= 25 {
-            return false;
+            return BlockActionResult::Pass;
         }
         props.age = 25;
         props.to_state_id(block)
     } else if CaveVinesLikeProperties::handles_block_id(block.id) {
         let mut props = CaveVinesLikeProperties::from_state_id(state_id);
         if props.age >= 25 {
-            return false;
+            return BlockActionResult::Pass;
         }
         props.age = 25;
         props.to_state_id(block)
     } else {
-        return false;
+        return BlockActionResult::Pass;
     };
 
     let world = player.world();
-    world.set_block_state(location, new_state_id, BlockFlags::NOTIFY_ALL);
+    if state_id.to_block() != block
+        || !world.set_block_from_item(
+            player,
+            *location,
+            state_id,
+            new_state_id,
+            BlockFlags::NOTIFY_ALL,
+        )
+    {
+        return BlockActionResult::Fail;
+    }
     world.emit_game_event(GameEvent::BlockChange.name(), location.to_f64());
     world.play_sound(
         Sound::BlockGrowingPlantCrop,
@@ -86,5 +92,5 @@ fn handle_growing_plant(
     if player.gamemode.load() != sculith_util::GameMode::Creative {
         let _ = item.damage_item(1);
     }
-    true
+    BlockActionResult::Success
 }

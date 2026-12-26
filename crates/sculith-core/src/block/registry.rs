@@ -4,7 +4,7 @@ use crate::block::blocks::banners::BannerBlock;
 use crate::block::blocks::barrel::BarrelBlock;
 use crate::block::blocks::barrier::BarrierBlock;
 use crate::block::blocks::beacon::BeaconBlock;
-use crate::block::blocks::bed::BedBlock;
+use crate::block::blocks::bed::{BedBlock, BedPlacement, is_bed};
 use crate::block::blocks::beehive::BeehiveBlock;
 use crate::block::blocks::bonemealable_feature_placer::BonemealableFeaturePlacerBlock;
 use crate::block::blocks::brewing_stand::BrewingStandBlock;
@@ -18,7 +18,7 @@ use crate::block::blocks::carpet::{CarpetBlock, MossCarpetBlock, PaleMossCarpetB
 use crate::block::blocks::cartography_table::CartographyTableBlock;
 use crate::block::blocks::carved_pumpkin::CarvedPumpkinBlock;
 use crate::block::blocks::cauldron::CauldronBlock;
-use crate::block::blocks::chests::{ChestBlock, CopperChestBlock, TrappedChestBlock};
+use crate::block::blocks::chests::{ChestBlock, ChestLink, CopperChestBlock, TrappedChestBlock};
 use crate::block::blocks::chiseled_bookshelf::ChiseledBookshelfBlock;
 use crate::block::blocks::command::CommandBlock;
 use crate::block::blocks::composter::ComposterBlock;
@@ -200,6 +200,7 @@ use sculith_inventory::screen_handler::ScreenHandlerFactory;
 use sculith_util::math::boundingbox::BoundingBox;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
+use sculith_world::chunk::BlockChange;
 use sculith_world::chunk::RegionalFluid;
 use sculith_world::world::{BlockAccessor, BlockFlags};
 use std::sync::Arc;
@@ -497,7 +498,7 @@ pub enum BlockActionResult {
     SuccessServer,
     /// Block other actions from being executed | Same as CONSUME in vanilla
     Consume,
-    /// Allow other actions from being executed, but indicate it failed | Same as FAIL in vanilla
+    /// Reject the interaction and correct client prediction without trying item placement.
     Fail,
     /// Allow other actions from being executed | Same as PASS in vanilla
     Pass,
@@ -546,6 +547,13 @@ impl RegionalBlockTick {
             }
         }
     }
+}
+
+enum PlacementPlan {
+    Single,
+    Door(DoorPlacement),
+    Bed(BedPlacement),
+    Chest(BlockChange),
 }
 
 struct PlacementTarget {
@@ -913,29 +921,49 @@ impl BlockRegistry {
                 .to_state_id(placed_block);
         }
 
-        let door = if placed_block.has_tag(&tag::Block::MINECRAFT_DOORS) {
+        let plan = if placed_block.has_tag(&tag::Block::MINECRAFT_DOORS) {
             let Some(door) = DoorPlacement::prepare(&world, final_block_pos, expected, new_state)
             else {
                 return Ok(None);
             };
             new_state = door.lower_state();
-            Some(door)
+            PlacementPlan::Door(door)
+        } else if is_bed(placed_block) {
+            let foot = BlockChange {
+                position: final_block_pos,
+                expected,
+                replacement: new_state,
+                access,
+            };
+            let Some(pair) = BedPlacement::prepare(&world, player, foot) else {
+                return Ok(None);
+            };
+            new_state = pair.foot.replacement;
+            PlacementPlan::Bed(pair)
+        } else if let Some(link) = ChestLink::for_half(final_block_pos, new_state) {
+            let Some(other) = link.join(&world, player) else {
+                return Ok(None);
+            };
+            PlacementPlan::Chest(other)
         } else {
-            None
+            PlacementPlan::Single
         };
 
         // Only entities that block building can obstruct placement.
-        let buildable = [
-            Some((final_block_pos, new_state)),
-            door.as_ref().map(DoorPlacement::upper),
-        ]
-        .into_iter()
-        .flatten()
-        .all(|(position, state)| {
-            BlockState::from_id(state)
-                .get_block_collision_shapes_at(&position)
-                .all(|shape| !Self::has_blocking_entity_in_box(&world, &shape.at_pos(position)))
-        });
+        let companion = match &plan {
+            // An existing chest only changes its connection, not its occupancy.
+            PlacementPlan::Single | PlacementPlan::Chest(_) => None,
+            PlacementPlan::Door(door) => Some(door.upper()),
+            PlacementPlan::Bed(pair) => Some((pair.head.position, pair.head.replacement)),
+        };
+        let buildable = [Some((final_block_pos, new_state)), companion]
+            .into_iter()
+            .flatten()
+            .all(|(position, state)| {
+                BlockState::from_id(state)
+                    .get_block_collision_shapes_at(&position)
+                    .all(|shape| !Self::has_blocking_entity_in_box(&world, &shape.at_pos(position)))
+            });
 
         let mut can_build_event = crate::plugin::block::block_can_build::BlockCanBuildEvent {
             block_to_build: placed_block,
@@ -964,20 +992,37 @@ impl BlockRegistry {
         }
 
         // Placement callbacks and other requests can change the destination.
-        let placed = door.map_or_else(
-            || {
-                world
-                    .set_block_with_access_if(
-                        &final_block_pos,
-                        new_state,
-                        BlockFlags::NOTIFY_ALL,
-                        access,
-                        |state| state == expected && state != new_state,
-                    )
-                    .is_some()
-            },
-            |door| door.commit(&world, access),
-        );
+        let placed = match plan {
+            PlacementPlan::Single => world
+                .set_block_with_access_if(
+                    &final_block_pos,
+                    new_state,
+                    BlockFlags::NOTIFY_ALL,
+                    access,
+                    |state| state == expected && state != new_state,
+                )
+                .is_some(),
+            PlacementPlan::Door(door) => door.commit(&world, access),
+            PlacementPlan::Bed(pair) => pair.commit(&world, player),
+            PlacementPlan::Chest(other) => {
+                let placed = BlockChange {
+                    position: final_block_pos,
+                    expected,
+                    replacement: new_state,
+                    access,
+                };
+                // Install the new block entity through the state factory. The
+                // regular placed hook would try to pair the neighbor again.
+                world.commit_player_block_pair(
+                    player,
+                    [placed, other],
+                    [
+                        BlockFlags::NOTIFY_ALL | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK,
+                        BlockFlags::NOTIFY_LISTENERS,
+                    ],
+                )
+            }
+        };
         if !placed {
             return Ok(None);
         }

@@ -624,6 +624,8 @@ impl<'a> SignEntityRef<'a> {
             return false;
         }
 
+        let pos = self.block_pos();
+        let can_edit = player.may_build() && world.item_build_access(player, pos).is_some();
         let mut editor = self
             .currently_editing_player()
             .lock()
@@ -632,11 +634,7 @@ impl<'a> SignEntityRef<'a> {
             return false;
         }
 
-        let pos = self.block_pos();
-        if !world.level.is_chunk_loaded(&pos.chunk_position()) {
-            return false;
-        }
-        if !player.can_interact_with_block_at(&pos, SIGN_EDIT_RANGE_BUFFER) {
+        if !can_edit || !player.can_interact_with_block_at(&pos, SIGN_EDIT_RANGE_BUFFER) {
             // Vanilla clears this from `SignBlockEntity#tick`; without a sign ticker,
             // clear it when the registered editor is out of range.
             *editor = None;

@@ -6,15 +6,14 @@ use sculith_data::sound::{Sound, SoundCategory};
 use sculith_data::translation;
 use sculith_data::{Block, BlockState, BlockStateId};
 use sculith_macros::sculith_block;
-use sculith_util::GameMode;
 use sculith_util::math::position::BlockPos;
 use sculith_util::text::TextComponent;
 use sculith_world::world::BlockFlags;
 
 use crate::block::registry::BlockActionResult;
 use crate::block::{
-    BlockBehaviour, BrokenArgs, CanPlaceAtArgs, GetStateForNeighborUpdateArgs, NormalUseArgs,
-    OnPlaceArgs, OnStateReplacedArgs, PathComputationType, PlacedArgs,
+    BlockBehaviour, CanPlaceAtArgs, GetStateForNeighborUpdateArgs, NormalUseArgs, OnPlaceArgs,
+    OnStateReplacedArgs, PathComputationType, PlacedArgs,
 };
 use crate::entity::{EntityBase, player::Player};
 use crate::world::World;
@@ -105,31 +104,6 @@ impl BlockBehaviour for StrawBedBlock {
         args.world.add_block_entity(Arc::new(bed_head_entity));
     }
 
-    fn broken(&self, args: BrokenArgs<'_>) {
-        let bed_props = BedProperties::from_state_id(args.state.id);
-        let other_half_pos = if bed_props.part == BedPart::Head {
-            args.position
-                .offset(bed_props.facing.opposite().to_offset())
-        } else {
-            args.position.offset(bed_props.facing.to_offset())
-        };
-        let neighbor_state_id = args.world.get_block_state_id(&other_half_pos);
-        if neighbor_state_id.to_block_id() != args.block.id {
-            args.world.update_neighbors(&other_half_pos, None);
-            return;
-        }
-
-        let is_creative = args.player.gamemode.load() == GameMode::Creative;
-        let flags = if bed_props.part == BedPart::Foot && !is_creative {
-            BlockFlags::NOTIFY_ALL
-        } else {
-            BlockFlags::SKIP_DROPS | BlockFlags::NOTIFY_ALL
-        };
-
-        args.world
-            .break_block(&other_half_pos, Some(args.player), flags);
-    }
-
     fn on_state_replaced(&self, args: OnStateReplacedArgs<'_>) {
         if args.moved {
             return;
@@ -146,7 +120,7 @@ impl BlockBehaviour for StrawBedBlock {
         let (other_block, other_state) = args.world.get_block_and_state(&other_half_pos);
         if other_block == args.block {
             let other_props = BedProperties::from_state_id(other_state.id);
-            if other_props.part != bed_props.part {
+            if other_props.part != bed_props.part && other_props.facing == bed_props.facing {
                 args.world.break_block(
                     &other_half_pos,
                     None,
@@ -170,7 +144,9 @@ impl BlockBehaviour for StrawBedBlock {
             let neighbor_block = args.neighbor_state_id.to_block();
             if neighbor_block == args.block {
                 let neighbor_props = BedProperties::from_state_id(args.neighbor_state_id);
-                if neighbor_props.part != bed_props.part {
+                if neighbor_props.part != bed_props.part
+                    && neighbor_props.facing == bed_props.facing
+                {
                     bed_props.occupied = neighbor_props.occupied;
                     return bed_props.to_state_id(args.block);
                 }

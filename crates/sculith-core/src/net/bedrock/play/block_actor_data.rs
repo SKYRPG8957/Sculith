@@ -32,7 +32,7 @@ fn apply_sign_text(
     if let Some(server) = world.server.upgrade() {
         server.plugin_manager.fire_blocking(&server, &mut event);
     }
-    if event.cancelled {
+    if event.cancelled || !sign_entity.may_update_text(world, player) {
         return;
     }
 

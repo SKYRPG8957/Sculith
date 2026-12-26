@@ -5508,10 +5508,128 @@ pub(super) mod tests {
         Ok(())
     }
 
+    fn tool_fixture_cases() -> [(&'static Item, &'static Block, &'static Block); 5] {
+        [
+            (&Item::IRON_HOE, &Block::DIRT, &Block::FARMLAND),
+            (&Item::IRON_SHOVEL, &Block::DIRT, &Block::DIRT_PATH),
+            (&Item::IRON_AXE, &Block::OAK_LOG, &Block::STRIPPED_OAK_LOG),
+            (
+                &Item::HONEYCOMB,
+                &Block::COPPER_BLOCK,
+                &Block::WAXED_COPPER_BLOCK,
+            ),
+            (
+                &Item::IRON_AXE,
+                &Block::WAXED_COPPER_BLOCK,
+                &Block::COPPER_BLOCK,
+            ),
+        ]
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn build_markers_guard_tool_changes_and_durability_in_both_editions()
+    -> std::io::Result<()> {
+        use crate::world::BUILD_MARKER_BYPASS;
+        use sculith_protocol::java::server::play::SUseItemOn;
+
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
+        let (server, world, [bedrock, java], client) = mixed_block_session(&directory).await;
+        let java_client = java
+            .client
+            .java()
+            .ok_or_else(|| std::io::Error::other("Java client"))?;
+        let players = [
+            (&bedrock, BlockPos::new(10, 99, 8)),
+            (&java, BlockPos::new(11, 99, 8)),
+        ];
+        for (player, _) in players {
+            server.permission_manager.set_permission(
+                player.gameprofile.id,
+                BUILD_MARKER_BYPASS,
+                false,
+            );
+        }
+        let mut sequence = 0;
+        for (item, source, target) in tool_fixture_cases() {
+            for (player, pos) in players {
+                world.set_block_state(
+                    &pos.down(),
+                    Block::DENY.default_state.id,
+                    BlockFlags::NOTIFY_ALL,
+                );
+                world.set_block_state(&pos, source.default_state.id, BlockFlags::NOTIFY_ALL);
+                player.inventory.set_held_item(ItemStack::new(1, item));
+            }
+            let used = |player: &Player| {
+                player.get_stat(
+                    sculith_data::statistic::StatisticCategory::Used,
+                    i32::from(item.id),
+                )
+            };
+            let before = players.map(|(p, _)| used(p));
+            for allowed in [false, true] {
+                sequence += 1;
+                queue_block_placement(
+                    &bedrock,
+                    &client,
+                    players[0].1,
+                    &bedrock.inventory.held_item(),
+                );
+                client.drain_world_input(&bedrock, None, Some(&world), 1);
+                assert!(
+                    java_client
+                        .handle_use_item_on(
+                            &java,
+                            &SUseItemOn {
+                                hand: VarInt(0),
+                                position: players[1].1,
+                                face: VarInt(1),
+                                cursor_pos: Vector3::new(0.5, 1.0, 0.5),
+                                inside_block: false,
+                                is_against_world_border: false,
+                                sequence: VarInt(sequence),
+                            },
+                            &server
+                        )
+                        .is_ok()
+                );
+                for ((player, pos), count) in players.into_iter().zip(before) {
+                    assert_eq!(used(player), count + i32::from(allowed));
+                    let held = player.inventory.held_item();
+                    let expected = if allowed { target } else { source };
+                    assert_eq!(
+                        world.get_block(&pos).id,
+                        expected.id,
+                        "{} at {pos:?}, allowed={allowed}",
+                        item.registry_key
+                    );
+                    if !allowed {
+                        assert!(held.are_equal(&ItemStack::new(1, item)));
+                        world.set_block_state(
+                            &pos.down(),
+                            Block::ALLOW.default_state.id,
+                            BlockFlags::NOTIFY_ALL,
+                        );
+                    } else if item.id == Item::HONEYCOMB.id {
+                        assert!(held.is_empty());
+                    } else {
+                        assert_eq!(held.get_damage(), 1);
+                    }
+                }
+            }
+        }
+        world.players.store(Arc::default());
+        java_client.close();
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn build_markers_check_the_bucket_destination_and_preserve_fluids() -> std::io::Result<()>
     {
-        use crate::item::items::bucket::{try_pickup_fluid_at, try_place_liquid};
+        use crate::item::items::bucket::{BucketUse, try_pickup_fluid_at, try_place_liquid};
         use crate::world::BUILD_MARKER_BYPASS;
         use sculith_data::BlockDirection;
 
@@ -5533,6 +5651,7 @@ pub(super) mod tests {
             Block::STONE.default_state.id,
             BlockFlags::NOTIFY_ALL,
         );
+        let pickup = BucketUse::new(&java, sculith_util::Hand::Right);
         let place = |bucket| {
             try_place_liquid(
                 &world,
@@ -5540,7 +5659,7 @@ pub(super) mod tests {
                 support,
                 BlockDirection::East,
                 false,
-                Some(&bedrock),
+                Some(&BucketUse::new(&bedrock, sculith_util::Hand::Right)),
             )
         };
         for (bucket, state) in [
@@ -5573,7 +5692,7 @@ pub(super) mod tests {
                 Block::DENY.default_state.id,
                 BlockFlags::NOTIFY_ALL,
             );
-            assert!(try_pickup_fluid_at(&world, target, Some(&java)).is_none());
+            assert!(try_pickup_fluid_at(&world, target, Some(&pickup)).is_none());
             assert_eq!(world.get_block_state_id(&target), state);
             world.set_block_state(
                 &marker,
@@ -5581,7 +5700,7 @@ pub(super) mod tests {
                 BlockFlags::NOTIFY_ALL,
             );
             assert_eq!(
-                try_pickup_fluid_at(&world, target, Some(&java)).map(|item| item.id),
+                try_pickup_fluid_at(&world, target, Some(&pickup)).map(|item| item.id),
                 Some(bucket.id)
             );
             assert_eq!(
@@ -5897,6 +6016,499 @@ pub(super) mod tests {
         world.players.store(Arc::default());
         java_client.close();
         bedrock_client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    fn place_on_support_from_client(
+        server: &Arc<Server>,
+        player: &Arc<Player>,
+        target: BlockPos,
+        sequence: i32,
+    ) -> std::io::Result<()> {
+        use sculith_protocol::java::server::play::SUseItemOn;
+
+        let support = target.down();
+        if let Some(client) = player.client.bedrock() {
+            queue_block_placement(player, client, support, &player.inventory.held_item());
+            client.drain_world_input(player, None, Some(&player.world()), 1);
+        } else {
+            let client = player
+                .client
+                .java()
+                .ok_or_else(|| std::io::Error::other("Java client"))?;
+            assert!(
+                client
+                    .handle_use_item_on(
+                        player,
+                        &SUseItemOn {
+                            hand: VarInt(0),
+                            position: support,
+                            face: VarInt(1),
+                            cursor_pos: Vector3::new(0.5, 1.0, 0.5),
+                            inside_block: false,
+                            is_against_world_border: false,
+                            sequence: VarInt(sequence),
+                        },
+                        server
+                    )
+                    .is_ok()
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn build_markers_guard_both_bed_halves_across_chunks() -> std::io::Result<()> {
+        use crate::entity::item::ItemEntity;
+        use crate::world::BUILD_MARKER_BYPASS;
+        use sculith_data::block_properties::{BedPart, WhiteBedLikeProperties};
+
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
+        let (server, world, [bedrock, java], client) = mixed_block_session(&directory).await;
+        world
+            .level
+            .loaded_chunks
+            .entry(Vector2::new(1, 0))
+            .or_insert_with(|| sculith_world::chunk::ChunkData::empty_sync(1, 0));
+
+        let foot = BlockPos::new(15, 100, 8);
+        let head = BlockPos::new(16, 100, 8);
+        let set = |pos: BlockPos, block: &Block| {
+            world.set_block_state(&pos, block.default_state.id, BlockFlags::NOTIFY_ALL);
+        };
+        for pos in [foot, head] {
+            set(pos.down(), &Block::STONE);
+        }
+        for (player, item, block, target, other) in [
+            (&bedrock, &Item::RED_BED, &Block::RED_BED, foot, head),
+            (&java, &Item::STRAW_BED, &Block::STRAW_BED, head, foot),
+        ] {
+            player.get_entity().set_pos(Vector3::new(14.5, 100.0, 10.5));
+            player.get_entity().set_rotation(-90.0, 0.0);
+            server.permission_manager.set_permission(
+                player.gameprofile.id,
+                BUILD_MARKER_BYPASS,
+                false,
+            );
+            player.inventory.set_held_item(ItemStack::new(1, item));
+            let drops = || {
+                world
+                    .entities
+                    .load()
+                    .iter()
+                    .filter_map(|entity| {
+                        let entity = entity.cast_any().downcast_ref::<ItemEntity>()?;
+                        let stack = entity
+                            .get_item_stack()
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        (stack.item == item).then_some(stack.item_count)
+                    })
+                    .collect::<Vec<_>>()
+            };
+            let check_air = || {
+                for pos in [foot, head] {
+                    assert!(world.get_block_state_id(&pos).to_state().is_air());
+                    assert!(world.get_block_entity(&pos).is_none());
+                }
+            };
+            let check_bed = || {
+                for (pos, part) in [(foot, BedPart::Foot), (head, BedPart::Head)] {
+                    let state = world.get_block_state_id(&pos);
+                    assert_eq!(state.to_block(), block);
+                    assert_eq!(WhiteBedLikeProperties::from_state_id(state).part, part);
+                    let dye = world
+                        .get_block_entity(&pos)
+                        .and_then(|actor| actor.bedrock_block_actor_data(state))
+                        .and_then(|tag| tag.get_byte("color"));
+                    assert_eq!(dye, (block == &Block::RED_BED).then_some(14));
+                }
+            };
+
+            // The supporting click is legal. Only the head column is protected.
+            set(head.down().down(), &Block::DENY);
+            place_on_support_from_client(&server, player, foot, 1)?;
+            check_air();
+            assert_eq!(player.inventory.held_item().item_count, 1);
+
+            set(head.down().down().down(), &Block::DENY);
+            set(head.down().down(), &Block::ALLOW);
+            place_on_support_from_client(&server, player, foot, 2)?;
+            check_bed();
+            assert!(player.inventory.held_item().is_empty());
+
+            set(other.down().down(), &Block::DENY);
+            assert!(!player.break_block(&target));
+            check_bed();
+            assert!(drops().is_empty());
+            set(other.down().down(), &Block::ALLOW);
+            assert!(player.break_block(&target));
+            check_air();
+            assert_eq!(drops(), [1]);
+        }
+        world.players.store(Arc::default());
+        if let Some(java_client) = java.client.java() {
+            java_client.close();
+        }
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn second_bed_half_can_veto_a_break_without_partial_drops() -> std::io::Result<()> {
+        use crate::plugin::block::block_break::BlockBreakEvent;
+
+        struct Protect(BlockPos);
+        impl EventHandler<BlockBreakEvent> for Protect {
+            fn handle_blocking<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a mut BlockBreakEvent,
+            ) -> BoxFuture<'a, ()> {
+                Box::pin(async move {
+                    if event.block_position == self.0
+                        && event
+                            .player
+                            .as_ref()
+                            .is_some_and(|p| p.gamemode.load() == GameMode::Survival)
+                    {
+                        event.cancelled = true;
+                    }
+                })
+            }
+        }
+
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
+        let (server, world, [bedrock, java], client) = mixed_block_session(&directory).await;
+        let foot = BlockPos::new(10, 100, 8);
+        let head = BlockPos::new(11, 100, 8);
+        for pos in [foot, head] {
+            world.set_block_state(
+                &pos.down(),
+                Block::STONE.default_state.id,
+                BlockFlags::NOTIFY_ALL,
+            );
+        }
+        // The default operator bypass must allow both placing and breaking the bed.
+        world.set_block_state(
+            &head.down().down(),
+            Block::DENY.default_state.id,
+            BlockFlags::NOTIFY_ALL,
+        );
+        java.get_entity().set_rotation(-90.0, 0.0);
+        java.inventory
+            .set_held_item(ItemStack::new(1, &Item::RED_BED));
+        place_on_support_from_client(&server, &java, foot, 1)?;
+        server.plugin_manager.register::<BlockBreakEvent, _>(
+            Arc::new(Protect(head)),
+            EventPriority::Normal,
+            true,
+        );
+        assert!(!bedrock.break_block(&foot));
+        for pos in [foot, head] {
+            assert_eq!(world.get_block_state_id(&pos).to_block(), &Block::RED_BED);
+        }
+        bedrock.gamemode.store(GameMode::Creative);
+        assert!(bedrock.break_block(&foot));
+        for pos in [foot, head] {
+            assert!(world.get_block_state_id(&pos).to_state().is_air());
+        }
+        assert!(
+            !world
+                .entities
+                .load()
+                .iter()
+                .any(|entity| entity.cast_any().is::<crate::entity::item::ItemEntity>())
+        );
+        world.players.store(Arc::default());
+        if let Some(java_client) = java.client.java() {
+            java_client.close();
+        }
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    fn dropped_items(world: &World, item: &Item) -> u32 {
+        use crate::entity::item::ItemEntity;
+        world
+            .entities
+            .load()
+            .iter()
+            .filter_map(|entity| {
+                let entity = entity.cast_any().downcast_ref::<ItemEntity>()?;
+                let stack = entity
+                    .get_item_stack()
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                (stack.item == item).then_some(u32::from(stack.item_count))
+            })
+            .sum()
+    }
+
+    fn spectator_chest_screen(
+        server: &Server,
+        world: &Arc<World>,
+        viewer: &Arc<Player>,
+        pos: BlockPos,
+    ) -> std::io::Result<sculith_inventory::screen_handler::SharedScreenHandler> {
+        use sculith_inventory::generic_container_screen_handler::GenericContainerScreenHandler;
+
+        viewer.gamemode.store(GameMode::Spectator);
+        let factory = server
+            .block_registry
+            .get_screen_handler_factory(world.get_block(&pos), viewer, &pos, server, world)
+            .ok_or_else(|| std::io::Error::other("chest factory"))?;
+        let screen = factory
+            .create_screen_handler(1, viewer.inventory(), viewer.as_ref())
+            .ok_or_else(|| std::io::Error::other("spectator screen"))?;
+        viewer.open_container_pos.store(Some(pos));
+        {
+            let handler = screen
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let container = handler
+                .as_any()
+                .downcast_ref::<GenericContainerScreenHandler>()
+                .ok_or_else(|| std::io::Error::other("chest container"))?;
+            assert!(container.is_spectator);
+            assert_eq!(container.inventory.size(), 54);
+            assert_eq!(container.inventory.get_stack(0).item, &Item::GOLD_INGOT);
+            assert_eq!(container.inventory.get_stack(27).item, &Item::DIAMOND);
+            assert!(viewer.can_use_screen(&*handler));
+        }
+        Ok(screen)
+    }
+
+    fn verify_chest_pair(
+        server: &Arc<Server>,
+        world: &Arc<World>,
+        player: &Arc<Player>,
+        viewer: &Arc<Player>,
+        block: &Block,
+        item: &'static Item,
+        z: i32,
+    ) -> std::io::Result<()> {
+        use crate::world::BUILD_MARKER_BYPASS;
+        use sculith_data::block_properties::{ChestLikeProperties, ChestType};
+        let set = |pos: BlockPos, block: &Block| {
+            world.set_block_state(&pos, block.default_state.id, BlockFlags::NOTIFY_ALL);
+        };
+        let inventory = |pos: BlockPos| {
+            world
+                .get_block_entity(&pos)
+                .and_then(|actor| actor.get_inventory())
+                .ok_or_else(|| std::io::Error::other("chest inventory"))
+        };
+        let west = BlockPos::new(15, 100, z);
+        let east = BlockPos::new(16, 100, z);
+        let marker = east.down().down();
+        for user in [player, viewer] {
+            user.get_entity()
+                .set_pos(Vector3::new(14.5, 100.0, f64::from(z) + 2.5));
+            user.get_entity().set_rotation(0.0, 0.0);
+        }
+        player.gamemode.store(GameMode::Survival);
+        server
+            .permission_manager
+            .set_permission(player.gameprofile.id, BUILD_MARKER_BYPASS, false);
+        set(west.down(), &Block::STONE);
+        set(east.down(), &Block::STONE);
+        set(east, block);
+        let right = inventory(east)?;
+        right.set_stack(0, ItemStack::new(3, &Item::GOLD_INGOT));
+        let kind = |pos| ChestLikeProperties::from_state_id(world.get_block_state_id(&pos)).r#type;
+        player.inventory.set_held_item(ItemStack::new(1, item));
+
+        set(marker, &Block::DENY);
+        place_on_support_from_client(server, player, west, 1)?;
+        assert_eq!(world.get_block(&west), &Block::AIR);
+        assert_eq!(kind(east), ChestType::Single);
+        assert_eq!(player.inventory.held_item().item_count, 1);
+
+        set(marker, &Block::ALLOW);
+        place_on_support_from_client(server, player, west, 2)?;
+        assert!(player.inventory.held_item().is_empty());
+        assert_eq!(
+            (kind(west), kind(east)),
+            (ChestType::Left, ChestType::Right)
+        );
+        assert!(Arc::ptr_eq(&right, &inventory(east)?));
+        let left = inventory(west)?;
+        left.set_stack(0, ItemStack::new(2, &Item::DIAMOND));
+        let screen = spectator_chest_screen(server, world, viewer, east)?;
+        let can_view = || {
+            viewer.can_use_screen(
+                &*screen
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            )
+        };
+
+        set(marker, &Block::DENY);
+        player
+            .inventory
+            .set_held_item(ItemStack::new(1, &Item::IRON_AXE));
+        let diamonds = dropped_items(world, &Item::DIAMOND);
+        assert!(!player.break_block(&west));
+        assert!(can_view());
+        assert_eq!(player.inventory.held_item().get_damage(), 0);
+        assert_eq!(left.get_stack(0).item_count, 2);
+        assert_eq!(dropped_items(world, item), 0);
+        assert_eq!(dropped_items(world, &Item::DIAMOND), diamonds);
+
+        set(marker, &Block::ALLOW);
+        assert!(player.break_block(&west));
+        assert!(!can_view());
+        viewer.open_container_pos.store(None);
+        assert_eq!(world.get_block(&west), &Block::AIR);
+        assert_eq!(kind(east), ChestType::Single);
+        assert_eq!(player.inventory.held_item().get_damage(), 1);
+        assert!(Arc::ptr_eq(&right, &inventory(east)?));
+        assert_eq!(right.get_stack(0).item_count, 3);
+        assert_eq!(dropped_items(world, &Item::GOLD_INGOT), 0);
+        assert_eq!(dropped_items(world, item), 1);
+        assert_eq!(dropped_items(world, &Item::DIAMOND), diamonds + 2);
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn build_markers_guard_double_chests_across_chunks() -> std::io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
+        let (server, world, [bedrock, java], client) = mixed_block_session(&directory).await;
+        world
+            .level
+            .loaded_chunks
+            .entry(Vector2::new(1, 0))
+            .or_insert_with(|| sculith_world::chunk::ChunkData::empty_sync(1, 0));
+        for (player, viewer, block, item, z) in [
+            (&bedrock, &java, &Block::CHEST, &Item::CHEST, 8),
+            (
+                &java,
+                &bedrock,
+                &Block::TRAPPED_CHEST,
+                &Item::TRAPPED_CHEST,
+                9,
+            ),
+            (
+                &bedrock,
+                &java,
+                &Block::COPPER_CHEST,
+                &Item::COPPER_CHEST,
+                10,
+            ),
+        ] {
+            verify_chest_pair(&server, &world, player, viewer, block, item, z)?;
+        }
+        world.players.store(Arc::default());
+        if let Some(java_client) = java.client.java() {
+            java_client.close();
+        }
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn chest_link_rechecks_the_partner_after_callbacks_and_rejects_barrels()
+    -> std::io::Result<()> {
+        use crate::plugin::block::block_place::BlockPlaceEvent;
+        use crate::world::BUILD_MARKER_BYPASS;
+        use sculith_data::{
+            block_properties::{ChestLikeProperties, ChestType},
+            entity::EntityPose,
+        };
+
+        struct ProtectNeighbor(BlockPos);
+        impl EventHandler<BlockPlaceEvent> for ProtectNeighbor {
+            fn handle_blocking<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a mut BlockPlaceEvent,
+            ) -> BoxFuture<'a, ()> {
+                Box::pin(async move {
+                    event.player.world().set_block_state(
+                        &self.0,
+                        Block::DENY.default_state.id,
+                        BlockFlags::NOTIFY_ALL,
+                    );
+                })
+            }
+        }
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
+        let (server, world, [bedrock, java], client) = mixed_block_session(&directory).await;
+        let west = BlockPos::new(10, 100, 8);
+        let east = BlockPos::new(11, 100, 8);
+        let set = |pos: BlockPos, block: &Block| {
+            world.set_block_state(&pos, block.default_state.id, BlockFlags::NOTIFY_ALL);
+        };
+        set(west.down(), &Block::STONE);
+        set(east, &Block::CHEST);
+        server
+            .permission_manager
+            .set_permission(java.gameprofile.id, BUILD_MARKER_BYPASS, false);
+        server.plugin_manager.register::<BlockPlaceEvent, _>(
+            Arc::new(ProtectNeighbor(east.down().down())),
+            EventPriority::Normal,
+            true,
+        );
+        java.get_entity().set_rotation(0.0, 0.0);
+        java.inventory
+            .set_held_item(ItemStack::new(1, &Item::CHEST));
+        place_on_support_from_client(&server, &java, west, 1)?;
+        assert_eq!(world.get_block(&east.down().down()), &Block::DENY);
+        assert_eq!(world.get_block(&west), &Block::AIR);
+        assert_eq!(java.inventory.held_item().item_count, 1);
+
+        // A crouching placement against the floor intentionally forms no link.
+        java.get_entity().set_pose(EntityPose::Crouching);
+        place_on_support_from_client(&server, &java, west, 2)?;
+        for pos in [west, east] {
+            let state = world.get_block_state_id(&pos);
+            assert_eq!(state.to_block(), &Block::CHEST);
+            assert_eq!(
+                ChestLikeProperties::from_state_id(state).r#type,
+                ChestType::Single
+            );
+        }
+        assert!(java.inventory.held_item().is_empty());
+
+        // A stale double-chest half must not acquire the inventory of a barrel.
+        set(east, &Block::BARREL);
+        let mut linked = ChestLikeProperties::default(&Block::CHEST);
+        linked.r#type = ChestType::Left;
+        world.set_block_state(
+            &west,
+            linked.to_state_id(&Block::CHEST),
+            BlockFlags::NOTIFY_LISTENERS,
+        );
+        bedrock.gamemode.store(GameMode::Spectator);
+        assert!(
+            server
+                .block_registry
+                .get_screen_handler_factory(&Block::CHEST, &bedrock, &west, &server, &world)
+                .is_none()
+        );
+        let barrel = world
+            .get_block_entity(&east)
+            .and_then(|actor| actor.get_inventory())
+            .ok_or_else(|| std::io::Error::other("barrel inventory"))?;
+        barrel.set_stack(0, ItemStack::new(2, &Item::DIAMOND));
+        assert!(java.break_block(&west));
+        assert_eq!(world.get_block(&east), &Block::BARREL);
+        assert_eq!(barrel.get_stack(0).item_count, 2);
+
+        world.players.store(Arc::default());
+        if let Some(java_client) = java.client.java() {
+            java_client.close();
+        }
+        client.close().await;
         world.level.shutdown().await;
         Ok(())
     }

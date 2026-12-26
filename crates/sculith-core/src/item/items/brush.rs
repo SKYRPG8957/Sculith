@@ -5,8 +5,9 @@ use crate::block::entities::brushable_block::BrushableBlockBlockEntity;
 use crate::block::registry::BlockActionResult;
 use crate::entity::Entity;
 use crate::entity::item::ItemEntity;
-use crate::entity::player::Player;
+use crate::entity::player::{ItemUseSnapshot, Player};
 use crate::item::{ItemBehaviour, ItemMetadata};
+use crate::plugin::api::events::block::block_brush::BlockBrushEvent;
 use crate::server::Server;
 use crate::world::World;
 use sculith_data::block_properties::SuspiciousSandLikeProperties;
@@ -16,6 +17,7 @@ use sculith_data::item_stack::ItemStack;
 use sculith_data::sound::{Sound, SoundCategory};
 use sculith_data::world::WorldEvent;
 use sculith_data::{Block, BlockDirection, BlockId};
+use sculith_util::Hand;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 use sculith_world::world::BlockFlags;
@@ -29,11 +31,11 @@ impl ItemMetadata for BrushItem {
 }
 fn get_archaeology_loot(
     is_sand: bool,
-    location: BlockPos,
+    entity: Option<&dyn crate::block::entities::BlockEntity>,
     world: &World,
     player: Option<&Player>,
 ) -> ItemStack {
-    if let Some(block_entity) = world.get_block_entity(&location)
+    if let Some(block_entity) = entity
         && let Some(brushable) = block_entity
             .as_any()
             .downcast_ref::<BrushableBlockBlockEntity>()
@@ -114,7 +116,7 @@ impl ItemBehaviour for BrushItem {
         _face: BlockDirection,
         _cursor_pos: Vector3<f32>,
         block: &Block,
-        _server: &Server,
+        server: &Server,
     ) -> BlockActionResult {
         let world = player.world();
         let is_sand = block.id == BlockId::SUSPICIOUS_SAND;
@@ -135,28 +137,30 @@ impl ItemBehaviour for BrushItem {
             return BlockActionResult::Consume;
         }
 
-        if let Some(player_arc) = player.world().get_player_by_uuid(player.gameprofile.id)
-            && let Some(server) = player.world().server.upgrade()
-        {
-            let mut event = crate::plugin::api::events::block::block_brush::BlockBrushEvent::new(
-                location,
-                world.clone(),
-                player_arc,
-                item.clone(),
-            );
-            server.plugin_manager.fire_blocking(&server, &mut event);
-            if event.cancelled {
-                return BlockActionResult::Fail;
-            }
+        let Some(current_state_id) = world
+            .get_block_state_id_if_loaded(&location)
+            .filter(|s| s.to_block() == block)
+        else {
+            return BlockActionResult::Fail;
+        };
+        if !Self::can_brush(&world, server, player, location, item) {
+            return BlockActionResult::Fail;
         }
 
-        let current_state_id = world.get_block_state_id(&location);
         let mut props = SuspiciousSandLikeProperties::from_state_id(current_state_id);
 
         if props.dusted < 3 {
             props.dusted += 1;
             let next_stage_id = props.to_state_id(block);
-            world.set_block_state(&location, next_stage_id, BlockFlags::NOTIFY_ALL);
+            if !world.set_block_from_item(
+                player,
+                location,
+                current_state_id,
+                next_stage_id,
+                BlockFlags::NOTIFY_ALL,
+            ) {
+                return BlockActionResult::Fail;
+            }
 
             world.play_sound(
                 if is_sand {
@@ -168,20 +172,29 @@ impl ItemBehaviour for BrushItem {
                 &block_center,
             );
         } else {
-            let loot_item = get_archaeology_loot(is_sand, location, &world, Some(player));
+            // Keep a reference through block removal. Loot is consumed only
+            // after this player wins the final brush stroke.
+            let entity = world.get_block_entity(&location);
+            let replacement = if is_sand {
+                Block::SAND.default_state.id
+            } else {
+                Block::GRAVEL.default_state.id
+            };
+            if !world.set_block_from_item(
+                player,
+                location,
+                current_state_id,
+                replacement,
+                BlockFlags::NOTIFY_ALL,
+            ) {
+                return BlockActionResult::Fail;
+            }
+            let loot_item = get_archaeology_loot(is_sand, entity.as_deref(), &world, Some(player));
             world.sync_world_event(
                 WorldEvent::ParticlesAndSoundBrushBlockComplete,
                 location,
                 i32::from(current_state_id.as_u16()),
             );
-            let replacement_state_id = if is_sand {
-                Block::SAND.default_state.id
-            } else {
-                Block::GRAVEL.default_state.id
-            };
-
-            world.set_block_state(&location, replacement_state_id, BlockFlags::NOTIFY_ALL);
-
             world.play_sound(
                 if is_sand {
                     Sound::ItemBrushBrushingSandComplete
@@ -230,4 +243,33 @@ impl ItemBehaviour for BrushItem {
 
 impl BrushItem {
     pub const USE_DURATION: i32 = 200;
+
+    fn can_brush(
+        world: &Arc<World>,
+        server: &Server,
+        player: &Player,
+        pos: BlockPos,
+        item: &ItemStack,
+    ) -> bool {
+        if world.item_build_access(player, pos).is_none() {
+            return false;
+        }
+        if !server.plugin_manager.has_handlers::<BlockBrushEvent>() {
+            return true;
+        }
+        let current_player = || {
+            world
+                .get_player_by_uuid(player.gameprofile.id)
+                .filter(|live| std::ptr::eq(live.as_ref(), player))
+        };
+        let (Some(actor), Some(server)) = (current_player(), world.server.upgrade()) else {
+            return false;
+        };
+        let hands = [Hand::Right, Hand::Left].map(|hand| ItemUseSnapshot::new(player, hand));
+        let mut event = BlockBrushEvent::new(pos, world.clone(), actor, item.clone());
+        server.plugin_manager.fire_blocking(&server, &mut event);
+        !event.cancelled
+            && current_player().is_some()
+            && hands.iter().all(|hand| hand.unchanged(player))
+    }
 }

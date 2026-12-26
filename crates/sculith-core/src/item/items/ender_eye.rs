@@ -62,7 +62,17 @@ impl ItemBehaviour for EnderEyeItem {
         props.eye = true;
         let new_state_id = props.to_state_id(block);
 
-        world.set_block_state(&location, new_state_id, BlockFlags::NOTIFY_LISTENERS);
+        if state_id.to_block() != block
+            || !world.set_block_from_item(
+                player,
+                location,
+                state_id,
+                new_state_id,
+                BlockFlags::NOTIFY_LISTENERS,
+            )
+        {
+            return BlockActionResult::Fail;
+        }
         world.update_neighbour_for_output_signal(&location, block);
         // Consume one item.
         item.decrement_unless_creative(player.gamemode.load(), 1);

@@ -2,7 +2,11 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use crate::{
-    entity::{EntityBase, player::Player, r#type::from_type},
+    entity::{
+        EntityBase,
+        player::{ItemUseSnapshot, Player},
+        r#type::from_type,
+    },
     item::{ItemBehaviour, ItemMetadata},
 };
 use sculith_data::{
@@ -271,16 +275,51 @@ fn apply_sulfur_cube_content(bucket_stack: &ItemStack, mob: &dyn EntityBase) {
     }
 }
 
-fn give_player_bucket_item(player: &Player, hand: Hand, item: &'static Item) {
-    let mut held_stack = player.inventory.get_stack_in_hand(hand);
-    fill_bucket_stack(&mut held_stack, player, item);
-    player.inventory.set_stack_in_hand(hand, held_stack);
+/// The plugin may move the player, change slots or replace the bucket while
+/// deciding whether a fill or empty event may proceed.
+pub(crate) struct BucketUse<'a> {
+    actor: &'a Arc<Player>,
+    snapshot: ItemUseSnapshot,
+}
+
+impl<'a> BucketUse<'a> {
+    pub(crate) fn new(actor: &'a Arc<Player>, hand: Hand) -> Self {
+        Self {
+            actor,
+            snapshot: ItemUseSnapshot::new(actor, hand),
+        }
+    }
+
+    fn current(&self, world: &Arc<World>) -> bool {
+        Arc::ptr_eq(world, self.snapshot.world())
+            && self.snapshot.unchanged(self.actor)
+            && world
+                .get_player_by_uuid(self.actor.gameprofile.id)
+                .is_some_and(|p| Arc::ptr_eq(&p, self.actor))
+    }
+
+    fn access(&self, world: &Arc<World>, target: BlockPos) -> Option<BuildAccess> {
+        if !self.current(world) {
+            return None;
+        }
+        world.item_build_access(self.actor, target)
+    }
+
+    fn correct(&self, pos: BlockPos, direction: BlockDirection) {
+        if Arc::ptr_eq(self.snapshot.world(), &self.actor.world())
+            && self.actor.can_interact_with_block_at(&pos, 1.0)
+        {
+            self.actor
+                .correct_clicked_blocks(pos, pos.offset(direction.to_offset()), None);
+        }
+        self.snapshot.correct(self.actor);
+    }
 }
 
 pub(crate) fn try_pickup_fluid_at(
     world: &Arc<World>,
     block_pos: BlockPos,
-    player: Option<&Arc<Player>>,
+    user: Option<&BucketUse<'_>>,
 ) -> Option<&'static Item> {
     let (block, state) = world.get_block_and_state_id(&block_pos);
     let filled = if block == &Block::POWDER_SNOW {
@@ -292,23 +331,26 @@ pub(crate) fn try_pickup_fluid_at(
     } else {
         return None;
     };
-    let access = if let Some(player) = player {
-        let access = world.item_build_access(player, block_pos)?;
+    let access = if let Some(user) = user {
+        user.access(world, block_pos)?;
         let server = world.server.upgrade()?;
-        let mut event =
-            PlayerBucketFillEvent::new(player.clone(), block_pos, filled.registry_key.to_string());
+        let mut event = PlayerBucketFillEvent::new(
+            user.actor.clone(),
+            block_pos,
+            filled.registry_key.to_string(),
+        );
         server.plugin_manager.fire_blocking(&server, &mut event);
         if event.cancelled {
             return None;
         }
-        access
+        user.access(world, block_pos)?
     } else {
         BuildAccess::Unrestricted
     };
     if block == &Block::POWDER_SNOW {
         world.break_block_if_current(
             &block_pos,
-            player,
+            user.map(|u| u.actor),
             BlockFlags::NOTIFY_ALL | BlockFlags::SKIP_DROPS,
             Some(state),
         )?;
@@ -337,25 +379,28 @@ pub(crate) fn try_pickup_fluid_at(
 /// and plugin callbacks, then recheck its column and state when writing it.
 fn empty_bucket_access(
     world: &Arc<World>,
-    player: Option<&Arc<Player>>,
+    user: Option<&BucketUse<'_>>,
     target: BlockPos,
     item: &Item,
 ) -> Option<BuildAccess> {
-    let Some(player) = player else {
+    let Some(user) = user else {
         return Some(BuildAccess::Unrestricted);
     };
-    let access = world.item_build_access(player, target)?;
+    user.access(world, target)?;
     let server = world.server.upgrade()?;
     let mut event =
-        PlayerBucketEmptyEvent::new(player.clone(), target, item.registry_key.to_string());
+        PlayerBucketEmptyEvent::new(user.actor.clone(), target, item.registry_key.to_string());
     server.plugin_manager.fire_blocking(&server, &mut event);
-    (!event.cancelled).then_some(access)
+    if event.cancelled {
+        return None;
+    }
+    user.access(world, target)
 }
 
 fn replace_from_bucket(
     world: &Arc<World>,
-    player: Option<&Arc<Player>>,
-    access: BuildAccess,
+    user: Option<&BucketUse<'_>>,
+    mut access: BuildAccess,
     pos: BlockPos,
     state: &BlockState,
     replacement: &Block,
@@ -363,7 +408,15 @@ fn replace_from_bucket(
     let expected = if state.is_air() || state.is_liquid() {
         state.id
     } else {
-        world.break_block_if_current(&pos, player, BlockFlags::NOTIFY_ALL, Some(state.id))?;
+        world.break_block_if_current(
+            &pos,
+            user.map(|u| u.actor),
+            BlockFlags::NOTIFY_ALL,
+            Some(state.id),
+        )?;
+        if let Some(user) = user {
+            access = user.access(world, pos)?;
+        }
         Block::AIR.default_state.id
     };
     world.set_block_with_access_if(
@@ -403,7 +456,7 @@ fn try_place_powder_snow(
     world: &Arc<World>,
     pos: BlockPos,
     direction: BlockDirection,
-    player: Option<&Arc<Player>>,
+    user: Option<&BucketUse<'_>>,
 ) -> Option<BlockPos> {
     let state = world.get_block_state(&pos);
     let target_pos = if state.replaceable() {
@@ -415,10 +468,10 @@ fn try_place_powder_snow(
     if !target_state.is_air() && !target_state.is_liquid() && !target_state.replaceable() {
         return None;
     }
-    let access = empty_bucket_access(world, player, target_pos, &Item::POWDER_SNOW_BUCKET)?;
+    let access = empty_bucket_access(world, user, target_pos, &Item::POWDER_SNOW_BUCKET)?;
     replace_from_bucket(
         world,
-        player,
+        user,
         access,
         target_pos,
         target_state,
@@ -439,15 +492,15 @@ pub(crate) fn try_place_liquid(
     pos: BlockPos,
     direction: BlockDirection,
     is_sneaking: bool,
-    player: Option<&Arc<Player>>,
+    user: Option<&BucketUse<'_>>,
 ) -> Option<BlockPos> {
     if item.id == Item::SULFUR_CUBE_BUCKET.id {
         let target = pos.offset(direction.to_offset());
-        empty_bucket_access(world, player, target, item)?;
+        empty_bucket_access(world, user, target, item)?;
         return Some(target);
     }
     if item.id == Item::POWDER_SNOW_BUCKET.id {
-        return try_place_powder_snow(world, pos, direction, player);
+        return try_place_powder_snow(world, pos, direction, user);
     }
 
     let (block, state) = world.get_block_and_state(&pos);
@@ -473,7 +526,7 @@ pub(crate) fn try_place_liquid(
         return None;
     }
 
-    let access = empty_bucket_access(world, player, place_pos, item)?;
+    let access = empty_bucket_access(world, user, place_pos, item)?;
     if should_evaporate_in_nether(item, world) {
         play_bucket_evaporation(world, &place_pos.to_f64());
         return Some(place_pos);
@@ -531,7 +584,7 @@ pub(crate) fn try_place_liquid(
     } else {
         &Block::WATER
     };
-    replace_from_bucket(world, player, access, place_pos, target_state, replacement)?;
+    replace_from_bucket(world, user, access, place_pos, target_state, replacement)?;
     Some(place_pos)
 }
 
@@ -646,9 +699,18 @@ impl ItemBehaviour for EmptyBucketItem {
         let Some(actor) = world.get_player_by_uuid(player.gameprofile.id) else {
             return;
         };
-        let Some(filled_item) = try_pickup_fluid_at(&world, block_pos, Some(&actor)) else {
+        let usage = BucketUse::new(&actor, hand);
+        if !std::ptr::eq(actor.as_ref(), player) || usage.snapshot.stack.item.id != item.id {
+            return;
+        }
+        let Some(filled_item) = try_pickup_fluid_at(&world, block_pos, Some(&usage)) else {
+            usage.correct(block_pos, hit.direction);
             return;
         };
+        if !usage.current(&world) {
+            usage.correct(block_pos, hit.direction);
+            return;
+        }
 
         world.play_sound(
             get_fill_sound(filled_item),
@@ -658,7 +720,9 @@ impl ItemBehaviour for EmptyBucketItem {
         world.emit_game_event(GameEvent::FluidPickup.name(), block_pos.to_f64());
         player.increment_stat(StatisticCategory::Used, i32::from(item.id), 1);
 
-        give_player_bucket_item(player, hand, filled_item);
+        let mut stack = usage.snapshot.stack;
+        fill_bucket_stack(&mut stack, player, filled_item);
+        player.inventory.set_stack_in_hand(hand, stack);
     }
 
     fn use_on_entity(&self, item: &mut ItemStack, player: &Player, entity: Arc<dyn EntityBase>) {
@@ -724,19 +788,26 @@ impl ItemBehaviour for FilledBucketItem {
         let Some(actor) = world.get_player_by_uuid(player.gameprofile.id) else {
             return;
         };
+        let usage = BucketUse::new(&actor, hand);
+        if !std::ptr::eq(actor.as_ref(), player) || usage.snapshot.stack.item.id != item.id {
+            return;
+        }
         let Some(place_pos) =
-            try_place_liquid(&world, item, pos, direction, is_sneaking, Some(&actor))
+            try_place_liquid(&world, item, pos, direction, is_sneaking, Some(&usage))
         else {
+            usage.correct(pos, direction);
             return;
         };
-
-        let bucket_stack = player.inventory.get_stack_in_hand(hand);
-        finish_empty_filled_bucket(&world, &bucket_stack, place_pos, Some(player));
+        finish_empty_filled_bucket(&world, &usage.snapshot.stack, place_pos, Some(player));
+        if !usage.current(&world) {
+            usage.correct(pos, direction);
+            return;
+        }
 
         player.increment_stat(StatisticCategory::Used, i32::from(item.id), 1);
 
         if player.gamemode.load() != GameMode::Creative {
-            let mut updated_stack = bucket_stack;
+            let mut updated_stack = usage.snapshot.stack;
             give_filled_bucket_stack(
                 &mut updated_stack,
                 player,
@@ -786,5 +857,121 @@ impl ItemBehaviour for MilkBucketItem {
 
     fn as_any(&self) -> &dyn std::any::Any {
         self
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        plugin::{EventHandler, api::events::EventPriority},
+        server::Server,
+    };
+    use futures::future::BoxFuture;
+
+    struct SwapHand;
+
+    impl EventHandler<PlayerBucketEmptyEvent> for SwapHand {
+        fn handle_blocking<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut PlayerBucketEmptyEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                event
+                    .player
+                    .inventory
+                    .set_held_item(ItemStack::new(3, &Item::EMERALD));
+            })
+        }
+    }
+
+    impl EventHandler<PlayerBucketFillEvent> for SwapHand {
+        fn handle_blocking<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut PlayerBucketFillEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                event
+                    .player
+                    .inventory
+                    .set_stack_in_hand(Hand::Left, ItemStack::new(2, &Item::DIAMOND));
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn callbacks_replacing_either_hand_do_not_write_fluids() -> std::io::Result<()> {
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
+        let (server, world, [bedrock, java], client) =
+            crate::net::bedrock::mixed_block_session(&directory).await;
+        server.plugin_manager.register::<PlayerBucketEmptyEvent, _>(
+            Arc::new(SwapHand),
+            EventPriority::Normal,
+            true,
+        );
+        server.plugin_manager.register::<PlayerBucketFillEvent, _>(
+            Arc::new(SwapHand),
+            EventPriority::Normal,
+            true,
+        );
+        let source = BlockPos::new(10, 99, 8);
+        let target = source.up();
+        world.set_block_state(
+            &source,
+            Block::STONE.default_state.id,
+            BlockFlags::NOTIFY_ALL,
+        );
+        bedrock
+            .inventory
+            .set_held_item(ItemStack::new(1, &Item::WATER_BUCKET));
+        let usage = BucketUse::new(&bedrock, Hand::Right);
+        assert_eq!(
+            try_place_liquid(
+                &world,
+                &Item::WATER_BUCKET,
+                source,
+                BlockDirection::Up,
+                false,
+                Some(&usage)
+            ),
+            None
+        );
+        assert_eq!(world.get_block(&target).id, Block::AIR.id);
+        assert!(
+            bedrock
+                .inventory
+                .held_item()
+                .are_equal(&ItemStack::new(3, &Item::EMERALD))
+        );
+
+        world.set_block_state(
+            &target,
+            Block::WATER.default_state.id,
+            BlockFlags::NOTIFY_ALL,
+        );
+        java.inventory
+            .set_stack_in_hand(Hand::Left, ItemStack::new(1, &Item::BUCKET));
+        let usage = BucketUse::new(&java, Hand::Left);
+        assert!(try_pickup_fluid_at(&world, target, Some(&usage)).is_none());
+        assert_eq!(
+            world.get_block_state_id(&target),
+            Block::WATER.default_state.id
+        );
+        assert!(
+            java.inventory
+                .get_stack_in_hand(Hand::Left)
+                .are_equal(&ItemStack::new(2, &Item::DIAMOND))
+        );
+        world.players.store(Arc::default());
+        java.client
+            .java()
+            .ok_or_else(|| std::io::Error::other("Java client"))?
+            .close();
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
     }
 }

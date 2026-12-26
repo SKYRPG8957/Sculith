@@ -16,13 +16,25 @@ use sculith_protocol::{
 use sculith_util::{GameMode, Hand, math::position::BlockPos};
 
 use crate::{
-    block::{BlockPlacement, blocks::doors::door_companion},
+    block::{
+        BlockPlacement,
+        blocks::{bed, chests, doors::door_companion},
+    },
     plugin::player::player_interact_event::{InteractAction, PlayerInteractEvent},
     server::Server,
     world::World,
 };
 
 use super::Player;
+
+fn paired_position(position: BlockPos, state: BlockStateId) -> Option<BlockPos> {
+    bed::companion(position, state)
+        .or_else(|| chests::ChestLink::for_half(position, state).map(|link| link.position))
+}
+
+fn interaction_companion(position: BlockPos, state: BlockStateId) -> Option<BlockPos> {
+    paired_position(position, state).or_else(|| door_companion(position, state))
+}
 
 pub struct ItemUseSnapshot {
     pub(crate) stack: ItemStack,
@@ -61,7 +73,7 @@ impl ItemUseSnapshot {
             false
         } else if server.plugin_manager.has_handlers::<PlayerInteractEvent>() {
             let adjacent_state = self.world.get_block_state_id(&adjacent);
-            let companion = door_companion(position, state)
+            let companion = interaction_companion(position, state)
                 .filter(|&pos| pos != adjacent)
                 .map(|pos| (pos, self.world.get_block_state_id(&pos)));
             let mut event = PlayerInteractEvent::new(
@@ -84,11 +96,34 @@ impl ItemUseSnapshot {
             return Some(block);
         }
 
-        if in_reach && Arc::ptr_eq(&self.world, &player.world()) {
-            player.correct_clicked_blocks(position, adjacent, Some(state));
+        self.correct_block_use(player, placement, Some(state));
+        None
+    }
+
+    pub(crate) fn correct_block_use(
+        &self,
+        player: &Player,
+        placement: &BlockPlacement,
+        predicted: Option<BlockStateId>,
+    ) {
+        let position = placement.clicked_pos;
+        if Arc::ptr_eq(&self.world, &player.world())
+            && player.can_interact_with_block_at(&position, 1.0)
+        {
+            let adjacent = position.offset(placement.clicked_face.to_offset());
+            player.correct_clicked_blocks(position, adjacent, predicted);
         }
         self.correct(player);
-        None
+    }
+
+    pub(crate) fn record_block_use(&self, player: &Player) {
+        if !self.stack.is_empty() {
+            player.increment_stat(
+                sculith_data::statistic::StatisticCategory::Used,
+                i32::from(self.stack.item.id),
+                1,
+            );
+        }
     }
 
     pub(crate) fn unchanged(&self, player: &Player) -> bool {
@@ -176,6 +211,46 @@ impl Player {
             .send_content_updates();
     }
 
+    pub(crate) fn correct_predicted_block(
+        &self,
+        world: &World,
+        pos: BlockPos,
+        state: BlockStateId,
+    ) {
+        self.send_block_change(pos, state.as_u16());
+        // Bedrock stores the dye of a bed and the links of a double chest in
+        // block actors. Restoring only their block states loses that information.
+        if let Some(client) = self.client.bedrock()
+            && (bed::is_bed(state.to_block()) || chests::is_chest(state.to_block()))
+            && let Some(actor) = world.get_block_entity(&pos)
+            && let Some(data) = actor.bedrock_block_actor_data(state)
+        {
+            client.try_enqueue_client_packet(
+                &sculith_protocol::bedrock::client::block_actor_data::CBlockActorData::new(
+                    pos, data,
+                ),
+            );
+        }
+    }
+
+    pub(super) fn correct_pair_break(
+        &self,
+        world: &Arc<World>,
+        position: BlockPos,
+        previous: BlockStateId,
+    ) {
+        let Some(other) = paired_position(position, previous) else {
+            return;
+        };
+        if Arc::ptr_eq(world, &self.world()) && self.can_interact_with_block_at(&position, 1.0) {
+            for pos in [position, other] {
+                if let Some(state) = world.get_block_state_id_if_loaded(&pos) {
+                    self.correct_predicted_block(world, pos, state);
+                }
+            }
+        }
+    }
+
     pub(crate) fn correct_clicked_blocks(
         &self,
         position: BlockPos,
@@ -184,14 +259,13 @@ impl Player {
     ) {
         let world = self.world();
         let state = world.get_block_state_id(&position);
-        self.send_block_change(position, state.as_u16());
-        self.send_block_change(adjacent, world.get_block_state_id(&adjacent).as_u16());
-        if self.client.bedrock().is_some()
-            && let Some(other) = door_companion(position, predicted.unwrap_or(state))
+        self.correct_predicted_block(&world, position, state);
+        self.correct_predicted_block(&world, adjacent, world.get_block_state_id(&adjacent));
+        if let Some(other) = interaction_companion(position, predicted.unwrap_or(state))
             && other != adjacent
             && world.is_in_build_limit(other)
         {
-            self.send_block_change(other, world.get_block_state_id(&other).as_u16());
+            self.correct_predicted_block(&world, other, world.get_block_state_id(&other));
         }
     }
 }

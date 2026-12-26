@@ -110,11 +110,15 @@ impl DebugStickItem {
 
             let new_state_id = block.from_properties(&new_props).to_state_id(block);
             let world = player.world();
-            world.set_block_state(
-                pos,
+            if !world.set_block_from_item(
+                player,
+                *pos,
+                state_id,
                 new_state_id,
                 BlockFlags::NOTIFY_LISTENERS | BlockFlags::FORCE_STATE,
-            );
+            ) {
+                return false;
+            }
 
             player.send_system_message_raw(
                 &TextComponent::translate(

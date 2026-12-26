@@ -46,6 +46,7 @@ pub mod spawn_egg;
 pub mod spear;
 pub mod spyglass;
 pub mod swords;
+pub(crate) mod transform;
 pub mod trident;
 pub mod wind_charge;
 pub mod writable_book;

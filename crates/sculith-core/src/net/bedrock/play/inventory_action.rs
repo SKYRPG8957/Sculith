@@ -1,6 +1,6 @@
 #[allow(clippy::wildcard_imports)]
 use super::*;
-use crate::block::BlockPlacement;
+use crate::block::{BlockPlacement, registry::BlockActionResult};
 use crate::{entity::player::ItemUseSnapshot, item::registry::should_try_block_placement};
 use sculith_data::{
     item::Item,
@@ -47,7 +47,13 @@ impl BedrockClient {
         placed_block: &sculith_data::Block,
     ) {
         let clicked = placement.clicked_pos;
-        if Arc::ptr_eq(world, &player.world()) && player.can_interact_with_block_at(&clicked, 1.0) {
+        if crate::block::blocks::bed::is_bed(placed_block) {
+            crate::block::blocks::bed::correct_placement(player, world, placement);
+        } else if crate::block::blocks::chests::is_chest(placed_block) {
+            crate::block::blocks::chests::correct_placement(player, world, placement);
+        } else if Arc::ptr_eq(world, &player.world())
+            && player.can_interact_with_block_at(&clicked, 1.0)
+        {
             let adjacent = clicked.offset(placement.clicked_face.to_offset());
             let positions = [clicked, adjacent, clicked.up(), adjacent.up()];
             let count = if placed_block.has_tag(&tag::Block::MINECRAFT_DOORS) {
@@ -118,19 +124,26 @@ impl BedrockClient {
                     }
 
                     let mut held_item = before_use.clone();
-                    if (!player.get_entity().is_sneaking() || held_item.is_empty())
-                        && server
-                            .block_registry
-                            .use_clicked_block(
-                                player,
-                                &server,
-                                world,
-                                block,
-                                &placement,
-                                &mut held_item,
-                            )
-                            .consumes_action()
-                    {
+                    let result = if !player.get_entity().is_sneaking() || held_item.is_empty() {
+                        server.block_registry.use_clicked_block(
+                            player,
+                            &server,
+                            world,
+                            block,
+                            &placement,
+                            &mut held_item,
+                        )
+                    } else {
+                        BlockActionResult::Pass
+                    };
+                    if matches!(result, BlockActionResult::Fail) {
+                        snapshot.correct_block_use(player, &placement, None);
+                        return;
+                    }
+                    if result.consumes_action() {
+                        if !held_item.are_equal(before_use) || !snapshot.unchanged(player) {
+                            snapshot.record_block_use(player);
+                        }
                         if !held_item.are_equal(before_use) {
                             if before_use.is_damageable() && held_item.is_empty() {
                                 player.increment_stat(
@@ -163,11 +176,6 @@ impl BedrockClient {
                     if !stack.is_empty() {
                         let item_id = stack.item.id;
                         let before = stack.clone();
-                        player.increment_stat(
-                            sculith_data::statistic::StatisticCategory::Used,
-                            item_id as i32,
-                            1,
-                        );
                         let item_result = server.item_registry.use_on_block(
                             &mut stack,
                             player,
@@ -178,6 +186,10 @@ impl BedrockClient {
                             &server,
                         );
 
+                        if matches!(item_result, BlockActionResult::Fail) {
+                            snapshot.correct_block_use(player, &placement, None);
+                            return;
+                        }
                         if should_try_block_placement(&item_result)
                             && let Some(placed_block) =
                                 sculith_data::Block::from_item_id(stack.item.id)
@@ -213,6 +225,9 @@ impl BedrockClient {
                                 return;
                             }
                             stack.decrement_unless_creative(player.gamemode.load(), 1);
+                            snapshot.record_block_use(player);
+                        } else if item_result.consumes_action() || !stack.are_equal(&before) {
+                            snapshot.record_block_use(player);
                         }
                         if before.is_damageable() && stack.is_empty() {
                             player.increment_stat(

@@ -45,13 +45,6 @@ impl JavaClient {
         };
         let snapshot = ItemUseSnapshot::new(player, hand);
         let spectator = player.gamemode.load() == GameMode::Spectator;
-        if !spectator {
-            player.increment_stat(
-                StatisticCategory::Used,
-                i32::from(snapshot.stack.item.id),
-                1,
-            );
-        }
         let Some(block) = snapshot.block_interaction(player, server, &placement) else {
             return Ok(());
         };
@@ -84,7 +77,14 @@ impl JavaClient {
             let result = server
                 .block_registry
                 .use_clicked_block(player, server, world, block, &placement, &mut item);
+            if matches!(result, BlockActionResult::Fail) {
+                snapshot.correct_block_use(player, &placement, None);
+                return Ok(());
+            }
             if result.consumes_action() {
+                if !item.are_equal(before) || !snapshot.unchanged(player) {
+                    snapshot.record_block_use(player);
+                }
                 trigger_item_used_on_block_advancement(player, world, &position, block, before);
                 sync_used_hand_item(player, hand, slot_index, before, item);
 
@@ -105,6 +105,10 @@ impl JavaClient {
             .item_registry
             .use_on_block(&mut item, player, position, face, cursor_pos, block, server);
 
+        if matches!(item_result, BlockActionResult::Fail) {
+            snapshot.correct_block_use(player, &placement, None);
+            return Ok(());
+        }
         if should_try_block_placement(&item_result) {
             // Check if the item is a block, because not every item can be placed :D
             let item_id = item.item.id;
@@ -126,7 +130,8 @@ impl JavaClient {
             }
         }
 
-        if item_result.consumes_action() || !item.are_equal(before) {
+        if should_try_decrement || item_result.consumes_action() || !item.are_equal(before) {
+            snapshot.record_block_use(player);
             trigger_item_used_on_block_advancement(player, world, &position, block, before);
         }
 
@@ -157,7 +162,27 @@ impl JavaClient {
                 ));
                 Ok(true)
             }
-            Ok(None) => Ok(false),
+            Ok(None) => {
+                if crate::block::blocks::bed::is_bed(block) {
+                    crate::block::blocks::bed::correct_placement(
+                        player,
+                        snapshot.world(),
+                        placement,
+                    );
+                } else if crate::block::blocks::chests::is_chest(block) {
+                    crate::block::blocks::chests::correct_placement(
+                        player,
+                        snapshot.world(),
+                        placement,
+                    );
+                } else {
+                    return Ok(false);
+                }
+                if snapshot.unchanged(player) {
+                    snapshot.correct(player);
+                }
+                Ok(false)
+            }
             Err(crate::block::registry::BlockPlacingError::InvalidGamemode) => {
                 Err(BlockPlacingError::InvalidGamemode)
             }

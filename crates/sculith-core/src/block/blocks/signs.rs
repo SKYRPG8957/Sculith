@@ -595,6 +595,10 @@ impl BlockBehaviour for SignBlock {
             args.world,
             args.position,
         ) && args.player.may_build()
+            && args
+                .world
+                .item_build_access(args.player, *args.position)
+                .is_some()
             && has_editable_text(text)
         {
             open_text_edit(
@@ -633,6 +637,14 @@ impl BlockBehaviour for SignBlock {
 
         let has_applicator_to_use = is_applicator && args.player.may_build();
 
+        if has_applicator_to_use
+            && args
+                .world
+                .item_build_access(args.player, *args.position)
+                .is_none()
+        {
+            return BlockActionResult::Fail;
+        }
         if has_applicator_to_use
             && !sign_entity.is_waxed()
             && !other_player_is_editing_sign(

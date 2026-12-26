@@ -6500,6 +6500,7 @@ impl Player {
             .break_block_if_current(position, Some(self), flags, Some(state.id))
             .is_none()
         {
+            self.correct_pair_break(world, *position, state.id);
             return false;
         }
 

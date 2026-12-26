@@ -2,22 +2,23 @@ use std::sync::Arc;
 
 use crate::block::entities::bed::BedBlockEntity;
 use crate::world::{Explosion, ExplosionInteraction};
-use sculith_data::block_properties::BedPart;
+use sculith_data::block_properties::{BedPart, BlockProperties};
 use sculith_data::damage::DamageType;
 use sculith_data::entity::EntityType;
 use sculith_data::tag::{Block as BlockTag, Taggable};
 use sculith_data::translation;
 use sculith_data::{Block, BlockDirection, BlockState, BlockStateId};
 use sculith_macros::sculith_block_from_tag;
-use sculith_util::GameMode;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
+use sculith_world::chunk::BlockChange;
 use sculith_world::world::BlockFlags;
 
+use crate::block::BlockPlacement;
 use crate::block::registry::BlockActionResult;
 use crate::block::{
-    BlockBehaviour, BrokenArgs, CanPlaceAtArgs, GetStateForNeighborUpdateArgs, NormalUseArgs,
-    OnPlaceArgs, OnStateReplacedArgs, PathComputationType, PlacedArgs,
+    BlockBehaviour, CanPlaceAtArgs, GetStateForNeighborUpdateArgs, NormalUseArgs, OnPlaceArgs,
+    OnStateReplacedArgs, PathComputationType, PlacedArgs,
 };
 use crate::entity::dismount_helper;
 use crate::entity::{Entity, EntityBase, player::Player};
@@ -63,6 +64,110 @@ const NO_SLEEP_IDS: &[u16] = &[
     EntityType::ENDERMAN.id,
     EntityType::ZOMBIFIED_PIGLIN.id,
 ];
+
+pub(crate) fn is_bed(block: &Block) -> bool {
+    BedProperties::handles_block_id(block.id)
+}
+
+pub(crate) fn companion(position: BlockPos, state: BlockStateId) -> Option<BlockPos> {
+    if !is_bed(state.to_block()) {
+        return None;
+    }
+    let bed = BedProperties::from_state_id(state);
+    let direction = match bed.part {
+        BedPart::Head => bed.facing.opposite(),
+        BedPart::Foot => bed.facing,
+    };
+    Some(position.offset(direction.to_offset()))
+}
+
+pub(crate) fn is_head(state: BlockStateId) -> bool {
+    BedProperties::from_state_id(state).part == BedPart::Head
+}
+
+pub(crate) fn matched_halves(state: BlockStateId, other: BlockStateId) -> bool {
+    if state.to_block_id() != other.to_block_id() {
+        return false;
+    }
+    let a = BedProperties::from_state_id(state);
+    let b = BedProperties::from_state_id(other);
+    a.part != b.part && a.facing == b.facing
+}
+
+pub(crate) struct BedPlacement {
+    pub foot: BlockChange,
+    pub head: BlockChange,
+}
+
+impl BedPlacement {
+    pub(crate) fn prepare(world: &World, player: &Player, mut foot: BlockChange) -> Option<Self> {
+        let mut props = BedProperties::from_state_id(foot.replacement);
+        let block = foot.replacement.to_block();
+        props.part = BedPart::Foot;
+        props.occupied = false;
+        foot.replacement = props.to_state_id(block);
+        let position = foot.position.offset(props.facing.to_offset());
+        let expected = world.get_block_state_id_if_loaded(&position)?;
+        if !expected.to_state().replaceable() {
+            return None;
+        }
+        props.part = BedPart::Head;
+        let head = BlockChange {
+            position,
+            expected,
+            replacement: props.to_state_id(block),
+            access: world.item_build_access(player, position)?,
+        };
+        Some(Self { foot, head })
+    }
+
+    pub(crate) fn commit(self, world: &Arc<World>, player: &Player) -> bool {
+        // Skip the single-block placement hook, which also writes the head.
+        let flags = BlockFlags::NOTIFY_ALL | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK;
+        let changes = [self.foot, self.head];
+        if !world.commit_player_block_pair(player, changes, [flags; 2]) {
+            return false;
+        }
+        // Colored beds need a Bedrock actor for their dye even though the
+        // Java registry has no block entity type for beds.
+        if self
+            .foot
+            .replacement
+            .to_block()
+            .has_tag(&BlockTag::MINECRAFT_BEDS)
+        {
+            for change in changes {
+                if world.get_block_state_id(&change.position) == change.replacement {
+                    world.add_block_entity(Arc::new(BedBlockEntity::new(change.position)));
+                }
+            }
+        }
+        true
+    }
+}
+
+pub(crate) fn correct_placement(player: &Player, world: &Arc<World>, placement: &BlockPlacement) {
+    let clicked = placement.clicked_pos;
+    if !Arc::ptr_eq(world, &player.world()) || !player.can_interact_with_block_at(&clicked, 1.0) {
+        return;
+    }
+    // A replacing click and a supporting click predict different foot cells.
+    let adjacent = clicked.offset(placement.clicked_face.to_offset());
+    let facing = player.get_entity().get_horizontal_facing().to_offset();
+    let positions = [
+        clicked,
+        adjacent,
+        clicked.offset(facing),
+        adjacent.offset(facing),
+    ];
+    for (index, &pos) in positions.iter().enumerate() {
+        if !positions[..index].contains(&pos)
+            && let Some(state) = world.get_block_state_id_if_loaded(&pos)
+        {
+            player.correct_predicted_block(world, pos, state);
+        }
+    }
+}
 
 #[sculith_block_from_tag("minecraft:beds")]
 pub struct BedBlock;
@@ -113,33 +218,6 @@ impl BlockBehaviour for BedBlock {
         }
     }
 
-    fn broken(&self, args: BrokenArgs<'_>) {
-        let bed_props = BedProperties::from_state_id(args.state.id);
-        let other_half_pos = if bed_props.part == BedPart::Head {
-            args.position
-                .offset(bed_props.facing.opposite().to_offset())
-        } else {
-            args.position.offset(bed_props.facing.to_offset())
-        };
-        let neighbor_state_id = args.world.get_block_state_id(&other_half_pos);
-        if neighbor_state_id.to_block_id() != args.block.id {
-            args.world.update_neighbors(&other_half_pos, None);
-            return;
-        }
-
-        let is_creative = args.player.gamemode.load() == GameMode::Creative;
-        let flags = if bed_props.part == BedPart::Foot && !is_creative {
-            // Breaking foot in survival -> allow head to drop
-            BlockFlags::NOTIFY_ALL
-        } else {
-            // Breaking head OR creative mode -> skip drops
-            BlockFlags::SKIP_DROPS | BlockFlags::NOTIFY_ALL
-        };
-
-        args.world
-            .break_block(&other_half_pos, Some(args.player), flags);
-    }
-
     fn on_state_replaced(&self, args: OnStateReplacedArgs<'_>) {
         if args.moved {
             return;
@@ -156,7 +234,7 @@ impl BlockBehaviour for BedBlock {
         let (other_block, other_state) = args.world.get_block_and_state(&other_half_pos);
         if other_block == args.block {
             let other_props = BedProperties::from_state_id(other_state.id);
-            if other_props.part != bed_props.part {
+            if other_props.part != bed_props.part && other_props.facing == bed_props.facing {
                 args.world.break_block(
                     &other_half_pos,
                     None,
@@ -180,7 +258,9 @@ impl BlockBehaviour for BedBlock {
             let neighbor_block = args.neighbor_state_id.to_block();
             if neighbor_block == args.block {
                 let neighbor_props = BedProperties::from_state_id(args.neighbor_state_id);
-                if neighbor_props.part != bed_props.part {
+                if neighbor_props.part != bed_props.part
+                    && neighbor_props.facing == bed_props.facing
+                {
                     bed_props.occupied = neighbor_props.occupied;
                     return bed_props.to_state_id(args.block);
                 }

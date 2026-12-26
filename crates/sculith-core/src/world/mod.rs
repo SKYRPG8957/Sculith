@@ -19,7 +19,7 @@ use sculith_protocol::bedrock::client::{
 };
 use sculith_protocol::bedrock::network_item::NetworkItemDescriptor;
 use sculith_protocol::codec::data_component::data_to_proto_sound;
-use sculith_world::chunk::BuildAccess;
+use sculith_world::chunk::{BlockChange, BuildAccess};
 use sculith_world::generation::proto_chunk::GenerationCache;
 use sculith_world::poi::{PoiStorage, SectionPos};
 use std::sync::atomic::Ordering::Relaxed;
@@ -382,6 +382,23 @@ pub struct World {
         JavaByVersion<ShardMap<Vector2<i32>, crate::net::chunk_sender::EncodedChunk>>,
     /// Entity tracker responsible for tracking entity visibility and sending delta/status packets to watchers.
     pub entity_tracker: entity_tracker::EntityTracker,
+}
+
+#[derive(Clone, Copy)]
+enum BreakPartner {
+    Bed(BlockChange),
+    Chest(BlockChange),
+}
+
+impl BreakPartner {
+    // A remaining chest keeps its inventory. Only a bed loses a second
+    // block and participates in break hooks, particles and loot selection.
+    const fn removed(self) -> Option<BlockChange> {
+        match self {
+            Self::Bed(change) => Some(change),
+            Self::Chest(_) => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -978,11 +995,14 @@ impl World {
         replacement: BlockStateId,
         flags: BlockFlags,
     ) -> bool {
+        if !Arc::ptr_eq(self, &player.world()) {
+            return false;
+        }
         let Some(access) = self.item_build_access(player, position) else {
             return false;
         };
         self.set_block_with_access_if(&position, replacement, flags, access, |live| {
-            live == expected
+            live == expected && live != replacement
         })
         .is_some()
     }
@@ -6640,9 +6660,10 @@ impl World {
         let block_moved = flags.contains(BlockFlags::MOVED);
 
         if is_new_block
-            && old_block.default_state.block_entity_type != u16::MAX
-            && old_block.default_state.block_entity_type
-                != new_block.default_state.block_entity_type
+            // Beds carry Bedrock dye actors outside the Java type table.
+            && (crate::block::blocks::bed::is_bed(old_block)
+                || (old_block.default_state.block_entity_type != u16::MAX
+                    && old_block.default_state.block_entity_type != new_block.default_state.block_entity_type))
             && let Some(entity) = self.get_block_entity(position)
         {
             if !flags.contains(BlockFlags::SKIP_BLOCK_ENTITY_REPLACED_CALLBACK) {
@@ -6768,6 +6789,138 @@ impl World {
         self.break_block_if_current(position, cause, flags, None)
     }
 
+    pub(crate) fn commit_player_block_pair(
+        self: &Arc<Self>,
+        player: &Player,
+        mut changes: [BlockChange; 2],
+        flags: [BlockFlags; 2],
+    ) -> bool {
+        if !Arc::ptr_eq(self, &player.world()) {
+            return false;
+        }
+        // A plugin callback can change a marker or revoke a bypass. Recheck
+        // both cells before the level verifies the states under the chunk locks.
+        for change in &mut changes {
+            let Some(access) = self.item_build_access(player, change.position) else {
+                return false;
+            };
+            change.access = access;
+        }
+        if !self.level.try_change_block_pair(changes) {
+            return false;
+        }
+        for (change, flags) in changes.into_iter().zip(flags) {
+            self.on_block_state_set(&change.position, change.expected, change.replacement, flags);
+        }
+        true
+    }
+
+    fn prepare_block_break(
+        &self,
+        position: BlockPos,
+        cause: Option<&Arc<Player>>,
+        mut flags: BlockFlags,
+        state: BlockStateId,
+    ) -> Option<(BlockFlags, Option<BreakPartner>)> {
+        let mut partner = None;
+        if let Some(player) = cause {
+            // An unloaded half cannot be validated. A loaded orphan can be
+            // removed without modifying an unrelated neighbor.
+            if let Some(other) = crate::block::blocks::bed::companion(position, state) {
+                let other_state = self.get_block_state_id_if_loaded(&other)?;
+                if crate::block::blocks::bed::matched_halves(state, other_state) {
+                    partner = Some(BreakPartner::Bed(BlockChange {
+                        position: other,
+                        expected: other_state,
+                        replacement: BlockStateId::AIR,
+                        access: self.item_build_access(player, other)?,
+                    }));
+                }
+            } else if let Some(link) =
+                crate::block::blocks::chests::ChestLink::for_half(position, state)
+            {
+                let expected = self.get_block_state_id_if_loaded(&link.position)?;
+                if let Some(replacement) = link.split(expected) {
+                    partner = Some(BreakPartner::Chest(BlockChange {
+                        position: link.position,
+                        expected,
+                        replacement,
+                        access: self.item_build_access(player, link.position)?,
+                    }));
+                }
+            }
+        }
+
+        if flags.contains(BlockFlags::SKIP_DROPS)
+            && cause.is_some_and(|p| p.gamemode.load() == sculith_util::GameMode::Creative)
+            && self
+                .get_block_entity(&position)
+                .is_some_and(|entity| entity.drops_for_creative_player())
+        {
+            flags.remove(BlockFlags::SKIP_DROPS);
+        }
+
+        let Some(server) = self.server.upgrade() else {
+            return Some((flags, partner));
+        };
+        // A veto on either half prevents the whole break. A second callback
+        // cannot re-enable a drop suppressed by the first.
+        let removed = partner.and_then(BreakPartner::removed);
+        for (target, before) in
+            std::iter::once((position, state)).chain(removed.map(|p| (p.position, p.expected)))
+        {
+            let mut event = BlockBreakEvent::new(
+                cause.cloned(),
+                before.to_block(),
+                target,
+                0,
+                !flags.contains(BlockFlags::SKIP_DROPS),
+            );
+            server.plugin_manager.fire_blocking(&server, &mut event);
+            if event.cancelled || self.get_block_state_id(&target) != before {
+                return None;
+            }
+            if target == position || !event.drop {
+                flags.set(BlockFlags::SKIP_DROPS, !event.drop);
+            }
+        }
+        Some((flags, partner))
+    }
+
+    fn commit_block_removal(
+        self: &Arc<Self>,
+        clicked: BlockChange,
+        partner: Option<BreakPartner>,
+        cause: Option<&Arc<Player>>,
+        flags: BlockFlags,
+    ) -> Option<BlockStateId> {
+        let Some(partner) = partner else {
+            return self.set_block_with_access_if(
+                &clicked.position,
+                clicked.replacement,
+                flags,
+                clicked.access,
+                |current| current == clicked.expected && current != clicked.replacement,
+            );
+        };
+        let (other, other_flags) = match partner {
+            BreakPartner::Bed(other) => (other, flags),
+            BreakPartner::Chest(other) => (other, BlockFlags::NOTIFY_LISTENERS),
+        };
+        if !self.commit_player_block_pair(cause?, [clicked, other], [flags, other_flags]) {
+            return None;
+        }
+        if let Some(removed) = partner.removed() {
+            self.broadcast_destroy_block_particles(
+                &removed.position,
+                removed.expected,
+                removed.replacement,
+                cause,
+            );
+        }
+        Some(clicked.expected)
+    }
+
     pub(crate) fn break_block_if_current(
         self: &Arc<Self>,
         position: &BlockPos,
@@ -6797,35 +6950,8 @@ impl World {
             return None;
         }
 
-        let mut flags = flags;
-        if flags.contains(BlockFlags::SKIP_DROPS)
-            && cause.is_some_and(|p| p.gamemode.load() == sculith_util::GameMode::Creative)
-            && self
-                .get_block_entity(position)
-                .is_some_and(|entity| entity.drops_for_creative_player())
-        {
-            flags.remove(BlockFlags::SKIP_DROPS);
-        }
-
-        let mut event = BlockBreakEvent::new(
-            cause.cloned(),
-            broken_block,
-            *position,
-            0,
-            !flags.contains(BlockFlags::SKIP_DROPS),
-        );
-        if let Some(server) = self.server.upgrade() {
-            server.plugin_manager.fire_blocking(&server, &mut event);
-        }
-        if event.cancelled || self.get_block_state_id(position) != broken_block_state.id {
-            return None;
-        }
-
-        if event.drop {
-            flags.remove(BlockFlags::SKIP_DROPS);
-        } else {
-            flags.insert(BlockFlags::SKIP_DROPS);
-        }
+        let (flags, partner) =
+            self.prepare_block_break(*position, cause, flags, broken_block_state.id)?;
 
         let new_state_id = if *Self::get_fluid_from_state_id(broken_block_state.id) == Fluid::WATER
         {
@@ -6834,6 +6960,13 @@ impl World {
             Block::AIR.default_state.id
         };
 
+        // Both bed loot tables match the head, even when the foot was hit.
+        let (drop_at, drop_state) = partner
+            .and_then(BreakPartner::removed)
+            .filter(|other| crate::block::blocks::bed::is_head(other.expected))
+            .map_or((*position, broken_block_state), |other| {
+                (other.position, other.expected.to_state())
+            });
         // Custom loot tables can read the terrain and block entity. Roll
         // while the original block is present, then publish only on commit.
         let drops = (!flags.contains(BlockFlags::SKIP_DROPS)).then(|| {
@@ -6842,33 +6975,36 @@ impl World {
                 .filter(|item| !item.is_empty());
             let loot_state = crate::block::blocks::decorated_pot::DecoratedPotBlock::loot_state(
                 broken_block,
-                broken_block_state,
+                drop_state,
                 cause,
             );
             let params = crate::world::loot::LootContextParameters {
                 world: Some(self),
                 tool,
                 block_state: Some(loot_state),
-                position: Some(position.to_f64()),
+                position: Some(drop_at.to_f64()),
                 killed_by_player: Some(cause.is_some()),
                 ..Default::default()
             };
             let items = crate::block::roll_block_drops(self, broken_block, &params);
             let block_entity = (!items.is_empty())
-                .then(|| self.get_block_entity(position))
+                .then(|| self.get_block_entity(&drop_at))
                 .flatten();
             (params, items, block_entity)
         });
 
-        let broken_state_id =
-            self.set_block_with_access_if(position, new_state_id, flags, access, |current| {
-                current == broken_block_state.id && current != new_state_id
-            })?;
+        let clicked = BlockChange {
+            position: *position,
+            expected: broken_block_state.id,
+            replacement: new_state_id,
+            access,
+        };
+        let broken_state_id = self.commit_block_removal(clicked, partner, cause, flags)?;
         if let Some((params, items, block_entity)) = drops {
             crate::block::publish_block_drops(
                 self,
                 broken_block,
-                position,
+                &drop_at,
                 true,
                 &params,
                 items,
