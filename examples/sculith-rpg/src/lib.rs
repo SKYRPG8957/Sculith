@@ -26,6 +26,11 @@ fn total_xp(level: i32, progress: f32) -> i32 {
     (base + (progress.clamp(0.0, 1.0) * span as f32).round() as i64).min(i64::from(i32::MAX)) as i32
 }
 
+// The experience event fires before the new points are applied to the player.
+fn peak_after_gain(previous: i32, current: i32, gain: i32) -> i32 {
+    previous.max(current.saturating_add(gain))
+}
+
 fn rank(level: i32) -> &'static str {
     match level {
         1..=4 => "새내기",
@@ -53,13 +58,14 @@ impl sculith_plugin_api::events::EventHandler<sculith_plugin_api::events::Player
                 event.player.get_experience_level(),
                 event.player.get_experience_progress(),
             );
-            let earned = event
+            let previous = event
                 .player
                 .get_int(NAMESPACE, "peak-xp")
-                .unwrap_or_default()
-                .max(current)
-                .saturating_add(event.amount);
-            event.player.set_int(NAMESPACE, "peak-xp", earned);
+                .unwrap_or_default();
+            let peak = peak_after_gain(previous, current, event.amount);
+            if peak > previous {
+                event.player.set_int(NAMESPACE, "peak-xp", peak);
+            }
         }
         event
     }
@@ -159,6 +165,15 @@ register_plugin!(Rpg);
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn regaining_spent_experience_does_not_earn_extra_heals() {
+        let peak = peak_after_gain(0, 0, 105);
+        assert_eq!(peak, 105);
+        assert_eq!(peak_after_gain(peak, 0, 95), 105);
+        assert_eq!(peak_after_gain(peak, 95, 12), 107);
+        assert_eq!(peak_after_gain(peak, i32::MAX - 1, 4), i32::MAX);
+    }
+
     #[test]
     fn experience_and_ranks() {
         assert_eq!(total_xp(7, 14.0 / 21.0), 105);
