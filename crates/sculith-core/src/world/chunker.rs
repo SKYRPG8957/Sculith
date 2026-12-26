@@ -18,7 +18,7 @@ use crate::{
         EntityBase,
         player::{HeldChunkTickets, Player},
     },
-    net::{ChunkSender, ClientPlatform, bedrock::BedrockClient},
+    net::{ChunkSender, ClientPlatform},
     server::Server,
     world::World,
 };
