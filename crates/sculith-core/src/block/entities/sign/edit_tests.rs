@@ -261,9 +261,19 @@ async fn sign_placement_and_click_use_the_same_open_event_and_only_one_face() ->
     let hooks = FaceHook::register(&server);
     let pos = BlockPos::new(11, 100, 8);
     let block = &Block::OAK_SIGN;
+    // The default standing sign points north. This fixture clicks the
+    // south side first, then moves across the sign to edit the back.
+    let state_id = sculith_data::block_properties::OakSignProperties {
+        rotation: 0,
+        waterlogged: false,
+    }
+    .to_state_id(block);
+    bedrock
+        .get_entity()
+        .set_pos(Vector3::new(11.5, 100.0, 10.5));
     let flags = BlockFlags::NOTIFY_LISTENERS | BlockFlags::UPDATE_KNOWN_SHAPE;
     world.set_block_state(&pos.down(), Block::STONE.default_state.id, flags);
-    world.set_block_state(&pos, block.default_state.id, flags);
+    world.set_block_state(&pos, state_id, flags);
     let entity = world
         .get_block_entity(&pos)
         .ok_or_else(|| std::io::Error::other("missing sign entity"))?;
@@ -274,14 +284,14 @@ async fn sign_placement_and_click_use_the_same_open_event_and_only_one_face() ->
     SignBlock.player_placed(PlayerPlacedArgs {
         world: &world,
         block,
-        state_id: block.default_state.id,
+        state_id,
         position: &pos,
         direction: BlockDirection::Up,
         player: &bedrock,
     });
     assert_eq!(owner(), None);
     assert_eq!(*lock(&hooks.opens), [true]);
-    let click = || {
+    let click = |face, z| {
         SignBlock.normal_use(NormalUseArgs {
             server: &server,
             world: &world,
@@ -289,22 +299,24 @@ async fn sign_placement_and_click_use_the_same_open_event_and_only_one_face() ->
             position: &pos,
             player: &bedrock,
             hit: &BlockHitResult {
-                face: &BlockDirection::South,
-                cursor_pos: &Vector3::new(0.5, 0.5, 1.0),
+                face: &face,
+                cursor_pos: &Vector3::new(0.5, 0.5, z),
             },
         })
     };
     *lock(&hooks.next) = Some(|event| event.cancelled = true);
-    assert!(!click().consumes_action());
+    assert!(!click(BlockDirection::South, 1.0).consumes_action());
     assert_eq!(owner(), None);
-    assert!(click().consumes_action());
+    assert!(click(BlockDirection::South, 1.0).consumes_action());
     assert_eq!(owner(), Some(bedrock.gameprofile.id));
     assert_eq!(*lock(&hooks.opens), [true, true, true]);
     java.open_sign_editor(pos, false);
     assert_eq!(owner(), Some(bedrock.gameprofile.id));
     client.handle_block_actor_data(&bedrock, &both_faces(pos, "front", "stale-back"));
     assert!(!sign.back_text().has_message(false));
-    bedrock.open_sign_editor(pos, false);
+    bedrock.get_entity().set_pos(Vector3::new(11.5, 100.0, 6.5));
+    assert!(click(BlockDirection::North, 0.0).consumes_action());
+    assert_eq!(lock(&hooks.opens).last(), Some(&false));
     client.handle_block_actor_data(&bedrock, &both_faces(pos, "stale-front", "back"));
     assert_eq!(*lock(&hooks.changes), ["front", "back"]);
     assert!(sign.front_text().get_message(0, false).contains("front"));
