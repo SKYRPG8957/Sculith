@@ -485,6 +485,10 @@ impl PluginManager {
         let mut retry_tasks = Vec::new();
 
         for path in files_to_retry {
+            if matches!(tokio::fs::try_exists(&path).await, Ok(false)) {
+                self.unloaded_files.write().await.remove(&path);
+                continue;
+            }
             if let Ok(task) = self.start_loading_plugin(server, &path).await {
                 retry_tasks.push(task);
             }
@@ -719,11 +723,19 @@ impl PluginManager {
         let state_notify = Arc::clone(&self.state_notify);
         let plugin_name = metadata.name.clone();
         let loader_clone = loader.clone();
+        let loaded_path = path.to_path_buf();
 
         let task = server.spawn_task(async move {
             // Initialize the plugin
             match instance.on_load(context.clone()).await {
                 Ok(()) => {
+                    // Only successful initialization retires a pending retry. A later loader
+                    // registration must not restart a plugin after an explicit unload.
+                    self_ref_clone
+                        .unloaded_files
+                        .write()
+                        .await
+                        .retain(|queued| !hot_reload::same_plugin_path(queued, &loaded_path));
                     // Keep the same lock order as the load reservation. Once the
                     // instance is visible, unloading may immediately remove it.
                     {
@@ -2175,6 +2187,35 @@ mod tests {
         plugins.state.load_fails.store(false, Relaxed);
         plugins.load("example.fake").await?;
         assert!(manager.is_plugin_active("example"));
+        plugins.server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn adding_a_loader_does_not_restart_a_recovered_plugin()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let plugins = FakePlugins::new(true).await?;
+        let manager = &plugins.server.plugin_manager;
+        let recovered = plugins.folder.join("example.fake");
+        let deleted = plugins.folder.join("deleted.fake");
+        manager
+            .unloaded_files
+            .write()
+            .await
+            .extend([recovered, deleted]);
+        plugins.load("example.fake").await?;
+        manager.unload_plugin("example").await?;
+        manager
+            .add_loader(
+                &plugins.server,
+                Arc::new(FakeLoader {
+                    can_unload: true,
+                    state: Arc::clone(&plugins.state),
+                }),
+            )
+            .await;
+        assert!(!manager.is_plugin_active("example"));
+        assert!(manager.unloaded_files.read().await.is_empty());
         plugins.server.shutdown().await;
         Ok(())
     }
