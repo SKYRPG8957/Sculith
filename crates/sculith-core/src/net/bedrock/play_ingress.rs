@@ -7013,12 +7013,12 @@ pub(super) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn mixed_break_contenders_publish_one_drop_and_wear_one_tool() {
+    async fn mixed_break_contenders_publish_one_drop_and_wear_one_tool() -> std::io::Result<()> {
         use crate::entity::item::ItemEntity;
         use crate::plugin::block::block_break::BlockBreakEvent;
         use sculith_data::{BlockState, BlockStateId};
 
-        let directory = tempfile::tempdir().unwrap();
+        let directory = tempfile::tempdir()?;
         let (server, world, players, bedrock_client) = mixed_block_session(&directory).await;
         let stone = BlockState::from_id(Block::STONE.default_state.id);
         let drops = || {
@@ -7028,7 +7028,10 @@ pub(super) mod tests {
                 .iter()
                 .filter_map(|entity| {
                     let item = entity.cast_any().downcast_ref::<ItemEntity>()?;
-                    let stack = item.get_item_stack().lock().unwrap();
+                    let stack = item
+                        .get_item_stack()
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner);
                     Some((stack.item, stack.item_count))
                 })
                 .collect::<Vec<_>>()
@@ -7058,11 +7061,11 @@ pub(super) mod tests {
             };
             std::thread::scope(|scope| {
                 let pending = scope.spawn(|| mine(loser));
-                parked.recv_timeout(Duration::from_secs(10)).unwrap();
+                assert!(parked.recv_timeout(Duration::from_secs(10)).is_ok());
                 let won = mine(1 - loser);
-                resume.send(()).unwrap();
+                assert!(resume.send(()).is_ok());
                 assert!(won);
-                assert!(!pending.join().unwrap());
+                assert!(matches!(pending.join(), Ok(false)));
             });
             assert_eq!(world.get_block_state_id(&target), BlockStateId::AIR);
             assert_eq!(players[loser].inventory.held_item().get_damage(), 0);
@@ -7084,9 +7087,14 @@ pub(super) mod tests {
         assert_eq!(drops(), vec![(&Item::COBBLESTONE, 1); 2]);
 
         world.players.store(Arc::default());
-        players[1].client.java().unwrap().close();
+        players[1]
+            .client
+            .java()
+            .ok_or_else(|| std::io::Error::other("Java client"))?
+            .close();
         bedrock_client.close().await;
         world.level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
