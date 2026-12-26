@@ -26,6 +26,20 @@ pub(super) struct Tile {
 }
 
 impl Tile {
+    pub(super) fn columns(self) -> impl Iterator<Item = Grid> {
+        let x = self.x.div_euclid(16);
+        let z = self.z.div_euclid(16);
+        let side = i32::from(self.width.div_ceil(16));
+        (x..x + side).flat_map(move |a| (z..z + side).map(move |b| (a, b)))
+    }
+
+    pub(super) fn overlaps(self, other: Self) -> bool {
+        self.x < other.x + i32::from(other.width)
+            && other.x < self.x + i32::from(self.width)
+            && self.z < other.z + i32::from(other.width)
+            && other.z < self.z + i32::from(self.width)
+    }
+
     // Quarter turns keep the footprint aligned. The texture orientation is
     // shared by all viewers and survives height updates and re-entry.
     pub(super) const fn yaw(self) -> f32 {
@@ -120,6 +134,27 @@ impl View {
         })
     }
 
+    fn footprint_distance(self, px: i32, pz: i32) -> u32 {
+        self.focus
+            .0
+            .abs_diff((px + 1) * 16)
+            .max(self.focus.1.abs_diff((pz + 1) * 16))
+    }
+
+    /// A previously shown tile may outlive its region's survey turn, never its
+    /// horizon or the first real column entering any part of its footprint.
+    pub(super) fn can_retain(self, tile: Tile) -> bool {
+        let d = self.footprint_distance(tile.x.div_euclid(32) * 2, tile.z.div_euclid(32) * 2);
+        let radius = u32::from(self.radius.get()) * 16;
+        let near = self.chunk_view();
+        d <= 4 * radius + 16
+            && (tile.width < 32 || d > radius * 5 / 2)
+            && (tile.width < 16 || d > radius * 3 / 2)
+            && tile.columns().all(|(x, z)| {
+                !crate::world::chunker::bedrock_column_in_view(near, Vector2::new(x, z))
+            })
+    }
+
     pub fn select(self, rows: &Atlas) -> BTreeMap<Tile, Surface> {
         let near = self.chunk_view();
         let radius = std::num::NonZeroI32::from(self.radius).get();
@@ -135,11 +170,7 @@ impl View {
             let pz = z.div_euclid(2) * 2;
             // Choose one tier for all four children using the parent's center.
             // Keep the parent if its nearest edge touches the outer horizon.
-            let d = self
-                .focus
-                .0
-                .abs_diff((px + 1) * 16)
-                .max(self.focus.1.abs_diff((pz + 1) * 16));
+            let d = self.footprint_distance(px, pz);
             if d > 4 * radius_blocks + 16
                 || crate::world::chunker::bedrock_column_in_view(near, Vector2::new(x, z))
             {
@@ -235,7 +266,7 @@ impl View {
         }
     }
 
-    fn limit_tiles(self, mut choices: Vec<(Tile, Surface)>) -> BTreeMap<Tile, Surface> {
+    pub(super) fn limit_tiles(self, mut choices: Vec<(Tile, Surface)>) -> BTreeMap<Tile, Surface> {
         if choices.len() <= self.budget {
             return choices.into_iter().collect();
         }

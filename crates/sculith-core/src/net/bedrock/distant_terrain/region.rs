@@ -105,6 +105,7 @@ pub(super) struct Region {
     seed: u64,
     stamp: Option<Stamp>,
     scan: Option<Scan>,
+    scan_steps: u16,
     pub rows: Atlas,
 }
 
@@ -129,6 +130,7 @@ impl Region {
             seed,
             stamp: None,
             scan: None,
+            scan_steps: 0,
             rows: Atlas::new(),
         }
     }
@@ -169,11 +171,18 @@ impl Region {
         self.scan.is_some()
     }
 
+    // One region contains at most 1024 chunks. A stable scan gets a full
+    // pass, but continuous file rewrites cannot pin a rotating slot forever.
+    pub(super) const fn needs_turn(&self) -> bool {
+        self.pending() && self.scan_steps < 1024
+    }
+
     /// Decodes at most one saved chunk and never installs it in the live level.
     pub fn step(&mut self) {
         let Some(scan) = self.scan.as_mut() else {
             return;
         };
+        self.scan_steps = self.scan_steps.saturating_add(1);
         if let Some(i) = scan.pending.pop() {
             let pos = (
                 self.coord.0 * 32 + (i % 32) as i32,

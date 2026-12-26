@@ -1,6 +1,7 @@
 //! Packet-only distant terrain for Bedrock clients with the six terrain models.
 mod cache;
 mod region;
+mod rotation;
 mod surface;
 mod view;
 mod warm;
@@ -15,6 +16,7 @@ pub(crate) use warm::warm_world;
 
 use self::{
     region::{Atlas, Grid, Region},
+    rotation::{REGION_LIMIT, Rotation},
     surface::{MATERIALS, Summary, Surface, summarize},
     view::{Tile, View},
 };
@@ -112,12 +114,15 @@ impl DistantTerrain {
     }
 }
 
+const LIVE_SAMPLES: usize = 12;
+
 #[derive(Default)]
 struct Survey {
     regions: BTreeMap<Grid, Region>,
     live: HashMap<Grid, (Weak<ChunkData>, u64, Summary)>,
     check_files: Option<Instant>,
     scan_cursor: usize,
+    rotation: Rotation,
 }
 
 impl Survey {
@@ -131,15 +136,26 @@ impl Survey {
                     .or_insert(d);
             }
         }
-        let mut wanted: Vec<_> = wanted.into_iter().collect();
-        wanted.sort_unstable_by_key(|&(coord, d)| (d, coord));
-        wanted.truncate(32);
+        let region_of = |(x, z): Grid| (x.div_euclid(32), z.div_euclid(32));
+        // Reuse live samples on the next turn without retaining another region
+        // reader. Only the selected regions contribute rows to the shared atlas.
+        self.live.retain(|&p, _| wanted.contains_key(&region_of(p)));
+        let check_files = generate
+            && self
+                .check_files
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(2));
+        let wanted = self.rotation.select(wanted.into_iter().collect(), |coord| {
+            self.regions
+                .get(&coord)
+                .is_some_and(|r| !check_files || r.needs_turn())
+        });
         let keep: HashSet<_> = wanted.iter().map(|&(c, _)| c).collect();
         self.regions.retain(|k, _| keep.contains(k));
-        self.live
-            .retain(|&(x, z), _| keep.contains(&(x.div_euclid(32), z.div_euclid(32))));
         if generate {
-            self.read_saved(level, &wanted);
+            self.read_saved(level, &wanted, check_files);
+            if self.live.len() > REGION_LIMIT * 1024 - LIVE_SAMPLES {
+                self.live.retain(|&p, _| keep.contains(&region_of(p)));
+            }
             self.sample_loaded(level, &keep, views);
         }
         let mut rows = Atlas::new();
@@ -153,19 +169,36 @@ impl Survey {
                     .get(&(coord.0.div_euclid(32), coord.1.div_euclid(32)))
                     .is_some_and(Region::pending)
         });
-        rows.extend(self.live.iter().map(|(&p, (_, _, s))| (p, *s)));
+        rows.extend(
+            self.live
+                .iter()
+                .filter_map(|(&p, (_, _, s))| keep.contains(&region_of(p)).then_some((p, *s))),
+        );
         rows
     }
 
-    fn read_saved(&mut self, level: &Level, wanted: &[(Grid, i32)]) {
+    fn unavailable(&self, tile: Tile, rows: &Atlas, level: &Level) -> bool {
+        // All footprints are aligned within one 32x32-chunk region.
+        let key = (tile.x.div_euclid(512), tile.z.div_euclid(512));
+        let Some(region) = self.regions.get(&key) else {
+            return true;
+        };
+        let mut pending = region.pending();
+        for (x, z) in tile.columns() {
+            if rows.contains_key(&(x, z)) {
+                return false;
+            }
+            pending = pending || level.loaded_chunks.get(&Vector2::new(x, z)).is_some();
+        }
+        pending
+    }
+
+    fn read_saved(&mut self, level: &Level, wanted: &[(Grid, i32)], check_files: bool) {
         let kind = match level.chunk_saver.as_ref() {
             LevelFileIO::Anvil(_) => RegionFormat::Anvil,
             LevelFileIO::Linear(_) => RegionFormat::Linear,
             LevelFileIO::Pump(_) => RegionFormat::Pump,
         };
-        let check_files = self
-            .check_files
-            .is_none_or(|t| t.elapsed() >= Duration::from_secs(2));
         for &(k, _) in wanted {
             match self.regions.entry(k) {
                 std::collections::btree_map::Entry::Vacant(slot) => slot
@@ -214,9 +247,9 @@ impl Survey {
                     (old.is_none(), distance, (x, z))
                 })
         });
-        if dirty.len() > 12 {
-            dirty.select_nth_unstable(12);
-            dirty.truncate(12);
+        if dirty.len() > LIVE_SAMPLES {
+            dirty.select_nth_unstable(LIVE_SAMPLES);
+            dirty.truncate(LIVE_SAMPLES);
         }
         dirty.sort_unstable();
         let start = Instant::now();
@@ -331,6 +364,33 @@ struct Presented {
 }
 
 impl Presented {
+    /// Reuse only actors already delivered on this stream. Never invent rows
+    /// for the public atlas, or overlap new terrain with an older coarse tile.
+    fn retain_deferred(
+        &self,
+        epoch: u32,
+        view: View,
+        wanted: &Tiles,
+        unavailable: impl Fn(Tile) -> bool,
+    ) -> Option<Tiles> {
+        let mut keep = Vec::new();
+        for (&tile, &(shown, surface)) in &self.tiles {
+            if shown == epoch
+                && !wanted.contains_key(&tile)
+                && view.can_retain(tile)
+                && unavailable(tile)
+                && !wanted.keys().any(|&new| tile.overlaps(new))
+            {
+                keep.push((tile, surface));
+            }
+        }
+        if keep.is_empty() {
+            return None;
+        }
+        keep.extend(wanted.iter().map(|(&tile, &surface)| (tile, surface)));
+        Some(view.limit_tiles(keep))
+    }
+
     fn sync(
         &mut self,
         player: &Player,
@@ -486,19 +546,30 @@ fn update(
             continue;
         }
         active.insert(world.uuid);
-        let rows = terrain
-            .entry(world.uuid)
-            .or_default()
-            .collect(&world.level, &views, generate);
+        let survey = terrain.entry(world.uuid).or_default();
+        let rows = survey.collect(&world.level, &views, generate);
         let selected: HashMap<_, _> = views.into_iter().map(|v| (v, v.select(&rows))).collect();
         for (player, client, epoch, v) in clients {
-            shown
-                .entry(client.id)
-                .or_insert_with(|| Presented {
-                    client: Arc::downgrade(client),
-                    ..Presented::default()
+            let state = shown.entry(client.id).or_insert_with(|| Presented {
+                client: Arc::downgrade(client),
+                ..Presented::default()
+            });
+            let wanted = &selected[&v];
+            let retained = if survey.rotation.used() {
+                state.retain_deferred(epoch, v, wanted, |tile| {
+                    survey.unavailable(tile, &rows, &world.level)
                 })
-                .sync(player, client, epoch, v, &selected[&v], &mut frames);
+            } else {
+                None
+            };
+            state.sync(
+                player,
+                client,
+                epoch,
+                v,
+                retained.as_ref().unwrap_or(wanted),
+                &mut frames,
+            );
         }
         if !rows.is_empty() {
             published.insert(world.uuid, CachedTerrainSnapshot::from_atlas(rows));
@@ -604,3 +675,6 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod rotation_tests;

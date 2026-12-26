@@ -171,6 +171,12 @@ their original controller. See [terrain sampling](virtual-terrain.md)
 for the limits of the survey. To regenerate the textures, run
 `cargo run --locked -p sculith-packs --example terrain_atlas`.
 
+The survey keeps at most 32 regions per world. When players spread out,
+it prioritizes the nearest 24 and rotates the other eight. Busy ticks and
+unfinished file scans can delay a turn. While a region waits, the client
+keeps previously displayed tiles within its current horizon. A world
+change or an overlap with a full column retires those tiles.
+
 ## Static model LOD on Bedrock
 
 An explicit model may include a [simplified geometry and an impostor geometry
