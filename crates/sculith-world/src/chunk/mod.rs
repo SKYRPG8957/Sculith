@@ -18,6 +18,8 @@ use thiserror::Error;
 
 mod build_access;
 pub use build_access::BuildAccess;
+mod paired_change;
+pub use paired_change::BlockChange;
 mod deferred_fluid;
 pub mod format;
 pub mod io;
