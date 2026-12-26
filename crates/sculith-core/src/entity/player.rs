@@ -3301,35 +3301,68 @@ impl Player {
         self.try_send_client_packet(&packet);
     }
 
+    /// Native plugins may show a client-only sign. Opening it does not grant
+    /// permission to write a real block entity at the same coordinates.
     pub fn open_sign_editor(&self, location: BlockPos, is_front_text: bool) {
-        if let Some(player_arc) = self.world().get_player_by_uuid(self.gameprofile.id)
-            && let Some(server) = self.world().server.upgrade()
-        {
-            let mut event =
-                crate::plugin::api::events::player::player_open_sign::PlayerOpenSignEvent {
-                    player: player_arc,
-                    block_pos: location,
-                    is_front: is_front_text,
-                    cancelled: false,
-                };
-            server.plugin_manager.fire_blocking(&server, &mut event);
-            if event.cancelled {
-                return;
+        self.open_sign(location, is_front_text, true);
+    }
+
+    pub(crate) fn try_open_sign_editor(&self, location: BlockPos, is_front_text: bool) -> bool {
+        self.open_sign(location, is_front_text, false)
+    }
+
+    pub(crate) fn allow_sign_editor(&self, world: &World, location: BlockPos, front: bool) -> bool {
+        use crate::plugin::api::events::player::player_open_sign::PlayerOpenSignEvent;
+        let actor = || {
+            world.get_player_by_uuid(self.gameprofile.id).filter(|p| {
+                std::ptr::eq(p.as_ref(), self) && std::ptr::eq(p.world().as_ref(), world)
+            })
+        };
+        let (Some(server), Some(player)) = (world.server.upgrade(), actor()) else {
+            return false;
+        };
+        let mut event = PlayerOpenSignEvent {
+            player,
+            block_pos: location,
+            is_front: front,
+            cancelled: false,
+        };
+        server.plugin_manager.fire_blocking(&server, &mut event);
+        !event.cancelled
+            && event.block_pos == location
+            && event.is_front == front
+            && std::ptr::eq(event.player.as_ref(), self)
+            && actor().is_some()
+    }
+
+    fn open_sign(&self, location: BlockPos, is_front_text: bool, allow_virtual: bool) -> bool {
+        let world = self.world();
+        // Before Java 1.20 the protocol has only the front face.
+        let front = is_front_text
+            || self
+                .client
+                .java()
+                .is_some_and(|client| client.version.load() < JavaMinecraftVersion::V_1_20);
+        if let Some(entity) = world.get_block_entity(&location) {
+            let Some(sign) =
+                crate::block::entities::sign::SignEntityRef::from_block_entity(&*entity)
+            else {
+                return false;
+            };
+            if !sign.begin_edit(&world, &entity, self, front) {
+                return false;
             }
-        }
-        if let Some(block_entity) = self.world().get_block_entity(&location)
-            && let Some(sign) =
-                crate::block::entities::sign::SignEntityRef::from_block_entity(&*block_entity)
+        } else if !allow_virtual
+            || !self.allow_sign_editor(&world, location, front)
+            || world.get_block_entity(&location).is_some()
         {
-            *sign
-                .currently_editing_player()
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(self.gameprofile.id);
+            return false;
         }
         self.try_enqueue_packet_editioned(
-            &COpenSignEditor::new(location, is_front_text),
-            &sculith_protocol::bedrock::client::open_sign::COpenSign::new(location, is_front_text),
+            &COpenSignEditor::new(location, front),
+            &sculith_protocol::bedrock::client::open_sign::COpenSign::new(location, front),
         );
+        true
     }
 
     pub fn set_velocity(&self, velocity: Vector3<f64>) {

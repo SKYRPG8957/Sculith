@@ -1,3 +1,6 @@
+use sculith_data::tag::Taggable;
+use sculith_util::GameMode;
+use sculith_util::atomic_cell::AtomicCell;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, AtomicI8, Ordering},
@@ -20,6 +23,20 @@ pub use sculith_data::dye_color::DyeColor;
 /// `Player#isWithinBlockInteractionRange` from `SignBlockEntity#playerIsTooFarAwayToEdit`.
 pub const SIGN_EDIT_RANGE_BUFFER: f64 = 4.0;
 
+// Transient for both sign types. The public editor UUID and this record are
+// always read and changed together under the existing editor mutex.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct EditFace {
+    revision: u32,
+    opened: Option<(i32, GameMode, bool)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Editor {
+    owner: Option<uuid::Uuid>,
+    face: EditFace,
+}
+
 pub struct SignBlockEntity {
     pub front_text: SignText,
     pub back_text: SignText,
@@ -27,6 +44,7 @@ pub struct SignBlockEntity {
     pub allow_op_features: AtomicBool,
     position: BlockPos,
     pub currently_editing_player: Arc<Mutex<Option<uuid::Uuid>>>,
+    pub(super) edit_face: AtomicCell<EditFace>,
 }
 
 pub type Text = SignText;
@@ -374,6 +392,7 @@ impl BlockEntity for SignBlockEntity {
             is_waxed: AtomicBool::new(is_waxed),
             allow_op_features: AtomicBool::new(allow_op_features),
             currently_editing_player: Arc::new(Mutex::new(None)),
+            edit_face: AtomicCell::default(),
         }
     }
 
@@ -513,6 +532,7 @@ impl SignBlockEntity {
                 SignText::from_messages(messages)
             },
             currently_editing_player: Arc::new(Mutex::new(None)),
+            edit_face: AtomicCell::default(),
         }
     }
 
@@ -525,6 +545,7 @@ impl SignBlockEntity {
             front_text: SignText::default(),
             back_text: SignText::default(),
             currently_editing_player: Arc::new(Mutex::new(None)),
+            edit_face: AtomicCell::default(),
         }
     }
 }
@@ -614,38 +635,137 @@ impl<'a> SignEntityRef<'a> {
         }
     }
 
-    /// Mirrors the gate in `SignBlockEntity#updateSignText`: only the player the editor was
-    /// opened for may write text, and only while they can still reach the sign. Vanilla keeps
-    /// that registration from going stale in `SignBlockEntity#tick`. Sculith checks
-    /// `SignBlockEntity#playerIsTooFarAwayToEdit` when the write arrives.
-    #[must_use]
-    pub fn may_update_text(&self, world: &World, player: &Player) -> bool {
-        if self.is_waxed() {
-            return false;
+    const fn edit_face(&self) -> &AtomicCell<EditFace> {
+        match self {
+            Self::Sign(sign) => &sign.edit_face,
+            Self::Hanging(sign) => &sign.edit_face,
         }
+    }
 
-        let pos = self.block_pos();
-        let can_edit = player.may_build() && world.item_build_access(player, pos).is_some();
-        let mut editor = self
+    fn editor(&self) -> Editor {
+        let owner = self
             .currently_editing_player()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if *editor != Some(player.gameprofile.id) {
-            return false;
+        Editor {
+            owner: *owner,
+            face: self.edit_face().load(),
         }
+    }
 
-        if !can_edit || !player.can_interact_with_block_at(&pos, SIGN_EDIT_RANGE_BUFFER) {
-            // Vanilla clears this from `SignBlockEntity#tick`; without a sign ticker,
-            // clear it when the registered editor is out of range.
-            *editor = None;
+    // Never hold the editor lock during an event. An intervening open, even
+    // for the same player and face, supersedes the pending operation.
+    fn replace_editor(
+        &self,
+        previous: Editor,
+        next: Option<(&Player, bool)>,
+        text: Option<(bool, [Box<str>; 4])>,
+    ) -> bool {
+        let mut owner = self
+            .currently_editing_player()
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *owner != previous.owner || self.edit_face().load() != previous.face {
             return false;
         }
+        if let Some((front, lines)) = text {
+            self.get_text(front).set_client_messages(&lines);
+        }
+        *owner = next.map(|(p, _)| p.gameprofile.id);
+        self.edit_face().store(EditFace {
+            revision: previous.face.revision.wrapping_add(1),
+            opened: next.map(|(p, front)| (p.entity_id(), p.gamemode.load(), front)),
+        });
         true
+    }
+
+    fn can_edit(&self, world: &World, player: &Player) -> bool {
+        let pos = self.block_pos();
+        !self.is_waxed()
+            && matches!(
+                player.gamemode.load(),
+                GameMode::Survival | GameMode::Creative
+            )
+            && player.may_build()
+            && std::ptr::eq(player.world().as_ref(), world)
+            && player.can_interact_with_block_at(&pos, SIGN_EDIT_RANGE_BUFFER)
+            && world
+                .get_block_state_id_if_loaded(&pos)
+                .is_some_and(|state| {
+                    state
+                        .to_block()
+                        .has_tag(&sculith_data::tag::Block::MINECRAFT_ALL_SIGNS)
+                })
+            && world.item_build_access(player, pos).is_some()
+            && world
+                .get_player_by_uuid(player.gameprofile.id)
+                .is_some_and(|p| std::ptr::eq(p.as_ref(), player))
+    }
+
+    pub(crate) fn edited_by_other(&self, world: &World, player: &Player) -> bool {
+        let editor = self.editor();
+        editor
+            .owner
+            .filter(|id| *id != player.gameprofile.id)
+            .and_then(|id| world.get_player_by_uuid(id))
+            .is_some_and(|other| {
+                self.can_edit(world, &other)
+                    && editor.face.opened.is_none_or(|(id, mode, _)| {
+                        id == other.entity_id() && mode == other.gamemode.load()
+                    })
+            })
+    }
+
+    pub(crate) fn begin_edit(
+        &self,
+        world: &World,
+        entity: &Arc<dyn BlockEntity>,
+        player: &Player,
+        front: bool,
+    ) -> bool {
+        use crate::block::blocks::signs::has_editable_text;
+        let pos = self.block_pos();
+        let mode = player.gamemode.load();
+        let previous = self.editor();
+        let allowed = || {
+            player.gamemode.load() == mode
+                && self.can_edit(world, player)
+                && world
+                    .get_block_entity(&pos)
+                    .is_some_and(|live| Arc::ptr_eq(&live, entity))
+                && !self.edited_by_other(world, player)
+                && has_editable_text(self.get_text(front))
+        };
+        allowed()
+            && player.allow_sign_editor(world, pos, front)
+            && allowed()
+            && self.replace_editor(previous, Some((player, front)), None)
+    }
+
+    fn current_editor(&self, world: &World, player: &Player, editor: Editor) -> bool {
+        if editor.owner != Some(player.gameprofile.id) {
+            return false;
+        }
+        if !self.can_edit(world, player)
+            || editor.face.opened.is_some_and(|(id, mode, _)| {
+                id != player.entity_id() || mode != player.gamemode.load()
+            })
+        {
+            self.replace_editor(editor, None, None);
+            return false;
+        }
+        self.editor() == editor
+    }
+
+    /// Only the registered editor may write while in range.
+    #[must_use]
+    pub fn may_update_text(&self, world: &World, player: &Player) -> bool {
+        self.current_editor(world, player, self.editor())
     }
 }
 
-/// Text edits from both clients use the same event and release the editor on a veto.
-/// A hook can remove the sign, change its marker or hand it to a different player.
+/// A Bedrock reply can echo both faces. Approve and write only the opened face.
+/// A native caller that registered just the editor UUID can still submit one face.
 pub(crate) fn submit_sign_text(
     world: &World,
     player: &Player,
@@ -656,50 +776,51 @@ pub(crate) fn submit_sign_text(
     let Some(sign) = SignEntityRef::from_block_entity(&**entity) else {
         return;
     };
-    if !sign.may_update_text(world, player) {
+    let editor = sign.editor();
+    if !sign.current_editor(world, player, editor) {
         tracing::warn!(
             "Player {} just tried to change non-editable sign",
             player.gameprofile.name
         );
         return;
     }
+    let Some((front, messages)) = edits.into_iter().find(|(front, _)| {
+        editor
+            .face
+            .opened
+            .is_none_or(|(_, _, opened)| *front == opened)
+    }) else {
+        // A delayed packet for the other face must leave the new edit active.
+        return;
+    };
+    let (Some(server), Some(live)) = (
+        world.server.upgrade(),
+        world.get_player_by_uuid(player.gameprofile.id),
+    ) else {
+        return;
+    };
     let pos = sign.block_pos();
-    let same_sign = || {
-        world
-            .get_block_entity(&pos)
-            .is_some_and(|live| Arc::ptr_eq(&live, entity))
-    };
-    let live_player = || {
-        world
-            .get_player_by_uuid(player.gameprofile.id)
-            .filter(|p| std::ptr::eq(p.as_ref(), player) && std::ptr::eq(p.world().as_ref(), world))
-    };
-    for (front, messages) in edits {
-        let (Some(server), Some(live)) = (world.server.upgrade(), live_player()) else {
-            break;
-        };
-        let lines = messages.into_iter().map(String::from).collect();
-        let mut event = SignChangeEvent::new(live, pos, lines);
-        server.plugin_manager.fire_blocking(&server, &mut event);
-        if !same_sign() || live_player().is_none() || !sign.may_update_text(world, player) {
-            break;
-        }
-        if !event.cancelled {
-            let mut lines = event.lines.into_iter();
-            let approved =
-                std::array::from_fn(|_| lines.next().unwrap_or_default().into_boxed_str());
-            sign.get_text(front).set_client_messages(&approved);
-        }
+    let lines = messages.into_iter().map(String::from).collect();
+    let mut event = SignChangeEvent::new(live, pos, lines);
+    server.plugin_manager.fire_blocking(&server, &mut event);
+    if !world
+        .get_block_entity(&pos)
+        .is_some_and(|current| Arc::ptr_eq(&current, entity))
+    {
+        return;
     }
-    let mut editor = sign
-        .currently_editing_player()
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if *editor == Some(player.gameprofile.id) {
-        *editor = None;
+    if !sign.current_editor(world, player, editor) {
+        world.update_block_entity(entity);
+        return;
     }
-    drop(editor);
-    if same_sign() {
+    let update = (!event.cancelled
+        && crate::block::blocks::signs::has_editable_text(sign.get_text(front)))
+    .then(|| {
+        let mut lines = event.lines.into_iter();
+        let approved = std::array::from_fn(|_| lines.next().unwrap_or_default().into_boxed_str());
+        (front, approved)
+    });
+    if sign.replace_editor(editor, None, update) {
         world.update_block_entity(entity);
     }
 }

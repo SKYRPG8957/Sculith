@@ -370,7 +370,8 @@ async fn run_authorization_cases(
     }
 
     // Opening through player interaction registers the editor too.
-    let interacted_editor = base.offset(Vector3::new(3, 0, 2));
+    // The default rotation faces south and send_update replies to the front.
+    let interacted_editor = base.offset(Vector3::new(3, 0, -2));
     place_sign(server, world, interacted_editor).await;
     bot.use_block(interacted_editor, 899).await?;
     tick(server, 2).await;

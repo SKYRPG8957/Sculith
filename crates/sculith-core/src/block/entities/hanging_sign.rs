@@ -1,3 +1,5 @@
+use super::sign::EditFace;
+use sculith_util::atomic_cell::AtomicCell;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -16,6 +18,7 @@ pub struct HangingSignBlockEntity {
     pub allow_op_features: AtomicBool,
     position: BlockPos,
     pub currently_editing_player: Arc<Mutex<Option<uuid::Uuid>>>,
+    pub(super) edit_face: AtomicCell<EditFace>,
 }
 
 impl BlockEntity for HangingSignBlockEntity {
@@ -48,6 +51,7 @@ impl BlockEntity for HangingSignBlockEntity {
             is_waxed: AtomicBool::new(is_waxed),
             allow_op_features: AtomicBool::new(allow_op_features),
             currently_editing_player: Arc::new(Mutex::new(None)),
+            edit_face: AtomicCell::default(),
         }
     }
 
@@ -124,6 +128,7 @@ impl HangingSignBlockEntity {
                 Text::from_messages(messages)
             },
             currently_editing_player: Arc::new(Mutex::new(None)),
+            edit_face: AtomicCell::default(),
         }
     }
     #[must_use]
@@ -135,6 +140,7 @@ impl HangingSignBlockEntity {
             front_text: Text::default(),
             back_text: Text::default(),
             currently_editing_player: Arc::new(Mutex::new(None)),
+            edit_face: AtomicCell::default(),
         }
     }
 }

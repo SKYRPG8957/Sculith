@@ -27,12 +27,21 @@ impl BedrockClient {
         };
         // Dye and glow are changed by the item interaction.
         let tags = &packet.actor_data_tags;
+        let legacy = if tags.get_compound("FrontText").is_none()
+            && tags.get_compound("BackText").is_none()
+        {
+            tags.get_string("Text")
+        } else {
+            None
+        };
         let front = tags
             .get_compound("FrontText")
-            .map_or_else(|| tags.get_string("Text"), |face| face.get_string("Text"));
+            .and_then(|f| f.get_string("Text"))
+            .or(legacy);
         let back = tags
             .get_compound("BackText")
-            .and_then(|face| face.get_string("Text"));
+            .and_then(|f| f.get_string("Text"))
+            .or(legacy);
         let edits = [(true, front), (false, back)]
             .into_iter()
             .filter_map(|(side, raw)| raw.map(|text| (side, parse_bedrock_sign_lines(text))));

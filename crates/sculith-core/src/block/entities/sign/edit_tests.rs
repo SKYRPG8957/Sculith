@@ -1,21 +1,38 @@
 use super::{DyeColor, SignEntityRef, build_sign_text_compound};
 use crate::{
+    block::{
+        BlockBehaviour, BlockHitResult, NormalUseArgs, PlayerPlacedArgs, blocks::signs::SignBlock,
+    },
+    entity::EntityBase,
     plugin::{
         EventHandler,
-        api::events::{EventPriority, block::sign_change::SignChangeEvent},
+        api::events::{
+            EventPriority, block::sign_change::SignChangeEvent,
+            player::player_open_sign::PlayerOpenSignEvent,
+        },
     },
     server::Server,
     world::BUILD_MARKER_BYPASS,
 };
 use futures::future::BoxFuture;
-use sculith_data::Block;
+use sculith_data::{Block, BlockDirection};
 use sculith_nbt::compound::NbtCompound;
 use sculith_protocol::{
     bedrock::server::block_actor_data::SBlockActorData, java::server::play::SUpdateSign,
 };
-use sculith_util::{GameMode, math::position::BlockPos};
+use sculith_util::{
+    GameMode,
+    math::{position::BlockPos, vector3::Vector3},
+    version::JavaMinecraftVersion,
+};
 use sculith_world::world::BlockFlags;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
+
+fn lock<T>(state: &Mutex<T>) -> MutexGuard<'_, T> {
+    state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 struct SignHook;
 impl EventHandler<SignChangeEvent> for SignHook {
@@ -139,6 +156,261 @@ async fn wall_sign_respects_target_marker_and_finishes_both_edit_sessions() -> s
         );
     }
     assert_eq!(*editor(), None);
+    world.players.store(Arc::default());
+    java_client.close();
+    client.close().await;
+    world.level.shutdown().await;
+    Ok(())
+}
+
+type OpenAction = fn(&mut PlayerOpenSignEvent);
+
+#[derive(Default)]
+struct FaceHook {
+    opens: Mutex<Vec<bool>>,
+    changes: Mutex<Vec<String>>,
+    next: Mutex<Option<OpenAction>>,
+}
+
+impl FaceHook {
+    fn register(server: &Server) -> Arc<Self> {
+        let hooks = Arc::new(Self::default());
+        server.plugin_manager.register::<PlayerOpenSignEvent, _>(
+            hooks.clone(),
+            EventPriority::Normal,
+            true,
+        );
+        server.plugin_manager.register::<SignChangeEvent, _>(
+            hooks.clone(),
+            EventPriority::Normal,
+            true,
+        );
+        hooks
+    }
+}
+
+impl EventHandler<PlayerOpenSignEvent> for FaceHook {
+    fn handle_blocking<'a>(
+        &'a self,
+        _: &'a Arc<Server>,
+        event: &'a mut PlayerOpenSignEvent,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            lock(&self.opens).push(event.is_front);
+            let action = lock(&self.next).take();
+            if let Some(action) = action {
+                action(event);
+            }
+        })
+    }
+}
+
+impl EventHandler<SignChangeEvent> for FaceHook {
+    fn handle_blocking<'a>(
+        &'a self,
+        _: &'a Arc<Server>,
+        event: &'a mut SignChangeEvent,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            lock(&self.changes).push(event.lines[0].clone());
+            match event.lines[0].as_str() {
+                "reopen" => event.player.open_sign_editor(event.block_pos, false),
+                "handoff" => {
+                    let world = event.player.world();
+                    let other = world
+                        .players
+                        .load()
+                        .iter()
+                        .find(|p| p.gameprofile.id != event.player.gameprofile.id)
+                        .cloned();
+                    if let Some(entity) = world.get_block_entity(&event.block_pos)
+                        && let Some(sign) = SignEntityRef::from_block_entity(&*entity)
+                        && let Some(other) = other
+                    {
+                        *lock(sign.currently_editing_player()) = None;
+                        other.open_sign_editor(event.block_pos, false);
+                    }
+                }
+                _ => {}
+            }
+        })
+    }
+}
+
+fn both_faces(pos: BlockPos, front: &str, back: &str) -> SBlockActorData {
+    let mut tags = NbtCompound::new();
+    tags.put_string("id", "Sign".to_owned());
+    for (name, line) in [("FrontText", front), ("BackText", back)] {
+        let mut face = NbtCompound::new();
+        face.put_string("Text", line.to_owned());
+        tags.put_compound(name, face);
+    }
+    SBlockActorData {
+        block_position: pos,
+        actor_data_tags: tags,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn sign_placement_and_click_use_the_same_open_event_and_only_one_face() -> std::io::Result<()>
+{
+    let directory = tempfile::tempdir()?;
+    crate::content::install_for_test(&directory)?;
+    let (server, world, [bedrock, java], client) =
+        crate::net::bedrock::mixed_block_session(&directory).await;
+    let hooks = FaceHook::register(&server);
+    let pos = BlockPos::new(11, 100, 8);
+    let block = &Block::OAK_SIGN;
+    let flags = BlockFlags::NOTIFY_LISTENERS | BlockFlags::UPDATE_KNOWN_SHAPE;
+    world.set_block_state(&pos.down(), Block::STONE.default_state.id, flags);
+    world.set_block_state(&pos, block.default_state.id, flags);
+    let entity = world
+        .get_block_entity(&pos)
+        .ok_or_else(|| std::io::Error::other("missing sign entity"))?;
+    let sign = SignEntityRef::from_block_entity(&*entity)
+        .ok_or_else(|| std::io::Error::other("not a sign"))?;
+    let owner = || *lock(sign.currently_editing_player());
+    *lock(&hooks.next) = Some(|event| event.cancelled = true);
+    SignBlock.player_placed(PlayerPlacedArgs {
+        world: &world,
+        block,
+        state_id: block.default_state.id,
+        position: &pos,
+        direction: BlockDirection::Up,
+        player: &bedrock,
+    });
+    assert_eq!(owner(), None);
+    assert_eq!(*lock(&hooks.opens), [true]);
+    let click = || {
+        SignBlock.normal_use(NormalUseArgs {
+            server: &server,
+            world: &world,
+            block,
+            position: &pos,
+            player: &bedrock,
+            hit: &BlockHitResult {
+                face: &BlockDirection::South,
+                cursor_pos: &Vector3::new(0.5, 0.5, 1.0),
+            },
+        })
+    };
+    *lock(&hooks.next) = Some(|event| event.cancelled = true);
+    assert!(!click().consumes_action());
+    assert_eq!(owner(), None);
+    assert!(click().consumes_action());
+    assert_eq!(owner(), Some(bedrock.gameprofile.id));
+    assert_eq!(*lock(&hooks.opens), [true, true, true]);
+    java.open_sign_editor(pos, false);
+    assert_eq!(owner(), Some(bedrock.gameprofile.id));
+    client.handle_block_actor_data(&bedrock, &both_faces(pos, "front", "stale-back"));
+    assert!(!sign.back_text().has_message(false));
+    bedrock.open_sign_editor(pos, false);
+    client.handle_block_actor_data(&bedrock, &both_faces(pos, "stale-front", "back"));
+    assert_eq!(*lock(&hooks.changes), ["front", "back"]);
+    assert!(sign.front_text().get_message(0, false).contains("front"));
+    assert!(!sign.front_text().get_message(0, false).contains("stale"));
+    assert!(sign.back_text().get_message(0, false).contains("back"));
+    assert_eq!(owner(), None);
+    let virtual_pos = pos.up();
+    let before = lock(&hooks.opens).len();
+    assert!(!bedrock.try_open_sign_editor(virtual_pos, true));
+    bedrock.open_sign_editor(virtual_pos, true);
+    assert_eq!(lock(&hooks.opens).len(), before + 1);
+    assert!(world.get_block_entity(&virtual_pos).is_none());
+    world.players.store(Arc::default());
+    java.client
+        .java()
+        .ok_or_else(|| std::io::Error::other("Java client"))?
+        .close();
+    client.close().await;
+    world.level.shutdown().await;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hanging_sign_preserves_the_new_editor_or_side_on_a_late_reply() -> std::io::Result<()> {
+    let directory = tempfile::tempdir()?;
+    crate::content::install_for_test(&directory)?;
+    let (server, world, [bedrock, java], client) =
+        crate::net::bedrock::mixed_block_session(&directory).await;
+    let hooks = FaceHook::register(&server);
+    let pos = BlockPos::new(11, 100, 9);
+    let flags = BlockFlags::NOTIFY_LISTENERS | BlockFlags::UPDATE_KNOWN_SHAPE;
+    world.set_block_state(&pos.up(), Block::STONE.default_state.id, flags);
+    world.set_block_state(&pos, Block::OAK_HANGING_SIGN.default_state.id, flags);
+    let entity = world
+        .get_block_entity(&pos)
+        .ok_or_else(|| std::io::Error::other("missing sign entity"))?;
+    let sign = SignEntityRef::from_block_entity(&*entity)
+        .ok_or_else(|| std::io::Error::other("not a sign"))?;
+    let owner = || *lock(sign.currently_editing_player());
+    let java_client = java
+        .client
+        .java()
+        .ok_or_else(|| std::io::Error::other("Java client"))?;
+    java_client.version.store(JavaMinecraftVersion::V_1_20);
+    let write = |front: bool, line: &str| {
+        java_client.handle_sign_update(
+            &java,
+            &SUpdateSign {
+                location: pos,
+                is_front_text: front,
+                line_1: line,
+                line_2: "",
+                line_3: "",
+                line_4: "",
+            },
+        );
+    };
+    java.open_sign_editor(pos, true);
+    write(true, "reopen");
+    assert_eq!(owner(), Some(java.gameprofile.id));
+    write(true, "stale");
+    assert_eq!(owner(), Some(java.gameprofile.id));
+    write(false, "back");
+    assert!(!sign.front_text().has_message(false));
+    assert_eq!(*lock(&hooks.changes), ["reopen", "back"]);
+    java.open_sign_editor(pos, true);
+    write(true, "handoff");
+    assert_eq!(owner(), Some(bedrock.gameprofile.id));
+    assert!(!sign.front_text().has_message(false));
+    client.handle_block_actor_data(&bedrock, &both_faces(pos, "ignored", "accepted"));
+    assert_eq!(owner(), None);
+    assert!(sign.back_text().get_message(0, false).contains("accepted"));
+    for mode in [GameMode::Spectator, GameMode::Adventure] {
+        java.gamemode.store(mode);
+        java.open_sign_editor(pos, true);
+        assert_eq!(owner(), None);
+    }
+    java.gamemode.store(GameMode::Survival);
+    *lock(&hooks.next) = Some(|event| {
+        event
+            .player
+            .get_entity()
+            .set_pos(Vector3::new(70.0, 100.0, 70.0));
+    });
+    java.open_sign_editor(pos, true);
+    assert_eq!(owner(), None);
+    java.get_entity().set_pos(Vector3::new(12.5, 100.0, 10.5));
+    server
+        .permission_manager
+        .set_permission(java.gameprofile.id, BUILD_MARKER_BYPASS, false);
+    *lock(&hooks.next) = Some(|event| {
+        event.player.world().set_block_state(
+            &event.block_pos.down(),
+            Block::DENY.default_state.id,
+            BlockFlags::NOTIFY_LISTENERS | BlockFlags::UPDATE_KNOWN_SHAPE,
+        );
+    });
+    java.open_sign_editor(pos, true);
+    assert_eq!(owner(), None);
+    world.set_block_state(&pos.down(), Block::ALLOW.default_state.id, flags);
+    java.open_sign_editor(pos, true);
+    assert_eq!(owner(), Some(java.gameprofile.id));
+    java.gamemode.store(GameMode::Creative);
+    write(true, "mode-changed");
+    assert_eq!(owner(), None);
+    assert!(!sign.front_text().has_message(false));
     world.players.store(Arc::default());
     java_client.close();
     client.close().await;

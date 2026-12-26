@@ -1,7 +1,7 @@
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use crate::block::entities::hanging_sign::HangingSignBlockEntity;
-use crate::block::entities::sign::{SIGN_EDIT_RANGE_BUFFER, SignBlockEntity, SignEntityRef, Text};
+use crate::block::entities::sign::{SignBlockEntity, SignEntityRef, Text};
 use crate::command::CommandSender;
 use crate::command::context::command_source::CommandSource;
 use bytes::Bytes;
@@ -27,7 +27,6 @@ use sculith_util::text::click::{ClickEvent, ClickPayload};
 use sculith_util::text::color::NamedColor;
 use sculith_world::tick::TickPriority;
 use tracing::debug;
-use uuid::Uuid;
 
 use crate::block::BlockBehaviour;
 use crate::block::CanPlaceAtArgs;
@@ -46,7 +45,7 @@ use crate::item::items::glowing_ink_sac::GlowingInkSacItem;
 use crate::item::items::honeycomb::HoneyCombItem;
 use crate::item::items::ink_sac::InkSacItem;
 use crate::world::World;
-use sculith_protocol::java::client::play::{COpenSignEditor, CPlayShowDialog};
+use sculith_protocol::java::client::play::CPlayShowDialog;
 
 #[sculith_block_from_tag("minecraft:all_signs")]
 pub struct SignBlock;
@@ -370,24 +369,10 @@ impl BlockBehaviour for SignBlock {
     }
 
     fn player_placed(&self, args: PlayerPlacedArgs<'_>) {
-        if let Some(block_entity) = args.world.get_block_entity(args.position)
-            && let Some(sign) = SignEntityRef::from_block_entity(&*block_entity)
-        {
+        if let Some(block_entity) = args.world.get_block_entity(args.position) {
             args.world.update_block_entity(&block_entity);
-            if !sign.is_waxed() && has_editable_text(sign.front_text()) {
-                open_text_edit(
-                    args.player,
-                    sign.currently_editing_player(),
-                    args.position,
-                    true,
-                );
-            }
-            return;
+            args.player.try_open_sign_editor(*args.position, true);
         }
-        args.player.try_enqueue_packet_editioned(
-            &COpenSignEditor::new(*args.position, true),
-            &sculith_protocol::bedrock::client::open_sign::COpenSign::new(*args.position, true),
-        );
     }
 
     fn can_place_at(&self, args: CanPlaceAtArgs<'_>) -> bool {
@@ -587,26 +572,11 @@ impl BlockBehaviour for SignBlock {
                 *args.position,
             );
             BlockActionResult::SuccessServer
-        } else if executed_click_command {
-            BlockActionResult::SuccessServer
-        } else if !other_player_is_editing_sign(
-            args.player,
-            sign_entity.currently_editing_player(),
-            args.world,
-            args.position,
-        ) && args.player.may_build()
-            && args
-                .world
-                .item_build_access(args.player, *args.position)
-                .is_some()
-            && has_editable_text(text)
+        } else if executed_click_command
+            || args
+                .player
+                .try_open_sign_editor(*args.position, is_front_text)
         {
-            open_text_edit(
-                args.player,
-                sign_entity.currently_editing_player(),
-                args.position,
-                is_front_text,
-            );
             BlockActionResult::SuccessServer
         } else {
             BlockActionResult::Pass
@@ -647,12 +617,7 @@ impl BlockBehaviour for SignBlock {
         }
         if has_applicator_to_use
             && !sign_entity.is_waxed()
-            && !other_player_is_editing_sign(
-                args.player,
-                sign_entity.currently_editing_player(),
-                args.world,
-                args.position,
-            )
+            && !sign_entity.edited_by_other(args.world, args.player)
         {
             let is_front_text =
                 is_facing_front_text(args.world, args.position, args.block, args.player);
@@ -694,44 +659,8 @@ impl BlockBehaviour for SignBlock {
     }
 }
 
-/// Opens the sign text edit interface for the player and registers them as allowed editor.
-fn open_text_edit(
-    player: &Player,
-    currently_editing_player: &Arc<Mutex<Option<Uuid>>>,
-    position: &BlockPos,
-    is_front_text: bool,
-) {
-    *currently_editing_player
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(player.gameprofile.id);
-    player.try_enqueue_packet_editioned(
-        &COpenSignEditor::new(*position, is_front_text),
-        &sculith_protocol::bedrock::client::open_sign::COpenSign::new(*position, is_front_text),
-    );
-}
-
-/// Checks if another player is actively editing the sign within reach.
-fn other_player_is_editing_sign(
-    player: &Player,
-    currently_editing_player: &Arc<Mutex<Option<Uuid>>>,
-    world: &World,
-    position: &BlockPos,
-) -> bool {
-    let currently_editing = currently_editing_player
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    if let Some(editing_player_id) = *currently_editing
-        && editing_player_id != player.gameprofile.id
-        && let Some(editing_player) = world.get_player_by_uuid(editing_player_id)
-        && editing_player.can_interact_with_block_at(position, SIGN_EDIT_RANGE_BUFFER)
-    {
-        return true;
-    }
-    false
-}
-
 /// Checks whether all messages on the given sign text face are plain text or empty.
-fn has_editable_text(text: &Text) -> bool {
+pub(crate) fn has_editable_text(text: &Text) -> bool {
     let messages = text
         .messages
         .lock()
