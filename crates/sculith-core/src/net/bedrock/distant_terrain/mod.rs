@@ -122,6 +122,7 @@ struct Survey {
     live: HashMap<Grid, (Weak<ChunkData>, u64, Summary)>,
     check_files: Option<Instant>,
     scan_cursor: usize,
+    live_cursor: Option<Grid>,
     rotation: Rotation,
 }
 
@@ -228,6 +229,26 @@ impl Survey {
         }
     }
 
+    // A permanently dirty edit site must not monopolize every sample. Give
+    // the first slot to the next coordinate even when the time cap cuts the
+    // pass short, then keep the existing changed-first, nearest-first order.
+    fn select_live(&mut self, dirty: &mut Vec<(bool, i32, Grid)>) {
+        let Some((index, &(_, _, next))) = dirty
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, row)| (self.live_cursor.is_some_and(|last| row.2 <= last), row.2))
+        else {
+            return;
+        };
+        self.live_cursor = Some(next);
+        dirty.swap(0, index);
+        if dirty.len() > LIVE_SAMPLES {
+            dirty[1..].select_nth_unstable(LIVE_SAMPLES - 1);
+            dirty.truncate(LIVE_SAMPLES);
+        }
+        dirty[1..].sort_unstable();
+    }
+
     fn sample_loaded(&mut self, level: &Level, keep: &HashSet<Grid>, views: &HashSet<View>) {
         // Only sample chunks the game already loaded. Never acquire a ticket for LOD.
         let mut dirty = level.loaded_chunks.filter_map(|pos, chunk| {
@@ -247,11 +268,7 @@ impl Survey {
                     (old.is_none(), distance, (x, z))
                 })
         });
-        if dirty.len() > LIVE_SAMPLES {
-            dirty.select_nth_unstable(LIVE_SAMPLES);
-            dirty.truncate(LIVE_SAMPLES);
-        }
-        dirty.sort_unstable();
+        self.select_live(&mut dirty);
         let start = Instant::now();
         for (_, _, coord) in dirty {
             if start.elapsed() >= Duration::from_millis(6) {

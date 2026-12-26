@@ -109,3 +109,29 @@ fn deferred_and_current_tiles_share_one_device_budget() {
     let merged = state.retain_deferred(2, view, &fresh, |_| true);
     assert_eq!(merged.as_ref().map(Tiles::len), Some(view.budget));
 }
+
+#[test]
+fn busy_edits_cannot_block_live_samples_even_when_only_one_fits() {
+    let mut survey = Survey::default();
+    let mut none = Vec::new();
+    survey.select_live(&mut none);
+    assert!(none.is_empty());
+    for count in [1, 8, 13, 48] {
+        let all: Vec<_> = (0..count).map(|i| (i >= 12, i % 4, (i - 17, -i))).collect();
+        let mut served = HashSet::new();
+        for _ in 0..all.len() {
+            let mut batch = all.clone();
+            batch.reverse();
+            survey.select_live(&mut batch);
+            assert_eq!(batch.len(), all.len().min(LIVE_SAMPLES));
+            let first = batch[0];
+            served.insert(first.2);
+            let mut priority = all.clone();
+            priority.retain(|sample| *sample != first);
+            priority.sort_unstable();
+            priority.truncate(LIVE_SAMPLES - 1);
+            assert_eq!(&batch[1..], priority.as_slice());
+        }
+        assert_eq!(served.len(), all.len());
+    }
+}
