@@ -92,9 +92,8 @@ the native first-empty-hotbar policy. If a pick would change the selected slot,
 leaves the inventory unchanged and resynchronizes the client.
 
 Callbacks run without an inventory guard. The operation checks its plan and
-selected slot again before committing, so callback changes are retained rather
-than overwritten. The native plugin ABI remains 10 and the Wasm interfaces are
-unchanged. The native fixture checks cancellation, callback reads and inventory
+selected slot again before committing so callback changes are retained.
+The native fixture checks cancellation, callback reads and inventory
 mutation with independent Java and Bedrock clients.
 
 ## Creative inventory requests

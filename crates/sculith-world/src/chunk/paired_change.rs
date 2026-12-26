@@ -1,9 +1,9 @@
 //! A player may change both halves of a block, even across a chunk boundary.
 use super::{BlockPalette, BuildAccess, ChunkData};
 use crate::level::Level;
-use dashmap::try_result::TryResult;
 use sculith_data::BlockStateId;
 use sculith_util::math::position::BlockPos;
+use sculith_util::shard_map::TryResult;
 use std::sync::atomic::Ordering;
 
 #[derive(Clone, Copy, Debug)]

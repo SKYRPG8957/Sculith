@@ -30,6 +30,12 @@ cargo build --locked --release --target wasm32-wasip2 --manifest-path examples/s
 
 소개 폼의 글꼴과 이미지는 플러그인에 들어 있지 않습니다. 예제를 내 서버에 맞게 바꿀 때는 [공통 리소스팩](resources.ko.md)에 필요한 텍스처와 글꼴을 넣고 [글꼴 매핑](resources.md#explicit-mappings)의 `bitmap_fonts` 설정과 플러그인의 글꼴 이름을 맞추세요.
 
+## 네이티브 플러그인 업데이트
+
+서버를 교체할 때 같은 커밋과 Rust 도구 체인으로 네이티브 플러그인을 다시 빌드하세요. 서버의 [`PLUGIN_API_VERSION`](../crates/sculith-core/src/plugin/mod.rs)과 플러그인의 `SCULITH_API_VERSION`이 다르면 로더가 실행을 거부합니다. 숫자만 바꾸면 메모리 레이아웃이 달라 서버가 종료될 수 있습니다.
+
+ABI 69부터 `BonemealArgs`에 행동 주체인 `player`가 들어갑니다. 디스펜서나 자연 성장에는 플레이어가 없습니다. 직접 `BlockBehaviour`를 구현했다면 `perform_bonemeal`에서 뼛가루를 소비할 때만 `true`를 반환하세요. 보호된 칸이나 취소된 작업은 `false`입니다. 이 변경은 Wasm 플러그인에 영향을 주지 않습니다.
+
 ## 로딩 문제가 있을 때
 
 - `--list-permissions`는 서버 내장 권한만 출력합니다. 플러그인 권한은 플러그인이 로드될 때 등록됩니다. [역할 설정](roles.md#한국어)을 확인하세요.
