@@ -2,7 +2,7 @@
 
 [한국어](getting-started.ko.md) · [Compatibility](compatibility.md) · [Updates and recovery](distribution.md)
 
-[Sculith Windows x64](https://github.com/SKYRPG8957/Sculith/releases/latest) accepts **Bedrock 1.26.70 and 1.26.63** and **Java 26.4 and 26.3**. Start in an empty folder with a new world or a copy of an existing one. Check the [compatibility matrix](compatibility.md) for gameplay limitations.
+[Sculith Windows x64](https://github.com/SKYRPG8957/Sculith/releases/latest) accepts **Bedrock 1.26.70 and 1.26.63** and **Java 26.4 and 26.3**. For an existing Sculith server, follow the [update guide](distribution.md#updates). [Import a Bedrock LevelDB or `.mcworld` save](worlds.md#importing-bedrock-worlds) into a separate folder before opening it.
 
 Both Bedrock versions use the same port. The startup log shows `Bedrock 1.26.70 (protocol 2259)`. Sculith accepts Java 26.4 and 26.3 on the same Java port. For Java 26.4 on Alpha 5, see [proxy setup](java-version-compatibility.md).
 
@@ -16,35 +16,36 @@ Both Bedrock versions use the same port. The startup log shows `Bedrock 1.26.70 
    Get-FileHash -Algorithm SHA256 -Path 'sculith-windows-x64-*.zip'
    ```
 
-4. Extract the whole ZIP into a new writable server folder. In File Explorer, open that folder, type `powershell` in the address bar, and press Enter. The terminal should open where `sculith.exe` is located. The prebuilt package does not require a Rust toolchain.
+4. If the hashes match, extract the whole ZIP into an empty writable server folder. The prebuilt package does not require a Rust toolchain.
 
 ## 2. Enable the editions you want to test
 
-Create the settings file without starting the server:
+**For Bedrock only**, double-click `sculith.exe`. First startup creates `server.properties` and the default world folder `world`. Skip to [Check startup](#check-startup).
+
+**To enable Java**, stop any running server with `stop` and wait for exit. Open the folder containing `sculith.exe` in File Explorer, type `powershell` in the address bar and press Enter. Use the first command only if the settings file is missing.
 
 ```powershell
 .\sculith.exe --init-server-properties
 notepad .\server.properties
 ```
 
-Bedrock connections are enabled by default. **Java connections are disabled by default.** To use Java or test crossplay, change the existing line to:
+Change the default `java-enabled=false` line to the following value.
 
 ```properties
 java-enabled=true
 ```
 
-Save the file. Keep the default authentication settings for ordinary play. Configuration changes take effect after restarting the server.
-
-Check the effective settings, then start the server:
+Keep the default authentication settings for ordinary play. Save the file and check the settings from the same folder.
 
 ```powershell
 .\sculith.exe --check
-.\sculith.exe
 ```
 
-For crossplay, the check should show both Bedrock and Java enabled. The fresh defaults use Bedrock port **19132** and Java port **25565**. A successful check validates the configuration; the following connection test checks whether you can actually join.
+For crossplay, look for `Bedrock enabled=true` and `Java enabled=true`. If the check passes, start `.\sculith.exe`.
 
-Wait for `Server is now running` in the console and keep the window open. If a published update is offered, you can press Enter to start the installed version or follow the [update guide](distribution.md).
+### Check startup
+
+If prompted to update, press Enter to keep the installed version or follow the [update guide](distribution.md#updates). Wait for `Server is now running` and keep the console open.
 
 With Bedrock enabled, startup requires both TCP signaling and UDP transport. For Windows errors 10013 or 10048, check whether another process or a Windows reservation holds either port. By default, choose a `server-port` available for both protocols. If you use `server-udp-ports`, check the **local** UDP port in that mapping. For a Java-only server, set `java-enabled=true` and `bedrock-enabled=false`.
 
@@ -111,7 +112,7 @@ Set the option back to `false` and restart when finished.
 
 ## Try a short play test
 
-Run `/tps true` in game to display your world's TPS and the server's tick time (MSPT) on the action bar. Use `/tps false` to hide it. Use `/tps detail` to check for slow ticks in the current world. You can [grant access through a role](roles.md) without giving the player OP. If the screen stutters, record the client's frame rate too.
+Run `tps` in the server console to see the world's TPS and the server's tick time (MSPT). In game, operators at level 2 or above and players with the [TPS permission](roles.md) can toggle the action bar with `/tps true` and `/tps false` or check for slow ticks with `/tps detail`. If the screen stutters, record the client's frame rate too.
 
 1. Find each other and confirm movement is visible in both clients.
 2. Move more than 16 blocks away from the initial spawn before testing building; fresh settings protect that spawn area. Break and replace a dirt block, and check the change in the other edition.

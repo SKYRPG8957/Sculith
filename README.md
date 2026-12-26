@@ -21,34 +21,29 @@
 
 ---
 
-Sculith runs Bedrock and Java players in one world. Build a custom server with the base engine and Rust or Wasm plugins. Add [Sculith Vanilla](packs/sculith-vanilla/README.md) to enable the full server catalogue or select modules such as magma cubes and villager trading.
+Sculith runs Bedrock **1.26.70 and 1.26.63** and Java **26.4 and 26.3** in one world. Each edition uses one port for both versions. See [compatibility and gameplay limits](docs/compatibility.md) or [older Java versions](docs/java-version-compatibility.md).
 
-| Build | Direct Bedrock | Direct Java | Optional gameplay |
-| --- | --- | --- | --- |
-| [Windows x64 release](https://github.com/SKYRPG8957/Sculith/releases/latest) | 1.26.70 and 1.26.63 | 26.4 and 26.3 | `sculith-vanilla.scpack` under Assets |
-| This source tree | 1.26.70 and 1.26.63 | 26.4 and 26.3 | [Sculith Vanilla](packs/sculith-vanilla/README.md) |
-
-Both Java versions share one port. For older builds and clients, see [Java version compatibility](docs/java-version-compatibility.md). See [compatibility](docs/compatibility.md) for the available gameplay, client versions and remaining limitations.
+The base engine runs on its own. Add [Rust or Wasm plugins](examples/README.md) in `plugins/` for custom commands, forms and packet hooks. To enable more mobs, items or trading, install [Sculith Vanilla](packs/sculith-vanilla/README.md) as `packs/sculith-vanilla.scpack`. Both can run together.
 
 ## Features
 
 - Bedrock and Java share blocks, entities, combat rules and server-side inventory logic. Each profile has its own save.
 - Independent world clocks and region scheduling handle eligible work in parallel. Active worlds share terrain workers.
-- [Rust and Wasm plugins](examples/README.md) can add commands, forms and packet hooks. Set up [Bedrock pack encryption and Java ZIPs](docs/resources.md) or [follow the guide in Korean](docs/resources.ko.md). The optional [Companion](companion/README.md) plays converted player animations on Java.
+- [Shared resources](docs/resources.md) support Bedrock pack encryption and Java ZIPs. The optional [Companion](companion/README.md) plays converted player animations on Java. [한국어 리소스팩 안내](docs/resources.ko.md)
 - [World storage](docs/worlds.md) supports Anvil, Linear and Pump, with import tools for Bedrock LevelDB and `.mcworld` files.
 
 ## Quick Start
 
 ### Windows Package
 
-1. Open [Windows releases](https://github.com/SKYRPG8957/Sculith/releases/latest) and download the x64 `.zip` and its matching `.zip.sha256` under **Assets**. Start with a new world or a backup copy.
-2. Verify the checksum, extract the ZIP into an empty folder and double-click `sculith.exe`. On first start Sculith creates `server.properties` and the world. If a newer version is available at startup, enter `Y` to update or press Enter to keep your version.
+Already running Sculith? Follow the [backup and update guide](docs/distribution.md#updates).
+
+1. For a new server, download the Windows x64 `.zip` and matching `.zip.sha256` under [release **Assets**](https://github.com/SKYRPG8957/Sculith/releases/latest).
+2. [Verify the checksum](docs/getting-started.md#1-download-and-extract), extract the ZIP into an empty writable folder and double-click `sculith.exe`. If prompted, press Enter to keep your version or type `Y` and press Enter to update the executable. The server creates `server.properties` and the world on first start.
 3. To enable Java crossplay, run `stop` in the console, wait for the server to exit, set `java-enabled=true` in `server.properties` and reopen `sculith.exe`.
 4. Join with a supported game version. Use port `19132` for Bedrock and `localhost:25565` for Java on the server PC. For another device, use the server PC's local network address.
 
-The **[English first-run guide](docs/getting-started.md)** and **[한국어 시작 가이드](docs/getting-started.ko.md)** walk through verification, connecting each edition, and a short play test. Tell us what worked or where you got stuck using the **[first-run form](https://github.com/SKYRPG8957/Sculith/issues/new?template=first_run.yml)**. Korean and English reports are welcome.
-
-See [Installation and Updates](docs/distribution.md) for updater prompts, headless startup, and rollback instructions.
+Follow the [English guide](docs/getting-started.md) or [한국어 시작 가이드](docs/getting-started.ko.md) for connection tests and troubleshooting.
 
 ### Build from Source
 
@@ -76,9 +71,9 @@ Sculith creates `server.properties` on first launch for listener, world, and adm
 | --- | --- |
 | **Bedrock listener** | `server-port` listens on TCP and UDP by default. For [domains behind NAT](docs/getting-started.md#bedrock-behind-a-router), set `server-public-ip` and, for port translation, `server-udp-ports`. |
 | **Java listener** | Enable crossplay with `java-enabled=true` and `java-port` (defaults to TCP `25565`). |
-| **Dry-run inspection** | Run `--check` to print active listeners and world settings without mutating world state. |
-| **Build revision** | Run `--build-revision` (CLI) or `/sculith` (in-game) to inspect the exact server version and commit. |
-| **Server TPS** | Run `tps` for TPS and MSPT. Use `/tps true` or `/tps false` in game. Use `/tps detail` to see the worst P95 across recent 100-tick windows. |
+| **Dry-run inspection** | Run `--check` from the server folder to inspect configured listeners, world settings, player links and Vanilla modules without binding ports or opening the world. |
+| **Build revision** | Run `--version` for the version and `--build-revision` for the full commit ID. In game, `/sculith` shows the version and short ID. |
+| **Server TPS** | Run `tps` in the console for TPS and MSPT. With [permission](docs/roles.md), use `/tps true` or `/tps false` in game. Use `/tps detail` to see the worst P95 across recent 100-tick windows. |
 | **Server roles** | [Delegate monitoring and spawn building](docs/roles.md) without granting OP. Run `--list-permissions` to see default access. |
 | **World recovery** | [Create and verify a snapshot](docs/world-snapshot.md) with the server stopped. Restore to a separate folder for testing. |
 | **Server list icon** | Place a 64×64 `server-icon.png` in the server directory for Java multiplayer lists. |
@@ -86,9 +81,9 @@ Sculith creates `server.properties` on first launch for listener, world, and adm
 
 ## Documentation
 
-The [server handbook](docs/README.md) covers installation, configuration, packs, updates, recovery and diagnostics. Start with the [Windows guide](docs/getting-started.md) or [한국어 시작 가이드](docs/getting-started.ko.md).
+The [server handbook](docs/README.md) covers installation, configuration, packs, updates, recovery and diagnostics.
 
-The [100-player benchmark](docs/benchmarks/README.md) includes mixed Bedrock and Java sessions, 2,048 arrows, a Wasm plugin and a separate movement comparison with Dragonfly. [한국어 결과와 회차별 기록](docs/performance.ko.md)
+On 21 December 2026 (UTC), **9 of 27** mixed-edition 100-player trials met both tick targets on [candidate `a86ae8d4e`](https://github.com/SKYRPG8957/Sculith/actions/runs/50828741883/job/156870152593). All nine sustained trials missed at least one target. A separate Bedrock 2225 tracking check timed out while connecting. See [results for both tested builds](docs/benchmarks/README.md) or [한국어 결과](docs/performance.ko.md). These tests do not establish a player limit or measure game FPS.
 
 ## Project Structure
 

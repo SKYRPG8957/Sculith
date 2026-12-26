@@ -1,9 +1,23 @@
 # Sculith 100명 부하 시험
 
+[English](benchmarks/README.md) · [검수 절차](release-checks.ko.md)
+
+## 2026년 12월 21일 UTC 후보 검수
+
+Bedrock 75명과 Java 25명이 한 월드에서 움직이는 동안 화살을 2,048개까지 늘렸다. 회차 통과 기준은 20 TPS 이상, 연속 100틱의 최악 P95 50ms 이하다. 유지 시험은 전체 112초와 그중 화살 2,048개를 유지한 60초가 모두 통과해야 한다.
+
+| 빌드와 원본 로그 | 전체 회차 통과 | 유지 시험 통과 | 20 TPS 이상인 구간 | P95 50ms 이하인 구간 |
+| --- | ---: | ---: | ---: | ---: |
+| [`eb80dd0cb`](https://github.com/SKYRPG8957/Sculith/actions/runs/50780511931/job/156705438479) | 8/27 | 1/9 | 13/36 | 36/36 |
+| [`a86ae8d4e`](https://github.com/SKYRPG8957/Sculith/actions/runs/50828741883/job/156870152593) | 9/27 | 0/9 | 15/36 | 36/36 |
+
+[`a86ae8d4e` 후보 검수](https://github.com/SKYRPG8957/Sculith/actions/runs/50828741883/job/156870152593)에서 11단계와 15단계가 실패했다. 100명 혼합 시험에서는 36개 구간 중 21개가 20 TPS에 못 미쳤다. 별도 Rust 플러그인 추적 검사에서는 Java 777과 함께 접속한 Bedrock 2225가 연결 시간 초과(`dial: context deadline exceeded`)로 중단됐다. 같은 검사를 2259에서는 통과했다. 시간 초과의 원인은 확인되지 않았다.
+
+## `eb80dd0cb` 상세 기록
+
 [Sculith 0.2.4](https://github.com/SKYRPG8957/Sculith/releases/tag/v0.2.4) · [측정한 소스 `eb80dd0cb`](https://github.com/SKYRPG8957/Sculith/commit/eb80dd0cb285388114ca986cd0cf3750d932a985) · [GitHub Actions 원본 로그](https://github.com/SKYRPG8957/Sculith/actions/runs/50780511931/job/156705438479) · [혼합 접속 CSV](benchmarks/mixed-100.csv) · [Bedrock 비교 CSV](benchmarks/bedrock-100.csv)
 
-2026년 12월 21일, Bedrock과 Java 테스트 클라이언트 100명이 한 월드에서 움직이는 동안 화살을 2,048개까지 늘렸다. **27회 중 8회**가 두 틱 기준을 충족했다.
-연속 100틱의 P95는 36개 측정 구간에서 모두 50ms 이하였다. 20 TPS에 못 미친 구간은 23개였다.
+아래 표와 CSV는 `eb80dd0cb`에서 측정한 결과다. 20 TPS에 못 미친 구간은 23개였다.
 목표 시간보다 늦게 끝난 전체 구간(`play`) 19개는 0.358~3.853ms, 유지 구간(`hold`) 4개는 최대 5.143ms를 초과했다.
 
 서버를 열기 전 실제 월드와 플러그인을 넣은 복사본에서 같은 시험을 반복하는 것이 좋다. 공식 게임 앱의 FPS와 화면 끊김은 여기서 확인할 수 없다.

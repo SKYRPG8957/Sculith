@@ -1,8 +1,23 @@
 # Sculith at 100 players
 
-[Sculith 0.2.4](https://github.com/SKYRPG8957/Sculith/releases/tag/v0.2.4) · [Tested revision `eb80dd0cb`](https://github.com/SKYRPG8957/Sculith/commit/eb80dd0cb285388114ca986cd0cf3750d932a985) · [Runner log](https://github.com/SKYRPG8957/Sculith/actions/runs/50780511931/job/156705438479) · [한국어](../performance.ko.md)
+[한국어](../performance.ko.md) · [Test procedure](../release-checks.ko.md)
 
-On 21 December 2026, **8 of 27 mixed-edition trials met both tick targets**. All 36 intervals met the processing-time target. In 23 intervals, the server missed 20 TPS by up to 5.143 ms of elapsed time. The server and test clients ran on the same GitHub-hosted Ubuntu runner. These measurements do not establish a player limit or measure game FPS.
+## Candidate checks on 21 December 2026 (UTC)
+
+Each run used 75 Bedrock and 25 Java protocol clients with up to 2,048 arrows. A trial had to reach 20 TPS and keep the worst rolling 100-tick P95 at or below 50 ms. Sustained trials had to pass both the full run and the 60-second hold.
+
+| Build and runner log | Trials passing both targets | Sustained trials passing both intervals | Intervals at 20 TPS or above | Intervals within the P95 limit |
+| --- | ---: | ---: | ---: | ---: |
+| [`eb80dd0cb`](https://github.com/SKYRPG8957/Sculith/actions/runs/50780511931/job/156705438479) | 8/27 | 1/9 | 13/36 | 36/36 |
+| [`a86ae8d4e`](https://github.com/SKYRPG8957/Sculith/actions/runs/50828741883/job/156870152593) | 9/27 | 0/9 | 15/36 | 36/36 |
+
+The [`a86ae8d4e` candidate job](https://github.com/SKYRPG8957/Sculith/actions/runs/50828741883/job/156870152593) failed steps 11 and 15. The mixed load missed the repeated tick targets. In a separate Rust plugin tracking test with Java 777, Bedrock 2225 timed out while connecting (`dial: context deadline exceeded`). The 2259 test passed. The timeout cause remains unknown. These protocol clients cannot verify game rendering or FPS.
+
+## Detailed results for `eb80dd0cb`
+
+[Sculith 0.2.4](https://github.com/SKYRPG8957/Sculith/releases/tag/v0.2.4) · [Source](https://github.com/SKYRPG8957/Sculith/commit/eb80dd0cb285388114ca986cd0cf3750d932a985) · [Runner log](https://github.com/SKYRPG8957/Sculith/actions/runs/50780511931/job/156705438479)
+
+The tables and CSV files below cover only `eb80dd0cb`. In 23 intervals, the server missed 20 TPS by up to 5.143 ms of elapsed time. The server and test clients ran on the same GitHub-hosted Ubuntu runner. These measurements do not establish a player limit.
 
 ## Mixed editions with 2,048 arrows
 
