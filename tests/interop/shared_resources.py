@@ -729,6 +729,11 @@ def main():
                 assert server.poll() is None and time.monotonic() < deadline, "missing pick event marker"
                 time.sleep(.05)
             report["pick_events"] = check(java, bedrock, root, args.bedrock_probe.resolve())
+        if inventory:
+            # Inventory probes open their own sessions. No reader handles ResourceJava's
+            # play keepalives while these checks run, often longer than the timeout.
+            client.socket.close()
+            client = None
         if args.creative_events:
             from creative_events import check
             report["creative_events"] = check(server, java, bedrock, root, args.bedrock_probe.resolve())
@@ -755,8 +760,6 @@ def main():
             report["craft_events"] = check(server, bedrock, root, args.bedrock_probe.resolve())
         if args.storage_inventory:
             from storage_inventory import check
-            client.socket.close()
-            client = None
             report["storage_inventory"] = check(server, bedrock, root, args.bedrock_probe.resolve(), args.connections_plugin is not None)
         if args.storage_contention:
             from storage_contention import check
