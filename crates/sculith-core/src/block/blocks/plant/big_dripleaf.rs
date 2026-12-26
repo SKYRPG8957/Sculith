@@ -247,7 +247,7 @@ pub fn is_water_source(block_accessor: &dyn BlockAccessor, pos: &BlockPos) -> bo
     waterlogged(block_accessor.get_block_state(pos).id)
 }
 
-fn waterlogged(state: BlockStateId) -> bool {
+pub(crate) fn waterlogged(state: BlockStateId) -> bool {
     if state.to_block() == &Block::WATER {
         return WaterLikeProperties::from_state_id(state).level == 0;
     }

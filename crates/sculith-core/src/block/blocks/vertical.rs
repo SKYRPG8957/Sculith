@@ -1,28 +1,37 @@
-//! Doors and ordinary two-block plants share the same placement and loot anchor.
+//! Doors and two-block plants share the same placement and loot anchor.
 use std::sync::Arc;
 
 use sculith_data::{
     Block, BlockDirection, BlockStateId,
     block_properties::{
         DoubleBlockHalf, OakDoorLikeProperties, PitcherCropLikeProperties,
-        TallSeagrassLikeProperties,
+        SmallDripleafLikeProperties, TallSeagrassLikeProperties,
     },
     tag::{self, Taggable},
 };
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::BlockFlags;
 
-use super::{doors::door_companion, plant::tall_plant::TallPlantBlock};
+use super::{
+    doors::door_companion,
+    plant::{
+        big_dripleaf::waterlogged, small_dripleaf::SmallDripleafBlock, tall_plant::TallPlantBlock,
+    },
+};
 use crate::{block::BlockPlacement, entity::player::Player, world::World};
 
 pub(crate) fn handles(block: &Block) -> bool {
-    TallPlantBlock::handles(block) || block.has_tag(&tag::Block::MINECRAFT_DOORS)
+    TallPlantBlock::handles(block)
+        || block == &Block::SMALL_DRIPLEAF
+        || block.has_tag(&tag::Block::MINECRAFT_DOORS)
 }
 
 pub(crate) fn companion(position: BlockPos, state: BlockStateId) -> Option<BlockPos> {
     let block = state.to_block();
     let half = if TallPlantBlock::handles(block) {
         TallSeagrassLikeProperties::from_state_id(state).half
+    } else if block == &Block::SMALL_DRIPLEAF {
+        SmallDripleafLikeProperties::from_state_id(state).half
     } else if block == &Block::PITCHER_CROP {
         let crop = PitcherCropLikeProperties::from_state_id(state);
         if crop.age < 3 {
@@ -82,6 +91,24 @@ impl VerticalPlacement {
                 return None;
             }
             halves.map(|half| TallSeagrassLikeProperties { half }.to_state_id(block))
+        } else if block == &Block::SMALL_DRIPLEAF {
+            if !SmallDripleafBlock::supports(support.to_block(), waterlogged(previous)) {
+                return None;
+            }
+            let properties = SmallDripleafLikeProperties::from_state_id(desired);
+            [
+                SmallDripleafLikeProperties {
+                    half: DoubleBlockHalf::Lower,
+                    ..properties
+                }
+                .to_state_id(block),
+                SmallDripleafLikeProperties {
+                    half: DoubleBlockHalf::Upper,
+                    waterlogged: waterlogged(upper),
+                    ..properties
+                }
+                .to_state_id(block),
+            ]
         } else {
             if !block.has_tag(&tag::Block::MINECRAFT_DOORS)
                 || !support.to_state().is_side_solid(BlockDirection::Up)

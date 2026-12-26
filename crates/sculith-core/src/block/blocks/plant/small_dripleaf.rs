@@ -1,8 +1,8 @@
 use crate::block::blocks::plant::PlantBlockBase;
 use crate::block::blocks::plant::big_dripleaf::{BigDripleafBlock, is_water_source};
 use crate::block::{
-    BlockBehaviour, BonemealArgs, BrokenArgs, CanPlaceAtArgs, GetStateForNeighborUpdateArgs,
-    OnPlaceArgs, PlacedArgs,
+    BlockBehaviour, BonemealArgs, CanPlaceAtArgs, GetStateForNeighborUpdateArgs, OnPlaceArgs,
+    PlacedArgs,
 };
 use rand::RngExt;
 use sculith_data::BlockStateId;
@@ -19,6 +19,11 @@ use sculith_world::world::{BlockAccessor, BlockFlags};
 pub struct SmallDripleafBlock;
 
 impl SmallDripleafBlock {
+    pub(crate) fn supports(substrate: &Block, wet: bool) -> bool {
+        substrate.has_tag(&tag::Block::MINECRAFT_SUPPORTS_SMALL_DRIPLEAF)
+            || (wet && substrate.has_tag(&tag::Block::MINECRAFT_SUPPORTS_VEGETATION))
+    }
+
     fn pair(args: BonemealArgs<'_>) -> Option<(BlockPos, [BlockStateId; 2])> {
         let clicked = SmallDripleafLikeProperties::from_state_id(args.state_id);
         let bottom = match clicked.half {
@@ -161,27 +166,6 @@ impl BlockBehaviour for SmallDripleafBlock {
         );
     }
 
-    fn broken(&self, args: BrokenArgs<'_>) {
-        let props = SmallDripleafLikeProperties::from_state_id(args.state.id);
-        let other_block_pos = match props.half {
-            DoubleBlockHalf::Upper => args.position.down(),
-            DoubleBlockHalf::Lower => args.position.up(),
-        };
-        let (other_block, other_state_id) = args.world.get_block_and_state_id(&other_block_pos);
-        if other_block == &Block::SMALL_DRIPLEAF {
-            let other_props = SmallDripleafLikeProperties::from_state_id(other_state_id);
-            if other_props.half != props.half {
-                args.world.break_block(
-                    &other_block_pos,
-                    None,
-                    BlockFlags::SKIP_DROPS
-                        | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK
-                        | BlockFlags::NOTIFY_ALL,
-                );
-            }
-        }
-    }
-
     fn is_valid_bonemeal_target(&self, args: BonemealArgs<'_>) -> bool {
         Self::pair(args).is_some()
     }
@@ -202,12 +186,10 @@ impl BlockBehaviour for SmallDripleafBlock {
 
 impl PlantBlockBase for SmallDripleafBlock {
     fn can_plant_on_top(&self, block_accessor: &dyn BlockAccessor, pos: &BlockPos) -> bool {
-        let support_block = block_accessor.get_block(pos);
-        if support_block.has_tag(&tag::Block::MINECRAFT_SUPPORTS_SMALL_DRIPLEAF) {
-            return true;
-        }
-        is_water_source(block_accessor, &pos.up())
-            && support_block.has_tag(&tag::Block::MINECRAFT_SUPPORTS_VEGETATION)
+        Self::supports(
+            block_accessor.get_block(pos),
+            is_water_source(block_accessor, &pos.up()),
+        )
     }
 }
 

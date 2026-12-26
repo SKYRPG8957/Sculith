@@ -6853,7 +6853,7 @@ impl World {
                     partner = Some(BreakPartner::Vertical(BlockChange {
                         position: other,
                         expected: other_state,
-                        replacement: BlockStateId::AIR,
+                        replacement: Self::replacement_after_break(other_state),
                         access: self.item_build_access(player, other)?,
                     }));
                 }
