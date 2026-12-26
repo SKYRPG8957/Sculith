@@ -689,8 +689,10 @@ impl PluginManager {
             // Initialize the plugin
             match instance.on_load(context.clone()).await {
                 Ok(()) => {
-                    // Update plugin state to loaded
+                    // Keep the same lock order as the load reservation. Once the
+                    // instance is visible, unloading may immediately remove it.
                     {
+                        let mut states = self_ref_clone.plugin_states.write().await;
                         let mut plugins = self_ref_clone
                             .plugins
                             .write()
@@ -700,13 +702,9 @@ impl PluginManager {
                         {
                             plugin.instance = Some(instance);
                             plugin.is_active = true;
+                            states.insert(plugin_name.clone(), PluginState::Loaded);
                         }
                     }
-                    self_ref_clone
-                        .plugin_states
-                        .write()
-                        .await
-                        .insert(plugin_name.clone(), PluginState::Loaded);
                     state_notify.notify_waiters();
 
                     info!("Loaded {} ({})", metadata.name, metadata.version);
@@ -1216,6 +1214,8 @@ impl PluginManager {
     /// Wait for a plugin to finish loading
     pub async fn wait_for_plugin(&self, plugin_name: &str) -> Result<(), ManagerError> {
         loop {
+            // notify_waiters retains no permit for a future created after we read the state.
+            let changed = self.state_notify.notified();
             let state = self.plugin_states.read().await.get(plugin_name).cloned();
             if let Some(state) = state {
                 match state {
@@ -1226,8 +1226,7 @@ impl PluginManager {
                         ));
                     }
                     PluginState::Loading => {
-                        // Wait for state change notification
-                        self.state_notify.notified().await;
+                        changed.await;
                         continue;
                     }
                 }
@@ -1426,8 +1425,12 @@ impl PluginManager {
 
     /// Wait for all plugins to finish loading
     pub async fn wait_for_all_plugins(&self) {
-        while !self.all_plugins_loaded().await {
-            self.state_notify.notified().await;
+        loop {
+            let changed = self.state_notify.notified();
+            if self.all_plugins_loaded().await {
+                return;
+            }
+            changed.await;
         }
     }
 
@@ -2128,6 +2131,42 @@ mod tests {
         plugins.state.load_fails.store(false, Relaxed);
         plugins.load("example.fake").await?;
         assert!(manager.is_plugin_active("example"));
+        plugins.server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn completion_wakes_single_and_global_waiters_on_retry()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let plugins = Arc::new(FakePlugins::new(true).await?);
+        let manager = &plugins.server.plugin_manager;
+        for fail in [true, false] {
+            plugins.state.load_fails.store(fail, Relaxed);
+            let gate = plugins.state.gate.lock().await;
+            let task_plugins = Arc::clone(&plugins);
+            let loading = tokio::spawn(async move { task_plugins.load("example.fake").await });
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while !manager.has_handlers::<ServerCommandEvent>() {
+                    tokio::task::yield_now().await;
+                }
+                assert_eq!(
+                    manager.get_plugin_state("example").await,
+                    Some(PluginState::Loading)
+                );
+                let (one, (), ()) = tokio::join!(
+                    manager.wait_for_plugin("example"),
+                    manager.wait_for_all_plugins(),
+                    async { drop(gate) },
+                );
+                assert_eq!(one.is_err(), fail);
+                assert_eq!(loading.await?.is_err(), fail);
+                assert_eq!(manager.is_plugin_active("example"), !fail);
+                Ok::<_, Box<dyn std::error::Error>>(())
+            })
+            .await??;
+        }
+        manager.unload_plugin("example").await?;
+        assert!(manager.get_plugin_state("example").await.is_none());
         plugins.server.shutdown().await;
         Ok(())
     }
