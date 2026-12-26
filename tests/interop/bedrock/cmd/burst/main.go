@@ -77,7 +77,7 @@ type playerResult struct {
 	Error                        string
 	Pigs, Sent                   int
 	Chunks, UniqueChunks         int
-	MissingInitialChunks         int
+	InitialTerrain               initialTerrainSample
 	ChunkRadius                  int
 	PackBytes                    int
 	PackDigest                   string
@@ -125,24 +125,6 @@ type run struct {
 }
 
 func ms(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
-
-// At view distance 16, Sculith publishes a circle of radius 256 blocks
-// around the spawn chunk centre. Entity watches include additional columns.
-func missingInitialTerrain(seen map[protocol.ChunkPos]struct{}, spawn protocol.ChunkPos) int {
-	const radius = int32(16)
-	missing := 0
-	for dx := -radius; dx <= radius; dx++ {
-		for dz := -radius; dz <= radius; dz++ {
-			if dx*dx+dz*dz > radius*radius {
-				continue
-			}
-			if _, ok := seen[protocol.ChunkPos{spawn[0] + dx, spawn[1] + dz}]; !ok {
-				missing++
-			}
-		}
-	}
-	return missing
-}
 
 func (r *run) client(i int) {
 	result := &r.results[i]
@@ -230,7 +212,7 @@ func (r *run) client(i int) {
 		echo, motion, blocks, peerReceive  []float64
 		fixes                              int
 		deaths, pigs, chunks, uniqueChunks int
-		missingInitialChunks               int
+		initialTerrain                     initialTerrainSample
 		lodAdds, lodPeak, lodInvalid       int
 		lodScales                          [3]bool
 		rpg, err                           string
@@ -248,17 +230,17 @@ func (r *run) client(i int) {
 			initial <- origin
 		}
 		rosterAdds := 0
-		terrain := make(map[protocol.ChunkPos]struct{})
+		terrain := initialTerrain{seen: make(map[protocol.ChunkPos]uint8)}
 		lod := make(map[uint64]float32)
 		var prev, prevInput, lastSeen time.Time
 		seen := [3]bool{}
 		defer func() {
-			s.uniqueChunks = len(terrain)
+			s.uniqueChunks = len(terrain.seen)
 			spawn := protocol.ChunkPos{
 				int32(math.Floor(float64(origin[0]))) >> 4,
 				int32(math.Floor(float64(origin[2]))) >> 4,
 			}
-			s.missingInitialChunks = missingInitialTerrain(terrain, spawn)
+			s.initialTerrain = terrain.coverage(i, spawn)
 			if active.Load() {
 				if prev.IsZero() {
 					prev = r.playStart
@@ -376,9 +358,11 @@ func (r *run) client(i int) {
 				if v.EntityType == "minecraft:pig" || v.EntityType == "pig" {
 					s.pigs++
 				}
+			case *packet.NetworkChunkPublisherUpdate:
+				terrain.publisher(v, active.Load())
 			case *packet.LevelChunk:
 				s.chunks++
-				terrain[v.Position] = struct{}{}
+				terrain.receive(v.Position, active.Load())
 			case *packet.ActorEvent:
 				if v.EntityRuntimeID == g.EntityRuntimeID && (v.EventType == packet.ActorEventDeath || v.EventType == packet.ActorEventInstantDeath) {
 					s.deaths++
@@ -508,7 +492,7 @@ wait:
 	result.LODAdds, result.LODPeak, result.LODInvalid = s.lodAdds, s.lodPeak, s.lodInvalid
 	result.Chunks = s.chunks
 	result.UniqueChunks = s.uniqueChunks
-	result.MissingInitialChunks = s.missingInitialChunks
+	result.InitialTerrain = s.initialTerrain
 	result.Deaths = s.deaths
 	result.RPG = s.rpg
 	result.HealMS = s.healMS
@@ -821,7 +805,6 @@ func main() {
 	packCopies := map[string]int{}
 	var packBytes int64
 	var lodViewers, lodFull, lodPeak, lodInvalid, lodAdds int
-	var receivedInitialView, worstMissingInitialChunks int
 	var scaleViewers [3]int
 	var worst motionGap
 	var worstViewer int
@@ -845,12 +828,6 @@ func main() {
 		maxChunks = max(maxChunks, p.Chunks)
 		if p.ChunkRadius == 16 {
 			fullView++
-		}
-		if p.Survived && p.ChunkRadius == 16 {
-			worstMissingInitialChunks = max(worstMissingInitialChunks, p.MissingInitialChunks)
-			if p.MissingInitialChunks == 0 {
-				receivedInitialView++
-			}
 		}
 		if p.OrderedPeer {
 			ordered++
@@ -951,11 +928,7 @@ func main() {
 	report["clients_granted_radius_16"] = fullView
 	report["minimum_input_rate_percent"] = 100 * float64(minInputs) / (r.play.Seconds() * 20)
 	report["level_chunk_messages_read"] = map[string]int{"total": chunks, "distinct_positions_summed_across_viewers": uniqueChunks, "repeated_positions": chunks - uniqueChunks, "minimum_per_viewer": minChunks, "maximum_per_viewer": maxChunks}
-	report["initial_terrain_coverage"] = map[string]int{
-		"viewers_receiving_every_position": receivedInitialView,
-		"maximum_missing_positions":        worstMissingInitialChunks,
-		"expected_positions_per_viewer":    missingInitialTerrain(nil, protocol.ChunkPos{}),
-	}
+	addInitialTerrainCoverage(report, r.results)
 	if len(inputCoverage) > 0 {
 		sort.Float64s(inputCoverage)
 		report["minimum_matched_peer_inputs_percent"] = inputCoverage[0]

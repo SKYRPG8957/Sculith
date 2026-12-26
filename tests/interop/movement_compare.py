@@ -1,6 +1,7 @@
 """Compare Bedrock movement on Sculith and the Dragonfly version pinned by the Go probes."""
 
 import argparse
+from contextlib import suppress
 import hashlib
 import json
 import math
@@ -21,6 +22,7 @@ from world_ticks import WorldTick, measure, read_world, timing_breakdown
 ROOT = Path(__file__).resolve().parent
 DURATION = 60
 EDGE = 3
+TRIAL_ERRORS = (ValueError, OSError, KeyError, RuntimeError, subprocess.TimeoutExpired)
 
 
 def instrument(original):
@@ -118,29 +120,39 @@ def profile(kind, log, path):
     return read_world(path, worlds.pop())
 
 
-def client_metrics(data, players=100):
-    """Reject incomplete comparisons even if average input and chunk counts look good."""
+def client_failures(data, players):
+    """Keep the original first failure for scoring and all available reasons for diagnostics."""
     for key in ("players", "spawned", "survived", "clients_granted_radius_16",
                 "viewers_with_matched_peer", "known_peer_before_actor_spawn"):
         if data[key] != players:
-            raise ValueError(f"incomplete {key}: {data[key]}")
+            yield f"incomplete {key}: {data[key]}"
     if (data["bedrock_protocol"] != 2225 or not data["movement_only"] or data["client_errors"]
             or data["duration_s"] != DURATION + 2 * EDGE or data["join_interval_ms"] != 100):
-        raise ValueError("unexpected movement workload or client errors")
+        yield "unexpected movement workload or client errors"
     coverage = data["initial_terrain_coverage"]
     if (coverage["viewers_receiving_every_position"] != players or coverage["maximum_missing_positions"]
             or coverage["expected_positions_per_viewer"] != 797):
-        raise ValueError("incomplete initial terrain at radius 16")
+        yield "incomplete initial terrain at radius 16"
     for key in ("minimum_input_rate_percent", "minimum_matched_peer_inputs_percent"):
         if not 95 <= data[key] <= 101:
-            raise ValueError(f"insufficient or inconsistent {key}: {data[key]}")
+            yield f"insufficient or inconsistent {key}: {data[key]}"
     if data["minimum_peer_motion_changes"] < 2:
-        raise ValueError("missing peer motion intervals")
+        yield "missing peer motion intervals"
     motion = data["peer_input_to_visible_motion"]
     arrivals = data["intervals_between_received_peer_changes_ms"]
     for series in (motion, arrivals):
         if series["samples"] < 100 or not math.isfinite(series["p95_ms"]) or series["p95_ms"] < 0:
-            raise ValueError("invalid peer motion sample")
+            yield "invalid peer motion sample"
+
+
+def client_metrics(data, players=100):
+    """Reject incomplete comparisons even if average input and chunk counts look good."""
+    failure = next(client_failures(data, players), None)
+    if failure is not None:
+        raise ValueError(failure)
+    coverage = data["initial_terrain_coverage"]
+    motion = data["peer_input_to_visible_motion"]
+    arrivals = data["intervals_between_received_peer_changes_ms"]
     return {
         "players": players,
         "min_peer_updates": data["minimum_peer_motion_changes"],
@@ -227,12 +239,50 @@ def run_client(cmd, root, out, server, samples):
         return client
 
 
+def measurement_start(trace):
+    # Keep three seconds of identical active play before and after the measured interval.
+    start, = (int(line.split()[1]) for line in trace.read_text().splitlines() if line.startswith("PLAY "))
+    return start + EDGE * 1_000_000_000
+
+
+def host_windows(samples, start):
+    return {role: host_window(points, start, DURATION) if start is not None else None
+            for role, points in samples.items()}
+
+
+def invalid_diagnostic(name, players, reason, output, samples):
+    # A partial probe may leave either file missing. Never substitute the full process lifetime.
+    try:
+        start = measurement_start(output.with_suffix(".client.log"))
+    except (OSError, ValueError, IndexError):
+        start = None
+    failures = []
+    try:
+        failures.extend(client_failures(json.loads(output.read_bytes()), players))
+    except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
+        failures.append(f"client metrics unavailable: {exc}")
+    diagnostic = {"name": name, "players": players, "reason": str(reason), "client_failures": failures,
+                  "start_unix_ns": start, "duration_s": DURATION, "host": host_windows(samples, start)}
+    print("MOVEMENT_DIAGNOSTIC", json.dumps(diagnostic, separators=(",", ":")), flush=True)
+
+
 def run(kind, binary, client, directory, name, players=100, host_metrics=False):
     samples = {"server": [], "client": []} if host_metrics else None
-    log = directory / f"{name}.server.log"
     output = directory / f"{name}.json"
-    ticks = directory / f"{name}.ticks.tsv"
-    trace = directory / f"{name}.client.log"
+    try:
+        return run_trial(kind, binary, client, name, players, output, samples)
+    except TRIAL_ERRORS as exc:
+        if samples is not None:
+            # Even a broken diagnostic stream must not replace the trial's original error.
+            with suppress(*TRIAL_ERRORS, ArithmeticError, TypeError, IndexError):
+                invalid_diagnostic(name, players, exc, output, samples)
+        raise
+
+
+def run_trial(kind, binary, client, name, players, output, samples):
+    log = output.with_suffix(".server.log")
+    ticks = output.with_suffix(".ticks.tsv")
+    trace = output.with_suffix(".client.log")
     port = free_port()
     with tempfile.TemporaryDirectory(prefix="sculith-movement-") as tmp:
         root = Path(tmp)
@@ -269,15 +319,13 @@ def run(kind, binary, client, directory, name, players=100, host_metrics=False):
     if status.returncode:
         raise ValueError(f"movement client exit {status.returncode}")
     metrics = client_metrics(data, players)
-    start, = (int(line.split()[1]) for line in trace.read_text().splitlines() if line.startswith("PLAY "))
-    # Keep three seconds of identical active play before and after the measured interval.
+    start = measurement_start(trace)
     records = profile(kind, log, ticks)
-    row = measure(records, start + EDGE * 1_000_000_000, DURATION, players)
+    row = measure(records, start, DURATION, players)
     row["timing"] = timing_breakdown(records, row)
     row.update(name=name, **metrics)
     if samples is not None:
-        row["host"] = {role: host_window(points, row["start_unix_ns"], DURATION)
-                       for role, points in samples.items()}
+        row["host"] = host_windows(samples, row["start_unix_ns"])
     print("MOVEMENT_RESULT", json.dumps(row, separators=(",", ":")), flush=True)
     return row
 
@@ -328,7 +376,7 @@ def main():
                                f"{row['completion_tps']:.6f} | {row['worst_100_p95_ms']:.6f} | "
                                f"{row['peer_input_p95_ms']:.3f} | {row['receipt_interval_p95_ms']:.3f} | "
                                f"{row['corrections']} |")
-            except (ValueError, OSError, KeyError, RuntimeError, subprocess.TimeoutExpired) as exc:
+            except TRIAL_ERRORS as exc:
                 failed.append(name)
                 append_summary(f"| {name} | Invalid | — | — | — | — | — |")
                 print("MOVEMENT_INVALID", name, str(exc), flush=True)

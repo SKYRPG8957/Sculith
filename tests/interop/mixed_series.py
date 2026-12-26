@@ -2,6 +2,7 @@
 
 import argparse
 import hashlib
+from itertools import pairwise
 import json
 import os
 from pathlib import Path
@@ -102,6 +103,30 @@ def validate(path, kind, hold, hashes, protocols=(777,)):
 
 def emit(label, row):
     print(label, json.dumps(row, separators=(",", ":"), allow_nan=False), flush=True)
+
+
+def cleanup_transition(ticks, wave):
+    """Time the population change separately from waiting for the console reply."""
+    cleanup = wave.get("cleanup")
+    if not cleanup or "wait_ms" not in cleanup:
+        return None
+    start = cleanup["start_unix_ns"]
+    end = start + round(cleanup["wait_ms"] * 1_000_000)
+    result = {"command_round_trip_ms": cleanup["wait_ms"]}
+    # The command can run between ticks. Its effect may first be sampled
+    # after the reply. Never attribute an unrelated, later drop to it.
+    for before, after in pairwise(ticks):
+        if (before.end_ns <= end and after.start_ns >= start
+                and after.number == before.number + 1
+                and before.entities - after.entities == wave["live_arrow_count"]):
+            result.update(
+                before_tick=before.number, after_tick=after.number,
+                entities_before=before.entities, entities_after=after.entities,
+                between_ticks_ms=(after.start_ns - before.end_ns) / 1e6,
+                completion_gap_ms=(after.end_ns - before.end_ns) / 1e6,
+            )
+            break
+    return result
 
 
 def cleanup_detail(path, wave):
@@ -257,6 +282,8 @@ def main():
             for phase, metrics in phases.items():
                 row = result_row(name, record, phase, metrics)
                 row["timing"] = details[phase]
+                if phase == "play":
+                    row["cleanup"] = cleanup_transition(profile, wave)
                 emit("MIXED_RESULT", row)
                 with rows.open("a") as output:
                     print(json.dumps(row), file=output)

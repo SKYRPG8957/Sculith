@@ -93,7 +93,7 @@ class MovementComparison(TestCase):
             return server
 
         ticks = [WorldTick(i, i * 50_000_000 - 1, i * 50_000_000, 25, 0, False) for i in range(1321)]
-        with (TemporaryDirectory() as folder, redirect_stdout(io.StringIO()),
+        with (TemporaryDirectory() as folder, redirect_stdout(io.StringIO()) as log,
               patch("movement_compare.free_port", return_value=1), patch("movement_compare.settings"),
               patch("movement_compare.wait"), patch("movement_compare.stop_server"),
               patch("movement_compare.subprocess.Popen") as popen, patch("movement_compare.run_client", burst),
@@ -104,9 +104,72 @@ class MovementComparison(TestCase):
             self.assertEqual((row["players"], row["first_tick"], row["last_tick"]), (25, 60, 1259))
             self.assertEqual(row["host"]["server"]["mean_cpu_cores"], 2)
             self.assertEqual(row["host"]["client"]["peak_rss_mib_through_window"], 63)
+            self.assertNotIn("MOVEMENT_DIAGNOSTIC", log.getvalue())
             ticks[500] = WorldTick(500, 0, 500 * 50_000_000, 24, 0, False)
             with self.assertRaisesRegex(ValueError, "player count changed"):
                 run("sculith", "fake", "burst", Path(folder), "partial", 25, True)
+            diagnostic = json.loads(log.getvalue().split("MOVEMENT_DIAGNOSTIC ")[1])
+            self.assertEqual(diagnostic["host"], row["host"])
+            self.assertEqual(diagnostic["client_failures"], [])
+            with (patch("movement_compare.host_window", side_effect=OSError("counters unavailable")),
+                  self.assertRaisesRegex(ValueError, "player count changed")):
+                run("sculith", "fake", "burst", Path(folder), "no-counters", 25, True)
+
+    def test_invalid_clients_only_emit_diagnostics_when_requested(self):
+        def burst(cmd, _root, out, _server, samples):
+            if samples is not None:
+                for t in (0, 3, 63, 66):
+                    samples["server"].append((t * 10**9, t * 10**9, t * 2, t))
+            out.write("PLAY 0\n")
+            if "dragonfly" in cmd[-1].name:
+                out.write("PLAY 1\n")
+                raise TimeoutExpired(["burst"], 185)
+            data = dict(run_data(), minimum_input_rate_percent=87)
+            data["initial_terrain_coverage"]["viewers_receiving_every_position"] = 98
+            cmd[-1].write_text(json.dumps(data))
+            return Mock(returncode=0)
+
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled), TemporaryDirectory() as folder:
+                root = Path(folder)
+                binary = root / "binary"
+                binary.write_bytes(b"test")
+                args = ["movement_compare", "--server", str(binary), "--client", str(binary),
+                        "--output", str(root / "out")]
+                if enabled:
+                    args.append("--host-metrics")
+                with (patch("sys.argv", args), redirect_stdout(io.StringIO()) as log,
+                      patch("movement_compare.append_summary"), patch("movement_compare.dragonfly", return_value=binary),
+                      patch("movement_compare.free_port", return_value=1), patch("movement_compare.settings"),
+                      patch("movement_compare.wait"), patch("movement_compare.stop_server"),
+                      patch("movement_compare.subprocess.Popen") as popen, patch("movement_compare.run_client", burst),
+                      patch("movement_compare.profile") as profile, patch("movement_compare.compare_pair") as compare):
+                    popen.return_value.__enter__.return_value.returncode = 0
+                    with self.assertRaisesRegex(SystemExit, "incomplete comparisons"):
+                        main()
+                    profile.assert_not_called()
+                    compare.assert_not_called()
+                text = log.getvalue()
+                self.assertNotIn("MOVEMENT_RESULT", text)
+                self.assertIn("MOVEMENT_INVALID 01-sculith incomplete initial terrain at radius 16", text)
+                self.assertIn("MOVEMENT_INVALID 01-dragonfly Command", text)
+                self.assertEqual(json.loads(text.split("MOVEMENT_SERIES ")[1]), series_result([], 3))
+                rows = [json.loads(s.split(" ", 1)[1]) for s in text.splitlines()
+                        if s.startswith("MOVEMENT_DIAGNOSTIC ")]
+                if not enabled:
+                    self.assertEqual(rows, [])
+                    continue
+                invalid, timeout = rows
+                self.assertEqual((invalid["name"], invalid["start_unix_ns"], invalid["duration_s"]),
+                                 ("01-sculith", 3 * 10**9, 60))
+                self.assertEqual(invalid["host"]["server"]["mean_cpu_cores"], 2)
+                self.assertEqual(invalid["host"]["server"]["peak_rss_mib_through_window"], 63)
+                self.assertIsNone(invalid["host"]["client"])
+                self.assertEqual(invalid["client_failures"], ["incomplete initial terrain at radius 16",
+                                 "insufficient or inconsistent minimum_input_rate_percent: 87"])
+                self.assertIsNone(timeout["start_unix_ns"])
+                self.assertEqual(timeout["host"], {"server": None, "client": None})
+                self.assertIn("client metrics unavailable", timeout["client_failures"][0])
 
     def test_linux_counters_and_missing_or_misaligned_boundaries(self):
         points = []

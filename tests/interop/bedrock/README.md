@@ -361,6 +361,13 @@ The detailed traces stay in `diagnostic.*.tsv`. A missing trace or a clock
 mismatch produces `MIXED_PROFILE_INVALID`. Neither result changes the
 27 trials or their release scores.
 
+For the full play interval, `MIXED_RESULT.cleanup.command_round_trip_ms`
+measures the time from submitting the arrow removal command to observing
+its console reply. When consecutive ticks show the matching drop in entity
+count, `between_ticks_ms` covers the time from the earlier tick's end to the
+next start. `completion_gap_ms` also includes that next tick. These values
+include scheduling delays. They cannot isolate command execution time.
+
 Pass `--java-protocol 778` or `--java-protocol 777 778` to `mixed_series.py` to
 run every profile with the same selection. The Rust workflow exposes this as
 `java_clients`. The first version gets the extra viewer in a 13/12 split.
@@ -458,6 +465,14 @@ the sample nearest its end. `boundary_error_ms` is the larger of the two
 timing errors. A missing sample or a boundary error over 500 ms leaves
 that process's measurements null. `MIXED_RESULT` reports CPU over the full
 play phase and peak resident memory through the workload markers.
+
+With `--host-metrics`, a rejected trial also emits `MOVEMENT_DIAGNOSTIC`
+with the original error, available client failures and the same resource
+window. It never counts towards a valid pair. For missing initial terrain,
+open the trial's client JSON and inspect `initial_terrain_missing_samples`.
+It lists up to eight affected viewers and eight missing positions per viewer.
+The counts before play and the first publisher change follow packet reads on
+the test client. A later receipt still counts towards full coverage.
 
 The driver builds [Dragonfly](https://github.com/df-mc/dragonfly/tree/0f9a3a5736267db60bf46e92d408f81be1de9a64)
 at the version in `go.mod`. A temporary copy records times inside

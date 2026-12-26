@@ -13,10 +13,25 @@ from unittest.mock import patch
 
 from benchmark_summary import mixed_row
 from mixed_profile import COLUMNS, diagnostic_outputs, read_detail, summarize
-from mixed_series import command, failure_detail, main, schedule, validate, world_hash
+from mixed_series import cleanup_transition, command, failure_detail, main, schedule, validate, world_hash
+from world_ticks import WorldTick
 
 
 class MixedSeriesTests(unittest.TestCase):
+    def test_cleanup_includes_the_first_tick_after_the_reply(self):
+        wave = {"live_arrow_count": 2048,
+                "cleanup": {"start_unix_ns": 45_000_000, "wait_ms": 80.0}}
+        before = WorldTick(18, 0, 10_000_000, 100, 2051, False)
+        after = WorldTick(19, 130_000_000, 137_000_000, 100, 3, False)
+        self.assertEqual(cleanup_transition([before, after], wave), {
+            "command_round_trip_ms": 80.0, "before_tick": 18, "after_tick": 19,
+            "entities_before": 2051, "entities_after": 3,
+            "between_ticks_ms": 120.0, "completion_gap_ms": 127.0,
+        })
+        unrelated = WorldTick(18, 111_000_000, 126_000_000, 100, 2051, False)
+        self.assertEqual(cleanup_transition([unrelated, after], wave), {"command_round_trip_ms": 80.0})
+        self.assertIsNone(cleanup_transition([before, after], {}))
+
     def test_summary_preserves_a_missed_deadline_hidden_by_rounding(self):
         row = dict(name="hold-01-base", phase="play", passed=False, tps=19.999999999,
                    tick_delta_ns=1, p95_ms=40, spawn_ms=89.5)
