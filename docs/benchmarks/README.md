@@ -2,7 +2,7 @@
 
 [한국어](../performance.ko.md) · [Test procedure](../release-checks.ko.md)
 
-## Candidate checks on 21 December 2026 (UTC)
+## Candidate checks in December 2026
 
 Each run used 75 Bedrock and 25 Java protocol clients with up to 2,048 arrows. A trial had to reach 20 TPS and keep the worst rolling 100-tick P95 at or below 50 ms. Sustained trials had to pass both the full run and the 60-second hold.
 
@@ -10,6 +10,15 @@ Each run used 75 Bedrock and 25 Java protocol clients with up to 2,048 arrows. A
 | --- | ---: | ---: | ---: | ---: |
 | [`eb80dd0cb`](https://github.com/SKYRPG8957/Sculith/actions/runs/50780511931/job/156705438479) | 8/27 | 1/9 | 13/36 | 36/36 |
 | [`a86ae8d4e`](https://github.com/SKYRPG8957/Sculith/actions/runs/50828741883/job/156870152593) | 9/27 | 0/9 | 15/36 | 36/36 |
+| [`f4b158491`](https://github.com/SKYRPG8957/Sculith/actions/runs/51928346208/job/160551445651) | 12/27 | 1/9 | 20/36 | 36/36 |
+
+[0.2.5](https://github.com/SKYRPG8957/Sculith/releases/tag/v0.2.5) build `f4b158491` peaked at 27.66 ms for the worst rolling P95.
+In 16 intervals the completion span exceeded the 20 TPS budget by up to 4.143 ms.
+The spawn tick itself exceeded 50 ms in 22 of 27 trials. An individual stall can fall outside the rolling P95.
+
+Across three valid 100-player Bedrock movement pairs, median input-to-peer P95 was 21.34 ms on Sculith and
+49.61 ms on Dragonfly. Median worst rolling tick P95 was 11.28 ms and 3.73 ms respectively.
+Median receipt-interval P95 was 58.93 ms and 55.20 ms. The results did not establish a repeatable lead.
 
 The [`a86ae8d4e` candidate job](https://github.com/SKYRPG8957/Sculith/actions/runs/50828741883/job/156870152593) failed steps 11 and 15. The mixed load missed the repeated tick targets. In a separate Rust plugin tracking test with Java 777, Bedrock 2225 timed out while connecting (`dial: context deadline exceeded`). The 2259 test passed. The timeout cause remains unknown. These protocol clients cannot verify game rendering or FPS.
 

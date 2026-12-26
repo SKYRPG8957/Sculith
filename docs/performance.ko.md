@@ -2,7 +2,7 @@
 
 [English](benchmarks/README.md) · [검수 절차](release-checks.ko.md)
 
-## 2026년 12월 21일 UTC 후보 검수
+## 2026년 12월 후보 검수
 
 Bedrock 75명과 Java 25명이 한 월드에서 움직이는 동안 화살을 2,048개까지 늘렸다. 회차 통과 기준은 20 TPS 이상, 연속 100틱의 최악 P95 50ms 이하다. 유지 시험은 전체 112초와 그중 화살 2,048개를 유지한 60초가 모두 통과해야 한다.
 
@@ -10,6 +10,15 @@ Bedrock 75명과 Java 25명이 한 월드에서 움직이는 동안 화살을 2,
 | --- | ---: | ---: | ---: | ---: |
 | [`eb80dd0cb`](https://github.com/SKYRPG8957/Sculith/actions/runs/50780511931/job/156705438479) | 8/27 | 1/9 | 13/36 | 36/36 |
 | [`a86ae8d4e`](https://github.com/SKYRPG8957/Sculith/actions/runs/50828741883/job/156870152593) | 9/27 | 0/9 | 15/36 | 36/36 |
+| [`f4b158491`](https://github.com/SKYRPG8957/Sculith/actions/runs/51928346208/job/160551445651) | 12/27 | 1/9 | 20/36 | 36/36 |
+
+[0.2.5](https://github.com/SKYRPG8957/Sculith/releases/tag/v0.2.5) 빌드 `f4b158491`에서 가장 높은 P95는 27.66ms였다.
+16개 구간에서 틱 완료에 걸린 시간이 20 TPS 기준을 최대 4.143ms 초과했다.
+화살 소환 틱은 27회 중 22회가 50ms를 넘었다. 이 한 틱의 지연은 100틱 P95에 드러나지 않을 수 있다.
+
+같은 빌드로 Bedrock 100명 이동 시험을 세 번씩 진행했다. 입력부터 다른 클라이언트가 이동을 받기까지의
+P95 중앙값은 Sculith 21.34ms, Dragonfly 49.61ms였다. 최악 연속 100틱 P95 중앙값은 각각
+11.28ms와 3.73ms, 이동 수신 간격 P95 중앙값은 58.93ms와 55.20ms였다. 종합 우세 조건은 충족하지 못했다.
 
 [`a86ae8d4e` 후보 검수](https://github.com/SKYRPG8957/Sculith/actions/runs/50828741883/job/156870152593)에서 11단계와 15단계가 실패했다. 100명 혼합 시험에서는 36개 구간 중 21개가 20 TPS에 못 미쳤다. 별도 Rust 플러그인 추적 검사에서는 Java 777과 함께 접속한 Bedrock 2225가 연결 시간 초과(`dial: context deadline exceeded`)로 중단됐다. 같은 검사를 2259에서는 통과했다. 시간 초과의 원인은 확인되지 않았다.
 
