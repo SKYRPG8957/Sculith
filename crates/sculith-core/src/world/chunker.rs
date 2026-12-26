@@ -452,21 +452,24 @@ pub fn update_position(player: &Arc<Player>) {
     drop(registered);
 
     let new_chunk_center = new_cylindrical.center;
-    let publisher_queued = match player.client.as_ref() {
+    let publisher = match player.client.as_ref() {
         ClientPlatform::Java(java_client) => {
             java_client.try_send_packet(&CCenterChunk {
                 chunk_x: new_chunk_center.x.into(),
                 chunk_z: new_chunk_center.y.into(),
             });
-            false
+            None
         }
-        ClientPlatform::Bedrock(client) => queue_bedrock_view(client, new_cylindrical, pos),
+        ClientPlatform::Bedrock(client) => {
+            client.prepare_chunk_publisher(&bedrock_view_packet(new_cylindrical, pos))
+        }
     };
     let java_unloads = {
         let mut sender = player
             .chunk_sender
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let publisher_queued = queue_bedrock_view(publication, publisher);
         let java_unloads = (publication.is_none() && !unloading_chunks.is_empty()).then(|| {
             // A previous Java batch or cancellation may finish after the same
             // position has been queued again. Retire it before changing demand.
@@ -572,10 +575,19 @@ fn queue_java_chunk_unloads(player: &Player, world: &World, unloading: &[Vector2
     }
 }
 
-fn queue_bedrock_view(client: &BedrockClient, view: Cylindrical, pos: BlockPos) -> bool {
-    client
-        .serialize_packet(&bedrock_view_packet(view, pos))
-        .is_ok_and(|data| client.try_enqueue_packet_data(data))
+// A callback can publish another view before this update resumes. Check the
+// revision again under the sender lock shared with terrain and world changes.
+fn queue_bedrock_view(
+    publication: Option<(&BedrockClient, u64)>,
+    publisher: Option<(crate::net::bedrock::TranslatedPacket, bool)>,
+) -> bool {
+    publication
+        .zip(publisher)
+        .is_some_and(|((client, revision), (packet, published))| {
+            client.chunk_view_revision() == revision
+                && client.queue_play_translation(packet)
+                && published
+        })
 }
 
 fn bedrock_view_packet(view: Cylindrical, pos: BlockPos) -> CNetworkChunkPublisherUpdate {

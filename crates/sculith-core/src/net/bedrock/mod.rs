@@ -29,6 +29,7 @@ use sculith_protocol::{
             client_cache_miss_response::{CClientCacheMissResponse, MissingBlobData},
             disconnect::CDisconnect,
             modal_form_request::CModalFormRequest,
+            network_chunk_publisher_update::CNetworkChunkPublisherUpdate,
         },
         network_stack_latency::NetworkStackLatency,
         packet_decoder::BedrockBatchDecoder,
@@ -2011,6 +2012,35 @@ impl BedrockClient {
         }
         let translated = self.translate_outgoing_async(packet_data, true).await;
         self.queue_play_translation(translated)
+    }
+
+    /// Run packet callbacks before taking the sender lock. Even a cancelled
+    /// publisher can carry extras which must still be queued in order.
+    pub(crate) fn prepare_chunk_publisher(
+        &self,
+        view: &CNetworkChunkPublisherUpdate,
+    ) -> Option<(TranslatedPacket, bool)> {
+        if self.is_closed() {
+            return None;
+        }
+        let packet = self.serialize_packet(view).ok()?;
+        let translated = self.translate_outgoing(packet, true);
+        let published = translated.0.is_some()
+            || if self.is_current_protocol() {
+                translated.1.iter().any(|frame| {
+                    let mut data = frame.as_ref();
+                    VarUInt::read(&mut data)
+                        .is_ok_and(|id| id.0 == CNetworkChunkPublisherUpdate::PACKET_ID as u32)
+                        && CNetworkChunkPublisherUpdate::read(&mut data).is_ok_and(|replacement| {
+                            replacement.pos_for_view == view.pos_for_view
+                                && replacement.new_radius == view.new_radius
+                        })
+                })
+            } else {
+                // A translator may emit a different packet ID for the negotiated layout.
+                !translated.1.is_empty()
+            };
+        Some((translated, published))
     }
 
     pub(crate) fn queue_play_translation(&self, (packet_data, extras): TranslatedPacket) -> bool {

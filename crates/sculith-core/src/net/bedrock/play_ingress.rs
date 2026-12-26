@@ -7186,6 +7186,103 @@ pub(super) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelled_and_reentrant_publishers_cannot_claim_the_last_view()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_protocol::bedrock::client::network_chunk_publisher_update::CNetworkChunkPublisherUpdate;
+        use std::sync::{PoisonError, atomic::AtomicUsize};
+
+        struct PublisherHook(AtomicUsize);
+        impl EventHandler<PacketSentEvent> for PublisherHook {
+            fn handle_blocking<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a mut PacketSentEvent,
+            ) -> BoxFuture<'a, ()> {
+                Box::pin(async move {
+                    if event.packet_id != CNetworkChunkPublisherUpdate::PACKET_ID {
+                        return;
+                    }
+                    assert!(event.player.chunk_sender.try_lock().is_ok());
+                    match self.0.fetch_add(1, Relaxed) {
+                        0 => {
+                            event.cancelled = true;
+                            event
+                                .extra_packets
+                                .push((1, bytes::Bytes::from_static(b"only extra")));
+                        }
+                        1 => event.player.request_teleport(
+                            Vector3::new(328.5, 100.0, -71.5),
+                            0.0,
+                            0.0,
+                        ),
+                        _ => {
+                            event.cancelled = true;
+                            event
+                                .extra_packets
+                                .push((event.packet_id, event.payload.clone()));
+                        }
+                    }
+                })
+            }
+        }
+
+        let directory = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&directory).await;
+        let mut receiver = client
+            .outgoing_packet_queue_recv
+            .lock()
+            .await
+            .take()
+            .ok_or("outgoing receiver missing")?;
+        let mut config = (*player.config.load_full()).clone();
+        config.view_distance = std::num::NonZeroU8::new(2).ok_or("invalid radius")?;
+        player.config.store(Arc::new(config));
+        player.get_entity().set_pos(Vector3::new(8.5, 100.0, 8.5));
+        client.set_player(player.clone());
+        server.plugin_manager.register::<PacketSentEvent, _>(
+            Arc::new(PublisherHook(AtomicUsize::new(0))),
+            EventPriority::Normal,
+            true,
+        );
+        let sender = || {
+            player
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        crate::world::chunker::update_position(&player);
+        assert!(!client.chunk_view_published());
+        assert!(sender().pending_chunks.is_empty());
+        assert_eq!(
+            receiver.try_recv()?.data,
+            super::super::frame_raw_packet(1, b"only extra").ok_or("invalid extra")?
+        );
+
+        // Retrying the failed publisher triggers a nested teleport in the callback.
+        crate::world::chunker::update_position(&player);
+        assert!(client.chunk_view_published());
+        assert_eq!(sender().pending_chunks.len(), 13);
+        assert!(sender().pending_chunks.contains(&Vector2::new(20, -5)));
+        let mut updates = Vec::new();
+        while let Ok(packet) = receiver.try_recv() {
+            if let Some((id, payload)) = super::super::split_raw_packet(&packet.data)
+                && i32::from(id) == CNetworkChunkPublisherUpdate::PACKET_ID
+            {
+                let update = CNetworkChunkPublisherUpdate::read(&mut payload.as_ref())?;
+                updates.push((update.pos_for_view, update.new_radius.0));
+            }
+        }
+        assert_eq!(updates, [(BlockPos::new(328, 100, -72), 32)]);
+
+        client.clear_player();
+        player.clean_up_chunk_tickets(&world.level);
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn bedrock_publisher_failure_retries_and_delivery_waits_for_publication()
     -> Result<(), Box<dyn std::error::Error>> {
         use sculith_world::{chunk::ChunkData, cylindrical_chunk_iterator::Cylindrical};
