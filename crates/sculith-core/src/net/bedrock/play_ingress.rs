@@ -5630,7 +5630,7 @@ pub(super) mod tests {
         java.get_entity().set_pos(Vector3::new(1024.5, 100.0, 8.5));
         for attempt in 1..=2 {
             chunker::update_position(&java);
-            assert_eq!(java.watched_section.load(), old);
+            assert!(java.watched_section.load() == old);
             assert_eq!(java.chunk_send_epoch.load(Relaxed), epoch);
             assert!(sender().is_chunk_ready(&old.center));
             assert!(!sender().pending_chunks.contains(&next));
