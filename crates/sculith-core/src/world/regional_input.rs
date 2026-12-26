@@ -375,7 +375,16 @@ impl World {
             else {
                 continue;
             };
+            let revision = client.chunk_view_revision();
             client.try_waiting_step(player, server, extent, chunk);
+            // The next region can run before the world tick offers this new view.
+            // Wake the owner without spending another terrain step between ticks.
+            if client.chunk_view_revision() != revision
+                && player.get_entity().chunk_pos.load() != chunk
+                && player.can_dispatch_regional_terrain(client, server)
+            {
+                self.offer_regional_terrain(client.id, player);
+            }
         }
         self.movement_wake.elapsed_ns.fetch_add(
             u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX),

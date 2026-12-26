@@ -3595,7 +3595,7 @@ pub(super) mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         let directory = tempfile::tempdir()?;
         let (server, world, player, client) = play_input_session(&directory).await;
-        let _ = seed_mining_input_region(&world, &player);
+        let origin = seed_mining_input_region(&world, &player);
         let entity = player.get_entity();
         entity.set_pos(Vector3::new(15.875, 100.0, 8.5));
         let at = player.bedrock_pos().to_f32_lossy();
@@ -3625,13 +3625,65 @@ pub(super) mod tests {
             .level
             .loaded_chunks
             .insert(east, sculith_world::chunk::ChunkData::empty_sync(1, 0));
+        world
+            .forced_chunks
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(east);
+        world.update_active_chunks();
+        world.tick_chunks();
+        assert_eq!(
+            world.region_layout.load().owner(origin),
+            world.region_layout.load().owner(east)
+        );
+        // Drain any activation offers before enabling terrain for this client.
+        let first = Instant::now() + TICK_PERIOD;
+        tick_region(&world, origin, first);
         seed_walk_floor(&world, 15..=16);
+        let frontier = east.add_raw(2, 0);
+        world
+            .level
+            .loaded_chunks
+            .entry(frontier)
+            .or_insert_with(|| sculith_world::chunk::ChunkData::empty_sync(frontier.x, frontier.y));
+        let mut config = (*player.config.load_full()).clone();
+        config.view_distance = std::num::NonZeroU8::MIN.saturating_add(1);
+        player.config.store(Arc::new(config));
+        player.bedrock_spawned.store(true, Relaxed);
+        client.set_player(player.clone());
+        crate::world::chunker::update_position(&player);
+        let sender = || {
+            player
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+        };
+        let previous = player.watched_section.load();
+        assert_eq!(previous.center, origin);
+        for pos in previous.all_chunks_within() {
+            if crate::world::chunker::bedrock_column_in_view(previous, pos) {
+                sender().mark_sent_out_of_band(pos);
+            }
+        }
+        assert_eq!(sender().sent_chunks_count(), 13);
         step(2);
         assert_eq!(entity.pos.load().x, 16.125);
         assert_eq!(entity.chunk_pos.load(), east);
         assert_eq!(client.input_tick.load(Relaxed), 2);
         assert!(!client.has_waiting_input());
+        assert_eq!(player.watched_section.load().center, east);
+        assert!(!sender().is_chunk_sent(&frontier));
+        assert_eq!(client.activity.last_chunk_step.load(), None);
+        // No world tick intervenes. Only the next regional deadline may dispatch.
+        let next = first + TICK_PERIOD;
+        tick_region(&world, east, next);
+        assert_eq!(client.activity.last_chunk_step.load(), Some(next));
+        assert!(sender().is_chunk_sent(&frontier));
+        world.entity_tracker.remove_entity(player.as_ref(), &world);
         world.players.store(Arc::default());
+        client.clear_player();
+        client.close().await;
+        world.level.shutdown().await;
         Ok(())
     }
 
