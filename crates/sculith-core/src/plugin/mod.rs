@@ -2434,11 +2434,10 @@ mod tests {
         old.register_plugin_loader(loader()).await;
         assert_eq!(manager.get_loaders().await.len(), installed + 1);
         old.unregister_command("plugin");
-        {
-            let dispatcher = plugins.server.command_dispatcher.load();
-            assert!(dispatcher.has_command("plugin"));
-            assert!(!dispatcher.is_disabled("plugin"));
-        }
+        let dispatcher = plugins.server.command_dispatcher.load();
+        assert!(dispatcher.has_command("plugin"));
+        assert!(!dispatcher.is_disabled("plugin"));
+        drop(dispatcher);
         old.register_command_with_aliases(
             command("town", ""),
             &["village".to_owned(), "plugin".to_owned()],

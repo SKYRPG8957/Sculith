@@ -6791,20 +6791,19 @@ pub(super) mod tests {
             .create_screen_handler(1, viewer.inventory(), viewer.as_ref())
             .ok_or_else(|| std::io::Error::other("spectator screen"))?;
         viewer.open_container_pos.store(Some(pos));
-        {
-            let handler = screen
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let container = handler
-                .as_any()
-                .downcast_ref::<GenericContainerScreenHandler>()
-                .ok_or_else(|| std::io::Error::other("chest container"))?;
-            assert!(container.is_spectator);
-            assert_eq!(container.inventory.size(), 54);
-            assert_eq!(container.inventory.get_stack(0).item, &Item::GOLD_INGOT);
-            assert_eq!(container.inventory.get_stack(27).item, &Item::DIAMOND);
-            assert!(viewer.can_use_screen(&*handler))
-        };
+        let handler = screen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let container = handler
+            .as_any()
+            .downcast_ref::<GenericContainerScreenHandler>()
+            .ok_or_else(|| std::io::Error::other("chest container"))?;
+        assert!(container.is_spectator);
+        assert_eq!(container.inventory.size(), 54);
+        assert_eq!(container.inventory.get_stack(0).item, &Item::GOLD_INGOT);
+        assert_eq!(container.inventory.get_stack(27).item, &Item::DIAMOND);
+        assert!(viewer.can_use_screen(&*handler));
+        drop(handler);
         Ok(screen)
     }
 
@@ -7091,14 +7090,13 @@ pub(super) mod tests {
         Ok(())
     }
 
-    async fn suspended_mining_change(paired: bool, replace_tool: bool) -> std::io::Result<()> {
-        use crate::plugin::block::block_break::BlockBreakEvent;
-        use crate::world::BUILD_MARKER_BYPASS;
-
-        let directory = tempfile::tempdir()?;
-        crate::content::install_for_test(&directory)?;
-        let (server, world, [bedrock, java], client) = mixed_block_session(&directory).await;
-        let target = BlockPos::new(10, 100, 8);
+    fn prepare_mining_target(
+        server: &Arc<Server>,
+        world: &Arc<World>,
+        java: &Arc<Player>,
+        target: BlockPos,
+        paired: bool,
+    ) -> std::io::Result<BlockPos> {
         let last = if paired {
             let head = BlockPos::new(11, 100, 8);
             for pos in [target, head] {
@@ -7111,7 +7109,7 @@ pub(super) mod tests {
             java.get_entity().set_rotation(-90.0, 0.0);
             java.inventory
                 .set_held_item(ItemStack::new(1, &Item::RED_BED));
-            place_on_support_from_client(&server, &java, target, 1)?;
+            place_on_support_from_client(server, java, target, 1)?;
             assert_eq!(world.get_block_state_id(&head).to_block(), &Block::RED_BED);
             head
         } else {
@@ -7122,6 +7120,18 @@ pub(super) mod tests {
             );
             target
         };
+        Ok(last)
+    }
+
+    async fn suspended_mining_change(paired: bool, replace_tool: bool) -> std::io::Result<()> {
+        use crate::plugin::block::block_break::BlockBreakEvent;
+        use crate::world::BUILD_MARKER_BYPASS;
+
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
+        let (server, world, [bedrock, java], client) = mixed_block_session(&directory).await;
+        let target = BlockPos::new(10, 100, 8);
+        let last = prepare_mining_target(&server, &world, &java, target, paired)?;
         let actor = if paired { &java } else { &bedrock };
         let id = actor.gameprofile.id;
         world.set_block_state(
