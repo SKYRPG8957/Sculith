@@ -46,7 +46,15 @@ At X 10 and Z 8, players cannot build or break at Y 61 through 69. At Y 71 and a
 
 Bedrock receives its native blocks. Unmodified Java clients see lime concrete for allow and red concrete for deny. Ordinary concrete never creates a rule. Use server commands to manage markers. There is no new inventory item or resource pack requirement.
 
-`sculith:world.builder` bypasses the column check and defaults to operator level 4. [Roles](roles.md) can override the default. Spawn protection, game mode, and plugin cancellation still apply. This is a player placement and breaking rule, including buckets and fire placement. Doors, levers and containers remain usable. Manage commands, redstone, explosions, fluid spread and plugin writes separately. Back up the save before putting markers in an older server's world.
+`sculith:world.builder` bypasses the column check and defaults to operator level 4. [Roles](roles.md) can override the default. Spawn protection, game mode, and plugin cancellation still apply.
+
+Sculith checks the blocks that a player actually changes. The checks cover placement, breaking, buckets, fire, sign edits, tool use, waxing and plant growth from bone meal. A player can still open a chest or door and use a lever.
+
+- Placing or breaking a bed needs access to both halves. Breaking either half in survival drops one bed when drops are enabled.
+- Joining or separating a double chest and waxing or scraping a linked pair of copper blocks require access to both halves, including across chunk boundaries. Sneak and click the ground beside a chest to place a separate one.
+- A player can fertilize grass next to a restricted area. The new plants stay out of denied columns.
+
+Manage commands, natural growth, redstone, explosions, flowing fluids and direct plugin edits separately. Back up the save before putting markers in an older server's world.
 
 ## Scoreboard Saves
 
