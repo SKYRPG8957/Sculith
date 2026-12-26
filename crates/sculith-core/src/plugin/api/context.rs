@@ -1,7 +1,7 @@
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::{Arc, OnceLock},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
 };
 
 use crate::{LoggerOption, plugin::PluginMetadata, plugin_log};
@@ -37,6 +37,8 @@ pub struct Context {
     pub plugin_manager: Arc<PluginManager>,
     pub permission_manager: Arc<PermissionManager>,
     pub logger: Arc<OnceLock<LoggerOption>>,
+    /// Only nodes registered by this context. None after unloading begins.
+    permission_nodes: Mutex<Option<Vec<String>>>,
 }
 impl Context {
     /// Creates a new instance of `Context`.
@@ -64,6 +66,7 @@ impl Context {
             plugin_manager,
             permission_manager,
             logger,
+            permission_nodes: Mutex::new(Some(Vec::new())),
         }
     }
 
@@ -118,8 +121,25 @@ impl Context {
         name: N,
         service: Arc<T>,
     ) {
+        let name = name.into();
         let mut services = self.plugin_manager.services.write().await;
-        services.insert(name.into(), service);
+        if self
+            .permission_nodes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_none()
+        {
+            return;
+        }
+        let previous = services.insert(
+            name,
+            crate::plugin::PluginService {
+                owner: self.metadata.name.clone(),
+                value: service,
+            },
+        );
+        drop(services);
+        drop(previous);
     }
 
     /// Retrieves a registered service by name and type.
@@ -148,7 +168,8 @@ impl Context {
     /// ```
     pub async fn get_service<T: Payload + 'static>(&self, name: &str) -> Option<Arc<T>> {
         let services = self.plugin_manager.services.read().await;
-        let service = services.get(name)?.clone();
+        let service = services.get(name)?.value.clone();
+        drop(services);
         <dyn Payload>::downcast_arc::<T>(service)
     }
 
@@ -276,14 +297,31 @@ impl Context {
             ));
         }
 
-        self.permission_manager.register_permission(permission)
+        let mut nodes = self
+            .permission_nodes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(nodes) = nodes.as_mut() else {
+            return Err("Plugin is unloading".to_owned());
+        };
+        let node = permission.node.clone();
+        self.permission_manager.register_permission(permission)?;
+        nodes.push(node);
+        Ok(())
     }
 
     pub(crate) fn unregister_permissions(&self) {
-        let name = self.metadata.name.as_str();
-        // A plugin with one of these names shares its namespace with the server's own permissions.
-        if !matches!(name, "minecraft" | "sculith") {
-            self.permission_manager.registry.unregister_namespace(name);
+        let nodes = self
+            .permission_nodes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(nodes) = nodes {
+            for node in nodes {
+                self.permission_manager
+                    .registry
+                    .unregister_permission(&node);
+            }
         }
     }
 

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::HashMap;
 
-use crate::shard_map::{Ref, ShardMap};
+use crate::shard_map::{Entry, Ref, ShardMap};
 
 const RENAMED_COMMAND_PERMISSIONS: [(&str, &str); 4] = [
     ("sculith:command.sculith", "pumpkin:command.pumpkin"),
@@ -108,25 +108,22 @@ impl PermissionRegistry {
     /// - `Ok(())` if the permission was successfully registered.
     /// - `Err(String)` if a permission with the same node already exists.
     pub fn register_permission(&self, permission: Permission) -> Result<(), String> {
-        if self.has_permission(&permission.node) {
-            return Err(format!(
-                "Permission {} is already registered",
-                permission.node
-            ));
+        let node = permission.node.as_str();
+        if self.registered_node(node) != node {
+            return Err(format!("Permission {node} is already registered"));
         }
-        self.permissions.insert(permission.node.clone(), permission);
-        Ok(())
+        match self.permissions.entry(node.to_owned()) {
+            Entry::Occupied(_) => Err(format!("Permission {node} is already registered")),
+            Entry::Vacant(slot) => {
+                slot.insert(permission);
+                Ok(())
+            }
+        }
     }
 
-    /// Removes every permission in a namespace, so that it can be registered again.
-    ///
-    /// # Parameters
-    /// - `namespace`: The part of the permission nodes before the `:`.
-    pub fn unregister_namespace(&self, namespace: &str) {
-        self.permissions.retain(|node, _| {
-            node.strip_prefix(namespace)
-                .is_none_or(|rest| !rest.starts_with(':'))
-        });
+    /// Remove exactly the permission that a plugin registered, without resolving aliases.
+    pub fn unregister_permission(&self, node: &str) {
+        self.permissions.remove(node);
     }
 
     /// Registers a new permission in the registry and expects it to be registered.
@@ -588,7 +585,7 @@ mod tests {
     }
 
     #[test]
-    fn an_unregistered_namespace_can_be_registered_again() -> Result<(), String> {
+    fn unregistering_a_permission_preserves_its_neighbors() -> Result<(), String> {
         let registry = PermissionRegistry::new();
         let register =
             |node| registry.register_permission(Permission::new(node, "", PermissionDefault::Deny));
@@ -601,8 +598,9 @@ mod tests {
         }
         assert!(register("example:play").is_err());
 
-        registry.unregister_namespace("example");
-        assert_eq!(registry.get_permissions().len(), others.len());
+        registry.unregister_permission("example:play");
+        assert!(registry.has_permission("example:admin.reset"));
+        assert_eq!(registry.get_permissions().len(), others.len() + 1);
         assert!(others.iter().all(|node| registry.has_permission(node)));
         register("example:play")
     }

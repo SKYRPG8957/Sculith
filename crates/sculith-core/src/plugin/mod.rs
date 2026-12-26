@@ -186,6 +186,11 @@ pub enum PluginState {
     Failed(String),
 }
 
+struct PluginService {
+    owner: String,
+    value: Arc<dyn Payload>,
+}
+
 /// Core plugin management system
 #[repr(C)]
 pub struct PluginManager {
@@ -195,7 +200,7 @@ pub struct PluginManager {
     pub java_versions: Arc<JavaVersions>,
     pub bedrock_versions: Arc<BedrockVersions>,
     unloaded_files: RwLock<HashSet<PathBuf>>,
-    services: Arc<RwLock<HashMap<String, Arc<dyn Payload>>>>,
+    services: Arc<RwLock<HashMap<String, PluginService>>>,
     // Plugin state tracking
     plugin_states: RwLock<HashMap<String, PluginState>>,
     // Notification for plugin state changes
@@ -692,7 +697,7 @@ impl PluginManager {
                 Err(e) => {
                     // Handle initialization failure
                     let error_msg = format!("Initialization failed: {e}");
-                    self_ref_clone.unregister_plugin(&context);
+                    self_ref_clone.unregister_plugin(&context).await;
                     let _ = instance.on_unload(context).await;
                     // Its code is gone once the loader data is unloaded.
                     drop(instance);
@@ -1264,7 +1269,7 @@ impl PluginManager {
             plugins.remove(index)
         };
 
-        self.unregister_plugin(&plugin.context);
+        self.unregister_plugin(&plugin.context).await;
 
         if let Some(instance) = plugin.instance.take() {
             instance.on_unload(plugin.context.clone()).await.ok();
@@ -1290,13 +1295,22 @@ impl PluginManager {
     }
 
     /// Removes what a plugin has registered through its context.
-    fn unregister_plugin(&self, context: &Context) {
+    async fn unregister_plugin(&self, context: &Context) {
         let name = &context.get_metadata().name;
+        context.unregister_permissions();
+        // A later provider can replace a service under the same public name.
+        // Drop the old payloads only after releasing the registry lock.
+        let removed: Vec<_> = self
+            .services
+            .write()
+            .await
+            .extract_if(|_, service| &service.owner == name)
+            .collect();
+        drop(removed);
         self.unregister_handlers(name);
         self.java_versions.unregister(name);
         self.bedrock_versions.unregister(name);
         context.unregister_commands();
-        context.unregister_permissions();
     }
 
     fn unregister_handlers(&self, source: &str) {
@@ -1822,6 +1836,9 @@ mod tests {
                     "",
                     PermissionDefault::Allow,
                 ))?;
+                context
+                    .register_service("events", Arc::new(ServerCommandEvent::new(node)))
+                    .await;
                 let edit = CommandEdit {
                     marker: 'x',
                     cancelled: None,
@@ -2038,6 +2055,7 @@ mod tests {
         assert!(error.to_string().ends_with("missing configuration"));
         assert!(manager.loaded_plugins().is_empty());
         assert!(!manager.has_handlers::<ServerCommandEvent>());
+        assert!(manager.services.read().await.is_empty());
         assert!(!plugins.state.outlived_library.load(Relaxed));
 
         plugins.state.load_fails.store(false, Relaxed);
@@ -2095,12 +2113,27 @@ mod tests {
         let plugins = FakePlugins::new(true).await?;
         std::fs::write(plugins.folder.join("server.fake"), "sculith")?;
         let permissions = &plugins.server.permission_manager;
-        for (file, name) in [("example.fake", "example"), ("server.fake", "sculith")] {
-            plugins.load(file).await?;
-            assert!(permissions.has_registered_permission(&format!("{name}:play")));
-            plugins.server.plugin_manager.unload_plugin(name).await?;
+        let manager = &plugins.server.plugin_manager;
+        permissions.register_permission(Permission::new(
+            "example:reserved",
+            "",
+            PermissionDefault::Deny,
+        ))?;
+        for _ in 0..2 {
+            plugins.load("example.fake").await?;
+            plugins.load("server.fake").await?;
+            assert!(permissions.has_registered_permission("example:play"));
+            assert!(permissions.has_registered_permission("sculith:play"));
+
+            manager.unload_plugin("example").await?;
+            assert!(!permissions.has_registered_permission("example:play"));
+            assert!(permissions.has_registered_permission("example:reserved"));
+            assert!(manager.services.read().await.contains_key("events"));
+
+            manager.unload_plugin("sculith").await?;
+            assert!(!permissions.has_registered_permission("sculith:play"));
+            assert!(manager.services.read().await.is_empty());
         }
-        assert!(!permissions.has_registered_permission("example:play"));
         assert!(permissions.has_registered_permission("sculith:command.plugin"));
         plugins.server.shutdown().await;
         Ok(())
