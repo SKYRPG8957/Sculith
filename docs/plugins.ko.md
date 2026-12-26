@@ -42,7 +42,7 @@ cargo build --locked --release --target wasm32-wasip2 --manifest-path examples/s
 | `/plugin hotreload enable` | 개발 중에 Wasm 파일을 추가하거나 변경하면 자동으로 불러옵니다. |
 | `/plugin hotreload disable` | 자동 로드를 끕니다. 실행 중인 플러그인과 명령어 자동완성은 유지합니다. |
 
-파일명이나 등록 이름에 공백이 있으면 큰따옴표로 감싸세요. `/plugin load "Town Tools.wasm"`으로 불러온 플러그인이 목록에 `Town`으로 표시되면 `/plugin unload Town`으로 내립니다. Bedrock에서는 OP 3단계 이상이면서 명령 권한이 있어야 파일명과 등록 이름이 자동완성에 표시됩니다. 파일 변경이 아직 표시되지 않으면 전체 파일명을 직접 입력할 수 있습니다.
+파일명이나 등록 이름에 공백이 있으면 큰따옴표로 감싸세요. `/plugin load "Town Tools.wasm"`으로 불러온 플러그인이 목록에 `Town`으로 표시되면 `/plugin unload Town`으로 내립니다. 두 에디션 모두 명령 권한이 있는 플레이어에게만 파일명과 등록 이름이 자동완성에 표시됩니다. 파일 변경이 아직 표시되지 않으면 전체 파일명을 직접 입력할 수 있습니다.
 
 Wasm 파일을 교체하기 전에 이전 파일을 `plugins/` 밖에 백업하세요. 새 파일의 사전 검사에 실패하면 기존 버전은 계속 실행됩니다. 기존 버전이 내려간 뒤 새 버전의 초기화가 실패하면 자동 로드를 끄고 백업을 복원하세요. `/plugin list`에 이름이 없으면 `/plugin load`로 다시 불러옵니다.
 

@@ -3152,15 +3152,17 @@ mod tests {
             server.send_player_commands(&player);
             assert_eq!(drain()?, no_change);
 
-            // An explicit grant alone must not disclose server file names to a non-operator.
+            // Explicit roles are the same on Java and Bedrock, including revocation.
             server
                 .permission_manager
                 .set_permission(player.gameprofile.id, permission, true);
             server.send_player_commands(&player);
-            assert_eq!(drain()?, no_change);
+            assert_eq!(drain()?.0, [true; 2]);
             server
                 .permission_manager
                 .unset_permission(&player.gameprofile.id, permission);
+            server.send_player_commands(&player);
+            assert_eq!(drain()?, cleared);
 
             player.permission_lvl.store(PermissionLvl::Three);
             server.send_player_commands(&player);

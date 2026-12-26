@@ -1,5 +1,5 @@
 //! The initial command catalog advertises the grammar only. Send the names
-//! after the packet observers accept that catalog for this operator.
+//! after the packet observers accept that catalog for this player.
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use rustc_hash::FxHashMap;
@@ -11,9 +11,7 @@ use super::{
     bedrock_literal_enum_index, supports_current_bedrock_catalog,
 };
 use crate::{
-    command::{
-        CommandSender, argument_types::tag_name::quote_command_string, string_reader::StringReader,
-    },
+    command::{argument_types::tag_name::quote_command_string, string_reader::StringReader},
     net::bedrock::BedrockClient,
     server::Server,
 };
@@ -22,9 +20,7 @@ const PERMISSION: &str = "sculith:command.plugin";
 pub(crate) const PLUGIN_ENUMS: [&str; 2] = ["SculithPluginFiles", "SculithActivePlugins"];
 
 pub(super) fn attach(overloads: &mut [OverloadData], ctx: &mut BuilderContext<'_>) {
-    if !supports_current_bedrock_catalog(ctx.source)
-        || !matches!(&ctx.source.output, CommandSender::Player(p) if p.permission_lvl.load() >= PermissionLvl::Three)
-    {
+    if !supports_current_bedrock_catalog(ctx.source) {
         return;
     }
     for overload in overloads {
@@ -115,12 +111,12 @@ impl PluginChoices {
     pub(crate) fn broadcast(&self, server: &Server, viewers: Vec<Arc<BedrockClient>>) {
         for viewer in viewers {
             // Permission checks can run plugin code. Hold no choice or packet lock here.
-            let allowed = allowed(server, &viewer);
+            let level = permitted_level(server, &viewer);
             let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(&(_, installed)) = state.viewers.get(&viewer.id) else {
                 continue;
             };
-            if allowed && is_admin(&viewer) {
+            if level.is_some_and(|level| current_level(&viewer) == Some(level)) {
                 send(&viewer, installed, &state.values);
             } else {
                 state.revoke(&viewer);
@@ -145,9 +141,13 @@ impl PluginChoices {
         installed: [bool; 2],
         enqueue: impl FnOnce() -> bool,
     ) -> bool {
-        let permitted = installed.contains(&true) && allowed(server, client);
+        let level = if installed.contains(&true) {
+            permitted_level(server, client)
+        } else {
+            None
+        };
         let mut state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if !permitted || !is_admin(client) {
+        if level.is_none() || level != current_level(client) {
             state.revoke(client);
             return enqueue();
         }
@@ -172,24 +172,26 @@ impl State {
     }
 }
 
-fn is_admin(client: &BedrockClient) -> bool {
-    client.is_current_protocol()
-        && client
-            .player
-            .load()
-            .as_deref()
-            .is_some_and(|p| p.permission_lvl.load() >= PermissionLvl::Three)
+fn current_level(client: &BedrockClient) -> Option<PermissionLvl> {
+    client
+        .player
+        .load()
+        .as_deref()
+        .map(|p| p.permission_lvl.load())
 }
 
-fn allowed(server: &Server, client: &BedrockClient) -> bool {
-    is_admin(client)
-        && !server.command_dispatcher.load().is_disabled("plugin")
-        && client
-            .player
-            .load_full()
-            .as_ref()
-            .as_ref()
-            .is_some_and(|p| p.has_permission(server, PERMISSION))
+// Explicit role grants and denials follow the same rule as the command on
+// both editions. A demotion during a permission hook invalidates the result.
+fn permitted_level(server: &Server, client: &BedrockClient) -> Option<PermissionLvl> {
+    if !client.is_current_protocol() || server.command_dispatcher.load().is_disabled("plugin") {
+        return None;
+    }
+    let player = client.player.load_full();
+    let player = player.as_ref().as_ref()?;
+    let level = player.permission_lvl.load();
+    player
+        .has_permission_at_level(server, PERMISSION, level)
+        .then_some(level)
 }
 
 fn send(client: &BedrockClient, installed: [bool; 2], values: &[Vec<String>; 2]) {
