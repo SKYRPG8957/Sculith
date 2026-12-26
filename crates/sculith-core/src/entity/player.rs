@@ -1769,8 +1769,12 @@ impl Player {
         );
     }
 
+    pub(crate) fn pending_vehicle_uuid(&self) -> Option<Uuid> {
+        self.root_vehicle_uuid.load()
+    }
+
     pub(crate) fn waiting_for_vehicle(&self, uuid: Uuid) -> bool {
-        self.root_vehicle_uuid.load() == Some(uuid)
+        self.pending_vehicle_uuid() == Some(uuid)
     }
 
     pub(crate) fn try_restore_vehicle(self: &Arc<Self>, vehicle: &Arc<dyn EntityBase>) -> bool {

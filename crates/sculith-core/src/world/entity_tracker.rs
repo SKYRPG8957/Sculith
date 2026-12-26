@@ -4426,6 +4426,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn vehicle_match_at_group_tail_defers_the_whole_viewer()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::net::bedrock::mixed_block_session;
+        use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
+        use std::num::NonZeroU8;
+
+        let folder = tempfile::tempdir()?;
+        let (server, world, [player, _], bedrock) = mixed_block_session(&folder).await;
+        let mut vehicle = NbtCompound::new();
+        vehicle.put("Attach", NbtTag::IntArray(vec![0, 0, 0, 2]));
+        let mut saved = NbtCompound::new();
+        saved.put("RootVehicle", NbtTag::Compound(vehicle));
+        let players = std::slice::from_ref(&player);
+        let formats = arrow_group::ArrowRecipients::new(players);
+        let trackers = [1, 2].map(|id| {
+            let actor = crate::entity::r#type::from_type(
+                &EntityType::ARROW,
+                Vector3::new(10.5, 100.0, 10.5),
+                &world,
+                Uuid::from_u128(id),
+            );
+            actor.get_entity().set_has_no_gravity(true);
+            EntityTracker::new_tracked_entity(&actor)
+        });
+        let chunk = Vector2::new(0, 0);
+        let radius = NonZeroU8::new(4).ok_or("invalid radius")?;
+        for (nbt, served) in [(&saved, 0), (&NbtCompound::new(), 1)] {
+            player.read_custom_nbt(nbt);
+            player
+                .watched_section
+                .store(Cylindrical::new(chunk, radius));
+            mark_viewer_terrain_sent(&player, chunk);
+            let before = bedrock.pending_bytes.load(Relaxed);
+            let mut arrows = trackers
+                .iter()
+                .map(|tracker| arrow_group::InitialArrow::prepare(tracker, &formats))
+                .collect::<Option<Vec<_>>>()
+                .ok_or("missing arrow group")?;
+            assert_eq!(
+                arrow_group::deliver(&mut arrows, &world, &server, players),
+                served
+            );
+            drop(arrows);
+            assert_eq!(bedrock.pending_bytes.load(Relaxed) > before, served == 1);
+            for tracker in &trackers {
+                assert_eq!(tracker.is_seen_by(&player.gameprofile.id), served == 1);
+            }
+            assert_eq!(player.waiting_for_vehicle(Uuid::from_u128(2)), served == 0);
+        }
+        bedrock.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn initial_arrow_pairing_resumes_after_busy_terrain()
     -> Result<(), Box<dyn std::error::Error>> {
         use crate::net::bedrock::mixed_block_session;

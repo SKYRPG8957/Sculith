@@ -88,9 +88,12 @@ impl SpawnPackets {
         player: &Arc<Player>,
         delivery: &mut crate::net::bedrock::ActorDelivery,
     ) -> bool {
+        // The group is accepted as a unit. Read the wide, lock-backed UUID
+        // once per viewer and leave any actual restore to ordinary pairing.
+        let pending_vehicle = player.pending_vehicle_uuid();
         if arrows.iter().any(|arrow| {
             let base = arrow.tracker.entity.get_entity();
-            base.is_removed() || player.waiting_for_vehicle(base.entity_uuid)
+            base.is_removed() || pending_vehicle == Some(base.entity_uuid)
         }) {
             return false;
         }
