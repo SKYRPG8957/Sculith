@@ -485,6 +485,9 @@ impl JavaClient {
         let current = || {
             stream()
                 && player.chunk_send_epoch.load(Ordering::Relaxed) == epoch
+                && (expected.is_none()
+                    || player.chunk_view_publication.load()
+                        == crate::world::chunker::ViewPublication::Ready)
                 && Arc::ptr_eq(&world, &player.world())
         };
         let valid_chunks = ChunkSend::filter(&server, &world, chunks).await;
@@ -650,15 +653,41 @@ impl JavaClient {
     }
 
     /// Queues packets a `PacketSentEvent` handler added, already in the client's format.
-    fn queue_extra_packets(&self, extras: Vec<Bytes>) {
+    fn queue_extra_packets(&self, extras: Vec<Bytes>) -> bool {
         for extra in extras {
             let Some(packet_len) = self.reserve_bytes(extra.len()) else {
-                return;
+                return false;
             };
             if !self.queue_outgoing(OutgoingPacket::normal(extra), packet_len) {
-                return;
+                return false;
             }
         }
+        true
+    }
+
+    /// A hook may cancel the center and send an equivalent replacement.
+    /// On native connections, only the last center in the batch is effective.
+    pub(crate) fn try_enqueue_chunk_center(
+        &self,
+        packet: PreparedOutgoingPacket,
+        center: &Bytes,
+    ) -> bool {
+        let mut frames = packet.packet.iter().chain(&packet.extras);
+        let published = if !self.version.load().is_native() {
+            // A third-party translator can use a different ID and wire layout.
+            frames.next().is_some()
+        } else if packet.extras.is_empty() {
+            packet.packet.as_ref() == Some(center)
+        } else {
+            let id = center.as_ref().get_var_int().ok();
+            frames.rfind(|frame| frame.as_ref().get_var_int().ok() == id) == Some(center)
+        };
+        let queued = if packet.packet.is_some() {
+            self.try_enqueue_prepared_packet(packet)
+        } else {
+            self.queue_extra_packets(packet.extras)
+        };
+        published && queued && !self.is_closed()
     }
 
     /// `PacketSentEvent` exposes each native version's ID and payload. A translation

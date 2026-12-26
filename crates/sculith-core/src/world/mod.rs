@@ -5903,6 +5903,9 @@ impl World {
         let ClientPlatform::Java(java_client) = player.client.as_ref() else {
             return;
         };
+        if player.chunk_view_publication.load() != chunker::ViewPublication::Ready {
+            return;
+        }
         let center_chunk = player.get_entity().chunk_pos.load();
         let epoch = player.chunk_send_epoch.load(Ordering::Relaxed);
         let chunk = self

@@ -2015,22 +2015,32 @@ impl BedrockClient {
             return None;
         }
         let packet = self.serialize_packet(view).ok()?;
-        let translated = self.translate_outgoing(packet, true);
-        let published = translated.0.is_some()
-            || if self.is_current_protocol() {
-                translated.1.iter().any(|frame| {
+        let translated = self.translate_outgoing(packet.clone(), true);
+        let mut frames = translated.0.iter().chain(&translated.1);
+        let published = if self.is_current_protocol() {
+            // A hook may replace the primary frame or append a second publisher.
+            // The client uses the last publisher before the terrain starts.
+            frames
+                .rev()
+                .find_map(|frame| {
+                    if frame == &packet {
+                        return Some(true);
+                    }
                     let mut data = frame.as_ref();
-                    VarUInt::read(&mut data)
-                        .is_ok_and(|id| id.0 == CNetworkChunkPublisherUpdate::PACKET_ID as u32)
-                        && CNetworkChunkPublisherUpdate::read(&mut data).is_ok_and(|replacement| {
+                    let id = VarUInt::read(&mut data).ok()?;
+                    (id.0 == CNetworkChunkPublisherUpdate::PACKET_ID as u32).then(|| {
+                        CNetworkChunkPublisherUpdate::read(&mut data).is_ok_and(|replacement| {
                             replacement.pos_for_view == view.pos_for_view
                                 && replacement.new_radius == view.new_radius
+                                && data.is_empty()
                         })
+                    })
                 })
-            } else {
-                // A translator may emit a different packet ID for the negotiated layout.
-                !translated.1.is_empty()
-            };
+                .unwrap_or(false)
+        } else {
+            // A translator may emit a different packet ID for the negotiated layout.
+            frames.next().is_some()
+        };
         Some((translated, published))
     }
 

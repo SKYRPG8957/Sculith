@@ -49,6 +49,20 @@ impl Player {
 
     pub(super) fn tick_chunk_delivery(&self, server: &Server, deadline: Option<TickDeadline>) {
         let world = self.world();
+        let publication = self.chunk_view_publication.load();
+        if publication != chunker::ViewPublication::Ready {
+            // A stationary client may never issue another move. Retry before
+            // checking the sender, which can be empty after a failed publisher.
+            if publication == chunker::ViewPublication::Retry
+                && self.tick_counter.load(Relaxed) % 5 == 0
+                && self.can_tick_in(&world)
+                && let Some(player) = world.get_player_by_uuid(self.gameprofile.id)
+                && std::ptr::eq(player.as_ref(), self)
+            {
+                chunker::update_position(&player);
+            }
+            return;
+        }
         match self.client.as_ref() {
             ClientPlatform::Java(client) => {
                 self.tick_java_chunk_delivery(&world, client, server);

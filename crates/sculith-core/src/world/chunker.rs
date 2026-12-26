@@ -300,6 +300,16 @@ impl EntityChunkWatchChanges {
     }
 }
 
+/// The watcher list can change before the outgoing center passes packet
+/// hooks. In-flight publication must not recurse or release the next batch.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum ViewPublication {
+    Ready,
+    Preparing,
+    Retry,
+}
+
 pub(crate) enum RegionalBedrockViewUpdate {
     Retained,
     Recentered(EntityChunkWatchChanges),
@@ -422,14 +432,18 @@ pub fn update_position(player: &Arc<Player>) {
     update_chunk_tickets(player, &world, new_cylindrical, actual);
     // Vanilla `ChunkMap.move` re-pairs on every move, including within one view.
     world.entity_tracker.update_player_position(player, &world);
-    let previous_published = player
-        .client
-        .bedrock()
-        .is_none_or(|client| client.chunk_view_published());
+    let state = player.chunk_view_publication.load();
+    let previous_published = player.client.bedrock().map_or_else(
+        || state == ViewPublication::Ready,
+        |client| client.chunk_view_published(),
+    );
     let already_registered = *registered == Some(new_cylindrical);
-    if already_registered && previous_published {
+    if already_registered && (previous_published || state == ViewPublication::Preparing) {
         return;
     }
+    player
+        .chunk_view_publication
+        .store(ViewPublication::Preparing);
     let publication = player
         .client
         .bedrock()
@@ -458,13 +472,17 @@ pub fn update_position(player: &Arc<Player>) {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         // A packet callback can publish a newer view before this one resumes.
-        if client.chunk_view_revision() == revision
-            && let Some((frames, published)) = packet
-            && client.queue_play_translation(frames)
-            && published
-        {
-            enqueue_current_bedrock_columns(player, &world, &mut sender, &demand.loading);
-            client.publish_chunk_view(revision);
+        if client.chunk_view_revision() == revision && Arc::ptr_eq(&world, &player.world()) {
+            if let Some((frames, published)) = packet
+                && client.queue_play_translation(frames)
+                && published
+            {
+                enqueue_current_bedrock_columns(player, &world, &mut sender, &demand.loading);
+                client.publish_chunk_view(revision);
+                player.chunk_view_publication.store(ViewPublication::Ready);
+            } else {
+                player.chunk_view_publication.store(ViewPublication::Retry);
+            }
         }
     } else {
         publish_java_view(player, &world, previous, new_cylindrical, watch);
@@ -482,16 +500,16 @@ fn publish_java_view(
     let Some(client) = player.client.java() else {
         return;
     };
-    let Some(packet) = client
+    let packet = client
         .serialize_packet(&CCenterChunk {
             chunk_x: view.center.x.into(),
             chunk_z: view.center.y.into(),
         })
         .ok()
-        .and_then(|data| client.prepare_outgoing_packet(data, true))
-    else {
-        return;
-    };
+        .and_then(|center| {
+            let prepared = client.prepare_outgoing_packet(center.clone(), true)?;
+            Some((prepared, center))
+        });
 
     // A callback can teleport again while the center packet is being prepared.
     // The registered view owns world watches. Only the last published one owns
@@ -501,6 +519,7 @@ fn publish_java_view(
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     if *registered != Some(view)
+        || player.chunk_view_publication.load() != ViewPublication::Preparing
         || !std::ptr::eq(player.world().as_ref(), world)
         || client.is_closed()
     {
@@ -515,7 +534,10 @@ fn publish_java_view(
         .chunk_sender
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    client.try_enqueue_prepared_packet(packet);
+    if !packet.is_some_and(|(packet, center)| client.try_enqueue_chunk_center(packet, &center)) {
+        player.chunk_view_publication.store(ViewPublication::Retry);
+        return;
+    }
     if !demand.unloading.is_empty() {
         player.chunk_send_epoch.fetch_add(1, Relaxed);
         demand.unloading.retain(|&pos| sender.retire_chunk(pos));
@@ -524,6 +546,7 @@ fn publish_java_view(
         sender.enqueue_chunk(pos);
     }
     player.watched_section.store(view);
+    player.chunk_view_publication.store(ViewPublication::Ready);
     drop(sender);
     drop(registered);
     queue_java_chunk_unloads(player, world, &demand.unloading);

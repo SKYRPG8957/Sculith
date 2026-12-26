@@ -5558,6 +5558,108 @@ pub(super) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelled_java_view_preserves_demand_and_retries_while_stationary()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::world::chunker;
+        use sculith_data::packet::CURRENT_MC_VERSION;
+        use sculith_protocol::{
+            ConnectionState, MultiVersionJavaPacket, java::client::play::CCenterChunk,
+        };
+        use std::sync::{PoisonError, atomic::AtomicUsize};
+
+        struct CenterHook(AtomicUsize);
+        impl EventHandler<PacketSentEvent> for CenterHook {
+            fn handle_blocking<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a mut PacketSentEvent,
+            ) -> BoxFuture<'a, ()> {
+                Box::pin(async move {
+                    if event.player.client.java().is_none() {
+                        return;
+                    }
+                    if event.packet_id != CCenterChunk::to_id(CURRENT_MC_VERSION) {
+                        event.cancelled = true;
+                        return;
+                    }
+                    assert!(event.player.chunk_sender.try_lock().is_ok());
+                    assert!(event.player.registered_chunk_view.try_lock().is_ok());
+                    match self.0.fetch_add(1, Relaxed) {
+                        0 => {
+                            event.cancelled = true;
+                            event
+                                .extra_packets
+                                .push((1, bytes::Bytes::from_static(b"only extra")));
+                        }
+                        1 => event.payload = bytes::Bytes::from_static(&[0, 0]),
+                        _ => {
+                            event.cancelled = true;
+                            event
+                                .extra_packets
+                                .push((event.packet_id, event.payload.clone()));
+                        }
+                    }
+                })
+            }
+        }
+        let directory = tempfile::tempdir()?;
+        let (server, world, [_bedrock, java], bedrock_client) =
+            mixed_block_session(&directory).await;
+        let client = java.client.java().ok_or("missing Java client")?;
+        client.version.store(CURRENT_MC_VERSION);
+        client.connection_state.store(ConnectionState::Play);
+        client.set_player(java.clone());
+        java.get_entity().set_pos(Vector3::new(8.5, 100.0, 8.5));
+        chunker::update_position(&java);
+        let sender = || {
+            java.chunk_sender
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+        };
+        let old = java.watched_section.load();
+        let epoch = java.chunk_send_epoch.load(Relaxed);
+        sender().mark_sent_out_of_band(old.center);
+        let hook = Arc::new(CenterHook(AtomicUsize::new(0)));
+        server.plugin_manager.register::<PacketSentEvent, _>(
+            hook.clone(),
+            EventPriority::Normal,
+            true,
+        );
+        let before = client.queued_packets_for_test().ok_or("missing queue")?;
+        let next = Vector2::new(64, 0);
+        java.get_entity().set_pos(Vector3::new(1024.5, 100.0, 8.5));
+        for attempt in 1..=2 {
+            chunker::update_position(&java);
+            assert_eq!(java.watched_section.load(), old);
+            assert_eq!(java.chunk_send_epoch.load(Relaxed), epoch);
+            assert!(sender().is_chunk_ready(&old.center));
+            assert!(!sender().pending_chunks.contains(&next));
+            assert_eq!(client.queued_packets_for_test(), Some(before + attempt));
+        }
+        // Neither rotation nor movement is required to recover the queued center.
+        for _ in 0..5 {
+            java.tick(&server);
+            if java.watched_section.load().center == next {
+                break;
+            }
+        }
+        assert_eq!(hook.0.load(Relaxed), 3);
+        assert_eq!(java.watched_section.load().center, next);
+        assert_ne!(java.chunk_send_epoch.load(Relaxed), epoch);
+        assert!(!sender().is_chunk_ready(&old.center));
+        assert!(sender().pending_chunks.contains(&next));
+        chunker::update_position(&java);
+        assert_eq!(hook.0.load(Relaxed), 3);
+        client.clear_player();
+        client.close();
+        java.clean_up_chunk_tickets(&world.level);
+        world.players.store(Arc::default());
+        bedrock_client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn java_center_callback_cannot_overwrite_a_newer_view()
     -> Result<(), Box<dyn std::error::Error>> {
         use crate::world::chunker;
@@ -7421,7 +7523,8 @@ pub(super) mod tests {
                                 .extra_packets
                                 .push((1, bytes::Bytes::from_static(b"only extra")));
                         }
-                        1 => event.player.request_teleport(
+                        1 => event.payload = bytes::Bytes::from_static(b"wrong publisher"),
+                        2 => event.player.request_teleport(
                             Vector3::new(328.5, 100.0, -71.5),
                             0.0,
                             0.0,
@@ -7469,8 +7572,19 @@ pub(super) mod tests {
             super::super::frame_raw_packet(1, b"only extra").ok_or("invalid extra")?
         );
 
-        // Retrying the failed publisher triggers a nested teleport in the callback.
+        // Rewriting the publisher into an unrelated frame cannot admit terrain either.
         crate::world::chunker::update_position(&player);
+        assert!(!client.chunk_view_published());
+        assert!(sender().pending_chunks.is_empty());
+        let _ = receiver.try_recv()?;
+
+        // The stationary retry triggers a nested teleport in the callback.
+        for _ in 0..5 {
+            player.tick(&server);
+            if client.chunk_view_published() {
+                break;
+            }
+        }
         assert!(client.chunk_view_published());
         assert_eq!(sender().pending_chunks.len(), 13);
         assert!(sender().pending_chunks.contains(&Vector2::new(20, -5)));

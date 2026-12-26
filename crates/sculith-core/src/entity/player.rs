@@ -350,7 +350,7 @@ use crate::plugin::server::packet::PacketSentEvent;
 use crate::server::{
     Server, StorageTransferError, TickDeadline, player_commands::PlayerCommandIngress,
 };
-use crate::world::{BlockBreakingProgress, World};
+use crate::world::{BlockBreakingProgress, World, chunker::ViewPublication};
 use bytes::Bytes;
 
 use super::breath::BreathManager;
@@ -833,6 +833,7 @@ pub struct Player {
     /// The coordinates of the chunk section the player is currently watching.
     pub watched_section: AtomicCell<Cylindrical>,
     pub(crate) registered_chunk_view: Mutex<Option<Cylindrical>>,
+    pub(crate) chunk_view_publication: AtomicCell<ViewPublication>,
     /// The last time the player performed an action (for idle timeout).
     pub last_action_time: AtomicCell<Instant>,
     /// The ping in millis.
@@ -1194,6 +1195,7 @@ impl Player {
                 NonZero::<u8>::MIN,
             )),
             registered_chunk_view: Mutex::default(),
+            chunk_view_publication: AtomicCell::new(ViewPublication::Ready),
             last_action_time: AtomicCell::new(std::time::Instant::now()),
             ping: AtomicU32::new(0),
             last_attacked_ticks: AtomicU32::new(0),
@@ -5215,6 +5217,7 @@ impl Player {
             .registered_chunk_view
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.chunk_view_publication.store(ViewPublication::Ready);
         let Some(watched) = registered.take() else {
             return Vec::new();
         };
