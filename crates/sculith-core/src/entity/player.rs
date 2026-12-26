@@ -4209,30 +4209,9 @@ impl Player {
         let ClientPlatform::Bedrock(bedrock_client) = self.client.as_ref() else {
             return;
         };
-        if self.bedrock_spawned.load(Ordering::Relaxed) {
+        if !bedrock_client.try_queue_player_spawn(self) {
             return;
         }
-        // Check, claim and enqueue under the sender lock: a world change resets the sender
-        // under it, so a task of the old world can neither claim the new latch nor queue its spawn.
-        // Chunk tasks finish concurrently, so only one may spawn
-        let Ok(sender) = self.chunk_sender.try_lock() else {
-            return;
-        };
-        if sender.missing_spawn_columns() != 0 || self.bedrock_spawned.load(Ordering::Relaxed) {
-            return;
-        }
-        if !bedrock_client.try_ack_dimension_change(self.entity_id()) {
-            return;
-        }
-        if !bedrock_client.try_enqueue_spawn_status() {
-            // A later tick can retry without claiming the spawn latch.
-            return;
-        }
-        self.bedrock_spawned.store(true, Ordering::SeqCst);
-        // Gameplay can proceed once the spawn is queued. Keep client_loaded
-        // for the acknowledgement received from the client.
-        self.client_loaded_timeout.store(0, Ordering::Relaxed);
-        drop(sender);
         let world = self.world();
         world.sync_bedrock_game_rules(bedrock_client);
         world.sync_bedrock_weather(bedrock_client);
@@ -10282,6 +10261,71 @@ mod tests {
     use sculith_protocol::bedrock::network_item::ContainerName;
     use sculith_util::math::{position::BlockPos, vector3::Vector3};
     use uuid::Uuid;
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dimension_and_spawn_hooks_can_read_chunk_readiness()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::{
+            net::bedrock::play_input_session,
+            plugin::{BoxFuture, EventHandler, EventPriority, server::packet::PacketSentEvent},
+            server::Server,
+        };
+        use sculith_data::bedrock_packet::{PLAY_STATUS, PLAYER_ACTION};
+        use sculith_util::math::vector2::Vector2;
+        use std::sync::{Arc, PoisonError, mpsc};
+
+        struct Probe(mpsc::Sender<(i32, bool)>);
+        impl EventHandler<PacketSentEvent> for Probe {
+            fn handle_blocking<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a mut PacketSentEvent,
+            ) -> BoxFuture<'a, ()> {
+                Box::pin(async move {
+                    if matches!(event.packet_id, PLAYER_ACTION | PLAY_STATUS) {
+                        // A blocking read here would deadlock a caller that retained the guard.
+                        let ready = event
+                            .player
+                            .chunk_sender
+                            .try_lock()
+                            .is_ok_and(|state| state.missing_spawn_columns() == 0);
+                        let _ = self.0.send((event.packet_id, ready));
+                    }
+                })
+            }
+        }
+
+        let root = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&root).await;
+        client.set_player(player.clone());
+        let (observed, results) = mpsc::channel();
+        server.plugin_manager.register::<PacketSentEvent, _>(
+            Arc::new(Probe(observed)),
+            EventPriority::Normal,
+            true,
+        );
+        {
+            let mut sender = player
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            for (x, z) in [(0, 0), (1, 0), (0, 1), (-1, 0), (0, -1)] {
+                sender.mark_sent_out_of_band(Vector2::new(x, z));
+            }
+        }
+        client.expect_dimension_ack();
+        player.try_bedrock_spawn();
+        player.try_bedrock_spawn();
+        client.clear_player();
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        assert_eq!(
+            results.try_iter().collect::<Vec<_>>(),
+            [(PLAYER_ACTION, true), (PLAY_STATUS, true)]
+        );
+        Ok(())
+    }
 
     #[tokio::test]
     async fn personal_spawn_facing_reads_modern_and_legacy_saves()

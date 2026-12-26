@@ -85,6 +85,7 @@ mod packet_observers;
 mod packet_queue;
 mod play_ingress;
 pub(crate) mod rejoin_respawn;
+mod spawn_status;
 mod spawn_wakes;
 #[cfg(test)]
 pub(crate) use play_ingress::tests::{
@@ -546,6 +547,7 @@ struct ClientActivity {
     // `None` after the client acknowledges its initial spawn.
     join_forms: std::sync::Mutex<Option<Vec<CModalFormRequest>>>,
     dimension_ack_pending: AtomicBool,
+    preparing_spawn: AtomicBool,
     camera_attachment: std::sync::OnceLock<std::sync::Mutex<Option<i32>>>,
     horse_jump: std::sync::Mutex<horse_jump::HorseJumpInput>,
     packet_observers: std::sync::OnceLock<packet_observers::PacketObservers>,
@@ -709,6 +711,7 @@ impl BedrockClient {
                 last_seen: AtomicCell::new(Instant::now()),
                 join_forms: std::sync::Mutex::new(Some(Vec::new())),
                 dimension_ack_pending: AtomicBool::new(false),
+                preparing_spawn: AtomicBool::new(false),
                 camera_attachment: std::sync::OnceLock::new(),
                 horse_jump: std::sync::Mutex::default(),
                 packet_observers: std::sync::OnceLock::new(),
@@ -895,18 +898,6 @@ impl BedrockClient {
             *encoded = Vec::new();
         }
         Ok(true)
-    }
-
-    pub(crate) fn try_enqueue_spawn_status(&self) -> bool {
-        use sculith_protocol::bedrock::client::play_status::CPlayStatus;
-        let Ok(data) = self.serialize_packet(&CPlayStatus::PlayerSpawn) else {
-            return false;
-        };
-        if !self.try_enqueue_packet_data(data) {
-            return false;
-        }
-        self.session.stage("spawn_queued");
-        true
     }
 
     fn idle_timeout_reached(&self, idle: Duration) -> bool {

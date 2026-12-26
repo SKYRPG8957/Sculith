@@ -7204,11 +7204,18 @@ pub(super) mod tests {
 
         client.expect_dimension_ack();
         select(1);
-        let acknowledged = {
-            let _sender = player.chunk_sender.lock().unwrap();
-            client.try_ack_dimension_change(player.entity_id())
-        };
-        assert!(acknowledged);
+        client.set_player(player.clone());
+        {
+            let mut sender = player
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for x in 0..5 {
+                sender.mark_sent_out_of_band(Vector2::new(x, 0));
+            }
+        }
+        assert!(client.try_queue_player_spawn(&player));
+        client.clear_player();
         client.drain_world_input(&player, None, Some(&world), 1);
         assert_eq!(player.inventory.get_selected_slot(), 0);
         select(2);
