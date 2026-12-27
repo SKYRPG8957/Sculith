@@ -1,7 +1,7 @@
 //! Initial delivery of co-located, unpublished stationary arrows. The terrain
 //! guard covers one viewer at a time, including the last frame of the group.
 use super::{
-    Arc, ArrowEntity, BedrockConnectionPacketSentEvent, Bytes, ClientPlatform, EntityBase,
+    Arc, ArrowEntity, BedrockConnectionPacketSentEvent, Bytes, ClientPlatform, Entity, EntityBase,
     EntityTracker, JavaByVersion, JavaMinecraftVersion, MIN_INDEXED_PLAYER_VIEWS, Ordering,
     PacketSentEvent, Player, Relaxed, Server, SharedJavaPackets, TrackedEntity, Viewers, World,
     capped_view_distance, in_tracking_range,
@@ -36,6 +36,7 @@ impl ArrowRecipients {
 
 pub(super) struct InitialArrow<'a> {
     tracker: &'a TrackedEntity,
+    base: &'a Entity,
     viewers: RwLockWriteGuard<'a, Viewers>,
     java: JavaByVersion<Option<SharedJavaPackets>>,
     bedrock: Option<Bytes>,
@@ -66,6 +67,7 @@ impl<'a> InitialArrow<'a> {
         viewers.invalidate_snapshots();
         Some(Self {
             tracker,
+            base,
             viewers,
             java,
             bedrock,
@@ -91,10 +93,10 @@ impl SpawnPackets {
         // The group is accepted as a unit. Read the wide, lock-backed UUID
         // once per viewer and leave any actual restore to ordinary pairing.
         let pending_vehicle = player.pending_vehicle_uuid();
-        if arrows.iter().any(|arrow| {
-            let base = arrow.tracker.entity.get_entity();
-            base.is_removed() || pending_vehicle == Some(base.entity_uuid)
-        }) {
+        if arrows
+            .iter()
+            .any(|arrow| arrow.base.is_removed() || pending_vehicle == Some(arrow.base.entity_uuid))
+        {
             return false;
         }
         // The fresh group starts empty and is always published as a unit.
@@ -159,12 +161,12 @@ pub(super) fn deliver(
     let Some(first) = arrows.first() else {
         return 0;
     };
+    let base = first.base;
     let first = first.tracker;
-    let base = first.entity.get_entity();
     let position = base.pos.load();
     let chunk = base.chunk_pos.load();
     if arrows.iter().skip(1).any(|item| {
-        let other = item.tracker.entity.get_entity();
+        let other = item.base;
         other.pos.load() != position
             || other.chunk_pos.load() != chunk
             || item.tracker.tracking_range != first.tracking_range
