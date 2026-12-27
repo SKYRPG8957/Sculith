@@ -217,9 +217,9 @@ jobs:
             python3 tests/interop/plugin_catalog.py "$server" "$wasm" --protocol "$version" || failure=1
           done
           TOKIO_WORKER_THREADS=1 python3 tests/interop/plugin_catalog.py "$server" "$wasm" \
-            --protocol 777 --bedrock "$RUNNER_TEMP/catalog-2225" --bedrock-protocol 2225 || failure=1
+            --protocol 777 --bedrock "$RUNNER_TEMP/catalog-2225" --bedrock-protocol 2225 --check-idle || failure=1
           TOKIO_WORKER_THREADS=1 python3 tests/interop/plugin_catalog.py "$server" "$wasm" \
-            --protocol 778 --bedrock "$RUNNER_TEMP/catalog-2259" --bedrock-protocol 2259 || failure=1
+            --protocol 778 --bedrock "$RUNNER_TEMP/catalog-2259" --bedrock-protocol 2259 --check-idle || failure=1
           python3 tests/interop/world_guard.py "$server" || failure=1
           python3 tests/interop/winter_views.py "$server" \
             "$RUNNER_TEMP/probe-2225" "$RUNNER_TEMP/probe-2259" || failure=1
