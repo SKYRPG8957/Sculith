@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::cell::{Cell, OnceCell};
 use std::sync::atomic::{
     AtomicBool, AtomicU32,
@@ -1439,25 +1440,25 @@ impl TrackedEntity {
         Some(data.into())
     }
 
-    fn pair_stationary_arrow(
+    fn pair_stationary_arrow<'p>(
         &self,
         world: &World,
         server: &Server,
-        players: &[Arc<Player>],
-    ) -> usize {
+        players: &'p [Arc<Player>],
+    ) -> Cow<'p, [Arc<Player>]> {
         let Some(_native) = server.plugin_manager.try_without_native_code() else {
-            return 0;
+            return Cow::Borrowed(players);
         };
         if server.plugin_manager.has_handlers::<PacketSentEvent>()
             || server
                 .plugin_manager
                 .has_handlers::<BedrockConnectionPacketSentEvent>()
         {
-            return 0;
+            return Cow::Borrowed(players);
         }
         let formats = arrow_group::ArrowRecipients::new(players);
         let Some(arrow) = arrow_group::InitialArrow::prepare(self, &formats) else {
-            return 0;
+            return Cow::Borrowed(players);
         };
         arrow_group::deliver(&mut [arrow], world, server, players)
     }
@@ -1944,34 +1945,61 @@ impl TrackedEntity {
     }
 
     pub fn broadcast_removed(&self, world: &World) {
-        let (seen_by, bedrock_count) = {
+        let (viewers, bedrock_count) = {
             let mut guard = self
                 .seen_by
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let bedrock_count = self.bedrock_watchers.swap(0, Relaxed);
-            (std::mem::take(&mut *guard).players, bedrock_count)
+            (std::mem::take(&mut *guard), bedrock_count)
         };
-        if seen_by.len() != bedrock_count as usize {
-            let entity_ids = [self.entity_id.into()];
-            let je_packet = CRemoveEntities::new(&entity_ids);
-            World::broadcast_java_players_with_server(
-                &je_packet,
-                seen_by.values(),
-                Some(&world.server),
-            );
+        // An unchanged arrow group shares the same immutable recipients. Pairing
+        // edits detach its cache. Avoid building a fresh index for a lone actor.
+        let shared =
+            matches!(viewers.players, ViewerMap::Shared(_)) && viewers.cache.get().is_some();
+        let server = Some(&world.server);
+        if viewers.players.len() != bedrock_count as usize {
+            let ids = [self.entity_id.into()];
+            let packet = CRemoveEntities::new(&ids);
+            if shared {
+                World::broadcast_java_clients_with_server(
+                    &packet,
+                    viewers
+                        .java_clients()
+                        .iter()
+                        .filter_map(|client| client.java()),
+                    server,
+                );
+            } else {
+                World::broadcast_java_players_with_server(
+                    &packet,
+                    viewers.players.values(),
+                    server,
+                );
+            }
         }
         if bedrock_count != 0 {
-            let be_packet = CRemoveActor::new(VarLong(i64::from(self.entity_id)));
-            World::broadcast_bedrock_grouped_with_server(
-                &be_packet,
-                seen_by.values().filter_map(|player| {
-                    let client = player.client.bedrock()?;
-                    client.retire_camera_attachment(Some(self.entity_id));
-                    Some(client)
-                }),
-                Some(&world.server),
-            );
+            let packet = CRemoveActor::new(VarLong(i64::from(self.entity_id)));
+            let retire = |client: &&Arc<BedrockClient>| {
+                client.retire_camera_attachment(Some(self.entity_id));
+            };
+            if shared {
+                World::broadcast_bedrock_grouped_with_server(
+                    &packet,
+                    viewers.bedrock_clients().iter().inspect(retire),
+                    server,
+                );
+            } else {
+                World::broadcast_bedrock_grouped_with_server(
+                    &packet,
+                    viewers
+                        .players
+                        .values()
+                        .filter_map(|player| player.client.bedrock())
+                        .inspect(retire),
+                    server,
+                );
+            }
         }
     }
 
@@ -2798,12 +2826,12 @@ impl EntityTracker {
         // bytes while native code is absent and no pairing can mutate the actor.
         let server = world.server.upgrade();
         let server = server.as_deref();
-        let first = server
+        let remaining = server
             .filter(|_| players.len() >= MIN_INDEXED_PLAYER_VIEWS)
-            .map_or(0, |server| {
+            .map_or(Cow::Borrowed(players), |server| {
                 tracked.pair_stationary_arrow(world, server, players)
             });
-        let players = &players[first..];
+        let players = remaining.as_ref();
         if players.is_empty() {
             return;
         }
@@ -4407,21 +4435,33 @@ mod tests {
                 .is_roster_paired(&roster)
         };
         mark_viewer_terrain_sent(first, chunk);
-        assert_eq!(tracked.pair_stationary_arrow(&world, &server, &roster), 2);
+        assert!(
+            tracked
+                .pair_stationary_arrow(&world, &server, &roster)
+                .is_empty()
+        );
         assert!(tracked.is_seen_by(&first.gameprofile.id));
         assert!(!tracked.is_seen_by(&second.gameprofile.id));
         assert!(!paired());
         tracked.forget_player(first);
 
         mark_viewer_terrain_sent(second, chunk);
-        assert_eq!(tracked.pair_stationary_arrow(&world, &server, &players), 2);
+        assert!(
+            tracked
+                .pair_stationary_arrow(&world, &server, &players)
+                .is_empty()
+        );
         assert!(!paired());
         for player in &players {
             assert!(tracked.is_seen_by(&player.gameprofile.id));
             tracked.forget_player(player);
         }
 
-        assert_eq!(tracked.pair_stationary_arrow(&world, &server, &roster), 2);
+        assert!(
+            tracked
+                .pair_stationary_arrow(&world, &server, &roster)
+                .is_empty()
+        );
         assert!(paired());
         let rejoined = Arc::new(players.to_vec());
         world.players.store(rejoined.clone());
@@ -4490,7 +4530,7 @@ mod tests {
                 assert!(trackers[1].entity.get_entity().mark_discarded());
             }
             assert_eq!(
-                arrow_group::deliver(&mut arrows, &world, &server, players),
+                players.len() - arrow_group::deliver(&mut arrows, &world, &server, players).len(),
                 served
             );
             drop(arrows);
@@ -4503,6 +4543,291 @@ mod tests {
                 served == 0 && !discard_tail
             );
         }
+        bedrock.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    fn fresh_arrow_group(world: &Arc<World>, count: usize) -> Vec<Arc<TrackedEntity>> {
+        (0..count)
+            .map(|_| {
+                let actor = crate::entity::r#type::from_type(
+                    &EntityType::ARROW,
+                    Vector3::new(10.5, 100.0, 10.5),
+                    world,
+                    Uuid::new_v4(),
+                );
+                actor.get_entity().set_has_no_gravity(true);
+                EntityTracker::new_tracked_entity(&actor)
+            })
+            .collect()
+    }
+
+    fn arrow_group_java_viewer(
+        source: &Player,
+        server: &Arc<Server>,
+        world: &Arc<World>,
+    ) -> Result<Arc<Player>, Box<dyn std::error::Error>> {
+        use crate::net::{PacketRateLimiter, PlayerConfig, java::pending::PendingConnection};
+
+        let pending = PendingConnection::from_transport(
+            Box::new(tokio::io::empty()),
+            Box::new(tokio::io::sink()),
+            "127.0.0.1:0".parse()?,
+            3,
+            PacketRateLimiter::new(false, 0.0, 0.0),
+            Arc::downgrade(server),
+        );
+        let mut profile = source.gameprofile.clone();
+        profile.id = Uuid::new_v4();
+        profile.name = "ArrowViewer".into();
+        let config = PlayerConfig::default();
+        let client = JavaClient::from_pending(pending, profile.clone(), config.clone());
+        let viewer = Arc::new(Player::new(
+            Arc::new(ClientPlatform::Java(client)),
+            profile,
+            config,
+            world,
+            GameMode::Survival,
+        ));
+        viewer.initial_spawn_complete.store(true, Relaxed);
+        viewer.set_client_loaded(true);
+        viewer.get_entity().set_pos(source.get_entity().pos.load());
+        Ok(viewer)
+    }
+
+    fn arrow_group_wire_bytes(trackers: &[Arc<TrackedEntity>], viewer: &Player) -> Option<usize> {
+        trackers.iter().try_fold(0, |bytes, tracker| {
+            let actor = tracker.entity.as_ref();
+            let size = match viewer.client.as_ref() {
+                ClientPlatform::Java(client) => {
+                    TrackedEntity::encode_restored_java_frames(actor, None, client.version.load())?
+                        .iter()
+                        .map(Bytes::len)
+                        .sum::<usize>()
+                }
+                ClientPlatform::Bedrock(_) => {
+                    TrackedEntity::encode_restored_bedrock_actor(actor, None)?.len()
+                }
+            };
+            Some(bytes + size)
+        })
+    }
+
+    fn queued_arrow_bytes(player: &Player) -> usize {
+        match player.client.as_ref() {
+            ClientPlatform::Java(connection) => connection.pending_bytes.load(Relaxed),
+            ClientPlatform::Bedrock(connection) => connection.pending_bytes.load(Relaxed),
+        }
+    }
+
+    fn check_deferred_viewers_before_a_disconnect(
+        world: &Arc<World>,
+        server: &Arc<Server>,
+        players: &[Arc<Player>; 3],
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let formats = arrow_group::ArrowRecipients::new(players);
+        // A failure later in the roster must neither swallow earlier stalled
+        // viewers nor add any of them to the fallback twice.
+        let trackers = fresh_arrow_group(world, 2);
+        let before = players.each_ref().map(|p| queued_arrow_bytes(p));
+        players[2]
+            .client
+            .java()
+            .ok_or("missing Java viewer")?
+            .clear_player();
+        let retry = {
+            let mut arrows = trackers
+                .iter()
+                .map(|tracker| arrow_group::InitialArrow::prepare(tracker, &formats))
+                .collect::<Option<Vec<_>>>()
+                .ok_or("group preparation failed")?;
+            let _first = players[0]
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let _second = players[1]
+                .chunk_sender
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            arrow_group::deliver(&mut arrows, world, server, players)
+        };
+        assert!(
+            retry
+                .iter()
+                .map(Arc::as_ptr)
+                .eq(players.iter().map(Arc::as_ptr))
+        );
+        assert_eq!(players.each_ref().map(|p| queued_arrow_bytes(p)), before);
+        assert!(trackers.iter().all(|tracker| !tracker.has_viewers()));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn busy_terrain_defers_only_that_viewer_in_a_full_arrow_group()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::net::bedrock::mixed_block_session;
+        use sculith_command::node::MAX_FORK_GROUP;
+        use std::num::NonZeroU8;
+
+        let folder = tempfile::tempdir()?;
+        let (server, world, [bedrock, java], client) = mixed_block_session(&folder).await;
+        let other = arrow_group_java_viewer(&java, &server, &world)?;
+        let players = [java, bedrock, other];
+        let chunk = Vector2::new(0, 0);
+        let radius = NonZeroU8::new(4).ok_or("invalid radius")?;
+        for player in &players {
+            player
+                .watched_section
+                .store(Cylindrical::new(chunk, radius));
+            mark_viewer_terrain_sent(player, chunk);
+            if let Some(connection) = player.client.java() {
+                connection.set_player(player.clone());
+                connection
+                    .version
+                    .store(if Arc::ptr_eq(player, &players[0]) {
+                        JavaMinecraftVersion::V_26_3
+                    } else {
+                        JavaMinecraftVersion::V_26_4
+                    });
+            }
+        }
+        world.players.store(Arc::new(players.to_vec()));
+        let formats = arrow_group::ArrowRecipients::new(&players);
+        for busy in &players {
+            let trackers = fresh_arrow_group(&world, MAX_FORK_GROUP);
+            let before = players.each_ref().map(|p| queued_arrow_bytes(p));
+            let retry = {
+                let mut arrows = trackers
+                    .iter()
+                    .map(|tracker| arrow_group::InitialArrow::prepare(tracker, &formats))
+                    .collect::<Option<Vec<_>>>()
+                    .ok_or("group preparation failed")?;
+                let _terrain = busy
+                    .chunk_sender
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                arrow_group::deliver(&mut arrows, &world, &server, &players)
+            };
+            assert_eq!(retry.len(), 1);
+            assert!(Arc::ptr_eq(&retry[0], busy));
+
+            let mut expected = before;
+            for (i, player) in players.iter().enumerate() {
+                let served = !Arc::ptr_eq(player, busy);
+                for tracker in &trackers {
+                    assert_eq!(tracker.is_seen_by(&player.gameprofile.id), served);
+                }
+                expected[i] +=
+                    arrow_group_wire_bytes(&trackers, player).ok_or("encoding failed")?;
+                assert_eq!(
+                    queued_arrow_bytes(player),
+                    if served { expected[i] } else { before[i] }
+                );
+            }
+            for tracker in &trackers {
+                tracker.update_players(&retry, &world);
+                assert_eq!(tracker.viewers().len(), players.len());
+                assert_eq!(tracker.bedrock_watchers.load(Relaxed), 1);
+                for player in &players {
+                    assert!(tracker.is_seen_by(&player.gameprofile.id));
+                }
+            }
+            assert_eq!(players.each_ref().map(|p| queued_arrow_bytes(p)), expected);
+            for tracker in &trackers {
+                tracker.update_players(&players, &world);
+            }
+            assert_eq!(players.each_ref().map(|p| queued_arrow_bytes(p)), expected);
+        }
+        check_deferred_viewers_before_a_disconnect(&world, &server, &players)?;
+        for player in &players {
+            if let Some(connection) = player.client.java() {
+                connection.clear_player();
+            }
+        }
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn grouped_removals_reuse_the_roster_until_a_viewer_leaves()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::net::bedrock::mixed_block_session;
+        use std::num::NonZeroU8;
+
+        let folder = tempfile::tempdir()?;
+        let (server, world, players, bedrock) = mixed_block_session(&folder).await;
+        let java = players[1].client.java().ok_or("missing Java viewer")?;
+        java.set_player(players[1].clone());
+        java.version.store(CURRENT_MC_VERSION);
+        let chunk = Vector2::new(0, 0);
+        let radius = NonZeroU8::new(4).ok_or("invalid radius")?;
+        for player in &players {
+            player
+                .watched_section
+                .store(Cylindrical::new(chunk, radius));
+            mark_viewer_terrain_sent(player, chunk);
+        }
+        let formats = arrow_group::ArrowRecipients::new(&players);
+        let trackers = fresh_arrow_group(&world, 4);
+        let deferred = {
+            let mut group = trackers
+                .iter()
+                .map(|tracker| arrow_group::InitialArrow::prepare(tracker, &formats))
+                .collect::<Option<Vec<_>>>()
+                .ok_or("group preparation failed")?;
+            arrow_group::deliver(&mut group, &world, &server, &players)
+        };
+        assert!(deferred.is_empty());
+
+        let shared = trackers[0]
+            .seen_by
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .cache
+            .get()
+            .cloned()
+            .ok_or("missing shared viewer cache")?;
+        assert!(shared.java_clients.get().is_none());
+        assert!(shared.bedrock_clients.get().is_none());
+        let pending = || {
+            [
+                bedrock.pending_bytes.load(Relaxed),
+                java.pending_bytes.load(Relaxed),
+            ]
+        };
+        let mut expected = pending();
+        for (tracker, keep) in
+            trackers
+                .iter()
+                .zip([[true, true], [false, true], [true, false], [true, true]])
+        {
+            for (player, include) in players.iter().zip(keep) {
+                if !include {
+                    tracker.forget_player(player);
+                }
+            }
+            if keep[0] {
+                let packet = CRemoveActor::new(VarLong(i64::from(tracker.entity_id)));
+                expected[0] += bedrock.serialize_packet(&packet)?.len();
+            }
+            if keep[1] {
+                let ids = [tracker.entity_id.into()];
+                expected[1] += java.serialize_packet(&CRemoveEntities::new(&ids))?.len();
+            }
+            tracker.broadcast_removed(&world);
+            assert_eq!(pending(), expected);
+            assert!(shared.java_clients.get().is_some());
+            assert!(shared.bedrock_clients.get().is_some());
+            assert!(!tracker.has_viewers());
+            assert!(!tracker.has_bedrock_watchers());
+            tracker.broadcast_removed(&world);
+            assert_eq!(pending(), expected);
+        }
+        java.clear_player();
+        world.players.store(Arc::default());
         bedrock.close().await;
         world.level.shutdown().await;
         Ok(())
@@ -4546,7 +4871,8 @@ mod tests {
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             tracked.pair_stationary_arrow(&world, &server, &players)
         };
-        assert_eq!(next, 1);
+        assert_eq!(next.len(), 1);
+        assert!(Arc::ptr_eq(&next[0], second));
         assert!(tracked.is_seen_by(&first.gameprofile.id));
         assert!(!tracked.is_seen_by(&second.gameprofile.id));
         assert!(tracked.has_bedrock_watchers());
@@ -4554,7 +4880,7 @@ mod tests {
         assert!(sent > be_bytes);
         assert_eq!(java.pending_bytes.load(Relaxed), java_bytes);
 
-        EntityTracker::track_unpublished_arrow(&tracked, &actor, base, &world, &players[next..]);
+        EntityTracker::track_unpublished_arrow(&tracked, &actor, base, &world, &next);
         assert!(tracked.is_seen_by(&second.gameprofile.id));
         assert_eq!(bedrock.pending_bytes.load(Relaxed), sent);
         assert!(java.pending_bytes.load(Relaxed) > java_bytes);
@@ -4593,7 +4919,11 @@ mod tests {
         base.synched_data.clear_dirty();
         let tracked = EntityTracker::new_tracked_entity(&actor);
         let roster = std::slice::from_ref(&java);
-        assert_eq!(tracked.pair_stationary_arrow(&world, &server, roster), 1);
+        assert!(
+            tracked
+                .pair_stationary_arrow(&world, &server, roster)
+                .is_empty()
+        );
         assert!(tracked.is_seen_by(&java.gameprofile.id));
         let sent = |tick| {
             tracked.tick_count.store(tick, Relaxed);
@@ -4698,7 +5028,10 @@ mod tests {
         );
         base.velocity.store(Vector3::new(0.1, 0.0, 0.0));
         let roster = std::slice::from_ref(&bedrock);
-        assert_eq!(tracked.pair_stationary_arrow(&world, &server, roster), 0);
+        assert_eq!(
+            tracked.pair_stationary_arrow(&world, &server, roster).len(),
+            roster.len()
+        );
         let mut moving = ArrowSpawnPackets::default();
         for viewer in [&java, &bedrock] {
             assert_eq!(
@@ -4769,7 +5102,10 @@ mod tests {
         base.set_has_no_gravity(false);
         let before = client.pending_bytes.load(Relaxed);
         let roster = std::slice::from_ref(&java);
-        assert_eq!(tracked.pair_stationary_arrow(&world, &server, roster), 0);
+        assert_eq!(
+            tracked.pair_stationary_arrow(&world, &server, roster).len(),
+            roster.len()
+        );
         assert_eq!(
             EntityTracker::enqueue_shared_arrow_spawn(&actor, &java, &server, false, &mut packets),
             None

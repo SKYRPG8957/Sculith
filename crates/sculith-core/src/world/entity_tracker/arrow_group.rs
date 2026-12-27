@@ -7,6 +7,7 @@ use super::{
     capped_view_distance, in_tracking_range,
 };
 use crate::plugin::api::events::entity::entity_spawn::EntitySpawnEvent;
+use std::borrow::Cow;
 use std::sync::RwLockWriteGuard;
 use std::time::Instant;
 
@@ -161,16 +162,16 @@ impl SpawnPackets {
     }
 }
 
-/// Return the prefix served without callbacks. Any remaining viewers can
-/// safely use normal pairing because the failed group queued no frames.
-pub(super) fn deliver(
+/// Return only viewers that still need normal pairing. A common failure
+/// can borrow the untouched suffix. Only isolated terrain stalls need a list.
+pub(super) fn deliver<'p>(
     arrows: &mut [InitialArrow<'_>],
     world: &World,
     server: &Server,
-    players: &[Arc<Player>],
-) -> usize {
+    players: &'p [Arc<Player>],
+) -> Cow<'p, [Arc<Player>]> {
     let Some(first) = arrows.first() else {
-        return 0;
+        return Cow::Borrowed(players);
     };
     let base = first.base;
     let first = first.tracker;
@@ -182,16 +183,23 @@ pub(super) fn deliver(
             || other.chunk_pos.load() != chunk
             || item.tracker.tracking_range != first.tracking_range
     }) {
-        return 0;
+        return Cow::Borrowed(players);
     }
     let mut packets = SpawnPackets::default();
     let mut delivery = crate::net::bedrock::ActorDelivery::begin(arrows.len());
     arrows[0].viewers.players.edit().reserve(players.len());
-    let mut served = players.len();
+    let mut deferred = Vec::new();
+    let mut suffix: &[_] = &[];
     for (index, player) in players.iter().enumerate() {
         let Ok(terrain) = player.chunk_sender.try_lock() else {
-            served = index;
-            break;
+            // Terrain readiness belongs to this player. Restoring a vehicle
+            // can change the actor before later viewers receive its spawn.
+            if player.pending_vehicle_uuid().is_some() {
+                suffix = &players[index..];
+                break;
+            }
+            deferred.push(Arc::clone(player));
+            continue;
         };
         if !player.can_simulate_in(world)
             || !player
@@ -218,17 +226,16 @@ pub(super) fn deliver(
             }
         };
         if !attached || !packets.enqueue(arrows, player, &mut delivery) {
-            served = index;
+            suffix = &players[index..];
             break;
         }
     }
-    // A viewer accepts the whole group or none. Even when a later viewer
-    // requires a fallback, publish the successful prefix before releasing
-    // any of the guards, or fallback pairing could duplicate a spawn.
+    // Publish the complete accepted set under every tracker guard. Normal
+    // pairing runs only after these guards and the native guard are gone.
     let Some((head, rest)) = arrows.split_first_mut() else {
-        return 0;
+        return Cow::Borrowed(players);
     };
-    if served == players.len() {
+    if deferred.is_empty() && suffix.is_empty() {
         head.viewers.remember_initial_roster(world, players);
     }
     if !rest.is_empty() && !head.viewers.players.is_empty() {
@@ -241,7 +248,12 @@ pub(super) fn deliver(
             arrow.tracker.bedrock_watchers.store(bedrock, Relaxed);
         }
     }
-    served
+    if deferred.is_empty() {
+        Cow::Borrowed(suffix)
+    } else {
+        deferred.extend_from_slice(suffix);
+        Cow::Owned(deferred)
+    }
 }
 
 impl World {
@@ -299,22 +311,24 @@ impl World {
             trackers.push(tracker);
         }
         let track_ns = phase_ns(&mut clock);
-        let (served, encode_ns) = if fresh {
+        let (remaining, encode_ns) = if fresh {
             let formats = ArrowRecipients::new(&players);
             let group = trackers
                 .iter()
                 .map(|tracked| InitialArrow::prepare(tracked, &formats))
                 .collect::<Option<Vec<_>>>();
             let encode_ns = phase_ns(&mut clock);
-            let served = group.map_or(0, |mut group| deliver(&mut group, self, server, &players));
-            (served, encode_ns)
+            let remaining = group.map_or(Cow::Borrowed(players.as_slice()), |mut group| {
+                deliver(&mut group, self, server, &players)
+            });
+            (remaining, encode_ns)
         } else {
-            (0, 0)
+            (Cow::Borrowed(players.as_slice()), 0)
         };
         drop(native);
-        if served != players.len() {
+        if !remaining.is_empty() {
             for tracker in trackers {
-                tracker.update_players(&players[served..], self);
+                tracker.update_players(&remaining, self);
             }
         }
         let deliver_ns = phase_ns(&mut clock);
@@ -332,7 +346,7 @@ impl World {
                 self.command_block_tick(),
                 count,
                 players.len(),
-                players.len() - served,
+                remaining.len(),
             );
         }
         Some(())
