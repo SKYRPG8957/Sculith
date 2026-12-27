@@ -369,9 +369,17 @@ fn new_engine(cache_dir: &Path, mode: StoreMode) -> Result<Engine, PluginInitErr
     config.concurrency_support(mode == StoreMode::Concurrent);
 
     let mut cache_config = CacheConfig::new();
-    cache_config.with_directory(cache_dir);
-    let cache = Cache::new(cache_config).map_err(PluginInitError::CacheCreationFailed)?;
-    config.cache(Some(cache));
+    // Wasmtime deletes unrecognized files under its cache root. Keep its
+    // worker away from both our .cwasm files and their atomic staging files.
+    cache_config.with_directory(cache_dir.join("wasmtime"));
+    match Cache::new(cache_config) {
+        Ok(cache) => {
+            config.cache(Some(cache));
+        }
+        Err(error) => {
+            tracing::warn!(%error, path = %cache_dir.display(), "Wasmtime module cache disabled");
+        }
+    }
 
     config.gc_support(true);
     config.wasm_gc(true);
@@ -468,14 +476,18 @@ fn cached_component(
             return Ok(component);
         }
         let component = compile().map_err(PluginInitError::ComponentNewFailed)?;
-        let bytes = component
+        // Readers must never map partial bytes or see a live mapping truncated.
+        // A failed publish (including a mapped destination on Windows) cannot
+        // invalidate the component that just finished compiling.
+        if let Err(error) = component
             .serialize()
-            .map_err(PluginInitError::ComponentCacheSerializeFailed)?;
-        // Two simultaneous loads may miss the same cache entry. A reader must never
-        // map a partially written component, nor may a writer truncate an active map.
-        if let Err(error) = publish_component(cache_dir, &cache_path, &bytes) {
-            // On Windows the winner may already have mapped the destination.
-            return cached().map_err(|_| PluginInitError::ComponentCacheWriteFailed(error));
+            .map_err(PluginInitError::ComponentCacheSerializeFailed)
+            .and_then(|bytes| {
+                publish_component(cache_dir, &cache_path, &bytes)
+                    .map_err(PluginInitError::ComponentCacheWriteFailed)
+            })
+        {
+            tracing::warn!(%error, path = %cache_path.display(), "Using the compiled Wasm component without updating its cache");
         }
         Ok(component)
     })
@@ -801,6 +813,71 @@ mod tests {
         let _warm = load()?;
         assert_eq!(compiled.load(std::sync::atomic::Ordering::Relaxed), 1);
         assert_eq!(std::fs::read_dir(dir.path())?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn cache_directory_vanishing_after_compile_preserves_the_live_component()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let cache = root.path().join("cache");
+        std::fs::create_dir(&cache)?;
+        let mut config = wasmtime::Config::new();
+        config.wasm_component_model(true);
+        let engine = wasmtime::Engine::new(&config).map_err(|error| error.to_string())?;
+        let bytes = ComponentBuilder::default().finish();
+        let component = super::cached_component(&engine, &bytes, &cache, || {
+            let component = wasmtime::component::Component::new(&engine, &bytes)?;
+            // Deterministic ENOENT after compilation, without timing a cleanup worker.
+            std::fs::remove_dir(&cache).map_err(|error| wasmtime::Error::msg(error.to_string()))?;
+            Ok(component)
+        })?;
+        let mut store = wasmtime::Store::new(&engine, ());
+        wasmtime::component::Linker::<()>::new(&engine)
+            .instantiate(&mut store, &component)
+            .map_err(|error| error.to_string())?;
+
+        std::fs::create_dir(&cache)?;
+        let _published = super::load_component(&engine, &bytes, &cache)?;
+        let _warm = super::cached_component(&engine, &bytes, &cache, || {
+            Err(wasmtime::Error::msg("unexpected second compilation"))
+        })?;
+        assert_eq!(std::fs::read_dir(&cache)?.count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn cache_worker_owns_only_the_wasmtime_subdirectory() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let root = tempfile::tempdir()?;
+        let cache = root.path().canonicalize()?.join("cache");
+        let engine = super::new_engine(&cache, super::StoreMode::Sequential)?;
+        assert!(cache.join("wasmtime").is_dir());
+        let bytes = ComponentBuilder::default().finish();
+        let _component = super::load_component(&engine, &bytes, &cache)?;
+        let path = cache.join(format!(
+            "{}-{}.cwasm",
+            super::calculate_hash_for_bytes(&bytes),
+            env!("CARGO_PKG_VERSION")
+        ));
+        assert!(path.is_file());
+        Ok(())
+    }
+
+    #[test]
+    fn unavailable_cache_does_not_bypass_component_validation()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let cache = root.path().canonicalize()?.join("cache");
+        std::fs::write(&cache, b"not a directory")?;
+        let engine = super::new_engine(&cache, super::StoreMode::Sequential)?;
+        let bytes = ComponentBuilder::default().finish();
+        let _valid = super::load_component(&engine, &bytes, &cache)?;
+        assert!(matches!(
+            super::load_component(&engine, b"invalid", &cache),
+            Err(PluginInitError::ComponentNewFailed(_))
+        ));
+        assert_eq!(std::fs::read(&cache)?, b"not a directory");
         Ok(())
     }
 
