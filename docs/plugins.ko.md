@@ -56,7 +56,9 @@ cargo build --locked --release --target wasm32-wasip2 --manifest-path examples/s
 
 ## 네이티브 플러그인 업데이트
 
-ABI 68 이하에서 업데이트한다면 먼저 서버를 종료하고 새 서버와 같은 커밋과 Rust 도구 체인으로 네이티브 플러그인을 다시 빌드하세요. 이전 Windows 실행 파일은 업데이트할 때 이 안내를 표시하지 않을 수 있습니다. 서버의 [`PLUGIN_API_VERSION`](../crates/sculith-core/src/plugin/mod.rs)과 플러그인의 `SCULITH_API_VERSION`이 다르면 로더가 실행을 거부합니다. 숫자만 바꾸면 메모리 레이아웃이 달라 서버가 종료될 수 있습니다.
+서버가 종료 중인 플러그인의 저장 결과를 추적하도록 메모리 구조가 바뀌어 네이티브 ABI가 70으로 올랐습니다. ABI 69 이하의 Rust 플러그인은 새 서버와 같은 커밋과 Rust 도구 체인으로 다시 빌드하세요. 실행 중인 서버를 종료한 뒤 서버와 플러그인을 함께 교체하세요. Wasm 플러그인은 그대로 쓸 수 있습니다.
+
+이전 Windows 실행 파일은 업데이트할 때 이 안내를 표시하지 않을 수 있습니다. 서버의 [`PLUGIN_API_VERSION`](../crates/sculith-core/src/plugin/mod.rs)과 플러그인의 `SCULITH_API_VERSION`이 다르면 로더가 실행을 거부합니다. 숫자만 바꾸면 메모리 레이아웃이 달라 서버가 종료될 수 있습니다.
 
 ABI 69부터 `BonemealArgs`에 행동 주체인 `player`가 들어갑니다. 디스펜서나 자연 성장에는 플레이어가 없습니다. 직접 `BlockBehaviour`를 구현했다면 `perform_bonemeal`에서 뼛가루를 소비할 때만 `true`를 반환하세요. 보호된 칸이나 취소된 작업은 `false`입니다. 이 변경은 Wasm 플러그인에 영향을 주지 않습니다.
 

@@ -537,7 +537,7 @@ impl SculithServer {
         if let Err(err) = self.server.plugin_manager.shutdown_plugins().await {
             error!("Error unloading plugins: {err}");
         } else {
-            info!("All plugins unloaded successfully");
+            info!("Plugin shutdown complete");
         }
     }
 

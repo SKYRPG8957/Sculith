@@ -10,7 +10,7 @@ use std::{
     ffi::OsStr,
     path::{Path, PathBuf},
     pin::Pin,
-    sync::{Arc, RwLock as SyncRwLock, RwLockReadGuard, atomic::AtomicBool},
+    sync::{Arc, OnceLock, RwLock as SyncRwLock, RwLockReadGuard, atomic::AtomicBool},
     thread::ThreadId,
     time::Duration,
 };
@@ -42,7 +42,7 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Bump this whenever the public plugin API or any shared type layout changes in a way
 /// that makes old binary plugins incompatible.
-pub const PLUGIN_API_VERSION: u32 = 69;
+pub const PLUGIN_API_VERSION: u32 = 70;
 
 pub(crate) const PLUGIN_DIR: &str = "./plugins";
 
@@ -235,6 +235,9 @@ struct LoadedPlugin {
     is_active: bool,
     context: Arc<Context>,
     path: PathBuf,
+    // A cancelled command can leave the server draining this instance.
+    // Detach the error slot on retirement, even if the library stays resident.
+    stop_failure: Option<Arc<OnceLock<String>>>,
 }
 
 /// Candidate opened by its loader that hasn't run its host-context `on_load` hook yet.
@@ -336,6 +339,13 @@ impl PluginManager {
             .unwrap_or_else(|_| Err("Plugin hook panicked".to_owned()))
     }
 
+    fn ensure_running(server: &Server) -> Result<(), ManagerError> {
+        if server.stop_token.is_cancelled() {
+            return Err(LoaderError::RuntimeError("Server is stopping".to_owned()).into());
+        }
+        Ok(())
+    }
+
     /// Unload active plugins. A plugin hook may call this while its own
     /// instance is stopping, so only the host waits on in-flight hooks.
     pub async fn unload_all_plugins(&self) -> Result<(), ManagerError> {
@@ -349,6 +359,9 @@ impl PluginManager {
 
     async fn unload_all_instances(&self, drain: bool) -> Result<(), ManagerError> {
         let contexts: Vec<_> = {
+            // Include any load that passed its stop check but has not yet
+            // published its context. Release both locks before running hooks.
+            let _reservations = self.plugin_states.read().await;
             let plugins = self
                 .plugins
                 .read()
@@ -356,13 +369,15 @@ impl PluginManager {
             plugins
                 .iter()
                 .filter(|p| drain || p.is_active)
-                .map(|p| Arc::clone(&p.context))
+                .filter_map(|p| {
+                    Some((Arc::clone(&p.context), Arc::clone(p.stop_failure.as_ref()?)))
+                })
                 .collect()
         };
 
         // A provider is active before any consumer is inserted.
         let mut failure = None;
-        for context in contexts.iter().rev() {
+        for (context, stopped) in contexts.iter().rev() {
             let name = &context.get_metadata().name;
             loop {
                 // The watcher can be cancelled while its server task is still
@@ -388,8 +403,11 @@ impl PluginManager {
                 }
                 break;
             }
+            if drain && let Some(message) = stopped.get() {
+                failure.get_or_insert_with(|| LoaderError::RuntimeError(message.clone()).into());
+            }
         }
-        if let Some(context) = contexts.first() {
+        if let Some((context, _)) = contexts.first() {
             context
                 .plugin_manager
                 .refresh_plugin_choices(&context.server)
@@ -425,7 +443,8 @@ impl PluginManager {
 
     /// Start watching the plugins directory for changes
     pub async fn start_watcher(self: &Arc<Self>, server: &Arc<Server>) -> Result<(), ManagerError> {
-        self.watch_catalog(server).await?;
+        let mut task_slot = self.hot_reload_task.write().await;
+        self.ensure_watcher(server, &mut task_slot).await?;
         self.set_hot_reload_enabled(true);
         Ok(())
     }
@@ -436,6 +455,15 @@ impl PluginManager {
         server: &Arc<Server>,
     ) -> Result<(), ManagerError> {
         let mut task_slot = self.hot_reload_task.write().await;
+        self.ensure_watcher(server, &mut task_slot).await
+    }
+
+    async fn ensure_watcher(
+        self: &Arc<Self>,
+        server: &Arc<Server>,
+        task_slot: &mut Option<JoinHandle<()>>,
+    ) -> Result<(), ManagerError> {
+        Self::ensure_running(server)?;
         if task_slot.is_some() {
             return Ok(());
         }
@@ -455,6 +483,7 @@ impl PluginManager {
             .watch(plugin_dir, RecursiveMode::NonRecursive)
             .map_err(|e| ManagerError::IoError(std::io::Error::other(e)))?;
 
+        Self::ensure_running(server)?;
         let manager = self.clone();
         let server_clone = Arc::clone(server);
         let task = server.spawn_task(async move {
@@ -508,8 +537,11 @@ impl PluginManager {
 
     /// Stop watching the plugins directory for changes
     pub async fn stop_watcher(&self) {
-        let handle = self.hot_reload_task.write().await.take();
-        self.set_hot_reload_enabled(false);
+        let handle = {
+            let mut task_slot = self.hot_reload_task.write().await;
+            self.set_hot_reload_enabled(false);
+            task_slot.take()
+        };
         if let Some(handle) = handle {
             handle.abort();
             // Do not take a shutdown snapshot until the watcher has stopped
@@ -717,6 +749,7 @@ impl PluginManager {
         // Unload takes the same lock before checking dependent reservations.
         // Publish the loading consumer before its provider can disappear.
         let mut states = self.plugin_states.write().await;
+        Self::ensure_running(server)?;
         {
             // Two preparations may read different names from the same path.
             // Reserve both identities until the hooks and loader finish.
@@ -767,6 +800,7 @@ impl PluginManager {
             is_active: false, // Will be set to true after successful initialization
             context: context.clone(),
             path: path.to_path_buf(),
+            stop_failure: Some(Arc::default()),
         };
 
         {
@@ -887,6 +921,7 @@ impl PluginManager {
         self: &Arc<Self>,
         server: &Arc<Server>,
     ) -> Result<std::time::Duration, ManagerError> {
+        Self::ensure_running(server)?;
         let path = Path::new(PLUGIN_DIR);
 
         if !path.exists() {
@@ -1170,6 +1205,7 @@ impl PluginManager {
         server: &Arc<Server>,
         path: &Path,
     ) -> Result<PreparedPlugin, ManagerError> {
+        Self::ensure_running(server)?;
         if !server.advanced_config.plugins.enabled {
             return Err(ManagerError::LoaderError(LoaderError::RuntimeError(
                 "Plugin system is disabled in configuration".to_string(),
@@ -1568,25 +1604,41 @@ impl PluginManager {
                 .find(|p| Arc::ptr_eq(&p.context, context))
                 .and_then(|p| p.loader_data.take());
             if let Some(data) = data {
-                result = std::panic::AssertUnwindSafe(async { loader.unload(data).await })
-                    .catch_unwind()
-                    .await
-                    .unwrap_or_else(|_| {
-                        Err(LoaderError::RuntimeError(
-                            "Plugin loader panicked during unload".to_owned(),
-                        ))
-                    });
+                result = std::panic::AssertUnwindSafe(async {
+                    loader.unload(data).await.map_err(Self::own_unload_error)
+                })
+                .catch_unwind()
+                .await
+                .unwrap_or_else(|_| {
+                    Err(LoaderError::RuntimeError(
+                        "Plugin loader panicked during unload".to_owned(),
+                    ))
+                });
             }
         }
 
-        let mut states = self.plugin_states.write().await;
-        if remove {
-            self.plugins
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .retain(|p| !Arc::ptr_eq(&p.context, context));
-        }
         let name = &context.get_metadata().name;
+        if let Some(message) = hook_error {
+            let detail = format!("Plugin {name} stopped, but on_unload failed ({message})");
+            let message = match result {
+                Ok(()) => detail,
+                Err(error) => format!("{detail} and the loader failed ({error})"),
+            };
+            result = Err(LoaderError::RuntimeError(message));
+        }
+        // The command's receiver may already be gone.
+        let failure = result.as_ref().err().map(|error| {
+            let message = match error {
+                LoaderError::RuntimeError(text) => text.clone(),
+                _ => format!("Plugin {name} failed to unload ({error})"),
+            };
+            if !failed_init {
+                error!("Failed to unload plugin {name}: {message}");
+            }
+            message
+        });
+        let mut states = self.plugin_states.write().await;
+        self.finish_unload(context, remove, failure);
         if let Some(error) = init_failure {
             states.insert(name.clone(), PluginState::Failed(error));
         } else {
@@ -1594,15 +1646,42 @@ impl PluginManager {
         }
         drop(states);
         self.state_notify.notify_waiters();
-        if let Some(message) = hook_error {
-            let detail = format!("Plugin {name} stopped, but on_unload failed ({message})");
-            let message = match result {
-                Ok(()) => detail,
-                Err(error) => format!("{detail} and the loader failed ({error})"),
-            };
-            return Err(LoaderError::RuntimeError(message).into());
-        }
         Ok(result?)
+    }
+
+    // A third-party error can run loader code in Display and Drop. Materialize
+    // it inside the unload boundary, before notifying waiters or returning it.
+    fn own_unload_error(error: LoaderError) -> LoaderError {
+        use std::fmt::Write as _;
+
+        let LoaderError::WasmInitializationError(source) = error else {
+            return error;
+        };
+        let mut message = String::new();
+        if write!(message, "{source}").is_err() {
+            "unprintable loader error".clone_into(&mut message);
+        }
+        LoaderError::WasmInitializationError(message.into())
+    }
+
+    fn finish_unload(&self, context: &Arc<Context>, remove: bool, failure: Option<String>) {
+        let mut plugins = self
+            .plugins
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(index) = plugins
+            .iter()
+            .position(|p| Arc::ptr_eq(&p.context, context))
+        {
+            if let Some(report) = plugins[index].stop_failure.take()
+                && let Some(message) = failure
+            {
+                let _ = report.set(message);
+            }
+            if remove {
+                plugins.remove(index);
+            }
+        }
     }
 
     /// Removes what a plugin has registered through its context.
@@ -2139,8 +2218,20 @@ mod tests {
         loader_gate: Mutex<()>,
         load_fails: AtomicBool,
         unload_fails: AtomicBool,
+        broken_unload_display: AtomicBool,
         outlived_library: AtomicBool,
     }
+
+    #[derive(Debug)]
+    struct UnprintableError;
+
+    impl std::fmt::Display for UnprintableError {
+        fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            Err(std::fmt::Error)
+        }
+    }
+
+    impl std::error::Error for UnprintableError {}
 
     /// Open until the loader data is dropped.
     struct FakeLibrary(Arc<AtomicBool>);
@@ -2274,6 +2365,11 @@ mod tests {
                 self.state.loader_started.notify_one();
                 let _gate = self.state.loader_gate.lock().await;
                 drop(data);
+                if self.state.broken_unload_display.load(Relaxed) {
+                    return Err(LoaderError::WasmInitializationError(Box::new(
+                        UnprintableError,
+                    )));
+                }
                 Ok(())
             })
         }
@@ -2820,6 +2916,55 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn shutdown_rejects_new_and_already_prepared_plugin_loads()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let plugins = FakePlugins::new(true).await?;
+        let manager = &plugins.server.plugin_manager;
+        let path = plugins.folder.join("example.fake");
+        // A slow load may finish preparing a candidate after shutdown's snapshot.
+        let candidate = manager.prepare_plugin(&plugins.server, &path).await?;
+        plugins.server.stop();
+        manager.shutdown_plugins().await?;
+
+        assert!(matches!(
+            manager
+                .spawn_plugin_initialization(&plugins.server, &path, candidate)
+                .await,
+            Err(ManagerError::LoaderError(LoaderError::RuntimeError(_)))
+        ));
+        assert!(matches!(
+            plugins.load("example.fake").await,
+            Err(ManagerError::LoaderError(LoaderError::RuntimeError(_)))
+        ));
+        assert!(manager.get_plugin_state("example").await.is_none());
+        assert!(manager.loaded_plugins().is_empty());
+        assert!(!manager.has_handlers::<ServerCommandEvent>());
+        assert!(!plugins.state.outlived_library.load(Relaxed));
+        plugins.server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn shutdown_rejects_watcher_activation_before_and_after_cleanup()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (_directory, server) = event_server().await?;
+        let manager = &server.plugin_manager;
+        // Stand in for the catalog watcher without touching the real plugin folder.
+        *manager.hot_reload_task.write().await = Some(server.spawn_task(std::future::pending()));
+        server.stop();
+        let activation = manager.start_watcher(&server).await;
+        let enabled = manager.is_hot_reload_enabled();
+        manager.shutdown_plugins().await?;
+        assert!(activation.is_err());
+        assert!(!enabled);
+        assert!(manager.start_watcher(&server).await.is_err());
+        assert!(!manager.is_hot_reload_enabled());
+        assert!(manager.hot_reload_task.read().await.is_none());
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn shutdown_waits_for_a_detached_consumer_before_stopping_its_provider()
     -> Result<(), Box<dyn std::error::Error>> {
         let plugins = FakePlugins::new(true).await?;
@@ -3036,6 +3181,67 @@ mod tests {
         assert!(blocked.iter().any(|s| s.contains("old-native-api")));
     }
 
+    #[tokio::test]
+    async fn shutdown_releases_the_reservation_when_loader_error_display_fails()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for hook_error in [false, true] {
+            let plugins = FakePlugins::new(true).await?;
+            let manager = &plugins.server.plugin_manager;
+            plugins.load("example.fake").await?;
+            plugins.state.unload_fails.store(hook_error, Relaxed);
+            plugins.state.broken_unload_display.store(true, Relaxed);
+            let outcome = manager.unload_plugin("example").await;
+            assert!(manager.get_plugin_state("example").await.is_none());
+            assert!(matches!(outcome, Err(ManagerError::LoaderError(ref error))
+                if error.to_string().contains("unprintable loader error")
+                    && error.to_string().contains("save failed") == hook_error));
+            plugins.server.stop();
+            tokio::time::timeout(Duration::from_secs(10), manager.shutdown_plugins()).await??;
+            plugins.server.shutdown().await;
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn shutdown_reports_a_detached_save_failure_only_once()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for can_unload in [true, false] {
+            let plugins = FakePlugins::new(can_unload).await?;
+            let manager = &plugins.server.plugin_manager;
+            plugins.load("example.fake").await?;
+            let gate = plugins.state.gate.lock().await;
+            plugins.state.unload_fails.store(true, Relaxed);
+
+            // The watcher owns the request. Cancelling it leaves cleanup running.
+            let owner = manager.clone();
+            let caller = tokio::spawn(async move { owner.unload_plugin("example").await });
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while manager.is_plugin_active("example") {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await?;
+            caller.abort();
+            assert!(caller.await.is_err_and(|err| err.is_cancelled()));
+
+            plugins.server.stop();
+            let mut shutdown = Box::pin(manager.shutdown_plugins());
+            assert!(futures::poll!(shutdown.as_mut()).is_pending());
+            drop(gate);
+            let outcome = tokio::time::timeout(Duration::from_secs(10), shutdown).await?;
+            assert!(matches!(
+                outcome,
+                Err(ManagerError::LoaderError(LoaderError::RuntimeError(message)))
+                    if message.contains("example") && message.contains("save failed")
+            ));
+            assert!(manager.get_plugin_state("example").await.is_none());
+            // An inactive native library can remain resident after its hook completed.
+            manager.shutdown_plugins().await?;
+            assert!(!plugins.state.outlived_library.load(Relaxed));
+            plugins.server.shutdown().await;
+        }
+        Ok(())
+    }
     #[tokio::test]
     async fn shutdown_hook_errors_reach_the_operator_after_cleanup()
     -> Result<(), Box<dyn std::error::Error>> {
