@@ -76,7 +76,7 @@ jobs:
           if tag.partition("-alpha.")[0] != "v" + version.partition("+")[0]:
               raise SystemExit(f"Release tag {tag} does not match package version {version}")
           PY
-      - uses: dtolnay/rust-toolchain@1.100.0
+      - uses: dtolnay/rust-toolchain@1.120.0
       - name: Prepare the trade registry for the Vanilla catalogue check
         working-directory: packaged-source
         run: cargo check --locked -p sculith-data
