@@ -55,8 +55,10 @@ packet ID and raw payload fields.
 The server negotiates a Bedrock version for each connection. On the outbound
 path, packet observers receive the common representation before the server
 encodes the final frame. For 2259 the encoder adds the network recovery profile,
-transfer option, sound options and queue flag on parameterized text. An older
-SDK can report `Unknown` for this version. Use the numeric protocol to
+transfer option, sound options and queue flag on parameterized text. Rust
+plugins receive `V_1_26_70` for both 1.26.70 and 1.26.71, which share protocol
+2259. The existing Wasm version enums report `Unknown` for this family.
+Wasm v0.2 plugins can call `get-protocol-version` on the Bedrock client to
 distinguish 2259 from 2225. See [client compatibility](compatibility.md).
 
 Under protocol 2225, v0.2 has decoders for all 37 serverbound and 78

@@ -1,26 +1,34 @@
 # Compatibility
 
-Sculith accepts Bedrock **1.26.70 (2259)** and **1.26.63 (2225)** on one listener. The Java listener accepts **26.4 (778)** and **26.3 (777)** directly. See [earlier releases and proxy setup](java-version-compatibility.md).
+The current source supports these direct connections. For a downloaded build, check its release notes. See [earlier releases and proxy setup](java-version-compatibility.md).
 
-Protocol clients joined a shared world on both Bedrock versions and Java. Automated checks cover terrain delivery, operator promotion and reconnects, first-join form responses and resource pack transfer. These checks cannot confirm how a game app renders the terrain, forms or packs, or how smoothly it runs.
+| Edition | Game version | Protocol |
+| --- | --- | --- |
+| Bedrock | 1.26.71, 1.26.70 | 2259 |
+| Bedrock | 1.26.63 | 2225 |
+| Java | 26.4.1 | 779 |
+| Java | 26.4 | 778 |
+| Java | 26.3 | 777 |
+
+Earlier tests used Bedrock 1.26.70 and 1.26.63 protocol clients alongside Java clients in a shared world. Automated checks cover terrain delivery, operator promotion and reconnects, first-join form responses and resource pack transfer. These checks cannot confirm how a game app renders the terrain, forms or packs, or how smoothly it runs.
 
 Packet observers see the shared packet layout before per-client encoding. Plugins that need the negotiated Bedrock version should use the numeric protocol field. Older plugin version enums report `Unknown` for 2259.
 
 ## Gameplay and data
 
-The full pack includes the Java 26.4 additions (28 items, including 25 blocks, plus the frostbite and ice ball entities). Bedrock 1.26.70 receives the new block states and creative entries. Bedrock 1.26.63 uses older block appearances. Java 26.4 receives the new IDs on a direct connection. Clients routed through a 777 backend and direct 26.3 clients receive older equivalents for the new blocks, items and entities.
+The full pack includes the Java 26.4 additions (28 items, including 25 blocks, plus the frostbite and ice ball entities). Bedrock clients on protocol 2259 receive the new block states and creative entries. Bedrock 1.26.63 uses older block appearances. Java 26.4 and 26.4.1 receive the new IDs on a direct connection. Clients routed through a 777 backend and direct 26.3 clients receive older equivalents for the new blocks, items and entities.
 
 Frostbite has zombie movement, ranged ice ball attacks and a three-second Freezing effect on melee hits. Ice ball damage depends on impact speed. A 1.26.63 observer sees a zombie and snowballs. Held and dropped items use the receiving player's registry, including when the player starts tracking an existing entity.
 
 Block placement and mining use the 26.4 tags for walls, stairs, slabs and tools. The server keeps a separate 26.3 tag list for older Java clients.
 
-The full pack adds 21 crafting patterns and 31 stonecutter choices. Bedrock 1.26.70 also receives six Freezing mixes. A partial pack must enable both the ingredient and the result for a new recipe to appear. Older clients keep their existing crafting catalogue. Double slabs drop two items and brittle ice needs Silk Touch. World datapacks can override the built-in loot tables for the new blocks and Frostbite.
+The full pack adds 21 crafting patterns and 31 stonecutter choices. Bedrock clients on protocol 2259 also receive six Freezing mixes. A partial pack must enable both the ingredient and the result for a new recipe to appear. Older clients keep their existing crafting catalogue. Double slabs drop two items and brittle ice needs Silk Touch. World datapacks can override the built-in loot tables for the new blocks and Frostbite.
 
-Each Bedrock version receives its own item registry and creative catalogue. A 1.26.63 client sees the earlier block definitions for icicles and ice crystals. The newer double slabs and freezing potion variants stay out of its creative list. Scaffolding uses version-specific block states in chunks, updates and inventory icons. Switching clients preserves the server's item IDs.
+Sculith selects the Bedrock item registry and creative catalogue by protocol. A 1.26.63 client sees the earlier block definitions for icicles and ice crystals. The newer double slabs and freezing potion variants stay out of its creative list. Scaffolding uses version-specific block states in chunks, updates and inventory icons. Switching clients preserves the server's item IDs.
 
 Freezing uses the same server-side effect for both editions. Brew ice balls
 with awkward potions for 45 seconds of Freezing or add redstone to extend
-it to 90 seconds. Bedrock 1.26.70 and Java 26.4 receive the native effect.
+it to 90 seconds. Bedrock protocol 2259 and Java protocols 778 and 779 receive the native effect.
 On earlier clients the bottle or tipped arrow looks like Slowness and the
 Freezing icon is omitted. The stored item and freezing damage stay the same.
 

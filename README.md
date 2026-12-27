@@ -7,8 +7,8 @@
 **Bedrock-first Minecraft server software written in Rust, with native Java Edition crossplay.**
 
 [![CI](https://img.shields.io/github/actions/workflow/status/SKYRPG8957/Sculith/rust.yml?branch=main&style=flat-square&label=CI)](https://github.com/SKYRPG8957/Sculith/actions/workflows/rust.yml)
-[![Bedrock](https://img.shields.io/badge/Bedrock-1.26.70_(v2259)-2ea44f?style=flat-square)](docs/compatibility.md)
-[![Java](https://img.shields.io/badge/Java-26.4%20%7C%2026.3-orange?style=flat-square)](docs/compatibility.md)
+[![Bedrock](https://img.shields.io/badge/Bedrock-1.26.71_(v2259)-2ea44f?style=flat-square)](docs/compatibility.md)
+[![Java](https://img.shields.io/badge/Java-26.4.1%20%7C%2026.4%20%7C%2026.3-orange?style=flat-square)](docs/compatibility.md)
 [![Rust](https://img.shields.io/badge/Rust-1.97%2B-dea584?style=flat-square&logo=rust&logoColor=white)](rust-toolchain.toml)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue?style=flat-square)](LICENSE)
 [![Plugin SDK](https://img.shields.io/badge/Plugin_SDK-MIT_%2F_Apache--2.0-lightgrey?style=flat-square)](UPSTREAM.md)
@@ -21,7 +21,7 @@
 
 ---
 
-Sculith runs Bedrock **1.26.70 and 1.26.63** and Java **26.4 and 26.3** in one world. Each edition uses one port for both versions. See [compatibility and gameplay limits](docs/compatibility.md) or [older Java versions](docs/java-version-compatibility.md).
+Players on **Bedrock 1.26.71, 1.26.70 and 1.26.63** can share a world with players on **Java 26.4.1, 26.4 and 26.3**. Each edition uses one port. See [compatible clients and gameplay limits](docs/compatibility.md) or [older Java versions](docs/java-version-compatibility.md).
 
 The base engine runs on its own. Add [Rust or Wasm plugins](examples/README.md) in `plugins/` for custom commands, forms and packet hooks. To enable more mobs, items or trading, install [Sculith Vanilla](packs/sculith-vanilla/README.md) as `packs/sculith-vanilla.scpack`. Both can run together.
 
@@ -38,7 +38,7 @@ The base engine runs on its own. Add [Rust or Wasm plugins](examples/README.md) 
 
 Already running Sculith? Follow the [backup and update guide](docs/distribution.md#updates).
 
-1. For a new server, download the Windows x64 `.zip` and matching `.zip.sha256` under [release **Assets**](https://github.com/SKYRPG8957/Sculith/releases/latest).
+1. For a new server, choose a release that supports your game version. Download the Windows x64 `.zip` and matching `.zip.sha256` under [release **Assets**](https://github.com/SKYRPG8957/Sculith/releases/latest).
 2. [Verify the checksum](docs/getting-started.md#1-download-and-extract), extract the ZIP into an empty writable folder and double-click `sculith.exe`. If prompted, press Enter to keep your version or type `Y` and press Enter to update the executable. The server creates `server.properties` and the world on first start.
 3. To enable Java crossplay, run `stop` in the console, wait for the server to exit, set `java-enabled=true` in `server.properties` and reopen `sculith.exe`.
 4. Join with a supported game version. Use port `19132` for Bedrock and `localhost:25565` for Java on the server PC. For another device, use the server PC's local network address.

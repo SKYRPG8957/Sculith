@@ -2,9 +2,14 @@
 
 [한국어](getting-started.ko.md) · [Compatibility](compatibility.md) · [Updates and recovery](distribution.md)
 
-[Sculith Windows x64](https://github.com/SKYRPG8957/Sculith/releases/latest) accepts **Bedrock 1.26.70 and 1.26.63** and **Java 26.4 and 26.3**. For an existing Sculith server, follow the [update guide](distribution.md#updates). [Import a Bedrock LevelDB or `.mcworld` save](worlds.md#importing-bedrock-worlds) into a separate folder before opening it.
+This guide covers the current source. Before downloading a Windows ZIP, check the [release notes](https://github.com/SKYRPG8957/Sculith/releases/latest) for your game version. For an existing Sculith server, follow the [update guide](distribution.md#updates). [Import a Bedrock LevelDB or `.mcworld` save](worlds.md#importing-bedrock-worlds) into a separate folder before opening it.
 
-Both Bedrock versions use the same port. The startup log shows `Bedrock 1.26.70 (protocol 2259)`. Sculith accepts Java 26.4 and 26.3 on the same Java port. For Java 26.4 on Alpha 5, see [proxy setup](java-version-compatibility.md).
+| Edition | Game version (protocol) | Default port |
+| --- | --- | --- |
+| Bedrock | 1.26.71 and 1.26.70 (2259), 1.26.63 (2225) | 19132 TCP and UDP |
+| Java | 26.4.1 (779), 26.4 (778), 26.3 (777) | 25565 TCP |
+
+Each edition uses one port for all listed versions. Java clients can join directly with no mods. For older servers, see [Java version compatibility](java-version-compatibility.md).
 
 ## 1. Download and extract
 
@@ -55,9 +60,9 @@ For the first crossplay test, keep the server PC and the other device on the sam
 
 | Client | Address to enter |
 | --- | --- |
-| Java 26.4 or 26.3 on the server PC | Multiplayer → Direct Connection → `127.0.0.1:25565` |
-| Java 26.4 or 26.3 on another device | The server PC's local IPv4 address followed by `:25565` |
-| Bedrock 1.26.70 or 1.26.63 on another device with Add Server available | The server PC's local IPv4 address; port `19132` |
+| Java on the server PC | Multiplayer → Direct Connection → `127.0.0.1:25565` |
+| Java on another device | The server PC's local IPv4 address followed by `:25565` |
+| Bedrock on another device with Add Server available | The server PC's local IPv4 address and port `19132` |
 
 For example, if the server PC is `192.168.1.20`, another Java client uses `192.168.1.20:25565`. A Bedrock client uses address `192.168.1.20` and port `19132`. Replace that example address with your own. If you changed either port, use the configured value.
 

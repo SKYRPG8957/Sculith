@@ -2,9 +2,14 @@
 
 [English](getting-started.md) · [호환성 표](compatibility.md) · [기존 서버 업데이트와 복구](#기존-서버-업데이트와-복구)
 
-[Sculith Windows x64](https://github.com/SKYRPG8957/Sculith/releases/latest)는 **Bedrock 1.26.70과 1.26.63**, **Java 26.4와 26.3** 접속을 지원합니다. Bedrock에서 가져온 LevelDB 월드나 `.mcworld`는 먼저 [새 폴더로 변환](worlds.md#importing-bedrock-worlds)하세요.
+이 안내는 현재 소스를 기준으로 합니다. Windows ZIP을 받기 전에 [릴리스 안내](https://github.com/SKYRPG8957/Sculith/releases/latest)에서 사용하는 게임 버전을 지원하는지 확인하세요. Bedrock의 LevelDB 월드나 `.mcworld`는 먼저 [새 폴더로 변환](worlds.md#importing-bedrock-worlds)하세요.
 
-두 Bedrock 버전은 같은 포트로 접속합니다. 서버 시작 로그에는 `Bedrock 1.26.70 (protocol 2259)`가 표시됩니다. Java 26.4와 26.3 모두 같은 Java 포트로 직접 접속합니다. Alpha 5에서 Java 26.4를 사용하려면 [프록시 설정](java-version-compatibility.md)을 따르세요.
+| 에디션 | 게임 버전(프로토콜) | 기본 포트 |
+| --- | --- | --- |
+| Bedrock | 1.26.71·1.26.70(2259), 1.26.63(2225) | 19132 TCP·UDP |
+| Java | 26.4.1(779), 26.4(778), 26.3(777) | 25565 TCP |
+
+같은 에디션이면 게임 버전이 달라도 같은 포트로 접속합니다. 위 Java 버전은 모드나 프록시 없이 바로 접속할 수 있습니다. 이전 서버를 사용한다면 [Java 버전별 접속 방법](java-version-compatibility.md)을 확인하세요.
 
 ## 1. 배포 파일 받기
 
@@ -55,9 +60,9 @@ Bedrock을 켜면 서버는 TCP 연결과 UDP 전송을 모두 준비한 뒤 시
 
 | 접속할 클라이언트 | 입력할 주소 |
 | --- | --- |
-| 서버와 같은 PC의 Java 26.4 또는 26.3 | 멀티플레이 → 직접 연결 → `127.0.0.1:25565` |
-| 다른 기기의 Java 26.4 또는 26.3 | 서버 PC의 로컬 IPv4 주소 뒤에 `:25565`를 붙임 |
-| 서버 추가가 가능한 다른 기기의 Bedrock 1.26.70 또는 1.26.63 | 주소는 서버 PC의 로컬 IPv4, 포트는 `19132` |
+| 서버와 같은 PC의 Java | 멀티플레이 → 직접 연결 → `127.0.0.1:25565` |
+| 다른 기기의 Java | 서버 PC의 로컬 IPv4 주소 뒤에 `:25565`를 붙임 |
+| 서버 추가가 가능한 다른 기기의 Bedrock | 주소는 서버 PC의 로컬 IPv4, 포트는 `19132` |
 
 예를 들어 서버 PC가 `192.168.1.20`이면 다른 Java 클라이언트에서는 `192.168.1.20:25565`로 접속합니다. Bedrock에서는 주소에 `192.168.1.20`, 포트에 `19132`를 입력합니다. 예시 주소를 자신의 서버 PC 주소로 바꾸세요. 설정에서 포트를 변경했다면 변경한 값을 사용합니다.
 

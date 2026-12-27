@@ -23,7 +23,10 @@ The Windows ZIP, Sculith Vanilla and Companion each have a separate SHA-256 file
 | Download | Where it goes |
 | --- | --- |
 | `sculith-vanilla.scpack` | Server `packs/` folder. Select modules in `server.properties`. |
-| `sculith-companion-26.4.jar` or `sculith-companion-26.3.jar` | Java client's `mods/` folder. Choose one matching the game version. See [Companion installation](../companion/README.md). |
+| `sculith-companion-26.4.jar` | Java 26.4 and 26.4.1 share this file. Check the release notes before using an older copy. |
+| `sculith-companion-26.3.jar` | Java 26.3 only. |
+
+Install one Companion JAR in the Java client's `mods/` folder. See [Companion installation](../companion/README.md).
 
 ## Updates
 

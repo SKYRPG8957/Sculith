@@ -1,12 +1,14 @@
 # Java version compatibility
 
-Since Alpha 6, Sculith accepts unmodified **Java 26.4 (778)** and **26.3 (777)** on the same TCP port. Enable `java-enabled=true` in `server.properties` and connect to the Java port, normally 25565. Bedrock uses its own port. Both listeners use the same world.
+The current source accepts unmodified **Java 26.4.1 (779)**, **26.4 (778)** and **26.3 (777)** on the same TCP port. Enable `java-enabled=true` in `server.properties` and connect to the Java port, normally 25565. Bedrock uses its own port. Both listeners use the same world.
 
 ## Direct connections
 
 Each client gets its own packet IDs, login sequence, synchronized registries, tags, chunks, commands, item IDs and entity metadata. The server keeps a stable inventory and world format. The Sculith Vanilla pack enables new content. A 26.3 client sees alternate items and block appearances when it lacks a 26.4 entry. Joining through a proxy pinned to 777 has the same limitation.
 
-If a 26.4 client disconnects, run `sculith --build-revision` in the server folder and check which port the player used. An Alpha 5 executable still requires the proxy described below. Keep online authentication enabled on public servers.
+Java 26.4.1 uses the 26.4 content registries and packet IDs. The serverbound `set_game_rule` packet (`0x3A`) changed in protocol 779. Each entry now carries a VarInt registry ID for the rule and a value of up to 64 characters. The packet accepts up to 256 entries. Protocol 778 sends the rule name.
+
+If a client disconnects, run `sculith --build-revision` in the server folder and check the release notes and the player's port. Direct support for Java 26.4 started in Alpha 6. The proxy setup below covers 26.4 on Alpha 5. Keep online authentication enabled on public servers.
 
 ## Java 26.4 through a 777 backend
 
@@ -75,7 +77,7 @@ With ViaRewind 4.2.0, set `compression-threshold = -1` in the `[advanced]` secti
 
 The signed forwarding checks on `0927c4fa6` decoded spawn, chunk data, and inventory on Java protocols 4 and 5 (1.7.2–1.7.10), 47 (1.8–1.8.9), 765 (1.20.3–1.20.4), 774 (1.21.11), 775 (26.1), 776 (26.2), and 777 (26.3). The tests also reached the world join packet on protocols 340 (1.12.2) and 393 (1.13). A direct Bedrock 2225 connection played alongside each Java version. The 1.7 and 1.8 checks used a platform at Y=65. Older clients with a fixed world height display terrain within their supported height range. [Sculith revision](https://github.com/SKYRPG8957/Sculith/tree/0927c4fa6ffead3244f7013ac41260fda86607fa)
 
-Shared packs use a separate HTTP(S) origin for Java downloads through Velocity. Bedrock receives the native archive from Sculith. The generated Java archive targets 26.3. [Configure shared pack delivery](resources.md#shared-resources-with-velocity)
+Shared packs use a separate HTTP(S) origin for Java downloads through Velocity. Bedrock receives the native archive from Sculith. The generated Java archive covers 26.3, 26.4 and 26.4.1. [Configure shared pack delivery](resources.md#shared-resources-with-velocity)
 
 ## Rebuilding the protocol tables
 

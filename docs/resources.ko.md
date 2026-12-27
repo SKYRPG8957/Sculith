@@ -107,8 +107,10 @@ Sculith 0.2.3부터 괄호를 8단계까지 중첩할 수 있습니다.
 Java ZIP 안의 `sculith-conversion.json`에서 변환 결과와 제외 이유를 확인할 수
 있습니다. Java 전용 ZIP을 지정하면 그 파일을 그대로 보내므로 자동으로 합치지 않습니다.
 
-[릴리스의 Assets](https://github.com/SKYRPG8957/Sculith/releases/latest)에서 게임 버전에 맞는
-`sculith-companion-26.4.jar` 또는 `sculith-companion-26.3.jar`와 `.sha256`을 받으세요.
+Java 26.4와 26.4.1은 같은 `sculith-companion-26.4.jar`를 사용합니다.
+Java 26.3은 `sculith-companion-26.3.jar`를 사용합니다.
+[서버와 같은 릴리스](https://github.com/SKYRPG8957/Sculith/releases)에서 게임 버전을
+지원하는지 확인하고 **Assets**에서 해당 JAR과 `.sha256`을 받으세요.
 체크섬을 확인하고 Fabric Loader 0.20.1 이상과 같은 게임 버전용 Fabric API를 설치한 뒤
 해당 JAR 하나를 Java 클라이언트의 `mods/`에 넣습니다. 서버에서 보내는 팩을 수락하세요.
 

@@ -18,6 +18,11 @@ Java gets a standard ZIP assembled from the same snapshot. The [optional
 Companion](../companion/README.md) plays converted player bone animations.
 Without it, Java keeps its normal player animations.
 
+For Java 26.4 and 26.4.1, install `sculith-companion-26.4.jar`. For Java 26.3,
+install `sculith-companion-26.3.jar`. Use the [file from your server's release](distribution.md#optional-files)
+and verify its SHA-256. Install Fabric Loader 0.20.1 or later and Fabric API for
+your game version, then place one Companion JAR in the client's `mods/` folder.
+
 ## Encryption
 
 `encrypt` defaults to `false`. When enabled, Sculith encrypts the generated
@@ -227,7 +232,7 @@ Configure a reverse proxy on that origin to forward GET and HEAD requests for
 on the backend hop, without a PROXY protocol header. Java gameplay uses
 Velocity's address. Bedrock downloads still use Sculith's Bedrock listener.
 
-The generated archive declares formats 97.1 (Java 26.3) through 104.0 (26.4). If older Java
+The generated archive declares formats 97.1 (Java 26.3) through 104.0 (26.4 and 26.4.1). If older Java
 clients need to join with text dialogs, set `engine.resource_pack.shared.required=false`
 so they can decline the pack. [Velocity and client versions](java-version-compatibility.md)
 
@@ -406,8 +411,8 @@ pending form and its existing expiry. Later shared forms can open immediately.
 Rebuild native plugins against the server revision you deploy. The [native
 loader](../crates/sculith-core/src/plugin/loader/native.rs) compares the plugin
 version with [`PLUGIN_API_VERSION`](../crates/sculith-core/src/plugin/mod.rs).
-Native ABI 74 changes map storage, cartography, mob and block entity types.
-Rebuild plugins from ABI 73 or earlier with the same Rust toolchain and revision as the
+Native ABI 75 changes map storage, cartography, mob, block entity and protocol version types.
+Rebuild plugins from ABI 74 or earlier with the same Rust toolchain and revision as the
 server. Stop the server before replacing the binaries. The Wasm interface is unchanged.
 Read entity tags with `get_scoreboard_tags` or
 `has_scoreboard_tag` and update them with `add_scoreboard_tag` or
