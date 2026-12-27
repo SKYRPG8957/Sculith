@@ -18,6 +18,117 @@ fn shipped_pack_covers_every_registered_entity_and_item() -> io::Result<()> {
 }
 
 #[test]
+fn mob_modules_pair_every_egg_with_its_actor_and_toolkit() -> io::Result<()> {
+    let mut eggs = 0;
+    for egg in (0..=u16::MAX).filter_map(Item::from_id) {
+        let key = egg
+            .registry_key
+            .strip_prefix("minecraft:")
+            .unwrap_or(egg.registry_key);
+        let Some(name) = key.strip_suffix("_spawn_egg") else {
+            continue;
+        };
+        let actor = EntityType::from_name(name).ok_or_else(|| io::Error::other(name))?;
+        let active = Content::parse(DISTRIBUTION, &format!("mob_{name}"))?;
+        assert!(active.entity(actor) && active.item(egg), "{name}");
+        eggs += 1;
+    }
+    assert_eq!(eggs, 89);
+    let sheep = Content::parse(DISTRIBUTION, "mob_sheep")?;
+    for item in [
+        &Item::WHEAT,
+        &Item::SHEARS,
+        &Item::MUTTON,
+        &Item::COOKED_MUTTON,
+        &Item::MAGENTA_DYE,
+        &Item::MAGENTA_WOOL,
+    ] {
+        assert!(sheep.item(item), "{}", item.registry_key);
+    }
+    assert!(!sheep.entity(&EntityType::COW));
+    assert!(!sheep.item(&Item::MILK_BUCKET));
+    let one = Content::parse(DISTRIBUTION, "mob_goat")?;
+    for item in [
+        &Item::WHEAT,
+        &Item::GOAT_HORN,
+        &Item::BUCKET,
+        &Item::MILK_BUCKET,
+    ] {
+        assert!(one.item(item), "{}", item.registry_key);
+    }
+    assert!(!one.entity(&EntityType::SHEEP));
+    let guardian = Content::parse(DISTRIBUTION, "guardians")?;
+    for kind in [&EntityType::GUARDIAN, &EntityType::ELDER_GUARDIAN] {
+        assert!(guardian.entity(kind));
+    }
+    for item in [&Item::COD, &Item::PRISMARINE_SHARD, &Item::WET_SPONGE] {
+        assert!(guardian.item(item), "{}", item.registry_key);
+    }
+    assert!(!guardian.entity(&EntityType::BREEZE));
+    let breeze = Content::parse(DISTRIBUTION, "mob_breeze")?;
+    assert!(breeze.entity(&EntityType::BREEZE_WIND_CHARGE));
+    assert!(breeze.entity(&EntityType::WIND_CHARGE));
+    assert!(breeze.item(&Item::BREEZE_ROD) && breeze.item(&Item::WIND_CHARGE));
+    assert!(!breeze.entity(&EntityType::GUARDIAN));
+    let simple = Content::parse(DISTRIBUTION, "entity.breeze")?;
+    assert!(!simple.entity(&EntityType::BREEZE_WIND_CHARGE));
+    assert!(!simple.item(&Item::BREEZE_SPAWN_EGG));
+    Ok(())
+}
+
+#[test]
+fn gameplay_modules_supply_inputs_products_and_projectiles() -> io::Result<()> {
+    let herd = Content::parse(DISTRIBUTION, "livestock")?;
+    for item in [
+        &Item::WHEAT_SEEDS,
+        &Item::GOLDEN_DANDELION,
+        &Item::CARROT_ON_A_STICK,
+        &Item::MILK_BUCKET,
+        &Item::BROWN_EGG,
+        &Item::BLUE_EGG,
+        &Item::COOKED_CHICKEN,
+    ] {
+        assert!(herd.item(item), "{}", item.registry_key);
+    }
+    for kind in [
+        &EntityType::EGG,
+        &EntityType::CHICKEN,
+        &EntityType::PIG,
+        &EntityType::COW,
+        &EntityType::SHEEP,
+        &EntityType::GOAT,
+    ] {
+        assert!(herd.entity(kind));
+    }
+    assert!(!herd.item(&Item::BREEZE_ROD));
+    assert!(!herd.villager_trading);
+    let crops = Content::parse(DISTRIBUTION, "farming")?;
+    for item in [
+        &Item::BONE_MEAL,
+        &Item::SUGAR_CANE,
+        &Item::WATER_BUCKET,
+        &Item::WHEAT_SEEDS,
+        &Item::IRON_HOE,
+        &Item::DISPENSER,
+        &Item::BLUE_ORCHID,
+    ] {
+        assert!(crops.item(item), "{}", item.registry_key);
+    }
+    assert!(!crops.entity(&EntityType::PIG));
+    let ice = Content::parse(DISTRIBUTION, "winter")?;
+    assert!(ice.entity(&EntityType::FROSTBITE) && ice.entity(&EntityType::ICE_BALL));
+    for item in (0..=u16::MAX)
+        .filter_map(Item::from_id)
+        .filter(|it| it.id >= Item::BRITTLE_ICE.id)
+    {
+        assert!(ice.item(item), "{}", item.registry_key);
+    }
+    assert!(ice.item(&Item::CALCITE) && ice.item(&Item::STONECUTTER));
+    assert!(!ice.entity(&EntityType::VILLAGER));
+    Ok(())
+}
+
+#[test]
 fn absent_none_auto_and_required_pack_survive_restart() -> io::Result<()> {
     let root = tempfile::tempdir()?;
     let packs = root.path().join("packs");
@@ -177,11 +288,13 @@ async fn livestock_selection_filters_world_spawns_and_creative_eggs() -> io::Res
     use std::sync::Arc;
     use uuid::Uuid;
 
-    for (selection, pigs, cows) in [
-        ("none", false, false),
-        ("pigs", true, false),
-        ("cows", false, true),
-        ("all", true, true),
+    for (selection, pigs, cows, herd, sea) in [
+        ("none", false, false, false, false),
+        ("pigs", true, false, false, false),
+        ("cows", false, true, false, false),
+        ("livestock", true, true, true, false),
+        ("guardians", false, false, false, true),
+        ("all", true, true, true, true),
     ] {
         let root = tempfile::tempdir()?;
         install_for_test(&root)?;
@@ -190,6 +303,15 @@ async fn livestock_selection_filters_world_spawns_and_creative_eggs() -> io::Res
         for (kind, egg, enabled) in [
             (&EntityType::PIG, &Item::PIG_SPAWN_EGG, pigs),
             (&EntityType::COW, &Item::COW_SPAWN_EGG, cows),
+            (&EntityType::GOAT, &Item::GOAT_SPAWN_EGG, herd),
+            (&EntityType::CHICKEN, &Item::CHICKEN_SPAWN_EGG, herd),
+            (&EntityType::SHEEP, &Item::SHEEP_SPAWN_EGG, herd),
+            (&EntityType::GUARDIAN, &Item::GUARDIAN_SPAWN_EGG, sea),
+            (
+                &EntityType::ELDER_GUARDIAN,
+                &Item::ELDER_GUARDIAN_SPAWN_EGG,
+                sea,
+            ),
         ] {
             let actor = from_type(kind, pos, &world, Uuid::new_v4());
             let id = actor.get_entity().entity_id;

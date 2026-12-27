@@ -19,6 +19,11 @@ The base engine includes bows, arrows, shields and zombies. Add pigs or cows wit
 | `all` | Require the pack and enable the entire catalogue |
 | `pigs` | Pigs, their spawn egg and raw and cooked porkchops |
 | `cows` | Cows, their spawn egg, beef, steak and leather |
+| `mob_sheep`, `mob_goat`, `mob_breeze` | One species with its egg, drops and related items or projectiles |
+| `livestock` | Cattle, mooshrooms, pigs, sheep, chickens and goats, with breeding supplies and leads |
+| `farming` | Seeds, crops, small flowers, hoes, bone meal, composters and dispensers |
+| `guardians` | Guardians and elder guardians with eggs and drops |
+| `winter` | Frostbite, ice balls, brewing, new blocks and their crafting ingredients |
 | `magma_cube` | Magma cubes, their spawn egg and magma cream |
 | `villagers` | Villagers and their spawn egg, with trading disabled |
 | `villager_trading` | Villagers, merchant screens and goods used by the built-in offers |
@@ -27,6 +32,19 @@ The base engine includes bows, arrows, shields and zombies. Add pigs or cows wit
 | `entity.fox,item.diamond` | Individual entries, without automatically adding related gameplay systems |
 | `snowballs,spiders,parched,undead_freezing` | Snowball knockback, spider poison immunity, parched weakness immunity and undead powder snow immunity |
 | `tridents,ender_pearls` | Items with their projectile and supporting entity types |
+
+For any spawn egg, replace the suffix `_spawn_egg` with the prefix `mob_`.
+For example, `goat_spawn_egg` becomes `mob_goat`. It also enables wheat, goat horns,
+buckets and milk. The original `pigs` and `cows` selections stay small.
+Use `mob_pig` for a saddle and steering gear or `mob_cow` to milk cows.
+To farm crops and raise animals, set `vanilla-modules=farming,livestock`.
+The two groups work independently.
+
+Other groups include `archery`, `boats`, `brewing`, `decorations`, `end_portal`,
+`explosives`, `fishing`, `minecarts` and `trial_chambers`. Two summonable mobs without eggs are available as `mob_giant` and `mob_illusioner`.
+Use `--check` for the resolved list. Each module in the [pack file](sculith-vanilla.scpack)
+lists its content and any `requires` dependencies. Modules select content across
+the server. They do not change where structures generate.
 
 `all` and explicit selections require the file. With `auto`, a missing file starts the base engine, but an invalid file fails the check. Use each selector once. For a minimal custom server, choose modules before the first start. A single item selector only adds that item. For example, use `tridents` to enable both the item and the thrown entity. World settings such as `spawn-mobs` continue to apply.
 
@@ -58,6 +76,13 @@ The catalogue covers 163 entity types and 1,686 item IDs in the current engine, 
 | 팩 전체 적용, 파일이 없으면 시작 차단 | `vanilla-modules=all` |
 | 돼지, 생성 알, 생돼지고기와 익힌 돼지고기 | `vanilla-modules=pigs` |
 | 소, 생성 알, 생소고기와 스테이크, 가죽 | `vanilla-modules=cows` |
+| 양, 밀, 가위, 염료, 색깔별 양털과 양고기 | `vanilla-modules=mob_sheep` |
+| 염소, 염소 뿔, 밀, 양동이와 우유 | `vanilla-modules=mob_goat` |
+| 브리즈, 생성 알, 돌풍구와 브리즈 막대기 | `vanilla-modules=mob_breeze` |
+| 돼지, 소, 버섯소, 양, 닭, 염소와 번식용 먹이 | `vanilla-modules=livestock` |
+| 농작물, 작은 꽃, 괭이, 뼛가루, 퇴비통과 발사기 | `vanilla-modules=farming` |
+| 가디언과 엘더 가디언, 생성 알과 전리품 | `vanilla-modules=guardians` |
+| 프로스트바이트, 얼음 공, 양조, 새 블록과 제작 재료 | `vanilla-modules=winter` |
 | 마그마 큐브, 생성 알, 마그마 크림 | `vanilla-modules=magma_cube` |
 | 주민과 생성 알, 거래 제외 | `vanilla-modules=villagers` |
 | 주민과 거래 기능 추가 | `vanilla-modules=villager_trading` |
@@ -70,4 +95,16 @@ The catalogue covers 163 entity types and 1,686 item IDs in the current engine, 
 
 생물이나 아이템 하나만 고르면 연관된 행동까지 모두 켜지지는 않습니다. 예를 들어 삼지창을 던지려면 `tridents`로 아이템과 투사체를 함께 켜세요. 팩을 해제해도 저장된 아이템이 보일 수 있습니다. 비활성화된 몹이 탄 탈것은 탑승 관계를 보존하기 위해 함께 보관됩니다. 원래 팩과 설정으로 다시 시작하면 복원할 수 있습니다.
 
-전체 적용은 현재 엔진에 등록된 콘텐츠를 모두 사용한다는 뜻입니다. 모든 몹의 AI, 제작법, 월드 생성, 신규 버전 콘텐츠와 실제 게임 화면의 호환 여부는 [지원 현황](../../docs/compatibility.md)에서 확인하세요.
+생성 알이 있는 몹은 생성 알 ID 뒤의 `_spawn_egg`를 떼고 앞에 `mob_`을 붙이면 됩니다.
+예를 들어 `goat_spawn_egg`는 `mob_goat`입니다. `pigs`와 `cows`의 구성은 그대로 유지됩니다.
+돼지를 타고 조종하려면 `mob_pig`, 소의 젖을 짜려면 `mob_cow`를 켜세요.
+농사와 축산을 함께 쓰려면 한 줄에 `vanilla-modules=farming,livestock`을 적으세요.
+
+활과 쇠뇌는 `archery`, 배와 광산 수레는 `boats`와 `minecarts`, 낚시는 `fishing`,
+양조는 `brewing`, 장식은 `decorations`, 폭발물은 `explosives`에 묶여 있습니다.
+`end_portal`과 `trial_chambers`는 관련 몹과 아이템을 켭니다. 구조물 생성 설정은 그대로 유지됩니다.
+생성 알이 없는 거인과 환술사는 `mob_giant`와 `mob_illusioner`로 선택합니다.
+[팩 파일](sculith-vanilla.scpack)에서 모듈의 `id`를 검색하면 필요한 모듈(`requires`)과 포함 항목을 볼 수 있습니다.
+적용 전에 `--check`로 실제로 켜지는 모듈을 확인하세요.
+
+전체 적용은 현재 엔진에 등록된 콘텐츠를 모두 사용한다는 뜻입니다. 몹의 AI, 제작법, 월드 생성, 버전별 차이와 실제 게임 화면 검증 범위는 [지원 현황](../../docs/compatibility.md)에서 확인하세요.

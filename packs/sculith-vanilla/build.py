@@ -4,6 +4,8 @@ import argparse
 import json
 from pathlib import Path
 
+from gameplay import gameplay_modules
+
 
 HERE = Path(__file__).resolve().parent
 ASSETS = HERE.parents[1] / "assets"
@@ -62,6 +64,7 @@ def catalogue():
         dict(id="tridents", entities=["trident"], items=["trident"]),
         dict(id="ender_pearls", entities=["ender_pearl", "endermite"], items=["ender_pearl"]),
     ]
+    modules.extend(gameplay_modules(items))
     for module in modules:
         for name, registry in (("entities", entities), ("items", items)):
             missing = set(module.get(name, ())).difference(registry)

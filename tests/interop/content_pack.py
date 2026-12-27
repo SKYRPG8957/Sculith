@@ -78,8 +78,22 @@ def verify(server, folder):
     mixed = check(server, folder, "villager_trading,magma_cube")
     assert mixed[2] == cube[2] | trade[2]
     assert check(server, folder, "entity.fox,item.diamond") == (base[0] + 1, base[1] + 1, set())
+    assert check(server, folder, "mob_goat") == (base[0] + 1, base[1] + 5, {"mob_goat"})
+    assert check(server, folder, "mob_breeze") == (base[0] + 3, base[1] + 3, {"mob_breeze"})
+    assert check(server, folder, "farming")[0] == base[0]
+    herd = check(server, folder, "livestock")
+    assert herd[0] == base[0] + 8
+    assert herd[2] == {"livestock", "mob_chicken", "mob_cow", "mob_goat", "mob_mooshroom",
+                       "mob_pig", "mob_sheep"}
+    assert check(server, folder, "livestock,mob_cow") == herd
+    ice = check(server, folder, "winter")
+    assert ice[2] == {"winter", "brewing", "mob_frostbite"}
+    assert check(server, folder, "winter,guardians")[0] == ice[0] + 2
+    reject(server, folder, "mob_breez")
+    reject(server, folder, "farming,farming")
     full = check(server, folder, "all")
     assert {"pigs", "cows"} <= full[2]
+    assert check(server, folder, ",".join(sorted(full[2])))[0] == full[0]
     assert full == check(server, folder, None)
     for index, registry in enumerate(("entities", "items")):
         assert full[index] == len(json.loads((ROOT / f"assets/{registry}.json").read_bytes()))

@@ -490,6 +490,1832 @@ SCULITH-PACK/1
       "items": [
         "ender_pearl"
       ]
+    },
+    {
+      "id": "mob_allay",
+      "entities": [
+        "allay"
+      ],
+      "items": [
+        "allay_spawn_egg",
+        "amethyst_shard",
+        "jukebox",
+        "music_disc_cat",
+        "note_block"
+      ]
+    },
+    {
+      "id": "mob_armadillo",
+      "entities": [
+        "armadillo"
+      ],
+      "items": [
+        "armadillo_scute",
+        "armadillo_spawn_egg",
+        "brush",
+        "spider_eye",
+        "wolf_armor"
+      ]
+    },
+    {
+      "id": "mob_axolotl",
+      "entities": [
+        "axolotl",
+        "tropical_fish"
+      ],
+      "items": [
+        "axolotl_bucket",
+        "axolotl_spawn_egg",
+        "bucket",
+        "tropical_fish_bucket",
+        "water_bucket"
+      ]
+    },
+    {
+      "id": "mob_bat",
+      "entities": [
+        "bat"
+      ],
+      "items": [
+        "bat_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_bee",
+      "entities": [
+        "bee"
+      ],
+      "items": [
+        "allium",
+        "azure_bluet",
+        "bee_nest",
+        "bee_spawn_egg",
+        "beehive",
+        "blue_orchid",
+        "cactus_flower",
+        "campfire",
+        "cherry_leaves",
+        "chorus_flower",
+        "cornflower",
+        "dandelion",
+        "flowering_azalea",
+        "flowering_azalea_leaves",
+        "glass_bottle",
+        "honey_bottle",
+        "honeycomb",
+        "lilac",
+        "lily_of_the_valley",
+        "mangrove_propagule",
+        "open_eyeblossom",
+        "orange_tulip",
+        "oxeye_daisy",
+        "peony",
+        "pink_petals",
+        "pink_tulip",
+        "pitcher_plant",
+        "poppy",
+        "red_tulip",
+        "rose_bush",
+        "shears",
+        "spore_blossom",
+        "sunflower",
+        "torchflower",
+        "white_tulip",
+        "wildflowers",
+        "wither_rose"
+      ]
+    },
+    {
+      "id": "mob_blaze",
+      "entities": [
+        "blaze",
+        "small_fireball"
+      ],
+      "items": [
+        "blaze_rod",
+        "blaze_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_bogged",
+      "entities": [
+        "bogged"
+      ],
+      "items": [
+        "arrow",
+        "bogged_spawn_egg",
+        "bone",
+        "brown_mushroom",
+        "red_mushroom",
+        "shears",
+        "tipped_arrow"
+      ]
+    },
+    {
+      "id": "mob_breeze",
+      "entities": [
+        "breeze",
+        "breeze_wind_charge",
+        "wind_charge"
+      ],
+      "items": [
+        "breeze_rod",
+        "breeze_spawn_egg",
+        "wind_charge"
+      ]
+    },
+    {
+      "id": "mob_camel_husk",
+      "entities": [
+        "camel_husk",
+        "parched"
+      ],
+      "items": [
+        "camel_husk_spawn_egg",
+        "rabbit_foot",
+        "rotten_flesh",
+        "saddle"
+      ]
+    },
+    {
+      "id": "mob_camel",
+      "entities": [
+        "camel"
+      ],
+      "items": [
+        "cactus",
+        "camel_spawn_egg",
+        "saddle"
+      ]
+    },
+    {
+      "id": "mob_cat",
+      "entities": [
+        "cat"
+      ],
+      "items": [
+        "black_dye",
+        "blue_dye",
+        "brown_dye",
+        "cat_spawn_egg",
+        "chicken",
+        "cod",
+        "cyan_dye",
+        "feather",
+        "gray_dye",
+        "green_dye",
+        "light_blue_dye",
+        "light_gray_dye",
+        "lime_dye",
+        "magenta_dye",
+        "orange_dye",
+        "phantom_membrane",
+        "pink_dye",
+        "purple_dye",
+        "rabbit_foot",
+        "rabbit_hide",
+        "red_dye",
+        "rotten_flesh",
+        "salmon",
+        "string",
+        "white_dye",
+        "yellow_dye"
+      ]
+    },
+    {
+      "id": "mob_cave_spider",
+      "entities": [
+        "cave_spider"
+      ],
+      "items": [
+        "cave_spider_spawn_egg",
+        "spider_eye",
+        "string"
+      ],
+      "immune_to_poison": [
+        "cave_spider"
+      ]
+    },
+    {
+      "id": "mob_chicken",
+      "entities": [
+        "chicken",
+        "egg"
+      ],
+      "items": [
+        "beetroot_seeds",
+        "blue_egg",
+        "brown_egg",
+        "chicken",
+        "chicken_spawn_egg",
+        "cooked_chicken",
+        "egg",
+        "feather",
+        "melon_seeds",
+        "pitcher_pod",
+        "pumpkin_seeds",
+        "torchflower_seeds",
+        "wheat_seeds"
+      ]
+    },
+    {
+      "id": "mob_cod",
+      "entities": [
+        "cod"
+      ],
+      "items": [
+        "bone_meal",
+        "bucket",
+        "cod",
+        "cod_bucket",
+        "cod_spawn_egg",
+        "cooked_cod",
+        "water_bucket"
+      ]
+    },
+    {
+      "id": "mob_copper_golem",
+      "entities": [
+        "copper_golem"
+      ],
+      "items": [
+        "carved_pumpkin",
+        "copper_block",
+        "copper_chest",
+        "copper_golem_spawn_egg",
+        "copper_ingot",
+        "honeycomb"
+      ]
+    },
+    {
+      "id": "mob_cow",
+      "entities": [
+        "cow"
+      ],
+      "items": [
+        "beef",
+        "bucket",
+        "cooked_beef",
+        "cow_spawn_egg",
+        "leather",
+        "milk_bucket",
+        "wheat"
+      ]
+    },
+    {
+      "id": "mob_creaking",
+      "entities": [
+        "creaking"
+      ],
+      "items": [
+        "creaking_heart",
+        "creaking_spawn_egg",
+        "pale_oak_log",
+        "resin_clump"
+      ]
+    },
+    {
+      "id": "mob_creeper",
+      "entities": [
+        "area_effect_cloud",
+        "creeper"
+      ],
+      "items": [
+        "creeper_spawn_egg",
+        "gunpowder",
+        "music_disc_11",
+        "music_disc_13",
+        "music_disc_blocks",
+        "music_disc_cat",
+        "music_disc_chirp",
+        "music_disc_far",
+        "music_disc_mall",
+        "music_disc_mellohi",
+        "music_disc_stal",
+        "music_disc_strad",
+        "music_disc_wait",
+        "music_disc_ward"
+      ]
+    },
+    {
+      "id": "mob_dolphin",
+      "entities": [
+        "dolphin"
+      ],
+      "items": [
+        "cod",
+        "cooked_cod",
+        "dolphin_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_donkey",
+      "entities": [
+        "donkey"
+      ],
+      "items": [
+        "apple",
+        "carrot",
+        "chest",
+        "donkey_spawn_egg",
+        "enchanted_golden_apple",
+        "golden_apple",
+        "golden_carrot",
+        "hay_block",
+        "leather",
+        "saddle",
+        "sugar",
+        "wheat"
+      ]
+    },
+    {
+      "id": "mob_drowned",
+      "entities": [
+        "drowned",
+        "trident"
+      ],
+      "items": [
+        "copper_ingot",
+        "drowned_spawn_egg",
+        "nautilus_shell",
+        "rotten_flesh",
+        "trident"
+      ],
+      "requires": [
+        "tridents"
+      ]
+    },
+    {
+      "id": "mob_elder_guardian",
+      "entities": [
+        "elder_guardian"
+      ],
+      "items": [
+        "cod",
+        "cooked_cod",
+        "cooked_salmon",
+        "elder_guardian_spawn_egg",
+        "prismarine_crystals",
+        "prismarine_shard",
+        "pufferfish",
+        "salmon",
+        "tide_armor_trim_smithing_template",
+        "tropical_fish",
+        "wet_sponge"
+      ]
+    },
+    {
+      "id": "mob_ender_dragon",
+      "entities": [
+        "area_effect_cloud",
+        "dragon_fireball",
+        "end_crystal",
+        "ender_dragon"
+      ],
+      "items": [
+        "dragon_breath",
+        "dragon_egg",
+        "end_crystal",
+        "ender_dragon_spawn_egg",
+        "glass_bottle"
+      ]
+    },
+    {
+      "id": "mob_enderman",
+      "entities": [
+        "ender_pearl",
+        "enderman",
+        "endermite"
+      ],
+      "items": [
+        "ender_pearl",
+        "enderman_spawn_egg"
+      ],
+      "requires": [
+        "ender_pearls"
+      ]
+    },
+    {
+      "id": "mob_endermite",
+      "entities": [
+        "endermite"
+      ],
+      "items": [
+        "endermite_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_evoker",
+      "entities": [
+        "evoker",
+        "evoker_fangs",
+        "vex"
+      ],
+      "items": [
+        "emerald",
+        "evoker_spawn_egg",
+        "totem_of_undying"
+      ]
+    },
+    {
+      "id": "mob_fox",
+      "entities": [
+        "fox"
+      ],
+      "items": [
+        "fox_spawn_egg",
+        "glow_berries",
+        "sweet_berries"
+      ]
+    },
+    {
+      "id": "mob_frog",
+      "entities": [
+        "frog",
+        "tadpole"
+      ],
+      "items": [
+        "frog_spawn_egg",
+        "frogspawn",
+        "ochre_froglight",
+        "pearlescent_froglight",
+        "slime_ball",
+        "verdant_froglight"
+      ]
+    },
+    {
+      "id": "mob_frostbite",
+      "entities": [
+        "frostbite",
+        "ice_ball"
+      ],
+      "items": [
+        "frostbite_spawn_egg",
+        "ice_ball",
+        "rotten_flesh"
+      ]
+    },
+    {
+      "id": "mob_ghast",
+      "entities": [
+        "fireball",
+        "ghast"
+      ],
+      "items": [
+        "ghast_spawn_egg",
+        "ghast_tear",
+        "gunpowder",
+        "music_disc_tears"
+      ]
+    },
+    {
+      "id": "mob_glow_squid",
+      "entities": [
+        "glow_squid"
+      ],
+      "items": [
+        "glow_ink_sac",
+        "glow_squid_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_goat",
+      "entities": [
+        "goat"
+      ],
+      "items": [
+        "bucket",
+        "goat_horn",
+        "goat_spawn_egg",
+        "milk_bucket",
+        "wheat"
+      ]
+    },
+    {
+      "id": "mob_guardian",
+      "entities": [
+        "guardian"
+      ],
+      "items": [
+        "cod",
+        "cooked_cod",
+        "cooked_salmon",
+        "guardian_spawn_egg",
+        "prismarine_crystals",
+        "prismarine_shard",
+        "pufferfish",
+        "salmon",
+        "tropical_fish"
+      ]
+    },
+    {
+      "id": "mob_happy_ghast",
+      "entities": [
+        "happy_ghast"
+      ],
+      "items": [
+        "black_harness",
+        "blue_harness",
+        "brown_harness",
+        "cyan_harness",
+        "gray_harness",
+        "green_harness",
+        "happy_ghast_spawn_egg",
+        "light_blue_harness",
+        "light_gray_harness",
+        "lime_harness",
+        "magenta_harness",
+        "orange_harness",
+        "pink_harness",
+        "purple_harness",
+        "red_harness",
+        "snowball",
+        "white_harness",
+        "yellow_harness"
+      ]
+    },
+    {
+      "id": "mob_hoglin",
+      "entities": [
+        "hoglin",
+        "zoglin"
+      ],
+      "items": [
+        "cooked_porkchop",
+        "crimson_fungus",
+        "hoglin_spawn_egg",
+        "leather",
+        "porkchop"
+      ]
+    },
+    {
+      "id": "mob_horse",
+      "entities": [
+        "horse"
+      ],
+      "items": [
+        "apple",
+        "carrot",
+        "copper_horse_armor",
+        "diamond_horse_armor",
+        "enchanted_golden_apple",
+        "golden_apple",
+        "golden_carrot",
+        "golden_horse_armor",
+        "hay_block",
+        "horse_spawn_egg",
+        "iron_horse_armor",
+        "leather",
+        "leather_horse_armor",
+        "netherite_horse_armor",
+        "saddle",
+        "sugar",
+        "wheat"
+      ]
+    },
+    {
+      "id": "mob_husk",
+      "entities": [
+        "drowned",
+        "husk",
+        "zombie"
+      ],
+      "items": [
+        "carrot",
+        "husk_spawn_egg",
+        "iron_ingot",
+        "potato",
+        "rabbit_foot",
+        "rotten_flesh"
+      ]
+    },
+    {
+      "id": "mob_iron_golem",
+      "entities": [
+        "iron_golem"
+      ],
+      "items": [
+        "carved_pumpkin",
+        "iron_block",
+        "iron_golem_spawn_egg",
+        "iron_ingot",
+        "poppy"
+      ]
+    },
+    {
+      "id": "mob_llama",
+      "entities": [
+        "llama",
+        "llama_spit"
+      ],
+      "items": [
+        "black_carpet",
+        "blue_carpet",
+        "brown_carpet",
+        "chest",
+        "cyan_carpet",
+        "gray_carpet",
+        "green_carpet",
+        "hay_block",
+        "leather",
+        "light_blue_carpet",
+        "light_gray_carpet",
+        "lime_carpet",
+        "llama_spawn_egg",
+        "magenta_carpet",
+        "orange_carpet",
+        "pink_carpet",
+        "purple_carpet",
+        "red_carpet",
+        "wheat",
+        "white_carpet",
+        "yellow_carpet"
+      ]
+    },
+    {
+      "id": "mob_magma_cube",
+      "entities": [
+        "magma_cube"
+      ],
+      "items": [
+        "magma_cream",
+        "magma_cube_spawn_egg",
+        "ochre_froglight",
+        "pearlescent_froglight",
+        "verdant_froglight"
+      ]
+    },
+    {
+      "id": "mob_mooshroom",
+      "entities": [
+        "cow",
+        "mooshroom"
+      ],
+      "items": [
+        "beef",
+        "bowl",
+        "brown_mushroom",
+        "bucket",
+        "cooked_beef",
+        "leather",
+        "milk_bucket",
+        "mooshroom_spawn_egg",
+        "mushroom_stew",
+        "red_mushroom",
+        "shears",
+        "suspicious_stew",
+        "wheat"
+      ]
+    },
+    {
+      "id": "mob_mule",
+      "entities": [
+        "mule"
+      ],
+      "items": [
+        "apple",
+        "carrot",
+        "chest",
+        "enchanted_golden_apple",
+        "golden_apple",
+        "golden_carrot",
+        "hay_block",
+        "leather",
+        "mule_spawn_egg",
+        "saddle",
+        "sugar",
+        "wheat"
+      ]
+    },
+    {
+      "id": "mob_nautilus",
+      "entities": [
+        "nautilus"
+      ],
+      "items": [
+        "cod",
+        "cod_bucket",
+        "cooked_cod",
+        "cooked_salmon",
+        "copper_nautilus_armor",
+        "diamond_nautilus_armor",
+        "golden_nautilus_armor",
+        "iron_nautilus_armor",
+        "nautilus_shell",
+        "nautilus_spawn_egg",
+        "netherite_nautilus_armor",
+        "pufferfish",
+        "pufferfish_bucket",
+        "saddle",
+        "salmon",
+        "salmon_bucket",
+        "tropical_fish",
+        "tropical_fish_bucket"
+      ]
+    },
+    {
+      "id": "mob_ocelot",
+      "entities": [
+        "ocelot"
+      ],
+      "items": [
+        "cod",
+        "ocelot_spawn_egg",
+        "salmon"
+      ]
+    },
+    {
+      "id": "mob_panda",
+      "entities": [
+        "panda"
+      ],
+      "items": [
+        "bamboo",
+        "panda_spawn_egg",
+        "slime_ball"
+      ]
+    },
+    {
+      "id": "mob_parched",
+      "entities": [
+        "parched"
+      ],
+      "items": [
+        "arrow",
+        "bone",
+        "parched_spawn_egg",
+        "tipped_arrow"
+      ],
+      "immune_to_weakness": [
+        "parched"
+      ]
+    },
+    {
+      "id": "mob_parrot",
+      "entities": [
+        "parrot"
+      ],
+      "items": [
+        "beetroot_seeds",
+        "feather",
+        "jukebox",
+        "melon_seeds",
+        "music_disc_cat",
+        "parrot_spawn_egg",
+        "pitcher_pod",
+        "pumpkin_seeds",
+        "torchflower_seeds",
+        "wheat_seeds"
+      ]
+    },
+    {
+      "id": "mob_phantom",
+      "entities": [
+        "phantom"
+      ],
+      "items": [
+        "phantom_membrane",
+        "phantom_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_pig",
+      "entities": [
+        "pig"
+      ],
+      "items": [
+        "beetroot",
+        "carrot",
+        "carrot_on_a_stick",
+        "cooked_porkchop",
+        "pig_spawn_egg",
+        "porkchop",
+        "potato",
+        "saddle"
+      ]
+    },
+    {
+      "id": "mob_piglin_brute",
+      "entities": [
+        "piglin_brute",
+        "zombified_piglin"
+      ],
+      "items": [
+        "piglin_brute_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_piglin",
+      "entities": [
+        "piglin",
+        "zombified_piglin"
+      ],
+      "items": [
+        "blackstone",
+        "book",
+        "cooked_porkchop",
+        "crossbow",
+        "crying_obsidian",
+        "dried_ghast",
+        "ender_pearl",
+        "fire_charge",
+        "gold_ingot",
+        "golden_sword",
+        "gravel",
+        "iron_boots",
+        "iron_nugget",
+        "leather",
+        "nether_brick",
+        "obsidian",
+        "piglin_spawn_egg",
+        "porkchop",
+        "potion",
+        "quartz",
+        "soul_sand",
+        "spectral_arrow",
+        "splash_potion",
+        "string"
+      ]
+    },
+    {
+      "id": "mob_pillager",
+      "entities": [
+        "firework_rocket",
+        "pillager"
+      ],
+      "items": [
+        "crossbow",
+        "firework_rocket",
+        "ominous_bottle",
+        "pillager_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_polar_bear",
+      "entities": [
+        "polar_bear"
+      ],
+      "items": [
+        "cod",
+        "cooked_cod",
+        "cooked_salmon",
+        "polar_bear_spawn_egg",
+        "salmon"
+      ]
+    },
+    {
+      "id": "mob_pufferfish",
+      "entities": [
+        "pufferfish"
+      ],
+      "items": [
+        "bone_meal",
+        "bucket",
+        "pufferfish",
+        "pufferfish_bucket",
+        "pufferfish_spawn_egg",
+        "water_bucket"
+      ]
+    },
+    {
+      "id": "mob_rabbit",
+      "entities": [
+        "rabbit"
+      ],
+      "items": [
+        "carrot",
+        "cooked_rabbit",
+        "dandelion",
+        "golden_carrot",
+        "rabbit",
+        "rabbit_foot",
+        "rabbit_hide",
+        "rabbit_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_ravager",
+      "entities": [
+        "ravager"
+      ],
+      "items": [
+        "ravager_spawn_egg",
+        "saddle"
+      ]
+    },
+    {
+      "id": "mob_salmon",
+      "entities": [
+        "salmon"
+      ],
+      "items": [
+        "bone_meal",
+        "bucket",
+        "cooked_salmon",
+        "salmon",
+        "salmon_bucket",
+        "salmon_spawn_egg",
+        "water_bucket"
+      ]
+    },
+    {
+      "id": "mob_sheep",
+      "entities": [
+        "sheep"
+      ],
+      "items": [
+        "black_dye",
+        "black_wool",
+        "blue_dye",
+        "blue_wool",
+        "brown_dye",
+        "brown_wool",
+        "cooked_mutton",
+        "cyan_dye",
+        "cyan_wool",
+        "gray_dye",
+        "gray_wool",
+        "green_dye",
+        "green_wool",
+        "light_blue_dye",
+        "light_blue_wool",
+        "light_gray_dye",
+        "light_gray_wool",
+        "lime_dye",
+        "lime_wool",
+        "magenta_dye",
+        "magenta_wool",
+        "mutton",
+        "orange_dye",
+        "orange_wool",
+        "pink_dye",
+        "pink_wool",
+        "purple_dye",
+        "purple_wool",
+        "red_dye",
+        "red_wool",
+        "shears",
+        "sheep_spawn_egg",
+        "wheat",
+        "white_dye",
+        "white_wool",
+        "yellow_dye",
+        "yellow_wool"
+      ]
+    },
+    {
+      "id": "mob_shulker",
+      "entities": [
+        "shulker",
+        "shulker_bullet"
+      ],
+      "items": [
+        "shulker_shell",
+        "shulker_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_silverfish",
+      "entities": [
+        "silverfish"
+      ],
+      "items": [
+        "silverfish_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_skeleton_horse",
+      "entities": [
+        "lightning_bolt",
+        "skeleton",
+        "skeleton_horse"
+      ],
+      "items": [
+        "bone",
+        "saddle",
+        "skeleton_horse_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_skeleton",
+      "entities": [
+        "skeleton",
+        "stray"
+      ],
+      "items": [
+        "arrow",
+        "bone",
+        "skeleton_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_slime",
+      "entities": [
+        "slime"
+      ],
+      "items": [
+        "slime_ball",
+        "slime_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_sniffer",
+      "entities": [
+        "sniffer"
+      ],
+      "items": [
+        "pitcher_pod",
+        "sniffer_egg",
+        "sniffer_spawn_egg",
+        "torchflower_seeds"
+      ]
+    },
+    {
+      "id": "mob_snow_golem",
+      "entities": [
+        "snow_golem",
+        "snowball"
+      ],
+      "items": [
+        "carved_pumpkin",
+        "shears",
+        "snow_block",
+        "snow_golem_spawn_egg",
+        "snowball"
+      ],
+      "requires": [
+        "snowballs"
+      ]
+    },
+    {
+      "id": "mob_spider",
+      "entities": [
+        "spider"
+      ],
+      "items": [
+        "spider_eye",
+        "spider_spawn_egg",
+        "string"
+      ],
+      "immune_to_poison": [
+        "spider"
+      ]
+    },
+    {
+      "id": "mob_squid",
+      "entities": [
+        "squid"
+      ],
+      "items": [
+        "ink_sac",
+        "squid_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_stray",
+      "entities": [
+        "stray"
+      ],
+      "items": [
+        "arrow",
+        "bone",
+        "stray_spawn_egg",
+        "tipped_arrow"
+      ]
+    },
+    {
+      "id": "mob_strider",
+      "entities": [
+        "strider"
+      ],
+      "items": [
+        "saddle",
+        "strider_spawn_egg",
+        "string",
+        "warped_fungus",
+        "warped_fungus_on_a_stick"
+      ]
+    },
+    {
+      "id": "mob_sulfur_cube",
+      "entities": [
+        "sulfur_cube"
+      ],
+      "items": [
+        "bucket",
+        "slime_ball",
+        "sulfur_cube_bucket",
+        "sulfur_cube_spawn_egg",
+        "water_bucket"
+      ]
+    },
+    {
+      "id": "mob_tadpole",
+      "entities": [
+        "frog",
+        "tadpole"
+      ],
+      "items": [
+        "bucket",
+        "tadpole_bucket",
+        "tadpole_spawn_egg",
+        "water_bucket"
+      ]
+    },
+    {
+      "id": "mob_trader_llama",
+      "entities": [
+        "llama_spit",
+        "trader_llama"
+      ],
+      "items": [
+        "black_carpet",
+        "blue_carpet",
+        "brown_carpet",
+        "chest",
+        "cyan_carpet",
+        "gray_carpet",
+        "green_carpet",
+        "hay_block",
+        "leather",
+        "light_blue_carpet",
+        "light_gray_carpet",
+        "lime_carpet",
+        "magenta_carpet",
+        "orange_carpet",
+        "pink_carpet",
+        "purple_carpet",
+        "red_carpet",
+        "trader_llama_spawn_egg",
+        "wheat",
+        "white_carpet",
+        "yellow_carpet"
+      ]
+    },
+    {
+      "id": "mob_tropical_fish",
+      "entities": [
+        "tropical_fish"
+      ],
+      "items": [
+        "bone_meal",
+        "bucket",
+        "tropical_fish",
+        "tropical_fish_bucket",
+        "tropical_fish_spawn_egg",
+        "water_bucket"
+      ]
+    },
+    {
+      "id": "mob_turtle",
+      "entities": [
+        "turtle"
+      ],
+      "items": [
+        "bowl",
+        "seagrass",
+        "turtle_egg",
+        "turtle_scute",
+        "turtle_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_vex",
+      "entities": [
+        "vex"
+      ],
+      "items": [
+        "vex_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_villager",
+      "entities": [
+        "villager"
+      ],
+      "items": [
+        "villager_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_vindicator",
+      "entities": [
+        "vindicator"
+      ],
+      "items": [
+        "emerald",
+        "vindicator_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_wandering_trader",
+      "entities": [
+        "wandering_trader"
+      ],
+      "items": [
+        "wandering_trader_spawn_egg"
+      ],
+      "requires": [
+        "wandering_trader"
+      ]
+    },
+    {
+      "id": "mob_warden",
+      "entities": [
+        "warden"
+      ],
+      "items": [
+        "sculk_catalyst",
+        "warden_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_witch",
+      "entities": [
+        "splash_potion",
+        "witch"
+      ],
+      "items": [
+        "glass_bottle",
+        "glowstone_dust",
+        "gunpowder",
+        "potion",
+        "redstone",
+        "spider_eye",
+        "splash_potion",
+        "stick",
+        "sugar",
+        "witch_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_wither_skeleton",
+      "entities": [
+        "wither_skeleton"
+      ],
+      "items": [
+        "bone",
+        "coal",
+        "wither_skeleton_skull",
+        "wither_skeleton_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_wither",
+      "entities": [
+        "wither",
+        "wither_skull"
+      ],
+      "items": [
+        "soul_sand",
+        "wither_skeleton_skull",
+        "wither_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_wolf",
+      "entities": [
+        "wolf"
+      ],
+      "items": [
+        "armadillo_scute",
+        "beef",
+        "black_dye",
+        "blue_dye",
+        "bone",
+        "brown_dye",
+        "chicken",
+        "cod",
+        "cooked_beef",
+        "cooked_chicken",
+        "cooked_cod",
+        "cooked_mutton",
+        "cooked_porkchop",
+        "cooked_rabbit",
+        "cooked_salmon",
+        "cyan_dye",
+        "gray_dye",
+        "green_dye",
+        "light_blue_dye",
+        "light_gray_dye",
+        "lime_dye",
+        "magenta_dye",
+        "mutton",
+        "orange_dye",
+        "pink_dye",
+        "porkchop",
+        "pufferfish",
+        "purple_dye",
+        "rabbit",
+        "rabbit_stew",
+        "red_dye",
+        "rotten_flesh",
+        "salmon",
+        "shears",
+        "tropical_fish",
+        "white_dye",
+        "wolf_armor",
+        "wolf_spawn_egg",
+        "yellow_dye"
+      ]
+    },
+    {
+      "id": "mob_zoglin",
+      "entities": [
+        "zoglin"
+      ],
+      "items": [
+        "rotten_flesh",
+        "zoglin_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_zombie_horse",
+      "entities": [
+        "zombie_horse"
+      ],
+      "items": [
+        "red_mushroom",
+        "rotten_flesh",
+        "saddle",
+        "zombie_horse_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_zombie_nautilus",
+      "entities": [
+        "zombie_nautilus"
+      ],
+      "items": [
+        "copper_nautilus_armor",
+        "diamond_nautilus_armor",
+        "golden_nautilus_armor",
+        "iron_nautilus_armor",
+        "netherite_nautilus_armor",
+        "rotten_flesh",
+        "saddle",
+        "zombie_nautilus_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_zombie",
+      "entities": [
+        "drowned",
+        "zombie",
+        "zombie_villager"
+      ],
+      "items": [
+        "carrot",
+        "iron_ingot",
+        "music_disc_lava_chicken",
+        "potato",
+        "red_mushroom",
+        "rotten_flesh",
+        "zombie_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_zombie_villager",
+      "entities": [
+        "splash_potion",
+        "villager",
+        "zombie_villager"
+      ],
+      "items": [
+        "carrot",
+        "golden_apple",
+        "iron_ingot",
+        "potato",
+        "rotten_flesh",
+        "splash_potion",
+        "zombie_villager_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_zombified_piglin",
+      "entities": [
+        "zombified_piglin"
+      ],
+      "items": [
+        "gold_ingot",
+        "gold_nugget",
+        "rotten_flesh",
+        "zombified_piglin_spawn_egg"
+      ]
+    },
+    {
+      "id": "mob_giant",
+      "entities": [
+        "giant"
+      ]
+    },
+    {
+      "id": "mob_illusioner",
+      "entities": [
+        "illusioner"
+      ]
+    },
+    {
+      "id": "livestock",
+      "entities": [
+        "leash_knot"
+      ],
+      "requires": [
+        "mob_chicken",
+        "mob_cow",
+        "mob_goat",
+        "mob_mooshroom",
+        "mob_pig",
+        "mob_sheep"
+      ],
+      "items": [
+        "golden_dandelion",
+        "lead",
+        "oak_fence",
+        "oak_fence_gate"
+      ]
+    },
+    {
+      "id": "guardians",
+      "requires": [
+        "mob_guardian",
+        "mob_elder_guardian"
+      ]
+    },
+    {
+      "id": "farming",
+      "items": [
+        "allium",
+        "azure_bluet",
+        "baked_potato",
+        "bamboo",
+        "bamboo_block",
+        "beetroot",
+        "beetroot_seeds",
+        "beetroot_soup",
+        "blue_orchid",
+        "bone",
+        "bone_meal",
+        "bowl",
+        "bucket",
+        "cactus",
+        "carrot",
+        "closed_eyeblossom",
+        "cocoa_beans",
+        "composter",
+        "cornflower",
+        "dandelion",
+        "dispenser",
+        "farmland",
+        "glistering_melon_slice",
+        "glow_berries",
+        "golden_dandelion",
+        "hay_block",
+        "hopper",
+        "iron_hoe",
+        "jungle_log",
+        "kelp",
+        "lily_of_the_valley",
+        "melon",
+        "melon_seeds",
+        "melon_slice",
+        "moss_block",
+        "open_eyeblossom",
+        "orange_tulip",
+        "oxeye_daisy",
+        "paper",
+        "pink_tulip",
+        "pitcher_plant",
+        "pitcher_pod",
+        "poisonous_potato",
+        "poppy",
+        "potato",
+        "pumpkin",
+        "pumpkin_seeds",
+        "red_tulip",
+        "sand",
+        "shears",
+        "stone_hoe",
+        "sugar",
+        "sugar_cane",
+        "sweet_berries",
+        "torchflower",
+        "torchflower_seeds",
+        "water_bucket",
+        "wheat",
+        "wheat_seeds",
+        "white_tulip",
+        "wither_rose",
+        "wooden_hoe"
+      ]
+    },
+    {
+      "id": "fishing",
+      "entities": [
+        "fishing_bobber"
+      ],
+      "items": [
+        "bamboo",
+        "bone",
+        "book",
+        "bow",
+        "bowl",
+        "bucket",
+        "cod",
+        "fishing_rod",
+        "ink_sac",
+        "leather",
+        "leather_boots",
+        "lily_pad",
+        "name_tag",
+        "nautilus_shell",
+        "potion",
+        "pufferfish",
+        "rotten_flesh",
+        "saddle",
+        "salmon",
+        "stick",
+        "string",
+        "tripwire_hook",
+        "tropical_fish",
+        "water_bucket"
+      ]
+    },
+    {
+      "id": "boats",
+      "entities": [
+        "acacia_boat",
+        "acacia_chest_boat",
+        "bamboo_chest_raft",
+        "bamboo_raft",
+        "birch_boat",
+        "birch_chest_boat",
+        "cherry_boat",
+        "cherry_chest_boat",
+        "dark_oak_boat",
+        "dark_oak_chest_boat",
+        "jungle_boat",
+        "jungle_chest_boat",
+        "mangrove_boat",
+        "mangrove_chest_boat",
+        "oak_boat",
+        "oak_chest_boat",
+        "pale_oak_boat",
+        "pale_oak_chest_boat",
+        "poplar_boat",
+        "poplar_chest_boat",
+        "spruce_boat",
+        "spruce_chest_boat"
+      ],
+      "items": [
+        "acacia_boat",
+        "acacia_chest_boat",
+        "bamboo_chest_raft",
+        "bamboo_raft",
+        "birch_boat",
+        "birch_chest_boat",
+        "cherry_boat",
+        "cherry_chest_boat",
+        "dark_oak_boat",
+        "dark_oak_chest_boat",
+        "jungle_boat",
+        "jungle_chest_boat",
+        "mangrove_boat",
+        "mangrove_chest_boat",
+        "oak_boat",
+        "oak_chest_boat",
+        "pale_oak_boat",
+        "pale_oak_chest_boat",
+        "poplar_boat",
+        "poplar_chest_boat",
+        "spruce_boat",
+        "spruce_chest_boat"
+      ]
+    },
+    {
+      "id": "minecarts",
+      "entities": [
+        "chest_minecart",
+        "command_block_minecart",
+        "furnace_minecart",
+        "hopper_minecart",
+        "minecart",
+        "tnt_minecart",
+        "spawner_minecart",
+        "tnt"
+      ],
+      "items": [
+        "activator_rail",
+        "chest_minecart",
+        "command_block_minecart",
+        "detector_rail",
+        "furnace_minecart",
+        "hopper_minecart",
+        "minecart",
+        "powered_rail",
+        "rail",
+        "tnt_minecart"
+      ]
+    },
+    {
+      "id": "decorations",
+      "entities": [
+        "cushion",
+        "painting",
+        "item_frame",
+        "glow_item_frame",
+        "mannequin"
+      ],
+      "items": [
+        "black_cushion",
+        "blue_cushion",
+        "brown_cushion",
+        "cyan_cushion",
+        "glow_ink_sac",
+        "glow_item_frame",
+        "gray_cushion",
+        "green_cushion",
+        "item_frame",
+        "leather",
+        "light_blue_cushion",
+        "light_gray_cushion",
+        "lime_cushion",
+        "magenta_cushion",
+        "orange_cushion",
+        "painting",
+        "pink_cushion",
+        "purple_cushion",
+        "red_cushion",
+        "white_cushion",
+        "yellow_cushion"
+      ]
+    },
+    {
+      "id": "archery",
+      "entities": [
+        "spectral_arrow",
+        "firework_rocket"
+      ],
+      "items": [
+        "crossbow",
+        "spectral_arrow",
+        "tipped_arrow",
+        "firework_rocket",
+        "firework_star",
+        "paper",
+        "gunpowder",
+        "glowstone_dust",
+        "tripwire_hook"
+      ]
+    },
+    {
+      "id": "explosives",
+      "entities": [
+        "tnt",
+        "small_fireball"
+      ],
+      "items": [
+        "tnt",
+        "flint_and_steel",
+        "gunpowder",
+        "sand",
+        "fire_charge",
+        "dispenser"
+      ]
+    },
+    {
+      "id": "trial_chambers",
+      "requires": [
+        "mob_breeze",
+        "mob_bogged",
+        "mob_husk",
+        "mob_skeleton",
+        "mob_stray",
+        "mob_slime",
+        "mob_silverfish",
+        "spiders",
+        "brewing"
+      ],
+      "entities": [
+        "ominous_item_spawner",
+        "experience_bottle"
+      ],
+      "items": [
+        "trial_key",
+        "ominous_trial_key",
+        "ominous_bottle",
+        "heavy_core",
+        "mace",
+        "vault",
+        "trial_spawner",
+        "experience_bottle",
+        "golden_apple",
+        "diamond",
+        "enchanted_book"
+      ]
+    },
+    {
+      "id": "end_portal",
+      "requires": [
+        "ender_pearls",
+        "mob_ender_dragon"
+      ],
+      "entities": [
+        "eye_of_ender"
+      ],
+      "items": [
+        "ender_eye",
+        "end_portal_frame",
+        "blaze_powder",
+        "blaze_rod",
+        "obsidian",
+        "end_stone"
+      ]
+    },
+    {
+      "id": "brewing",
+      "entities": [
+        "splash_potion",
+        "lingering_potion",
+        "area_effect_cloud"
+      ],
+      "items": [
+        "blaze_powder",
+        "blaze_rod",
+        "breeze_rod",
+        "brewing_stand",
+        "bucket",
+        "cauldron",
+        "cobweb",
+        "dragon_breath",
+        "fermented_spider_eye",
+        "ghast_tear",
+        "glass_bottle",
+        "glistering_melon_slice",
+        "glowstone_dust",
+        "golden_carrot",
+        "gunpowder",
+        "ice_ball",
+        "lingering_potion",
+        "magma_cream",
+        "nether_wart",
+        "phantom_membrane",
+        "potion",
+        "pufferfish",
+        "rabbit_foot",
+        "redstone",
+        "slime_block",
+        "soul_sand",
+        "spider_eye",
+        "splash_potion",
+        "stone",
+        "sugar",
+        "tipped_arrow",
+        "turtle_helmet",
+        "water_bucket"
+      ]
+    },
+    {
+      "id": "winter",
+      "requires": [
+        "mob_frostbite",
+        "brewing"
+      ],
+      "items": [
+        "brittle_ice",
+        "calcite",
+        "calcite_pillar",
+        "calcite_slab",
+        "calcite_stairs",
+        "calcite_wall",
+        "chiseled_packed_ice",
+        "chiseled_soulshale",
+        "ice_crystal",
+        "icicle",
+        "jukebox",
+        "music_disc_flurry",
+        "packed_ice",
+        "packed_ice_brick_slab",
+        "packed_ice_brick_stairs",
+        "packed_ice_brick_wall",
+        "packed_ice_bricks",
+        "polished_calcite",
+        "polished_calcite_brick_slab",
+        "polished_calcite_brick_stairs",
+        "polished_calcite_brick_wall",
+        "polished_calcite_bricks",
+        "polished_calcite_slab",
+        "polished_calcite_stairs",
+        "polished_calcite_wall",
+        "snow_block",
+        "snow_brick_slab",
+        "snow_brick_stairs",
+        "snow_brick_wall",
+        "snow_bricks",
+        "soul_sand",
+        "soul_soil",
+        "stonecutter"
+      ]
     }
   ],
   "entities": [
