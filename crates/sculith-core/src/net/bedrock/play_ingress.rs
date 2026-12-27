@@ -1962,6 +1962,212 @@ pub(super) mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn early_bedrock_mining_restores_wet_chest_pair_without_breaking()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use PlayerActionType::{PredictDestroyBlock, StartDestroyBlock, StopDestroyBlock};
+        use sculith_data::{
+            BlockState,
+            block_properties::{ChestLikeProperties, ChestType, HorizontalFacing},
+        };
+        use sculith_protocol::{
+            bedrock::client::{CBlockActorData, CUpdateBlock},
+            serial::PacketReadSlice,
+        };
+
+        let directory = tempfile::tempdir()?;
+        let (_server, world, player, client) = play_input_session(&directory).await;
+        seed_mining_input_region(&world, &player);
+        player.get_entity().set_pos(Vector3::new(13.5, 100.0, 8.5));
+        player
+            .inventory
+            .set_held_item(ItemStack::new(1, &Item::STONE_PICKAXE));
+        let west = BlockPos::new(15, 100, 8);
+        let east = BlockPos::new(16, 100, 8);
+        world
+            .level
+            .loaded_chunks
+            .entry(east.chunk_position())
+            .or_insert_with(|| sculith_world::chunk::ChunkData::empty_sync(1, 0));
+        let [left, right] = [ChestType::Left, ChestType::Right].map(|kind| {
+            ChestLikeProperties {
+                facing: HorizontalFacing::North,
+                r#type: kind,
+                waterlogged: true,
+            }
+            .to_state_id(&Block::COPPER_CHEST)
+        });
+        for (pos, state) in [(west, left), (east, right)] {
+            world.set_block_state(&pos, state, BlockFlags::FORCE_STATE);
+            assert!(world.get_block_entity(&pos).is_some());
+        }
+        let apply = |action| {
+            queue_mining_action(&client, &player, action, west);
+            client.drain_world_input(&player, None, Some(&world), 1);
+        };
+        for protocol in [2225, 2259] {
+            client.protocol_version.store(protocol, Relaxed);
+            apply(StartDestroyBlock);
+            assert!(player.mining.load(Relaxed));
+            let _ = mining_corrections(&client)?;
+            // No clock advance. Prediction keeps the session alive, stop cancels it.
+            for (action, active) in [(PredictDestroyBlock, true), (StopDestroyBlock, false)] {
+                apply(action);
+                assert_eq!(player.mining.load(Relaxed), active);
+                assert_eq!(world.get_block_state_id(&west), left);
+                assert_eq!(world.get_block_state_id(&east), right);
+                let mut queue = client.outgoing_packet_queue_recv.try_lock()?;
+                let receiver = queue.as_mut().ok_or("missing test packet receiver")?;
+                let mut layers = Vec::new();
+                let mut links = 0;
+                while let Ok(packet) = receiver.try_recv() {
+                    let (id, data) =
+                        super::super::split_raw_packet(&packet.data).ok_or("invalid packet")?;
+                    let mut data = data.as_ref();
+                    match i32::from(id) {
+                        CUpdateBlock::PACKET_ID => {
+                            assert_eq!(BlockPos::read(&mut data)?, west);
+                            let state = VarUInt::read(&mut data)?.0;
+                            let _flags = VarUInt::read(&mut data)?;
+                            let layer = VarUInt::read(&mut data)?.0;
+                            assert!(data.is_empty());
+                            layers.push((layer, state));
+                        }
+                        CBlockActorData::PACKET_ID => {
+                            let actor = CBlockActorData::read_slice(&mut data)?;
+                            assert_eq!(actor.block_position, west);
+                            assert_eq!(actor.actor_data_tags.get_string("id"), Some("Chest"));
+                            assert_eq!(actor.actor_data_tags.get_int("pairx"), Some(16));
+                            assert_eq!(actor.actor_data_tags.get_int("pairz"), Some(8));
+                            assert_eq!(layers.len(), 1);
+                            links += 1;
+                        }
+                        _ => {}
+                    }
+                }
+                assert_eq!(links, 1);
+                assert_eq!(
+                    layers,
+                    [
+                        (0, BlockState::to_be_network_id(left)),
+                        (
+                            1,
+                            BlockState::to_be_network_id(Block::WATER.default_state.id)
+                        )
+                    ]
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn mining_correction_snapshots_actor_before_primary_packet_hook()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_data::{
+            BlockState,
+            block_properties::{ChestLikeProperties, ChestType, HorizontalFacing},
+        };
+        use sculith_protocol::{
+            bedrock::client::{CBlockActorData, CUpdateBlock},
+            serial::PacketReadSlice,
+        };
+
+        struct ReplaceChest {
+            pos: BlockPos,
+            primary: Vec<u8>,
+        }
+
+        impl EventHandler<PacketSentEvent> for ReplaceChest {
+            fn handle_blocking<'a>(
+                &'a self,
+                _: &'a Arc<Server>,
+                event: &'a mut PacketSentEvent,
+            ) -> BoxFuture<'a, ()> {
+                Box::pin(async move {
+                    if event.packet_id == CUpdateBlock::PACKET_ID
+                        && event.payload.as_ref() == self.primary.as_slice()
+                    {
+                        // Do not broadcast a second block update from the callback.
+                        event.player.world().set_block_state(
+                            &self.pos,
+                            Block::BARREL.default_state.id,
+                            BlockFlags::FORCE_STATE,
+                        );
+                    }
+                })
+            }
+        }
+
+        let directory = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&directory).await;
+        seed_mining_input_region(&world, &player);
+        client.set_player(player.clone());
+        let pos = BlockPos::new(9, 100, 8);
+        let wet = ChestLikeProperties {
+            facing: HorizontalFacing::North,
+            r#type: ChestType::Single,
+            waterlogged: true,
+        }
+        .to_state_id(&Block::CHEST);
+        let mut primary = Vec::new();
+        CUpdateBlock::new(pos, BlockState::to_be_network_id(wet)).write(&mut primary)?;
+        let mut secondary = Vec::new();
+        let water = BlockState::to_be_network_id(Block::WATER.default_state.id);
+        CUpdateBlock::with_layer(pos, water, 1).write(&mut secondary)?;
+        let hook = Arc::new(ReplaceChest { pos, primary });
+        server.plugin_manager.register::<PacketSentEvent, _>(
+            hook.clone(),
+            EventPriority::Normal,
+            true,
+        );
+
+        for protocol in [2225, 2259] {
+            client.protocol_version.store(protocol, Relaxed);
+            world.set_block_state(&pos, wet, BlockFlags::FORCE_STATE);
+            let expected = world
+                .bedrock_block_entity_data(wet, pos)
+                .ok_or("missing chest")?;
+            assert_eq!(expected.get_string("id"), Some("Chest"));
+            let _ = mining_corrections(&client)?;
+            // An unsolicited finish has zero mining progress and needs correction.
+            queue_mining_action(&client, &player, PlayerActionType::StopDestroyBlock, pos);
+            client.drain_world_input(&player, None, Some(&world), 1);
+            let barrel = Block::BARREL.default_state.id;
+            assert_eq!(world.get_block_state_id(&pos), barrel);
+            let current = world
+                .bedrock_block_entity_data(barrel, pos)
+                .ok_or("missing barrel")?;
+            assert_eq!(current.get_string("id"), Some("Barrel"));
+
+            let mut queue = client.outgoing_packet_queue_recv.try_lock()?;
+            let receiver = queue.as_mut().ok_or("missing test packet receiver")?;
+            let mut updates = Vec::new();
+            while let Ok(packet) = receiver.try_recv() {
+                let (id, data) =
+                    super::super::split_raw_packet(&packet.data).ok_or("invalid packet")?;
+                let id = i32::from(id);
+                if matches!(id, CUpdateBlock::PACKET_ID | CBlockActorData::PACKET_ID) {
+                    updates.push((id, data));
+                }
+            }
+            assert_eq!(updates.len(), 3);
+            assert_eq!(updates[0].0, CUpdateBlock::PACKET_ID);
+            assert_eq!(updates[0].1.as_ref(), hook.primary.as_slice());
+            assert_eq!(updates[1].0, CBlockActorData::PACKET_ID);
+            let mut payload = updates[1].1.as_ref();
+            let actor = CBlockActorData::read_slice(&mut payload)?;
+            assert!(payload.is_empty());
+            assert_eq!(actor.block_position, pos);
+            assert!(actor.actor_data_tags.get("Items").is_none());
+            assert_eq!(actor.actor_data_tags, expected);
+            assert_eq!(updates[2].0, CUpdateBlock::PACKET_ID);
+            assert_eq!(updates[2].1.as_ref(), secondary.as_slice());
+        }
+        client.clear_player();
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn bedrock_mining_start_respects_shared_damage_and_break_hooks()
     -> Result<(), Box<dyn std::error::Error>> {
         use PlayerActionType::{AbortDestroyBlock, ContinueDestroyBlock, StartDestroyBlock};

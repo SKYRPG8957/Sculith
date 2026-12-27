@@ -8273,7 +8273,7 @@ impl World {
         Some(entity)
     }
 
-    fn bedrock_block_entity_data(
+    pub(crate) fn bedrock_block_entity_data(
         &self,
         state_id: BlockStateId,
         position: BlockPos,

@@ -378,6 +378,13 @@ impl BedrockClient {
         progress: BlockBreakingProgress,
         eligible: &dyn Fn() -> bool,
     ) -> Option<()> {
+        // The region can publish a single primary update atomically. Let the
+        // world send the complete correction before emitting any partial state.
+        if state.to_state().block_entity_type != u16::MAX
+            || sculith_world::chunk::palette::bedrock_water_state(state) != BlockStateId::AIR
+        {
+            return None;
+        }
         world.level.try_with_block_state(position, |_, live| {
             if live != state {
                 return None;

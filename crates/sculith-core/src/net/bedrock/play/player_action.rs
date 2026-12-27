@@ -75,7 +75,7 @@ impl BedrockClient {
                 let gamemode = player.gamemode.load();
                 if player.cannot_mine_block(Some(server), block, gamemode) {
                     player.stop_mining();
-                    self.sync_mining_block(location, state.id);
+                    self.sync_mining_block(&world, location, state.id);
                     return;
                 }
 
@@ -112,7 +112,11 @@ impl BedrockClient {
                 if gamemode == GameMode::Creative {
                     player.stop_mining();
                     if !player.commit_block_break(&world, &location, state, gamemode) {
-                        self.sync_mining_block(location, world.get_block_state_id(&location));
+                        self.sync_mining_block(
+                            &world,
+                            location,
+                            world.get_block_state_id(&location),
+                        );
                     }
                 } else if !state.is_air() {
                     if starts_breaking {
@@ -192,7 +196,7 @@ impl BedrockClient {
                 if gamemode != GameMode::Creative && !state.is_air() {
                     if player.cannot_mine_block(Some(server), block, gamemode) {
                         player.stop_mining();
-                        self.sync_mining_block(location, state.id);
+                        self.sync_mining_block(&world, location, state.id);
                         return;
                     }
                     let speed = crate::block::calc_block_breaking(player, state, block);
@@ -208,7 +212,7 @@ impl BedrockClient {
                         let Some(elapsed) = self.mining_prediction_ticks(
                             server, player, &world, location, state.id, baseline,
                         ) else {
-                            self.sync_mining_block(location, state.id);
+                            self.sync_mining_block(&world, location, state.id);
                             player.stop_mining();
                             return;
                         };
@@ -222,10 +226,14 @@ impl BedrockClient {
                             && !player.is_current_mining_target(&world, location, state.id))
                             || !player.commit_block_break(&world, &location, state, gamemode)
                         {
-                            self.sync_mining_block(location, world.get_block_state_id(&location));
+                            self.sync_mining_block(
+                                &world,
+                                location,
+                                world.get_block_state_id(&location),
+                            );
                         }
                     } else {
-                        self.sync_mining_block(location, state.id);
+                        self.sync_mining_block(&world, location, state.id);
                         if matches!(action, PlayerAction::StopDestroyBlock) {
                             player.stop_mining();
                         } else {
@@ -290,18 +298,41 @@ impl BedrockClient {
         }
     }
 
-    fn sync_mining_block(&self, position: BlockPos, state: BlockStateId) {
+    fn sync_mining_block(&self, world: &World, position: BlockPos, state: BlockStateId) {
+        use sculith_protocol::bedrock::client::CBlockActorData;
+        use sculith_world::chunk::palette::bedrock_water_state;
+
+        // A predicted break can remove the block actor and secondary water layer
+        // on this client. Neither is encoded in the primary runtime ID.
+        // PacketSentEvent can replace the actor while the primary update is sent.
+        // Keep only the public tags, never a world guard, across the callback.
+        let actor = if state.to_state().block_entity_type == u16::MAX {
+            None
+        } else {
+            world.bedrock_block_entity_data(state, position)
+        };
+        let water = bedrock_water_state(state);
         self.try_enqueue_client_packet(&CUpdateBlock::new(
             position,
             BlockState::to_be_network_id(state),
         ));
+        if let Some(data) = actor {
+            self.try_enqueue_client_packet(&CBlockActorData::new(position, data));
+        }
+        if water != BlockStateId::AIR {
+            self.try_enqueue_client_packet(&CUpdateBlock::with_layer(
+                position,
+                BlockState::to_be_network_id(water),
+                1,
+            ));
+        }
     }
 
     fn sync_current_mining_block(&self, player: &Player, world: &World, position: BlockPos) {
         if std::ptr::eq(player.get_entity().world.load().as_ref(), world)
             && let Some(state) = world.get_block_state_if_loaded(&position)
         {
-            self.sync_mining_block(position, state.id);
+            self.sync_mining_block(world, position, state.id);
         }
     }
 }
