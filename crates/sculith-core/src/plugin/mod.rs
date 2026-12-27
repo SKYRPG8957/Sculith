@@ -1256,32 +1256,54 @@ impl PluginManager {
     }
 
     pub(crate) async fn refresh_plugin_choices(&self, server: &Arc<Server>) {
+        self.refresh_plugin_choices_in(server, PathBuf::from(PLUGIN_DIR))
+            .await;
+    }
+
+    async fn refresh_plugin_choices_in(&self, server: &Arc<Server>, directory: PathBuf) {
         // Serialize scans, but never call command observers under a manager lock.
         let scan = self.choice_scan.lock().await;
+        let loaders = self.get_loaders().await;
         let manager = Arc::clone(&server.plugin_manager);
-        let files = tokio::task::spawn_blocking(move || {
-            manager.unloaded_plugin_files(Path::new(PLUGIN_DIR))
+        let (files, names) = tokio::task::spawn_blocking(move || {
+            let mut files = Self::plugin_files(&directory).unwrap_or_default();
+            files.retain(|file| loaders.iter().any(|loader| loader.can_load(file)));
+            manager.plugin_choice_values(files)
         })
         .await
-        .unwrap_or_default();
-        let names = self.active_plugins().into_iter().map(|p| p.name).collect();
+        .unwrap_or_else(|_| self.plugin_choice_values(Vec::new()));
         let viewers = self.command_choices.update(files, names);
         drop(scan);
         self.command_choices.broadcast(server, viewers);
     }
 
-    /// Names of the plugin files in `directory` that are not loaded
-    pub(crate) fn unloaded_plugin_files(&self, directory: &Path) -> Vec<String> {
-        let Ok(loaders) = self.loaders.try_read() else {
-            return Vec::new();
-        };
-        Self::plugin_files(directory)
-            .unwrap_or_default()
+    fn plugin_choice_values(&self, files: Vec<PathBuf>) -> (Vec<String>, Vec<String>) {
+        // A load or unload can finish while can_load runs. Derive both lists
+        // from one registry read and compare paths only after releasing it.
+        let active: Vec<_> = self
+            .plugins
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .filter(|p| p.is_active)
+            .map(|p| {
+                (
+                    p.path.clone(),
+                    p.instance.as_ref().map(|_| p.metadata.name.clone()),
+                )
+            })
+            .collect();
+        let files = files
             .into_iter()
-            .filter(|file| loaders.iter().any(|entry| entry.loader.can_load(file)))
-            .filter(|file| self.active_plugin_at(file).is_none())
+            .filter(|file| {
+                !active
+                    .iter()
+                    .any(|(path, _)| hot_reload::same_plugin_path(path, file))
+            })
             .filter_map(|file| file.file_name()?.to_str().map(str::to_owned))
-            .collect()
+            .collect();
+        let names = active.into_iter().filter_map(|(_, name)| name).collect();
+        (files, names)
     }
 
     /// Name of the active plugin that was loaded from `path`
@@ -1995,8 +2017,15 @@ mod tests {
         Ok(())
     }
 
+    struct ScanPause {
+        first: Option<PathBuf>,
+        paused: tokio::sync::oneshot::Sender<PathBuf>,
+        resume: tokio::sync::oneshot::Receiver<()>,
+    }
+
     #[derive(Default)]
     struct FakeState {
+        scan: std::sync::Mutex<Option<ScanPause>>,
         /// Keeps the hooks of the plugins from returning while a test holds it.
         gate: Mutex<()>,
         load_fails: AtomicBool,
@@ -2098,6 +2127,22 @@ mod tests {
         }
 
         fn can_load(&self, path: &Path) -> bool {
+            // Pause only the directory scan, never the load which races it.
+            let pause = {
+                let mut scan = self
+                    .state
+                    .scan
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let first = scan
+                    .as_mut()
+                    .and_then(|gate| gate.first.replace(path.to_owned()));
+                first.and_then(|first| scan.take().map(|gate| (first, gate)))
+            };
+            if let Some((first, gate)) = pause {
+                let _ = gate.paused.send(first);
+                let _ = gate.resume.blocking_recv();
+            }
             path.extension()
                 .is_some_and(|ext| ext == "fake" || ext == "mock")
         }
@@ -2245,6 +2290,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn activation_during_choice_scan_cannot_offer_both_actions_for_the_same_file()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let plugins = FakePlugins::new(true).await?;
+        let manager = &plugins.server.plugin_manager;
+        let (paused, ready) = tokio::sync::oneshot::channel();
+        let (resume, proceed) = tokio::sync::oneshot::channel();
+        *plugins
+            .state
+            .scan
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(ScanPause {
+            first: None,
+            paused,
+            resume: proceed,
+        });
+
+        let server = plugins.server.clone();
+        let directory = plugins.folder.clone();
+        let scan = tokio::spawn(async move {
+            server
+                .plugin_manager
+                .refresh_plugin_choices_in(&server, directory)
+                .await;
+        });
+
+        // Both copies declare "example". Activate whichever file read_dir returned
+        // first while the scan is checking the other one. The command's own later
+        // refresh would mask a bad intermediate catalog, so pause before that step.
+        let first = tokio::time::timeout(Duration::from_secs(10), ready).await??;
+        let loading = manager
+            .start_loading_plugin(&plugins.server, &first)
+            .await?;
+        let metadata = PluginManager::finish_loading(loading).await?;
+        resume.send(()).map_err(|()| "scan stopped early")?;
+        scan.await?;
+
+        let remaining = if first.ends_with("copy.fake") {
+            "example.fake"
+        } else {
+            "copy.fake"
+        };
+        assert_eq!(manager.command_choices.names(), [metadata.name]);
+        assert_eq!(manager.command_choices.files(), [remaining]);
+
+        manager.unload_plugin("example").await?;
+        manager
+            .refresh_plugin_choices_in(&plugins.server, plugins.folder.clone())
+            .await;
+        assert!(manager.command_choices.names().is_empty());
+        assert_eq!(
+            manager.command_choices.files(),
+            ["copy.fake", "example.fake"]
+        );
+        plugins.server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn an_unloaded_plugin_loads_again_and_an_active_one_does_not()
     -> Result<(), Box<dyn std::error::Error>> {
         // On Windows, native plugins cannot be unloaded and stay in the list.
@@ -2256,10 +2359,10 @@ mod tests {
                 assert_eq!(path, plugins.folder.join("example.fake"));
                 assert_eq!(metadata.name, "example");
                 assert!(manager.is_plugin_active("example"));
-                assert_eq!(
-                    manager.unloaded_plugin_files(&plugins.folder),
-                    ["copy.fake"]
-                );
+                manager
+                    .refresh_plugin_choices_in(&plugins.server, plugins.folder.clone())
+                    .await;
+                assert_eq!(manager.command_choices.files(), ["copy.fake"]);
 
                 for file in ["example.fake", "copy.fake"] {
                     assert!(matches!(
@@ -2272,7 +2375,10 @@ mod tests {
                 manager.unload_plugin("example").await?;
                 assert!(!manager.is_plugin_active("example"));
                 assert!(!manager.has_handlers::<ServerCommandEvent>());
-                assert_eq!(manager.unloaded_plugin_files(&plugins.folder).len(), 2);
+                manager
+                    .refresh_plugin_choices_in(&plugins.server, plugins.folder.clone())
+                    .await;
+                assert_eq!(manager.command_choices.files().len(), 2);
             }
             assert!(!plugins.state.outlived_library.load(Relaxed));
             plugins.server.shutdown().await;
