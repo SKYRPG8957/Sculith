@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import suppress
+from dataclasses import replace
 import hashlib
 import json
 import math
@@ -166,6 +167,17 @@ def client_metrics(data, players=100):
     }
 
 
+def tick_metrics(records, start, players):
+    """Keep the scored work budget and completion clock intact."""
+    row = measure(records, start, DURATION, players)
+    body = row
+    if any(t.movement_ns for t in records):
+        # The worst body-only window can differ from the worst charged window.
+        bodies = [replace(t, movement_ns=0) if t.movement_ns else t for t in records]
+        body = measure(bodies, start, DURATION, players)
+    return dict(row, body_worst_100_p95_ms=body["worst_100_p95_ms"])
+
+
 def compare_pair(sculith, dragonfly):
     # At the cap, a sub-tick difference in the end timestamp is not a win.
     # Keep the absolute 20 TPS and 50 ms requirements separate from margins.
@@ -321,7 +333,7 @@ def run_trial(kind, binary, client, name, players, output, samples):
     metrics = client_metrics(data, players)
     start = measurement_start(trace)
     records = profile(kind, log, ticks)
-    row = measure(records, start, DURATION, players)
+    row = tick_metrics(records, start, players)
     row["timing"] = timing_breakdown(records, row)
     row.update(name=name, **metrics)
     if samples is not None:
@@ -362,8 +374,12 @@ def main():
         f"{args.players} protocol 2225 clients. Tick targets are 20 TPS and worst rolling 100-tick P95 ≤ 50 ms. "
         "Peer delay measures input to packet receipt. The client does not render frames.",
         "",
-        "| Trial | Tick targets | TPS | Worst P95 (ms) | Peer delay P95 (ms) | Receipt gap P95 (ms) | Corrections |",
-        "|---|---|---:|---:|---:|---:|---:|",
+        "Tick and CPU metrics use the middle 60 seconds. Packet metrics use all 66 seconds. "
+        "Worst P95 charges between-tick movement to Sculith. Dragonfly measures the world tick body only. "
+        "Body P95 is diagnostic on both servers. Corrections count only `CorrectPlayerMovePrediction` packets.",
+        "",
+        "| Trial | Tick targets | TPS | Worst P95 (ms) | Peer delay P95 (ms) | Receipt gap P95 (ms) | Corrections | Body P95 (ms) |",
+        "|---|---|---:|---:|---:|---:|---:|---:|",
     )
     for n in range(args.rounds):
         results = {}
@@ -375,10 +391,10 @@ def main():
                 append_summary(f"| {name} | {'Pass' if row['passed'] else 'Fail'} | "
                                f"{row['completion_tps']:.6f} | {row['worst_100_p95_ms']:.6f} | "
                                f"{row['peer_input_p95_ms']:.3f} | {row['receipt_interval_p95_ms']:.3f} | "
-                               f"{row['corrections']} |")
+                               f"{row['corrections']} | {row['body_worst_100_p95_ms']:.6f} |")
             except TRIAL_ERRORS as exc:
                 failed.append(name)
-                append_summary(f"| {name} | Invalid | — | — | — | — | — |")
+                append_summary(f"| {name} | Invalid | — | — | — | — | — | — |")
                 print("MOVEMENT_INVALID", name, str(exc), flush=True)
                 for ext in ("server", "client"):
                     log = output / f"{name}.{ext}.log"

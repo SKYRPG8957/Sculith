@@ -1,6 +1,7 @@
 """A burst must deliver the actual requested workload to both servers."""
 
 from contextlib import redirect_stderr, redirect_stdout
+from dataclasses import replace
 import io
 import json
 import os
@@ -12,7 +13,8 @@ from unittest.mock import Mock, patch
 
 from host_metrics import process_counters
 from movement_compare import (DURATION, EDGE, WorldTick, client_metrics, compare_pair, host_window,
-                              main, run, run_client, sample_process, series_result)
+                              main, run, run_client, sample_process, series_result, tick_metrics)
+from world_ticks import TICK, measure
 
 
 def run_data(players=100):
@@ -46,6 +48,7 @@ class MovementComparison(TestCase):
                 self.assertEqual((players, host_metrics), (100, False))
                 return dict(name=name, completion_tps=20.0, tps_passed=True, p95_passed=True,
                             passed=True, worst_100_p95_ms=12 if kind == "sculith" else 4,
+                            body_worst_100_p95_ms=3 if kind == "sculith" else 4,
                             **client_metrics(run_data()))
 
             with (patch.dict(os.environ, GITHUB_STEP_SUMMARY=str(summary)),
@@ -57,6 +60,8 @@ class MovementComparison(TestCase):
             self.assertIn("100 protocol 2225 clients", report)
             self.assertEqual(report.count("| Pass |"), 6)
             self.assertIn("Repeatable Sculith lead **No**", report)
+            self.assertIn("Body P95 (ms)", report)
+            self.assertIn("CorrectPlayerMovePrediction", report)
             self.assertIn("03-dragonfly", report)
 
     def test_small_runs_require_every_viewer_and_full_radius(self):
@@ -101,6 +106,8 @@ class MovementComparison(TestCase):
             server = popen.return_value.__enter__.return_value
             server.returncode = 0
             row = run("sculith", "fake", "burst", Path(folder), "trial", 25, True)
+            self.assertEqual(json.loads(log.getvalue().split("MOVEMENT_RESULT ")[1]), row)
+            self.assertEqual(row["body_worst_100_p95_ms"], row["worst_100_p95_ms"])
             self.assertEqual((row["players"], row["first_tick"], row["last_tick"]), (25, 60, 1259))
             self.assertEqual(row["host"]["server"]["mean_cpu_cores"], 2)
             self.assertEqual(row["host"]["client"]["peak_rss_mib_through_window"], 63)
@@ -114,6 +121,19 @@ class MovementComparison(TestCase):
             with (patch("movement_compare.host_window", side_effect=OSError("counters unavailable")),
                   self.assertRaisesRegex(ValueError, "player count changed")):
                 run("sculith", "fake", "burst", Path(folder), "no-counters", 25, True)
+
+    def test_body_p95_scans_independent_windows_without_changing_the_score(self):
+        ticks = [WorldTick(i, i * TICK - 1, i * TICK, 100, 0, False) for i in range(1202)]
+        for t in ticks[1:7]:
+            ticks[t.number] = replace(t, start_ns=t.end_ns - 41_000_000, movement_ns=10_000_000)
+        for t in ticks[1195:1201]:
+            ticks[t.number] = replace(t, start_ns=t.end_ns - 47_000_000)
+        original = measure(ticks, TICK, DURATION, 100)
+        result = tick_metrics(ticks, TICK, 100)
+        self.assertEqual(result, dict(original, body_worst_100_p95_ms=47))
+        self.assertEqual(result["worst_100_p95_ms"], 51)
+        self.assertEqual(result["completion_tps"], 20)
+        self.assertFalse(result["passed"])
 
     def test_invalid_clients_only_emit_diagnostics_when_requested(self):
         def burst(cmd, _root, out, _server, samples):
@@ -234,6 +254,10 @@ class MovementComparison(TestCase):
         reference = dict(current, name="dragonfly", worst_100_p95_ms=7,
                          peer_input_p95_ms=42, receipt_interval_p95_ms=56)
         win = compare_pair(current, reference)
+        slower = dict(current, worst_100_p95_ms=8)
+        self.assertEqual(compare_pair(slower, reference),
+                         compare_pair(dict(slower, body_worst_100_p95_ms=1),
+                                      dict(reference, body_worst_100_p95_ms=7)))
         self.assertEqual(set(win), {"sculith", "dragonfly", "dragonfly_minus_sculith_ms", "misses", "lead"})
         for n in (25, 50):
             small = compare_pair(dict(current, players=n), dict(reference, players=n))

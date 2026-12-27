@@ -446,8 +446,9 @@ To repeat the comparison on a Linux host, run the following from the repository
 root with a fresh output path. The two servers run one at a time, in alternating
 order. Each uses its flat generator, view distance 16, simulation distance 6
 and an offline NetherNet listener on loopback. All 100 players use protocol
-2225. The driver measures the middle 60 seconds of 66 seconds of movement so
-both edges of the interval have complete ticks.
+2225. Tick and CPU metrics use the middle 60 seconds of the 66-second walk.
+Peer delay, receipt intervals and corrections cover the full walk. Only
+`CorrectPlayerMovePrediction` packets count as corrections.
 
 ```sh
 python3 tests/interop/movement_compare.py --server target/release/sculith \
@@ -498,5 +499,8 @@ Sculith charges movement processed between ticks to the next tick's work
 budget. The optional `movement` line precedes the corresponding `world`
 line in the profile and gives the world, tick and additional nanoseconds.
 The completion clock and tick count are unchanged. Dragonfly's instrumented
-world tick excludes its independent network work. Use the delivery
-measurements and total CPU usage when interpreting those differences.
+world tick excludes its independent network work. On both servers,
+`body_worst_100_p95_ms` in `MOVEMENT_RESULT` reports the worst rolling
+100-tick P95 for the tick body alone. Its worst window can differ from
+the scored window. This diagnostic does not affect pass or lead decisions.
+Use delivery measurements and total CPU usage to interpret the differences.
