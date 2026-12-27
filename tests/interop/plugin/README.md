@@ -75,9 +75,15 @@ for version in 777 778; do
   python3 tests/interop/plugin_catalog.py target/release/sculith "$wasm" --protocol "$version"
 done
 TOKIO_WORKER_THREADS=1 python3 tests/interop/plugin_catalog.py target/release/sculith \
-  "$wasm" --protocol 777 --bedrock "$out/catalog-2225" --bedrock-protocol 2225
+  "$wasm" --protocol 777 --bedrock "$out/catalog-2225" --bedrock-protocol 2225 --check-idle
 TOKIO_WORKER_THREADS=1 python3 tests/interop/plugin_catalog.py target/release/sculith \
-  "$wasm" --protocol 778 --bedrock "$out/catalog-2259" --bedrock-protocol 2259
+  "$wasm" --protocol 778 --bedrock "$out/catalog-2259" --bedrock-protocol 2259 --check-idle
 ```
 
 The Bedrock check connects an operator, a regular member and a Java observer to a fresh server. It checks both command enums as a pair during load and unload, rejects contradictory suggestions, then verifies permission revocation. Both Bedrock clients must still receive the final game mode change.
+
+With `--check-idle`, both Bedrock clients answer the server's latency requests
+and wait 11.25 seconds without sending commands before the final game mode
+change. A silent observer would otherwise hit the server's ten-second timeout
+during a slow Wasm load. The check requires a reply from each client and the
+final packet on both connections.

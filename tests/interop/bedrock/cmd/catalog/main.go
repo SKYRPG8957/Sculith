@@ -92,6 +92,7 @@ func send(c *minecraft.Conn, line string) error {
 func inspect(c *minecraft.Conn, actor bool) error {
 	var member, op, initial, enabled, ready bool
 	phase := "initial"
+	latencyReplies := 0
 	updates := map[string]string{}
 	for {
 		pk, err := c.ReadPacket()
@@ -99,6 +100,20 @@ func inspect(c *minecraft.Conn, actor bool) error {
 			return fmt.Errorf("%s: %w", phase, err)
 		}
 		switch p := pk.(type) {
+		case *packet.NetworkStackLatency:
+			// An observer sends no commands. Keep both players connected while
+			// the other edition joins or the server compiles a new component.
+			if !p.NeedsResponse {
+				continue
+			}
+			if err := c.WritePacket(&packet.NetworkStackLatency{Timestamp: p.Timestamp}); err != nil {
+				return fmt.Errorf("%s latency reply: %w", phase, err)
+			}
+			if err := c.Flush(); err != nil {
+				return fmt.Errorf("%s latency flush: %w", phase, err)
+			}
+			latencyReplies++
+			continue
 		case *packet.UpdateAbilities:
 			data := p.AbilityData
 			if data.EntityUniqueID != c.GameData().EntityUniqueID {
@@ -176,6 +191,7 @@ func inspect(c *minecraft.Conn, actor bool) error {
 			if !member || enabled || (actor && phase != "revoked") || (!actor && phase != "member") {
 				return fmt.Errorf("invalid final state for %s", phase)
 			}
+			fmt.Printf("BEDROCK_LATENCY_REPLIES %d\n", latencyReplies)
 			fmt.Printf("BEDROCK_DONE protocol=%d actor=%t\n", protocol.CurrentProtocol, actor)
 			return nil
 		}

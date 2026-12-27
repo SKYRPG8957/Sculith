@@ -167,6 +167,10 @@ def bedrock_check(process, root, stack, java_port, port, args):
     witness.role(process, False)
     witness.expect(EMPTY)
 
+    if args.check_idle:
+        # Cross the server's ten-second idle limit without any player commands.
+        # The clients must keep reading the catalog and answering latency probes.
+        time.sleep(11.25)
     # A separate packet barrier keeps both sessions observing through the rename.
     command(process, "gamemode creative @a")
     for role, (client, log) in clients.items():
@@ -174,6 +178,10 @@ def bedrock_check(process, root, stack, java_port, port, args):
         wait(client, log, f"BEDROCK_DONE {identity}", seconds=12)
         if client.wait(timeout=10):
             raise RuntimeError(f"Bedrock failed: {log.name}")
+        if args.check_idle:
+            replies = [int(line.split()[1]) for line in log.read_text(encoding="utf-8").splitlines()
+                       if line.startswith("BEDROCK_LATENCY_REPLIES ")]
+            assert len(replies) == 1 and replies[0] > 0, (role, replies)
 
 
 def main():
@@ -183,7 +191,10 @@ def main():
     cli.add_argument("--protocol", type=int, choices=(777, 778), default=778, help="Java actor or witness")
     cli.add_argument("--bedrock", type=Path, help="prebuilt cmd/catalog client, otherwise test Java only")
     cli.add_argument("--bedrock-protocol", type=int, choices=(2225, 2259))
+    cli.add_argument("--check-idle", action="store_true", help="observe both Bedrock sessions beyond the idle limit")
     args = cli.parse_args()
+    if args.check_idle and not args.bedrock:
+        cli.error("--check-idle requires Bedrock clients")
     if bool(args.bedrock) != bool(args.bedrock_protocol):
         cli.error("--bedrock and --bedrock-protocol must be used together")
     if not __debug__:
