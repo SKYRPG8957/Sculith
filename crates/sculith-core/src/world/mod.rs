@@ -110,7 +110,6 @@ use crate::{
 };
 use active_chunks::{ActiveChunkTracker, ActivePlayerArea};
 use border::Worldborder;
-use bytes::BufMut;
 pub use explosion::{
     BlockInteraction, DefaultExplosionDamageCalculator, Explosion, ExplosionDamageCalculator,
     ExplosionInteraction, SimpleExplosionDamageCalculator,
@@ -150,7 +149,6 @@ use sculith_protocol::java::client::play::{
 use sculith_protocol::java::client::play::{
     CPlayerSpawnPosition, CRecipeBookAdd, CRecipeBookSettings, CSystemChatMessage,
 };
-use sculith_protocol::java::client::play::{CSetEntityMetadata, Metadata};
 use sculith_protocol::{
     BClientPacket, ClientPacket, IdOr, SoundEvent,
     bedrock::{
@@ -186,9 +184,7 @@ use sculith_protocol::{
 };
 use sculith_protocol::{
     codec::item_stack_seralizer::ItemStackSerializer,
-    java::client::play::{
-        CBlockEvent, CParticle, CRemoveMobEffect, CSetEquipment, CUpdateMobEffect,
-    },
+    java::client::play::{CBlockEvent, CParticle, CRemoveMobEffect, CUpdateMobEffect},
 };
 use sculith_util::arc_cell::ArcCell;
 use sculith_util::resource_location::ResourceLocation;
@@ -4912,66 +4908,8 @@ impl World {
         debug!("Sending player teleport to {}", player.gameprofile.name);
         player.send_initial_java_position(server).await;
 
-        // Send the current metadata from the peers already visible to our client.
-        for existing_player in self
-            .players
-            .load()
-            .iter()
-            .filter(|p| p.can_simulate_in(self))
-        {
-            let config = existing_player.config.load();
-            let mut buf = Vec::new();
-            {
-                let meta = Metadata::new(
-                    sculith_data::tracked_data::player::PLAYER_MODE_CUSTOMISATION,
-                    config.skin_parts,
-                );
-                let _ = meta.write(&mut buf, &CURRENT_MC_VERSION);
-            };
-            {
-                let meta = Metadata::new(
-                    sculith_data::tracked_data::player::PLAYER_MODE_CUSTOMIZATION_ID,
-                    config.skin_parts,
-                );
-                let _ = meta.write(&mut buf, &CURRENT_MC_VERSION);
-            };
-            drop(config);
-            // END
-            buf.put_u8(255);
-            client
-                .enqueue_client_packet(&CSetEntityMetadata::new(
-                    existing_player.get_entity().entity_id.into(),
-                    buf.into(),
-                ))
-                .await;
-
-            {
-                let held_item = existing_player.inventory.held_item();
-                let equipment_list = {
-                    let mut equipment_list =
-                        vec![(EquipmentSlot::MAIN_HAND.discriminant(), held_item.clone())];
-
-                    let equipment_guard = existing_player
-                        .inventory
-                        .entity_equipment
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner);
-                    for (slot, item_stack) in &equipment_guard.equipment {
-                        equipment_list.push((slot.discriminant(), item_stack.clone()));
-                    }
-                    equipment_list
-                };
-
-                let equipment: Vec<(i8, ItemStackSerializer)> = equipment_list
-                    .iter()
-                    .map(|(slot, stack)| (*slot, ItemStackSerializer::from(stack.clone())))
-                    .collect();
-
-                let je_packet = CSetEquipment::new(existing_player.entity_id().into(), equipment);
-
-                client.enqueue_client_packet(&je_packet).await;
-            }
-        }
+        // A peer's skin and equipment follow its spawn in finish_pairing.
+        // A player in the tab list may have no visible entity here yet.
         player.send_client_information();
 
         player.send_abilities_update();
@@ -5089,27 +5027,8 @@ impl World {
         }
     }
 
-    fn send_player_equipment(&self, from: &Player) {
+    fn send_bedrock_player_equipment(&self, from: &Player) {
         let held_item = from.inventory.held_item();
-        let mut equipment_list = vec![(EquipmentSlot::MAIN_HAND.discriminant(), held_item.clone())];
-
-        let equipment_guard = from
-            .inventory
-            .entity_equipment
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        for (slot, item_stack) in &equipment_guard.equipment {
-            equipment_list.push((slot.discriminant(), item_stack.clone()));
-        }
-        drop(equipment_guard);
-
-        let equipment: Vec<(i8, ItemStackSerializer)> = equipment_list
-            .iter()
-            .map(|(slot, stack)| (*slot, ItemStackSerializer::from(stack.clone())))
-            .collect();
-        let je_packet = CSetEquipment::new(from.entity_id().into(), equipment);
-
-        self.send_to_tracking_players(from.get_entity(), &je_packet);
         let off_hand = from
             .inventory
             .get_slot(sculith_inventory::player::player_inventory::PlayerInventory::OFF_HAND_SLOT);
@@ -5773,7 +5692,7 @@ impl World {
         bedrock_hud::refresh_world_player(self, player, true);
         self.entity_tracker
             .add_entity(&(player.clone() as Arc<dyn EntityBase>), self);
-        self.send_player_equipment(player);
+        self.send_bedrock_player_equipment(player);
         player
             .living_entity
             .send_current_equipment_attribute_modifiers();

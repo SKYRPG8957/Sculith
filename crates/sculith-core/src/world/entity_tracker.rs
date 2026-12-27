@@ -1631,7 +1631,18 @@ impl TrackedEntity {
         // The viewer is already tracked, so a missed initial update won't be
         // retried. Release the slots before encoding or invoking packet hooks.
         let mut slots = living.snapshot_equipped_stacks();
-        slots.retain(|(_, stack)| !stack.is_empty());
+        let subject = self.entity.get_player();
+        // A player's equipment map may still contain the hand restored at login.
+        // Read the selected hotbar slot after releasing the equipment lock.
+        slots.retain(|(slot, stack)| {
+            !stack.is_empty() && (subject.is_none() || *slot != EquipmentSlot::MAIN_HAND)
+        });
+        if let Some(subject) = subject {
+            let held = subject.inventory().held_item();
+            if !held.is_empty() {
+                slots.insert(0, (EquipmentSlot::MAIN_HAND, held));
+            }
+        }
         if slots.is_empty() {
             return;
         }

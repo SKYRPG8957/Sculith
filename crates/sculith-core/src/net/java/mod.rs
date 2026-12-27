@@ -1990,6 +1990,132 @@ mod tests {
         Ok(())
     }
 
+    fn check_player_equipment(
+        frames: &[Bytes],
+        version: JavaMinecraftVersion,
+        subject: &Player,
+        expected: &[(i8, u16, u8)],
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_protocol::java::client::play::CSetEquipment;
+
+        let mut packets = 0;
+        for frame in frames {
+            let mut payload = frame.as_ref();
+            if payload.get_var_int()?.0 != CSetEquipment::to_id(version) {
+                continue;
+            }
+            let packet = CSetEquipment::read(&mut payload, &version)?;
+            assert!(payload.is_empty());
+            assert_eq!(packet.entity_id.0, subject.entity_id());
+            let mut slots: Vec<_> = packet
+                .equipment
+                .iter()
+                .map(|(slot, stack)| (*slot, stack.0.item.id, stack.0.item_count))
+                .collect();
+            slots.sort_unstable();
+            assert_eq!(slots, expected, "{version:?} equipment");
+            packets += 1;
+        }
+        assert_eq!(packets, 1, "{version:?} equipment packets");
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn java_player_pairing_sends_the_selected_hand_once_after_item_replace()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::command::CommandSender;
+        use sculith_data::{data_component_impl::EquipmentSlot, item::Item, item_stack::ItemStack};
+        use sculith_util::version::JavaMinecraftVersion::{V_26_3, V_26_4};
+
+        let folder = tempfile::tempdir()?;
+        let server = packet_test_server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let (viewer, mut queue) = packet_test_viewer(&server, &world, 1)?;
+        let (subject, _other) = packet_test_viewer(&server, &world, 2)?;
+        let client = viewer.client.java().ok_or("missing Java viewer")?;
+        client.set_player(viewer.clone());
+        viewer.initial_spawn_complete.store(true, Ordering::Release);
+        viewer.set_client_loaded(true);
+        let near = Vector3::new(8.5, 64.0, 8.5);
+        viewer.get_entity().set_pos(near);
+        viewer
+            .chunk_sender
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .mark_sent_out_of_band(Vector2::new(0, 0));
+        subject.get_entity().set_pos(Vector3::new(10.5, 64.0, 8.5));
+        let inventory = subject.inventory();
+        inventory.set_selected_slot(4);
+        inventory.set_slot(4, ItemStack::new(1, &Item::STONE));
+        inventory.set_slot(40, ItemStack::new(1, &Item::STICK));
+        inventory.set_slot(39, ItemStack::new(1, &Item::DIAMOND_HELMET));
+        // Loading player data also stores the original selected stack in entity equipment.
+        let restored = inventory.held_item();
+        inventory
+            .entity_equipment
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .put(&EquipmentSlot::MAIN_HAND, restored);
+        world
+            .players
+            .store(Arc::new(vec![viewer.clone(), subject.clone()]));
+        drop(packet_test_frames(&mut queue));
+        assert!(world.commit_initial_player(&subject));
+        let initial = packet_test_frames(&mut queue);
+        let tracker = world
+            .entity_tracker
+            .get_tracked_entity(subject.entity_id())
+            .ok_or("missing tracked player")?;
+        assert!(tracker.is_seen_by(&viewer.gameprofile.id));
+        server
+            .command_dispatcher
+            .load_full()
+            .execute_input(
+                "item replace entity Viewer2 weapon.mainhand with minecraft:glass 3",
+                &CommandSender::Console.into_source(&server),
+            )
+            .map_err(|e| e.message.get_text())?;
+        assert_eq!(inventory.get_slot(4).item.id, Item::GLASS.id);
+        let held = (0, Item::GLASS.id, 3);
+        let off = (1, Item::STICK.id, 1);
+        let helmet = (5, Item::DIAMOND_HELMET.id, 1);
+        check_player_equipment(
+            &packet_test_frames(&mut queue),
+            CURRENT_MC_VERSION,
+            &subject,
+            &[held],
+        )?;
+
+        for (version, selected) in [(V_26_3, 4), (V_26_4, 4), (V_26_4, 5)] {
+            client.version.store(version);
+            viewer.get_entity().set_pos(Vector3::new(4096.5, 64.0, 8.5));
+            tracker.update_player(&viewer, &world);
+            assert!(!tracker.is_seen_by(&viewer.gameprofile.id));
+            inventory.set_selected_slot(selected);
+            viewer.get_entity().set_pos(near);
+            tracker.update_player(&viewer, &world);
+            assert!(tracker.is_seen_by(&viewer.gameprofile.id));
+            let expected = [held, off, helmet];
+            let start = usize::from(selected != 4);
+            check_player_equipment(
+                &packet_test_frames(&mut queue),
+                version,
+                &subject,
+                &expected[start..],
+            )?;
+        }
+        check_player_equipment(
+            &initial,
+            CURRENT_MC_VERSION,
+            &subject,
+            &[(0, Item::STONE.id, 1), off, helmet],
+        )?;
+        client.clear_player();
+        world.players.store(Arc::default());
+        server.shutdown().await;
+        Ok(())
+    }
+
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn distant_join_lists_player_and_delays_skin_layers_until_pairing()
     -> Result<(), Box<dyn std::error::Error>> {

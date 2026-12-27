@@ -127,14 +127,22 @@ class NativeJava(Java):
                 return
         raise AssertionError("configuration did not finish")
 
-    def join(self):
+    def join(self, *, peers=()):
         cb = self.profile["clientbound"]["play"]
         sb = self.profile["serverbound"]["play"]
         seen = set()
+        spawned = set()
         ping = None
         for _ in range(2048):
             packet, fields = self.receive()
             seen.add(packet)
+            if peers and packet == cb["add_entity"]:
+                spawned.add(fields.vi())
+            elif peers and packet in (cb["set_entity_data"], cb["set_equipment"]):
+                actor = fields.vi()
+                assert actor not in peers or actor in spawned, (
+                    "peer data before spawn", self.version, actor, packet
+                )
             if packet == cb["login"]:
                 self.entity = struct.unpack(">i", fields.take(4))[0]
             if packet == cb["disconnect"]:
@@ -230,7 +238,7 @@ def main():
                         client = NativeJava(port, protocol, known)
                         clients.append(client)
                         client.configure()
-                        client.join()
+                        client.join(peers={peer.entity for peer in clients[:-1]})
                         print(f"PASS Java {client.version} known_core={known} registry, tags, commands, chunk")
                 # Close and rejoin each identity without a login retry or a file-save delay.
                 for prior in tuple(clients):

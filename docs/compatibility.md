@@ -31,6 +31,8 @@ Saves follow each edition's profile UUID by default, even when the Microsoft acc
 | Area | Bedrock | Java | Current Status |
 | --- | --- | --- | --- |
 | Joining, movement, building | Supported | Supported | Both editions join the same world and synchronize movement and block edits. |
+| Mining corrections | Supported | Native | When the server rejects an early Bedrock break prediction, it restores the block, its block actor data and any water layer to the player. This preserves the link between the two halves of a waterlogged chest. |
+| Player equipment | Shared | Shared | On entering tracking range, Java clients receive the player's current selected stack after the spawn packet. The selected slot can change while the player is out of range. |
 | World clocks and rules | Shared | Shared | Named worlds keep independent deadlines, time, weather, and game rules across transfers and reconnects. |
 | Ticking areas | Shared | Shared | Operators manage persistent areas with `/tickingarea`. Both editions suggest the current world's area names for `remove` and `preload`. Changes are saved by autosave, world unload, and clean shutdown. |
 | Force-loaded chunks | Shared | Shared | `/forceload add` and `remove` accept up to 256 chunks per region. Back up `sculith-forceload.json` with the world. It stores operator selections by dimension on autosave, unload and clean shutdown, with a 1 MiB metadata budget per world. `query` and `remove all` cover only those selections in the current dimension. Named ticking areas remain independent and temporary plugin tickets expire with the world session. |
