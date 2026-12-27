@@ -8,7 +8,7 @@ use sculith_data::potion::Effect;
 use sculith_protocol::java::client::play::{CGameEvent, GameEvent};
 
 use crate::entity::ai::behavior::hunting;
-use crate::entity::mob::guardian::GUARDIAN_HUNTS;
+use crate::entity::mob::guardian::{GUARDIAN_HUNTS, beam::Beam};
 use crate::entity::{
     Entity, EntityBase,
     ai::goal::{
@@ -22,12 +22,16 @@ const EFFECT_INTERVAL: i32 = 1200;
 
 pub struct ElderGuardianEntity {
     pub mob_entity: MobEntity,
+    beam: Beam,
 }
 
 impl ElderGuardianEntity {
     pub fn new(entity: Entity) -> Arc<Self> {
         let mob_entity = MobEntity::new(entity);
-        let guardian = Self { mob_entity };
+        let guardian = Self {
+            mob_entity,
+            beam: Beam::default(),
+        };
         let mob_arc = Arc::new(guardian);
         let mob_weak: Weak<dyn Mob> = {
             let mob_arc: Arc<dyn Mob> = mob_arc.clone();
@@ -38,6 +42,7 @@ impl ElderGuardianEntity {
             let goal_selector = &mob_arc.mob_entity.goals_selector;
 
             goal_selector.add_goal(0, Box::new(SwimGoal::default()));
+            mob_arc.beam.register(&mob_arc.mob_entity, true);
             goal_selector.add_goal(4, Box::new(WanderAroundGoal::new(1.0)));
             goal_selector.add_goal(
                 5,
@@ -54,6 +59,10 @@ impl ElderGuardianEntity {
 }
 
 impl Mob for ElderGuardianEntity {
+    fn mob_metadata(&self) -> Option<super::MobMetadata> {
+        Some(self.beam.spawn(&self.mob_entity))
+    }
+
     fn get_mob_entity(&self) -> &MobEntity {
         &self.mob_entity
     }

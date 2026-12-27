@@ -1,5 +1,5 @@
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicI32, Ordering},
 };
 
@@ -7,6 +7,12 @@ use sculith_data::{entity::EntityType, world::WorldEvent};
 use sculith_nbt::compound::NbtCompound;
 use sculith_util::atomic_cell::AtomicCell;
 use sculith_util::math::{position::BlockPos, vector3::Vector3};
+
+mod templates;
+#[cfg(test)]
+mod tests;
+
+use templates::{Template, Templates};
 
 use crate::{
     block::entities::BlockEntity, entity::EntityBase, entity::mob::spawn::finalize_spawn,
@@ -49,6 +55,7 @@ pub(crate) fn parse_spawner_nbt(nbt: &NbtCompound) -> SpawnerParams {
             .map(i32::from)
             .or_else(|| nbt.get_int(name))
             .or_else(|| nbt.get_byte(name).map(i32::from))
+            .map(|n| n.clamp(i32::from(i16::MIN), i32::from(i16::MAX)))
     };
 
     let delay = get_num("Delay").unwrap_or(MobSpawnerBlockEntity::DEFAULT_DELAY);
@@ -128,9 +135,26 @@ pub(crate) fn tick_spawner<F: FnOnce()>(
     params: &SpawnerParams,
     on_reset: F,
 ) {
+    tick_with_template(world, position, delay, params, None, on_reset);
+}
+
+fn tick_with_template(
+    world: &Arc<World>,
+    position: BlockPos,
+    delay: &AtomicI32,
+    params: &SpawnerParams,
+    active: Option<(&MobSpawnerBlockEntity, &Template)>,
+    on_reset: impl FnOnce(),
+) {
     let Some(entity_type) = params.entity_type else {
         return;
     };
+    if !world.allows_entity(entity_type) {
+        if let Some((owner, template)) = active {
+            owner.advance(world, template);
+        }
+        return;
+    }
 
     let center = position.to_centered_f64();
     let max_player_dist_sq = f64::from(params.required_player_range).powi(2);
@@ -152,62 +176,25 @@ pub(crate) fn tick_spawner<F: FnOnce()>(
         return;
     }
 
-    let search_radius_horiz = f64::from(params.spawn_range * 2);
-    let search_radius_vert = 4.0;
-    let nearby_count = world
-        .entities
-        .load()
-        .iter()
-        .filter(|e| {
-            let ent = e.get_entity();
-            if ent.entity_type.id != entity_type.id {
-                return false;
-            }
-            let pos = ent.pos.load();
-            (pos.x - center.x).abs() <= search_radius_horiz
-                && (pos.z - center.z).abs() <= search_radius_horiz
-                && (pos.y - center.y).abs() <= search_radius_vert
-        })
-        .count();
-
-    if nearby_count as i32 >= params.max_nearby_entities {
+    if nearby_limit_reached(world, entity_type, center, params) {
         reset_spawner_delay(delay, params.min_delay, params.max_delay, on_reset);
         return;
     }
 
     let spawn_range = params.spawn_range;
-    let mut spawned_any = false;
-    let mut cancelled_any = false;
-    for _ in 0..params.spawn_count {
-        let pos = position.0;
-
-        let spawn_pos = Vector3::new(
-            f64::from(pos.x)
-                + (rand::random::<f64>() - rand::random::<f64>()) * f64::from(spawn_range)
-                + 0.5,
-            f64::from(pos.y + rand::random_range(0..3) - 1),
-            f64::from(pos.z)
-                + (rand::random::<f64>() - rand::random::<f64>()) * f64::from(spawn_range)
-                + 0.5,
-        );
-        if !world.is_space_empty(entity_type.get_spawn_bounding_box(
-            spawn_pos.x,
-            spawn_pos.y,
-            spawn_pos.z,
-        )) || !crate::entity::r#type::check_spawn_rules(
-            entity_type,
+    let configured = active.filter(|(_, template)| template.customized());
+    let mut reset = false;
+    // Bound per-tick work even if the NBT came from an unrestricted command.
+    for _ in 0..params.spawn_count.min(64) {
+        let Some(entity) = prepare_spawn(
             world,
-            &BlockPos::floored_v(spawn_pos),
-            world.is_thundering(),
-            crate::entity::mob::spawn::EntitySpawnReason::Spawner,
-        ) {
+            position,
+            entity_type,
+            spawn_range,
+            configured.map(|(_, template)| template),
+        ) else {
             continue;
-        }
-        let entity =
-            crate::entity::r#type::from_type(entity_type, spawn_pos, world, uuid::Uuid::new_v4());
-        let yaw = rand::random::<f32>() * 360.0;
-        entity.get_entity().set_rotation(yaw, 0.0);
-
+        };
         let mut event = crate::plugin::api::events::entity::spawner_spawn::SpawnerSpawnEvent::new(
             entity.get_entity().entity_id,
             position,
@@ -215,25 +202,105 @@ pub(crate) fn tick_spawner<F: FnOnce()>(
         if let Some(server) = world.server.upgrade() {
             server.plugin_manager.fire_blocking(&server, &mut event);
         }
+        if active.is_some_and(|(owner, template)| !owner.is_current(template)) {
+            return;
+        }
+        reset = true;
         if event.cancelled {
-            cancelled_any = true;
             continue;
         }
-
-        // TODO: support SpawnData NBT (`entity` tag, custom_spawn_rules, equipment).
-        finalize_spawn(
-            &entity,
-            world,
-            crate::entity::mob::spawn::EntitySpawnReason::Spawner,
-            None,
-        );
-        world.spawn_entity(entity);
-        world.sync_world_event(WorldEvent::ParticlesMobblockSpawn, position, 0);
-        spawned_any = true;
+        let added = if let Some((owner, template)) = configured {
+            // A spawn callback can replace the template, even with the same mob ID.
+            world.spawn_entity_with_init(
+                entity,
+                || owner.is_current(template),
+                |entity| template.init(entity, world),
+            )
+        } else {
+            finalize_spawn(
+                &entity,
+                world,
+                crate::entity::mob::spawn::EntitySpawnReason::Spawner,
+                None,
+            );
+            world.spawn_entity(entity)
+        };
+        if added {
+            world.sync_world_event(WorldEvent::ParticlesMobblockSpawn, position, 0);
+        }
     }
-    if spawned_any || cancelled_any {
+    if reset {
         reset_spawner_delay(delay, params.min_delay, params.max_delay, on_reset);
     }
+}
+
+fn nearby_limit_reached(
+    world: &World,
+    kind: &EntityType,
+    center: Vector3<f64>,
+    params: &SpawnerParams,
+) -> bool {
+    let radius = f64::from(params.spawn_range) * 2.0;
+    let max = params.max_nearby_entities.max(0) as usize;
+    world
+        .entities
+        .load()
+        .iter()
+        .filter(|actor| {
+            let entity = actor.get_entity();
+            if entity.entity_type.id != kind.id {
+                return false;
+            }
+            let pos = entity.pos.load();
+            (pos.x - center.x).abs() <= radius
+                && (pos.z - center.z).abs() <= radius
+                && (pos.y - center.y).abs() <= 4.0
+        })
+        .take(max)
+        .count()
+        == max
+}
+
+fn prepare_spawn(
+    world: &Arc<World>,
+    position: BlockPos,
+    entity_type: &'static EntityType,
+    spawn_range: i32,
+    configured: Option<&Template>,
+) -> Option<Arc<dyn EntityBase>> {
+    let pos = position.0;
+
+    let spawn_pos = Vector3::new(
+        f64::from(pos.x)
+            + (rand::random::<f64>() - rand::random::<f64>()) * f64::from(spawn_range)
+            + 0.5,
+        f64::from(pos.y + rand::random_range(0..3) - 1),
+        f64::from(pos.z)
+            + (rand::random::<f64>() - rand::random::<f64>()) * f64::from(spawn_range)
+            + 0.5,
+    );
+    let bounds = configured
+        .and_then(|template| template.larger_cube_bounds(spawn_pos))
+        .unwrap_or_else(|| {
+            entity_type.get_spawn_bounding_box(spawn_pos.x, spawn_pos.y, spawn_pos.z)
+        });
+    if !world.is_space_empty(bounds)
+        || !crate::entity::r#type::check_spawn_rules(
+            entity_type,
+            world,
+            &BlockPos::floored_v(spawn_pos),
+            world.is_thundering(),
+            crate::entity::mob::spawn::EntitySpawnReason::Spawner,
+        )
+    {
+        return None;
+    }
+    let entity =
+        crate::entity::r#type::from_type(entity_type, spawn_pos, world, uuid::Uuid::new_v4());
+    let yaw = rand::random::<f32>() * 360.0;
+    entity.get_entity().set_rotation(yaw, 0.0);
+
+    Some(entity)
 }
 
 pub struct MobSpawnerBlockEntity {
@@ -246,6 +313,7 @@ pub struct MobSpawnerBlockEntity {
     pub max_nearby_entities: i32,
     pub required_player_range: i32,
     pub entity_type: AtomicCell<Option<&'static EntityType>>,
+    templates: Mutex<Templates>,
 }
 
 impl MobSpawnerBlockEntity {
@@ -270,6 +338,7 @@ impl MobSpawnerBlockEntity {
             max_nearby_entities: Self::DEFAULT_MAX_NEARBY_ENTITIES,
             required_player_range: Self::DEFAULT_REQUIRED_PLAYER_RANGE,
             entity_type: AtomicCell::new(entity_type),
+            templates: Mutex::new(Templates::empty()),
         }
     }
 
@@ -287,11 +356,77 @@ impl MobSpawnerBlockEntity {
     }
 
     pub fn write_spawner_nbt(&self, nbt: &mut NbtCompound) {
-        write_spawner_params_nbt(&self.params(), nbt);
+        let templates = self
+            .templates
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let params = self.params();
+        nbt.child_tags.remove("SpawnPotentials");
+        nbt.child_tags.remove("SpawnData");
+        nbt.child_tags.remove("EntityId");
+        write_spawner_params_nbt(&params, nbt);
+        if templates
+            .current
+            .as_ref()
+            .is_some_and(|t| Some(t.kind) == params.entity_type)
+        {
+            templates.write(nbt);
+        }
     }
 
     pub fn set_entity_type(&self, entity_type: &'static EntityType) {
+        let mut templates = self
+            .templates
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *templates = Templates::empty();
         self.entity_type.store(Some(entity_type));
+    }
+
+    fn is_current(&self, previous: &Template) -> bool {
+        let templates = self
+            .templates
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.entity_type.load() == Some(previous.kind)
+            && templates
+                .current
+                .as_deref()
+                .is_some_and(|t| std::ptr::eq(t, previous))
+    }
+
+    fn advance(&self, world: &World, previous: &Template) {
+        let mut templates = self
+            .templates
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if self.entity_type.load() != Some(previous.kind)
+            || !templates
+                .current
+                .as_deref()
+                .is_some_and(|t| std::ptr::eq(t, previous))
+        {
+            return;
+        }
+        let Some(next) = templates.pick(|kind| world.allows_entity(kind)) else {
+            return;
+        };
+        if std::ptr::eq(next.as_ref(), previous) {
+            return;
+        }
+        self.entity_type.store(Some(next.kind));
+        templates.current = Some(next);
+        drop(templates);
+        // Notify both editions after releasing the table. A callback may already
+        // have replaced this block entity at the same position.
+        if let Some(live) = world.get_block_entity(&self.position)
+            && live
+                .as_any()
+                .downcast_ref::<Self>()
+                .is_some_and(|value| std::ptr::eq(value, self))
+        {
+            world.update_block_entity(&live);
+        }
     }
 }
 
@@ -305,7 +440,24 @@ impl BlockEntity for MobSpawnerBlockEntity {
     }
 
     fn tick(&self, world: &Arc<World>) {
-        tick_spawner(world, self.position, &self.delay, &self.params(), || {
+        let (params, current) = {
+            let templates = self
+                .templates
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let params = self.params();
+            let current = templates
+                .current
+                .as_ref()
+                .filter(|t| Some(t.kind) == params.entity_type)
+                .cloned();
+            (params, current)
+        };
+        let active = current.as_deref().map(|template| (self, template));
+        tick_with_template(world, self.position, &self.delay, &params, active, || {
+            if let Some(template) = current.as_deref() {
+                self.advance(world, template);
+            }
             world.add_synced_block_event(self.position, 1, 0);
         });
     }
@@ -315,6 +467,12 @@ impl BlockEntity for MobSpawnerBlockEntity {
         Self: Sized,
     {
         let params = parse_spawner_nbt(nbt);
+        let templates = Templates::from_nbt(nbt);
+        let entity_type = templates.current.as_ref().map(|t| t.kind).or_else(|| {
+            nbt.get_string("EntityId")
+                .and_then(EntityType::from_name)
+                .filter(|kind| kind.summonable)
+        });
         Self {
             position,
             delay: AtomicI32::new(params.delay),
@@ -324,7 +482,8 @@ impl BlockEntity for MobSpawnerBlockEntity {
             spawn_range: params.spawn_range,
             max_nearby_entities: params.max_nearby_entities,
             required_player_range: params.required_player_range,
-            entity_type: AtomicCell::new(params.entity_type),
+            entity_type: AtomicCell::new(entity_type),
+            templates: Mutex::new(templates),
         }
     }
 

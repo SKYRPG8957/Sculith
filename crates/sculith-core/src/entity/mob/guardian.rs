@@ -18,6 +18,9 @@ use crate::entity::{
 };
 use crate::world::World;
 
+pub(super) mod beam;
+use beam::Beam;
+
 const GUARDIAN_PREY: TargetMatch = TargetMatch::AnyOf(&[
     &EntityType::PLAYER,
     &EntityType::SQUID,
@@ -27,6 +30,9 @@ const GUARDIAN_PREY: TargetMatch = TargetMatch::AnyOf(&[
 
 /// Vanilla `GuardianAttackSelector`: nothing within 3 blocks.
 fn outside_melee_range(hunter: &dyn Mob, target: &LivingEntity, _world: &World) -> bool {
+    if hunter.get_entity().entity_type == &EntityType::ELDER_GUARDIAN {
+        return true;
+    }
     let hunter_pos = hunter.get_mob_entity().living_entity.entity.pos.load();
     target
         .entity
@@ -41,12 +47,16 @@ pub const GUARDIAN_HUNTS: &[Hunt] =
 
 pub struct GuardianEntity {
     pub mob_entity: MobEntity,
+    beam: Beam,
 }
 
 impl GuardianEntity {
     pub fn new(entity: Entity) -> Arc<Self> {
         let mob_entity = MobEntity::new(entity);
-        let guardian = Self { mob_entity };
+        let guardian = Self {
+            mob_entity,
+            beam: Beam::default(),
+        };
         let mob_arc = Arc::new(guardian);
         let mob_weak: Weak<dyn Mob> = {
             let mob_arc: Arc<dyn Mob> = mob_arc.clone();
@@ -57,6 +67,7 @@ impl GuardianEntity {
             let goal_selector = &mob_arc.mob_entity.goals_selector;
 
             goal_selector.add_goal(0, Box::new(SwimGoal::default()));
+            mob_arc.beam.register(&mob_arc.mob_entity, false);
             goal_selector.add_goal(4, Box::new(WanderAroundGoal::new(1.0)));
             goal_selector.add_goal(
                 5,
@@ -95,6 +106,10 @@ impl CustomSound for GuardianEntity {
 }
 
 impl Mob for GuardianEntity {
+    fn mob_metadata(&self) -> Option<super::MobMetadata> {
+        Some(self.beam.spawn(&self.mob_entity))
+    }
+
     fn get_mob_entity(&self) -> &MobEntity {
         &self.mob_entity
     }
@@ -107,3 +122,6 @@ impl Mob for GuardianEntity {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;
