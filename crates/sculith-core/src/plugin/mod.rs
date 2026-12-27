@@ -1,4 +1,4 @@
-use futures::future::join_all;
+use futures::{FutureExt, future::join_all};
 use loader::{
     LoaderError, PluginFileData, PluginLoader, SignatureCheck, native::NativePluginLoader,
 };
@@ -327,32 +327,75 @@ impl PluginManager {
         }
     }
 
-    /// Unload all loaded plugins
+    // If an in-process hook unwinds, the normal error path still needs
+    // to clear its reservation and notify any dependent waiters.
+    async fn run_hook(hook: impl Future<Output = Result<(), String>>) -> Result<(), String> {
+        std::panic::AssertUnwindSafe(hook)
+            .catch_unwind()
+            .await
+            .unwrap_or_else(|_| Err("Plugin hook panicked".to_owned()))
+    }
+
+    /// Unload active plugins. A plugin hook may call this while its own
+    /// instance is stopping, so only the host waits on in-flight hooks.
     pub async fn unload_all_plugins(&self) -> Result<(), ManagerError> {
-        let plugin_names: Vec<String> = {
+        self.unload_all_instances(false).await
+    }
+
+    pub(crate) async fn shutdown_plugins(&self) -> Result<(), ManagerError> {
+        self.stop_watcher().await;
+        self.unload_all_instances(true).await
+    }
+
+    async fn unload_all_instances(&self, drain: bool) -> Result<(), ManagerError> {
+        let contexts: Vec<_> = {
             let plugins = self
                 .plugins
                 .read()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             plugins
                 .iter()
-                .filter(|p| p.is_active)
-                .map(|p| p.metadata.name.clone())
+                .filter(|p| drain || p.is_active)
+                .map(|p| Arc::clone(&p.context))
                 .collect()
         };
 
         // A provider is active before any consumer is inserted.
-        let mut last_server = None;
-        for name in plugin_names.into_iter().rev() {
-            if let Err(e) = self.unload_instance(&name, &mut last_server).await {
-                error!("Failed to unload plugin {name}: {e}");
+        let mut failure = None;
+        for context in contexts.iter().rev() {
+            let name = &context.get_metadata().name;
+            loop {
+                // The watcher can be cancelled while its server task is still
+                // unloading a consumer. Its provider has to outlive that task.
+                let changed = self.state_notify.notified();
+                match self.unload_instance(name, false).await {
+                    Ok(()) => {}
+                    Err(ManagerError::PluginNotFound(_)) => {
+                        if drain
+                            && matches!(
+                                self.get_plugin_state(name).await,
+                                Some(PluginState::Loading | PluginState::Loaded)
+                            )
+                        {
+                            changed.await;
+                            continue;
+                        }
+                    }
+                    Err(e) => {
+                        error!("Failed to unload plugin {name}: {e}");
+                        failure.get_or_insert(e);
+                    }
+                }
+                break;
             }
         }
-
-        if let Some(server) = last_server {
-            self.refresh_plugin_choices(&server).await;
+        if let Some(context) = contexts.first() {
+            context
+                .plugin_manager
+                .refresh_plugin_choices(&context.server)
+                .await;
         }
-        Ok(())
+        failure.map_or(Ok(()), Err)
     }
 
     /// Add a new plugin loader implementation
@@ -465,11 +508,14 @@ impl PluginManager {
 
     /// Stop watching the plugins directory for changes
     pub async fn stop_watcher(&self) {
-        let mut task_lock = self.hot_reload_task.write().await;
-        if let Some(handle) = task_lock.take() {
-            handle.abort();
-        }
+        let handle = self.hot_reload_task.write().await.take();
         self.set_hot_reload_enabled(false);
+        if let Some(handle) = handle {
+            handle.abort();
+            // Do not take a shutdown snapshot until the watcher has stopped
+            // submitting new load or unload work.
+            let _ = handle.await;
+        }
     }
 
     pub fn set_hot_reload_enabled(&self, enabled: bool) {
@@ -672,21 +718,30 @@ impl PluginManager {
         // Publish the loading consumer before its provider can disappear.
         let mut states = self.plugin_states.write().await;
         {
-            let name = candidate.metadata.name.clone();
-            // A plugin has one of these states from the start of its load to the end of its unload.
-            if matches!(
-                states.get(&name),
-                Some(PluginState::Loading | PluginState::Loaded)
-            ) {
-                return Err(if self.is_plugin_active(&name) {
+            // Two preparations may read different names from the same path.
+            // Reserve both identities until the hooks and loader finish.
+            let plugins = self
+                .plugins
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(owner) = plugins.iter().find(|p| {
+                (p.metadata.name == candidate.metadata.name
+                    || hot_reload::same_plugin_path(&p.path, path))
+                    && matches!(
+                        states.get(&p.metadata.name),
+                        Some(PluginState::Loading | PluginState::Loaded)
+                    )
+            }) {
+                let name = owner.metadata.name.clone();
+                return Err(if owner.is_active {
                     ManagerError::AlreadyLoaded(name)
                 } else {
                     ManagerError::Busy(name)
                 });
             }
-            self.check_dependencies(&candidate.metadata)?;
-            states.insert(name, PluginState::Loading);
-        };
+        }
+        self.check_dependencies(&candidate.metadata)?;
+        states.insert(candidate.metadata.name.clone(), PluginState::Loading);
         let PreparedPlugin {
             instance,
             metadata,
@@ -739,7 +794,7 @@ impl PluginManager {
 
         let task = server.spawn_task(async move {
             // Initialize the plugin
-            match instance.on_load(context.clone()).await {
+            match Self::run_hook(async { instance.on_load(context.clone()).await }).await {
                 Ok(()) => {
                     // Only successful initialization retires a pending retry. A later loader
                     // registration must not restart a plugin after an explicit unload.
@@ -779,35 +834,12 @@ impl PluginManager {
                 Err(e) => {
                     // Handle initialization failure
                     let error_msg = format!("Initialization failed: {e}");
-                    self_ref_clone.unregister_plugin(&context).await;
-                    if let Err(reason) = instance.on_unload(context).await {
+                    if let Err(reason) = self_ref_clone
+                        .stop_instance(&context, Some(instance), loader_clone.as_ref(), Some(error_msg.clone()))
+                        .await
+                    {
                         warn!("Cleanup for {plugin_name} after failed initialization also failed ({reason})");
                     }
-                    // Its code is gone once the loader data is unloaded.
-                    drop(instance);
-
-                    let failed_plugin = {
-                        let mut plugins = self_ref_clone
-                            .plugins
-                            .write()
-                            .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        plugins
-                            .iter()
-                            .position(|p| p.metadata.name == plugin_name)
-                            .map(|index| plugins.remove(index))
-                    };
-
-                    // Try to unload the plugin data
-                    if let Some(data) = failed_plugin.and_then(|p| p.loader_data) {
-                        loader_clone.unload(data).await.ok();
-                    }
-
-                    self_ref_clone
-                        .plugin_states
-                        .write()
-                        .await
-                        .insert(plugin_name.clone(), PluginState::Failed(error_msg.clone()));
-                    state_notify.notify_waiters();
 
                     error!("Failed to initialize plugin {plugin_name}: {error_msg}",);
                     Err(LoaderError::InitializationFailed(e).into())
@@ -863,7 +895,7 @@ impl PluginManager {
         }
 
         let cache_path = path.join("permission_cache.json");
-        let mut cache = cache::PermissionCache::load(&cache_path).await;
+        let mut cache = None;
 
         let mut prepared_plugins = Vec::new();
         let loaders = self.get_loaders().await;
@@ -940,7 +972,7 @@ impl PluginManager {
                 }
                 let (allowed, wait_time) = self
                     .clone()
-                    .check_permissions_cached(&path, &candidate, &mut cache, &cache_path, server)
+                    .check_permissions_cached(&candidate, &mut cache, &cache_path, server)
                     .await;
 
                 total_wait_time += wait_time;
@@ -970,9 +1002,8 @@ impl PluginManager {
 
     async fn check_permissions_cached(
         &self,
-        path: &Path,
         candidate: &PreparedPlugin,
-        cache: &mut cache::PermissionCache,
+        snapshot: &mut Option<cache::PermissionCache>,
         cache_path: &Path,
         server: &Arc<Server>,
     ) -> (bool, std::time::Duration) {
@@ -990,67 +1021,68 @@ impl PluginManager {
                 || plugin_override.is_some_and(|o| o.allowed_permissions.iter().any(|a| a == p))
         };
 
-        let effective_permissions: Vec<String> = metadata
+        if metadata
             .permissions
             .iter()
-            .filter(|p| !is_blocked(p))
-            .cloned()
-            .collect();
-
-        // If all requested permissions are pre-allowed, grant without prompting
-        if !effective_permissions.iter().any(|p| !is_pre_allowed(p)) {
-            return (true, std::time::Duration::ZERO);
+            .all(|p| is_blocked(p) || is_pre_allowed(p))
+        {
+            return (true, Duration::ZERO);
         }
 
-        let hash = match &candidate.file_hash {
-            Some(hash) => hash.clone(),
-            None => match cache::calculate_hash(path).await {
-                Ok(hash) => hash,
-                Err(error) => {
-                    error!("Cannot check cached permissions for {path:?}: {error}");
-                    return (false, std::time::Duration::ZERO);
+        let Some(hash) = &candidate.file_hash else {
+            error!(
+                "Cannot identify the file requesting permissions for plugin {:?}",
+                metadata.name
+            );
+            return (false, Duration::ZERO);
+        };
+        let cache = match snapshot {
+            Some(cache) => cache,
+            None => match cache::PermissionCache::try_load(cache_path).await {
+                Ok(value) => snapshot.insert(value),
+                Err(err) => {
+                    error!("Cannot read plugin permission decisions from {cache_path:?}: {err}");
+                    return (false, Duration::ZERO);
                 }
             },
         };
-
-        if let Some(entry) = cache.entries.get(&hash)
+        if let Some(entry) = cache.entries.get(hash)
             && entry.permissions_requested == metadata.permissions
         {
             info!(
                 "Found cached permission decision for plugin \"{}\" (approved: {})",
                 metadata.name, entry.approved
             );
-            return (entry.approved, std::time::Duration::ZERO);
+            return (entry.approved, Duration::ZERO);
         }
 
-        if !plugin_config.ask_permission_confirmation {
+        let (approved, wait, cacheable) = if plugin_config.ask_permission_confirmation {
+            self.ask_permission_confirmation(metadata)
+        } else {
             info!(
                 "Auto-approving permissions for plugin \"{}\" (ask_permission_confirmation is disabled)",
                 metadata.name
             );
-            cache.entries.insert(
-                hash,
-                cache::PermissionCacheEntry {
-                    permissions_requested: metadata.permissions.clone(),
-                    approved: true,
-                },
-            );
-            let _ = cache.save(cache_path).await;
-            return (true, std::time::Duration::ZERO);
+            (true, Duration::ZERO, true)
+        };
+        if !cacheable {
+            return (approved, wait);
         }
-
-        let (allowed, wait_time, cacheable) = self.ask_permission_confirmation(metadata);
-        if cacheable {
-            cache.entries.insert(
-                hash,
-                cache::PermissionCacheEntry {
-                    permissions_requested: metadata.permissions.clone(),
-                    approved: allowed,
-                },
-            );
-            let _ = cache.save(cache_path).await;
-        }
-        (allowed, wait_time)
+        let entry = cache::PermissionCacheEntry {
+            permissions_requested: metadata.permissions.clone(),
+            approved,
+        };
+        let decision = cache
+            .remember(cache_path, hash.clone(), entry)
+            .await
+            .unwrap_or_else(|err| {
+                error!(
+                    "Could not save the permission decision for {:?} to {cache_path:?}: {err}",
+                    metadata.name
+                );
+                false
+            });
+        (decision, wait)
     }
 
     async fn reload_wasm(
@@ -1107,23 +1139,30 @@ impl PluginManager {
         let (loader_data, file_hash, signature) = match data.downcast::<PluginFileData>() {
             Ok(file) => (file.data, Some(file.hash), file.signature),
             Err(data) => {
-                // Other loaders keep their existing signature policy and ABI.
                 let loader = loader.clone();
                 let path = path.to_owned();
                 let check = SignatureCheck::Deferred(Box::new(move || loader.is_signed(&path)));
                 (data, None, check)
             }
         };
-        Ok((
-            PreparedPlugin {
-                instance,
-                metadata,
-                loader_data,
-                loader: loader.clone(),
-                file_hash,
-            },
-            signature,
-        ))
+        // Keep the native library alive through instance destruction even
+        // when the caller cancels while waiting for a legacy file digest.
+        let mut candidate = PreparedPlugin {
+            instance,
+            metadata,
+            loader_data,
+            loader: loader.clone(),
+            file_hash,
+        };
+        if candidate.file_hash.is_none() && !candidate.metadata.permissions.is_empty() {
+            // Never hash the path again after a prompt or dependency wait.
+            // A missing digest only blocks decisions that need an identity.
+            match cache::calculate_hash(path).await {
+                Ok(hash) => candidate.file_hash = Some(hash),
+                Err(err) => warn!("Cannot identify plugin file {path:?}: {err}"),
+            }
+        }
+        Ok((candidate, signature))
     }
 
     async fn prepare_plugin(
@@ -1166,10 +1205,10 @@ impl PluginManager {
                 // Reject an incompatible Wasm replacement before stopping the current instance.
                 self.check_dependencies(&candidate.metadata)?;
                 let cache_path = Path::new(PLUGIN_DIR).join("permission_cache.json");
-                let mut cache = cache::PermissionCache::load(&cache_path).await;
+                let mut cache = None;
 
                 let (allowed, _) = self
-                    .check_permissions_cached(path, &candidate, &mut cache, &cache_path, server)
+                    .check_permissions_cached(&candidate, &mut cache, &cache_path, server)
                     .await;
 
                 if !allowed {
@@ -1271,16 +1310,16 @@ impl PluginManager {
         files.pop().ok_or(ManagerError::FileNotFound)
     }
 
-    pub(crate) async fn refresh_plugin_choices(&self, server: &Arc<Server>) {
+    pub(crate) async fn refresh_plugin_choices(self: &Arc<Self>, server: &Arc<Server>) {
         self.refresh_plugin_choices_in(server, PathBuf::from(PLUGIN_DIR))
             .await;
     }
 
-    async fn refresh_plugin_choices_in(&self, server: &Arc<Server>, directory: PathBuf) {
+    async fn refresh_plugin_choices_in(self: &Arc<Self>, server: &Arc<Server>, directory: PathBuf) {
         // Serialize scans, but never call command observers under a manager lock.
         let scan = self.choice_scan.lock().await;
         let loaders = self.get_loaders().await;
-        let manager = Arc::clone(&server.plugin_manager);
+        let manager = Arc::clone(self);
         let (files, names) = tokio::task::spawn_blocking(move || {
             let mut files = Self::plugin_files(&directory).unwrap_or_default();
             files.retain(|file| loaders.iter().any(|loader| loader.can_load(file)));
@@ -1430,19 +1469,10 @@ impl PluginManager {
 
     /// Unload a plugin by name
     pub async fn unload_plugin(&self, name: &str) -> Result<(), ManagerError> {
-        let mut server = None;
-        let result = self.unload_instance(name, &mut server).await;
-        if let Some(server) = server {
-            self.refresh_plugin_choices(&server).await;
-        }
-        result
+        self.unload_instance(name, true).await
     }
 
-    async fn unload_instance(
-        &self,
-        name: &str,
-        last_server: &mut Option<Arc<Server>>,
-    ) -> Result<(), ManagerError> {
+    async fn unload_instance(&self, name: &str, refresh: bool) -> Result<(), ManagerError> {
         let (context, instance, loader) = {
             let states = self.plugin_states.read().await;
             let mut plugins = self
@@ -1478,35 +1508,92 @@ impl PluginManager {
             )
         };
 
-        *last_server = Some(Arc::clone(&context.server));
-        self.unregister_plugin(&context).await;
-        // A failed shutdown hook may mean that plugin data was not saved.
-        // Finish releasing the library and name before reporting the failure.
-        let hook_error = if let Some(instance) = instance {
-            instance.on_unload(context.clone()).await.err()
-        } else {
-            None
-        };
+        // From deactivation through cleanup there must be no cancellation
+        // point in the caller. Dropping its JoinHandle only detaches the work.
+        let server = Arc::clone(&context.server);
+        server
+            .spawn_task(async move {
+                let owner = &context.plugin_manager;
+                let result = owner
+                    .stop_instance(&context, instance, loader.as_ref(), None)
+                    .await;
+                if refresh {
+                    owner.refresh_plugin_choices(&context.server).await;
+                }
+                result
+            })
+            .await
+            .map_err(|e| LoaderError::RuntimeError(format!("Failed to stop plugin {name}: {e}")))?
+    }
 
-        let mut result = Ok(());
-        if loader.can_unload() {
-            let removed = {
-                let mut plugins = self
-                    .plugins
-                    .write()
-                    .unwrap_or_else(std::sync::PoisonError::into_inner);
-                plugins
-                    .iter()
-                    .position(|p| Arc::ptr_eq(&p.context, &context))
-                    .map(|index| plugins.remove(index))
+    async fn stop_instance(
+        &self,
+        context: &Arc<Context>,
+        instance: Option<Arc<dyn Plugin>>,
+        loader: &dyn PluginLoader,
+        init_failure: Option<String>,
+    ) -> Result<(), ManagerError> {
+        let failed_init = init_failure.is_some();
+        // Both cancellation and unwinding must leave a usable state for
+        // shutdown. Drop the instance while the library is still resident.
+        let cleanup = std::panic::AssertUnwindSafe(async move {
+            self.unregister_plugin(context).await;
+            let hook_error = if let Some(instance) = instance {
+                instance.on_unload(context.clone()).await.err()
+            } else {
+                None
             };
-            if let Some(data) = removed.and_then(|p| p.loader_data) {
-                result = loader.unload(data).await;
+            (hook_error, failed_init || loader.can_unload())
+        })
+        .catch_unwind()
+        .await;
+
+        // Unwinding can leave code registered. Keep the library resident,
+        // as for a loader that forbids unloading, and wake state waiters.
+        let (hook_error, remove) = cleanup.unwrap_or_else(|_| {
+            (
+                Some("Plugin cleanup panicked, retaining the library".to_owned()),
+                false,
+            )
+        });
+        // Keep the registry entry and path until the loader releases its data.
+        // No registry lock may span a loader callback.
+        let mut result = Ok(());
+        if remove {
+            let data = self
+                .plugins
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .iter_mut()
+                .find(|p| Arc::ptr_eq(&p.context, context))
+                .and_then(|p| p.loader_data.take());
+            if let Some(data) = data {
+                result = std::panic::AssertUnwindSafe(async { loader.unload(data).await })
+                    .catch_unwind()
+                    .await
+                    .unwrap_or_else(|_| {
+                        Err(LoaderError::RuntimeError(
+                            "Plugin loader panicked during unload".to_owned(),
+                        ))
+                    });
             }
         }
 
-        // Remove from plugin states
-        self.plugin_states.write().await.remove(name);
+        let mut states = self.plugin_states.write().await;
+        if remove {
+            self.plugins
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .retain(|p| !Arc::ptr_eq(&p.context, context));
+        }
+        let name = &context.get_metadata().name;
+        if let Some(error) = init_failure {
+            states.insert(name.clone(), PluginState::Failed(error));
+        } else {
+            states.remove(name);
+        }
+        drop(states);
+        self.state_notify.notify_waiters();
         if let Some(message) = hook_error {
             let detail = format!("Plugin {name} stopped, but on_unload failed ({message})");
             let message = match result {
@@ -1908,6 +1995,10 @@ mod tests {
         };
         let mut advanced = AdvancedConfiguration::default();
         advanced.world.generator = WorldPreset::Flat;
+        advanced
+            .plugins
+            .allowed_permissions
+            .push("probe:preapproved".into());
         advanced.networking.bedrock.online_mode = false;
         advanced.advancement.enabled = false;
         let server = Server::new(
@@ -2044,6 +2135,8 @@ mod tests {
         scan: std::sync::Mutex<Option<ScanPause>>,
         /// Keeps the hooks of the plugins from returning while a test holds it.
         gate: Mutex<()>,
+        loader_started: Notify,
+        loader_gate: Mutex<()>,
         load_fails: AtomicBool,
         unload_fails: AtomicBool,
         outlived_library: AtomicBool,
@@ -2119,6 +2212,10 @@ mod tests {
             Box::pin(async move {
                 let file = std::fs::read_to_string(path)
                     .map_err(|error| LoaderError::LibraryLoad(error.to_string()))?;
+                if path.extension().is_some_and(|ext| ext == "gone") {
+                    std::fs::remove_file(path)
+                        .map_err(|error| LoaderError::LibraryLoad(error.to_string()))?;
+                }
                 let mut names = file.lines();
                 let library_open = Arc::new(AtomicBool::new(true));
                 let plugin = FakePlugin {
@@ -2131,7 +2228,11 @@ mod tests {
                     authors: Vec::new(),
                     description: String::new(),
                     dependencies: names.map(str::to_owned).collect(),
-                    permissions: Vec::new(),
+                    permissions: if file == "original" {
+                        vec!["probe:access".to_owned()]
+                    } else {
+                        Vec::new()
+                    },
                 };
                 let library = Box::new(FakeLibrary(library_open)) as Box<dyn Any + Send + Sync>;
                 let data = if path.extension().is_some_and(|ext| ext == "mock") {
@@ -2170,6 +2271,8 @@ mod tests {
 
         fn unload(&self, data: Box<dyn Any + Send + Sync>) -> PluginUnloadFuture<'_> {
             Box::pin(async move {
+                self.state.loader_started.notify_one();
+                let _gate = self.state.loader_gate.lock().await;
                 drop(data);
                 Ok(())
             })
@@ -2228,36 +2331,53 @@ mod tests {
             can_unload: true,
             state: Arc::clone(&plugins.state),
         });
-        let path = plugins.folder.join("replace.mock");
-        std::fs::write(&path, "original")?;
-        let (mut plugin, signature) = manager.open_plugin(&loader, &path).await?;
-        std::fs::write(&path, "replacement")?;
-        assert!(loader.is_signed(&path));
-        assert!(!signature.accepts(false).await);
-        assert!(plugin.loader_data.is::<FakeLibrary>());
-        plugin.metadata.permissions.push("probe:access".to_owned());
-        let mut cache = cache::PermissionCache::default();
-        for (content, approved) in [("original", false), ("replacement", true)] {
-            cache.entries.insert(
-                cache::calculate_hash_for_bytes(content.as_bytes()),
-                cache::PermissionCacheEntry {
-                    permissions_requested: plugin.metadata.permissions.clone(),
-                    approved,
-                },
-            );
+        for ext in ["mock", "fake", "gone"] {
+            let path = plugins.folder.join(format!("replace.{ext}"));
+            std::fs::write(&path, "original")?;
+            let result = manager.open_plugin(&loader, &path).await;
+            assert!(!plugins.state.outlived_library.load(Relaxed));
+            let (mut plugin, signature) = result?;
+            assert_eq!(plugin.file_hash.is_some(), ext != "gone");
+            std::fs::write(&path, "replacement")?;
+            assert!(loader.is_signed(&path));
+            assert_eq!(signature.accepts(false).await, ext != "mock");
+            assert!(plugin.loader_data.is::<FakeLibrary>());
+            assert_eq!(plugin.metadata.permissions, ["probe:access"]);
+            let mut cache = cache::PermissionCache::default();
+            for (content, approved) in [("original", false), ("replacement", true)] {
+                cache.entries.insert(
+                    cache::calculate_hash_for_bytes(content.as_bytes()),
+                    cache::PermissionCacheEntry {
+                        permissions_requested: plugin.metadata.permissions.clone(),
+                        approved,
+                    },
+                );
+            }
+            let (approved, _) = manager
+                .check_permissions_cached(
+                    &plugin,
+                    &mut Some(cache),
+                    &plugins.folder.join("cache.json"),
+                    &plugins.server,
+                )
+                .await;
+            assert!(!approved);
+            if ext == "gone" {
+                plugin.metadata.permissions = vec!["probe:preapproved".into()];
+                let mut snapshot = None;
+                let (allowed, _) = manager
+                    .check_permissions_cached(
+                        &plugin,
+                        &mut snapshot,
+                        &plugins.folder.join("cache.json"),
+                        &plugins.server,
+                    )
+                    .await;
+                assert!(allowed && snapshot.is_none());
+            }
+            drop(plugin);
+            assert!(!plugins.state.outlived_library.load(Relaxed));
         }
-        let (approved, _) = manager
-            .check_permissions_cached(
-                &path,
-                &plugin,
-                &mut cache,
-                &plugins.folder.join("cache.json"),
-                &plugins.server,
-            )
-            .await;
-        assert!(!approved);
-        drop(plugin);
-        assert!(!plugins.state.outlived_library.load(Relaxed));
         plugins.server.shutdown().await;
         Ok(())
     }
@@ -2532,6 +2652,206 @@ mod tests {
         }
         manager.unload_plugin("example").await?;
         assert!(manager.get_plugin_state("example").await.is_none());
+        plugins.server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_replaced_file_cannot_change_names_while_its_hooks_run()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let plugins = FakePlugins::new(false).await?;
+        let manager = &plugins.server.plugin_manager;
+        let file = plugins.folder.join("example.fake");
+        let gate = plugins.state.gate.lock().await;
+        let loading = manager.start_loading_plugin(&plugins.server, &file).await?;
+        std::fs::write(&file, "replacement")?;
+        assert!(matches!(
+            manager.start_loading_plugin(&plugins.server, &file).await,
+            Err(ManagerError::Busy(name)) if name == "example"
+        ));
+        // The second candidate can finish preparation after the first becomes active.
+        let replacement = manager.prepare_plugin(&plugins.server, &file).await?;
+        drop(gate);
+        PluginManager::finish_loading(loading).await?;
+        assert!(matches!(
+            manager.spawn_plugin_initialization(&plugins.server, &file, replacement).await,
+            Err(ManagerError::AlreadyLoaded(name)) if name == "example"
+        ));
+
+        let gate = plugins.state.gate.lock().await;
+        let task_manager = manager.clone();
+        let unloading = tokio::spawn(async move { task_manager.unload_plugin("example").await });
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while manager.is_plugin_active("example") {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await?;
+        assert!(matches!(
+            manager.start_loading_plugin(&plugins.server, &file).await,
+            Err(ManagerError::Busy(name)) if name == "example"
+        ));
+        drop(gate);
+        unloading.await??;
+        // A retained, inactive library no longer reserves its old path.
+        assert!(manager.is_plugin_loaded("example"));
+        plugins.load("example.fake").await?;
+        assert!(manager.is_plugin_active("replacement"));
+        manager.unload_plugin("replacement").await?;
+        assert!(!plugins.state.outlived_library.load(Relaxed));
+        plugins.server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_loader_keeps_the_path_reserved_even_after_failed_initialization()
+    -> Result<(), Box<dyn std::error::Error>> {
+        for fail in [false, true] {
+            let plugins = FakePlugins::new(true).await?;
+            let manager = &plugins.server.plugin_manager;
+            let file = plugins.folder.join("example.fake");
+            let original = manager.prepare_plugin(&plugins.server, &file).await?;
+            std::fs::write(&file, "replacement")?;
+            let replacement = manager.prepare_plugin(&plugins.server, &file).await?;
+            // Use the relative startup path and its absolute watcher equivalent.
+            let relative = Path::new("./plugins/example.fake");
+            let absolute = std::path::absolute(relative)?;
+            plugins.state.load_fails.store(fail, Relaxed);
+            let gate = plugins.state.loader_gate.lock().await;
+            let task = manager
+                .spawn_plugin_initialization(&plugins.server, relative, original)
+                .await?;
+            let task_manager = manager.clone();
+            let cleanup = tokio::spawn(async move {
+                let load = PluginManager::finish_loading(task).await;
+                if fail {
+                    assert!(load.is_err());
+                    Ok(())
+                } else {
+                    load?;
+                    task_manager.unload_plugin("example").await
+                }
+            });
+            tokio::time::timeout(
+                Duration::from_secs(10),
+                plugins.state.loader_started.notified(),
+            )
+            .await?;
+            assert!(matches!(
+                manager.spawn_plugin_initialization(&plugins.server, &absolute, replacement).await,
+                Err(ManagerError::Busy(name)) if name == "example"
+            ));
+            drop(gate);
+            cleanup.await??;
+            plugins.state.load_fails.store(false, Relaxed);
+            let retry = manager.prepare_plugin(&plugins.server, &file).await?;
+            let task = manager
+                .spawn_plugin_initialization(&plugins.server, &absolute, retry)
+                .await?;
+            PluginManager::finish_loading(task).await?;
+            manager.unload_plugin("replacement").await?;
+            assert!(!plugins.state.outlived_library.load(Relaxed));
+            plugins.server.shutdown().await;
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn cancelling_an_unload_keeps_the_path_until_the_loader_finishes()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let plugins = FakePlugins::new(true).await?;
+        // Embedders can supply a manager other than server.plugin_manager.
+        let manager = Arc::new(PluginManager::new(vec![Arc::new(FakeLoader {
+            can_unload: true,
+            state: plugins.state.clone(),
+        })]));
+        let file = plugins.folder.join("shop.fake");
+        std::fs::write(&file, "shop\nexample")?;
+        manager
+            .try_load_plugin(&plugins.server, &plugins.folder.join("example.fake"))
+            .await?;
+        manager.try_load_plugin(&plugins.server, &file).await?;
+        let library = manager
+            .plugins
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .iter()
+            .find(|p| p.metadata.name == "shop")
+            .and_then(|p| p.loader_data.as_ref()?.downcast_ref::<FakeLibrary>())
+            .map(|library| library.0.clone())
+            .ok_or("missing shop library")?;
+        let gate = plugins.state.loader_gate.lock().await;
+        let task = manager.clone();
+        let stopping = tokio::spawn(async move { task.unload_plugin("shop").await });
+        tokio::time::timeout(
+            Duration::from_secs(10),
+            plugins.state.loader_started.notified(),
+        )
+        .await?;
+        stopping.abort();
+        assert!(stopping.await.is_err_and(|error| error.is_cancelled()));
+        assert!(library.load(Relaxed));
+        std::fs::write(&file, "replacement")?;
+        assert!(matches!(
+            manager.start_loading_plugin(&plugins.server, &file).await,
+            Err(ManagerError::Busy(name)) if name == "shop"
+        ));
+        assert!(matches!(
+            manager.unload_plugin("example").await,
+            Err(ManagerError::DependencyError(_))
+        ));
+        drop(gate);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while manager.get_plugin_state("shop").await.is_some()
+                || manager.command_choices.names() != ["example"]
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await?;
+        assert!(!library.load(Relaxed));
+        manager.unload_plugin("example").await?;
+        manager.try_load_plugin(&plugins.server, &file).await?;
+        assert!(manager.is_plugin_active("replacement"));
+        manager.unload_plugin("replacement").await?;
+        assert!(!plugins.state.outlived_library.load(Relaxed));
+        plugins.server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn shutdown_waits_for_a_detached_consumer_before_stopping_its_provider()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let plugins = FakePlugins::new(true).await?;
+        let manager = &plugins.server.plugin_manager;
+        std::fs::write(plugins.folder.join("shop.fake"), "shop\nexample")?;
+        plugins.load("example.fake").await?;
+        plugins.load("shop.fake").await?;
+        let gate = plugins.state.gate.lock().await;
+        let task = manager.clone();
+        let stopping = tokio::spawn(async move { task.unload_plugin("shop").await });
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while manager.is_plugin_active("shop") {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await?;
+        stopping.abort();
+        assert!(stopping.await.is_err_and(|error| error.is_cancelled()));
+        plugins.server.stop();
+        // A public call from an unload hook cannot wait for itself. The
+        // provider remains reserved, so the batch reports that dependency.
+        assert!(matches!(
+            tokio::time::timeout(Duration::from_secs(5), manager.unload_all_plugins()).await?,
+            Err(ManagerError::DependencyError(_))
+        ));
+        let mut shutdown = Box::pin(manager.shutdown_plugins());
+        assert!(futures::poll!(shutdown.as_mut()).is_pending());
+        assert!(manager.is_plugin_active("example"));
+        drop(gate);
+        tokio::time::timeout(Duration::from_secs(10), shutdown).await??;
+        assert!(manager.loaded_plugins().is_empty());
+        assert!(!plugins.state.outlived_library.load(Relaxed));
         plugins.server.shutdown().await;
         Ok(())
     }

@@ -73,7 +73,7 @@ impl WasmPluginLoader {
     pub fn new(verify_signatures: bool) -> Self {
         if !verify_signatures {
             warn!(
-                "Plugin signature verification is disabled. Only do this if you fully trust your plugins and their sources, because unsigned or tampered WASM plugins will be loaded without verification."
+                "Wasm signature prechecks are disabled. Signatures are still required for plugins whose effective allow_unsigned policy is false."
             );
         }
         Self {

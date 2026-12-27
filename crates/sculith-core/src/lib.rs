@@ -534,8 +534,7 @@ impl SculithServer {
     }
 
     pub async fn unload_plugins(&self) {
-        self.server.plugin_manager.stop_watcher().await;
-        if let Err(err) = self.server.plugin_manager.unload_all_plugins().await {
+        if let Err(err) = self.server.plugin_manager.shutdown_plugins().await {
             error!("Error unloading plugins: {err}");
         } else {
             info!("All plugins unloaded successfully");
