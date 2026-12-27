@@ -459,7 +459,7 @@ pub(super) fn profile() -> Option<&'static Profile> {
 
 /// High-volume diagnostics only. A scored run records the outer command
 /// time but does not enable the entity phase profile.
-pub(crate) fn trace_entity_work() -> bool {
+pub fn trace_entity_work() -> bool {
     profile().is_some_and(Profile::records_entity_phases)
         && tracing::enabled!(target: "sculith::benchmark", tracing::Level::TRACE)
 }
