@@ -1064,3 +1064,5 @@ fn time_check_and_predicate_reference_evaluation() {
         &params_stick
     ));
 }
+
+mod enchant;

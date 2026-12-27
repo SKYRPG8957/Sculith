@@ -3,8 +3,8 @@ use serde_json::Value;
 use super::{
     DynamicLootCondition as Condition, DynamicLootEntry as Entry,
     DynamicLootEntryKind as EntryKind, DynamicLootFunction as Function, DynamicLootPool as Pool,
-    DynamicLootTable as Table, LootBonusFormula, LootEntityTarget, LootFunctionKind,
-    LootNumberProvider, LootStewEffect,
+    DynamicLootTable as Table, LootBonusFormula, LootEnchantOptions, LootEntityTarget,
+    LootFunctionKind, LootNumberProvider, LootStewEffect,
 };
 
 const MAX_PREDICATE_DEPTH: usize = 128;
@@ -56,6 +56,152 @@ fn many(value: &Value) -> &[Value] {
     value
         .as_array()
         .map_or_else(|| std::slice::from_ref(value), Vec::as_slice)
+}
+
+const MAX_OPTIONS: usize = 256;
+const MAX_NAME_BYTES: usize = 256;
+
+fn enchant_options(function: &Value) -> Option<LootEnchantOptions> {
+    let Some(value) = function.get("options") else {
+        return Some(LootEnchantOptions::All);
+    };
+    if let Some(tag) = value.as_str().and_then(|name| name.strip_prefix('#')) {
+        return (!tag.is_empty() && tag.len() <= MAX_NAME_BYTES)
+            .then(|| LootEnchantOptions::Tag(tag.to_owned().into()));
+    }
+    let options = many(value);
+    if options.len() > MAX_OPTIONS {
+        return None;
+    }
+    let names = options
+        .iter()
+        .map(|value| {
+            let name = value.as_str()?;
+            (!name.is_empty() && !name.starts_with('#') && name.len() <= MAX_NAME_BYTES)
+                .then(|| std::borrow::Cow::Owned(name.to_owned()))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(LootEnchantOptions::Names(names.into()))
+}
+
+// Keep untrusted providers within the integer sampler's span and work limits.
+fn enchant_levels(value: &Value, minimum: f64) -> Option<LootNumberProvider> {
+    let levels = provider(value)?;
+    let valid = match levels {
+        LootNumberProvider::Constant(level) => (minimum..=65535.0).contains(&level),
+        LootNumberProvider::Uniform { min, max } => min >= minimum && min <= max && max <= 65535.0,
+        LootNumberProvider::Binomial { n, probability } => {
+            (0..=4096).contains(&n) && (0.0..=1.0).contains(&probability)
+        }
+    };
+    valid.then_some(levels)
+}
+
+fn set_enchantments(function: &Value) -> Option<LootFunctionKind> {
+    let entries = function.get("enchantments")?.as_object()?;
+    if entries.len() > MAX_OPTIONS {
+        return None;
+    }
+    let levels = entries
+        .iter()
+        .map(|(name, value)| {
+            if name.is_empty() || name.len() > MAX_NAME_BYTES {
+                return None;
+            }
+            Some((
+                std::borrow::Cow::Owned(name.clone()),
+                enchant_levels(value, -65535.0)?,
+            ))
+        })
+        .collect::<Option<Vec<_>>>()?;
+    Some(LootFunctionKind::SetEnchantments {
+        levels: levels.into(),
+        add: function.get("add").map_or(Some(false), Value::as_bool)?,
+    })
+}
+
+fn apply_bonus(function: &Value) -> Option<LootFunctionKind> {
+    let formula = function.get("formula").and_then(Value::as_str)?;
+    let parameters = function.get("parameters");
+    let formula = match formula.trim_start_matches("minecraft:") {
+        "ore_drops" => LootBonusFormula::OreDrops,
+        "uniform_bonus_count" => LootBonusFormula::UniformBonusCount(
+            parameters
+                .and_then(|parameters| parameters.get("bonusMultiplier"))
+                .and_then(number)
+                .unwrap_or(1),
+        ),
+        "binomial_with_bonus_count" => LootBonusFormula::BinomialWithBonusCount {
+            extra: parameters
+                .and_then(|parameters| parameters.get("extra"))
+                .and_then(number)
+                .unwrap_or(0),
+            probability: parameters
+                .and_then(|parameters| parameters.get("probability"))
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0) as f32,
+        },
+        _ => return None,
+    };
+    Some(LootFunctionKind::ApplyBonus(formula))
+}
+
+fn function_kind(function: &Value) -> Option<LootFunctionKind> {
+    Some(match kind(function) {
+        "set_count" => {
+            let count = provider(function.get("count")?)?;
+            LootFunctionKind::SetCount {
+                count,
+                add: function
+                    .get("add")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false),
+            }
+        }
+        "enchant_with_levels" => LootFunctionKind::EnchantWithLevels {
+            levels: enchant_levels(function.get("levels")?, 0.0)?,
+            options: enchant_options(function)?,
+        },
+        "enchant_randomly" => LootFunctionKind::EnchantRandomly {
+            options: enchant_options(function)?,
+            only_compatible: function
+                .get("only_compatible")
+                .map_or(Some(true), Value::as_bool)?,
+        },
+        "set_enchantments" => set_enchantments(function)?,
+        "furnace_smelt" => LootFunctionKind::FurnaceSmelt,
+        "apply_bonus" => apply_bonus(function)?,
+        "enchanted_count_increase" | "looting_enchant" => {
+            LootFunctionKind::EnchantedCountIncrease {
+                count: provider(function.get("count")?)?,
+                limit: function.get("limit").and_then(number).unwrap_or(0),
+            }
+        }
+        "limit_count" => {
+            let limit = function.get("limit")?;
+            let (min, max) = if let Some(value) = scalar(limit) {
+                (
+                    Some(LootNumberProvider::Constant(value)),
+                    Some(LootNumberProvider::Constant(value)),
+                )
+            } else {
+                (
+                    match limit.get("min") {
+                        Some(value) => Some(provider(value)?),
+                        None => None,
+                    },
+                    match limit.get("max") {
+                        Some(value) => Some(provider(value)?),
+                        None => None,
+                    },
+                )
+            };
+            LootFunctionKind::LimitCount { min, max }
+        }
+        "explosion_decay" => LootFunctionKind::ExplosionDecay,
+        "set_stew_effect" => LootFunctionKind::SetStewEffect(stew_effects(function)?.into()),
+        _ => return None,
+    })
 }
 
 fn stew_effects(function: &Value) -> Option<Vec<LootStewEffect>> {
@@ -454,79 +600,7 @@ impl<R: Fn(&str) -> Option<Value>> Parser<'_, R> {
         many(functions)
             .iter()
             .filter_map(|function| {
-                let kind = match kind(function) {
-                    "set_count" => {
-                        let count = provider(function.get("count")?)?;
-                        LootFunctionKind::SetCount {
-                            count,
-                            add: function
-                                .get("add")
-                                .and_then(Value::as_bool)
-                                .unwrap_or(false),
-                        }
-                    }
-                    "furnace_smelt" => LootFunctionKind::FurnaceSmelt,
-                    "apply_bonus" => {
-                        let formula = function.get("formula").and_then(Value::as_str)?;
-                        let parameters = function.get("parameters");
-                        let formula = match formula.trim_start_matches("minecraft:") {
-                            "ore_drops" => LootBonusFormula::OreDrops,
-                            "uniform_bonus_count" => LootBonusFormula::UniformBonusCount(
-                                parameters
-                                    .and_then(|parameters| parameters.get("bonusMultiplier"))
-                                    .and_then(number)
-                                    .unwrap_or(1),
-                            ),
-                            "binomial_with_bonus_count" => {
-                                LootBonusFormula::BinomialWithBonusCount {
-                                    extra: parameters
-                                        .and_then(|parameters| parameters.get("extra"))
-                                        .and_then(number)
-                                        .unwrap_or(0),
-                                    probability: parameters
-                                        .and_then(|parameters| parameters.get("probability"))
-                                        .and_then(Value::as_f64)
-                                        .unwrap_or(0.0)
-                                        as f32,
-                                }
-                            }
-                            _ => return None,
-                        };
-                        LootFunctionKind::ApplyBonus(formula)
-                    }
-                    "enchanted_count_increase" | "looting_enchant" => {
-                        LootFunctionKind::EnchantedCountIncrease {
-                            count: provider(function.get("count")?)?,
-                            limit: function.get("limit").and_then(number).unwrap_or(0),
-                        }
-                    }
-                    "limit_count" => {
-                        let limit = function.get("limit")?;
-                        let (min, max) = if let Some(value) = scalar(limit) {
-                            (
-                                Some(LootNumberProvider::Constant(value)),
-                                Some(LootNumberProvider::Constant(value)),
-                            )
-                        } else {
-                            (
-                                match limit.get("min") {
-                                    Some(value) => Some(provider(value)?),
-                                    None => None,
-                                },
-                                match limit.get("max") {
-                                    Some(value) => Some(provider(value)?),
-                                    None => None,
-                                },
-                            )
-                        };
-                        LootFunctionKind::LimitCount { min, max }
-                    }
-                    "explosion_decay" => LootFunctionKind::ExplosionDecay,
-                    "set_stew_effect" => {
-                        LootFunctionKind::SetStewEffect(stew_effects(function)?.into())
-                    }
-                    _ => return None,
-                };
+                let kind = function_kind(function)?;
                 let enchantment = function
                     .get("enchantment")
                     .and_then(Value::as_str)

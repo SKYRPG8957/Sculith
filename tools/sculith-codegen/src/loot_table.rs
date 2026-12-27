@@ -5,8 +5,8 @@ use proc_macro2::TokenStream;
 use quote::{format_ident, quote};
 use sculith_util::loot_table::{
     DynamicLootCondition, DynamicLootEntry, DynamicLootEntryKind, DynamicLootFunction,
-    DynamicLootPool, DynamicLootTable, LootBonusFormula, LootEntityTarget, LootFunctionKind,
-    LootNumberProvider, parser::parse_loot_table_with_predicates,
+    DynamicLootPool, DynamicLootTable, LootBonusFormula, LootEnchantOptions, LootEntityTarget,
+    LootFunctionKind, LootNumberProvider, parser::parse_loot_table_with_predicates,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -71,6 +71,23 @@ fn number_tokens(provider: LootNumberProvider) -> TokenStream {
         }
         LootNumberProvider::Binomial { n, probability } => {
             quote! {LootNumberProvider::Binomial {n: #n, probability: #probability}}
+        }
+    }
+}
+
+fn enchant_options_tokens(options: &LootEnchantOptions) -> TokenStream {
+    match options {
+        LootEnchantOptions::All => quote! { LootEnchantOptions::All },
+        LootEnchantOptions::Tag(tag) => {
+            let tag = tag.as_ref();
+            quote! { LootEnchantOptions::Tag(std::borrow::Cow::Borrowed(#tag)) }
+        }
+        LootEnchantOptions::Names(names) => {
+            let names = names.iter().map(|name| {
+                let name = name.as_ref();
+                quote! { std::borrow::Cow::Borrowed(#name) }
+            });
+            quote! { LootEnchantOptions::Names(std::borrow::Cow::Borrowed(&[#(#names),*])) }
         }
     }
 }
@@ -240,6 +257,23 @@ impl Generator {
                     LootFunctionKind::ApplyBonus(formula) => {
                         let formula = bonus_tokens(formula);
                         quote! { LootFunctionKind::ApplyBonus(#formula) }
+                    }
+                    LootFunctionKind::EnchantWithLevels { levels, ref options } => {
+                        let levels = number_tokens(levels);
+                        let options = enchant_options_tokens(options);
+                        quote! { LootFunctionKind::EnchantWithLevels { levels: #levels, options: #options } }
+                    }
+                    LootFunctionKind::EnchantRandomly { ref options, only_compatible } => {
+                        let options = enchant_options_tokens(options);
+                        quote! { LootFunctionKind::EnchantRandomly { options: #options, only_compatible: #only_compatible } }
+                    }
+                    LootFunctionKind::SetEnchantments { ref levels, add } => {
+                        let levels = levels.iter().map(|(name, level)| {
+                            let name = name.as_ref();
+                            let level = number_tokens(*level);
+                            quote! { (std::borrow::Cow::Borrowed(#name), #level) }
+                        });
+                        quote! { LootFunctionKind::SetEnchantments { levels: std::borrow::Cow::Borrowed(&[#(#levels),*]), add: #add } }
                     }
                     LootFunctionKind::FurnaceSmelt => quote! { LootFunctionKind::FurnaceSmelt },
                     LootFunctionKind::SetStewEffect(ref effects) => {

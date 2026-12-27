@@ -95,8 +95,29 @@ pub struct LootStewEffect {
     pub duration: LootNumberProvider,
 }
 
+/// An absent options field means all registered enchantments. A supplied
+/// tag or list that resolves to nothing must never broaden to that default.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LootEnchantOptions {
+    All,
+    Tag(Cow<'static, str>),
+    Names(Cow<'static, [Cow<'static, str>]>),
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum LootFunctionKind {
+    EnchantWithLevels {
+        levels: LootNumberProvider,
+        options: LootEnchantOptions,
+    },
+    EnchantRandomly {
+        options: LootEnchantOptions,
+        only_compatible: bool,
+    },
+    SetEnchantments {
+        levels: Cow<'static, [(Cow<'static, str>, LootNumberProvider)]>,
+        add: bool,
+    },
     SetCount {
         count: LootNumberProvider,
         add: bool,
