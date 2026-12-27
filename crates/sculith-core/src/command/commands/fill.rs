@@ -1,3 +1,4 @@
+use sculith_data::tag::{self, Taggable};
 use sculith_data::translation;
 use sculith_data::{Block, BlockStateId};
 use sculith_util::PermissionLvl;
@@ -7,6 +8,7 @@ use sculith_util::math::vector3::Vector3;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use sculith_util::text::TextComponent;
 use sculith_world::world::BlockFlags;
+use std::ops::ControlFlow;
 
 use crate::command::argument_builder::{
     ArgumentBuilder, RequiredArgumentBuilder, argument, command, literal,
@@ -57,6 +59,55 @@ enum FilterMode {
     KeepAir,
 }
 
+fn needs_current_light(block: &Block) -> bool {
+    block.has_tag(&tag::Block::MINECRAFT_CROPS)
+        || block == &Block::RED_MUSHROOM
+        || block == &Block::BROWN_MUSHROOM
+        || block == &Block::NETHER_WART
+        || block == &Block::SWEET_BERRY_BUSH
+}
+
+// Shape updates run during placement. A crop or mushroom bordering a fill
+// must see the light from every preceding write when it checks survival.
+fn touches_light_sensitive_plant(
+    world: &crate::world::World,
+    min: Vector3<i32>,
+    max: Vector3<i32>,
+) -> bool {
+    let x0 = min.x.saturating_sub(1);
+    let x1 = max.x.saturating_add(1);
+    let z0 = min.z.saturating_sub(1);
+    let z1 = max.z.saturating_add(1);
+    for cz in (z0 >> 4)..=(z1 >> 4) {
+        for cx in (x0 >> 4)..=(x1 >> 4) {
+            let found = world.level.read_chunk_sync(&Vector2::new(cx, cz), |chunk| {
+                chunk
+                    .section
+                    .for_each_non_air_block_in_local_box(
+                        (x0 - cx * 16).max(0) as usize,
+                        (x1 - cx * 16).min(15) as usize,
+                        min.y.saturating_sub(1),
+                        max.y.saturating_add(1),
+                        (z0 - cz * 16).max(0) as usize,
+                        (z1 - cz * 16).min(15) as usize,
+                        |_, _, _, id| {
+                            if needs_current_light(Block::from_state_id(id)) {
+                                ControlFlow::Break(())
+                            } else {
+                                ControlFlow::Continue(())
+                            }
+                        },
+                    )
+                    .is_break()
+            });
+            if found == Some(true) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
 #[expect(clippy::too_many_lines)]
 fn fill_blocks(
     source: &CommandSource,
@@ -102,6 +153,18 @@ fn fill_blocks(
 
     let mut update_positions: Vec<(BlockPos, BlockStateId)> = Vec::new();
     let mut count = 0;
+    let mut lights = Vec::new();
+    // Keep destruction, drops, and NBT-sensitive edits on the single-block path.
+    let batch = area >= 64
+        && mode != FillMode::Destroy
+        && target.nbt.is_none()
+        && (strict
+            || (!needs_current_light(target.block)
+                && !touches_light_sensitive_plant(
+                    &world,
+                    Vector3::new(min_x, min_y, min_z),
+                    Vector3::new(max_x, max_y, max_z),
+                )));
 
     for z in min_z..=max_z {
         for y in min_y..=max_y {
@@ -156,7 +219,12 @@ fn fill_blocks(
                     continue;
                 };
 
-                if world.place_block_input(&pos, input, place_flags) {
+                if world.place_block_input_with_lighting(
+                    &pos,
+                    input,
+                    place_flags,
+                    batch.then_some(&mut lights),
+                ) {
                     if !strict {
                         update_positions.push((pos, old_state_id));
                     }
@@ -168,6 +236,10 @@ fn fill_blocks(
         }
     }
 
+    world
+        .level
+        .light_engine
+        .update_lighting_batch(&world.level, &lights);
     for (pos, old_state_id) in update_positions {
         world.update_neighbours_on_block_set(&pos, old_state_id);
     }
@@ -288,4 +360,23 @@ pub fn register(dispatcher: &mut CommandDispatcher, registry: &PermissionRegistr
                 .then(argument("to", BlockPosArgumentType).then(block_arg)),
         ),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn survival_checks_use_live_light_during_a_fill() {
+        for block in [
+            &Block::RED_MUSHROOM,
+            &Block::BROWN_MUSHROOM,
+            &Block::WHEAT,
+            &Block::PITCHER_CROP,
+        ] {
+            assert!(needs_current_light(block));
+        }
+        for block in [&Block::AIR, &Block::STONE, &Block::GLOWSTONE] {
+            assert!(!needs_current_light(block));
+        }
+    }
 }

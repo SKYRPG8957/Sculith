@@ -1,3 +1,5 @@
+mod batch;
+
 use crate::chunk::io::Dirtiable;
 use crate::chunk::palette::BlockPalette;
 use crate::level::Level;
@@ -17,8 +19,18 @@ pub(crate) fn sky_light_to_neighbor(
     } else {
         state.opacity
     };
-    if light == 15 && direction == BlockDirection::Down && opacity == 0 {
-        15 // Direct sunlight through transparent blocks.
+    if state.is_solid_render() {
+        return 0;
+    }
+    sky_at_opacity(light, direction == BlockDirection::Down, opacity)
+}
+
+#[inline]
+const fn sky_at_opacity(light: u8, down: bool, opacity: u8) -> u8 {
+    // The first translucent cell under open sky loses only its own opacity,
+    // just as when check_sky_light_updates handles that cell directly.
+    if light == 15 && down {
+        light.saturating_sub(opacity)
     } else {
         light.saturating_sub(1).saturating_sub(opacity)
     }

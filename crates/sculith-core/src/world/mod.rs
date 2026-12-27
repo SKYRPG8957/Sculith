@@ -6578,13 +6578,29 @@ impl World {
         block_state_id: BlockStateId,
         flags: BlockFlags,
     ) -> BlockStateId {
+        self.set_block_state_with_lighting(position, block_state_id, flags, None)
+    }
+
+    fn set_block_state_with_lighting(
+        self: &Arc<Self>,
+        position: &BlockPos,
+        block_state_id: BlockStateId,
+        flags: BlockFlags,
+        lights: Option<&mut Vec<BlockPos>>,
+    ) -> BlockStateId {
         if !self.is_in_build_limit(*position) {
             return Block::AIR.default_state.id;
         }
         let replaced_block_state_id = self
             .write_block_state_if(position, block_state_id, |_, _| true)
             .unwrap_or(Block::AIR.default_state.id);
-        self.on_block_state_set(position, replaced_block_state_id, block_state_id, flags)
+        self.finish_block_change(
+            position,
+            replaced_block_state_id,
+            block_state_id,
+            flags,
+            lights,
+        )
     }
 
     /// `set_block_state`, but only when `condition` accepts the current state. The check and
@@ -6698,6 +6714,23 @@ impl World {
         block_state_id: BlockStateId,
         flags: BlockFlags,
     ) -> BlockStateId {
+        self.finish_block_change(
+            position,
+            replaced_block_state_id,
+            block_state_id,
+            flags,
+            None,
+        )
+    }
+
+    fn finish_block_change(
+        self: &Arc<Self>,
+        position: &BlockPos,
+        replaced_block_state_id: BlockStateId,
+        block_state_id: BlockStateId,
+        flags: BlockFlags,
+        lights: Option<&mut Vec<BlockPos>>,
+    ) -> BlockStateId {
         if !flags.contains(BlockFlags::FORCE_STATE) && replaced_block_state_id == block_state_id {
             return block_state_id;
         }
@@ -6792,9 +6825,13 @@ impl World {
         if sculith_world::lighting::LightEngine::has_different_light_properties(
             old_state, new_state,
         ) {
-            self.level
-                .light_engine
-                .update_lighting_at(&self.level, *position);
+            if let Some(lights) = lights {
+                lights.push(*position);
+            } else {
+                self.level
+                    .light_engine
+                    .update_lighting_at(&self.level, *position);
+            }
         }
 
         replaced_block_state_id
@@ -8245,6 +8282,18 @@ impl World {
         input: &crate::command::argument_types::block::BlockInput,
         flags: BlockFlags,
     ) -> bool {
+        self.place_block_input_with_lighting(pos, input, flags, None)
+    }
+
+    // A fill still runs ordinary placement, block-entity and neighbour callbacks.
+    // Only the final lighting propagation can be shared between its writes.
+    pub(crate) fn place_block_input_with_lighting(
+        self: &Arc<Self>,
+        pos: &BlockPos,
+        input: &crate::command::argument_types::block::BlockInput,
+        flags: BlockFlags,
+        lights: Option<&mut Vec<BlockPos>>,
+    ) -> bool {
         let mut state_id = if flags.contains(BlockFlags::UPDATE_KNOWN_SHAPE) {
             input.state_id
         } else {
@@ -8257,7 +8306,7 @@ impl World {
         };
         state_id = input.overwrite_defined_properties(state_id);
 
-        let replaced_state_id = self.set_block_state(pos, state_id, flags);
+        let replaced_state_id = self.set_block_state_with_lighting(pos, state_id, flags, lights);
         let nbt_affected = input
             .nbt
             .as_ref()
