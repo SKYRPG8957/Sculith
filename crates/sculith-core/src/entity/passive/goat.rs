@@ -8,7 +8,7 @@ use sculith_data::BlockState;
 use sculith_data::entity::EntityType;
 use sculith_data::item::Item;
 use sculith_data::item_stack::ItemStack;
-use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::sound::Sound;
 use sculith_data::tag::{self, Taggable};
 use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
@@ -25,6 +25,7 @@ use crate::entity::{
     passive::animal::Animal,
     player::Player,
 };
+use crate::item::items::bucket::milk;
 
 pub struct GoatEntity {
     pub mob_entity: MobEntity,
@@ -203,21 +204,290 @@ impl Mob for GoatEntity {
         );
     }
 
+    fn mob_interact_with_hand(
+        &self,
+        player: &Arc<Player>,
+        stack: &mut ItemStack,
+        hand: sculith_util::Hand,
+    ) -> Option<bool> {
+        milk::in_hand(self, player, stack, hand)
+    }
+
     fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
         let item = item_stack.get_item();
-        if item == &Item::BUCKET && !self.is_baby() {
-            item_stack.decrement_unless_creative(player.gamemode.load(), 1);
-            let entity = self.get_entity();
-            let world = entity.world.load();
-            let sound = if self.is_screaming() {
-                Sound::EntityGoatScreamingMilk
-            } else {
-                Sound::EntityGoatMilk
-            };
-            world.play_sound(sound, SoundCategory::Neutral, &entity.pos.load());
-            return true;
+        if item == &Item::BUCKET {
+            return milk::fill(self, player, item_stack, None);
         }
-
         self.animal_interact(player, item_stack)
+    }
+}
+
+#[cfg(test)]
+mod milking_tests {
+    use crate::{
+        entity::{EntityBase, player::Player, r#type::from_type},
+        net::bedrock::mixed_content_session,
+        plugin::{
+            BoxFuture, EventHandler, EventPriority,
+            api::events::entity::{entity_spawn::EntitySpawnEvent, item_spawn::ItemSpawnEvent},
+        },
+        server::Server,
+        world::World,
+    };
+    use sculith_data::{entity::EntityType, item::Item, item_stack::ItemStack};
+    use sculith_util::{GameMode, Hand, math::vector3::Vector3};
+    use std::sync::{
+        Arc, PoisonError, Weak,
+        atomic::{AtomicU8, Ordering},
+    };
+    use uuid::Uuid;
+
+    fn animal(world: &Arc<World>, kind: &'static EntityType) -> Arc<dyn EntityBase> {
+        from_type(kind, Vector3::new(11.0, 100.0, 10.5), world, Uuid::new_v4())
+    }
+
+    // Both packet handlers commit the returned hand. Java uses the selected
+    // hotbar slot when an entity does not handle the packet hand explicitly.
+    fn use_bucket(
+        server: &Server,
+        player: &Arc<Player>,
+        target: &Arc<dyn EntityBase>,
+        mut hand: Hand,
+    ) {
+        let mut held = player.inventory.get_stack_in_hand(hand);
+        let handled = target
+            .interact_with_hand(player, &mut held, hand)
+            .unwrap_or_else(|| {
+                hand = Hand::Right;
+                held = player.inventory.held_item();
+                target.interact(player, &mut held)
+            });
+        if !handled {
+            server
+                .item_registry
+                .use_on_entity(&mut held, player, target.clone());
+        }
+        player.inventory.set_stack_in_hand(hand, held);
+    }
+
+    fn milk_count(player: &Player) -> usize {
+        player
+            .inventory
+            .main_inventory
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|s| s.item == &Item::MILK_BUCKET)
+            .map(|s| usize::from(s.item_count))
+            .sum()
+    }
+
+    #[tokio::test]
+    async fn milking_uses_the_packet_hand_and_only_enabled_adults() -> std::io::Result<()> {
+        for (selection, active) in [
+            ("none", false),
+            ("entity.goat,entity.cow,entity.mooshroom,item.bucket", false),
+            ("all", true),
+        ] {
+            let root = tempfile::tempdir()?;
+            crate::content::install_for_test(&root)?;
+            let (server, world, [bedrock, java], client) =
+                mixed_content_session(&root, selection).await;
+            for kind in [&EntityType::GOAT, &EntityType::COW, &EntityType::MOOSHROOM] {
+                let target = animal(&world, kind);
+                assert_eq!(world.spawn_entity(target.clone()), selection != "none");
+                for (player, hand) in [(&bedrock, Hand::Right), (&java, Hand::Left)] {
+                    player
+                        .inventory
+                        .set_stack_in_hand(hand, ItemStack::new(1, &Item::BUCKET));
+                    use_bucket(&server, player, &target, hand);
+                    let held = player.inventory.get_stack_in_hand(hand);
+                    assert_eq!(
+                        held.item,
+                        if active {
+                            &Item::MILK_BUCKET
+                        } else {
+                            &Item::BUCKET
+                        },
+                        "{selection}/{}",
+                        kind.resource_name
+                    );
+                    assert_eq!(held.item_count, 1);
+                }
+                assert!(java.inventory.held_item().is_empty());
+                assert!(
+                    target
+                        .get_mob()
+                        .is_some_and(crate::entity::mob::Mob::spawn_as_baby)
+                );
+                bedrock
+                    .inventory
+                    .set_held_item(ItemStack::new(1, &Item::BUCKET));
+                use_bucket(&server, &bedrock, &target, Hand::Right);
+                assert_eq!(bedrock.inventory.held_item().item, &Item::BUCKET);
+            }
+            world.players.store(Arc::default());
+            client.close().await;
+            server.shutdown().await;
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn stacked_buckets_and_creative_milking_give_one_result() -> std::io::Result<()> {
+        let root = tempfile::tempdir()?;
+        crate::content::install_for_test(&root)?;
+        let (server, world, [bedrock, java], client) =
+            mixed_content_session(&root, "entity.goat,item.bucket,item.milk_bucket").await;
+        let goat = animal(&world, &EntityType::GOAT);
+        assert!(world.spawn_entity(goat.clone()));
+        bedrock
+            .inventory
+            .set_held_item(ItemStack::new(3, &Item::BUCKET));
+        use_bucket(&server, &bedrock, &goat, Hand::Right);
+        let held = bedrock.inventory.held_item();
+        assert_eq!((held.item, held.item_count), (&Item::BUCKET, 2));
+        assert_eq!(milk_count(&bedrock), 1);
+
+        java.inventory
+            .set_held_item(ItemStack::new(3, &Item::BUCKET));
+        java.inventory
+            .set_stack_in_hand(Hand::Left, ItemStack::new(1, &Item::BUCKET));
+        use_bucket(&server, &java, &goat, Hand::Left);
+        assert_eq!(java.inventory.off_hand_item().item, &Item::MILK_BUCKET);
+        use_bucket(&server, &java, &goat, Hand::Left);
+        assert_eq!(java.inventory.held_item().item_count, 3);
+        assert_eq!(milk_count(&java), 0);
+        java.gamemode.store(GameMode::Creative);
+        use_bucket(&server, &java, &goat, Hand::Right);
+        assert_eq!(milk_count(&java), 0);
+        java.inventory
+            .set_stack_in_hand(Hand::Left, ItemStack::EMPTY.clone());
+        java.inventory
+            .set_held_item(ItemStack::new(3, &Item::BUCKET));
+        for _ in 0..2 {
+            use_bucket(&server, &java, &goat, Hand::Right);
+        }
+        assert_eq!(java.inventory.held_item().item_count, 3);
+        assert_eq!(milk_count(&java), 1);
+        java.inventory
+            .main_inventory
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .fill_with(|| ItemStack::new(64, &Item::STONE));
+        java.inventory
+            .set_held_item(ItemStack::new(3, &Item::BUCKET));
+        use_bucket(&server, &java, &goat, Hand::Right);
+        assert_eq!(java.inventory.held_item().item_count, 3);
+        assert_eq!(milk_count(&java), 0);
+        assert!(
+            world
+                .entities
+                .load()
+                .iter()
+                .all(|e| e.get_item_entity().is_none())
+        );
+        world.players.store(Arc::default());
+        client.close().await;
+        server.shutdown().await;
+        Ok(())
+    }
+
+    struct DropRule {
+        phase: AtomicU8,
+        owner: Weak<Player>,
+    }
+
+    impl EventHandler<ItemSpawnEvent> for DropRule {
+        fn handle_blocking<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut ItemSpawnEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                event.cancelled = self.phase.load(Ordering::Relaxed) == 1;
+            })
+        }
+    }
+
+    impl EventHandler<EntitySpawnEvent> for DropRule {
+        fn handle_blocking<'a>(
+            &'a self,
+            _: &'a Arc<Server>,
+            event: &'a mut EntitySpawnEvent,
+        ) -> BoxFuture<'a, ()> {
+            Box::pin(async move {
+                let phase = self.phase.load(Ordering::Relaxed);
+                event.cancelled = phase == 2;
+                if phase == 3
+                    && let Some(player) = self.owner.upgrade()
+                {
+                    assert!(player.inventory.main_inventory.try_write().is_ok());
+                    player
+                        .inventory
+                        .set_held_item(ItemStack::new(1, &Item::STONE));
+                }
+            })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn full_inventory_milking_commits_only_after_both_spawn_hooks() -> std::io::Result<()> {
+        let root = tempfile::tempdir()?;
+        crate::content::install_for_test(&root)?;
+        let (server, world, [player, _java], client) = mixed_content_session(&root, "all").await;
+        let cow = animal(&world, &EntityType::COW);
+        assert!(world.spawn_entity(cow.clone()));
+        let rule = Arc::new(DropRule {
+            phase: AtomicU8::new(0),
+            owner: Arc::downgrade(&player),
+        });
+        server.plugin_manager.register::<ItemSpawnEvent, _>(
+            rule.clone(),
+            EventPriority::Normal,
+            true,
+        );
+        server.plugin_manager.register::<EntitySpawnEvent, _>(
+            rule.clone(),
+            EventPriority::Normal,
+            true,
+        );
+        player
+            .inventory
+            .main_inventory
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .fill_with(|| ItemStack::new(64, &Item::STONE));
+        for phase in [1, 2, 3, 0] {
+            rule.phase.store(phase, Ordering::Relaxed);
+            player
+                .inventory
+                .set_held_item(ItemStack::new(3, &Item::BUCKET));
+            use_bucket(&server, &player, &cow, Hand::Right);
+            let hand = player.inventory.held_item();
+            let expected = match phase {
+                0 => (&Item::BUCKET, 2),
+                3 => (&Item::STONE, 1),
+                _ => (&Item::BUCKET, 3),
+            };
+            assert_eq!((hand.item, hand.item_count), expected);
+            let entities = world.entities.load();
+            let mut drops = entities.iter().filter_map(|e| e.get_item_entity());
+            if phase == 0 {
+                let item = drops
+                    .next()
+                    .ok_or_else(|| std::io::Error::other("missing milk drop"))?;
+                let stack = item
+                    .get_item_stack()
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                assert_eq!((stack.item, stack.item_count), (&Item::MILK_BUCKET, 1));
+            }
+            assert!(drops.next().is_none());
+        }
+        world.players.store(Arc::default());
+        client.close().await;
+        server.shutdown().await;
+        Ok(())
     }
 }

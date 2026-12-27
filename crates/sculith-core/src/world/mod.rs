@@ -6090,6 +6090,15 @@ impl World {
     ///
     /// [`EntitySpawnEvent`]: crate::plugin::api::events::entity::entity_spawn::EntitySpawnEvent
     pub fn spawn_entity(self: &Arc<Self>, entity: Arc<dyn EntityBase>) -> bool {
+        self.spawn_entity_with_init(entity, || true, EntityBase::init_data_tracker)
+    }
+
+    pub(crate) fn spawn_entity_with_init(
+        self: &Arc<Self>,
+        entity: Arc<dyn EntityBase>,
+        commit: impl FnOnce() -> bool,
+        init: impl FnOnce(&dyn EntityBase),
+    ) -> bool {
         if let Some(server) = self.server.upgrade()
             && (!server.content.entity(entity.get_entity().entity_type)
                 || server
@@ -6108,7 +6117,10 @@ impl World {
             return false;
         }
 
-        entity.init_data_tracker();
+        if !commit() {
+            return false;
+        }
+        init(entity.as_ref());
         self.add_entity_silent(entity);
         true
     }
@@ -7380,8 +7392,18 @@ impl World {
     }
 
     pub fn drop_stack(self: &Arc<Self>, pos: &BlockPos, stack: ItemStack) {
+        self.try_drop_stack(pos, stack, || true);
+    }
+
+    /// Commit the source change only after both cancellable spawn hooks.
+    pub(crate) fn try_drop_stack(
+        self: &Arc<Self>,
+        pos: &BlockPos,
+        stack: ItemStack,
+        commit: impl FnOnce() -> bool,
+    ) -> bool {
         if stack.is_empty() {
-            return;
+            return false;
         }
 
         let spawn_pos = Self::block_drop_position(pos);
@@ -7397,11 +7419,11 @@ impl World {
                 .fire_blocking(&server, &mut item_event);
         }
         if item_event.cancelled {
-            return;
+            return false;
         }
 
         let item_entity = Arc::new(ItemEntity::new(entity, stack));
-        self.spawn_entity(item_entity);
+        self.spawn_entity_with_init(item_entity, commit, EntityBase::init_data_tracker)
     }
 
     pub fn drop_stack_from_face(

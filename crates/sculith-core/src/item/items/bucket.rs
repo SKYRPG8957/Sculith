@@ -36,6 +36,8 @@ use crate::plugin::api::events::player::player_bucket::{
 };
 use crate::world::World;
 
+pub(crate) mod milk;
+
 pub struct EmptyBucketItem;
 pub struct FilledBucketItem;
 pub struct MilkBucketItem;
@@ -118,12 +120,16 @@ fn give_filled_bucket_stack(
     filled: ItemStack,
     limit_creative_stack_size: bool,
 ) {
+    record_fill(player, filled.item);
+    create_filled_result(stack, player, filled, limit_creative_stack_size);
+}
+
+fn record_fill(player: &Player, item: &Item) {
     player.trigger_advancement(
         crate::entity::player::advancement::trigger::AdvancementTrigger::FilledBucket {
-            item_id: filled.item.registry_key.to_string(),
+            item_id: item.registry_key.to_string(),
         },
     );
-    create_filled_result(stack, player, filled, limit_creative_stack_size);
 }
 
 pub(crate) fn create_filled_result(
@@ -769,19 +775,8 @@ impl ItemBehaviour for EmptyBucketItem {
             );
             fill_mob_bucket_stack(item, player, &Item::SULFUR_CUBE_BUCKET, entity.as_ref());
             ent.remove();
-        } else if entity_type == &EntityType::GOAT && ent.age.load(Ordering::Relaxed) >= 0 {
-            let world = ent.world.load();
-            let sound = if let Some(goat) = entity
-                .cast_any()
-                .downcast_ref::<crate::entity::passive::goat::GoatEntity>(
-            ) && goat.is_screaming()
-            {
-                Sound::EntityGoatScreamingMilk
-            } else {
-                Sound::EntityGoatMilk
-            };
-            world.play_sound(sound, SoundCategory::Neutral, &ent.pos.load());
-            fill_bucket_stack(item, player, &Item::MILK_BUCKET);
+        } else if entity_type == &EntityType::GOAT {
+            milk::fill(entity.as_ref(), player, item, None);
         }
     }
 

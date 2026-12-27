@@ -30,7 +30,7 @@ use crate::entity::{
     passive::animal::Animal,
     player::Player,
 };
-use crate::item::items::bucket::fill_bucket_stack;
+use crate::item::items::bucket::milk;
 use crate::world::World;
 
 const SOUND_VOLUME: f32 = 0.4;
@@ -295,16 +295,18 @@ impl Mob for CowEntity {
         }
     }
 
+    fn mob_interact_with_hand(
+        &self,
+        player: &Arc<Player>,
+        stack: &mut ItemStack,
+        hand: sculith_util::Hand,
+    ) -> Option<bool> {
+        milk::in_hand(self, player, stack, hand)
+    }
+
     fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
-        if item_stack.get_item() == &Item::BUCKET && !self.is_baby() {
-            self.get_entity().world.load().play_sound_expect(
-                player,
-                Sound::EntityCowMilk,
-                sculith_data::sound::SoundCategory::Players,
-                &player.position(),
-            );
-            fill_bucket_stack(item_stack, player, &Item::MILK_BUCKET);
-            return true;
+        if item_stack.get_item() == &Item::BUCKET {
+            return milk::fill(self, player, item_stack, None);
         }
         self.animal_interact(player, item_stack)
     }

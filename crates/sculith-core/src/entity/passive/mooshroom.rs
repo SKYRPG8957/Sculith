@@ -42,7 +42,7 @@ use crate::entity::{
     passive::animal::Animal,
     player::Player,
 };
-use crate::item::items::bucket::{create_filled_result, fill_bucket_stack};
+use crate::item::items::bucket::{create_filled_result, milk};
 use crate::world::game_event::GameEventContext;
 use crate::world::loot::{LootContextParameters, generate_loot_from_handle};
 
@@ -427,6 +427,15 @@ impl Mob for MooshroomEntity {
         );
     }
 
+    fn mob_interact_with_hand(
+        &self,
+        player: &Arc<Player>,
+        stack: &mut ItemStack,
+        hand: sculith_util::Hand,
+    ) -> Option<bool> {
+        milk::in_hand(self, player, stack, hand)
+    }
+
     fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
         let item = item_stack.get_item();
         if item == &Item::BOWL && !self.is_baby() {
@@ -445,17 +454,9 @@ impl Mob for MooshroomEntity {
             return true;
         }
 
-        if item == &Item::BUCKET && !self.is_baby() {
-            self.get_entity().world.load().play_sound_expect(
-                player,
-                Sound::EntityCowMilk,
-                SoundCategory::Players,
-                &player.position(),
-            );
-            fill_bucket_stack(item_stack, player, &Item::MILK_BUCKET);
-            return true;
+        if item == &Item::BUCKET {
+            return milk::fill(self, player, item_stack, None);
         }
-
         self.animal_interact(player, item_stack)
     }
 }
