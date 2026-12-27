@@ -1,13 +1,15 @@
 use sculith_data::data_component_impl::EquipmentSlot;
+use sculith_data::item_stack::ItemStack;
 use sculith_data::translation;
 use sculith_inventory::Inventory;
 use sculith_inventory::screen_handler::InventoryPlayer;
 use sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer;
-use sculith_protocol::java::client::play::CSetContainerSlot;
+use sculith_protocol::java::client::play::CSetPlayerInventory;
 use sculith_util::PermissionLvl;
 use sculith_util::permission::{Permission, PermissionDefault, PermissionRegistry};
 use sculith_util::text::TextComponent;
 use sculith_util::text::hover::HoverEvent;
+use std::borrow::Cow;
 
 use crate::command::argument_builder::{
     ArgumentBuilder, RequiredArgumentBuilder, argument, command, literal,
@@ -23,6 +25,7 @@ use crate::command::context::command_context::CommandContext;
 use crate::command::errors::error_types::CommandErrorType;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
+use crate::entity::player::Player;
 
 const DESCRIPTION: &str = "Modifies items in block or entity inventories.";
 const PERMISSION: &str = "minecraft:command.item";
@@ -111,8 +114,57 @@ struct EntityReplaceExecutor {
     has_count: bool,
 }
 
+const fn equipment_slot(slot: usize) -> Option<EquipmentSlot> {
+    match slot {
+        98 => Some(EquipmentSlot::MAIN_HAND),
+        99 => Some(EquipmentSlot::OFF_HAND),
+        100 => Some(EquipmentSlot::FEET),
+        101 => Some(EquipmentSlot::LEGS),
+        102 => Some(EquipmentSlot::CHEST),
+        103 => Some(EquipmentSlot::HEAD),
+        105 => Some(EquipmentSlot::BODY),
+        106 => Some(EquipmentSlot::SADDLE),
+        _ => None,
+    }
+}
+
+fn replace_player_item(player: &Player, mojang_slot: usize, item: &ItemStack) -> bool {
+    if (200..=226).contains(&mojang_slot) {
+        let index = mojang_slot - 200;
+        if index >= player.ender_chest_inventory.size() {
+            return false;
+        }
+        player.ender_chest_inventory.set_stack(index, item.clone());
+        return true;
+    }
+
+    let _inventory_edit = player.hold_bedrock_inventory_edit();
+    let inventory = player.inventory();
+    let index = match mojang_slot {
+        0..=35 => Some(mojang_slot),
+        _ => equipment_slot(mojang_slot).and_then(|slot| inventory.equipment_slot_index(&slot)),
+    };
+    let Some(index) = index else { return false };
+    inventory.set_stack(index, item.clone());
+
+    // Window zero reserves slot 0 for crafting output. Send the inventory
+    // index so each edition maps the hotbar, armor and offhand correctly.
+    let stack = ItemStackSerializer(Cow::Borrowed(item));
+    player.enqueue_slot_set_packet(&CSetPlayerInventory::new((index as i32).into(), &stack));
+    let equipment = if index == inventory.get_selected_slot() as usize {
+        Some(EquipmentSlot::MAIN_HAND)
+    } else {
+        inventory.equipment_slots.get(&index).cloned()
+    };
+    if let Some(slot) = equipment {
+        player
+            .living_entity
+            .send_equipment_changes(&[(slot, item.clone())]);
+    }
+    true
+}
+
 impl CommandExecutor for EntityReplaceExecutor {
-    #[expect(clippy::too_many_lines)]
     fn execute(&self, context: &CommandContext) -> CommandExecutorResult {
         let targets = EntityArgumentType::get_entities(context, "target")?;
         let mojang_slot = SlotArgumentType::get(context, "slots")?;
@@ -133,102 +185,21 @@ impl CommandExecutor for EntityReplaceExecutor {
 
         for target in &targets {
             if let Some(player) = target.get_player() {
-                if let Some(player_arc) = player.world().get_player_by_uuid(player.gameprofile.id) {
-                    if (200..=226).contains(&mojang_slot) {
-                        let ender_slot = mojang_slot - 200;
-                        if ender_slot < player.ender_chest_inventory.size() {
-                            player_arc
-                                .ender_chest_inventory
-                                .set_stack(ender_slot, item_stack.clone());
-                            modified_count += 1;
-                        }
-                    } else {
-                        let _inventory_edit = player.hold_bedrock_inventory_edit();
-                        let inventory = player.inventory();
-                        let mapped_slot = if mojang_slot == 98 {
-                            Some(inventory.get_selected_slot() as usize)
-                        } else if mojang_slot == 99 {
-                            Some(40)
-                        } else if mojang_slot == 100 {
-                            Some(36)
-                        } else if mojang_slot == 101 {
-                            Some(37)
-                        } else if mojang_slot == 102 {
-                            Some(38)
-                        } else if mojang_slot == 103 {
-                            Some(39)
-                        } else if mojang_slot <= 35 {
-                            Some(mojang_slot)
-                        } else {
-                            None
-                        };
-
-                        if let Some(slot) = mapped_slot
-                            && slot < inventory.size()
-                        {
-                            player_arc.inventory().set_stack(slot, item_stack.clone());
-
-                            let stack_serializer = ItemStackSerializer::from(item_stack.clone());
-                            let packet =
-                                CSetContainerSlot::new(0, 0, slot as i16, &stack_serializer);
-                            player_arc.enqueue_slot_packet(&packet, None, 0);
-
-                            let eq_slot = if slot == 36 {
-                                Some(EquipmentSlot::FEET)
-                            } else if slot == 37 {
-                                Some(EquipmentSlot::LEGS)
-                            } else if slot == 38 {
-                                Some(EquipmentSlot::CHEST)
-                            } else if slot == 39 {
-                                Some(EquipmentSlot::HEAD)
-                            } else if slot == 40 {
-                                Some(EquipmentSlot::OFF_HAND)
-                            } else if slot == inventory.get_selected_slot() as usize {
-                                Some(EquipmentSlot::MAIN_HAND)
-                            } else {
-                                None
-                            };
-
-                            if let Some(eq) = eq_slot {
-                                player
-                                    .living_entity
-                                    .send_equipment_changes(&[(eq, item_stack.clone())]);
-                            }
-
-                            modified_count += 1;
-                        }
-                    }
-                }
-            } else if let Some(living) = target.get_living_entity() {
-                let mapped_eq = if mojang_slot == 98 {
-                    Some(EquipmentSlot::MAIN_HAND)
-                } else if mojang_slot == 99 {
-                    Some(EquipmentSlot::OFF_HAND)
-                } else if mojang_slot == 100 {
-                    Some(EquipmentSlot::FEET)
-                } else if mojang_slot == 101 {
-                    Some(EquipmentSlot::LEGS)
-                } else if mojang_slot == 102 {
-                    Some(EquipmentSlot::CHEST)
-                } else if mojang_slot == 103 {
-                    Some(EquipmentSlot::HEAD)
-                } else if mojang_slot == 105 {
-                    Some(EquipmentSlot::BODY)
-                } else if mojang_slot == 106 {
-                    Some(EquipmentSlot::SADDLE)
-                } else {
-                    None
-                };
-
-                if let Some(eq) = mapped_eq {
-                    living
-                        .entity_equipment
-                        .lock()
-                        .unwrap_or_else(std::sync::PoisonError::into_inner)
-                        .put(&eq, item_stack.clone());
-                    living.send_equipment_changes(&[(eq, item_stack.clone())]);
+                if let Some(live) = player.world().get_player_by_uuid(player.gameprofile.id)
+                    && replace_player_item(&live, mojang_slot, &item_stack)
+                {
                     modified_count += 1;
                 }
+            } else if let Some(living) = target.get_living_entity()
+                && let Some(eq) = equipment_slot(mojang_slot)
+            {
+                living
+                    .entity_equipment
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .put(&eq, item_stack.clone());
+                living.send_equipment_changes(&[(eq, item_stack.clone())]);
+                modified_count += 1;
             }
         }
 

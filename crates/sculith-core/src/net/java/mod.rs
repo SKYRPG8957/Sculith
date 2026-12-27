@@ -1785,6 +1785,103 @@ mod tests {
         frames
     }
 
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn item_replace_targets_player_inventory_without_writing_crafting_or_hotbar_ghosts()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::command::CommandSender;
+        use sculith_data::item::Item;
+        use sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer;
+        use sculith_protocol::java::client::play::{CSetContainerSlot, CSetPlayerInventory};
+        use sculith_util::version::JavaMinecraftVersion::{V_26_3, V_26_4};
+
+        let folder = tempfile::tempdir()?;
+        let server = packet_test_server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        // The selector targets both versions at once. Resolve the main hand
+        // on the target instead of reusing the first player's selected slot.
+        let mut viewers = [
+            (packet_test_viewer(&server, &world, 1)?, V_26_3, 0u8),
+            (packet_test_viewer(&server, &world, 2)?, V_26_4, 4u8),
+        ];
+        let mut players = Vec::new();
+        for ((player, _), version, selected) in &viewers {
+            let client = player.client.java().ok_or("missing Java viewer")?;
+            client.set_player(player.clone());
+            client.version.store(*version);
+            player.inventory().set_selected_slot(*selected);
+            players.push(player.clone());
+        }
+        world.players.store(Arc::new(players));
+        let dispatcher = server.command_dispatcher.load_full();
+        let console = CommandSender::Console.into_source(&server);
+        for (target, fixed) in [
+            ("weapon.mainhand", None),
+            ("weapon.offhand", Some(40)),
+            ("armor.feet", Some(36)),
+            ("armor.legs", Some(37)),
+            ("armor.chest", Some(38)),
+            ("armor.head", Some(39)),
+            ("hotbar.8", Some(8)),
+            ("inventory.0", Some(9)),
+        ] {
+            for ((player, queue), _, selected) in &mut viewers {
+                let slot = fixed.unwrap_or(usize::from(*selected));
+                assert!(player.inventory().get_slot(slot).is_empty(), "{target}");
+                drop(packet_test_frames(queue));
+            }
+            let command = format!("item replace entity @a {target} with minecraft:glass");
+            dispatcher
+                .execute_input(&command, &console)
+                .map_err(|e| e.message.get_text())?;
+            for ((player, queue), version, selected) in &mut viewers {
+                let slot = fixed.unwrap_or(usize::from(*selected));
+                let client = player.client.java().ok_or("missing Java viewer")?;
+                let item = player.inventory().get_slot(slot);
+                assert_eq!(item.item.id, Item::GLASS.id, "{version:?} {target}");
+                assert_eq!(item.item_count, 1);
+                if fixed.is_none() {
+                    assert!(
+                        player
+                            .inventory()
+                            .get_slot(usize::from(4 - *selected))
+                            .is_empty()
+                    );
+                }
+                let stack = ItemStackSerializer::from(item);
+                let direct = client
+                    .serialize_packet(&CSetPlayerInventory::new((slot as i32).into(), &stack))?;
+                let frames = packet_test_frames(queue);
+                // Slots 9..35 happen to agree between both numbering schemes.
+                if !(9..36).contains(&slot) {
+                    let wrong = client.serialize_packet(&CSetContainerSlot::new(
+                        0,
+                        0,
+                        slot as i16,
+                        &stack,
+                    ))?;
+                    assert!(
+                        !frames.contains(&wrong),
+                        "{version:?} {target} leaked a raw inventory index into window 0"
+                    );
+                }
+                assert!(
+                    frames.contains(&direct),
+                    "{version:?} {target} missing direct update"
+                );
+            }
+        }
+        for ((player, _), _, _) in &viewers {
+            player
+                .client
+                .java()
+                .ok_or("missing Java viewer")?
+                .clear_player();
+        }
+        world.players.store(Arc::new(Vec::new()));
+        server.shutdown().await;
+        Ok(())
+    }
+
     async fn center_chunk_frames(
         observe: impl Fn(&Arc<Server>, &mut PacketSentEvent) + Send + Sync + 'static,
         fail_writer: bool,
