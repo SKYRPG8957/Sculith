@@ -511,7 +511,8 @@ impl ShulkerEntity {
                 entity.yaw.load(),
                 entity.pitch.load(),
                 entity.on_ground.load(Ordering::Relaxed),
-            ),
+            )
+            .with_head_yaw(entity.head_yaw.load()),
         );
         entity.last_sent_pos.store(new_pos);
         world.emit_game_event_with_context(

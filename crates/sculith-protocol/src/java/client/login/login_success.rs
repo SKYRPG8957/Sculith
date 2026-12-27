@@ -71,7 +71,7 @@ impl ClientPacket for CLoginSuccess<'_> {
         if version >= &JavaMinecraftVersion::V_26_2 {
             write.write_uuid(&self.session_id)?;
         }
-        if *version == JavaMinecraftVersion::V_26_4 {
+        if version.uses_26_4_layout() {
             write.write_u8(if self.enable_compression { 2 } else { 0 })?;
         }
         if version >= &JavaMinecraftVersion::V_1_20_5 && version < &JavaMinecraftVersion::V_1_21_2 {

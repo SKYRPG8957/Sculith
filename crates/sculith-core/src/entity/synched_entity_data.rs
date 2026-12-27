@@ -11,7 +11,7 @@ use sculith_protocol::ser::WritingError;
 use sculith_protocol::{ClientPacket, MultiVersionJavaPacket};
 use sculith_util::version::JavaMinecraftVersion;
 
-/// A single tracker publication can go to both Java versions. The packet ID alone
+/// A single tracker publication can go to both Java layouts. The packet ID alone
 /// cannot translate registry references already serialized inside metadata (e.g. slots).
 pub(crate) struct PublishedMetadata {
     current: CSetEntityMetadata,
@@ -45,7 +45,7 @@ impl ClientPacket for PublishedMetadata {
         write: impl std::io::Write,
         version: &JavaMinecraftVersion,
     ) -> Result<(), WritingError> {
-        let packet = if version.native_codec() == CURRENT_MC_VERSION {
+        let packet = if version.uses_26_4_layout() {
             &self.current
         } else {
             self.previous.as_ref().unwrap_or(&self.current)
@@ -362,6 +362,34 @@ mod test {
     use sculith_protocol::codec::var_int::VarInt;
 
     use super::*;
+
+    #[test]
+    fn published_frame_item_uses_the_viewers_registry() -> Result<(), Box<dyn std::error::Error>> {
+        use JavaMinecraftVersion::{V_26_3, V_26_4, V_26_4_1};
+        use sculith_data::{item::Item, item_stack::ItemStack, tracked_data::item_frame::ITEM};
+        use sculith_protocol::codec::item_stack_seralizer::ItemStackSerializer;
+
+        let data = SynchedEntityData::new();
+        let stack = ItemStackSerializer::from(ItemStack::new(1, &Item::ICE_BALL));
+        assert!(data.set(ITEM, stack));
+        let (published, dirty) = data.take_dirty(42, ITEM);
+        assert!(dirty);
+        let published = published.ok_or("missing dirty frame item")?;
+        let encode = |version: JavaMinecraftVersion| -> Result<_, Box<dyn std::error::Error>> {
+            let mut packet = Vec::new();
+            published.write_packet_data(&mut packet, &version)?;
+            let direct = data
+                .get_non_default_values_for_version(&version)
+                .ok_or("missing frame metadata")?;
+            assert_eq!(packet.first(), Some(&42));
+            assert_eq!(packet.get(1..), Some(direct.as_ref()));
+            Ok(packet)
+        };
+        let current = encode(V_26_4)?;
+        assert_eq!(current, encode(V_26_4_1)?);
+        assert_ne!(current, encode(V_26_3)?);
+        Ok(())
+    }
 
     #[test]
     fn regional_effect_publication_preserves_other_dirty_fields() {

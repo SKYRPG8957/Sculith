@@ -21,7 +21,7 @@ impl PendingConnection {
             return Some(PacketHandlerResult::Stop);
         }
         let compression = &server.advanced_config.networking.java.compression;
-        if self.version.load() == JavaMinecraftVersion::V_26_4 && compression.enabled {
+        if self.version.load().uses_26_4_layout() && compression.enabled {
             self.set_compression(&compression.info);
         }
         self.connection_state.store(ConnectionState::Config);

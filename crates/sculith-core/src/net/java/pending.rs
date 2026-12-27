@@ -618,13 +618,11 @@ impl PendingConnection {
                     )
                     .await)
             }
-            id if version == JavaMinecraftVersion::V_26_4 && id == SKeyExchange::to_id(version) => {
+            id if version.uses_26_4_layout() && id == SKeyExchange::to_id(version) => {
                 let key = SKeyExchange::read(&mut payload, &version)?;
                 Ok(self.handle_key_exchange(server, &key).await)
             }
-            id if version == JavaMinecraftVersion::V_26_4
-                && id == SOptionsApplied::to_id(version) =>
-            {
+            id if version.uses_26_4_layout() && id == SOptionsApplied::to_id(version) => {
                 SOptionsApplied::read(&mut payload, &version)?;
                 Ok(self.handle_options_applied(server).await)
             }

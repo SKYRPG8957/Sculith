@@ -94,7 +94,7 @@ impl ClientPacket for CUpdateTags<'_> {
         mut write: impl Write,
         version: &JavaMinecraftVersion,
     ) -> Result<(), WritingError> {
-        if *version == JavaMinecraftVersion::V_26_4 {
+        if version.uses_26_4_layout() {
             return self.write_current(&mut write);
         }
         let valid_keys: Vec<_> = self

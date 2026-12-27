@@ -170,7 +170,7 @@ impl ProtoNode<'_> {
                     let suggestion_type = override_suggestion_type.as_ref().ok_or_else(|| {
                         WritingError::Message("ProtoNode::FLAG_HAS_SUGGESTION_TYPE set but override_suggestion_type is None".into())
                     })?;
-                    if *version == JavaMinecraftVersion::V_26_4 {
+                    if version.uses_26_4_layout() {
                         let id = match suggestion_type {
                             SuggestionProviders::AskServer | SuggestionProviders::AllRecipes => 0,
                             SuggestionProviders::AvailableSounds => 1,
@@ -267,7 +267,7 @@ impl ArgumentType {
     #[must_use]
     pub const fn to_id(&self, version: &JavaMinecraftVersion) -> i32 {
         // 26.4 orders the parser registry by name and assigns each string behavior a distinct ID.
-        if matches!(version, JavaMinecraftVersion::V_26_4) {
+        if version.uses_26_4_layout() {
             return match self {
                 Self::Angle => 0,
                 Self::BlockPos => 1,
@@ -474,28 +474,20 @@ impl ArgumentType {
                 Self::ScoreHolder { flags } => Self::write_with_flags(*flags, write),
                 // Validatable parsers in protocol 778 carry a context_key_set registry ID.
                 // Without it the client consumes the next node's flags as parser data.
-                Self::LootTable if *version == JavaMinecraftVersion::V_26_4 => {
-                    write.write_var_int(&VarInt(2))
-                } // chest
-                Self::LootPredicate if *version == JavaMinecraftVersion::V_26_4 => {
+                Self::LootTable if version.uses_26_4_layout() => write.write_var_int(&VarInt(2)), // chest
+                Self::LootPredicate if version.uses_26_4_layout() => {
                     write.write_var_int(&VarInt(3))
                 }
-                Self::LootModifier if *version == JavaMinecraftVersion::V_26_4 => {
-                    write.write_var_int(&VarInt(4))
-                }
-                Self::SlotSource if *version == JavaMinecraftVersion::V_26_4 => {
-                    write.write_var_int(&VarInt(5))
-                }
+                Self::LootModifier if version.uses_26_4_layout() => write.write_var_int(&VarInt(4)),
+                Self::SlotSource if version.uses_26_4_layout() => write.write_var_int(&VarInt(5)),
                 Self::ContextFloatProvider | Self::ContextIntProvider
-                    if *version == JavaMinecraftVersion::V_26_4 =>
+                    if version.uses_26_4_layout() =>
                 {
                     write.write_var_int(&VarInt(6))
                 } // command_compute_default
                 // Protocol 778 serializes the coordinate centering flag and time bounds.
-                Self::Vec2 | Self::Vec3 if *version == JavaMinecraftVersion::V_26_4 => {
-                    write.write_bool(true)
-                }
-                Self::Time { min } if *version == JavaMinecraftVersion::V_26_4 => {
+                Self::Vec2 | Self::Vec3 if version.uses_26_4_layout() => write.write_bool(true),
+                Self::Time { min } if version.uses_26_4_layout() => {
                     Self::write_number_arg(Some(*min), None, write)
                 }
                 Self::Time { min } => {

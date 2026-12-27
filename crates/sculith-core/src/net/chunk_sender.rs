@@ -140,6 +140,13 @@ impl EncodedChunk {
         })
     }
 
+    // This cache stores only the encoded terrain column. The surrounding
+    // batch and connection checks still use the exact negotiated version.
+    fn supports_version(&self, target: JavaMinecraftVersion) -> bool {
+        self.version == target.native_codec()
+            || (self.version.uses_26_4_layout() && target.uses_26_4_layout())
+    }
+
     fn matches_revisions(&self, chunk: &ChunkData) -> bool {
         chunk.section.terrain_revision() == self.terrain_revision
             && chunk.block_actor_revision() == self.block_actor_revision
@@ -720,7 +727,7 @@ impl ChunkSender {
             .map(|candidate| {
                 let pos = candidate.position;
                 if let Some(cached) = cached_map.get(&pos)
-                    && cached.version == batch.target_version.native_codec()
+                    && cached.supports_version(batch.target_version)
                     && cached.is_fresh_for(candidate)
                 {
                     return Some(cached.clone());
@@ -767,7 +774,7 @@ impl ChunkSender {
                 }
                 let pos = candidate.position;
                 if let Some(cached) = cache.get(&pos)
-                    && cached.version == batch.target_version.native_codec()
+                    && cached.supports_version(batch.target_version)
                     && cached.is_fresh_for(candidate)
                 {
                     if started.is_some() {
@@ -1528,6 +1535,69 @@ mod tests {
                 .is_none()
         );
         assert_eq!(probed.into_inner().len(), 797);
+    }
+
+    #[test]
+    fn java_patch_versions_share_terrain_only_for_the_same_layout() -> Result<(), &'static str> {
+        use JavaMinecraftVersion::{V_26_3, V_26_4, V_26_4_1};
+        use sculith_nbt::NbtCompound;
+        use sculith_util::math::position::BlockPos;
+
+        let mut batch = batch_for(Vector2::new(0, 0), 0);
+        let chunk = &batch.chunks[0].chunk;
+        chunk.set_block_absolute_y(0, 64, 0, Block::ICICLE.default_state.id);
+        chunk.set_block_absolute_y(1, 64, 0, Block::CHEST.default_state.id);
+        chunk.edit_block_actors(|actors| {
+            let mut nbt = NbtCompound::new();
+            nbt.put_string("id", "minecraft:chest".into());
+            nbt.put_string("CustomName", r#""terrain-marker""#.into());
+            actors.insert(BlockPos::new(1, 64, 0), nbt);
+            true
+        });
+
+        // Independent encodes must agree even with a remapped block and a
+        // visible block actor. Only then is it safe to reuse the allocation.
+        let encode = |version| EncodedChunk::encode(&batch.chunks[0], version, None);
+        let old = encode(V_26_3).ok_or("missing 26.3 terrain")?;
+        let first = encode(V_26_4).ok_or("missing 26.4 terrain")?;
+        let second = encode(V_26_4_1).ok_or("missing 26.4.1 terrain")?;
+        assert_ne!(old.payload, first.payload);
+        assert_eq!(first.payload, second.payload);
+        assert!(
+            first
+                .payload
+                .windows(b"terrain-marker".len())
+                .any(|w| w == b"terrain-marker")
+        );
+        assert!(!first.payload.windows(b"26.4".len()).any(|w| w == b"26.4"));
+
+        let mut local = FxHashMap::default();
+        let shared = ShardMap::new();
+        batch.target_version = V_26_4;
+        let local_first = ChunkSender::encode_batch(&batch, &mut local);
+        batch.target_version = V_26_4_1;
+        let shared_first = ChunkSender::encode_batch_shared(&batch, &shared);
+        let cached = ChunkSender::encode_batch(&batch, &mut local);
+        assert!(std::ptr::eq(
+            local_first[0].payload.as_ptr(),
+            cached[0].payload.as_ptr()
+        ));
+        batch.target_version = V_26_4;
+        let cached = ChunkSender::encode_batch_shared(&batch, &shared);
+        assert!(std::ptr::eq(
+            shared_first[0].payload.as_ptr(),
+            cached[0].payload.as_ptr()
+        ));
+        batch.target_version = V_26_3;
+        assert_eq!(
+            ChunkSender::encode_batch(&batch, &mut local)[0].payload,
+            old.payload
+        );
+        assert_eq!(
+            ChunkSender::encode_batch_shared(&batch, &shared)[0].payload,
+            old.payload
+        );
+        Ok(())
     }
 
     #[test]

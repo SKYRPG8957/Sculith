@@ -81,7 +81,7 @@ impl World {
         !self.players.load().iter().any(|viewer| {
             super::is_within_chebyshev_distance(chunk, viewer.get_entity().chunk_pos.load(), 1)
                 && match viewer.client.as_ref() {
-                    ClientPlatform::Java(client) => client.version.load() != CURRENT_MC_VERSION,
+                    ClientPlatform::Java(client) => !client.version.load().uses_26_4_layout(),
                     ClientPlatform::Bedrock(client) => !client.is_current_protocol(),
                 }
         })
@@ -326,7 +326,7 @@ impl World {
                     viewer.get_entity().chunk_pos.load(),
                     1,
                 ) && let ClientPlatform::Java(client) = viewer.client.as_ref()
-                    && client.version.load() == CURRENT_MC_VERSION
+                    && client.version.load().uses_26_4_layout()
                 {
                     client.try_enqueue_packet_data_unobserved(data.clone());
                 }

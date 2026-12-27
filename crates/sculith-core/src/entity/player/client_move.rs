@@ -4,6 +4,7 @@ use std::sync::atomic::Ordering;
 use rustc_hash::{FxHashMap, FxHashSet};
 use sculith_data::data_component_impl::{EnchantmentsImpl, EquipmentSlot};
 use sculith_data::{Block, BlockStateId, entity::EntityPose, tag::Taggable, translation};
+use sculith_protocol::ClientPacket;
 use sculith_protocol::bedrock::client::CMovePlayer;
 use sculith_protocol::java::client::play::{
     CEntityPositionSync, CHeadRot, CPlayerPosition, CSetCamera, CUpdateEntityPos,
@@ -1178,7 +1179,11 @@ impl Player {
         );
     }
 
-    fn absolute_position_packet(&self, pos: Vector3<f64>, on_ground: bool) -> CEntityPositionSync {
+    fn absolute_position_packet(
+        &self,
+        pos: Vector3<f64>,
+        on_ground: bool,
+    ) -> impl ClientPacket + Sync + use<> {
         let entity = self.get_entity();
         CEntityPositionSync::new(
             entity.entity_id.into(),
@@ -1188,6 +1193,7 @@ impl Player {
             entity.pitch.load(),
             on_ground,
         )
+        .with_head_yaw(entity.head_yaw.load())
     }
 
     fn head_rotation_packet(&self) -> CHeadRot {
@@ -1527,6 +1533,38 @@ mod tests {
         assert_eq!(player.player_input().bits(), PlayerInput::FORWARD.bits());
         assert!(!player.get_entity().is_sneaking());
 
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn absolute_pose_preserves_bedrock_look_for_java_viewers()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_protocol::ClientPacket;
+        use sculith_util::version::JavaMinecraftVersion;
+
+        let directory = tempfile::tempdir()?;
+        let (_server, world, player, client) = play_input_session(&directory).await;
+        player.apply_look(super::ClientMove {
+            position: None,
+            yaw: Some(45.0),
+            pitch: Some(-15.0),
+            head_yaw: Some(-75.0),
+            on_ground: true,
+            horizontal_collision: false,
+        });
+        let pose = player.absolute_position_packet(player.position(), true);
+        player.get_entity().head_yaw.store(10.0);
+        let mut suffix = Vec::new();
+        for angle in [45.0f32, -15.0, -75.0] {
+            suffix.extend_from_slice(&angle.to_be_bytes());
+        }
+        suffix.push(1);
+        for version in [JavaMinecraftVersion::V_26_4, JavaMinecraftVersion::V_26_4_1] {
+            assert!(pose.serialize_packet(&version)?.ends_with(&suffix));
+        }
         world.players.store(Arc::default());
         client.close().await;
         world.level.shutdown().await;

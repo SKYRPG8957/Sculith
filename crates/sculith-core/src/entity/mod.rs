@@ -5362,7 +5362,8 @@ impl Entity {
                 yaw.unwrap_or(self.yaw.load()),
                 pitch.unwrap_or(self.pitch.load()),
                 self.on_ground.load(Ordering::SeqCst),
-            ),
+            )
+            .with_head_yaw(self.head_yaw.load()),
         );
     }
 

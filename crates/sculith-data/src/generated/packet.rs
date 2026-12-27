@@ -1,7 +1,6 @@
 /* This file is generated. Do not edit manually. */
 use sculith_util::version::JavaMinecraftVersion;
-pub const CURRENT_MC_VERSION: JavaMinecraftVersion =
-    sculith_util::version::JavaMinecraftVersion::V_26_4;
+pub const CURRENT_MC_VERSION: JavaMinecraftVersion = JavaMinecraftVersion::V_26_4_1;
 pub const LOWEST_SUPPORTED_MC_VERSION: JavaMinecraftVersion =
     sculith_util::version::JavaMinecraftVersion::V_26_3;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -10,9 +9,10 @@ impl PacketId {
     #[doc = r" Converts the requested protocol version into the corresponding packet ID."]
     #[must_use]
     pub const fn to_id(&self, version: JavaMinecraftVersion) -> i32 {
-        match version.native_codec() {
-            JavaMinecraftVersion::V_26_4 => self.0,
-            _ => self.1,
+        if version.uses_26_4_layout() {
+            self.0
+        } else {
+            self.1
         }
     }
 }

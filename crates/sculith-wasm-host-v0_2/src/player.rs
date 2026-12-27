@@ -163,9 +163,9 @@ pub(crate) const fn to_wasm_java_version(
         JavaMinecraftVersion::V_26_2 => sculith::plugin::player::JavaMinecraftVersion::V262,
         JavaMinecraftVersion::V_26_3 => sculith::plugin::player::JavaMinecraftVersion::V263,
         // Published WIT enums are closed. Keep existing components loadable.
-        JavaMinecraftVersion::V_26_4 | JavaMinecraftVersion::Unknown => {
-            sculith::plugin::player::JavaMinecraftVersion::Unknown
-        }
+        JavaMinecraftVersion::V_26_4
+        | JavaMinecraftVersion::V_26_4_1
+        | JavaMinecraftVersion::Unknown => sculith::plugin::player::JavaMinecraftVersion::Unknown,
     }
 }
 
@@ -240,7 +240,8 @@ pub(crate) const fn to_wasm_bedrock_version(
         BedrockMinecraftVersion::V_1_26_60 => {
             sculith::plugin::player::BedrockMinecraftVersion::V12660
         }
-        BedrockMinecraftVersion::Unknown => {
+        // Keep v0.2's enum stable. The negotiated ID is available via get-protocol-version.
+        BedrockMinecraftVersion::V_1_26_70 | BedrockMinecraftVersion::Unknown => {
             sculith::plugin::player::BedrockMinecraftVersion::Unknown
         }
     }

@@ -81,6 +81,7 @@ pub enum JavaMinecraftVersion {
     /// 26.3: Wilderness Bound
     V_26_3,
     V_26_4,
+    V_26_4_1,
     /// Fallback for unrecognized protocol versions.
     Unknown,
 }
@@ -145,6 +146,7 @@ impl JavaMinecraftVersion {
             Self::V_26_2 => 776,
             Self::V_26_3 => 777,
             Self::V_26_4 => 778,
+            Self::V_26_4_1 => 779,
             Self::Unknown => -1,
         }
     }
@@ -208,6 +210,7 @@ impl JavaMinecraftVersion {
             776 => Self::V_26_2,
             777 => Self::V_26_3,
             778 => Self::V_26_4,
+            779 => Self::V_26_4_1,
             _ => Self::Unknown,
         }
     }
@@ -215,16 +218,21 @@ impl JavaMinecraftVersion {
     #[inline]
     #[must_use]
     pub const fn is_native(self) -> bool {
-        matches!(self, Self::V_26_3 | Self::V_26_4)
+        matches!(self, Self::V_26_3) || self.uses_26_4_layout()
+    }
+
+    /// Both versions share packet IDs and clientbound layouts. Login, known packs
+    /// and serverbound game rules still need the negotiated patch version.
+    #[inline]
+    #[must_use]
+    pub const fn uses_26_4_layout(self) -> bool {
+        matches!(self, Self::V_26_4 | Self::V_26_4_1)
     }
 
     /// Translation plugins consume the original 26.3 wire format.
     #[must_use]
     pub const fn native_codec(self) -> Self {
-        match self {
-            Self::V_26_4 => Self::V_26_4,
-            _ => Self::V_26_3,
-        }
+        if self.is_native() { self } else { Self::V_26_3 }
     }
 
     #[inline]
@@ -302,6 +310,7 @@ impl std::fmt::Display for JavaMinecraftVersion {
             Self::V_26_2 => write!(f, "26.2"),
             Self::V_26_3 => write!(f, "26.3"),
             Self::V_26_4 => write!(f, "26.4"),
+            Self::V_26_4_1 => write!(f, "26.4.1"),
             Self::Unknown => write!(f, "unknown"),
         }
     }
@@ -317,6 +326,8 @@ pub enum BedrockMinecraftVersion {
     V_1_26_51,
     /// 1.26.60. Shares its protocol version with 1.26.61 through 1.26.63.
     V_1_26_60,
+    /// Protocol family shared by 1.26.70 and 1.26.71.
+    V_1_26_70,
     /// Fallback for unrecognized protocol versions.
     Unknown,
 }
@@ -331,6 +342,7 @@ impl BedrockMinecraftVersion {
             Self::V_1_21 => 671,
             Self::V_1_26_51 => 2193,
             Self::V_1_26_60 => 2225,
+            Self::V_1_26_70 => 2259,
             Self::Unknown => -1,
         }
     }
@@ -344,6 +356,7 @@ impl BedrockMinecraftVersion {
             671 => Self::V_1_21,
             2193 => Self::V_1_26_51,
             2225 => Self::V_1_26_60,
+            2259 => Self::V_1_26_70,
             _ => Self::Unknown,
         }
     }
@@ -355,6 +368,7 @@ impl std::fmt::Display for BedrockMinecraftVersion {
             Self::V_1_21 => write!(f, "1.21"),
             Self::V_1_26_51 => write!(f, "1.26.51"),
             Self::V_1_26_60 => write!(f, "1.26.60"),
+            Self::V_1_26_70 => write!(f, "1.26.70"),
             Self::Unknown => write!(f, "unknown"),
         }
     }
@@ -363,6 +377,21 @@ impl std::fmt::Display for BedrockMinecraftVersion {
 #[cfg(test)]
 mod tests {
     use super::BedrockMinecraftVersion;
+
+    #[test]
+    fn current_protocols_round_trip_through_the_plugin_api() {
+        let java = super::JavaMinecraftVersion::from_protocol(779);
+        assert_eq!(java.protocol_version(), 779);
+        assert_eq!(java.to_string(), "26.4.1");
+
+        let bedrock = BedrockMinecraftVersion::from_protocol(2259);
+        assert_eq!(bedrock.protocol_version(), 2259);
+        assert_eq!(bedrock.to_string(), "1.26.70");
+        assert_eq!(
+            BedrockMinecraftVersion::from_protocol(2260),
+            BedrockMinecraftVersion::Unknown
+        );
+    }
 
     #[test]
     fn resolves_bedrock_26_60_protocol() {

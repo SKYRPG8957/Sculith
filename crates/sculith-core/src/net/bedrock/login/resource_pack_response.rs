@@ -314,6 +314,40 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn pack_stack_advertises_the_patch_for_each_native_protocol()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::net::bedrock::{play_input_session, split_raw_packet};
+        use sculith_protocol::{packet::Packet, serial::PacketRead};
+        use std::sync::atomic::Ordering::Relaxed;
+
+        let directory = tempfile::tempdir()?;
+        let (server, world, player, client) = play_input_session(&directory).await;
+        client.set_player(player);
+        let mut outgoing = client
+            .outgoing_packet_queue_recv
+            .lock()
+            .await
+            .take()
+            .ok_or("missing Bedrock queue")?;
+        for (protocol, version) in [(2259, "1.26.71"), (2225, "1.26.63")] {
+            client.protocol_version.store(protocol, Relaxed);
+            client.send_pack_stack(&server, None).await;
+            let frame = outgoing.try_recv()?;
+            let (id, payload) = split_raw_packet(&frame.data).ok_or("missing pack stack")?;
+            assert_eq!(i32::from(id), CResourcePackStackPacket::PACKET_ID);
+            let mut body = &payload[..];
+            let stack = CResourcePackStackPacket::read(&mut body)?;
+            assert_eq!(stack.base_game_version, version);
+            assert!(body.is_empty());
+        }
+        client.clear_player();
+        world.players.store(Arc::default());
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn pack_responses_cannot_restart_pack_exchange_after_spawn() {
         use crate::net::bedrock::play_input_session;
         use std::sync::atomic::Ordering::Relaxed;

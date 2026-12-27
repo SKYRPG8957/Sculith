@@ -72,8 +72,7 @@ impl PendingConnection {
                 profile_actions: None,
             };
 
-            let options =
-                self.version.load() == sculith_util::version::JavaMinecraftVersion::V_26_4;
+            let options = self.version.load().uses_26_4_layout();
             if !options && server.advanced_config.networking.java.compression.enabled {
                 self.enable_compression(server).await;
             }

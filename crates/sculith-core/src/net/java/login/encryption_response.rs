@@ -145,7 +145,7 @@ impl PendingConnection {
             sculith_protocol::codec::var_int::VarInt(compression.threshold as i32),
         ))
         .await;
-        if self.version.load() != JavaMinecraftVersion::V_26_4 {
+        if !self.version.load().uses_26_4_layout() {
             self.set_compression(&compression);
         }
     }
@@ -172,7 +172,7 @@ impl PendingConnection {
             return Some(PacketHandlerResult::Stop);
         }
 
-        let defer_compression = self.version.load() == JavaMinecraftVersion::V_26_4
+        let defer_compression = self.version.load().uses_26_4_layout()
             && server.advanced_config.networking.java.compression.enabled;
         if defer_compression {
             self.enable_compression(server).await;

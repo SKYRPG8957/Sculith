@@ -99,7 +99,8 @@ mod tests {
         assert!(registry.admits(CURRENT_MC_VERSION));
         assert!(registry.admits_protocol(777));
         assert!(registry.admits_protocol(778));
-        assert!(!registry.admits_protocol(779));
+        assert!(registry.admits_protocol(779));
+        assert!(!registry.admits_protocol(780));
         assert!(registry.admits_protocol(CURRENT_MC_VERSION.protocol_version() as u32));
     }
 
@@ -130,7 +131,8 @@ mod tests {
         assert!(registry.admits(CURRENT_MC_VERSION));
         assert!(registry.admits_protocol(777));
         assert!(registry.admits_protocol(778));
-        assert!(!registry.admits_protocol(779));
+        assert!(registry.admits_protocol(779));
+        assert!(!registry.admits_protocol(780));
     }
 
     #[test]

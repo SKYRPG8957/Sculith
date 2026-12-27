@@ -118,7 +118,8 @@ pub(crate) fn build() -> TokenStream {
     quote!(
         use sculith_util::version::JavaMinecraftVersion;
 
-        pub const CURRENT_MC_VERSION: JavaMinecraftVersion = #LATEST_VERSION;
+        // Protocol 779 reuses 778's packet IDs. Its serverbound rule entries changed.
+        pub const CURRENT_MC_VERSION: JavaMinecraftVersion = JavaMinecraftVersion::V_26_4_1;
         pub const LOWEST_SUPPORTED_MC_VERSION: JavaMinecraftVersion = #OLDEST_VERSION;
 
         #packet_id_struct
@@ -144,10 +145,7 @@ fn generate_struct() -> TokenStream {
             /// Converts the requested protocol version into the corresponding packet ID.
             #[must_use]
             pub const fn to_id(&self, version: JavaMinecraftVersion) -> i32 {
-                match version.native_codec() {
-                    JavaMinecraftVersion::V_26_4 => self.0,
-                    _ => self.1,
-                }
+                if version.uses_26_4_layout() { self.0 } else { self.1 }
             }
         }
 

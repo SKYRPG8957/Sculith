@@ -1,4 +1,6 @@
-use std::{collections::BTreeMap, fs};
+use std::fs;
+
+use indexmap::IndexMap;
 
 use heck::{ToPascalCase, ToSnakeCase};
 use proc_macro2::TokenStream;
@@ -15,9 +17,14 @@ enum RawGameRule {
 /// Generates the `TokenStream` for the `GameRule` enum, `GameRuleRegistry` struct, and their
 /// accessor methods with proper default values and integer bounds for each rule.
 pub fn build() -> TokenStream {
-    let game_rules: BTreeMap<String, RawGameRule> =
+    let mut game_rules: IndexMap<String, RawGameRule> =
         serde_json::from_str(&fs::read_to_string("../../assets/game_rules.json").unwrap())
             .expect("Failed to parse game_rules.json");
+
+    // Protocol 779 numbers rules in bootstrap order, including command_blocks_work
+    // before command_block_output. Keep the existing public enum and all() sorted.
+    let network_keys: Vec<_> = game_rules.keys().cloned().collect();
+    game_rules.sort_unstable_keys();
 
     let mut enum_variants = TokenStream::new();
     let mut enum_variants_list = TokenStream::new();
@@ -106,6 +113,9 @@ pub fn build() -> TokenStream {
         }
 
         impl GameRule {
+            /// Unprefixed vanilla paths in the Java 26.4.1 game rule registry.
+            pub const JAVA_NETWORK_KEYS: &'static [&'static str] = &[#(#network_keys),*];
+
             #[must_use]
             pub const fn all() -> &'static [Self] {
                 &[

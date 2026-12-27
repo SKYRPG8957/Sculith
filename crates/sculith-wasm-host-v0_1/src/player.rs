@@ -159,9 +159,9 @@ const fn to_wasm_java_version(
         JavaMinecraftVersion::V_26_2 => sculith::plugin::player::JavaMinecraftVersion::V262,
         JavaMinecraftVersion::V_26_3 => sculith::plugin::player::JavaMinecraftVersion::V263,
         // Published WIT enums are closed. Keep existing components loadable.
-        JavaMinecraftVersion::V_26_4 | JavaMinecraftVersion::Unknown => {
-            sculith::plugin::player::JavaMinecraftVersion::Unknown
-        }
+        JavaMinecraftVersion::V_26_4
+        | JavaMinecraftVersion::V_26_4_1
+        | JavaMinecraftVersion::Unknown => sculith::plugin::player::JavaMinecraftVersion::Unknown,
     }
 }
 
@@ -170,7 +170,9 @@ const fn to_wasm_bedrock_version(
 ) -> sculith::plugin::player::BedrockMinecraftVersion {
     match version {
         BedrockMinecraftVersion::V_1_21 => sculith::plugin::player::BedrockMinecraftVersion::V121,
-        BedrockMinecraftVersion::V_1_26_51 | BedrockMinecraftVersion::V_1_26_60 => {
+        BedrockMinecraftVersion::V_1_26_51
+        | BedrockMinecraftVersion::V_1_26_60
+        | BedrockMinecraftVersion::V_1_26_70 => {
             // The v0.1 ABI does not define this Bedrock version.
             sculith::plugin::player::BedrockMinecraftVersion::Unknown
         }

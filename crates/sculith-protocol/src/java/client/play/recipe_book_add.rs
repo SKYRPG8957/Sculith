@@ -540,7 +540,7 @@ impl<'a> CRecipeBookAdd<'a> {
         version: JavaMinecraftVersion,
         winter: &[bool; WINTER_COUNT],
     ) -> Result<(), WritingError> {
-        let winter = if version == JavaMinecraftVersion::V_26_4 {
+        let winter = if version.uses_26_4_layout() {
             winter
         } else {
             &[false; WINTER_COUNT]

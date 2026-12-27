@@ -7,7 +7,7 @@ impl crate::BlockStateId {
     #[must_use]
     pub const fn java_id(self, version: JavaMinecraftVersion) -> u16 {
         match version {
-            JavaMinecraftVersion::V_26_4 => {
+            JavaMinecraftVersion::V_26_4 | JavaMinecraftVersion::V_26_4_1 => {
                 // Server-only markers use their visual proxy in both Java registries.
                 let id = self.as_u16() as usize;
                 let local = if id < java_ids::BLOCK_STATE.len() {
@@ -27,7 +27,9 @@ impl crate::item::Item {
     #[must_use]
     pub const fn java_id(&self, version: JavaMinecraftVersion) -> u16 {
         match version {
-            JavaMinecraftVersion::V_26_4 => java_ids::ITEM[self.id as usize],
+            JavaMinecraftVersion::V_26_4 | JavaMinecraftVersion::V_26_4_1 => {
+                java_ids::ITEM[self.id as usize]
+            }
             _ => self.java_26_3_id(),
         }
     }
@@ -35,7 +37,9 @@ impl crate::item::Item {
     #[must_use]
     pub fn from_java_id(id: u16, version: JavaMinecraftVersion) -> Option<&'static Self> {
         let local = match version {
-            JavaMinecraftVersion::V_26_4 => *java_ids::ITEM_FROM_WIRE.get(usize::from(id))?,
+            JavaMinecraftVersion::V_26_4 | JavaMinecraftVersion::V_26_4_1 => {
+                *java_ids::ITEM_FROM_WIRE.get(usize::from(id))?
+            }
             _ => id,
         };
         let item = Self::from_id(local)?;
@@ -48,7 +52,7 @@ impl crate::data_component::DataComponent {
     #[must_use]
     pub const fn java_id(self, version: JavaMinecraftVersion) -> u8 {
         match version {
-            JavaMinecraftVersion::V_26_4 => {
+            JavaMinecraftVersion::V_26_4 | JavaMinecraftVersion::V_26_4_1 => {
                 java_ids::DATA_COMPONENT_TYPE[self.to_id() as usize] as u8
             }
             _ => self.to_id(),
@@ -57,7 +61,7 @@ impl crate::data_component::DataComponent {
 
     #[must_use]
     pub fn from_java_id(id: u8, version: JavaMinecraftVersion) -> Option<Self> {
-        let local = if version == JavaMinecraftVersion::V_26_4 {
+        let local = if version.uses_26_4_layout() {
             // 26.4 inserts dispense_behavior. Do not decode it as a different component.
             java_ids::DATA_COMPONENT_TYPE
                 .binary_search(&u16::from(id))
@@ -74,7 +78,7 @@ impl crate::data_component::DataComponent {
 pub fn entity_type(id: u16, version: JavaMinecraftVersion) -> u16 {
     use crate::entity_type::EntityType;
     match (version, id) {
-        (JavaMinecraftVersion::V_26_4, _) => java_ids::ENTITY_TYPE
+        (JavaMinecraftVersion::V_26_4 | JavaMinecraftVersion::V_26_4_1, _) => java_ids::ENTITY_TYPE
             .get(usize::from(id))
             .copied()
             .unwrap_or(id),
@@ -93,7 +97,9 @@ pub fn block(id: u16, version: JavaMinecraftVersion) -> u16 {
         _ => id,
     };
     match version {
-        JavaMinecraftVersion::V_26_4 => java_ids::BLOCK.get(usize::from(id)).copied().unwrap_or(id),
+        JavaMinecraftVersion::V_26_4 | JavaMinecraftVersion::V_26_4_1 => {
+            java_ids::BLOCK.get(usize::from(id)).copied().unwrap_or(id)
+        }
         _ => id,
     }
 }
@@ -101,7 +107,7 @@ pub fn block(id: u16, version: JavaMinecraftVersion) -> u16 {
 #[must_use]
 pub fn menu(id: i32, version: JavaMinecraftVersion) -> i32 {
     match version {
-        JavaMinecraftVersion::V_26_4 => java_ids::MENU
+        JavaMinecraftVersion::V_26_4 | JavaMinecraftVersion::V_26_4_1 => java_ids::MENU
             .get(id as usize)
             .map_or(id, |&value| i32::from(value)),
         _ => id,
@@ -111,7 +117,7 @@ pub fn menu(id: i32, version: JavaMinecraftVersion) -> i32 {
 #[must_use]
 pub fn particle(id: i32, version: JavaMinecraftVersion) -> i32 {
     match version {
-        JavaMinecraftVersion::V_26_4 => java_ids::PARTICLE_TYPE
+        JavaMinecraftVersion::V_26_4 | JavaMinecraftVersion::V_26_4_1 => java_ids::PARTICLE_TYPE
             .get(id as usize)
             .map_or(id, |&value| i32::from(value)),
         _ => id,
@@ -121,7 +127,7 @@ pub fn particle(id: i32, version: JavaMinecraftVersion) -> i32 {
 #[must_use]
 pub fn sound(id: u16, version: JavaMinecraftVersion) -> Option<u16> {
     match version {
-        JavaMinecraftVersion::V_26_4 => java_ids::SOUND_EVENT
+        JavaMinecraftVersion::V_26_4 | JavaMinecraftVersion::V_26_4_1 => java_ids::SOUND_EVENT
             .get(usize::from(id))
             .copied()
             .filter(|&wire| wire != u16::MAX),
@@ -136,7 +142,7 @@ pub fn tag_entry(key: crate::tag::RegistryKey, id: u16, version: JavaMinecraftVe
     if key == RegistryKey::Block {
         return block(id, version);
     }
-    if version != JavaMinecraftVersion::V_26_4 {
+    if !version.uses_26_4_layout() {
         return id;
     }
     let table: &[u16] = match key {
@@ -169,7 +175,11 @@ mod tests {
             );
             assert_ne!(hash, BlockState::to_be_network_id(proxy.default_state.id));
             assert_eq!(BlockState::legacy_bedrock_network_id(hash), hash);
-            for version in [JavaMinecraftVersion::V_26_3, JavaMinecraftVersion::V_26_4] {
+            for version in [
+                JavaMinecraftVersion::V_26_3,
+                JavaMinecraftVersion::V_26_4,
+                JavaMinecraftVersion::V_26_4_1,
+            ] {
                 assert_eq!(
                     state.java_id(version),
                     proxy.default_state.id.java_id(version)

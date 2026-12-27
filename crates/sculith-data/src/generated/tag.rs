@@ -31240,7 +31240,7 @@ pub const fn get_registry_key_tags(
     if !tag_category.is_valid_for_version(version) {
         return None;
     }
-    if !matches!(version, JavaMinecraftVersion::V_26_4) {
+    if !version.uses_26_4_layout() {
         match tag_category {
             RegistryKey::Block => return Some(&BLOCK_TAGS_26_3),
             RegistryKey::EntityType => return Some(&ENTITYTYPE_TAGS_26_3),

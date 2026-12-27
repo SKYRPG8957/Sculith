@@ -69,7 +69,7 @@ struct Table {
 /// Replace only unchanged vanilla entries. A data pack can override even a built-in ID.
 /// New client entries must follow custom entries or existing server IDs would shift.
 pub fn prepare(registries: &mut Vec<Registry>, version: JavaMinecraftVersion, known_core: bool) {
-    let current = version == JavaMinecraftVersion::V_26_4;
+    let current = version.uses_26_4_layout();
     for table in wire::TABLES {
         let existing = registries
             .iter()

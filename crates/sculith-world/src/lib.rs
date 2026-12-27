@@ -36,8 +36,10 @@ pub const CURRENT_MC_VERSION: &str = "26.3";
 pub const CURRENT_MC_DATA_VERSION: i32 = 5023;
 pub const BEDROCK_26_63_PROTOCOL: u32 = 2225;
 pub const BEDROCK_26_70_PROTOCOL: u32 = 2259;
-pub const CURRENT_BEDROCK_MC_VERSION: &str = "1.26.70";
-pub const CURRENT_BEDROCK_MC_PROTOCOL: u32 = BEDROCK_26_70_PROTOCOL;
+/// Bedrock 1.26.71 (BDS 1.26.71.1) still uses the 1.26.70 packet layout.
+pub const BEDROCK_26_71_PROTOCOL: u32 = BEDROCK_26_70_PROTOCOL;
+pub const CURRENT_BEDROCK_MC_VERSION: &str = "1.26.71";
+pub const CURRENT_BEDROCK_MC_PROTOCOL: u32 = BEDROCK_26_71_PROTOCOL;
 
 #[must_use]
 pub const fn is_native_bedrock_protocol(protocol: u32) -> bool {

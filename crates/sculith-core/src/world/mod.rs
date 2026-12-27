@@ -6471,7 +6471,7 @@ impl World {
         if recipients
             .iter()
             .any(|player| match player.client.as_ref() {
-                ClientPlatform::Java(client) => client.version.load() != CURRENT_MC_VERSION,
+                ClientPlatform::Java(client) => !client.version.load().uses_26_4_layout(),
                 ClientPlatform::Bedrock(client) => !client.is_current_protocol(),
             })
         {

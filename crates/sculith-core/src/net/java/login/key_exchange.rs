@@ -83,6 +83,7 @@ impl Exchange {
     fn complete(
         self,
         name: &str,
+        negotiated: JavaMinecraftVersion,
         response: &SKeyExchange,
     ) -> Result<(String, StreamKeys), Unspecified> {
         let Self { private, request } = self;
@@ -101,7 +102,7 @@ impl Exchange {
         .concat();
         let salt = hkdf::Salt::new(hkdf::HKDF_SHA256, &salt);
         let key = agreement::agree_ephemeral(private, &peer, |secret| salt.extract(secret))?;
-        let version = JavaMinecraftVersion::V_26_4.protocol_version();
+        let version = negotiated.protocol_version();
         // A is the server, B is the client. Only the two stream labels include the protocol.
         let peers = format!("a={SERVER_ID};b={name}");
         let verify = expand::<32>(&key, &format!("verify;{peers}"))?;
@@ -169,7 +170,9 @@ impl PendingConnection {
                 .await;
             return Some(PacketHandlerResult::Stop);
         };
-        let Ok((server_hash, keys)) = exchange.complete(&profile.name, response) else {
+        let Ok((server_hash, keys)) =
+            exchange.complete(&profile.name, self.version.load(), response)
+        else {
             self.kick(TextComponent::text("Could not verify key exchange"))
                 .await;
             return Some(PacketHandlerResult::Stop);

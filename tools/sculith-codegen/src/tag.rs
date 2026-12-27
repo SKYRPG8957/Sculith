@@ -539,7 +539,7 @@ pub(crate) fn build() -> TokenStream {
             if !tag_category.is_valid_for_version(version) {
                 return None;
             }
-            if !matches!(version, JavaMinecraftVersion::V_26_4) {
+            if !version.uses_26_4_layout() {
                 match tag_category {
                     #(#legacy_match_arms,)*
                     _ => {}

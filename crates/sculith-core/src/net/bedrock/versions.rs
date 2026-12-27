@@ -86,7 +86,13 @@ mod tests {
     #[test]
     fn admits_current_bedrock_protocol() {
         let registry = BedrockVersions::new();
-        assert!(registry.admits_protocol(CURRENT_BEDROCK_MC_PROTOCOL));
+        assert_eq!(CURRENT_BEDROCK_MC_PROTOCOL, 2259);
+        assert!(registry.admits(BedrockMinecraftVersion::from_protocol(
+            CURRENT_BEDROCK_MC_PROTOCOL,
+        )));
+        assert!(registry.admits_protocol(sculith_world::BEDROCK_26_70_PROTOCOL));
+        assert!(registry.admits_protocol(sculith_world::BEDROCK_26_71_PROTOCOL));
+        assert!(registry.admits_protocol(2225));
         assert!(registry.admits(BedrockMinecraftVersion::V_1_26_60));
     }
 

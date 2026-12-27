@@ -117,14 +117,14 @@ pub(crate) struct JavaByVersion<T> {
 impl<T> JavaByVersion<T> {
     pub const fn get(&self, version: JavaMinecraftVersion) -> &T {
         match version.native_codec() {
-            JavaMinecraftVersion::V_26_4 => &self.current,
+            JavaMinecraftVersion::V_26_4 | JavaMinecraftVersion::V_26_4_1 => &self.current,
             _ => &self.previous,
         }
     }
 
     pub const fn get_mut(&mut self, version: JavaMinecraftVersion) -> &mut T {
         match version.native_codec() {
-            JavaMinecraftVersion::V_26_4 => &mut self.current,
+            JavaMinecraftVersion::V_26_4 | JavaMinecraftVersion::V_26_4_1 => &mut self.current,
             _ => &mut self.previous,
         }
     }

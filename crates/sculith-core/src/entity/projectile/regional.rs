@@ -82,7 +82,7 @@ impl ThrownItemEntity {
                 // Legacy Java viewers need their ordinary velocity translation.
                 if world.players.load().iter().any(|player| {
                     matches!(player.client.as_ref(), ClientPlatform::Java(client)
-                        if client.version.load() != CURRENT_MC_VERSION)
+                        if !client.version.load().uses_26_4_layout())
                         && player
                             .watched_section
                             .load()
@@ -167,7 +167,7 @@ impl ThrownItemEntity {
         let mut encoded = None;
         for player in world.players.load().iter() {
             if let ClientPlatform::Java(client) = player.client.as_ref()
-                && client.version.load() == CURRENT_MC_VERSION
+                && client.version.load().uses_26_4_layout()
                 && player
                     .watched_section
                     .load()

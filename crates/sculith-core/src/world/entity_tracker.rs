@@ -912,7 +912,7 @@ impl TrackedEntity {
         }
     }
 
-    fn absolute_move(&self, entity: &Entity) -> CEntityPositionSync {
+    fn absolute_move(&self, entity: &Entity) -> impl ClientPacket + Sync + use<> {
         CEntityPositionSync::new(
             VarInt(self.entity_id),
             entity.pos.load(),
@@ -921,6 +921,7 @@ impl TrackedEntity {
             entity.pitch.load(),
             entity.on_ground.load(Relaxed),
         )
+        .with_head_yaw(entity.head_yaw.load())
     }
 
     fn bedrock_move_packet(
@@ -1510,7 +1511,7 @@ impl TrackedEntity {
                 continue;
             }
             let queued = match player.client.as_ref() {
-                ClientPlatform::Java(client) if client.version.load() == CURRENT_MC_VERSION => {
+                ClientPlatform::Java(client) if client.version.load().uses_26_4_layout() => {
                     let packets = mob.map_or_else(
                         || {
                             java.get_or_insert_with(|| {
@@ -2149,7 +2150,7 @@ impl TrackedEntity {
             match player.client.as_ref() {
                 ClientPlatform::Java(client) if send_java => {
                     java.viewers += 1;
-                    if !in_range || client.version.load() != CURRENT_MC_VERSION {
+                    if !in_range || !client.version.load().uses_26_4_layout() {
                         continue;
                     }
                     let Some(_chunk) = try_ready_regional_viewer(player, world, chunk) else {
@@ -2239,7 +2240,7 @@ impl TrackedEntity {
                 return true;
             }
             let queued = match player.client.as_ref() {
-                ClientPlatform::Java(client) if client.version.load() == CURRENT_MC_VERSION => {
+                ClientPlatform::Java(client) if client.version.load().uses_26_4_layout() => {
                     let data = java.get_or_insert_with(|| {
                         JavaClient::serialize_packet_for_version(
                             &CRemoveEntities::new(&ids),
@@ -3608,7 +3609,7 @@ impl EntityTracker {
         if recipients
             .clone()
             .any(|player| match player.client.as_ref() {
-                ClientPlatform::Java(client) => client.version.load() != CURRENT_MC_VERSION,
+                ClientPlatform::Java(client) => !client.version.load().uses_26_4_layout(),
                 ClientPlatform::Bedrock(client) => !client.is_current_protocol(),
             })
         {
@@ -3751,7 +3752,7 @@ impl EntityTracker {
                 return false;
             };
             match viewer.client.as_ref() {
-                ClientPlatform::Java(client) if client.version.load() == CURRENT_MC_VERSION => {
+                ClientPlatform::Java(client) if client.version.load().uses_26_4_layout() => {
                     let Some(packets) = java_packet
                         .get_or_insert_with(|| {
                             let movement = JavaClient::serialize_packet_for_version(
@@ -3917,6 +3918,39 @@ impl EntityTracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn absolute_pose_keeps_the_tracked_mobs_unchanged_head()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use sculith_protocol::packet::MultiVersionJavaPacket;
+        use sculith_protocol::ser::NetworkReadExt;
+
+        let directory = tempfile::tempdir()?;
+        let world = crate::entity::ai::test_support::world(&directory);
+        let actor = crate::entity::r#type::from_type(
+            &EntityType::COW,
+            Vector3::new(2.0, 64.0, 1.0),
+            &world,
+            Uuid::new_v4(),
+        );
+        let entity = actor.get_entity();
+        let tracked = EntityTracker::new_tracked_entity(&actor);
+        entity.head_yaw.store(90.0);
+        entity.last_sent_head_yaw.store(pack_degrees(90.0), Relaxed);
+        entity.yaw.store(-30.0);
+        let pose = tracked.absolute_move(entity);
+        entity.head_yaw.store(0.0);
+        for version in [JavaMinecraftVersion::V_26_4, JavaMinecraftVersion::V_26_4_1] {
+            let wire = pose.serialize_packet(&version)?;
+            let mut bytes = wire.as_ref();
+            assert_eq!(bytes.get_var_int()?.0, CEntityPositionSync::to_id(version));
+            assert_eq!(bytes.get_var_int()?.0, entity.entity_id);
+            assert_eq!(bytes.len(), 1 + 24 + 12 + 1);
+            assert_eq!(&bytes[33..37], &90.0f32.to_be_bytes());
+        }
+        world.level.shutdown().await;
+        Ok(())
+    }
 
     #[test]
     fn separated_views_keep_outgoing_viewers_in_roster_order() {
@@ -5312,6 +5346,65 @@ mod tests {
         assert!(Arc::ptr_eq(&tracked.entity, &actor));
         assert!(recipients.is_empty());
         world.level.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn regional_mobs_share_pairing_and_motion_across_java_patch_versions()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use JavaMinecraftVersion::{V_26_3, V_26_4, V_26_4_1};
+        use std::num::NonZeroU8;
+
+        let folder = tempfile::tempdir()?;
+        let (_server, world, [_, java], bedrock) =
+            crate::net::bedrock::mixed_block_session(&folder).await;
+        let client = java.client.java().ok_or("missing Java viewer")?;
+        let chunk = Vector2::new(0, 0);
+        java.watched_section.store(Cylindrical::new(
+            chunk,
+            NonZeroU8::new(4).ok_or("invalid radius")?,
+        ));
+        mark_viewer_terrain_sent(&java, chunk);
+        for (version, shared) in [(V_26_4, true), (V_26_4_1, true), (V_26_3, false)] {
+            client.version.store(version);
+            let actor = crate::entity::r#type::from_type(
+                &EntityType::COW,
+                Vector3::new(10.5, 100.0, 10.5),
+                &world,
+                Uuid::new_v4(),
+            );
+            let spawn = RestoredMobSpawn::prepare(&actor).ok_or("missing restored mob")?;
+            let mut recipients = FxHashMap::default();
+            let before = client.pending_bytes.load(Relaxed);
+            world.entity_tracker.try_publish_restored_mob(
+                &world,
+                &actor,
+                chunk,
+                &spawn,
+                &mut recipients,
+            );
+            let tracked = &spawn.tracked;
+            assert_eq!(tracked.is_seen_by(&java.gameprofile.id), shared);
+            assert_eq!(recipients.contains_key(&client.id), shared);
+            assert_eq!(client.pending_bytes.load(Relaxed) > before, shared);
+
+            // The 26.3 fallback must still pair the viewer using its own registry.
+            if !shared {
+                tracked.update_player(&java, &world);
+                assert!(tracked.is_seen_by(&java.gameprofile.id));
+            }
+            recipients.clear();
+            let base = actor.get_entity();
+            base.set_pos(Vector3::new(11.0, 100.0, 10.5));
+            let before = client.pending_bytes.load(Relaxed);
+            tracked.try_publish_actor_move(&world, base, &mut recipients);
+            assert_eq!(recipients.contains_key(&client.id), shared);
+            assert_eq!(client.pending_bytes.load(Relaxed) > before, shared);
+        }
+        world.players.store(Arc::default());
+        client.close();
+        bedrock.close().await;
+        world.level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]
