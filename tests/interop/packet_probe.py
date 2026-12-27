@@ -37,11 +37,11 @@ def connections(java_port, native_port, root, probe):
     client.socket = socket.create_connection(("127.0.0.1", java_port), timeout=10)
     client.compression = None
     try:
-        client.send(0, varint(777) + string("127.0.0.1") + struct.pack(">H", java_port) + varint(1))
+        client.send(0, varint(779) + string("127.0.0.1") + struct.pack(">H", java_port) + varint(1))
         client.send(0)
         id_, fields = client.receive()
         assert id_ == PACKETS["clientbound"]["status"]["status_response"]
-        assert json.loads(fields.text())["version"]["protocol"] == 777
+        assert json.loads(fields.text())["version"]["protocol"] == 779
         client.send(1, b"EVENT123")
         id_, fields = client.receive()
         assert id_ == PACKETS["clientbound"]["status"]["pong_response"] and fields.rest() == b"EVENT123"

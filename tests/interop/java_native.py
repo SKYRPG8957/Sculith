@@ -1,11 +1,11 @@
-"""Exercise both native Java codecs via one offline loopback test world."""
+"""Exercise all native Java codecs via one offline loopback test world."""
 import argparse
 import json
 from pathlib import Path
 import struct
 import tempfile
 
-from java_profiles import PROFILES
+from java_profiles import PROFILES, VERSIONS
 from prepare_flat import command, running, wait
 from teleport_chunks import confirm_position
 from shared_resources import (
@@ -15,7 +15,7 @@ from shared_resources import (
 
 
 def check_commands(fields):
-    """Parse 778's tree independently so a missing parser byte fails the probe."""
+    """Parse the 26.4 tree independently so a missing parser byte fails the probe."""
     count = fields.vi()
     assert 0 < count <= 65535
     parsers = set()
@@ -70,8 +70,9 @@ class NativeJava(Java):
     def __init__(self, port, protocol, known):
         self.name = f"Native{protocol}{int(known)}"
         super().__init__(port, self.name, protocol=protocol)
-        self.current = protocol == 778
-        self.version = "26.4" if self.current else "26.3"
+        self.protocol = protocol
+        self.current = protocol in (778, 779)
+        self.version = VERSIONS[protocol]
         self.profile = PROFILES[protocol]
         self.known = known
 
@@ -161,7 +162,7 @@ class NativeJava(Java):
             if ping is None and all(cb[name] in seen for name in (
                 "login", "player_position", "commands", "level_chunk_with_light"
             )):
-                ping = struct.pack(">q", 778 if self.current else 777)
+                ping = struct.pack(">q", self.protocol)
                 self.send(sb["ping_request"], ping)
         raise AssertionError(("missing play packets", seen))
 
@@ -203,6 +204,20 @@ def check_effects(process, clients):
         print(f"PASS Java {client.version} player effects {own}")
 
 
+def check_rules(process, log, client):
+    offset = log.stat().st_size
+    command(process, f"op {client.name}")
+    wait(process, log, f"Made {client.name} a server operator", offset)
+    # The registration order of these two rules differs from alphabetical order.
+    for index, rule in ((5, "command_blocks_work"), (6, "command_block_output")):
+        for value in ("false", "true"):
+            offset = log.stat().st_size
+            client.send(client.profile["serverbound"]["play"]["set_game_rule"],
+                        varint(1) + varint(index) + string(value))
+            wait(process, log, f"{client.name} set gamerule {rule} to {value}", offset)
+    print(f"PASS Java {client.version} game rule registry IDs")
+
+
 def setup(root, port, extra):
     settings = {
         ("", "allow_nether"): "false", ("", "allow_end"): "false",
@@ -234,23 +249,26 @@ def main():
         with running(args.server, root, log) as process:
             try:
                 for known in (True, False):
-                    for protocol in (777, 778):
+                    for protocol in PROFILES:
                         client = NativeJava(port, protocol, known)
                         clients.append(client)
                         client.configure()
                         client.join(peers={peer.entity for peer in clients[:-1]})
                         print(f"PASS Java {client.version} known_core={known} registry, tags, commands, chunk")
                 # Close and rejoin each identity without a login retry or a file-save delay.
+                joined = len(clients)
                 for prior in tuple(clients):
                     offset = log.stat().st_size
                     prior.socket.close()
                     wait(process, log, f"{prior.name} left the game", offset)
-                    client = NativeJava(port, 778 if prior.current else 777, prior.known)
+                    client = NativeJava(port, prior.protocol, prior.known)
                     clients.append(client)
                     client.configure()
                     client.join()
                     print(f"PASS Java {client.version} known_core={client.known} reconnect and pong")
-                check_effects(process, clients[4:])
+                reconnected = clients[joined:]
+                check_effects(process, reconnected)
+                check_rules(process, log, next(c for c in reconnected if c.protocol == 779))
             finally:
                 for client in clients:
                     client.socket.close()

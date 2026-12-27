@@ -184,7 +184,8 @@ class MixedSeriesTests(unittest.TestCase):
         record = {
             "checks": {}, "server_content": "12 entities, 40 items, 0 modules", "rpg_loaded": False,
             "server_sha256": "a", "client_sha256": "b", "world_preparation": "flat copy",
-            "bedrock_protocol": 2259, "java": {"protocol": 777, "viewers": [{"protocol": 777}] * 25}, "players": 75,
+            "bedrock_protocol": 2259, "bedrock_game_version": "1.26.71",
+            "java": {"protocol": 779, "viewers": [{"protocol": 779}] * 25}, "players": 75,
             "shared_players": 100, "duration_s": 60, "hold_seconds": 0, "pigs_requested": 0,
             "view_chunks": 16, "simulation_chunks": 4, "arrow_wave": {
                 "seed_count": 1024, "child_count": 1024, "live_arrow_count": 2048,
@@ -194,7 +195,14 @@ class MixedSeriesTests(unittest.TestCase):
         hashes = {"server": "a", "client": "b"}
         with patch("mixed_series.load_trial", return_value=(record, {})):
             self.assertIs(validate(None, "base", False, hashes)[0], record)
-            for versions in [(778,), (777, 778), (778, 777)]:
+            for version in ("1.26.70", "1.26.63", None):
+                with patch.dict(record, bedrock_game_version=version), self.assertRaisesRegex(ValueError, "Bedrock"):
+                    validate(None, "base", False, hashes)
+            with patch.dict(record):
+                del record["bedrock_game_version"]
+                with self.assertRaisesRegex(ValueError, "Bedrock"):
+                    validate(None, "base", False, hashes)
+            for versions in [(777,), (778,), (779,), (777, 778), (778, 777), (777, 778, 779)]:
                 viewers = [{"protocol": versions[i % len(versions)]} for i in range(25)]
                 declared = versions[0] if len(versions) == 1 else list(versions)
                 with patch.dict(record["java"], protocol=declared, viewers=viewers):

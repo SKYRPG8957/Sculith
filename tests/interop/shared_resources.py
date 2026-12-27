@@ -114,7 +114,7 @@ class Java:
         self.socket = socket.create_connection(("127.0.0.1", port), timeout=10)
         self.socket.settimeout(40)
         self.compression = None
-        assert protocol in (777, 778)
+        assert protocol in (777, 778, 779)
         threshold = None
         self.send(0, varint(protocol) + string("127.0.0.1") + struct.pack(">H", port) + varint(2))
         self.send(0, string(name) + uuid.UUID(int=0).bytes)
@@ -124,7 +124,7 @@ class Java:
                 threshold = data.vi()
                 if protocol == 777:
                     self.compression = threshold
-            elif id_ == 6 and protocol == 778:
+            elif id_ == 6 and protocol in (778, 779):
                 assert data.rest() == b"\x02" and threshold is not None
                 self.send(5)
                 self.compression = threshold

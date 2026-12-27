@@ -70,7 +70,7 @@ def run_once(cmd, path, *, env=None):
                 process.wait()
 
 
-def validate(path, kind, hold, hashes, protocols=(777,)):
+def validate(path, kind, hold, hashes, protocols=(779,)):
     record, phases = load_trial(path)
     wave = record["arrow_wave"]
     checks = record["checks"]
@@ -89,8 +89,9 @@ def validate(path, kind, hold, hashes, protocols=(777,)):
     viewers = [row["protocol"] for row in java["viewers"]]
     if java["protocol"] != declared or viewers != [protocols[i % len(protocols)] for i in range(25)]:
         raise ValueError("Java client versions do not match the requested workload")
-    if (record["bedrock_protocol"] != 2259
-            or record["world_preparation"] != "flat copy"
+    if record["bedrock_protocol"] != 2259 or record.get("bedrock_game_version") != "1.26.71":
+        raise ValueError("expected a Bedrock 1.26.71 login on protocol 2259")
+    if (record["world_preparation"] != "flat copy"
             or record["server_sha256"] != hashes["server"] or record["client_sha256"] != hashes["client"]
             or record["players"] != 75 or record["shared_players"] != 100
             or record["duration_s"] != (112 if hold else 60) or record["hold_seconds"] != (60 if hold else 0)
@@ -189,6 +190,7 @@ def result_row(name, record, phase, metrics):
         "name": name, "phase": phase, "profile": record["ticks_sha256"],
         "players": metrics["players"], "ticks": metrics["completed_ticks"],
         "protocols": [record["bedrock_protocol"], record["java"]["protocol"]],
+        "bedrock_game_version": record.get("bedrock_game_version"),
         "content": record["server_content"].split(" [", 1)[0],
         "seconds": metrics["duration_seconds"], "span_ns": metrics["completion_span_ns"],
         "tps": metrics["completion_tps"], "p95_ms": metrics["worst_100_p95_ms"],
@@ -228,7 +230,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("server", "world", "client", "rpg", "output"):
         parser.add_argument("--" + key, required=True, type=Path)
-    parser.add_argument("--java-protocol", type=int, nargs="+", choices=(777, 778), default=[777],
+    parser.add_argument("--java-protocol", type=int, nargs="+", choices=(777, 778, 779), default=[779],
                         help="Java play protocols in viewer order, alternating if both are given")
     parser.add_argument("--rounds", type=int, default=6, help="wave runs per profile")
     parser.add_argument("--holds", type=int, default=3, help="additional 60-second holds per profile")
@@ -254,7 +256,7 @@ def main():
     append_summary(
         "## Shared world · 75 Bedrock + 25 Java",
         "",
-        f"Bedrock 2259 and Java {', '.join(map(str, args.java_protocol))}. "
+        f"Bedrock 1.26.71 (2259) and Java {', '.join(map(str, args.java_protocol))}. "
         "A command block adds 1,024 arrows to 1,024 already in the world. "
         "Hold measures 60 seconds with both groups present in the same run.",
         "",

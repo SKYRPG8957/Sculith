@@ -132,7 +132,7 @@ def exercise(root, server, probe, protocol):
         command(service, "defaultgamemode survival")
         command(service, "gamerule minecraft:random_tick_speed 0")
         observers = []
-        for java, z in ((777, 8.5), (778, 10.5)):
+        for java, z in ((777, 8.5), (778, 10.5), (779, 9.5)):
             client = NativeJava(port, java, known=False)
             stack.callback(client.socket.close)
             client.configure()
@@ -181,7 +181,7 @@ def exercise(root, server, probe, protocol):
                 view.confirm(ids, 3)
         finally:
             print(wire.read_text(errors="replace")[-2400:], flush=True)
-    print(f"FARM_SHARED_PASS bedrock={protocol} java=777,778 actors={ids} cane=1->3->3")
+    print(f"FARM_SHARED_PASS bedrock={protocol} java=777,778,779 actors={ids} cane=1->3->3")
 
 
 def main():

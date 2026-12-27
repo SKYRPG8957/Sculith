@@ -225,7 +225,7 @@ parser.add_argument("--rpg", type=Path, help="RPG Wasm plugin. Omit for a run wi
 parser.add_argument("--full-pack", action="store_true", help="install all Sculith Vanilla modules")
 parser.add_argument("--players", type=int, default=100, help="Bedrock clients")
 parser.add_argument("--java-players", type=int, default=0, help="additional Java viewers in the same arena")
-parser.add_argument("--java-protocol", type=int, nargs="+", choices=(777, 778), default=[777],
+parser.add_argument("--java-protocol", type=int, nargs="+", choices=(777, 778, 779), default=[779],
                     help="distribute Java viewers across these protocols in order")
 parser.add_argument("--hold-seconds", type=int, default=0, help="keep both groups of arrows alive for a timed window")
 parser.add_argument("--play", type=int, default=60)

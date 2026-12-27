@@ -159,7 +159,7 @@ def check(args, root, external, exact, mode):
             assert not key.exists() and not (root / "source").exists()
         else:
             assert key.stat().st_size == 32
-        digests = {check_java(port, p, mode, png, exact, external, args.export) for p in (777, 778)}
+        digests = {check_java(port, p, mode, png, exact, external, args.export) for p in (777, 778, 779)}
         assert len(digests) == 1
         if mode in ("local", "standalone"):
             saved = key.read_bytes() if key.exists() else None
@@ -170,7 +170,7 @@ def check(args, root, external, exact, mode):
                 command(process, "reload resourcepack")
                 wait(process, log, f"{label} resource pack {message}", offset)
                 expected = exact if replacement == b"invalid" else replacement
-                digest = check_java(port, 778, mode, png, expected, external, None)
+                digest = check_java(port, 779, mode, png, expected, external, None)
                 assert (digest in digests) == (replacement == b"invalid")
             assert (key.read_bytes() if key.exists() else None) == saved
             print("PASS reload rejected broken Java archive and published the valid replacement")
@@ -185,9 +185,9 @@ def check(args, root, external, exact, mode):
             command(process, "reload resourcepack")
             wait(process, log, "Shared resource pack reloaded", offset)
             updated = {check_java(port, p, "layers", png, exact, external, args.export_layers)
-                       for p in (777, 778)}
+                       for p in (777, 778, 779)}
             assert len(updated) == 1 and updated.isdisjoint(digests)
-            print("PASS player layers in script order after reload on both Java versions")
+            print("PASS player layers in script order after reload on all native Java versions")
 
 
 def dedicated(description):

@@ -6,7 +6,9 @@ It connects through NetherNet; it does not verify Windows GDK rendering.
 
 ## Bedrock versions
 
-Build from this folder for protocol 2225. The nested Go workspace pins gophertunnel v1.64.0 for 2259 and keeps the same movement probe for both clients.
+The probes log in as Bedrock 1.26.71 on protocol 2259 and 1.26.63 on protocol 2225.
+Build both clients from this folder. The nested Go workspace pins gophertunnel
+v1.64.0 for 2259. Rebuild older binaries to record the login version in burst reports.
 
 ```sh
 go build -o /tmp/travel-2225 ./cmd/burst
@@ -375,7 +377,7 @@ The series verifies all 25 viewer versions before accepting a measurement.
 
 The six wave rounds cover all permutations of base, full and base with the
 RPG plugin. Three further rounds hold 2,048 arrows for 60 seconds. Every
-run has 75 Bedrock players on 2259 and 25 Java players (777 by default), view distance
+run has 75 Bedrock 1.26.71 players (2259) and 25 Java players (779 by default), view distance
 16 and simulation distance 4. Each server exits before the next starts.
 A nonzero exit status preserves the failed trials. Code 1 means a run was
 invalid. Code 2 means all runs were valid and at least one missed a timing
@@ -445,15 +447,24 @@ positions that did not match an input. Neither metric measures rendered FPS.
 To repeat the comparison on a Linux host, run the following from the repository
 root with a fresh output path. The two servers run one at a time, in alternating
 order. Each uses its flat generator, view distance 16, simulation distance 6
-and an offline NetherNet listener on loopback. All 100 players use protocol
-2225. Tick and CPU metrics use the middle 60 seconds of the 66-second walk.
+and an offline NetherNet listener on loopback. The default run uses 100 Bedrock
+1.26.71 clients on protocol 2259. Tick and CPU metrics use the middle 60 seconds
+of the 66-second walk.
 Peer delay, receipt intervals and corrections cover the full walk. Only
 `CorrectPlayerMovePrediction` packets count as corrections.
 
 ```sh
 python3 tests/interop/movement_compare.py --server target/release/sculith \
-  --client /tmp/travel-2225 --output /tmp/sculith-comparison --rounds 3 --host-metrics
+  --client /tmp/travel-2259 --output /tmp/sculith-comparison --rounds 3 --host-metrics
 ```
+
+For a separate 1.26.63 comparison, pass `--bedrock-protocol 2225 --client /tmp/travel-2225`
+with a fresh output directory. Live comparisons check the protocol and
+`bedrock_game_version` on both servers. For older files that lack a login version,
+`movement_compare.client_metrics(data, protocol=2225, archived=True)` keeps the
+version unknown. Supply the actual protocol and player count for that file.
+The shared-world series accepts only 1.26.71. Use `mixed_report.py` to inspect
+archived shared-world measurements.
 
 For smaller servers, set `--players 25` or `--players 50`. Use a new output directory
 for each size. The same delivery and timing checks apply to every player.
@@ -475,10 +486,12 @@ It lists up to eight affected viewers and eight missing positions per viewer.
 The counts before play and the first publisher change follow packet reads on
 the test client. A later receipt still counts towards full coverage.
 
-The driver builds [Dragonfly](https://github.com/df-mc/dragonfly/tree/0f9a3a5736267db60bf46e92d408f81be1de9a64)
-at the version in `go.mod`. A temporary copy records times inside
-[the Overworld tick](https://github.com/df-mc/dragonfly/blob/0f9a3a5736267db60bf46e92d408f81be1de9a64/server/world/tick.go).
-The upstream [MIT license](https://github.com/df-mc/dragonfly/blob/0f9a3a5736267db60bf46e92d408f81be1de9a64/LICENSE)
+The driver verifies the Dragonfly module and go.mod checksums for
+[2259](https://github.com/df-mc/dragonfly/tree/0c07324ab0b81a36fd4db54c55d3ed72ebc403cb) or
+[2225](https://github.com/df-mc/dragonfly/tree/0f9a3a5736267db60bf46e92d408f81be1de9a64) before building.
+A temporary copy records times inside
+[the Overworld tick](https://github.com/df-mc/dragonfly/blob/0c07324ab0b81a36fd4db54c55d3ed72ebc403cb/server/world/tick.go).
+The upstream [MIT license](https://github.com/df-mc/dragonfly/blob/0c07324ab0b81a36fd4db54c55d3ed72ebc403cb/LICENSE)
 is copied alongside the comparison binary. Sculith uses its own tick profiler.
 The two engines divide network and simulation work differently. Compare the
 tick completion rate together with movement delivery, input rate and maximum

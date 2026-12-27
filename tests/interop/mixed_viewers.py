@@ -1,4 +1,4 @@
-"""Loopback Java 26.3 and 26.4 viewers for the Bedrock burst driver's shared-world checks."""
+"""Loopback Java 26.3 through 26.4.1 viewers for the Bedrock burst driver's shared-world checks."""
 
 import hashlib
 import json
@@ -152,7 +152,7 @@ class JavaViewer(Java):
 class JavaCohort:
     """Join before the Bedrock login burst. Start movement at the common PLAY marker."""
 
-    def __init__(self, port, count, arena, wave, seconds, protocols=(777,)):
+    def __init__(self, port, count, arena, wave, seconds, protocols=(779,)):
         if not protocols or len(protocols) > count or len(set(protocols)) != len(protocols):
             raise ValueError("each requested Java version must have a distinct viewer")
         self.protocols = protocols

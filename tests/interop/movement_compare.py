@@ -1,8 +1,8 @@
-"""Compare Bedrock movement on Sculith and the Dragonfly version pinned by the Go probes."""
+"""Compare Sculith with a pinned Dragonfly build for the selected Bedrock protocol."""
 
 import argparse
 from contextlib import suppress
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import hashlib
 import json
 import math
@@ -20,10 +20,28 @@ from host_metrics import process_counters
 from shared_resources import free_port, stop_server, write_engine_settings
 from world_ticks import WorldTick, measure, read_world, timing_breakdown
 
-ROOT = Path(__file__).resolve().parent
+DEFAULT_PROTOCOL = 2259
 DURATION = 60
 EDGE = 3
 TRIAL_ERRORS = (ValueError, OSError, KeyError, RuntimeError, subprocess.TimeoutExpired)
+
+
+@dataclass(frozen=True)
+class Reference:
+    game_version: str
+    module: str
+    checksum: str
+    mod_checksum: str
+
+
+REFERENCES = {
+    2259: Reference("1.26.71", "v0.11.7-0.20261223100116-0c07324ab0b8",
+                    "h1:pFerG5banKBeH287tkrKCo55/zFeCvRY/4/W1iHMIzo=",
+                    "h1:MrEKmlB9r8i9lRdLLpFVMPEzM4TaMhUJzyHmunXeoc4="),
+    2225: Reference("1.26.63", "v0.11.7-0.20261107232451-0f9a3a573626",
+                    "h1:NmfKs/j7nJUqOr7W2zIo8jWRaBDeS8aTHMFkH2lcInM=",
+                    "h1:3ex6YyzvR5KhrtRnA5a3rIKMaLSaEQldR0S3D+6lXxs="),
+}
 
 
 def instrument(original):
@@ -46,22 +64,36 @@ def instrument(original):
 	if tryAdvanceDay {''')
 
 
-def dragonfly(output):
-    # Go forbids overlays inside the module cache. Instrument a temporary copy.
+def reference_module(root, protocol):
+    # Pin the server separately from the probes, whose shared registry still targets 2225.
+    ref = REFERENCES[protocol]
+    name = "github.com/df-mc/dragonfly"
+    (root / "go.mod").write_text(f"module sculith.local/reference\n\ngo 1.27.4\n\nrequire {name} {ref.module}\n")
+    (root / "go.sum").write_text(
+        f"{name} {ref.module} {ref.checksum}\n{name} {ref.module}/go.mod {ref.mod_checksum}\n"
+    )
     dependency = json.loads(subprocess.check_output(
-        ["go", "mod", "download", "-json", "github.com/df-mc/dragonfly"], cwd=ROOT / "bedrock",
+        ["go", "mod", "download", "-json", name], cwd=root, env=dict(os.environ, GOWORK="off"),
     ))
-    module = Path(dependency["Dir"])
+    actual = tuple(dependency[key] for key in ("Path", "Version", "Sum", "GoModSum"))
+    if actual != (name, ref.module, ref.checksum, ref.mod_checksum):
+        raise ValueError(f"unexpected Dragonfly source for Bedrock {protocol}")
+    return Path(dependency["Dir"])
+
+
+def dragonfly(output, protocol):
+    # Go forbids overlays inside the module cache. Instrument a temporary copy.
     target = output / "dragonfly"
-    shutil.copyfile(module / "LICENSE", output / "DRAGONFLY-LICENSE.txt")
     with tempfile.TemporaryDirectory(prefix="sculith-dragonfly-build-") as folder:
+        module = reference_module(Path(folder), protocol)
+        shutil.copyfile(module / "LICENSE", output / "DRAGONFLY-LICENSE.txt")
         tree = Path(folder) / "source"
         shutil.copytree(module, tree, copy_function=shutil.copyfile)
         tick = tree / "server/world/tick.go"
         tick.write_text(instrument(tick.read_text(encoding="utf-8")), encoding="utf-8")
         subprocess.run(["go", "build", "-mod=readonly", "-o", target, "."], cwd=tree,
                        check=True, env=dict(os.environ, GOWORK="off"))
-    print("MOVEMENT_REFERENCE", dependency["Version"], dependency["Sum"], flush=True)
+    print("MOVEMENT_REFERENCE", REFERENCES[protocol].module, REFERENCES[protocol].checksum, flush=True)
     return target
 
 
@@ -121,13 +153,18 @@ def profile(kind, log, path):
     return read_world(path, worlds.pop())
 
 
-def client_failures(data, players):
+def client_failures(data, players, protocol=DEFAULT_PROTOCOL, *, archived=False):
     """Keep the original first failure for scoring and all available reasons for diagnostics."""
     for key in ("players", "spawned", "survived", "clients_granted_radius_16",
                 "viewers_with_matched_peer", "known_peer_before_actor_spawn"):
         if data[key] != players:
             yield f"incomplete {key}: {data[key]}"
-    if (data["bedrock_protocol"] != 2225 or not data["movement_only"] or data["client_errors"]
+    if protocol not in REFERENCES or data["bedrock_protocol"] != protocol:
+        yield f"unexpected Bedrock protocol {data['bedrock_protocol']}, requested {protocol}"
+    elif not archived or "bedrock_game_version" in data:
+        if data.get("bedrock_game_version") != REFERENCES[protocol].game_version:
+            yield f"unexpected Bedrock {protocol} login version {data.get('bedrock_game_version')!r}"
+    if (not data["movement_only"] or data["client_errors"]
             or data["duration_s"] != DURATION + 2 * EDGE or data["join_interval_ms"] != 100):
         yield "unexpected movement workload or client errors"
     coverage = data["initial_terrain_coverage"]
@@ -146,9 +183,9 @@ def client_failures(data, players):
             yield "invalid peer motion sample"
 
 
-def client_metrics(data, players=100):
-    """Reject incomplete comparisons even if average input and chunk counts look good."""
-    failure = next(client_failures(data, players), None)
+def client_metrics(data, players=100, protocol=DEFAULT_PROTOCOL, *, archived=False):
+    """Live trials require a login version. Older files may omit it only in explicit offline analysis."""
+    failure = next(client_failures(data, players, protocol, archived=archived), None)
     if failure is not None:
         raise ValueError(failure)
     coverage = data["initial_terrain_coverage"]
@@ -156,6 +193,8 @@ def client_metrics(data, players=100):
     arrivals = data["intervals_between_received_peer_changes_ms"]
     return {
         "players": players,
+        "bedrock_protocol": data["bedrock_protocol"],
+        "bedrock_game_version": data.get("bedrock_game_version"),
         "min_peer_updates": data["minimum_peer_motion_changes"],
         "input_percent": data["minimum_input_rate_percent"],
         "matched_percent": data["minimum_matched_peer_inputs_percent"],
@@ -181,6 +220,8 @@ def tick_metrics(records, start, players):
 def compare_pair(sculith, dragonfly):
     # At the cap, a sub-tick difference in the end timestamp is not a win.
     # Keep the absolute 20 TPS and 50 ms requirements separate from margins.
+    if any(sculith.get(key) != dragonfly.get(key) for key in ("bedrock_protocol", "bedrock_game_version")):
+        raise ValueError("different Bedrock clients in one pair")
     if sculith["players"] != dragonfly["players"]:
         raise ValueError("different player counts in one pair")
     fields = ("worst_100_p95_ms", "peer_input_p95_ms", "receipt_interval_p95_ms")
@@ -262,7 +303,7 @@ def host_windows(samples, start):
             for role, points in samples.items()}
 
 
-def invalid_diagnostic(name, players, reason, output, samples):
+def invalid_diagnostic(name, players, reason, output, samples, protocol):
     # A partial probe may leave either file missing. Never substitute the full process lifetime.
     try:
         start = measurement_start(output.with_suffix(".client.log"))
@@ -270,7 +311,7 @@ def invalid_diagnostic(name, players, reason, output, samples):
         start = None
     failures = []
     try:
-        failures.extend(client_failures(json.loads(output.read_bytes()), players))
+        failures.extend(client_failures(json.loads(output.read_bytes()), players, protocol))
     except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
         failures.append(f"client metrics unavailable: {exc}")
     diagnostic = {"name": name, "players": players, "reason": str(reason), "client_failures": failures,
@@ -278,20 +319,20 @@ def invalid_diagnostic(name, players, reason, output, samples):
     print("MOVEMENT_DIAGNOSTIC", json.dumps(diagnostic, separators=(",", ":")), flush=True)
 
 
-def run(kind, binary, client, directory, name, players=100, host_metrics=False):
+def run(kind, binary, client, directory, name, players=100, host_metrics=False, protocol=DEFAULT_PROTOCOL):
     samples = {"server": [], "client": []} if host_metrics else None
     output = directory / f"{name}.json"
     try:
-        return run_trial(kind, binary, client, name, players, output, samples)
+        return run_trial(kind, binary, client, name, players, output, samples, protocol)
     except TRIAL_ERRORS as exc:
         if samples is not None:
             # Even a broken diagnostic stream must not replace the trial's original error.
             with suppress(*TRIAL_ERRORS, ArithmeticError, TypeError, IndexError):
-                invalid_diagnostic(name, players, exc, output, samples)
+                invalid_diagnostic(name, players, exc, output, samples, protocol)
         raise
 
 
-def run_trial(kind, binary, client, name, players, output, samples):
+def run_trial(kind, binary, client, name, players, output, samples, protocol):
     log = output.with_suffix(".server.log")
     ticks = output.with_suffix(".ticks.tsv")
     trace = output.with_suffix(".client.log")
@@ -330,7 +371,7 @@ def run_trial(kind, binary, client, name, players, output, samples):
     print("MOVEMENT_CLIENTS", name, data["spawned"], data["survived"], data["clients_granted_radius_16"], flush=True)
     if status.returncode:
         raise ValueError(f"movement client exit {status.returncode}")
-    metrics = client_metrics(data, players)
+    metrics = client_metrics(data, players, protocol)
     start = measurement_start(trace)
     records = profile(kind, log, ticks)
     row = tick_metrics(records, start, players)
@@ -345,7 +386,9 @@ def run_trial(kind, binary, client, name, players, output, samples):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server", type=Path, required=True)
-    parser.add_argument("--client", type=Path, required=True, help="cmd/burst for Bedrock 2225")
+    parser.add_argument("--client", type=Path, required=True, help="cmd/burst for the selected protocol")
+    parser.add_argument("--bedrock-protocol", type=int, choices=tuple(REFERENCES), default=DEFAULT_PROTOCOL,
+                        help="Bedrock client and Dragonfly reference (default: 2259)")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--rounds", type=int, default=3)
     parser.add_argument("--players", type=int, choices=(25, 50, 100), default=100)
@@ -363,7 +406,8 @@ def main():
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
     client = args.client.resolve(strict=True)
-    servers = {"sculith": args.server.resolve(strict=True), "dragonfly": dragonfly(output)}
+    protocol = args.bedrock_protocol
+    servers = {"sculith": args.server.resolve(strict=True), "dragonfly": dragonfly(output, protocol)}
     for name, path in dict(servers, client=client).items():
         with path.open("rb") as file:
             print("MOVEMENT_SHA256", name, hashlib.file_digest(file, "sha256").hexdigest(), flush=True)
@@ -371,7 +415,8 @@ def main():
     append_summary(
         "## Bedrock movement · Sculith and Dragonfly",
         "",
-        f"{args.players} protocol 2225 clients. Tick targets are 20 TPS and worst rolling 100-tick P95 ≤ 50 ms. "
+        f"{args.players} protocol {protocol} clients ({REFERENCES[protocol].game_version}). "
+        "Tick targets are 20 TPS and worst rolling 100-tick P95 ≤ 50 ms. "
         "Peer delay measures input to packet receipt. The client does not render frames.",
         "",
         "Tick and CPU metrics use the middle 60 seconds. Packet metrics use all 66 seconds. "
@@ -386,7 +431,8 @@ def main():
         for kind in (list(servers) if n % 2 == 0 else reversed(servers)):
             name = f"{n + 1:02d}-{kind}"
             try:
-                results[kind] = run(kind, servers[kind], client, output, name, args.players, args.host_metrics)
+                results[kind] = run(kind, servers[kind], client, output, name, args.players,
+                                    args.host_metrics, protocol)
                 row = results[kind]
                 append_summary(f"| {name} | {'Pass' if row['passed'] else 'Fail'} | "
                                f"{row['completion_tps']:.6f} | {row['worst_100_p95_ms']:.6f} | "

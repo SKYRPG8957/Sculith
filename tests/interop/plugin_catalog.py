@@ -116,7 +116,7 @@ def witness_rename(process, witness, target):
 
 def java_check(process, root, stack, port, args):
     actor = CatalogJava(stack, port, args.protocol)
-    member = CatalogJava(stack, port, 777 if args.protocol == 778 else 778)
+    member = CatalogJava(stack, port, 777 if args.protocol == 779 else 779)
     actor.expect(EMPTY, member)
     actor.role(process, True)
     actor.expect(EMPTY, member, seconds=25)
@@ -188,7 +188,7 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("server", type=Path)
     cli.add_argument("wasm", type=Path, help="release component from tests/interop/plugin")
-    cli.add_argument("--protocol", type=int, choices=(777, 778), default=778, help="Java actor or witness")
+    cli.add_argument("--protocol", type=int, choices=(777, 778, 779), default=779, help="Java actor or witness")
     cli.add_argument("--bedrock", type=Path, help="prebuilt cmd/catalog client, otherwise test Java only")
     cli.add_argument("--bedrock-protocol", type=int, choices=(2225, 2259))
     cli.add_argument("--check-idle", action="store_true", help="observe both Bedrock sessions beyond the idle limit")

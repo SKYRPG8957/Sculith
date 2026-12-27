@@ -13,12 +13,10 @@ on:
       java_clients:
         description: Java protocols for the 25 viewers in each mixed run
         type: choice
-        default: '777 778'
+        default: '779'
         options:
-          - '777'
-          - '778'
-          - '777 778'
-          - '778 777'
+          - '779'
+          - '777 778 779'
 
 permissions:
   contents: read
@@ -66,9 +64,9 @@ jobs:
       - name: Test Bedrock movement and arrow receipts on both protocols
         working-directory: tests/interop/bedrock
         run: |
-          go test -mod=readonly . ./cmd/burst ./cmd/catalog
+          go test -mod=readonly . ./cmd/burst ./cmd/catalog ./internal/loginprofile
           cd protocol-2259
-          go test -mod=readonly .. ../cmd/burst ../cmd/catalog
+          go test -mod=readonly .. ../cmd/burst ../cmd/catalog ../internal/loginprofile
       - name: Check Bedrock hostname joins through a forwarded UDP port
         timeout-minutes: 5
         run: |
@@ -92,7 +90,7 @@ jobs:
           go build -mod=readonly -o "$RUNNER_TEMP/bedrock-burst" ../cmd/burst
           cd "$GITHUB_WORKSPACE"
           python3 tests/interop/bedrock_burst.py --server target/debug/sculith \
-            --empty-flat --client "$RUNNER_TEMP/bedrock-burst" --players 2 --java-players 2 --java-protocol 777 778 \
+            --empty-flat --client "$RUNNER_TEMP/bedrock-burst" --players 2 --java-players 3 --java-protocol 777 778 779 \
             --play 16 --arrow-wave 256 --output "$RUNNER_TEMP/mixed.json" || {
             for log in "$RUNNER_TEMP"/mixed.*.log; do
               echo "${log##*/}"
@@ -107,12 +105,13 @@ jobs:
           from mixed_report import load_trial
           from mixed_series import result_row
           record, results = load_trial(Path(sys.argv[1]))
-          assert record["players"] == 2 and record["shared_players"] == 4
-          assert sorted(v["protocol"] for v in record["java"]["viewers"]) == [777, 778]
+          assert record["bedrock_protocol"] == 2259 and record.get("bedrock_game_version") == "1.26.71"
+          assert record["players"] == 2 and record["shared_players"] == 5
+          assert sorted(v["protocol"] for v in record["java"]["viewers"]) == [777, 778, 779]
           assert record["arrow_wave"]["live_arrow_count"] == 512
           row = result_row("smoke", record, "play", results["play"])
           assert row["arrow_ids"] == 256 and row["java_min_inputs"] >= 304
-          print("Shared world, Bedrock and both Java protocols verified", results["play"])
+          print("Shared world, Bedrock and all native Java protocols verified", results["play"])
           PY
       - run: python3 tests/interop/content_pack.py target/debug/sculith
       - run: python3 tests/interop/listener_startup.py target/debug/sculith
@@ -134,6 +133,15 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - name: Verify the test clients against the official Minecraft releases
+        timeout-minutes: 2
+        run: |
+          for attempt in 1 2 3; do
+            rc=0
+            python3 tests/interop/check_latest.py --timeout 12 || rc=$?
+            if [ "$rc" -eq 0 ]; then break; fi
+            if [ "$rc" -ne 2 ] || [ "$attempt" -eq 3 ]; then exit "$rc"; fi
+          done
       - uses: dtolnay/rust-toolchain@1.100.0
         with:
           targets: wasm32-wasip2
@@ -163,7 +171,7 @@ jobs:
             examples/sculith-rpg/target/wasm32-wasip2/release/sculith_rpg.wasm \
             examples/bedrock-intro/plugin/target/wasm32-wasip2/release/sculith_intro.wasm \
             tests/interop/plugin/target/wasm32-wasip2/release/sculith_wasm_audio_probe.wasm
-      - name: Build both Bedrock probes and the 2259 load client
+      - name: Build Bedrock login and travel probes for protocols 2259 and 2225
         working-directory: tests/interop/bedrock
         run: |
           go build -mod=readonly -o "$RUNNER_TEMP/probe-2225" .
@@ -171,7 +179,7 @@ jobs:
           go build -mod=readonly -o "$RUNNER_TEMP/catalog-2225" ./cmd/catalog
           cd protocol-2259
           go build -mod=readonly -o "$RUNNER_TEMP/probe-2259" ..
-          go build -mod=readonly -o "$RUNNER_TEMP/bedrock-burst" ../cmd/burst
+          go build -mod=readonly -o "$RUNNER_TEMP/travel-2259" ../cmd/burst
           go build -mod=readonly -o "$RUNNER_TEMP/catalog-2259" ../cmd/catalog
       - name: Create one stopped world for all runs
         id: fixture
@@ -180,7 +188,7 @@ jobs:
             tail -n 40 "$RUNNER_TEMP/flat/prepare.log"
             exit 1
           }
-      - name: Join with both native Java versions and negotiate registry data
+      - name: Join with all native Java versions and negotiate registry data
         timeout-minutes: 4
         run: python3 tests/interop/java_native.py target/release/sculith
       - name: Verify Bedrock encryption, Java pack selection and live reload
@@ -191,13 +199,13 @@ jobs:
       - name: Run six waves and three sustained loads per profile
         timeout-minutes: 90
         env:
-          JAVA_CLIENTS: ${{ inputs.java_clients || '777 778' }}
+          JAVA_CLIENTS: ${{ inputs.java_clients || '779' }}
         run: |
           read -ra protocols <<< "$JAVA_CLIENTS"
           nproc
           lscpu | grep -E 'Model name|Thread|Socket|Core'
           python3 tests/interop/mixed_series.py --server target/release/sculith \
-            --world "$RUNNER_TEMP/flat/world" --client "$RUNNER_TEMP/bedrock-burst" \
+            --world "$RUNNER_TEMP/flat/world" --client "$RUNNER_TEMP/travel-2259" \
             --rpg examples/sculith-rpg/target/wasm32-wasip2/release/sculith_rpg.wasm \
             --output "$RUNNER_TEMP/mixed-series" --rounds 6 --holds 3 --profile --java-protocol "${protocols[@]}"
       - name: Check native world saves, reconnection and the shared resource pack
@@ -213,23 +221,23 @@ jobs:
           python3 tests/interop/native_world.py "$server" "$native" || failure=1
           python3 tests/interop/player_links.py "$server" || failure=1
           python3 tests/interop/plugin_policy.py "$server" "$wasm" || failure=1
-          for version in 777 778; do
+          for version in 779 778 777; do
             python3 tests/interop/plugin_catalog.py "$server" "$wasm" --protocol "$version" || failure=1
           done
           TOKIO_WORKER_THREADS=1 python3 tests/interop/plugin_catalog.py "$server" "$wasm" \
             --protocol 777 --bedrock "$RUNNER_TEMP/catalog-2225" --bedrock-protocol 2225 --check-idle || failure=1
           TOKIO_WORKER_THREADS=1 python3 tests/interop/plugin_catalog.py "$server" "$wasm" \
-            --protocol 778 --bedrock "$RUNNER_TEMP/catalog-2259" --bedrock-protocol 2259 --check-idle || failure=1
+            --protocol 779 --bedrock "$RUNNER_TEMP/catalog-2259" --bedrock-protocol 2259 --check-idle || failure=1
           python3 tests/interop/world_guard.py "$server" || failure=1
           python3 tests/interop/winter_views.py "$server" \
             "$RUNNER_TEMP/probe-2225" "$RUNNER_TEMP/probe-2259" || failure=1
           for protocol in 2225 2259; do
             probe="$RUNNER_TEMP/probe-$protocol"
-            for versions in "777 778" "778 777"; do
-              read -r first second <<< "$versions"
-              echo "Bedrock $protocol and Java $first -> $second -> $first"
+            for versions in "777 778 779" "779 778 777"; do
+              read -ra versions_to_test <<< "$versions"
+              echo "Bedrock $protocol and Java $versions"
               python3 tests/interop/player_reconnect.py "$server" "$native" "$probe" \
-                --bedrock-protocol "$protocol" --java-protocol "$first" "$second" --restarts 2 --world-respawn \
+                --bedrock-protocol "$protocol" --java-protocol "${versions_to_test[@]}" --restarts 2 --world-respawn \
                 --revision "$GITHUB_SHA" --world "$world" --sha256 "$(sha256sum "$server" | cut -d ' ' -f1)" \
                 --connections-sha256 "$(sha256sum "$native" | cut -d ' ' -f1)" || failure=1
             done
@@ -257,7 +265,7 @@ jobs:
         timeout-minutes: 35
         run: |
           failure=0
-          for client in travel-2225 bedrock-burst; do
+          for client in travel-2259 travel-2225; do
             echo "Flight using $client"
             python3 tests/interop/paired_travel.py target/release/sculith "$RUNNER_TEMP/$client" \
               --world "$RUNNER_TEMP/flat/world" || failure=1
@@ -289,12 +297,13 @@ jobs:
           done
           exit "$failure"
 
-      - name: Compare 100 Bedrock players moving on Sculith and Dragonfly
+      - name: Compare 100 Bedrock 1.26.71 players moving on Sculith and Dragonfly
         if: ${{ !cancelled() && steps.fixture.outcome == 'success' }}
         timeout-minutes: 23
         run: |
           python3 tests/interop/movement_compare.py --server target/release/sculith \
-            --client "$RUNNER_TEMP/travel-2225" --output "$RUNNER_TEMP/movement" --rounds 3 --host-metrics
+            --client "$RUNNER_TEMP/travel-2259" --bedrock-protocol 2259 \
+            --output "$RUNNER_TEMP/movement" --rounds 3 --host-metrics
 
   windows:
     if: >-

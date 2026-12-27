@@ -11,15 +11,17 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
+import movement_compare
 from host_metrics import process_counters
 from movement_compare import (DURATION, EDGE, WorldTick, client_metrics, compare_pair, host_window,
                               main, run, run_client, sample_process, series_result, tick_metrics)
 from world_ticks import TICK, measure
 
 
-def run_data(players=100):
+def run_data(players=100, protocol=2259):
     return {
-        "bedrock_protocol": 2225, "movement_only": True, "client_errors": {},
+        "bedrock_protocol": protocol, "bedrock_game_version": {2259: "1.26.71", 2225: "1.26.63"}[protocol],
+        "movement_only": True, "client_errors": {},
         "players": players, "spawned": players, "survived": players, "clients_granted_radius_16": players,
         "viewers_with_matched_peer": players, "known_peer_before_actor_spawn": players,
         "duration_s": DURATION + 2 * EDGE, "join_interval_ms": 100, "server_corrections": 0,
@@ -44,7 +46,8 @@ class MovementComparison(TestCase):
             args = ["movement_compare", "--server", str(binary), "--client", str(binary),
                     "--output", str(root / "out")]
 
-            def run(kind, _binary, _client, _output, name, players, host_metrics):
+            def run(kind, _binary, _client, _output, name, players, host_metrics, protocol):
+                self.assertEqual(protocol, 2259)
                 self.assertEqual((players, host_metrics), (100, False))
                 return dict(name=name, completion_tps=20.0, tps_passed=True, p95_passed=True,
                             passed=True, worst_100_p95_ms=12 if kind == "sculith" else 4,
@@ -57,12 +60,68 @@ class MovementComparison(TestCase):
                   patch("movement_compare.run", side_effect=run)):
                 main()
             report = summary.read_text()
-            self.assertIn("100 protocol 2225 clients", report)
+            self.assertIn("100 protocol 2259 clients (1.26.71)", report)
             self.assertEqual(report.count("| Pass |"), 6)
             self.assertIn("Repeatable Sculith lead **No**", report)
             self.assertIn("Body P95 (ms)", report)
             self.assertIn("CorrectPlayerMovePrediction", report)
             self.assertIn("03-dragonfly", report)
+
+    def test_each_movement_profile_requires_its_actual_login(self):
+        for protocol, wrong in [(2259, "1.26.70"), (2225, "1.26.60")]:
+            with self.subTest(protocol=protocol):
+                data = run_data(protocol=protocol)
+                row = client_metrics(data, protocol=protocol)
+                self.assertEqual(row["bedrock_game_version"], data["bedrock_game_version"])
+                for version in (wrong, "", None):
+                    with self.assertRaisesRegex(ValueError, "login"):
+                        client_metrics(dict(data, bedrock_game_version=version), protocol=protocol)
+                del data["bedrock_game_version"]
+                with self.assertRaisesRegex(ValueError, "login"):
+                    client_metrics(data, protocol=protocol)
+                archived = client_metrics(data, protocol=protocol, archived=True)
+                self.assertIsNone(archived["bedrock_game_version"])
+                with self.assertRaisesRegex(ValueError, "incomplete survived"):
+                    client_metrics(dict(data, survived=99), protocol=protocol, archived=True)
+        with self.assertRaisesRegex(ValueError, "protocol"):
+            client_metrics(run_data(protocol=2225))
+        with self.assertRaisesRegex(ValueError, "protocol"):
+            client_metrics(run_data(), protocol=2225)
+
+    def test_legacy_cli_selects_legacy_server_and_checks_legacy_clients(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            binary = root / "binary"
+            binary.write_bytes(b"test")
+            args = ["movement_compare", "--server", str(binary), "--client", str(binary),
+                    "--output", str(root / "out"), "--bedrock-protocol", "2225", "--rounds", "1"]
+            with (patch("sys.argv", args), redirect_stdout(io.StringIO()), patch("movement_compare.append_summary"),
+                  patch("movement_compare.dragonfly", return_value=binary) as reference,
+                  patch("movement_compare.run", side_effect=ValueError("mock")) as trials,
+                  self.assertRaisesRegex(SystemExit, "incomplete comparisons")):
+                main()
+            reference.assert_called_once_with(root / "out", 2225)
+            self.assertEqual([call.args[-1] for call in trials.call_args_list], [2225, 2225])
+
+    def test_dragonfly_module_is_pinned_per_protocol(self):
+        for protocol, revision in [(2259, "0c07324ab0b8"), (2225, "0f9a3a573626")]:
+            with self.subTest(protocol=protocol), TemporaryDirectory() as folder:
+                root = Path(folder)
+                ref = movement_compare.REFERENCES[protocol]
+                self.assertTrue(ref.module.endswith("-" + revision))
+                module = {"Path": "github.com/df-mc/dragonfly", "Version": ref.module,
+                          "Sum": ref.checksum, "GoModSum": ref.mod_checksum, "Dir": folder}
+                with patch("movement_compare.subprocess.check_output", return_value=json.dumps(module)) as go:
+                    self.assertEqual(movement_compare.reference_module(root, protocol), root)
+                    self.assertEqual(go.call_args.kwargs["env"]["GOWORK"], "off")
+                    self.assertEqual(go.call_args.kwargs["cwd"], root)
+                    self.assertIn(ref.module, (root / "go.mod").read_text())
+                    self.assertIn(ref.checksum, (root / "go.sum").read_text())
+                for field in ("Path", "Version", "Sum", "GoModSum"):
+                    wrong = dict(module, **{field: "mismatch"})
+                    with (patch("movement_compare.subprocess.check_output", return_value=json.dumps(wrong)),
+                          self.assertRaisesRegex(ValueError, "Dragonfly")):
+                        movement_compare.reference_module(root, protocol)
 
     def test_small_runs_require_every_viewer_and_full_radius(self):
         for players in (25, 50):
@@ -80,7 +139,7 @@ class MovementComparison(TestCase):
                     client_metrics(data, players)
 
     def test_rejects_unsupported_sizes_and_smaller_lead_gate(self):
-        for flags in (["--players", "24"], ["--players", "101"], ["--players", "50", "--require-lead"]):
+        for flags in (["--bedrock-protocol", "2258"], ["--players", "24"], ["--players", "101"], ["--players", "50", "--require-lead"]):
             args = ["movement_compare", "--server", ".", "--client", ".", "--output", ".", *flags]
             with (patch("sys.argv", args), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as err):
                 main()
@@ -253,6 +312,8 @@ class MovementComparison(TestCase):
                        p95_passed=True, worst_100_p95_ms=6)
         reference = dict(current, name="dragonfly", worst_100_p95_ms=7,
                          peer_input_p95_ms=42, receipt_interval_p95_ms=56)
+        with self.assertRaisesRegex(ValueError, "Bedrock"):
+            compare_pair(current, dict(reference, bedrock_protocol=2225, bedrock_game_version="1.26.63"))
         win = compare_pair(current, reference)
         slower = dict(current, worst_100_p95_ms=8)
         self.assertEqual(compare_pair(slower, reference),

@@ -1,4 +1,4 @@
-"""Exercise the same-UUID logout guard through Java 26.3/26.4 and Bedrock 2225 or 2259.
+"""Exercise the same-UUID logout guard through Java 26.3/26.4/26.4.1 and Bedrock 2225 or 2259.
 
 Build the server and plugin in one `cargo build --locked -p sculith
 -p sculith-interop-connections` invocation, using the release profile for both
@@ -75,7 +75,7 @@ def wait_for(check, label, timeout=8):
 
 
 class JavaPlayer(PickJava):
-    def __init__(self, port, name, protocol=777):
+    def __init__(self, port, name, protocol=779):
         try:
             super().__init__(port, name, protocol=protocol)
             self.socket.settimeout(4)
@@ -144,7 +144,7 @@ class JavaPlayer(PickJava):
 
 
 class BedrockPlayer:
-    def __init__(self, probe, port, log, protocol=2225):
+    def __init__(self, probe, port, log, protocol=2259):
         self.log = log
         with log.open("w") as output:
             self.child = subprocess.Popen([probe, f"http://127.0.0.1:{port}", "--reconnect"],
@@ -401,9 +401,9 @@ def main():
     parser.add_argument("server", type=Path)
     parser.add_argument("connections_plugin", type=Path, help="native fixture built alongside the server")
     parser.add_argument("bedrock_probe", type=Path, help="Go executable from tests/interop/bedrock")
-    parser.add_argument("--java-protocol", type=int, choices=tuple(PROFILES), nargs="+", default=[777],
+    parser.add_argument("--java-protocol", type=int, choices=tuple(PROFILES), nargs="+", default=[779],
                         help="cycle the same Java profile through these versions across restarts")
-    parser.add_argument("--bedrock-protocol", type=int, choices=(2225, 2259), default=2225)
+    parser.add_argument("--bedrock-protocol", type=int, choices=(2225, 2259), default=2259)
     parser.add_argument("--restarts", type=int, choices=(0, 1, 2), default=0)
     parser.add_argument("--world-respawn", action="store_true", help="verify commands and saved spawns after restart")
     parser.add_argument("--revision", required=True)
