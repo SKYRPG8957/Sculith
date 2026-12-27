@@ -56,13 +56,21 @@ cargo build --locked --release --target wasm32-wasip2 --manifest-path examples/s
 
 ## 네이티브 플러그인 업데이트
 
-지도 저장, 지도 제작대, 몹, 블록 엔티티와 프로토콜 버전에 쓰는 자료형이 바뀌어 네이티브 ABI가 75로 올랐습니다. ABI 74 이하의 Rust 플러그인은 새 서버와 같은 커밋과 Rust 도구 체인으로 다시 빌드하세요. 서버를 종료한 뒤 서버와 플러그인을 함께 교체하세요. Wasm 플러그인은 그대로 쓸 수 있습니다.
+조합 결과, 지도 저장, 지도 제작대, 몹, 블록 엔티티와 프로토콜 버전에 쓰는 자료형이 바뀌어 네이티브 ABI가 76으로 올랐습니다. ABI 75 이하의 Rust 플러그인은 새 서버와 같은 커밋과 Rust 도구 체인으로 다시 빌드하세요. 서버를 종료한 뒤 서버와 플러그인을 함께 교체하세요. Wasm 플러그인은 그대로 쓸 수 있습니다.
+
+Rust 플러그인에서 조합 결과를 만들 때 기존 구조체 리터럴을 `OwnedRecipeResult::new(item_id, count)`로 바꾸세요. 이름이나 아이템 구성 요소까지 유지하려면 아이템 스택을 먼저 설정하고 `OwnedRecipeResult::from(&stack)`으로 등록하세요. 등록 뒤 원본을 바꿔도 이미 등록한 결과는 유지됩니다.
 
 Bedrock 1.26.70과 1.26.71은 프로토콜 2259를 공유하므로 Rust에서는 둘 다 `V_1_26_70`으로 식별됩니다. Wasm v0.2에서는 기존 버전 열거형에 없는 클라이언트를 구분할 때 `get-protocol-version`으로 번호를 확인하세요.
 
 이전 Windows 실행 파일은 업데이트할 때 이 안내를 표시하지 않을 수 있습니다. 서버의 [`PLUGIN_API_VERSION`](../crates/sculith-core/src/plugin/mod.rs)과 플러그인의 `SCULITH_API_VERSION`이 다르면 로더가 실행을 거부합니다. 숫자만 바꾸면 메모리 레이아웃이 달라 서버가 종료될 수 있습니다.
 
 ABI 69부터 `BonemealArgs`에 행동 주체인 `player`가 들어갑니다. 디스펜서나 자연 성장에는 플레이어가 없습니다. 직접 `BlockBehaviour`를 구현했다면 `perform_bonemeal`에서 뼛가루를 소비할 때만 `true`를 반환하세요. 보호된 칸이나 취소된 작업은 `false`입니다. 이 변경은 Wasm 플러그인에 영향을 주지 않습니다.
+
+### 패킷과 효과음
+
+Wasm의 Java `send_packet`은 받는 플레이어의 버전으로 패킷 번호와 내용을 인코딩합니다. 원시 바이트를 직접 보내는 `send_raw_packet`은 플러그인에서 접속 버전에 맞게 구성해야 합니다.
+
+효과음 이름은 `entity.experience_orb.pickup`처럼 단어 안의 밑줄을 그대로 씁니다. 공통 리소스팩의 소리 매핑이 [기본 매핑](../crates/sculith-core/src/resource_pack/sounds.rs)보다 우선합니다. Bedrock에 대응하는 기본음이 없으면 팩에 직접 연결하세요. Bedrock은 소리 중지 패킷에서 카테고리를 구분하지 못하므로 특정 소리를 멈추려면 이름을 지정하세요.
 
 ### 명령 등록과 해제
 

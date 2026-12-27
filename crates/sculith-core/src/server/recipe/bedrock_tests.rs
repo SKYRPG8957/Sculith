@@ -160,3 +160,57 @@ fn untagged_bedrock_stacks_prefer_the_native_counterpart() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn plugin_book_sends_the_named_result_and_lore_for_both_bedrock_protocols() -> io::Result<()> {
+    use sculith_data::{item::Item, item_stack::ItemStack, recipes::RecipeCategoryTypes};
+    use sculith_protocol::codec::recipe::{
+        DynamicRecipe, OwnedCraftingRecipe, OwnedRecipeIngredient, OwnedRecipeResult,
+    };
+    use sculith_util::text::TextComponent;
+
+    let manager = RecipeManager::new();
+    let mut output = ItemStack::new(2, &Item::DIAMOND);
+    output.set_custom_name("Festival token".into());
+    output.set_lore(vec![TextComponent::text("Round seven")]);
+    let result = OwnedRecipeResult::from(&output);
+    output.remove_custom_name();
+    let key = "festival:token";
+    manager.add_recipe(DynamicRecipe::Crafting(OwnedCraftingRecipe::Shaped {
+        recipe_id: Some(key.into()),
+        category: RecipeCategoryTypes::Misc,
+        group: None,
+        show_notification: true,
+        key: vec![(
+            'S',
+            OwnedRecipeIngredient::Simple("minecraft:nether_star".into()),
+        )],
+        pattern: vec!["S".into()],
+        result,
+    }));
+    for legacy in [false, true] {
+        let book = decode(&manager, legacy)?;
+        let mut entries = book.shaped.iter().filter(|r| r.recipe_id == key);
+        let recipe = entries
+            .next()
+            .ok_or_else(|| io::Error::other("missing entry"))?;
+        assert!(entries.next().is_none());
+        assert_eq!(recipe.output.len(), 1);
+        let descriptor = &recipe.output[0];
+        assert_eq!(descriptor.stack_size, 2);
+        let display = descriptor
+            .nbt_data
+            .root_tag
+            .get_compound("display")
+            .ok_or_else(|| io::Error::other("missing display data"))?;
+        assert_eq!(display.get_string("Name"), Some("Festival token"));
+        let lore = display
+            .get_list("Lore")
+            .ok_or_else(|| io::Error::other("missing lore"))?;
+        assert_eq!(
+            lore,
+            [sculith_nbt::tag::NbtTag::String("Round seven".into())]
+        );
+    }
+    Ok(())
+}

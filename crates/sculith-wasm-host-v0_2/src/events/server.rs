@@ -64,13 +64,13 @@ impl ToFromWasmEvent for PacketReceivedEvent {
             .expect("failed to add player resource");
 
         let packet = match self.player.client.as_ref() {
-            // Typed view is 26.3
-            // for older clients only valid after the multiversion plugin ran.
-            ClientPlatform::Java(_) => generated_packets::deserialize_java_serverbound_packet(
+            // Native sessions keep their negotiated layout. Translation plugins
+            // normalize older clients to 26.3 before the typed view is read.
+            ClientPlatform::Java(client) => generated_packets::deserialize_java_serverbound_packet(
                 ProtoConnectionState::Play,
                 self.packet_id,
                 &self.payload,
-                sculith_data::packet::CURRENT_MC_VERSION,
+                client.version.load().native_codec(),
             )
             .map_or(ServerboundPacket::Unknown, ServerboundPacket::Java),
             ClientPlatform::Bedrock(client) => read_bedrock_received(

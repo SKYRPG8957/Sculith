@@ -42,7 +42,7 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Bump this whenever the public plugin API or any shared type layout changes in a way
 /// that makes old binary plugins incompatible.
-pub const PLUGIN_API_VERSION: u32 = 75;
+pub const PLUGIN_API_VERSION: u32 = 76;
 
 pub(crate) const PLUGIN_DIR: &str = "./plugins";
 

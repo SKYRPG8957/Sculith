@@ -5,11 +5,17 @@ use sculith_plugin_api::events::{
 use sculith_plugin_api::forms::{
     CustomFormBuilder, FormResponseEvent, ModalFormBuilder, SimpleFormBuilder,
 };
+use sculith_plugin_api::recipe::ShapelessRecipeBuilder;
 use sculith_plugin_api::text::TextComponent;
+use sculith_plugin_api::wit::sculith::plugin::java_packets::{
+    CSetEntityMetadata, ClientboundPacket,
+};
 use sculith_plugin_api::wit::sculith::plugin::particles::Particle;
 use sculith_plugin_api::wit::sculith::plugin::player::Player;
-use sculith_plugin_api::wit::sculith::plugin::sounds::SoundCategory;
-use sculith_plugin_api::{Context, Plugin, PluginMetadata, Result, Server, register_plugin};
+use sculith_plugin_api::wit::sculith::plugin::sounds::{Sound, SoundCategory};
+use sculith_plugin_api::{
+    Context, ItemStack, Plugin, PluginMetadata, Result, Server, register_plugin,
+};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::{collections::BTreeMap, sync::Mutex};
 mod models;
@@ -252,6 +258,39 @@ impl Plugin for AudioProbe {
         }
     }
     fn on_load(&self, ctx: Context) -> Result<()> {
+        // plugin_catalog loads the probe with two different Java codecs already in play.
+        let server = ctx.get_server();
+        let mut catalog = false;
+        for player in server.get_all_players() {
+            if matches!(
+                player.get_name().as_str(),
+                "Native7771" | "Native7781" | "Native7791"
+            ) && let Some(java) = player.as_java()
+            {
+                java.send_packet(&ClientboundPacket::CSetEntityMetadata(CSetEntityMetadata {
+                    entity_id: player.as_entity().get_id().cast_signed(),
+                    metadata: vec![0, 0, 0x40, 0xff],
+                }));
+                player.play_sound_at(
+                    (-1.25, -60.5, 3.875),
+                    Sound::EntityExperienceOrbPickup,
+                    SoundCategory::Master,
+                    2.5,
+                    0.75,
+                );
+                player.stop_sound(Some(Sound::EntityExperienceOrbPickup), None);
+                catalog = true;
+            }
+        }
+        if catalog {
+            let output = ItemStack::new("minecraft:diamond", 2);
+            output.set_custom_name(Some(TextComponent::text("Festival token")));
+            output.add_lore(TextComponent::text("Round seven"));
+            ShapelessRecipeBuilder::new("sculith_probe:festival_token", output)
+                .ingredient("minecraft:nether_star")
+                .register_to_server(&server)
+                .map_err(|error| error.to_string())?;
+        }
         ctx.register_event_handler::<sculith_plugin_api::events::EntitySpawnEvent, _>(
             models::Spawned,
             EventPriority::Normal,

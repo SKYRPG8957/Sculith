@@ -46,7 +46,7 @@ jobs:
       - run: cargo test --locked -p sculith-protocol --test bedrock_controls --test java_26_4
       - run: cargo test --locked -p sculith-packs --test delivery --test entity_lod
       - run: cargo test --locked -p sculith --bin sculith
-      - run: cargo test --locked -p sculith-wasm-host-v0_1 -p sculith-wasm-host-v0_2 -p sculith-plugin-runtime --lib
+      - run: cargo test --locked -p sculith-wasm-host-common -p sculith-wasm-host-v0_1 -p sculith-wasm-host-v0_2 -p sculith-plugin-runtime --lib
       - run: cargo clippy --locked -p sculith-plugin-utils --all-targets -- -D warnings
       - run: cargo test --locked -p sculith-plugin-utils --lib --test licensing_test
       - run: cargo check --locked -p sculith-plugin-utils --no-default-features --target wasm32-wasip2
@@ -55,6 +55,7 @@ jobs:
       - run: cargo test --locked -p sculith-wasm-host --lib
       - run: python3 packs/sculith-vanilla/build.py --check
       - run: python3 -m unittest discover -s tests/interop -p test_burst_ticks.py
+      - run: python3 -m unittest discover -s tests/interop -p test_check_latest.py
       - uses: actions/setup-go@v6
         with:
           go-version-file: tests/interop/bedrock/go.mod

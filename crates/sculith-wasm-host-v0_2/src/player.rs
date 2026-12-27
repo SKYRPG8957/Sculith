@@ -2920,9 +2920,7 @@ impl sculith::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
     ) -> wasmtime::Result<()> {
         let player = accessor.get_res(&player)?;
         run_blocking(accessor, move || {
-            let sound_name = format!("{sound:?}").to_lowercase().replace('_', ".");
-            let sound_data = sculith_data::sound::Sound::from_name(&sound_name)
-                .ok_or_else(|| wasmtime::Error::msg(format!("Unknown sound: {sound_name}")))?;
+            let sound_data = sculith_wasm_host_common::sound::from_index(sound as usize)?;
             let internal_category = super::world::from_wit_sound_category(category);
             let pos = player.position();
             player.play_sound(
@@ -2949,9 +2947,7 @@ impl sculith::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
     ) -> wasmtime::Result<()> {
         let player = accessor.get_res(&player)?;
         run_blocking(accessor, move || {
-            let sound_name = format!("{sound:?}").to_lowercase().replace('_', ".");
-            let sound_data = sculith_data::sound::Sound::from_name(&sound_name)
-                .ok_or_else(|| wasmtime::Error::msg(format!("Unknown sound: {sound_name}")))?;
+            let sound_data = sculith_wasm_host_common::sound::from_index(sound as usize)?;
             let internal_category = super::world::from_wit_sound_category(category);
             player.play_sound(
                 sound_data as u16,
@@ -2974,10 +2970,7 @@ impl sculith::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
     ) -> wasmtime::Result<()> {
         let player = accessor.get_res(&player)?;
         run_blocking(accessor, move || {
-            let sound_rl = sound.and_then(|s| {
-                let sound_name = format!("{s:?}").to_lowercase().replace('_', ".");
-                sculith_data::sound::Sound::from_name(&sound_name).map(|s| s.to_name().into())
-            });
+            let sound_rl = sculith_wasm_host_common::sound::stop_name(sound.map(|s| s as usize))?;
             let cat = category.map(super::world::from_wit_sound_category);
             player.stop_sound(sound_rl, cat);
             Ok(())
@@ -4057,6 +4050,16 @@ impl sculith::plugin::player::HostJavaPlayer for PluginHostState {
     }
 }
 
+fn enqueue_java_packet(
+    client: &sculith_core::net::java::JavaClient,
+    packet: &sculith::plugin::java_packets::ClientboundPacket,
+) {
+    let version = client.version.load().native_codec();
+    if let Some(bytes) = crate::generated_packets::serialize_java_packet(packet, version) {
+        client.try_enqueue_packet_data(bytes);
+    }
+}
+
 impl sculith::plugin::player::HostJavaPlayerWithStore<PluginHostState>
     for HasSelf<PluginHostState>
 {
@@ -4071,12 +4074,7 @@ impl sculith::plugin::player::HostJavaPlayerWithStore<PluginHostState>
             .client
             .java()
             .ok_or_else(|| wasmtime::Error::msg("Not a java player"))?;
-        if let Some(bytes) = crate::generated_packets::serialize_java_packet(
-            &packet,
-            sculith_data::packet::CURRENT_MC_VERSION,
-        ) {
-            client.try_enqueue_packet_data(bytes);
-        }
+        enqueue_java_packet(client, &packet);
         Ok(())
     }
 
@@ -4747,5 +4745,69 @@ impl sculith::plugin::player::HostBedrockPlayerWithStore<PluginHostState>
         };
 
         in_active_context(accessor, operation).await?
+    }
+}
+
+#[cfg(test)]
+mod java_packet_tests {
+    use super::enqueue_java_packet;
+    use crate::sculith::plugin::java_packets::{CSetEntityMetadata, ClientboundPacket};
+    use sculith_core::net::java::{JavaClient, pending::PendingConnection};
+    use sculith_core::net::{GameProfile, PacketRateLimiter, PlayerConfig};
+    use sculith_protocol::ConnectionState;
+    use sculith_util::arc_cell::ArcCell;
+    use sculith_util::version::JavaMinecraftVersion::{V_1_21_4, V_26_3, V_26_4, V_26_4_1};
+    use std::sync::Weak;
+    use std::time::Duration;
+    use tokio::io::AsyncReadExt;
+    use uuid::Uuid;
+
+    #[tokio::test]
+    async fn wasm_outline_uses_the_viewers_java_wire_format()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let glow = ClientboundPacket::CSetEntityMetadata(CSetEntityMetadata {
+            entity_id: 300,
+            metadata: vec![0, 0, 0x40, 0xff],
+        });
+        // Non-native viewers enter their translation plugin in the 26.3 format.
+        for (version, expected_id) in [
+            (V_26_3, 0x65),
+            (V_26_4, 0x66),
+            (V_26_4_1, 0x66),
+            (V_1_21_4, 0x65),
+        ] {
+            let (writer, mut peer) = tokio::io::duplex(32);
+            let pending = PendingConnection::from_transport(
+                Box::new(tokio::io::empty()),
+                Box::new(writer),
+                ([127, 0, 0, 1], 0).into(),
+                1,
+                PacketRateLimiter::new(false, 0.0, 0.0),
+                Weak::new(),
+            );
+            pending.connection_state.store(ConnectionState::Play);
+            pending.version.store(version);
+            let profile = GameProfile {
+                id: Uuid::nil(),
+                name: "Outline".into(),
+                properties: ArcCell::default(),
+                profile_actions: None,
+            };
+            let mut client = JavaClient::from_pending(pending, profile, PlayerConfig::default());
+            client.start_outgoing_packet_task();
+            enqueue_java_packet(&client, &glow);
+            client.flush_channel();
+
+            let mut frame = [0; 8];
+            tokio::time::timeout(Duration::from_secs(2), peer.read_exact(&mut frame)).await??;
+            assert_eq!(
+                frame,
+                [7, expected_id, 0xac, 2, 0, 0, 0x40, 0xff],
+                "{version:?}"
+            );
+            client.close();
+            client.await_tasks().await;
+        }
+        Ok(())
     }
 }

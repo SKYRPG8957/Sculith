@@ -52,7 +52,7 @@ pub fn crafting_data(manager: &crate::server::RecipeManager, legacy: bool) -> CC
         winter::append(manager, &mut recipes);
         winter::potions(manager)
     };
-    append_dynamic(manager, &mut recipes);
+    append_dynamic(manager, &mut recipes, legacy);
     let selection = manager.bedrock_selection(legacy);
     if let Some(active) = &selection {
         // Assign IDs before selection so requests keep their original meaning.
@@ -67,19 +67,23 @@ pub fn crafting_data(manager: &crate::server::RecipeManager, legacy: bool) -> CC
     }
 }
 
-fn append_dynamic(manager: &crate::server::RecipeManager, recipes: &mut Vec<BedrockRecipe>) {
+fn append_dynamic(
+    manager: &crate::server::RecipeManager,
+    recipes: &mut Vec<BedrockRecipe>,
+    legacy: bool,
+) {
     let mut network_id = winter::FIRST_DYNAMIC;
     let dynamic = manager.get_dynamic_recipes_internal();
     for recipe in dynamic {
         match recipe {
             DynamicRecipe::Crafting(crafting) => {
-                append_dynamic_crafting_recipe(recipes, &crafting, &mut network_id);
+                append_dynamic_crafting_recipe(recipes, &crafting, &mut network_id, legacy);
             }
             DynamicRecipe::Stonecutting(stonecutting) => {
-                append_dynamic_stonecutter_recipe(recipes, &stonecutting, &mut network_id);
+                append_dynamic_stonecutter_recipe(recipes, &stonecutting, &mut network_id, legacy);
             }
             DynamicRecipe::Cooking(cooking) => {
-                append_dynamic_cooking_recipe(recipes, &cooking, &mut network_id);
+                append_dynamic_cooking_recipe(recipes, &cooking, &mut network_id, legacy);
             }
             DynamicRecipe::Brewing(_)
             | DynamicRecipe::SmithingTransform(_)
@@ -117,7 +121,7 @@ pub fn stonecutter_output_for_recipe_id(
             };
         }
         let mut recipes = Vec::new();
-        append_dynamic(manager, &mut recipes);
+        append_dynamic(manager, &mut recipes, legacy);
         if let Some(active) = manager.bedrock_selection(legacy) {
             recipes.retain(|recipe| active.allows(recipe));
         }
@@ -219,8 +223,13 @@ fn owned_ingredient_options(ingredient: &OwnedRecipeIngredient) -> Vec<ItemDescr
     }
 }
 
-fn owned_output_descriptor(result: &OwnedRecipeResult) -> Option<NetworkItemDescriptor> {
-    output_descriptor(Item::from_registry_key(&result.item_id)?, result.count)
+fn owned_output_descriptor(
+    result: &OwnedRecipeResult,
+    legacy: bool,
+) -> Option<NetworkItemDescriptor> {
+    let stack = result.to_item_stack()?;
+    let descriptor = NetworkItemDescriptor::for_protocol(&stack, legacy);
+    (descriptor.id.0 != 0).then_some(descriptor)
 }
 
 fn output_descriptor(item: &Item, count: u8) -> Option<NetworkItemDescriptor> {
@@ -241,6 +250,7 @@ fn append_dynamic_crafting_recipe(
     recipes: &mut Vec<BedrockRecipe>,
     recipe: &OwnedCraftingRecipe,
     network_id: &mut u32,
+    legacy: bool,
 ) {
     match recipe {
         OwnedCraftingRecipe::Shaped {
@@ -276,7 +286,7 @@ fn append_dynamic_crafting_recipe(
                 }
             }
 
-            let Some(output) = owned_output_descriptor(result) else {
+            let Some(output) = owned_output_descriptor(result, legacy) else {
                 return;
             };
             for input in ingredient_variants(&options) {
@@ -309,7 +319,7 @@ fn append_dynamic_crafting_recipe(
                 .iter()
                 .map(owned_ingredient_options)
                 .collect::<Vec<_>>();
-            let Some(output) = owned_output_descriptor(result) else {
+            let Some(output) = owned_output_descriptor(result, legacy) else {
                 return;
             };
             for input in ingredient_variants(&options) {
@@ -336,9 +346,10 @@ fn append_dynamic_stonecutter_recipe(
     recipes: &mut Vec<BedrockRecipe>,
     recipe: &OwnedStonecutterRecipe,
     network_id: &mut u32,
+    legacy: bool,
 ) {
     let options = owned_ingredient_options(&recipe.ingredient);
-    let Some(output) = owned_output_descriptor(&recipe.result) else {
+    let Some(output) = owned_output_descriptor(&recipe.result, legacy) else {
         return;
     };
     for input in ingredient_variants(&[options]) {
@@ -360,6 +371,7 @@ fn append_dynamic_cooking_recipe(
     recipes: &mut Vec<BedrockRecipe>,
     recipe: &OwnedCookingRecipeType,
     network_id: &mut u32,
+    legacy: bool,
 ) {
     let (inner, blocks): (&OwnedCookingRecipe, &[&str]) = match recipe {
         OwnedCookingRecipeType::Blasting(inner) => (inner, &["blast_furnace"]),
@@ -368,7 +380,7 @@ fn append_dynamic_cooking_recipe(
         OwnedCookingRecipeType::CampfireCooking(inner) => (inner, &["campfire", "soul_campfire"]),
     };
     let options = owned_ingredient_options(&inner.ingredient);
-    let Some(output) = owned_output_descriptor(&inner.result) else {
+    let Some(output) = owned_output_descriptor(&inner.result, legacy) else {
         return;
     };
     let variants = ingredient_variants(&[options]);

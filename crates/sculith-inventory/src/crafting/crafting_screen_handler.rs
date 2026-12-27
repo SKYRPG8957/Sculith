@@ -965,11 +965,10 @@ fn recipe_matches(
                     }
                 }
             }
-            matched.then_some(RecipeResult::simple(
-                result.item_id.clone(),
-                result.count,
-                &[],
-            ))
+            if !matched {
+                return None;
+            }
+            Some(RecipeResult::from_stack(result.to_item_stack()?, None))
         }
         GenericRecipe::Dynamic(OwnedCraftingRecipe::Shapeless {
             ingredients,
@@ -993,11 +992,7 @@ fn recipe_matches(
                 }
                 return None;
             }
-            Some(RecipeResult::simple(
-                result.item_id.clone(),
-                result.count,
-                &[],
-            ))
+            Some(RecipeResult::from_stack(result.to_item_stack()?, None))
         }
     }
 }
@@ -1494,6 +1489,90 @@ mod tests {
             ItemStack::new(1, &Item::BREEZE_ROD),
         );
         match_crafting_recipe(&inventory, None).map(|result| result.item_id)
+    }
+
+    #[test]
+    fn plugin_recipe_preview_and_pickup_share_components_without_reusing_stack_ids() {
+        use sculith_data::recipes::RecipeCategoryTypes;
+        use sculith_protocol::codec::recipe::{OwnedRecipeIngredient, OwnedRecipeResult};
+        use sculith_util::text::TextComponent;
+
+        struct SingleRecipe {
+            recipe: DynamicRecipe,
+            allow_output: bool,
+        }
+
+        impl RecipeProvider for SingleRecipe {
+            fn item_enabled(&self, item: &Item) -> bool {
+                self.allow_output || item.id != Item::DIAMOND.id
+            }
+
+            fn get_dynamic_recipes(&self) -> Vec<DynamicRecipe> {
+                vec![self.recipe.clone()]
+            }
+        }
+
+        let mut token = ItemStack::new(2, &Item::DIAMOND);
+        token.set_custom_name("Festival token".to_owned());
+        token.set_lore(vec![TextComponent::text("Round seven")]);
+        let ingredient = OwnedRecipeIngredient::Simple("minecraft:nether_star".into());
+        let result = OwnedRecipeResult::from(&token);
+        for recipe in [
+            OwnedCraftingRecipe::Shaped {
+                recipe_id: Some("festival:shaped".into()),
+                category: RecipeCategoryTypes::Misc,
+                group: None,
+                show_notification: true,
+                key: vec![('S', ingredient.clone())],
+                pattern: vec!["S".into()],
+                result: result.clone(),
+            },
+            OwnedCraftingRecipe::Shapeless {
+                recipe_id: Some("festival:shapeless".into()),
+                category: RecipeCategoryTypes::Misc,
+                group: None,
+                ingredients: vec![ingredient],
+                result,
+            },
+        ] {
+            let (_, inventory, player) = test_handler();
+            let mut provider = SingleRecipe {
+                recipe: DynamicRecipe::Crafting(recipe),
+                allow_output: false,
+            };
+            let personal = CraftingInventory::new(2, 2);
+            personal.set_stack(0, ItemStack::new(1, &Item::NETHER_STAR));
+            assert!(match_crafting_recipe(&personal, Some(&provider)).is_none());
+            provider.allow_output = true;
+            let mut handler =
+                CraftingTableScreenHandler::new(1, &inventory, Some(Arc::new(provider)));
+            set_slot(&handler, 5, ItemStack::new(2, &Item::NETHER_STAR));
+            refresh_result(&handler);
+            let preview = grid_stack(&handler, 0);
+            assert!(preview.are_equal(&token));
+            assert_ne!(preview.uid, token.uid);
+            handler.on_slot_click(0, 0, SlotActionType::Pickup, &player);
+            assert_eq!(grid_stack(&handler, 5).item_count, 1);
+            let cursor = handler.get_behaviour().cursor_stack.clone();
+            assert!(
+                cursor
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .are_equal(&token)
+            );
+            refresh_result(&handler);
+            assert_ne!(grid_stack(&handler, 0).uid, preview.uid);
+            handler.on_slot_click(0, 0, SlotActionType::Pickup, &player);
+            assert!(grid_stack(&handler, 5).is_empty());
+            refresh_result(&handler);
+            assert!(grid_stack(&handler, 0).is_empty());
+            let merged = cursor
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clone();
+            assert_eq!(merged.item_count, 4);
+            assert!(merged.are_items_and_components_equal(&token));
+        }
     }
 
     #[test]

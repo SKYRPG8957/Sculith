@@ -172,6 +172,20 @@ fn charged_item(stack: &ItemStack, legacy: bool) -> Option<NbtCompound> {
         })
 }
 
+/// The response uses a protocol string, not the longer little-endian NBT string.
+/// Consumed stacks can still carry components after their count reaches zero.
+#[must_use]
+pub fn stack_response_name(stack: &ItemStack) -> String {
+    if stack.is_empty() {
+        return String::new();
+    }
+    let mut name = stack
+        .get_custom_name()
+        .map_or_else(String::new, display_text);
+    name.truncate(name.floor_char_boundary(i16::MAX as usize));
+    name
+}
+
 fn display_text(component: &TextComponent) -> String {
     let mut text = component.0.to_bedrock_legacy(Locale::EnUs);
     // Little-endian inventory NBT uses u16 byte lengths for strings.
@@ -188,6 +202,23 @@ mod tests {
     };
     use sculith_data::item::BedrockItem;
     use std::io;
+
+    #[test]
+    fn stack_names_stop_at_a_valid_protocol_string_boundary() {
+        let mut stack = ItemStack::new(1, &Item::DIAMOND);
+        let name = "가".repeat(11_000);
+        stack.set_custom_name(name.clone());
+        let response = stack_response_name(&stack);
+        assert_eq!(response.len(), name.floor_char_boundary(i16::MAX as usize));
+        assert!(name.starts_with(&response));
+        assert_eq!(
+            item_nbt(&stack, false)
+                .root_tag
+                .get_compound("display")
+                .and_then(|display| display.get_string("Name")),
+            Some(name.as_str())
+        );
+    }
 
     fn saved_stack(stack: &ItemStack) -> NbtCompound {
         let mut saved = NbtCompound::new();

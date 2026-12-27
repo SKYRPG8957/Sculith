@@ -1,6 +1,7 @@
 //! Delivery of immutable editions compiled from the authored Bedrock source.
 
 pub(crate) mod java;
+pub(crate) mod sounds;
 
 use self::java::{JavaArchive, JavaHost};
 
@@ -493,10 +494,7 @@ impl SharedResources {
 
     /// Resolve a shared Java sound identifier to its authored Bedrock event name.
     pub fn bedrock_sound_name<'a>(&'a self, sound_name: &'a str) -> &'a str {
-        self.sounds
-            .iter()
-            .find(|mapping| mapping.java == sound_name)
-            .map_or(sound_name, |mapping| mapping.bedrock.as_str())
+        sounds::bedrock_name(Some(self), sound_name).unwrap_or(sound_name)
     }
 }
 

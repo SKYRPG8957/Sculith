@@ -10,8 +10,10 @@ import tempfile
 import time
 
 from java_native import NativeJava, setup
+from java_profiles import wire_id
+from pick_events import WIRE_ITEMS
 from prepare_flat import command, running, wait
-from shared_resources import free_port, read_nbt, string, varint
+from shared_resources import Fields, free_port, read_nbt, string, varint
 from teleport_chunks import confirm_position
 
 PLUGIN = "sculith-wasm-audio-probe"
@@ -32,11 +34,27 @@ class CatalogJava(NativeJava):
         self.join()
         self.socket.settimeout(12)
         self.tx = 0
+        self.outline = varint(self.entity) + bytes((0, 0, 0x40, 0xff))
+        self.outline_ids = []
+        self.sounds = []
 
-    def packet(self, key):
+    def packet(self, key, observe=None):
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
             packet, fields = self.receive()
+            body = fields.data[fields.offset:]
+            if body == self.outline:
+                self.outline_ids.append(packet)
+            if packet == self.cb["sound"]:
+                sound = Fields(body)
+                holder = sound.vi()
+                if holder and sound.vi() == 0 and sound.take(20) == struct.pack(">iiiff", -10, -484, 31, 2.5, .75):
+                    assert len(sound.rest()) == 8, "bad sound seed"
+                    self.sounds.append(holder)
+            elif packet == self.cb["stop_sound"] and body == b"\x02" + string("minecraft:entity.experience_orb.pickup"):
+                self.sounds.append("stop")
+            if observe:
+                observe(packet, Fields(body))
             if packet == self.cb["disconnect"]:
                 raise AssertionError((self.name, read_nbt(fields)))
             if packet == self.cb["commands"]:
@@ -100,6 +118,91 @@ class CatalogJava(NativeJava):
             time.sleep(interval)
 
 
+def check_recipe(process, client):
+    # Exercise the real survival grid and decode the server's authoritative slot
+    # changes. These are the only two component types in this probe's recipe.
+    protocol = client.protocol
+    name_id = wire_id(protocol, "data_component_type", 6)
+    lore_id = wire_id(protocol, "data_component_type", 11)
+    contents = {}
+    revision = 0
+
+    def stack(fields):
+        count = fields.vi()
+        if not count:
+            return None
+        item = WIRE_ITEMS[protocol][fields.vi()]
+        added, removed = fields.vi(), fields.vi()
+        assert not removed and added <= 2, (protocol, item, added, removed)
+        name, lore = None, []
+        for _ in range(added):
+            component = fields.vi()
+            if component == name_id:
+                name = read_nbt(fields)
+            elif component == lore_id:
+                assert fields.vi() == 1
+                line = read_nbt(fields)
+                lore.append(line.get("text") if isinstance(line, dict) else line)
+            else:
+                raise AssertionError((protocol, item, "unexpected component", component))
+        return item, count, name, lore
+
+    def observe(packet, fields):
+        nonlocal revision
+        if packet == client.cb["set_player_inventory"]:
+            slot = fields.vi()
+            contents[slot + 36 if slot < 9 else slot] = stack(fields)
+        elif packet in (client.cb["container_set_slot"], client.cb["container_set_content"]):
+            if fields.vi() != 0:
+                return
+            revision = fields.vi()
+            if packet == client.cb["container_set_slot"]:
+                slot, = struct.unpack(">h", fields.take(2))
+                contents[slot] = stack(fields)
+            else:
+                assert fields.vi() == 46
+                contents.update((index, stack(fields)) for index in range(46))
+                stack(fields)  # carried
+        else:
+            return
+        assert not fields.rest(), (protocol, "trailing inventory data")
+
+    def barrier():
+        nonce = struct.pack(">q", time.monotonic_ns())
+        client.send(client.sb["ping_request"], nonce)
+        assert client.packet("pong_response", observe).rest() == nonce
+
+    def click(slot):
+        client.send(client.sb["container_click"],
+                    varint(0) + varint(revision) + struct.pack(">hb", slot, 0) + bytes(3))
+        barrier()
+
+    def token(count):
+        return "diamond", count, "Festival token", ["Round seven"]
+
+    plain = ("diamond", 1, None, [])
+    command(process, f"give {client.name} minecraft:nether_star 2")
+    command(process, f"give {client.name} minecraft:diamond 1")
+    deadline = time.monotonic() + 8
+    while contents.get(36) != ("nether_star", 2, None, []) or contents.get(37) != plain:
+        assert time.monotonic() < deadline, (protocol, "missing materials", contents)
+        time.sleep(.05)
+        barrier()
+    click(36)
+    click(1)
+    assert contents.get(0) == token(2), (protocol, "recipe preview", contents)
+    for count in (2, 4):
+        click(0)
+        click(36)
+        assert contents.get(36) == token(count), (protocol, "crafted token", count, contents)
+    assert not contents.get(0) and not contents.get(1), (protocol, "unconsumed input", contents)
+    # The same base item with no name or lore must swap rather than merge.
+    for slot in (36, 37, 36):
+        click(slot)
+    assert contents.get(36) == plain and contents.get(37) == token(4), (protocol, "swap", contents)
+    print(f"WASM_RECIPE_PASS protocol={protocol} name=Festival_token lore=Round_seven crafted=4 plain=1", flush=True)
+
+
 def install(root, wasm):
     staged = root / "staged.wasm"
     shutil.copyfile(wasm, staged)
@@ -124,6 +227,17 @@ def java_check(process, root, stack, port, args):
     actor.expect(AVAILABLE, member, seconds=25)
     actor.send(actor.sb["chat_command"], string("plugin load " + AVAILABLE[0]))
     actor.expect(ACTIVE, member, previous=AVAILABLE, seconds=25)
+    # Both command replies are FIFO barriers after the guest's on_load call.
+    # On 777 a 778/779 entity-data ID is a leash packet, not a glow update.
+    for client in (actor, member):
+        expected = client.cb["set_entity_data"]
+        assert client.outline_ids == [expected], (client.protocol, expected, client.outline_ids)
+        print(f"WASM_OUTLINE_PASS protocol={client.protocol} id={expected} payload={client.outline.hex()}", flush=True)
+        holder = 623 if client.protocol == 777 else 451
+        assert client.sounds == [holder, "stop"], (client.protocol, "orb pickup", client.sounds)
+        print(f"WASM_SOUND_PASS protocol={client.protocol} holder={holder} stopped=true", flush=True)
+    for client in (actor, member):
+        check_recipe(process, client)
     actor.send(actor.sb["chat_command"], string("plugin unload " + PLUGIN))
     actor.expect(AVAILABLE, member, previous=ACTIVE, seconds=25)
     actor.role(process, False)
@@ -205,6 +319,8 @@ def main():
         port = free_port()
         settings = {
             ("commands", "log_console"): "true",
+            ("", "default_gamemode"): '"Survival"',
+            ("", "force_gamemode"): "true",
             (f"plugins.overrides.{PLUGIN}", "allow_unsigned"): "true",
             ("plugins", "hot_reload"): "false",
             ("logging", "color"): "false",
@@ -216,8 +332,6 @@ def main():
             while bedrock_port == port:
                 bedrock_port = free_port()
             settings.update({
-                ("", "default_gamemode"): '"Survival"',
-                ("", "force_gamemode"): "true",
                 ("networking.bedrock", "enabled"): "true",
                 ("networking.bedrock", "online_mode"): "false",
                 ("networking.bedrock.authentication", "enabled"): "false",

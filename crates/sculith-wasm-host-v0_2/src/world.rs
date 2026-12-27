@@ -1520,14 +1520,12 @@ impl sculith::plugin::world::HostWorldWithStore<PluginHostState> for HasSelf<Plu
     ) -> wasmtime::Result<()> {
         let world_ref = accessor.get_res(&world)?;
         run_blocking(accessor, move || {
-            let sound_name = format!("{sound:?}").to_lowercase().replace('_', ".");
-            let sound_data = sculith_data::sound::Sound::from_name(&sound_name)
-                .ok_or_else(|| wasmtime::Error::msg(format!("Unknown sound: {sound_name}")))?;
+            let sound_data = sculith_wasm_host_common::sound::from_index(sound as usize)?;
 
             let internal_category = from_wit_sound_category(category);
 
-            world_ref.play_sound_raw(
-                sound_data as u16,
+            world_ref.play_plugin_sound(
+                sound_data,
                 internal_category,
                 &sculith_util::math::vector3::Vector3::new(pos.0, pos.1, pos.2),
                 volume,
@@ -2882,6 +2880,33 @@ pub(crate) fn from_wit_biome(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_sound_names_preserve_word_boundaries() -> wasmtime::Result<()> {
+        use sculith::plugin::sounds::Sound;
+        use sculith_wasm_host_common::sound::{from_index, stop_name};
+
+        for (event, name) in [
+            (
+                Sound::EntityAllayAmbientWithItem,
+                "entity.allay.ambient_with_item",
+            ),
+            (
+                Sound::EntityExperienceOrbPickup,
+                "entity.experience_orb.pickup",
+            ),
+            (
+                Sound::BlockNoteBlockIronXylophone,
+                "block.note_block.iron_xylophone",
+            ),
+            (Sound::BlockRedShrubPlace, "block.red_shrub.place"),
+        ] {
+            let index = event as usize;
+            assert_eq!(from_index(index)?.to_name(), name);
+            assert_eq!(stop_name(Some(index))?, Some(format!("minecraft:{name}")));
+        }
+        Ok(())
+    }
 
     #[test]
     fn wit_particle_ids_match_internal_particle_ids() {

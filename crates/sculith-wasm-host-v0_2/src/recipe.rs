@@ -31,7 +31,7 @@ impl HostRecipeManagerWithStore<PluginHostState> for HasSelf<PluginHostState> {
         recipe: WitShapedRecipe,
     ) -> wasmtime::Result<()> {
         let result_stack = accessor.take_res(recipe.output)?;
-        let result_stack = result_stack.lock().await;
+        let result = OwnedRecipeResult::from(&*result_stack.lock().await);
 
         let category = recipe
             .category
@@ -48,10 +48,7 @@ impl HostRecipeManagerWithStore<PluginHostState> for HasSelf<PluginHostState> {
                 .map(|(k, ing)| (k.chars().next().unwrap_or(' '), to_owned_ingredient(ing)))
                 .collect(),
             pattern: recipe.pattern,
-            result: OwnedRecipeResult {
-                item_id: result_stack.item.registry_key.to_string(),
-                count: result_stack.item_count,
-            },
+            result,
         };
 
         let server = accessor.server()?;
@@ -68,7 +65,7 @@ impl HostRecipeManagerWithStore<PluginHostState> for HasSelf<PluginHostState> {
         recipe: WitShapelessRecipe,
     ) -> wasmtime::Result<()> {
         let result_stack = accessor.take_res(recipe.output)?;
-        let result_stack = result_stack.lock().await;
+        let result = OwnedRecipeResult::from(&*result_stack.lock().await);
 
         let category = recipe
             .category
@@ -83,10 +80,7 @@ impl HostRecipeManagerWithStore<PluginHostState> for HasSelf<PluginHostState> {
                 .into_iter()
                 .map(to_owned_ingredient)
                 .collect(),
-            result: OwnedRecipeResult {
-                item_id: result_stack.item.registry_key.to_string(),
-                count: result_stack.item_count,
-            },
+            result,
         };
 
         let server = accessor.server()?;
@@ -104,7 +98,7 @@ impl HostRecipeManagerWithStore<PluginHostState> for HasSelf<PluginHostState> {
         recipe: WitCookingRecipe,
     ) -> wasmtime::Result<()> {
         let result_stack = accessor.take_res(recipe.output)?;
-        let result_stack = result_stack.lock().await;
+        let result = OwnedRecipeResult::from(&*result_stack.lock().await);
 
         let category = recipe
             .category
@@ -117,10 +111,7 @@ impl HostRecipeManagerWithStore<PluginHostState> for HasSelf<PluginHostState> {
             ingredient: to_owned_ingredient(recipe.ingredient),
             cooking_time: recipe.cooking_time as i32,
             experience: recipe.experience,
-            result: OwnedRecipeResult {
-                item_id: result_stack.item.registry_key.to_string(),
-                count: result_stack.item_count,
-            },
+            result,
         };
 
         let dynamic_recipe = match station_type {

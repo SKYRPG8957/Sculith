@@ -2845,9 +2845,7 @@ impl sculith::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
         plugin
             .store
             .pump_blocking(&mut host, move || {
-                let sound_name = format!("{sound:?}").to_lowercase().replace('_', ".");
-                let sound_data = sculith_data::sound::Sound::from_name(&sound_name)
-                    .ok_or_else(|| wasmtime::Error::msg(format!("Unknown sound: {sound_name}")))?;
+                let sound_data = sculith_wasm_host_common::sound::from_index(sound as usize)?;
                 let internal_category = super::world::from_wit_sound_category(category);
                 let pos = player.position();
                 player.play_sound(
@@ -2879,9 +2877,7 @@ impl sculith::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
         plugin
             .store
             .pump_blocking(&mut host, move || {
-                let sound_name = format!("{sound:?}").to_lowercase().replace('_', ".");
-                let sound_data = sculith_data::sound::Sound::from_name(&sound_name)
-                    .ok_or_else(|| wasmtime::Error::msg(format!("Unknown sound: {sound_name}")))?;
+                let sound_data = sculith_wasm_host_common::sound::from_index(sound as usize)?;
                 let internal_category = super::world::from_wit_sound_category(category);
                 player.play_sound(
                     sound_data as u16,
@@ -2909,10 +2905,8 @@ impl sculith::plugin::player::HostPlayerWithStore<PluginHostState> for HasSelf<P
         plugin
             .store
             .pump_blocking(&mut host, move || {
-                let sound_rl = sound.and_then(|s| {
-                    let sound_name = format!("{s:?}").to_lowercase().replace('_', ".");
-                    sculith_data::sound::Sound::from_name(&sound_name).map(|s| s.to_name().into())
-                });
+                let sound_rl =
+                    sculith_wasm_host_common::sound::stop_name(sound.map(|s| s as usize))?;
                 let cat = category.map(super::world::from_wit_sound_category);
                 player.stop_sound(sound_rl, cat);
                 Ok(())
@@ -3610,10 +3604,8 @@ impl sculith::plugin::player::HostJavaPlayer for PluginHostState {
             .client
             .java()
             .ok_or_else(|| wasmtime::Error::msg("Not a java player"))?;
-        if let Some(bytes) = crate::generated_packets::serialize_java_packet(
-            &packet,
-            sculith_data::packet::CURRENT_MC_VERSION,
-        ) {
+        let version = client.version.load().native_codec();
+        if let Some(bytes) = crate::generated_packets::serialize_java_packet(&packet, version) {
             client.try_enqueue_packet_data(bytes);
         }
         Ok(())

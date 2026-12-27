@@ -358,6 +358,13 @@ components after updating the interface.
 
 ## Plugin sounds
 
+Both Wasm hosts resolve typed sounds by registry entry. An underscore inside
+an event name is significant, as in `entity.experience_orb.pickup`.
+For Bedrock, an explicit pack mapping takes priority over the
+[built-in mappings](../crates/sculith-core/src/resource_pack/sounds.rs).
+A registered Java sound without a known Bedrock equivalent needs a pack
+mapping. An unrecognized selector never becomes a stop-all request.
+
 The existing `player.play-custom-sound` and `play-custom-sound-at` methods now
 dispatch to both editions. Plugins use the Java identifier from the mapping
 (for example `example:bell`); Bedrock receives the authored event name
@@ -411,9 +418,14 @@ pending form and its existing expiry. Later shared forms can open immediately.
 Rebuild native plugins against the server revision you deploy. The [native
 loader](../crates/sculith-core/src/plugin/loader/native.rs) compares the plugin
 version with [`PLUGIN_API_VERSION`](../crates/sculith-core/src/plugin/mod.rs).
-Native ABI 75 changes map storage, cartography, mob, block entity and protocol version types.
-Rebuild plugins from ABI 74 or earlier with the same Rust toolchain and revision as the
+Native ABI 76 changes recipe results, map storage, cartography, mob, block entity and protocol version types.
+Rebuild plugins from ABI 75 or earlier with the same Rust toolchain and revision as the
 server. Stop the server before replacing the binaries. The Wasm interface is unchanged.
+
+In native recipes, replace result struct literals with `OwnedRecipeResult::new(item_id, count)`.
+For a named item or other custom components, configure the stack first, then use
+`OwnedRecipeResult::from(&stack)`. The recipe keeps a snapshot of the stack.
+
 Read entity tags with `get_scoreboard_tags` or
 `has_scoreboard_tag` and update them with `add_scoreboard_tag` or
 `remove_scoreboard_tag` so command suggestions reflect the changes.

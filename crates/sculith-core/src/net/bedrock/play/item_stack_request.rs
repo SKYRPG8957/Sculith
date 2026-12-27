@@ -171,10 +171,7 @@ impl BedrockClient {
                     })
             };
         let manual_craft = |request: &ItemStackRequest| {
-            matches!(
-                request.actions.first(),
-                Some(ItemStackRequestAction::CraftRecipe { .. })
-            )
+            super::player_inventory::grid_recipe_actions(&request.actions).is_some()
         };
         if !packet
             .requests
@@ -747,65 +744,39 @@ impl BedrockClient {
                                 continue;
                             }
 
-                            if repetitions > 0 {
-                                screen_handler.update_to_client();
-
-                                let is_player = screen_handler.window_type().is_none();
-                                let grid_size = if is_player { 4 } else { 9 };
-                                let bedrock_grid_start = if is_player { 28 } else { 32 };
-                                for i in 0..grid_size {
-                                    let grid_slot_index = 1 + i;
-                                    let grid_slot = screen_handler.get_behaviour().slots
-                                        [grid_slot_index]
-                                        .clone();
-                                    let grid_stack = grid_slot.get_cloned_stack();
-                                    tracing::info!(
-                                        "Crafting Grid slot {i} (slot index {grid_slot_index}): Item ID: {}, Count: {}",
-                                        grid_stack.item.id,
-                                        grid_stack.item_count
-                                    );
-                                }
-
-                                let output_slot = screen_handler.get_behaviour().slots[0].clone();
-                                let output_stack = output_slot.get_cloned_stack();
-
-                                if output_stack.is_empty()
-                                    || repetitions > output_slot.get_max_item_count()
-                                {
-                                    tracing::warn!("Client sent an invalid crafting request");
-                                    result = 1;
-                                    break;
-                                }
-
-                                let mut total_crafted = output_stack.clone();
-                                total_crafted.item_count =
-                                    total_crafted.item_count.saturating_mul(repetitions);
-                                created_item = Some(total_crafted);
-
-                                for _ in 0..repetitions {
-                                    output_slot.on_take_item(player.as_ref(), &output_stack);
-                                }
-                                crafting_inputs_consumed = true;
-
-                                // Record updates for all grid slots so Bedrock client is notified of consumed ingredients!
-                                let is_player = screen_handler.window_type().is_none();
-                                let grid_size = if is_player { 4 } else { 9 };
-                                for i in 0..grid_size {
-                                    let grid_slot_index = 1 + i;
-                                    let grid_slot = screen_handler.get_behaviour().slots
-                                        [grid_slot_index]
-                                        .clone();
-                                    let grid_stack = grid_slot.get_cloned_stack();
-                                    record_update(
-                                        &mut updates,
-                                        FullContainerName {
-                                            container_name: ContainerName::CraftingInput,
-                                            dynamic_id: None,
-                                        },
-                                        (bedrock_grid_start + i) as u8,
-                                        &grid_stack,
-                                    );
-                                }
+                            let Some((grid_size, bedrock_grid_start)) =
+                                super::player_inventory::craft_grid_slots(&*screen_handler)
+                            else {
+                                result = 1;
+                                break;
+                            };
+                            screen_handler.update_to_client();
+                            let output_slot = screen_handler.get_behaviour().slots[0].clone();
+                            let output_stack = output_slot.get_cloned_stack();
+                            let Some(total) =
+                                super::player_inventory::craft_count(&output_stack, repetitions)
+                                    .filter(|_| repetitions <= output_slot.get_max_item_count())
+                            else {
+                                result = 1;
+                                break;
+                            };
+                            created_item = Some(output_stack.copy_with_count(total));
+                            for _ in 0..repetitions {
+                                output_slot.on_take_item(player.as_ref(), &output_stack);
+                            }
+                            crafting_inputs_consumed = true;
+                            for i in 0..grid_size {
+                                let stack =
+                                    screen_handler.get_behaviour().slots[1 + i].get_cloned_stack();
+                                record_update(
+                                    &mut updates,
+                                    FullContainerName {
+                                        container_name: ContainerName::CraftingInput,
+                                        dynamic_id: None,
+                                    },
+                                    (bedrock_grid_start + i) as u8,
+                                    &stack,
+                                );
                             }
                         }
                         ItemStackRequestAction::BeaconPayment {
@@ -1054,7 +1025,7 @@ pub(super) fn build_stack_response(
                 slot: update.slot_id,
                 amount: update.count,
                 item_stack_net_id: update.stack_id,
-                custom_name: String::new(),
+                custom_name: update.custom_name,
                 filtered_custom_name: String::new(),
                 durability_correction: VarInt(0),
             };
@@ -1390,6 +1361,7 @@ pub(crate) struct SlotUpdate {
     pub(crate) slot_id: u8,
     pub(crate) count: u8,
     pub(crate) stack_id: VarInt,
+    custom_name: String,
 }
 
 pub(crate) fn record_update(
@@ -1399,6 +1371,7 @@ pub(crate) fn record_update(
     stack: &ItemStack,
 ) {
     let count = stack.item_count;
+    let custom_name = sculith_protocol::bedrock::network_item::stack_response_name(stack);
     let stack_id = if stack.is_empty() {
         VarInt(0)
     } else {
@@ -1410,12 +1383,14 @@ pub(crate) fn record_update(
     {
         existing.count = count;
         existing.stack_id = stack_id;
+        existing.custom_name = custom_name;
     } else {
         updates.push(SlotUpdate {
             container_name,
             slot_id,
             count,
             stack_id,
+            custom_name,
         });
     }
 }
@@ -1799,6 +1774,38 @@ mod tests {
     };
     use std::sync::Mutex;
 
+    #[test]
+    fn response_keeps_only_the_final_stack_name_and_clears_consumed_slots() -> std::io::Result<()> {
+        use sculith_protocol::serial::{PacketRead, PacketWrite};
+        let container = FullContainerName {
+            container_name: ContainerName::Inventory,
+            dynamic_id: None,
+        };
+        let mut stack = ItemStack::new(1, &Item::DIAMOND);
+        stack.set_custom_name("Original".to_owned());
+        let mut updates = Vec::new();
+        record_update(&mut updates, container.clone(), 3, &stack);
+        stack.set_custom_name("축제 토큰".to_owned());
+        record_update(&mut updates, container.clone(), 4, &stack);
+        record_update(&mut updates, container.clone(), 3, &stack);
+        stack.decrement(1);
+        record_update(&mut updates, container, 4, &stack);
+        let response = build_stack_response(VarInt(-4), 0, updates);
+        let mut bytes = Vec::new();
+        response.write(&mut bytes)?;
+        let mut payload = bytes.as_slice();
+        let received = ItemStackResponseInfo::read(&mut payload)?;
+        assert!(payload.is_empty());
+        assert_eq!(received.containers.len(), 1);
+        let slots = &received.containers[0].slots;
+        assert_eq!(slots.len(), 2);
+        assert_eq!(slots[0].custom_name, "축제 토큰");
+        assert_eq!(slots[0].item_stack_net_id.0, stack.uid.get());
+        assert!(slots[1].custom_name.is_empty());
+        assert_eq!(slots[1].item_stack_net_id.0, 0);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn crafting_table_maps_bedrock_player_inventory_after_its_ten_slots() {
         let inventory = Arc::new(PlayerInventory::new(
@@ -1806,6 +1813,10 @@ mod tests {
             Arc::new(build_equipment_slots()),
         ));
         let handler = CraftingTableScreenHandler::new(1, &inventory, None);
+        assert_eq!(
+            super::super::player_inventory::craft_grid_slots(&handler),
+            Some((9, 32))
+        );
 
         assert_eq!(
             map_bedrock_container_slot(&handler, ContainerName::Inventory, 26),

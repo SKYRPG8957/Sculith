@@ -1,7 +1,9 @@
 use sculith_data::recipes::RecipeCategoryTypes;
 
 use sculith_data::item::Item;
+use sculith_data::item_stack::ItemStack;
 use sculith_data::tag::Taggable;
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub enum OwnedRecipeIngredient {
@@ -27,11 +29,60 @@ impl OwnedRecipeIngredient {
     }
 }
 
-#[derive(Clone, Debug)]
+/// A recipe owns a frozen copy of its output, never a live inventory stack.
+/// Cloning the catalogue shares component data until a matching output is built.
+#[derive(Clone)]
 pub struct OwnedRecipeResult {
     pub item_id: String,
     pub count: u8,
-    // TODO: Add components/enchantments if needed for the display result
+    template: Option<Arc<ItemStack>>,
+}
+
+impl std::fmt::Debug for OwnedRecipeResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OwnedRecipeResult")
+            .field("item_id", &self.item_id)
+            .field("count", &self.count)
+            .field(
+                "template",
+                &self.template.as_ref().map(|stack| stack.patch.len()),
+            )
+            .finish()
+    }
+}
+
+impl From<&ItemStack> for OwnedRecipeResult {
+    fn from(stack: &ItemStack) -> Self {
+        Self {
+            item_id: stack.item.registry_key.to_owned(),
+            count: stack.item_count,
+            template: (!stack.patch.is_empty()).then(|| Arc::new(stack.clone())),
+        }
+    }
+}
+
+impl OwnedRecipeResult {
+    #[must_use]
+    pub const fn new(item_id: String, count: u8) -> Self {
+        Self {
+            item_id,
+            count,
+            template: None,
+        }
+    }
+
+    /// Materialize a separate stack for each preview or craft. In particular,
+    /// never reuse the template's Bedrock stack network ID.
+    #[must_use]
+    pub fn to_item_stack(&self) -> Option<ItemStack> {
+        let item = Item::from_registry_key(&self.item_id)?;
+        let stack = match &self.template {
+            Some(template) if template.item.id != item.id => return None,
+            Some(template) => template.copy_with_count(self.count),
+            None => ItemStack::new(self.count, item),
+        };
+        (!stack.is_empty() && stack.item_count <= stack.get_max_stack_size()).then_some(stack)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -145,6 +196,61 @@ impl DynamicRecipe {
             Self::SmithingTransform(r) => Some(&r.recipe_id),
             Self::SmithingTrim(r) => Some(&r.recipe_id),
             Self::SpecialCrafting(r) => Some(&r.recipe_id),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sculith_data::data_component::DataComponent;
+    use sculith_nbt::tag::NbtTag;
+
+    #[test]
+    fn recipe_snapshots_components_and_issues_independent_stacks() -> Result<(), &'static str> {
+        let mut output = ItemStack::new(2, &Item::DIAMOND);
+        output.set_custom_name("Festival token".to_owned());
+        output.set_custom_data("festival", "round", NbtTag::Int(7));
+        output.remove_data_component(DataComponent::Rarity);
+        let recipe = OwnedRecipeResult::from(&output);
+        let mut other = recipe.clone();
+        let mut first = recipe.to_item_stack().ok_or("first output")?;
+        assert!(first.are_equal(&output));
+        assert_ne!(first.uid, output.uid);
+        output.remove_custom_name();
+        first.set_custom_name("Changed".to_owned());
+        let second = other.to_item_stack().ok_or("second output")?;
+        assert!(second.has_custom_name());
+        assert!(!second.are_items_and_components_equal(&first));
+        assert_ne!(first.uid, second.uid);
+        other.item_id = "minecraft:emerald".to_owned();
+        assert!(other.to_item_stack().is_none());
+        assert_eq!(
+            second.get_custom_data("festival", "round"),
+            Some(NbtTag::Int(7))
+        );
+        assert!(
+            second
+                .patch
+                .iter()
+                .any(|(id, value)| *id == DataComponent::Rarity && value.is_none())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_empty_unknown_and_overstacked_recipe_results() {
+        for (name, count) in [
+            ("air", 1),
+            ("diamond", 0),
+            ("diamond", 65),
+            ("unknown:token", 1),
+        ] {
+            assert!(
+                OwnedRecipeResult::new(name.into(), count)
+                    .to_item_stack()
+                    .is_none()
+            );
         }
     }
 }

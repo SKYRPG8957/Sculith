@@ -3176,19 +3176,43 @@ impl Player {
         pitch: f32,
         seed: i64,
     ) {
+        if let ClientPlatform::Bedrock(client) = self.client.as_ref() {
+            if let Some(sound) = Sound::slice().get(usize::from(sound_id))
+                && let Some(name) =
+                    crate::resource_pack::sounds::bedrock_event(&self.world(), sound.to_name())
+                && let Some(packet) = sculith_protocol::bedrock::client::CPlaySound::new(
+                    name, position, volume, pitch,
+                )
+            {
+                client.try_enqueue_client_packet(&packet);
+            }
+            return;
+        }
         let packet = CSoundEffect::new(IdOr::Id(sound_id), category, position, volume, pitch, seed);
         self.try_send_client_packet(&packet);
     }
 
     pub fn play_sound_event(
         &self,
-        sound: SoundEvent,
+        mut sound: SoundEvent,
         category: SoundCategory,
         position: &Vector3<f64>,
         volume: f32,
         pitch: f32,
         seed: i64,
     ) {
+        if let ClientPlatform::Bedrock(client) = self.client.as_ref() {
+            let name =
+                crate::resource_pack::sounds::bedrock_event(&self.world(), &sound.sound_name)
+                    .unwrap_or(sound.sound_name);
+            if let Some(packet) =
+                sculith_protocol::bedrock::client::CPlaySound::new(name, position, volume, pitch)
+            {
+                client.try_enqueue_client_packet(&packet);
+            }
+            return;
+        }
+        sound.sound_name = crate::resource_pack::sounds::java_name(sound.sound_name);
         let packet = CSoundEffect::new(IdOr::Value(sound), category, position, volume, pitch, seed);
         self.try_send_client_packet(&packet);
     }
@@ -3202,7 +3226,10 @@ impl Player {
     pub fn stop_sound(&self, sound_id: Option<ResourceLocation>, category: Option<SoundCategory>) {
         match self.client.as_ref() {
             ClientPlatform::Java(_) => {
-                let packet = CStopSound::new(sound_id, category);
+                let packet = CStopSound::new(
+                    sound_id.map(crate::resource_pack::sounds::java_name),
+                    category,
+                );
                 self.try_send_client_packet(&packet);
             }
             ClientPlatform::Bedrock(client) => {
@@ -3212,16 +3239,14 @@ impl Player {
                     tracing::debug!("Bedrock does not support a category-only sound stop");
                     return;
                 }
-                let world = self.world();
-                let server = world.server.upgrade();
-                let name = sound_id.as_ref().map_or("", |id| id.as_ref());
-                let name = server
-                    .as_ref()
-                    .and_then(|server| server.shared_resources.as_ref())
-                    .map_or(name, |shared| shared.bedrock_sound_name(name));
+                let stop_all = sound_id.is_none();
+                let sound_name = sound_id.map_or_else(String::new, |name| {
+                    crate::resource_pack::sounds::bedrock_event(&self.world(), &name)
+                        .unwrap_or(name)
+                });
                 client.try_enqueue_client_packet(&sculith_protocol::bedrock::client::CStopSound {
-                    sound_name: name.into(),
-                    stop_all: sound_id.is_none(),
+                    sound_name,
+                    stop_all,
                     stop_music_legacy: false,
                 });
             }
@@ -3237,23 +3262,6 @@ impl Player {
         volume: f32,
         pitch: f32,
     ) {
-        if let ClientPlatform::Bedrock(client) = self.client.as_ref() {
-            let world = self.world();
-            let server = world.server.upgrade();
-            let name = server
-                .as_ref()
-                .and_then(|server| server.shared_resources.as_ref())
-                .map_or(sound_name, |shared| shared.bedrock_sound_name(sound_name));
-            if let Some(packet) = sculith_protocol::bedrock::client::CPlaySound::new(
-                name.into(),
-                position,
-                volume,
-                pitch,
-            ) {
-                client.try_enqueue_client_packet(&packet);
-            }
-            return;
-        }
         self.play_sound_event(
             sculith_protocol::SoundEvent {
                 sound_name: sound_name.into(),

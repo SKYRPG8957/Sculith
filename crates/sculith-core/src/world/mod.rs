@@ -2038,6 +2038,29 @@ impl World {
         self.play_sound_raw(sound as u16, category, position, volume, pitch);
     }
 
+    /// Play a registered plugin sound in both editions. Simulation code may
+    /// already send its own Bedrock level event alongside the Java sound.
+    pub fn play_plugin_sound(
+        &self,
+        sound: Sound,
+        category: SoundCategory,
+        position: &Vector3<f64>,
+        volume: f32,
+        pitch: f32,
+    ) {
+        self.play_sound_fine(sound, category, position, volume, pitch);
+        if let Some(name) = crate::resource_pack::sounds::bedrock_event(self, sound.to_name())
+            && let Some(packet) =
+                sculith_protocol::bedrock::client::CPlaySound::new(name, position, volume, pitch)
+        {
+            let audible_chunks = f64::from(volume.max(1.0)).ceil() as i32;
+            let chunk_pos = BlockPos::floored_v(*position).chunk_position();
+            let players = self.players.load();
+            let recipients = self.sound_audience(&players, chunk_pos, audible_chunks);
+            Self::broadcast_bedrock_grouped(&packet, recipients.filter_map(|p| p.client.bedrock()));
+        }
+    }
+
     /// Plays a custom sound event by identifier for all players in range.
     pub fn play_custom_sound(
         &self,
@@ -2050,7 +2073,7 @@ impl World {
         let seed = rand::random::<i64>();
         let packet = CSoundEffect::new(
             sculith_protocol::IdOr::Value(sculith_protocol::SoundEvent {
-                sound_name: sound_name.into(),
+                sound_name: crate::resource_pack::sounds::java_name(sound_name.into()),
                 range: None,
             }),
             category,
@@ -2061,13 +2084,10 @@ impl World {
         );
         self.broadcast_packet_all(&packet);
 
-        let server = self.server.upgrade();
-        let name = server
-            .as_ref()
-            .and_then(|server| server.shared_resources.as_ref())
-            .map_or(sound_name, |shared| shared.bedrock_sound_name(sound_name));
+        let name = crate::resource_pack::sounds::bedrock_event(self, sound_name)
+            .unwrap_or_else(|| sound_name.to_owned());
         if let Some(packet) =
-            sculith_protocol::bedrock::client::CPlaySound::new(name.into(), position, volume, pitch)
+            sculith_protocol::bedrock::client::CPlaySound::new(name, position, volume, pitch)
         {
             self.broadcast_bedrock_all(&packet);
         }

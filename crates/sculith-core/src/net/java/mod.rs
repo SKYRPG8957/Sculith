@@ -1797,6 +1797,74 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn java_plugin_outline_and_broadcast_keep_each_viewers_packet_id_and_hooks()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::player::JavaPlayer;
+        use sculith_protocol::java::client::play::CSetEntityMetadata;
+        use sculith_util::version::JavaMinecraftVersion::{V_26_3, V_26_4, V_26_4_1};
+
+        let folder = tempfile::tempdir()?;
+        let server = packet_test_server(&folder).await?;
+        let world = server.get_world_from_dimension(&Dimension::OVERWORLD);
+        let mut viewers = [
+            (packet_test_viewer(&server, &world, 1)?, V_26_3, 0x65u8),
+            (packet_test_viewer(&server, &world, 2)?, V_26_4, 0x66),
+            (packet_test_viewer(&server, &world, 3)?, V_26_4_1, 0x66),
+        ];
+        let mut players = Vec::new();
+        let glow = CSetEntityMetadata::new(VarInt(300), Box::new([0, 0, 0x40, 0xff]));
+        for ((viewer, queue), version, _) in &mut viewers {
+            let client = viewer.client.java().ok_or("missing Java viewer")?;
+            client.set_player(viewer.clone());
+            client.version.store(*version);
+            players.push(viewer.clone());
+            drop(packet_test_frames(queue));
+            JavaPlayer(viewer).send_packet(&glow).await;
+        }
+
+        let edited = players[1].gameprofile.id;
+        let cancelled = players[2].gameprofile.id;
+        world.players.store(Arc::new(players));
+        // These two share the same encoded broadcast. An edit for one recipient
+        // must not reach the next one or skip their cancellation callback.
+        server.plugin_manager.register(
+            Arc::new(ObservePacket(
+                move |_: &Arc<Server>, event: &mut PacketSentEvent| {
+                    if event.player.gameprofile.id == edited {
+                        event.payload = Bytes::from_static(&[0xac, 2, 0, 0, 0x48, 0xff]);
+                    } else if event.player.gameprofile.id == cancelled {
+                        event.cancelled = true;
+                    }
+                },
+            )),
+            EventPriority::Normal,
+            true,
+        );
+        server.broadcast_packet_all(&glow);
+
+        for ((viewer, queue), version, id) in &mut viewers {
+            let mut expected = vec![Bytes::from(vec![*id, 0xac, 2, 0, 0, 0x40, 0xff])];
+            if viewer.gameprofile.id != cancelled {
+                let flags = if viewer.gameprofile.id == edited {
+                    0x48
+                } else {
+                    0x40
+                };
+                expected.push(Bytes::from(vec![*id, 0xac, 2, 0, 0, flags, 0xff]));
+            }
+            assert_eq!(packet_test_frames(queue), expected, "{version:?}");
+            viewer
+                .client
+                .java()
+                .ok_or("missing Java viewer")?
+                .clear_player();
+        }
+        world.players.store(Arc::new(Vec::new()));
+        server.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn item_replace_targets_player_inventory_without_writing_crafting_or_hotbar_ghosts()
     -> Result<(), Box<dyn std::error::Error>> {
         use crate::command::CommandSender;

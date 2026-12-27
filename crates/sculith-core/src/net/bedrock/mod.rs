@@ -89,6 +89,8 @@ mod outgoing_timing;
 mod packet_observers;
 mod packet_queue;
 mod play_ingress;
+#[cfg(test)]
+mod plugin_sound_wire;
 pub(crate) mod rejoin_respawn;
 #[cfg(test)]
 mod smithing_tests;

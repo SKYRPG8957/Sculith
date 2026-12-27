@@ -80,7 +80,14 @@ fn write_item_stack_slot_display(
 ) -> Result<(), WritingError> {
     let static_item = Item::from_id(item.id)
         .ok_or_else(|| WritingError::Message(format!("item id {} must exist", item.id)))?;
-    let stack = ItemStack::new(count, static_item);
+    write_stack_slot_display(write, ItemStack::new(count, static_item), version)
+}
+
+fn write_stack_slot_display(
+    write: &mut impl Write,
+    stack: ItemStack,
+    version: JavaMinecraftVersion,
+) -> Result<(), WritingError> {
     // A result without an `id` lowers to air, which vanilla rejects as an item stack
     if stack.is_empty() {
         return write_empty_slot_display(write, version);
@@ -897,16 +904,10 @@ fn write_dynamic_result_slot_display(
     result: &crate::codec::recipe::OwnedRecipeResult,
     version: JavaMinecraftVersion,
 ) -> Result<(), WritingError> {
-    let key = result
-        .item_id
-        .strip_prefix("minecraft:")
-        .unwrap_or(&result.item_id);
-    if let Some(item) = Item::from_registry_key(key) {
-        write_item_stack_slot_display(write, item, result.count, version)?;
-    } else {
-        write_empty_slot_display(write, version)?;
-    }
-    Ok(())
+    let Some(stack) = result.to_item_stack() else {
+        return write_empty_slot_display(write, version);
+    };
+    write_stack_slot_display(write, stack, version)
 }
 
 fn write_dynamic_crafting_entry(
@@ -1026,6 +1027,35 @@ fn write_dynamic_cooking_entry(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dynamic_book_output_encodes_the_plugins_stack_template() -> Result<(), WritingError> {
+        use crate::codec::recipe::OwnedRecipeResult;
+
+        let mut stack = ItemStack::new(2, &Item::DIAMOND);
+        stack.set_custom_name("Festival token".to_owned());
+        stack.set_custom_data("festival", "round", sculith_nbt::tag::NbtTag::Int(7));
+        let result = OwnedRecipeResult::from(&stack);
+        for version in [
+            JavaMinecraftVersion::V_26_3,
+            JavaMinecraftVersion::V_26_4,
+            JavaMinecraftVersion::V_26_4_1,
+        ] {
+            let mut actual = Vec::new();
+            write_dynamic_result_slot_display(&mut actual, &result, version)?;
+            let mut expected = Vec::new();
+            expected.write_var_int(&VarInt(SLOT_DISPLAY_ITEM_STACK as i32))?;
+            ItemStackTemplateSerializer::from(stack.clone())
+                .write_with_version(&mut expected, &version)?;
+            assert_eq!(actual, expected);
+            assert!(
+                actual
+                    .windows(b"Festival token".len())
+                    .any(|b| b == b"Festival token")
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn air_result_writes_the_empty_slot_display() {

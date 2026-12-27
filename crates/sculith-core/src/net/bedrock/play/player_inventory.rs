@@ -152,6 +152,31 @@ impl CraftGrid {
     }
 }
 
+/// Both grid actions must resolve the output from the server's recipe and
+/// consume exactly the staged inputs. Client result data is only a prediction.
+pub(super) const fn grid_recipe_actions(actions: &[Action]) -> Option<(u8, &[Action])> {
+    match actions {
+        [
+            Action::CraftRecipe { repetitions, .. } | Action::CraftRecipeAuto { repetitions, .. },
+            rest @ ..,
+        ] => Some((*repetitions, rest)),
+        _ => None,
+    }
+}
+
+/// The fallback for recipes returning containers must use the same grid
+/// boundaries and total-count limits as a staged craft.
+pub(super) fn craft_grid_slots(handler: &dyn ScreenHandler) -> Option<(usize, usize)> {
+    CraftGrid::current(handler).map(|grid| (grid.len(), usize::from(grid.first_slot)))
+}
+
+pub(super) const fn craft_count(output: &ItemStack, repetitions: u8) -> Option<u8> {
+    if output.is_empty() || repetitions == 0 {
+        return None;
+    }
+    output.item_count.checked_mul(repetitions)
+}
+
 struct ManualCraft {
     grid: CraftGrid,
     output: ItemStack,
@@ -175,9 +200,7 @@ impl ManualCraft {
         };
         let recipe = match_crafting_recipe(&inventory, provider).ok_or(())?;
         let mut output = recipe.to_item_stack();
-        if output.is_empty() {
-            return Err(());
-        }
+        output.item_count = craft_count(&output, repetitions).ok_or(())?;
         let mut remaining_inputs = [0; 9];
         for (index, stack) in inputs.iter().enumerate().filter(|(_, s)| !s.is_empty()) {
             // Recipes with remainder placement still use the existing handler.
@@ -189,7 +212,6 @@ impl ManualCraft {
             }
             remaining_inputs[index] = repetitions;
         }
-        output.item_count = output.item_count.checked_mul(repetitions).ok_or(())?;
         Ok(Some(Self {
             grid,
             output,
@@ -779,17 +801,13 @@ impl InventoryPlan {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
         let (craft, actions) = if let Some(grid) = grid {
-            let [Action::CraftRecipe { repetitions, .. }, actions @ ..] =
-                request.actions.as_slice()
-            else {
-                return Err(());
-            };
+            let (repetitions, actions) = grid_recipe_actions(&request.actions).ok_or(())?;
             let server = world.server.upgrade().ok_or(())?;
             let inputs = before.get(1..=grid.len()).ok_or(())?;
             let Some(craft) = ManualCraft::prepare(
                 grid,
                 inputs,
-                *repetitions,
+                repetitions,
                 Some(server.recipe_manager.as_ref()),
             )?
             else {
@@ -2088,6 +2106,108 @@ mod tests {
         data_component_impl::PotionDurationScaleImpl, effect::StatusEffect, item::BedrockItem,
     };
     use sculith_inventory::{build_equipment_slots, entity_equipment::EntityEquipment};
+
+    #[test]
+    fn crafted_counts_reject_overflow_before_any_ingredients_are_taken() {
+        let mut output = ItemStack::new(8, &Item::DIAMOND);
+        output.set_custom_name("Festival token".to_owned());
+        assert_eq!(craft_count(&output, 31), Some(248));
+        assert_eq!(craft_count(&output, 32), None);
+        assert_eq!(craft_count(&output, 0), None);
+        assert_eq!(craft_count(ItemStack::EMPTY, 1), None);
+        assert_eq!(output.item_count, 8);
+        assert!(output.has_custom_name());
+    }
+
+    #[test]
+    fn auto_and_manual_grid_requests_share_the_craft_plan() {
+        let recipe_id = VarUInt(123);
+        for kind in [
+            Action::CraftRecipe {
+                recipe_id,
+                repetitions: 2,
+            },
+            Action::CraftRecipeAuto {
+                recipe_id,
+                repetitions: 2,
+            },
+        ] {
+            let actions = [
+                kind,
+                Action::Consume {
+                    count: 2,
+                    source: SlotInfo {
+                        container_name: FullContainerName {
+                            container_name: ContainerName::CraftingInput,
+                            dynamic_id: None,
+                        },
+                        slot_id: 28,
+                        stack_id: 4,
+                    },
+                },
+            ];
+            assert!(matches!(
+                grid_recipe_actions(&actions),
+                Some((2, [Action::Consume { count: 2, .. }]))
+            ));
+            assert!(grid_recipe_actions(&actions[1..]).is_none());
+        }
+    }
+
+    #[test]
+    fn repeated_plugin_crafts_keep_metadata_and_do_not_merge_with_plain_output()
+    -> Result<(), &'static str> {
+        use crate::server::RecipeManager;
+        use sculith_data::recipes::RecipeCategoryTypes;
+        use sculith_protocol::codec::recipe::{
+            DynamicRecipe, OwnedCraftingRecipe, OwnedRecipeIngredient, OwnedRecipeResult,
+        };
+
+        let mut expected = ItemStack::new(2, &Item::DIAMOND);
+        expected.set_custom_name("Festival token".to_owned());
+        expected.set_custom_data("festival", "round", sculith_nbt::tag::NbtTag::Int(7));
+        let manager = RecipeManager::new();
+        manager.add_recipe(DynamicRecipe::Crafting(OwnedCraftingRecipe::Shapeless {
+            recipe_id: Some("festival:token".into()),
+            category: RecipeCategoryTypes::Misc,
+            group: None,
+            ingredients: vec![OwnedRecipeIngredient::Simple(
+                "minecraft:nether_star".into(),
+            )],
+            result: OwnedRecipeResult::from(&expected),
+        }));
+        for grid in [
+            CraftGrid::PERSONAL,
+            CraftGrid {
+                width: 3,
+                first_slot: 32,
+            },
+        ] {
+            let mut inputs = vec![ItemStack::EMPTY.clone(); grid.len()];
+            inputs[1] = ItemStack::new(2, &Item::NETHER_STAR);
+            let prepare = |n| ManualCraft::prepare(grid, &inputs, n, Some(&manager));
+            assert!(prepare(0).is_err());
+            assert!(prepare(3).is_err());
+            let plan = prepare(2)
+                .map_err(|()| "craft denied")?
+                .ok_or("missing plan")?;
+            assert_eq!(plan.remaining_inputs[1], 2);
+            assert_eq!(plan.output.item_count, 4);
+            assert!(plan.output.are_items_and_components_equal(&expected));
+            assert_ne!(plan.output.uid, expected.uid);
+            assert!(merge_stacks(&plan.output, ItemStack::new(1, &Item::DIAMOND), 4).is_none());
+            let merged =
+                merge_stacks(&plan.output, expected.clone(), 4).ok_or("named merge refused")?;
+            assert_eq!(merged.item_count, 6);
+            assert!(merged.are_items_and_components_equal(&expected));
+            assert_eq!(merged.uid, expected.uid);
+            let next = prepare(1)
+                .map_err(|()| "second craft")?
+                .ok_or("missing second plan")?;
+            assert_ne!(next.output.uid, plan.output.uid);
+        }
+        Ok(())
+    }
 
     #[test]
     fn creative_ids_require_the_same_layout_as_the_sent_entry() -> std::io::Result<()> {
