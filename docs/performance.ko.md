@@ -11,6 +11,15 @@ Bedrock 75명과 Java 25명이 한 월드에서 움직이는 동안 화살을 2,
 | [`eb80dd0cb`](https://github.com/SKYRPG8957/Sculith/actions/runs/50780511931/job/156705438479) | 8/27 | 1/9 | 13/36 | 36/36 |
 | [`a86ae8d4e`](https://github.com/SKYRPG8957/Sculith/actions/runs/50828741883/job/156870152593) | 9/27 | 0/9 | 15/36 | 36/36 |
 | [`f4b158491`](https://github.com/SKYRPG8957/Sculith/actions/runs/51928346208/job/160551445651) | 12/27 | 1/9 | 20/36 | 36/36 |
+| [`035cbb707`](https://github.com/SKYRPG8957/Sculith/actions/runs/51946053774/job/160607174421) | 12/27 | 0/9 | 17/36 | 36/36 |
+
+`035cbb707`의 최악 연속 100틱 P95는 최대 23.93ms였다. 19개 구간에서는 틱 완료에 걸린 시간이
+20 TPS 기준을 최대 11.670ms 초과했다. 화살 소환 틱은 27회 중 24회가 50ms를 넘었다.
+중앙값은 68.36ms, 최댓값은 108.77ms였다. 빌드마다 시험 장비가 달라 전후 차이를 코드 변경만으로 설명할 수 없다.
+
+이 후보로 Bedrock 100명 이동을 세 번씩 시험했다. 입력부터 다른 클라이언트가 이동을 받기까지의
+P95 중앙값은 Sculith 22.57ms, Dragonfly 48.63ms였다. 최악 연속 100틱 P95 중앙값은 각각 15.69ms와
+4.59ms, 수신 간격 P95 중앙값은 58.99ms와 55.53ms였다. 20 TPS를 달성한 횟수는 각각 2회와 3회였다.
 
 [0.2.5](https://github.com/SKYRPG8957/Sculith/releases/tag/v0.2.5) 빌드 `f4b158491`에서 가장 높은 P95는 27.66ms였다.
 16개 구간에서 틱 완료에 걸린 시간이 20 TPS 기준을 최대 4.143ms 초과했다.

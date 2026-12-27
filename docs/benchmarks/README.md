@@ -11,6 +11,15 @@ Each run used 75 Bedrock and 25 Java protocol clients with up to 2,048 arrows. A
 | [`eb80dd0cb`](https://github.com/SKYRPG8957/Sculith/actions/runs/50780511931/job/156705438479) | 8/27 | 1/9 | 13/36 | 36/36 |
 | [`a86ae8d4e`](https://github.com/SKYRPG8957/Sculith/actions/runs/50828741883/job/156870152593) | 9/27 | 0/9 | 15/36 | 36/36 |
 | [`f4b158491`](https://github.com/SKYRPG8957/Sculith/actions/runs/51928346208/job/160551445651) | 12/27 | 1/9 | 20/36 | 36/36 |
+| [`035cbb707`](https://github.com/SKYRPG8957/Sculith/actions/runs/51946053774/job/160607174421) | 12/27 | 0/9 | 17/36 | 36/36 |
+
+The `035cbb707` run reached a worst rolling P95 of 23.93 ms. In 19 intervals the elapsed time
+exceeded the 20 TPS budget by up to 11.670 ms. The spawn tick took over 50 ms in 24 of 27 trials
+(median 68.36 ms, maximum 108.77 ms). The builds ran on separate runners.
+
+In three Bedrock movement pairs on this candidate, median input-to-peer P95 was 22.57 ms for Sculith
+and 48.63 ms for Dragonfly. Median worst rolling tick P95 was 15.69 ms and 4.59 ms respectively.
+Median receipt-interval P95 was 58.99 ms and 55.53 ms. Sculith sustained 20 TPS in two runs and Dragonfly in three.
 
 [0.2.5](https://github.com/SKYRPG8957/Sculith/releases/tag/v0.2.5) build `f4b158491` peaked at 27.66 ms for the worst rolling P95.
 In 16 intervals the completion span exceeded the 20 TPS budget by up to 4.143 ms.
