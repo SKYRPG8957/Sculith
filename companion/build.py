@@ -21,7 +21,7 @@ def build(javac, classpath, destination, minecraft="26.3"):
         for base in (classes, root / "src/main/resources"):
             entries.update({f.relative_to(base).as_posix(): f.read_bytes() for f in base.rglob("*") if f.is_file()})
         meta = json.loads(entries["fabric.mod.json"])
-        meta["depends"]["minecraft"] = minecraft
+        meta["depends"]["minecraft"] = ["26.4", "26.4.1"] if minecraft == "26.4" else minecraft
         if minecraft == "26.4":
             meta["depends"]["fabric-screen-api-v1"] = ">=6.0.0"
         entries["fabric.mod.json"] = json.dumps(meta, indent=2).encode("utf-8")

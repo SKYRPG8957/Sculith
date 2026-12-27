@@ -60,14 +60,16 @@ def classpath(version, jars, build):
 
 
 def check_loader(version, jars, build, jar):
-    game = build / "client"
+    game = build / f"client-{version}"
     mods = game / "mods"
     mods.mkdir(parents=True)
     # Test the complete mod files in mods/. Only the game and loader belong
     # on the runtime classpath, not the API modules extracted for javac.
     paths = [game]
+    # 26.4.1 uses the same libraries and Fabric API as 26.4. Load just one game JAR.
+    libraries = "26.4" if version == "26.4.1" else version
     for target, path in jars:
-        if target in ("both", version):
+        if target in ("both", version if path.name == "client.jar" else libraries):
             if path.name.startswith("fabric-api-"):
                 shutil.copyfile(path, mods / path.name)
             else:
@@ -80,7 +82,7 @@ def check_loader(version, jars, build, jar):
     ], check=True)
     subprocess.run([
         "java", "-Xmx512m", "-Djava.awt.headless=true", "-Dfabric.side=client",
-        "-cp", cp, "CompanionLoadTest",
+        "-cp", cp, "CompanionLoadTest", version,
     ], cwd=game, check=True, timeout=90)
     print(f"Verified Fabric form and animation hooks for {version}")
 
@@ -93,9 +95,11 @@ def companion(source, build, version, jars):
         sys.executable, source / "companion/build.py", "--classpath", cp,
         "--minecraft", version, "--output", jar,
     ], check=True)
+    clients = ["26.4", "26.4.1"] if version == "26.4" else [version]
     with ZipFile(jar) as package:
         meta = json.loads(package.read("fabric.mod.json"))
-        if meta["depends"]["minecraft"] != version or "sculith-companion.mixins.json" not in package.namelist():
+        expected = clients if len(clients) > 1 else version
+        if meta["depends"]["minecraft"] != expected or "sculith-companion.mixins.json" not in package.namelist():
             raise ValueError(f"Invalid Companion build for {version}")
         if package.read("META-INF/LICENSE") != (source / "LICENSE").read_bytes():
             raise ValueError("Missing or mismatched Companion license")
@@ -113,7 +117,8 @@ def companion(source, build, version, jars):
     subprocess.run([
         "java", "-Djava.awt.headless=true", "-cp", os.pathsep.join((str(build), cp)), test.replace("/", "."),
     ], check=True)
-    check_loader(version, jars, build, jar)
+    for client in clients:
+        check_loader(client, jars, build, jar)
     return jar
 
 

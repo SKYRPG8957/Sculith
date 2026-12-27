@@ -1,6 +1,7 @@
 import java.lang.reflect.Method;
 import java.util.Arrays;
 import net.fabricmc.api.EnvType;
+import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.loader.impl.launch.knot.Knot;
 
 /** Check the packaged mod against Fabric's transformed game classes without opening a window. */
@@ -9,6 +10,11 @@ public final class CompanionLoadTest {
         ClassLoader client = new Knot(EnvType.CLIENT).init(new String[] {
             "--gameDir", System.getProperty("user.dir")
         });
+        String version = FabricLoader.getInstance().getModContainer("minecraft").orElseThrow()
+            .getMetadata().getVersion().getFriendlyString();
+        if (!version.equals(args[0])) {
+            throw new AssertionError("Expected Minecraft " + args[0] + ", loaded " + version);
+        }
         Class<?> dialog = client.loadClass("net.minecraft.client.gui.screens.dialog.DialogScreen");
         Class<?> access = client.loadClass("dev.sculith.companion.mixin.DialogAccess");
         if (!access.isAssignableFrom(dialog)
