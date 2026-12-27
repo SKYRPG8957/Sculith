@@ -79,6 +79,7 @@ func run() error {
 	}
 	if len(os.Args) == 3 {
 		for option, name := range map[string]string{
+			"--farm-play":          "FarmNative",
 			"--inventory-requests": "InvSurvival", "--inventory-creative": "InvCreative", "--inventory-spectator": "InvSpectator",
 			"--inventory-events": "InvDenyNative", "--inventory-mutate": "InvMutNative", "--inventory-drop-event": "DropDenyNative",
 			"--legacy-inventory": "LegacyTxnNative", "--legacy-drop-veto": "LegacyDropDeny", "--legacy-held-veto": "LegacyHeldNative",
@@ -205,6 +206,8 @@ func run() error {
 			return checkStorageInventory(&inventory, os.Args[2])
 		case "--drag-allow", "--drag-veto", "--drag-edit":
 			return checkCursorDrag(&inventory, os.Args[2])
+		case "--farm-play":
+			return checkFarmPlay(&inventory)
 		case "--craft-allow", "--craft-veto", "--craft-prep-veto", "--craft-edit", "--craft-table", "--craft-slab", "--craft-snow":
 			return checkManualCraft(&inventory, os.Args[2])
 		}
