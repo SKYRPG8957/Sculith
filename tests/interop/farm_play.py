@@ -118,6 +118,8 @@ def exercise(root, server, probe, protocol):
     while bedrock == port:
         bedrock = free_port()
     setup(root, port, {
+        # This survival farm sits within the default spawn radius.
+        ("", "spawn_protection"): "0",
         ("networking.bedrock", "enabled"): "true",
         ("networking.bedrock", "online_mode"): "false",
         ("networking.bedrock.authentication", "enabled"): "false",
