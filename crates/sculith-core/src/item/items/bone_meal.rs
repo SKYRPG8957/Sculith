@@ -302,6 +302,186 @@ mod tests {
 
     use crate::plugin::api::events::world::structure_grow::StructureGrowEvent;
 
+    fn put_plant(world: &Arc<World>, pos: BlockPos, block: &Block) {
+        world.set_block_state(
+            &pos,
+            block.default_state.id,
+            BlockFlags::NOTIFY_LISTENERS
+                | BlockFlags::FORCE_STATE
+                | BlockFlags::SKIP_BLOCK_ADDED_CALLBACK,
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bone_meal_grows_cane_from_either_segment_and_stops_at_obstructions()
+    -> std::io::Result<()> {
+        use sculith_data::block_properties::CactusLikeProperties;
+
+        let directory = tempfile::tempdir()?;
+        crate::content::install_for_test(&directory)?;
+        let (server, world, [bedrock, java], client) = mixed_block_session(&directory).await;
+        let put = |pos, block: &Block| put_plant(&world, pos, block);
+        let cane = &Block::SUGAR_CANE;
+        let old = CactusLikeProperties { age: 12 }.to_state_id(cane);
+        for (player, x) in [(&bedrock, 7), (&java, 11)] {
+            server.permission_manager.set_permission(
+                player.gameprofile.id,
+                BUILD_MARKER_BYPASS,
+                false,
+            );
+            let root = BlockPos::new(x, 97, 8);
+            let middle = root.up();
+            let tip = middle.up();
+            put(root.down(), &Block::SAND);
+            world.set_block_state(
+                &root,
+                old,
+                BlockFlags::NOTIFY_LISTENERS | BlockFlags::FORCE_STATE,
+            );
+            let feed = |meal: &mut ItemStack, pos| {
+                BoneMealItem
+                    .use_on_block(
+                        meal,
+                        player,
+                        pos,
+                        BlockDirection::Up,
+                        Vector3::new(0.5, 1.0, 0.5),
+                        cane,
+                        &server,
+                    )
+                    .consumes_action()
+            };
+            let mut meal = ItemStack::new(5, &Item::BONE_MEAL);
+            player.inventory.set_held_item(meal.clone());
+            assert!(!feed(&mut meal, root));
+            put(root.down().west(), &Block::WATER);
+            put(middle, &Block::STONE);
+            assert!(!feed(&mut meal, root));
+            assert_eq!(world.get_block(&middle), &Block::STONE);
+            assert!(world.get_block_state(&tip).is_air());
+            put(middle, &Block::AIR);
+            put(root.down().down(), &Block::DENY);
+            assert!(!feed(&mut meal, root));
+            assert!(world.get_block_state(&middle).is_air());
+            assert_eq!(meal.item_count, 5);
+
+            put(root.down().down(), &Block::ALLOW);
+            assert!(feed(&mut meal, root));
+            assert_eq!(world.get_block_state_id(&root), old);
+            assert_eq!(world.get_block(&middle), cane);
+            assert_eq!(world.get_block(&tip), cane);
+            for pos in [root, middle, tip] {
+                assert!(!feed(&mut meal, pos));
+            }
+            assert!(world.get_block_state(&tip.up()).is_air());
+            assert_eq!(meal.item_count, 4);
+
+            put(tip, &Block::AIR);
+            assert!(feed(&mut meal, middle));
+            assert_eq!(world.get_block(&tip), cane);
+            assert_eq!(meal.item_count, 3);
+            put(tip, &Block::STONE);
+            put(middle, &Block::AIR);
+            player.gamemode.store(GameMode::Creative);
+            assert!(feed(&mut meal, root));
+            assert_eq!(world.get_block(&middle), cane);
+            assert_eq!(world.get_block(&tip), &Block::STONE);
+            assert_eq!(meal.item_count, 3);
+            player.gamemode.store(GameMode::Survival);
+
+            put(tip, &Block::AIR);
+            assert!(BoneMealItem::grow_crop(&mut meal, &world, &root));
+            assert_eq!(world.get_block(&tip), cane);
+            assert_eq!(meal.item_count, 2);
+        }
+        world.players.store(Arc::default());
+        java.client
+            .java()
+            .ok_or_else(|| std::io::Error::other("Java client"))?
+            .close();
+        client.close().await;
+        world.level.shutdown().await;
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bone_meal_respects_selected_plants_and_protected_flower_sites() -> std::io::Result<()>
+    {
+        use crate::net::bedrock::mixed_content_session;
+        for modules in ["none", "item.bone_meal,item.sugar_cane,item.dandelion"] {
+            let directory = tempfile::tempdir()?;
+            crate::content::install_for_test(&directory)?;
+            let (server, world, [bedrock, java], client) =
+                mixed_content_session(&directory, modules).await;
+            let put = |pos, block: &Block| put_plant(&world, pos, block);
+            let enabled = modules != "none";
+            let mut meal = ItemStack::new(5, &Item::BONE_MEAL);
+            let root = BlockPos::new(3, 96, 4);
+            put(root.down(), &Block::DIRT);
+            put(root.down().west(), &Block::WATER);
+            put(root, &Block::SUGAR_CANE);
+            assert_eq!(BoneMealItem::grow_crop(&mut meal, &world, &root), enabled);
+            assert_eq!(
+                world.get_block(&root.up().up()) == &Block::SUGAR_CANE,
+                enabled
+            );
+            let center = BlockPos::new(9, 96, 9);
+            let sites = || {
+                (-3..=3)
+                    .flat_map(move |x| (-3..=3).map(move |z| center.offset(Vector3::new(x, 0, z))))
+            };
+            for pos in sites() {
+                put(pos.down(), &Block::GRASS_BLOCK);
+            }
+            put(center.west().down().down(), &Block::DENY);
+            put(center.north(), &Block::STONE);
+            put(center.south().down(), &Block::DIRT);
+            for player in [&bedrock, &java] {
+                server.permission_manager.set_permission(
+                    player.gameprofile.id,
+                    BUILD_MARKER_BYPASS,
+                    false,
+                );
+                player.inventory.set_held_item(meal.clone());
+                let initial = meal.item_count;
+                put(center, &Block::POPPY);
+                assert_eq!(
+                    BoneMealItem::grow_crop_for(&mut meal, &world, &center, Some(player)),
+                    Some(false)
+                );
+                put(center, &Block::DANDELION);
+                assert_eq!(
+                    BoneMealItem::grow_crop_for(&mut meal, &world, &center, Some(player)),
+                    Some(enabled)
+                );
+                assert_eq!(meal.item_count, initial - u8::from(enabled));
+                assert_eq!(world.get_block(&center), &Block::DANDELION);
+                assert_eq!(world.get_block(&center.north()), &Block::STONE);
+                assert!(world.get_block_state(&center.west()).is_air());
+                assert!(world.get_block_state(&center.south()).is_air());
+                let mut added = 0;
+                for pos in sites().filter(|&pos| pos != center && pos != center.north()) {
+                    if !world.get_block_state(&pos).is_air() {
+                        assert_eq!(world.get_block(&pos), &Block::DANDELION);
+                        added += 1;
+                        put(pos, &Block::AIR);
+                    }
+                }
+                assert_eq!(added > 0, enabled);
+                assert!(added <= 8);
+            }
+            assert_eq!(meal.item_count, if enabled { 2 } else { 5 });
+            world.players.store(Arc::default());
+            java.client
+                .java()
+                .ok_or_else(|| std::io::Error::other("Java client"))?
+                .close();
+            client.close().await;
+            world.level.shutdown().await;
+        }
+        Ok(())
+    }
+
     struct CancelTree(Arc<AtomicUsize>);
 
     impl EventHandler<StructureGrowEvent> for CancelTree {

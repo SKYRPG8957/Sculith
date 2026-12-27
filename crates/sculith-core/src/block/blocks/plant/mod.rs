@@ -1,4 +1,4 @@
-use sculith_data::{Block, BlockStateId, tag, tag::Taggable};
+use sculith_data::{Block, BlockStateId, item::Item, tag, tag::Taggable};
 use sculith_util::math::position::BlockPos;
 use sculith_world::world::BlockAccessor;
 
@@ -44,6 +44,16 @@ pub mod tree_grower;
 pub mod twisting_vines;
 pub mod weeping_vines;
 pub mod wither_rose;
+
+// World terrain can contain plants whose items are disabled by a partial pack.
+fn enabled_meal_target(args: crate::block::BonemealArgs<'_>) -> bool {
+    args.state_id.to_block() == args.block
+        && args.world.get_block_state_id_if_loaded(args.position) == Some(args.state_id)
+        && args.world.server.upgrade().is_some_and(|server| {
+            server.content.item(&Item::BONE_MEAL)
+                && Item::from_id(args.block.item_id).is_some_and(|item| server.content.item(item))
+        })
+}
 
 trait PlantBlockBase {
     fn can_plant_on_top(&self, block_accessor: &dyn BlockAccessor, pos: &BlockPos) -> bool {
