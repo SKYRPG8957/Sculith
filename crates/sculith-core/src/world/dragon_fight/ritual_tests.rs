@@ -272,3 +272,69 @@ async fn disabled_crystal_spawn_preserves_the_held_item() -> TestResult {
     world.level.shutdown().await;
     Ok(())
 }
+
+#[tokio::test]
+async fn unloaded_ritual_crystals_pause_until_the_entity_chunk_returns() -> TestResult {
+    let directory = tempfile::tempdir()?;
+    let world = arena(&directory);
+    let fight = world.dragon_fight.as_ref().ok_or("End fight")?;
+    let chunks = [
+        Vector2::new(-1, -1),
+        Vector2::new(0, -1),
+        Vector2::new(-1, 0),
+        Vector2::new(0, 0),
+    ];
+    for pos in chunks {
+        world.level.get_entity_chunk(pos).await;
+    }
+    world.level.mark_chunks_as_newly_watched(&chunks);
+    world.queue_entity_chunk_changes(chunks);
+    world.apply_entity_chunk_changes();
+    let crystals = begin(&world, fight);
+    DragonFight::tick(fight, &world);
+    let pos = Vector2::new(0, -1);
+    let north = crystals[0].get_entity().entity_uuid;
+    world.queue_entity_chunk_changes(world.level.mark_chunks_as_not_watched([pos]));
+    world.apply_entity_chunk_changes();
+    assert!(world.get_entity_by_uuid(north).is_none());
+    let (stage, ids, elapsed) = {
+        let mut state = fight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.skip_arena_loaded_check = false;
+        (
+            state.respawn_stage.ok_or("ritual")?,
+            state.respawn_crystals.clone(),
+            state.respawn_time,
+        )
+    };
+    let check_paused = || {
+        let mut state = fight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(state.tick_respawn_stage(&world, stage).is_none());
+        assert_eq!(state.respawn_stage, Some(stage));
+        assert_eq!(state.respawn_time, elapsed);
+        assert_eq!(state.respawn_crystals, ids);
+    };
+    check_paused();
+    world.level.get_entity_chunk(pos).await;
+    world.level.mark_chunks_as_newly_watched(&[pos]);
+    world.queue_entity_chunk_changes([pos]);
+    check_paused();
+    world.apply_entity_chunk_changes();
+    assert!(world.get_entity_by_uuid(north).is_some());
+    {
+        let mut state = fight
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _effect = state.tick_respawn_stage(&world, stage);
+        assert_eq!(state.respawn_time, elapsed + 1);
+        assert_eq!(state.respawn_crystals, ids);
+        crystals[1].get_entity().remove();
+        assert!(state.tick_respawn_stage(&world, stage).is_none());
+        assert!(!state.is_respawning())
+    };
+    world.level.shutdown().await;
+    Ok(())
+}

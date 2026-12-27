@@ -209,7 +209,11 @@ impl DragonFight {
         }
 
         // Nothing to do without nearby players
-        if fight.bossbar_players.is_empty() {
+        if fight.bossbar_players.is_empty()
+            || (fight.respawn_stage.is_some()
+                && !fight.skip_arena_loaded_check
+                && world.players.load().is_empty())
+        {
             fight.arena = None;
             return;
         }
@@ -782,14 +786,49 @@ impl DragonFight {
         }
     }
 
+    // Portal tickets keep terrain resident, but the last viewer can leave
+    // before the next boss-bar scan and retire the entity chunks. A missing
+    // UUID only proves loss when the possible pedestal chunks are active.
+    fn lost_ritual_crystal(&self, world: &World) -> bool {
+        if self.skip_arena_loaded_check {
+            return true;
+        }
+        let Some(center) = self.exit_portal_location else {
+            return true;
+        };
+        // Activation publishes chunk.live before adding its actors to the
+        // registry. Sample both under the residency gate, without waiting
+        // or retaining it through portal changes and plugin callbacks.
+        let Ok(_snapshot) = world.entity_chunk_changes.snapshot.try_write() else {
+            return false;
+        };
+        // The four pedestals are three blocks from center and a crystal
+        // may stand one block to either side. At most four chunks overlap.
+        let range = |v: i32| (v.saturating_sub(4) >> 4)..=(v.saturating_add(4) >> 4);
+        for x in range(center.0.x) {
+            for z in range(center.0.z) {
+                let ready = world
+                    .level
+                    .try_with_watched_entity_chunk(Vector2::new(x, z), |chunk| {
+                        chunk.live.load(std::sync::atomic::Ordering::Relaxed)
+                    });
+                if ready != Some(true) {
+                    return false;
+                }
+            }
+        }
+        Self::ritual_crystals(world, &self.respawn_crystals).is_none()
+    }
+
     fn tick_respawn_stage(
         &mut self,
         world: &Arc<World>,
         stage: DragonRespawnStage,
     ) -> Option<RitualEffect> {
         let Some(crystals) = Self::ritual_crystals(world, &self.respawn_crystals) else {
-            // Direct discards and unloaded crystals do not call on_crystal_destroyed.
-            self.abort_respawn_sequence(world);
+            if self.lost_ritual_crystal(world) {
+                self.abort_respawn_sequence(world);
+            }
             return None;
         };
         // Stage changes reset the counter. Increment the old stage first so that
