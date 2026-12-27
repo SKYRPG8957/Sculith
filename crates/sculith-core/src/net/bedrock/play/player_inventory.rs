@@ -1,3 +1,5 @@
+mod cartography;
+pub use cartography::CARTOGRAPHY_INPUTS;
 mod smithing;
 pub use smithing::SMITHING_INPUTS;
 
@@ -17,6 +19,7 @@ use sculith_data::{
     statistic::StatisticCategory,
 };
 use sculith_inventory::{
+    cartography_table_screen_handler::{CartographyTableScreenHandler, record_cartography},
     container_click::SLOT_INDEX_OUTSIDE,
     crafting::{
         crafting_inventory::CraftingInventory,
@@ -90,7 +93,7 @@ enum Target {
     Created,
 }
 
-// Bind every request in the batch to the same storage or smithing screen.
+// Bind every request in the batch to the same storage or workstation screen.
 pub(super) struct StorageContext {
     screen: Weak<Mutex<dyn ScreenHandler>>,
     world: Weak<World>,
@@ -108,7 +111,8 @@ impl StorageContext {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let planned = handler.as_any().is::<GenericContainerScreenHandler>()
-            || handler.as_any().is::<SmithingTableScreenHandler>();
+            || handler.as_any().is::<SmithingTableScreenHandler>()
+            || handler.as_any().is::<CartographyTableScreenHandler>();
         drop(handler);
         planned.then(|| Self {
             screen: Arc::downgrade(&screen),
@@ -211,6 +215,7 @@ struct InventoryPlan {
     mode: GameMode,
     creative: bool,
     craft: Option<ManualCraft>,
+    cartography: Option<Target>,
     smithing: Option<ItemStack>,
     cursor_placement: bool,
     clicked_slot: Option<usize>,
@@ -699,7 +704,9 @@ fn creative_stack(network_id: u32, legacy: bool) -> Option<ItemStack> {
     let contents = potion_contents_from_bedrock(entry.item_id, entry.item_aux_value);
     let limit = ItemStack::static_new_java(1, item).get_max_stack_size();
     let mut stack = ItemStack::new(limit, item);
-    if item == &Item::GOAT_HORN {
+    if item == &Item::MAP {
+        stack.set_map_tracking(entry.item_aux_value == 2);
+    } else if item == &Item::GOAT_HORN {
         stack.set_data_component(goat_horn_from_aux(entry.item_aux_value)?);
     }
     if let Some(contents) = contents {
@@ -804,6 +811,7 @@ impl InventoryPlan {
                 .as_ref()
                 .map_or_else(|| ItemStack::EMPTY.clone(), |c| c.output.clone()),
             craft,
+            cartography: None,
             smithing: None,
             cursor_placement: false,
             click: None,
@@ -819,7 +827,7 @@ impl InventoryPlan {
             drops: Vec::new(),
             destroyed: Vec::new(),
         };
-        plan.resolve(player, &*handler, actions)?;
+        plan.resolve(player, &*handler, request.request_id.0, actions)?;
         Ok(Some(plan))
     }
 
@@ -827,6 +835,7 @@ impl InventoryPlan {
         &mut self,
         player: &Arc<Player>,
         handler: &dyn ScreenHandler,
+        request_id: i32,
         actions: &[Action],
     ) -> Result<(), ()> {
         if let Some(table) = handler
@@ -834,6 +843,11 @@ impl InventoryPlan {
             .downcast_ref::<SmithingTableScreenHandler>()
         {
             self.apply_smithing(player, table, actions)?;
+        } else if let Some(table) = handler
+            .as_any()
+            .downcast_ref::<CartographyTableScreenHandler>()
+        {
+            self.apply_cartography(player, table, request_id, actions)?;
         } else {
             self.apply(player, handler, actions)?;
         }
@@ -920,8 +934,8 @@ impl InventoryPlan {
                     let second = self.get(b);
                     self.can_take(player, a)?;
                     self.can_take(player, b)?;
-                    self.can_put(a, &second)?;
-                    self.can_put(b, &first)?;
+                    self.can_put(handler, a, &second)?;
+                    self.can_put(handler, b, &first)?;
                     self.put(a, second, slot1);
                     self.put(b, first, slot2);
                 }
@@ -991,8 +1005,18 @@ impl InventoryPlan {
             }
             return Ok(());
         }
-        let dest = merge_stacks(&source_stack, self.get(to), count).ok_or(())?;
-        self.can_put(to, &dest)?;
+        let destination_stack = self.get(to);
+        // BDS retains a whole stack's network ID on an empty UI slot. A split
+        // still gets a new ID so that two independent inputs cannot alias.
+        let dest = if handler.as_any().is::<CartographyTableScreenHandler>()
+            && count == source_stack.item_count
+            && destination_stack.is_empty()
+        {
+            source_stack.clone()
+        } else {
+            merge_stacks(&source_stack, destination_stack, count).ok_or(())?
+        };
+        self.can_put(handler, to, &dest)?;
         self.can_take(player, from)?;
         self.cursor_placement |= from == Target::Cursor && matches!(to, Target::Slot(_));
         source_stack.decrement(count);
@@ -1007,10 +1031,32 @@ impl InventoryPlan {
         handler: &dyn ScreenHandler,
         info: &SlotInfo,
     ) -> Result<Target, ()> {
+        let target = self.address(player, handler, info)?;
+        if handler.as_any().is::<CartographyTableScreenHandler>()
+            && target != Target::Created
+            && !matches_stack_id(info, &self.get(target))
+        {
+            return Err(());
+        }
+        Ok(target)
+    }
+    fn address(
+        &self,
+        player: &Player,
+        handler: &dyn ScreenHandler,
+        info: &SlotInfo,
+    ) -> Result<Target, ()> {
         if info.container_name.dynamic_id.is_some() {
             return Err(());
         }
         let name = info.container_name.container_name;
+        if let Some(index) = cartography::input_index(info)
+            && handler.as_any().is::<CartographyTableScreenHandler>()
+            && self.cartography.is_none()
+            && !self.creative
+        {
+            return Ok(Target::Slot(index));
+        }
         if let Some(index) = smithing::input_index(info)
             && handler.as_any().is::<SmithingTableScreenHandler>()
             && self.smithing.is_none()
@@ -1020,7 +1066,10 @@ impl InventoryPlan {
         }
         match name {
             ContainerName::CreatedOutput
-                if self.creative || self.craft.is_some() || self.smithing.is_some() =>
+                if self.creative
+                    || self.craft.is_some()
+                    || self.smithing.is_some()
+                    || self.cartography.is_some() =>
             {
                 return Ok(Target::Created);
             }
@@ -1060,7 +1109,19 @@ impl InventoryPlan {
         Ok(())
     }
 
-    fn can_put(&self, target: Target, stack: &ItemStack) -> Result<(), ()> {
+    fn can_put(
+        &self,
+        handler: &dyn ScreenHandler,
+        target: Target,
+        stack: &ItemStack,
+    ) -> Result<(), ()> {
+        if let Target::Slot(index) = target
+            && handler.as_any().is::<CartographyTableScreenHandler>()
+            && cartography::extra_input(index, stack)
+        {
+            return stack_fits(None, stack).then_some(()).ok_or(());
+        }
+
         let slot = match target {
             Target::Slot(index) => Some(self.slots[index].as_ref()),
             _ => None,
@@ -1134,8 +1195,13 @@ impl InventoryPlan {
                     return false;
                 }
             }
-            if let Some(craft) = &self.craft {
-                let identifier = craft.output.item.registry_key.to_string();
+            if let Some(output) = self
+                .craft
+                .as_ref()
+                .map(|craft| &craft.output)
+                .or_else(|| self.cartography.map(|_| &self.before[2]))
+            {
+                let identifier = output.item.registry_key.to_string();
                 let mut event = CraftItemEvent::new(player.clone(), identifier.clone());
                 let mut prepare = PrepareItemCraftEvent::new(player.clone(), identifier);
                 server.plugin_manager.fire_blocking(&server, &mut event);
@@ -1183,7 +1249,15 @@ impl InventoryPlan {
         true
     }
 
-    fn slots_current(&self, handler: &dyn ScreenHandler) -> bool {
+    fn slots_current(&self, player: &Player, handler: &dyn ScreenHandler) -> bool {
+        let cartography = handler.as_any().is::<CartographyTableScreenHandler>();
+        if self.cartography.is_some()
+            && (!cartography
+                || !cartography::result(player, &self.before[0], &self.before[1])
+                    .is_some_and(|result| result.are_equal(&self.before[2])))
+        {
+            return false;
+        }
         let smithing = handler
             .as_any()
             .downcast_ref::<SmithingTableScreenHandler>();
@@ -1198,6 +1272,7 @@ impl InventoryPlan {
         }
         for (index, before) in self.before.iter().enumerate() {
             let recipe_input = (smithing.is_some() && index < 4)
+                || (cartography && index < 3)
                 || self
                     .craft
                     .as_ref()
@@ -1213,6 +1288,15 @@ impl InventoryPlan {
     }
 
     fn commit(&self, player: &Arc<Player>, checkpoint_required: bool) -> InventoryCommit {
+        self.commit_with_drop(player, checkpoint_required, None)
+    }
+
+    fn commit_with_drop(
+        &self,
+        player: &Arc<Player>,
+        checkpoint_required: bool,
+        dropped: Option<&mut ItemStack>,
+    ) -> InventoryCommit {
         let current = player
             .current_screen_handler
             .lock()
@@ -1233,7 +1317,7 @@ impl InventoryPlan {
         {
             return InventoryCommit::Rejected;
         }
-        if !self.slots_current(&*handler) {
+        if !self.slots_current(player, &*handler) {
             return InventoryCommit::Rejected;
         }
         let cursor_changed = !same_stack(&self.cursor_before, &self.cursor_after);
@@ -1274,11 +1358,27 @@ impl InventoryPlan {
         if checkpoint_required && transfer.is_none() {
             return InventoryCommit::Rejected;
         }
+        let Ok(resolved) = self.finish_map(player.as_ref(), dropped) else {
+            return InventoryCommit::Rejected;
+        };
+        let finalized = |target: Target, fallback: &ItemStack| {
+            resolved
+                .as_ref()
+                .filter(|(at, _)| *at == target)
+                .map_or_else(|| fallback.clone(), |(_, stack)| stack.clone())
+        };
         for (index, after) in self.after.iter().enumerate() {
             if !same_stack(&self.before[index], after) {
+                let after = finalized(Target::Slot(index), after);
                 self.slots[index].set_stack(after.clone());
-                handler.set_received_stack(index, after.clone());
+                handler.set_received_stack(index, after);
             }
+        }
+        if let Some(table) = handler
+            .as_any()
+            .downcast_ref::<CartographyTableScreenHandler>()
+        {
+            cartography::refresh(table, player.as_ref());
         }
         if let Some(table) = handler
             .as_any()
@@ -1288,7 +1388,7 @@ impl InventoryPlan {
             table.update_output();
         }
         if let Some(cursor) = &mut cursor {
-            **cursor = self.cursor_after.clone();
+            **cursor = finalized(Target::Cursor, &self.cursor_after);
         }
         if let Some(transfer) = transfer {
             transfer.record();
@@ -1339,7 +1439,21 @@ impl InventoryPlan {
         let outcome = if self.authorize(player, dragging)
             && (retry_until.is_none() || can_resume_storage_request(player))
         {
-            if self.smithing.is_some()
+            if self.cartography == Some(Target::Created)
+                && let [output] = self.drops.as_slice()
+            {
+                if player.try_drop_cartography(output, || {
+                    let mut resolved = output.clone();
+                    (self.commit_with_drop(player, false, Some(&mut resolved))
+                        == InventoryCommit::Applied)
+                        .then_some(resolved)
+                }) {
+                    self.drops.clear();
+                    InventoryCommit::Applied
+                } else {
+                    InventoryCommit::Rejected
+                }
+            } else if self.smithing.is_some()
                 && let [output] = self.drops.as_slice()
             {
                 if player.try_drop_smithing(output, || {
@@ -1385,6 +1499,9 @@ impl InventoryPlan {
                 i32::from(craft.output.item_count),
             );
             player.on_recipe_crafted(&craft.output);
+        }
+        if self.cartography.is_some() {
+            record_cartography(player.as_ref(), &self.before[2]);
         }
         if let Some(output) = &self.smithing {
             record_smithing(player.as_ref(), output);
@@ -1888,7 +2005,7 @@ impl BedrockClient {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone();
-        let (cursor, storage, smithing) = {
+        let (cursor, storage, workstation) = {
             let handler = current
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1909,11 +2026,23 @@ impl BedrockClient {
                             .collect(),
                     )
                 });
-            let smithing = handler
+            let inputs = if handler.as_any().is::<SmithingTableScreenHandler>() {
+                &SMITHING_INPUTS[..]
+            } else if let Some(table) = handler
                 .as_any()
-                .is::<SmithingTableScreenHandler>()
-                .then(|| std::array::from_fn::<_, 3, _>(|i| behaviour.slots[i].get_cloned_stack()));
-            (behaviour.cursor_stack.clone(), storage, smithing)
+                .downcast_ref::<CartographyTableScreenHandler>()
+            {
+                cartography::refresh(table, player);
+                &CARTOGRAPHY_INPUTS[..]
+            } else {
+                &[]
+            };
+            let workstation: Vec<_> = inputs
+                .iter()
+                .enumerate()
+                .map(|(i, &addr)| (addr, behaviour.slots[i].get_cloned_stack()))
+                .collect();
+            (behaviour.cursor_stack.clone(), storage, workstation)
         };
         let cursor = cursor
             .lock()
@@ -1937,14 +2066,12 @@ impl BedrockClient {
                 slots,
             ));
         }
-        if let Some(inputs) = smithing {
-            for ((name, slot), stack) in SMITHING_INPUTS.into_iter().zip(inputs) {
-                super::send_bedrock_inventory_slot(
-                    self,
-                    (CURSOR_SLOT.0, name, u32::from(slot)),
-                    &stack,
-                );
-            }
+        for ((name, slot), stack) in workstation {
+            super::send_bedrock_inventory_slot(
+                self,
+                (CURSOR_SLOT.0, name, u32::from(slot)),
+                &stack,
+            );
         }
         super::send_bedrock_cursor_stack(self, &cursor);
         for (target, stack) in equipment {

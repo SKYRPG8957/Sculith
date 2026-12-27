@@ -1,7 +1,7 @@
+use sculith_protocol::bedrock::client::set_actor_data::entity_data_flag;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicI32, AtomicU8, Ordering};
 use std::sync::{Arc, Weak};
-use uuid::Uuid;
 
 use sculith_data::entity::EntityType;
 use sculith_data::sound::Sound;
@@ -25,9 +25,9 @@ use crate::entity::{
             RaiderData, RaiderMoveThroughVillageGoal,
         },
     },
-    projectile::evoker_fangs::EvokerFangsEntity,
-    r#type::from_type,
 };
+
+mod spells;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u8)]
@@ -123,7 +123,11 @@ impl EvokerEntity {
     }
 
     pub fn set_is_casting_spell(&self, spell: IllagerSpell) {
-        self.current_spell.store(spell as u8, Ordering::Relaxed);
+        let previous = self.current_spell.swap(spell as u8, Ordering::Relaxed);
+        if (previous == 0) != (spell == IllagerSpell::None) {
+            self.get_entity()
+                .set_bedrock_flag(entity_data_flag::CASTING, spell != IllagerSpell::None);
+        }
         let entity = &self.mob_entity.living_entity.entity;
         entity.set_synced_data(
             sculith_data::tracked_data::evoker::SPELL_CASTING_ID,
@@ -146,6 +150,19 @@ impl EvokerEntity {
 }
 
 impl Mob for EvokerEntity {
+    fn can_attack(&self, target: &dyn EntityBase) -> bool {
+        let caster: &dyn EntityBase = self;
+        self.can_attack_base(target) && !caster.is_allied_to(target)
+    }
+
+    fn mob_considers_entity_as_ally(
+        &self,
+        other: &dyn EntityBase,
+        _brain: Option<&crate::entity::ai::brain::BrainState>,
+    ) -> Option<bool> {
+        Some(self.friend(other))
+    }
+
     fn as_patrolling_monster(&self) -> Option<&dyn PatrollingMonster> {
         Some(self)
     }
@@ -223,12 +240,23 @@ impl Goal for EvokerCastingSpellGoal {
 
     fn start(&mut self, _mob: &dyn Mob) {
         if let Some(evoker) = self.evoker.upgrade() {
+            evoker.mob_entity.steered().navigator().stop();
             evoker
                 .mob_entity
                 .living_entity
                 .entity
                 .velocity
                 .store(Vector3::new(0.0, 0.0, 0.0));
+        }
+    }
+
+    fn tick(&mut self, mob: &dyn Mob) {
+        let body = mob.get_mob_entity();
+        if let Some(enemy) = body.get_target() {
+            body.look_control
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .look_at_entity_with_range(&enemy, 30.0, 30.0);
         }
     }
 
@@ -272,16 +300,19 @@ impl Goal for EvokerAttackSpellGoal {
         if entity.tick_count.load(Ordering::Relaxed) < self.next_attack_tick {
             return false;
         }
-        let target = evoker.mob_entity.get_target();
-        target.is_some()
+        evoker.can_cast_at_target(&EntityType::EVOKER_FANGS)
     }
 
     fn should_continue(&mut self, _mob: &dyn Mob) -> bool {
         self.warmup_delay > 0
+            && self
+                .evoker
+                .upgrade()
+                .is_some_and(|caster| caster.can_cast_at_target(&EntityType::EVOKER_FANGS))
     }
 
     fn start(&mut self, _mob: &dyn Mob) {
-        self.warmup_delay = 20;
+        self.warmup_delay = self.get_tick_count(20);
         if let Some(evoker) = self.evoker.upgrade() {
             evoker.set_spell_casting_time(40);
             let age = evoker
@@ -290,7 +321,7 @@ impl Goal for EvokerAttackSpellGoal {
                 .entity
                 .tick_count
                 .load(Ordering::Relaxed);
-            self.next_attack_tick = age + 100;
+            self.next_attack_tick = age.saturating_add(100);
             evoker.set_is_casting_spell(IllagerSpell::Fangs);
             evoker
                 .mob_entity
@@ -302,89 +333,10 @@ impl Goal for EvokerAttackSpellGoal {
 
     fn tick(&mut self, _mob: &dyn Mob) {
         self.warmup_delay -= 1;
-        if self.warmup_delay == 0 {
-            let Some(evoker) = self.evoker.upgrade() else {
-                return;
-            };
-            let target = evoker.mob_entity.get_target();
-            let Some(target) = target else {
-                return;
-            };
-
-            let evoker_ent = &evoker.mob_entity.living_entity.entity;
-            evoker_ent.play_sound(Sound::EntityEvokerCastSpell);
-
-            let evoker_pos = evoker_ent.pos.load();
-            let target_pos = target.get_entity().pos.load();
-
-            let dx = target_pos.x - evoker_pos.x;
-            let dz = target_pos.z - evoker_pos.z;
-            let angle_towards_target = (dz.atan2(dx)) as f32;
-
-            let min_y = evoker_pos.y.min(target_pos.y);
-            let dist_sq = evoker_pos.squared_distance_to_vec(&target_pos);
-            let world = evoker_ent.world.load();
-
-            if dist_sq < 81.0 {
-                // Close range: concentric rings around Evoker
-                for i in 0..5 {
-                    let angle = angle_towards_target + (i as f32) * std::f32::consts::PI * 0.4;
-                    let spawn_x = evoker_pos.x + (angle.cos() as f64) * 1.5;
-                    let spawn_z = evoker_pos.z + (angle.sin() as f64) * 1.5;
-                    let pos = Vector3::new(spawn_x, min_y, spawn_z);
-
-                    let entity = Entity::from_uuid(
-                        Uuid::new_v4(),
-                        world.clone(),
-                        pos,
-                        &EntityType::EVOKER_FANGS,
-                    );
-                    let fangs =
-                        Arc::new(EvokerFangsEntity::new(entity, 0, angle, Some(evoker_ent)));
-                    world.spawn_entity(fangs);
-                }
-
-                for i in 0..8 {
-                    let angle = angle_towards_target
-                        + (i as f32) * std::f32::consts::PI * 2.0 / 8.0
-                        + 1.256_637_1;
-                    let spawn_x = evoker_pos.x + (angle.cos() as f64) * 2.5;
-                    let spawn_z = evoker_pos.z + (angle.sin() as f64) * 2.5;
-                    let pos = Vector3::new(spawn_x, min_y, spawn_z);
-
-                    let entity = Entity::from_uuid(
-                        Uuid::new_v4(),
-                        world.clone(),
-                        pos,
-                        &EntityType::EVOKER_FANGS,
-                    );
-                    let fangs =
-                        Arc::new(EvokerFangsEntity::new(entity, 3, angle, Some(evoker_ent)));
-                    world.spawn_entity(fangs);
-                }
-            } else {
-                // Long range: line of fangs towards target
-                for i in 0..16 {
-                    let reach = 1.25 * ((i + 1) as f64);
-                    let spawn_x = evoker_pos.x + (angle_towards_target.cos() as f64) * reach;
-                    let spawn_z = evoker_pos.z + (angle_towards_target.sin() as f64) * reach;
-                    let pos = Vector3::new(spawn_x, min_y, spawn_z);
-
-                    let entity = Entity::from_uuid(
-                        Uuid::new_v4(),
-                        world.clone(),
-                        pos,
-                        &EntityType::EVOKER_FANGS,
-                    );
-                    let fangs = Arc::new(EvokerFangsEntity::new(
-                        entity,
-                        i as u32,
-                        angle_towards_target,
-                        Some(evoker_ent),
-                    ));
-                    world.spawn_entity(fangs);
-                }
-            }
+        if self.warmup_delay == 0
+            && let Some(evoker) = self.evoker.upgrade()
+        {
+            evoker.cast_fangs();
         }
     }
 }
@@ -418,8 +370,7 @@ impl Goal for EvokerSummonSpellGoal {
         if entity.tick_count.load(Ordering::Relaxed) < self.next_attack_tick {
             return false;
         }
-        let target = evoker.mob_entity.get_target();
-        if target.is_none() {
+        if !evoker.can_cast_at_target(&EntityType::VEX) {
             return false;
         }
 
@@ -429,19 +380,23 @@ impl Goal for EvokerSummonSpellGoal {
         let nearby = world.get_entities_at_box(&bb);
         let vex_count = nearby
             .iter()
-            .filter(|e| *e.get_entity().entity_type == EntityType::VEX)
+            .filter(|e| e.get_entity().entity_type == &EntityType::VEX && e.can_be_seen_by_anyone())
             .count();
 
-        let max_allowed = (rand::random::<u8>() % 8 + 1) as usize;
+        let max_allowed = rand::random_range(1..=8);
         vex_count < max_allowed
     }
 
     fn should_continue(&mut self, _mob: &dyn Mob) -> bool {
         self.warmup_delay > 0
+            && self
+                .evoker
+                .upgrade()
+                .is_some_and(|caster| caster.can_cast_at_target(&EntityType::VEX))
     }
 
     fn start(&mut self, _mob: &dyn Mob) {
-        self.warmup_delay = 20;
+        self.warmup_delay = self.get_tick_count(20);
         if let Some(evoker) = self.evoker.upgrade() {
             evoker.set_spell_casting_time(100);
             let age = evoker
@@ -450,7 +405,7 @@ impl Goal for EvokerSummonSpellGoal {
                 .entity
                 .tick_count
                 .load(Ordering::Relaxed);
-            self.next_attack_tick = age + 340;
+            self.next_attack_tick = age.saturating_add(340);
             evoker.set_is_casting_spell(IllagerSpell::SummonVex);
             evoker
                 .mob_entity
@@ -462,28 +417,10 @@ impl Goal for EvokerSummonSpellGoal {
 
     fn tick(&mut self, _mob: &dyn Mob) {
         self.warmup_delay -= 1;
-        if self.warmup_delay == 0 {
-            let Some(evoker) = self.evoker.upgrade() else {
-                return;
-            };
-            let evoker_ent = &evoker.mob_entity.living_entity.entity;
-            evoker_ent.play_sound(Sound::EntityEvokerCastSpell);
-
-            let world = evoker_ent.world.load();
-            let evoker_pos = evoker_ent.pos.load();
-
-            for _ in 0..3 {
-                let offset_x = (rand::random::<i32>() % 5 - 2) as f64;
-                let offset_z = (rand::random::<i32>() % 5 - 2) as f64;
-                let spawn_pos = Vector3::new(
-                    evoker_pos.x + offset_x,
-                    evoker_pos.y + 1.0,
-                    evoker_pos.z + offset_z,
-                );
-
-                let vex = from_type(&EntityType::VEX, spawn_pos, &world, Uuid::new_v4());
-                world.spawn_entity(vex);
-            }
+        if self.warmup_delay == 0
+            && let Some(evoker) = self.evoker.upgrade()
+        {
+            evoker.summon_vexes();
         }
     }
 }
@@ -616,3 +553,6 @@ impl Goal for EvokerWololoSpellGoal {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

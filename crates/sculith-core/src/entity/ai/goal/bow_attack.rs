@@ -4,14 +4,15 @@ use sculith_data::entity::EntityType;
 use sculith_data::item::Item;
 use sculith_data::item_stack::ItemStack;
 use sculith_data::sound::{Sound, SoundCategory};
-use sculith_util::Hand;
+use sculith_util::{Difficulty, Hand};
 use std::sync::Arc;
 
 use crate::entity::ai::goal::{Controls, Goal};
 use crate::entity::ai::pathfinder::NavigatorGoal;
 use crate::entity::mob::Mob;
-use crate::entity::projectile::arrow::{ArrowEntity, ArrowPickup};
+use crate::entity::projectile::arrow::ArrowEntity;
 use crate::entity::{Entity, EntityBase};
+use crate::world::World;
 
 /// Ranged bow attack used by skeletons and their variants.
 /// Mirrors vanilla `RangedBowAttackGoal`: the mob keeps its distance, draws the bow
@@ -19,7 +20,7 @@ use crate::entity::{Entity, EntityBase};
 pub struct BowAttackGoal {
     goal_control: Controls,
     speed: f64,
-    attack_interval: i32,
+    fixed_interval: Option<i32>,
     squared_range: f64,
     attack_time: i32,
     see_time: i32,
@@ -38,10 +39,19 @@ impl BowAttackGoal {
 
     #[must_use]
     pub fn new(speed: f64, attack_interval: i32, range: f32) -> Self {
+        Self::with_interval(speed, Some(attack_interval), range)
+    }
+
+    #[must_use]
+    pub(crate) fn skeleton() -> Self {
+        Self::with_interval(1.0, None, 15.0)
+    }
+
+    fn with_interval(speed: f64, fixed_interval: Option<i32>, range: f32) -> Self {
         Self {
             goal_control: Controls::MOVE | Controls::LOOK,
             speed,
-            attack_interval,
+            fixed_interval,
             squared_range: f64::from(range * range),
             attack_time: -1,
             see_time: 0,
@@ -50,6 +60,22 @@ impl BowAttackGoal {
             strafing_time: -1,
             draw_ticks: 0,
             drawing: false,
+        }
+    }
+
+    fn reload_time(&self, mob: &dyn Mob) -> i32 {
+        if let Some(interval) = self.fixed_interval {
+            return interval;
+        }
+        let actor = mob.get_entity();
+        let slow =
+            actor.entity_type == &EntityType::BOGGED || actor.entity_type == &EntityType::PARCHED;
+        let hard = actor.world.load().level_info.load().difficulty == Difficulty::Hard;
+        match (slow, hard) {
+            (false, false) => 40,
+            (false, true) => 20,
+            (true, false) => 70,
+            (true, true) => 50,
         }
     }
 
@@ -66,7 +92,8 @@ impl BowAttackGoal {
 
     #[must_use]
     pub fn is_holding_bow(mob: &dyn Mob) -> bool {
-        Self::main_hand_item(mob).item.id == Item::BOW.id
+        let stack = Self::main_hand_item(mob);
+        stack.item == &Item::BOW && !stack.is_empty()
     }
 
     fn stop_drawing(&mut self, mob: &dyn Mob) {
@@ -77,22 +104,68 @@ impl BowAttackGoal {
         }
     }
 
+    fn same_combatants(mob: &dyn Mob, target: &Arc<dyn EntityBase>, world: &Arc<World>) -> bool {
+        let entity = mob.get_entity();
+        let victim = target.get_entity();
+        mob.get_mob_entity().living_entity.is_alive()
+            && victim.is_alive()
+            && Arc::ptr_eq(&entity.world.load(), world)
+            && Arc::ptr_eq(&victim.world.load(), world)
+            && mob
+                .get_mob_entity()
+                .get_target()
+                .is_some_and(|selected| Arc::ptr_eq(&selected, target))
+            && world
+                .get_entity_by_id(entity.entity_id)
+                .is_some_and(|live| std::ptr::eq(live.get_entity(), entity))
+            && world
+                .get_entity_by_id(victim.entity_id)
+                .is_some_and(|live| std::ptr::eq(live.get_entity(), victim))
+    }
+
     /// Spawns the arrow, matching vanilla `AbstractSkeleton::performRangedAttack`.
     fn shoot(mob: &dyn Mob, target: &Arc<dyn EntityBase>) {
         let entity = mob.get_entity();
-        let world = entity.world.load();
-        let world_full = entity.world.load_full();
-
-        let arrow_entity = Entity::new(world.clone(), entity.pos.load(), &EntityType::ARROW);
-        let projectile = ItemStack::new(1, &Item::ARROW);
+        let world = entity.world.load_full();
         let bow_item = Self::main_hand_item(mob);
-        let arrow = ArrowEntity::new_shot_with_weapon(
-            arrow_entity,
-            entity,
-            &projectile,
-            &bow_item,
-            ArrowPickup::Disallowed,
-        );
+        if bow_item.is_empty()
+            || bow_item.item != &Item::BOW
+            || !Self::same_combatants(mob, target, &world)
+        {
+            return;
+        }
+        let server = world.server.upgrade();
+        if server.as_ref().is_some_and(|server| {
+            let content = &server.content;
+            !content.entity(entity.entity_type)
+                || !content.entity(&EntityType::ARROW)
+                || !content.item(&Item::BOW)
+                || !content.item(&Item::ARROW)
+        }) {
+            return;
+        }
+        let mob_pos = entity.pos.load();
+        let arrow_entity = Entity::new(world.clone(), mob_pos, &EntityType::ARROW);
+        let projectile = ItemStack::new(1, &Item::ARROW);
+        let Some(arrow) =
+            ArrowEntity::try_mob_bow_shot(arrow_entity, entity, &projectile, &bow_item)
+        else {
+            return;
+        };
+        if let Some(server) = server
+            && server
+                .plugin_manager
+                .fire_blocking_lazy(&server, || {
+                    crate::plugin::api::events::entity::entity_shoot_bow::EntityShootBowEvent::new(
+                        entity.entity_id,
+                        "minecraft:bow".to_owned(),
+                        1.0,
+                    )
+                })
+                .is_some_and(|event| event.cancelled)
+        {
+            return;
+        }
 
         // Vanilla scales base damage with power and world difficulty
         let difficulty = world.level_info.load().difficulty as i32;
@@ -112,7 +185,6 @@ impl BowAttackGoal {
             arrow.set_flame(true);
         }
 
-        let mob_pos = entity.pos.load();
         let target_entity = target.get_entity();
         let target_pos = target_entity.pos.load();
 
@@ -133,23 +205,22 @@ impl BowAttackGoal {
             divergence,
         );
 
-        world.play_sound(Sound::EntityArrowShoot, SoundCategory::Hostile, &mob_pos);
-
-        let arrow: Arc<dyn EntityBase> = Arc::new(arrow);
-        let entity_id = entity.entity_id;
-        if let Some(server) = world_full.server.upgrade() {
-            let mut event =
-                crate::plugin::api::events::entity::entity_shoot_bow::EntityShootBowEvent::new(
-                    entity_id,
-                    "minecraft:bow".to_string(),
-                    1.0,
-                );
-            server.plugin_manager.fire_blocking(&server, &mut event);
-            if event.cancelled {
-                return;
-            }
+        // Weapon, shooter, target or cover can change during a launch or spawn hook.
+        let accepted = world.spawn_entity_with_init(
+            Arc::new(arrow),
+            || {
+                let current = Self::main_hand_item(mob);
+                current.uid == bow_item.uid
+                    && current.are_equal(&bow_item)
+                    && entity.pos.load() == mob_pos
+                    && Self::same_combatants(mob, target, &world)
+                    && entity.has_line_of_sight(target_entity)
+            },
+            EntityBase::init_data_tracker,
+        );
+        if accepted {
+            world.play_sound(Sound::EntitySkeletonShoot, SoundCategory::Hostile, &mob_pos);
         }
-        world_full.spawn_entity(arrow);
     }
 }
 
@@ -177,6 +248,7 @@ impl Goal for BowAttackGoal {
     fn tick(&mut self, mob: &dyn Mob) {
         let target = mob.get_mob_entity().get_target().clone();
         let Some(target) = target else {
+            self.stop_drawing(mob);
             return;
         };
 
@@ -240,15 +312,14 @@ impl Goal for BowAttackGoal {
             .look_at_entity_with_range(&target, 30.0, 30.0);
 
         if self.drawing {
+            // A brief obstruction holds a drawn bow. It does not pause the pull.
+            self.draw_ticks = (self.draw_ticks + 1).min(Self::DRAW_TIME);
             if !has_line_of_sight && self.see_time < -60 {
                 self.stop_drawing(mob);
-            } else if has_line_of_sight {
-                self.draw_ticks += 1;
-                if self.draw_ticks >= Self::DRAW_TIME {
-                    self.stop_drawing(mob);
-                    Self::shoot(mob, &target);
-                    self.attack_time = self.attack_interval;
-                }
+            } else if has_line_of_sight && self.draw_ticks >= Self::DRAW_TIME {
+                self.stop_drawing(mob);
+                Self::shoot(mob, &target);
+                self.attack_time = self.reload_time(mob);
             }
         } else {
             self.attack_time -= 1;
@@ -271,3 +342,6 @@ impl Goal for BowAttackGoal {
         self.goal_control
     }
 }
+
+#[cfg(test)]
+mod tests;

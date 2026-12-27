@@ -4684,10 +4684,15 @@ impl LivingEntity {
         source: Option<&dyn EntityBase>,
         cause: Option<&dyn EntityBase>,
     ) -> bool {
-        let mut amount = amount;
-
-        // Check invulnerability before applying damage
-        if self.entity.is_invulnerable_to(&damage_type, cause) {
+        // A returned large fireball bypasses the ghast's innate fire immunity,
+        // but still passes through the normal damage, plugin and death pipeline.
+        let returned_fireball = self.entity.entity_type == &EntityType::GHAST
+            && crate::entity::mob::ghast::is_returned_fireball(source, cause);
+        let mut amount = if returned_fireball { 1000.0 } else { amount };
+        if self
+            .entity
+            .ignores_hit(&damage_type, cause, returned_fireball)
+        {
             return false;
         }
 

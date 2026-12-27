@@ -1,6 +1,6 @@
 //! A Java hanging actor projects onto the Bedrock primary block layer.
 //! The frame remains the only authoritative, saved and damageable object.
-use super::{EntityBase, ItemFrameEntity, Player};
+use super::{EntityBase, ItemFrameEntity, Player, map_id};
 use crate::{
     block::BlockPlacement, entity::player::ItemUseSnapshot, net::bedrock::BedrockClient,
     plugin::player::player_interact_entity_event::PlayerInteractEntityEvent, server::Server,
@@ -22,7 +22,7 @@ use sculith_util::{
 };
 use std::sync::Arc;
 
-// assets/bedrock/block_states.nbt, facing_direction 0..5, photo/map bits clear.
+// assets/bedrock/block_states.nbt, facing_direction 0..5, photo bit clear. The map bit changes the rendered surface.
 // These two blocks have no Java block-state equivalent.
 const FRAME: [u32; 6] = [
     2_475_575_814,
@@ -39,6 +39,23 @@ const GLOW_FRAME: [u32; 6] = [
     3_607_057_840,
     350_970_419,
     2_063_999_914,
+];
+
+const MAP_FRAME: [u32; 6] = [
+    4_205_818_865,
+    4_163_036_332,
+    3_453_056_187,
+    4_266_857_694,
+    735_150_253,
+    241_396_952,
+];
+const GLOW_MAP_FRAME: [u32; 6] = [
+    1_409_158_516,
+    594_507_737,
+    2_715_025_990,
+    1_050_399_555,
+    3_167_387_360,
+    3_182_707_925,
 ];
 
 #[derive(Clone, Copy)]
@@ -80,7 +97,12 @@ fn displayed_item(stack: &ItemStack, legacy: bool) -> Option<NbtCompound> {
 
 impl ItemFrameEntity {
     fn runtime_id(&self) -> u32 {
-        let states = if self.is_glow() { GLOW_FRAME } else { FRAME };
+        let states = match (self.is_glow(), map_id(&self.get_item()).is_some()) {
+            (false, false) => FRAME,
+            (false, true) => MAP_FRAME,
+            (true, false) => GLOW_FRAME,
+            (true, true) => GLOW_MAP_FRAME,
+        };
         states[usize::from(self.get_facing().to_index())]
     }
 
@@ -117,6 +139,40 @@ impl ItemFrameEntity {
         if self.can_project(&self.entity.world.load(), pos) {
             client.try_enqueue_client_packet(&CUpdateBlock::new(pos, self.runtime_id()));
             client.try_enqueue_client_packet(&self.block_actor(pos, !client.uses_26_70_layout()));
+            if let Some(image) = self.map_image() {
+                image.bedrock(client);
+            }
+        }
+    }
+
+    /// Changing the map bit requires a block update before its new actor data.
+    pub(super) fn refresh_map(&self) {
+        let world = self.entity.world.load();
+        let Some(tracked) = world
+            .entity_tracker
+            .get_tracked_entity(self.entity.entity_id)
+        else {
+            return;
+        };
+        let image = self.map_image();
+        let pos = self.entity.block_pos.load();
+        let block = self
+            .can_project(&world, pos)
+            .then(|| CUpdateBlock::new(pos, self.runtime_id()));
+        for viewer in tracked.viewers().iter() {
+            if let Some(client) = viewer.client.bedrock()
+                && let Some(block) = &block
+            {
+                client.try_enqueue_client_packet(block);
+                if let Some(map) = &image {
+                    map.bedrock(client);
+                }
+            }
+            if let Some(client) = viewer.client.java()
+                && let Some(map) = &image
+            {
+                map.java(client);
+            }
         }
     }
 
@@ -261,6 +317,9 @@ impl ItemFrameEntity {
     }
 
     pub(crate) fn is_frame_runtime(id: u32) -> bool {
-        FRAME.contains(&id) || GLOW_FRAME.contains(&id)
+        FRAME.contains(&id)
+            || GLOW_FRAME.contains(&id)
+            || MAP_FRAME.contains(&id)
+            || GLOW_MAP_FRAME.contains(&id)
     }
 }

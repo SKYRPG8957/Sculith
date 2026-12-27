@@ -1,4 +1,5 @@
 pub mod advancement;
+mod cartography;
 mod chunk_delivery;
 pub mod client_move;
 pub mod client_push;
@@ -7,6 +8,7 @@ mod experience;
 mod experience_pickup;
 pub mod forms;
 mod item_use;
+pub(crate) mod maps;
 mod picking;
 pub(crate) mod respawn;
 pub(crate) use respawn::bedrock_dimension_id;
@@ -279,6 +281,7 @@ use sculith_data::tag::Taggable;
 use sculith_data::{
     Block, BlockState, BlockStateId, Enchantment, screen::WindowType, tag, translation,
 };
+use sculith_inventory::cartography_table_screen_handler::CartographyTableScreenHandler;
 use sculith_inventory::crafting::crafting_inventory::CraftingInventory;
 use sculith_inventory::double::DoubleInventory;
 use sculith_inventory::generic_container_screen_handler::GenericContainerScreenHandler;
@@ -307,13 +310,13 @@ use sculith_protocol::codec::var_ulong::VarULong;
 use sculith_protocol::java::client::play::{
     Animation, CAcknowledgeBlockChange, CActionBar, CAwardStats, CBlockUpdate, CChangeDifficulty,
     CCloseContainer, CCombatDeath, CCustomPayload, CDisguisedChatMessage, CEntityAnimation,
-    CEntityVelocity, CGameEvent, CHurtAnimation, CItemCooldown, CMapItemData, COpenBook,
-    COpenMountScreen, COpenScreen, COpenSignEditor, CParticle, CPlayServerLinks, CPlayerAbilities,
-    CPlayerInfoUpdate, CPlayerPosition, CPlayerSpawnPosition, CRespawn, CSetCamera,
-    CSetContainerContent, CSetContainerProperty, CSetContainerSlot, CSetCursorItem, CSetHealth,
-    CSetPlayerInventory, CSetSelectedSlot, CSoundEffect, CStopSound, CSubtitle, CSystemChatMessage,
-    CTabList, CTitleAnimation, CTitleText, CUnloadChunk, CUpdateMobEffect, CUpdateTime, GameEvent,
-    MapIcon, MapPatch, PlayerAction, PlayerInfoFlags, PlayerSpawnData, PreviousMessage, Statistic,
+    CEntityVelocity, CGameEvent, CHurtAnimation, CItemCooldown, COpenBook, COpenMountScreen,
+    COpenScreen, COpenSignEditor, CParticle, CPlayServerLinks, CPlayerAbilities, CPlayerInfoUpdate,
+    CPlayerPosition, CPlayerSpawnPosition, CRespawn, CSetCamera, CSetContainerContent,
+    CSetContainerProperty, CSetContainerSlot, CSetCursorItem, CSetHealth, CSetPlayerInventory,
+    CSetSelectedSlot, CSoundEffect, CStopSound, CSubtitle, CSystemChatMessage, CTabList,
+    CTitleAnimation, CTitleText, CUnloadChunk, CUpdateMobEffect, CUpdateTime, GameEvent,
+    PlayerAction, PlayerInfoFlags, PlayerSpawnData, PreviousMessage, Statistic,
 };
 use sculith_protocol::java::server::play::{
     SClickSlot, SContainerButtonClick, SRenameItem, SlotActionType,
@@ -558,9 +561,9 @@ const fn bedrock_container_slot(
             _ => None,
         },
         Some(WindowType::CartographyTable) => match slot_idx {
-            0 => Some((ContainerName::CartographyInput, 0)),
-            1 => Some((ContainerName::CartographyAdditional, 1)),
-            2 => Some((ContainerName::CartographyResultPreview, 2)),
+            0..=1 => {
+                Some(crate::net::bedrock::play::player_inventory::CARTOGRAPHY_INPUTS[slot_idx])
+            }
             _ => None,
         },
         Some(WindowType::Loom) => match slot_idx {
@@ -615,7 +618,7 @@ const fn bedrock_mount_slot(
 
 const fn bedrock_slot_window(window: u32, window_type: Option<WindowType>) -> u32 {
     match window_type {
-        Some(WindowType::Smithing) => {
+        Some(WindowType::Smithing | WindowType::CartographyTable) => {
             sculith_protocol::bedrock::server::inventory_transaction::WINDOW_ID_UI as u32
         }
         _ => window,
@@ -827,6 +830,7 @@ pub struct Player {
     pub mining: AtomicBool,
     pub start_mining_time: AtomicI32,
     pub tick_counter: AtomicI32,
+    map_views: maps::MapViews,
     pub mining_pos: Mutex<BlockPos>,
     /// Vanilla `hasDelayedDestroy`: a finish below the progress threshold continues in tick.
     pub has_delayed_destroy: AtomicBool,
@@ -1179,6 +1183,7 @@ impl Player {
             raid_omen_position: AtomicCell::new(None),
             entered_lava_pos: AtomicCell::new(None),
             tick_counter: AtomicI32::new(0),
+            map_views: maps::MapViews::default(),
             start_mining_time: AtomicI32::new(0),
             last_input: AtomicI8::new(0),
             carried_item: Mutex::new(None),
@@ -7021,94 +7026,6 @@ impl Player {
         }
     }
 
-    pub fn tick_maps(&self, server: &Server) {
-        use sculith_data::data_component_impl::MapIdImpl;
-        use sculith_data::item::Item;
-
-        self.tick_inventory_item_components(server);
-
-        for hand in Hand::all() {
-            let stack = self.inventory().get_stack_in_hand(hand);
-
-            if stack.item.id == Item::FILLED_MAP.id
-                && let Some(map_id_comp) = stack.get_data_component::<MapIdImpl>()
-            {
-                let map_id = map_id_comp.id;
-                if let Some(map_data_arc) = server.map_manager.get_map(map_id)
-                    && let Ok(mut map_data) = map_data_arc.try_lock()
-                {
-                    if !map_data.locked {
-                        map_data.update(self);
-                    }
-
-                    let tick_count = self.tick_counter.load(Ordering::Relaxed);
-                    if map_data.dirty || tick_count % 10 == 0 {
-                        let scale = 1 << map_data.scale;
-                        let pos = self.position();
-                        let dx = pos.x - map_data.center_x as f64;
-                        let dz = pos.z - map_data.center_z as f64;
-
-                        let raw_x = dx / scale as f64 * 2.0;
-                        let raw_z = dz / scale as f64 * 2.0;
-                        let is_off_map = !(-127.0..=127.0).contains(&raw_x)
-                            || !(-127.0..=127.0).contains(&raw_z);
-
-                        let icon_x = raw_x.clamp(-128.0, 127.0) as i8;
-                        let icon_z = raw_z.clamp(-128.0, 127.0) as i8;
-
-                        let yaw = self.living_entity.entity.yaw.load();
-                        let icon_direction =
-                            ((((yaw * 16.0 / 360.0).round() as i32 + 8) % 16 + 16) % 16) as i8;
-
-                        let decoration_type = if is_off_map {
-                            &sculith_data::map_decoration::MapDecorationType::PLAYER_OFF_MAP
-                        } else {
-                            &sculith_data::map_decoration::MapDecorationType::PLAYER
-                        };
-
-                        let mut icons = vec![MapIcon {
-                            icon_type: VarInt(decoration_type.id as i32),
-                            x: icon_x,
-                            z: icon_z,
-                            direction: icon_direction,
-                            display_name: None,
-                        }];
-                        icons.extend(map_data.decorations.iter().map(|decoration| {
-                            MapIcon {
-                                icon_type: VarInt(decoration.icon_type),
-                                x: decoration.x,
-                                z: decoration.z,
-                                direction: decoration.direction,
-                                display_name: decoration
-                                    .display_name
-                                    .as_ref()
-                                    .map(|name| TextComponent::text(name.clone())),
-                            }
-                        }));
-
-                        let data = map_data.dirty.then(|| MapPatch {
-                            columns: 128,
-                            rows: 128,
-                            x: 0,
-                            z: 0,
-                            data: &*map_data.colors,
-                        });
-
-                        self.try_send_client_packet(&CMapItemData {
-                            map_id: VarInt(map_id),
-                            scale: map_data.scale,
-                            tracking_position: true,
-                            locked: map_data.locked,
-                            icons: Some(&icons),
-                            data,
-                        });
-                        map_data.dirty = false;
-                    }
-                }
-            }
-        }
-    }
-
     pub fn add_effect(&self, effect: Effect) {
         self.living_entity.add_effect(effect);
         self.trigger_advancement(
@@ -7331,12 +7248,19 @@ impl Player {
         let Some(position) = self.open_container_pos.load() else {
             return true;
         };
-        if handler.as_any().is::<SmithingTableScreenHandler>() {
+        let required = if handler.as_any().is::<SmithingTableScreenHandler>() {
+            Some(&Block::SMITHING_TABLE)
+        } else if handler.as_any().is::<CartographyTableScreenHandler>() {
+            Some(&Block::CARTOGRAPHY_TABLE)
+        } else {
+            None
+        };
+        if let Some(block) = required {
             return self.can_interact_with_block_at(&position, 4.0)
                 && self
                     .world()
                     .get_block_state_if_loaded(&position)
-                    .is_some_and(|state| Block::from_state_id(state.id) == &Block::SMITHING_TABLE);
+                    .is_some_and(|state| Block::from_state_id(state.id) == block);
         }
         let Some(inventory) = handler
             .as_any()
@@ -7784,6 +7708,7 @@ impl Player {
             cursor_item,
             window_type,
             smithing_click,
+            table_click,
         ) = {
             let screen_handler_arc = self
                 .current_screen_handler
@@ -7826,6 +7751,7 @@ impl Player {
                 cursor_item,
                 window_type,
                 smithing_click,
+                cartography::TableClick::capture(self, &screen_handler_arc, &*screen_handler),
             )
         };
 
@@ -7966,8 +7892,21 @@ impl Player {
             return;
         }
 
-        if slot == 0
-            && window_type != Some(WindowType::Smithing)
+        let craft_result = match window_type {
+            Some(WindowType::Smithing) => false,
+            Some(WindowType::CartographyTable) => {
+                slot == 2
+                    && matches!(
+                        packet.mode,
+                        SlotActionType::Pickup
+                            | SlotActionType::QuickMove
+                            | SlotActionType::Swap
+                            | SlotActionType::Throw
+                    )
+            }
+            _ => slot == 0,
+        };
+        if craft_result
             && let Some(ref stack) = clicked_item
             && !stack.is_empty()
         {
@@ -8071,6 +8010,14 @@ impl Player {
             }
         }
 
+        if slot == 2
+            && let Some(click) = &table_click
+        {
+            click.take(self, server, &packet);
+            cancel_screen();
+            return;
+        }
+
         if packet.mode == SlotActionType::Throw
             && let Some(click) = &smithing_click
             && click.single_output()
@@ -8088,6 +8035,25 @@ impl Player {
         let mut screen_handler = screen_handler_arc
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+        // A click on another menu must not turn into a map craft after a plugin reopens the UI.
+        if table_click.as_ref().map_or_else(
+            || {
+                screen_handler
+                    .as_any()
+                    .is::<CartographyTableScreenHandler>()
+            },
+            |snapshot| !snapshot.current(self, &screen_handler_arc, &*screen_handler),
+        ) {
+            if let Some(table) = screen_handler
+                .as_any()
+                .downcast_ref::<CartographyTableScreenHandler>()
+            {
+                table.refresh(self.as_ref());
+            }
+            screen_handler.sync_state();
+            return;
+        }
 
         if smithing_click
             .is_some_and(|snapshot| !snapshot.current(self, &screen_handler_arc, &*screen_handler))

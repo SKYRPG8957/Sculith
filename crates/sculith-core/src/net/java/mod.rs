@@ -446,13 +446,19 @@ impl JavaClient {
     fn encode_chunk_frame(
         chunk: &sculith_world::chunk::ChunkData,
         version: JavaMinecraftVersion,
+        content: &crate::content::Content,
     ) -> Option<Bytes> {
         let mut buf = Vec::with_capacity(32 * 1024);
         if let Err(err) = buf.write_var_int(&VarInt(CChunkData::to_id(version))) {
             error!("Failed to write chunk data id: {err:?}");
             return None;
         }
-        if let Err(err) = CChunkData(chunk).write_packet_data(&mut buf, &version) {
+        if let Err(err) = chunk_data::v1_18::write_chunk_data_with_content(
+            chunk,
+            &mut buf,
+            version,
+            Some(content),
+        ) {
             error!("Failed to write chunk data: {err:?}");
             return None;
         }
@@ -506,11 +512,12 @@ impl JavaClient {
 
         let (tx, rx) = oneshot::channel();
         let version = target.native_codec();
+        let content = server.content.clone();
         server.compute_pool.spawn(move || {
             let mut serialized = Vec::with_capacity(valid_chunks.len());
             for chunk in valid_chunks {
                 let pos = Vector2::new(chunk.x, chunk.z);
-                serialized.push((pos, Self::encode_chunk_frame(&chunk, version)));
+                serialized.push((pos, Self::encode_chunk_frame(&chunk, version, &content)));
             }
             let _ = tx.send(serialized);
         });

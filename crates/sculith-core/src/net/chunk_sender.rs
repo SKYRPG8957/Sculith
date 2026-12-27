@@ -17,9 +17,7 @@ use sculith_data::packet::CURRENT_MC_VERSION;
 use sculith_protocol::codec::var_int::VarInt;
 use sculith_protocol::java::client::play::{CChunkBatchEnd, CChunkBatchStart, CUnloadChunk};
 use sculith_protocol::ser::NetworkWriteExt;
-use sculith_protocol::{
-    ClientPacket, ConnectionState, MAX_PACKET_DATA_SIZE, MultiVersionJavaPacket,
-};
+use sculith_protocol::{ConnectionState, MAX_PACKET_DATA_SIZE, MultiVersionJavaPacket};
 use sculith_util::math::vector2::Vector2;
 use sculith_util::shard_map::ShardMap;
 use sculith_util::version::JavaMinecraftVersion;
@@ -112,7 +110,11 @@ pub struct EncodedChunk {
 }
 
 impl EncodedChunk {
-    fn encode(candidate: &PreparedChunk, version: JavaMinecraftVersion) -> Option<Self> {
+    fn encode(
+        candidate: &PreparedChunk,
+        version: JavaMinecraftVersion,
+        content: Option<&crate::content::Content>,
+    ) -> Option<Self> {
         let chunk = &candidate.chunk;
         let terrain_revision = chunk.section.terrain_revision();
         // The Java column contains block entity NBT even when both palettes are unchanged.
@@ -121,9 +123,13 @@ impl EncodedChunk {
         buffer
             .write_var_int(&VarInt(CChunkData::to_id(version)))
             .ok()?;
-        CChunkData(chunk)
-            .write_packet_data(&mut buffer, &version)
-            .ok()?;
+        crate::net::java::chunk_data::v1_18::write_chunk_data_with_content(
+            chunk,
+            &mut buffer,
+            version,
+            content,
+        )
+        .ok()?;
         Some(Self {
             version,
             position: candidate.position,
@@ -720,7 +726,7 @@ impl ChunkSender {
                     return Some(cached.clone());
                 }
 
-                EncodedChunk::encode(candidate, batch.target_version.native_codec())
+                EncodedChunk::encode(candidate, batch.target_version.native_codec(), None)
             })
             .collect();
 
@@ -738,12 +744,13 @@ impl ChunkSender {
         batch: &PreparedBatch,
         cache: &ShardMap<Vector2<i32>, EncodedChunk>,
     ) -> Vec<EncodedChunk> {
-        Self::encode_current_batch_shared(batch, cache, || true).unwrap_or_default()
+        Self::encode_current_batch_shared(batch, cache, None, || true).unwrap_or_default()
     }
 
     pub(crate) fn encode_current_batch_shared(
         batch: &PreparedBatch,
         cache: &ShardMap<Vector2<i32>, EncodedChunk>,
+        content: Option<&crate::content::Content>,
         current: impl Fn() -> bool + Sync,
     ) -> Option<Vec<EncodedChunk>> {
         if !current() {
@@ -769,7 +776,8 @@ impl ChunkSender {
                     return Some(cached.value().clone());
                 }
 
-                let encoded = EncodedChunk::encode(candidate, batch.target_version.native_codec())?;
+                let encoded =
+                    EncodedChunk::encode(candidate, batch.target_version.native_codec(), content)?;
                 if !current() {
                     return None;
                 }

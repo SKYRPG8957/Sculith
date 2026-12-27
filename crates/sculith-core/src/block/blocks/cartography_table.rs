@@ -38,8 +38,16 @@ impl BlockBehaviour for CartographyTableBlock {
 
     fn get_screen_handler_factory(
         &self,
-        _args: GetScreenHandlerFactoryArgs<'_>,
+        args: GetScreenHandlerFactoryArgs<'_>,
     ) -> Option<Box<dyn ScreenHandlerFactory>> {
+        // Previously generated or imported tables can outlive their pack.
+        if !args
+            .server
+            .content
+            .item(&sculith_data::item::Item::CARTOGRAPHY_TABLE)
+        {
+            return None;
+        }
         Some(Box::new(CartographyTableScreenFactory))
     }
 }

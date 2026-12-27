@@ -3,6 +3,8 @@ use crate::block::entities::{
     brushable_block::BrushableBlockBlockEntity,
     campfire::CampfireBlockEntity,
     command_block::{CommandBlockEntity, PENDING_COMMANDS_TAG, REPEAT_COUNTDOWN_TAG},
+    trial_spawner::TrialSpawnerBlockEntity,
+    vault::VaultBlockEntity,
 };
 pub use crate::net::bedrock::distant_terrain::{
     CachedTerrainDetail, CachedTerrainMaterial, CachedTerrainSnapshot, CachedTerrainSurface,
@@ -5181,6 +5183,15 @@ impl World {
     }
 
     pub fn run_explosion(self: &Arc<Self>, explosion: &Explosion<'_>) {
+        self.try_run_explosion(explosion, || true);
+    }
+
+    /// Commit the source state only after all explosion vetoes, before the first hit.
+    pub(crate) fn try_run_explosion(
+        self: &Arc<Self>,
+        explosion: &Explosion<'_>,
+        commit: impl FnOnce() -> bool,
+    ) -> bool {
         let position = explosion.center();
         let power = explosion.power();
         let mut event = crate::plugin::api::events::entity::entity_explode::EntityExplodeEvent::new(
@@ -5193,8 +5204,8 @@ impl World {
         if let Some(server) = self.server.upgrade() {
             server.plugin_manager.fire_blocking(&server, &mut event);
         }
-        if event.cancelled {
-            return;
+        if event.cancelled || !commit() {
+            return false;
         }
 
         let block_count = explosion.explode(self);
@@ -5213,6 +5224,7 @@ impl World {
                 sound.clone(),
             ));
         }
+        true
     }
 
     pub(crate) fn despawn_dead_java_player_for_bedrock(&self, subject: &Entity) {
@@ -8452,7 +8464,15 @@ impl World {
                             .get_string("CustomName")
                             .or_else(|| nbt.get_string("custom_name"));
                         bedrock_chest_block_actor(state_id, *position, name).or_else(|| {
-                            block_entity_from_nbt(nbt)?.bedrock_block_actor_data(state_id)
+                            let actor = block_entity_from_nbt(nbt)?;
+                            if matches!(
+                                actor.resource_location(),
+                                TrialSpawnerBlockEntity::ID | VaultBlockEntity::ID
+                            ) && let Some(world) = self.weak_self()
+                            {
+                                actor.set_world(world);
+                            }
+                            actor.bedrock_block_actor_data(state_id)
                         })
                     }),
             )
@@ -8614,8 +8634,11 @@ impl World {
 
         if let Some(nbt) = block_entity.chunk_data_nbt() {
             let bytes = sculith_nbt::Nbt::from(nbt.clone()).write_unnamed();
-            // Brush loot, progress and deadlines belong on disk, never in the wire tag.
-            let mut full_nbt = if block_entity.as_any().is::<BrushableBlockBlockEntity>() {
+            // The client sees a preview. Loot, claims, timers and participants stay on disk.
+            let mut full_nbt = if block_entity.as_any().is::<BrushableBlockBlockEntity>()
+                || block_entity.as_any().is::<TrialSpawnerBlockEntity>()
+                || block_entity.as_any().is::<VaultBlockEntity>()
+            {
                 self.block_entity_save_data(block_entity.as_ref())
             } else {
                 nbt

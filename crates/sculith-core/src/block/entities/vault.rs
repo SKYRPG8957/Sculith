@@ -8,10 +8,11 @@ use rustc_hash::FxHashSet;
 use sculith_data::{BlockStateId, item_stack::ItemStack};
 use sculith_nbt::{compound::NbtCompound, tag::NbtTag};
 use sculith_util::math::position::BlockPos;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use uuid::Uuid;
 
 mod interaction;
+mod preview;
 
 pub struct VaultBlockEntity {
     pub position: BlockPos,
@@ -20,9 +21,14 @@ pub struct VaultBlockEntity {
     pub shared_data: Mutex<Option<NbtCompound>>,
     pub rewarded_players: Mutex<FxHashSet<Uuid>>,
     operation: reward::Operation,
+    world: OnceLock<Weak<World>>,
 }
 
 impl BlockEntity for VaultBlockEntity {
+    fn set_world(&self, world: Weak<World>) {
+        let _ = self.world.set(world);
+    }
+
     fn resource_location(&self) -> &'static str {
         Self::ID
     }
@@ -68,6 +74,7 @@ impl BlockEntity for VaultBlockEntity {
             shared_data: Mutex::new(nbt.get_compound("shared_data").cloned()),
             rewarded_players: Mutex::new(players),
             operation: reward::Operation::default(),
+            world: OnceLock::new(),
         }
     }
 
@@ -93,34 +100,16 @@ impl BlockEntity for VaultBlockEntity {
 
     fn chunk_data_nbt(&self) -> Option<NbtCompound> {
         let mut nbt = NbtCompound::new();
-        if let Some(shared) = self.shared_data.try_lock().ok()?.as_ref() {
-            nbt.put_compound("shared_data", shared.clone());
-        }
+        nbt.put_compound("shared_data", self.visible_data()?);
         Some(nbt)
     }
 
-    fn bedrock_block_actor_data(&self, _state_id: BlockStateId) -> Option<NbtCompound> {
-        let mut data = NbtCompound::new();
-        if let Some(stack) = self
-            .shared_data
-            .try_lock()
-            .ok()?
-            .as_ref()
-            .and_then(|shared| shared.get_compound("display_item"))
-            .and_then(ItemStack::read_item_stack)
-        {
-            let mut item = NbtCompound::new();
-            item.put_string("Name", bedrock_item_name(stack.item.registry_key));
-            item.put_byte("Count", stack.item_count as i8);
-            item.put_short("Damage", 0);
-            data.put_compound("display_item", item);
+    fn bedrock_block_actor_data(&self, state: BlockStateId) -> Option<NbtCompound> {
+        if state.to_block_id() == sculith_data::BlockId::VAULT {
+            self.bedrock_preview()
+        } else {
+            None
         }
-        Some(
-            BedrockBlockActorBuilder::new("Vault", self.position)
-                .movable(false)
-                .put_compound("shared_data", data)
-                .finish(),
-        )
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

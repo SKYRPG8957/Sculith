@@ -31,6 +31,11 @@ use crate::entity::{
     },
     projectile::splash_potion::SplashPotionEntity,
 };
+use crate::plugin::api::events::entity::{
+    entity_target::TargetReason, projectile_launch::ProjectileLaunchEvent,
+};
+
+mod healing;
 
 fn create_potion_stack(item: &'static Item, potion: &'static Potion) -> ItemStack {
     use sculith_data::data_component::DataComponent;
@@ -103,7 +108,7 @@ impl WitchEntity {
             goal_selector.add_goal(6, Box::new(RandomLookAroundGoal::default()));
 
             target_selector.add_goal(1, Box::new(RevengeGoal::new(true).ignoring(is_raider)));
-            // TODO: NearestHealableRaiderTargetGoal at 2, attack goal off while healing in a raid.
+            target_selector.add_goal(2, Box::new(healing::HealRaiderGoal::default()));
             hunting::apply(target_selector, &mob_arc.mob_entity, WITCH_HUNTS);
         };
 
@@ -127,53 +132,113 @@ impl WitchEntity {
         if self.is_drinking_potion() {
             return;
         }
+        let selected = self.mob_entity.get_target();
+        if selected
+            .as_ref()
+            .is_some_and(|current| !Arc::ptr_eq(current, target))
+        {
+            return;
+        }
+        if target.get_mob().and_then(Mob::as_raider).is_some() {
+            // A raider who healed, left the wave or lost sight is never an offensive fallback.
+            if let Some(potion) = healing::potion(self, target.as_ref()) {
+                self.launch(target, Some(potion), selected.is_some());
+            }
+            if self
+                .mob_entity
+                .get_target()
+                .is_some_and(|current| Arc::ptr_eq(&current, target))
+            {
+                self.set_mob_target(None, TargetReason::ForgotTarget);
+            }
+            return;
+        }
+        self.launch(target, None, selected.is_some());
+    }
 
-        let entity = &self.mob_entity.living_entity.entity;
+    fn launch(
+        &self,
+        target: &Arc<dyn EntityBase>,
+        remedy: Option<&'static Potion>,
+        selected: bool,
+    ) {
+        let entity = self.get_entity();
         let world = entity.world.load_full();
-
-        let target_entity = target.get_entity();
-        let target_pos = target_entity.pos.load();
-        let target_vel = target_entity.velocity.load();
+        let victim = target.get_entity();
+        let current = || {
+            !self.is_drinking_potion()
+                && self.mob_entity.living_entity.is_alive()
+                && healing::live(&world, entity)
+                && healing::live(&world, victim)
+                && self.can_attack(target.as_ref())
+                && self
+                    .mob_entity
+                    .get_target()
+                    .as_ref()
+                    .map_or(!selected, |actual| selected && Arc::ptr_eq(actual, target))
+                && remedy.is_none_or(|potion| {
+                    healing::potion(self, target.as_ref())
+                        .is_some_and(|active| active.id == potion.id)
+                })
+        };
+        let server = world.server.upgrade();
+        if !world.allows_entity(&EntityType::SPLASH_POTION)
+            || server
+                .as_ref()
+                .is_some_and(|server| !server.content.item(&Item::SPLASH_POTION))
+            || !current()
+        {
+            return;
+        }
+        let target_pos = victim.pos.load();
+        let target_vel = victim.velocity.load();
         let witch_pos = entity.pos.load();
 
         let xd = target_pos.x + target_vel.x - witch_pos.x;
-        let yd = target_pos.y + target_entity.get_eye_height() - 1.1 - witch_pos.y;
+        let yd = target_pos.y + victim.get_eye_height() - 1.1 - witch_pos.y;
         let zd = target_pos.z + target_vel.z - witch_pos.z;
         let dist = xd.hypot(zd);
-
-        let mut potion = &Potion::HARMING;
-
-        if let Some(target_living) = target.get_living_entity() {
-            let r: f32 = rand::random();
-            if dist >= 8.0 && !target_living.has_effect(&StatusEffect::SLOWNESS) {
-                potion = &Potion::SLOWNESS;
-            } else if target_living.health.load() >= 8.0
-                && !target_living.has_effect(&StatusEffect::POISON)
-            {
-                potion = &Potion::POISON;
-            } else if dist <= 3.0 && !target_living.has_effect(&StatusEffect::WEAKNESS) && r < 0.25
-            {
-                potion = &Potion::WEAKNESS;
-            }
-        }
-
+        let potion = remedy.unwrap_or_else(|| Self::attack_potion(target.as_ref(), dist));
         let potion_stack = create_potion_stack(&Item::SPLASH_POTION, potion);
-
         let splash_entity = Entity::new(world.clone(), witch_pos, &EntityType::SPLASH_POTION);
         let splash = SplashPotionEntity::new_shot(splash_entity, entity);
         splash.set_item_stack(potion_stack);
-
         let speed = if dist <= 2.0 { 0.45 } else { 0.75 };
-        let yo = dist * 0.2;
+        splash
+            .thrown
+            .set_velocity(xd, yd + dist * 0.2, zd, speed, 8.0);
 
-        splash.thrown.set_velocity(xd, yd + yo, zd, speed, 8.0);
-
-        if !entity.silent.load(Ordering::Relaxed) {
+        if let Some(server) = &server
+            && let Some(event) = server.plugin_manager.fire_blocking_lazy(server, || {
+                ProjectileLaunchEvent::new(splash.get_entity().entity_id, Some(entity.entity_id))
+            })
+            && (event.cancelled || !current())
+        {
+            return;
+        }
+        if world.spawn_entity_with_init(Arc::new(splash), current, EntityBase::init_data_tracker)
+            && !entity.silent.load(Ordering::Relaxed)
+        {
             world.play_sound(Sound::EntityWitchThrow, SoundCategory::Hostile, &witch_pos);
         }
+    }
 
-        let splash_arc: Arc<dyn EntityBase> = Arc::new(splash);
-        world.spawn_entity(splash_arc);
+    fn attack_potion(target: &dyn EntityBase, dist: f64) -> &'static Potion {
+        if let Some(living) = target.get_living_entity() {
+            if dist >= 8.0 && !living.has_effect(&StatusEffect::SLOWNESS) {
+                return &Potion::SLOWNESS;
+            }
+            if living.health.load() >= 8.0 && !living.has_effect(&StatusEffect::POISON) {
+                return &Potion::POISON;
+            }
+            if dist <= 3.0
+                && !living.has_effect(&StatusEffect::WEAKNESS)
+                && rand::random::<f32>() < 0.25
+            {
+                return &Potion::WEAKNESS;
+            }
+        }
+        &Potion::HARMING
     }
 }
 
@@ -302,7 +367,13 @@ impl Mob for WitchEntity {
 
 impl RangedAttackMob for WitchEntity {
     fn perform_ranged_attack(&self, target: &Arc<dyn EntityBase>, _power: f32) {
-        self.throw_potion(target);
+        if self
+            .mob_entity
+            .get_target()
+            .is_some_and(|current| Arc::ptr_eq(&current, target))
+        {
+            self.throw_potion(target);
+        }
     }
 }
 
@@ -325,3 +396,6 @@ impl Raider for WitchEntity {
         Sound::EntityWitchCelebrate
     }
 }
+
+#[cfg(test)]
+mod tests;

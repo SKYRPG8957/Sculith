@@ -2,6 +2,7 @@
 use super::*;
 use crate::block::{BlockPlacement, registry::BlockActionResult};
 use crate::entity::decoration::item_frame::ItemFrameEntity;
+use crate::item::items::bucket::{is_fluid_bucket, use_bucket_on_block};
 use crate::{entity::player::ItemUseSnapshot, item::registry::should_try_block_placement};
 use sculith_data::item::Item;
 use sculith_protocol::{
@@ -110,7 +111,8 @@ impl BedrockClient {
                     }
                     let snapshot = ItemUseSnapshot::new(player, Hand::Right);
                     let before_use = &snapshot.stack;
-                    if before_use.item.id == Item::FISHING_ROD.id
+                    if (before_use.item.id == Item::FISHING_ROD.id
+                        || is_fluid_bucket(before_use.item))
                         && data.trigger_type == SIMULATION_TICK_TRIGGER
                     {
                         return;
@@ -174,6 +176,11 @@ impl BedrockClient {
                             player.inventory().set_held_item(held_item.clone());
                             player.sync_hand_slot(selected, held_item);
                         }
+                        return;
+                    }
+
+                    if is_fluid_bucket(before_use.item) {
+                        use_bucket_on_block(player, snapshot, placement.clicked_pos, face);
                         return;
                     }
 
@@ -302,6 +309,7 @@ impl BedrockClient {
 
                     // These items record a use only when the action succeeds.
                     if !held.is_empty()
+                        && !is_fluid_bucket(held.item)
                         && held.item.id != Item::GOAT_HORN.id
                         && held.item.id != Item::FIREWORK_ROCKET.id
                         && held.item.id != Item::FISHING_ROD.id

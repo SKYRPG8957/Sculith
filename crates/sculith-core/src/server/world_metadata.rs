@@ -22,7 +22,7 @@ use sculith_world::{
 use tokio::sync::OwnedMutexGuard;
 use tracing::error;
 
-use crate::world::World;
+use crate::world::{World, map::MapSnapshot};
 
 use super::Server;
 
@@ -166,7 +166,13 @@ impl Server {
                 "World metadata is already being saved",
             )
         })?;
+        self.map_snapshot().write(false)?;
         write_snapshots(self.world_info_writer.as_ref(), self.world_info_snapshots())
+    }
+
+    fn map_snapshot(&self) -> MapSnapshot {
+        self.map_manager
+            .snapshot(&self.storage_root, self.map_id.load(Relaxed))
     }
 
     pub(super) async fn save_world_info_in_background(
@@ -176,6 +182,7 @@ impl Server {
         save_snapshots(
             self.world_info_writer.clone(),
             self.world_info_snapshots(),
+            Some(self.map_snapshot()),
             save,
         )
         .await
@@ -196,9 +203,14 @@ impl Server {
                 .unwrap_or(world);
             metadata_snapshot(owner)
         };
-        save_snapshots(self.world_info_writer.clone(), [snapshot], save)
-            .await
-            .map(drop)
+        save_snapshots(
+            self.world_info_writer.clone(),
+            [snapshot],
+            Some(self.map_snapshot()),
+            save,
+        )
+        .await
+        .map(drop)
     }
 
     pub(crate) async fn autosave_world_info(&self, world: &World) -> Result<(), WorldInfoError> {
@@ -229,7 +241,10 @@ impl Server {
         let Some(snapshot) = snapshot else {
             return Ok(());
         };
-        save_snapshots(self.world_info_writer.clone(), [snapshot], save)
+        // Map IDs are shared by every world. Save the registry just once per
+        // periodic cycle, with the level that owns the global ID counter.
+        let maps = Arc::ptr_eq(&world.level_info, &self.level_info).then(|| self.map_snapshot());
+        save_snapshots(self.world_info_writer.clone(), [snapshot], maps, save)
             .await
             .map(drop)
     }
@@ -290,10 +305,14 @@ fn copy_overworld_state(world: &World, info: &mut LevelData) {
 async fn save_snapshots(
     writer: Arc<dyn WorldInfoWriter>,
     snapshots: impl IntoIterator<Item = (PathBuf, LevelData)> + Send + 'static,
+    maps: Option<MapSnapshot>,
     save: OwnedMutexGuard<()>,
 ) -> Result<OwnedMutexGuard<()>, WorldInfoError> {
     // Keep the guard in the writer even when its caller disconnects.
     tokio::task::spawn_blocking(move || {
+        if let Some(maps) = maps {
+            maps.write(true)?;
+        }
         write_snapshots(writer.as_ref(), snapshots)?;
         Ok(save)
     })
@@ -679,6 +698,7 @@ mod tests {
         let task = tokio::spawn(save_snapshots(
             writer,
             [(PathBuf::from("world"), LevelData::default(Seed(7)))],
+            None,
             save.clone().lock_owned().await,
         ));
         started.await.unwrap();

@@ -2,17 +2,20 @@ use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
 use rand::RngExt;
-use sculith_data::damage::DamageType;
 use sculith_data::entity::EntityType;
 use sculith_data::sound::{Sound, SoundCategory};
 use sculith_data::tracked_data;
 use sculith_nbt::compound::NbtCompound;
+use sculith_protocol::bedrock::client::set_actor_data::{
+    MetadataValue, SyncedActorDataList, entity_data_key,
+};
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
 
 use crate::entity::ai::behavior::hunting::{self, Hunt};
 use crate::entity::ai::target_match::TargetMatch;
-use crate::entity::projectile::fireball::FireballEntity;
+use crate::entity::mob::{MobMetadata, metadata::JavaMetadataEntry};
+use crate::entity::projectile::fireball::{self, FireballEntity};
 use crate::entity::{
     Entity, EntityBase,
     ai::goal::{Controls, Goal},
@@ -22,6 +25,18 @@ use crate::world::World;
 
 const GHAST_HUNTS: &[Hunt] = &[Hunt::new(1, TargetMatch::Type(&EntityType::PLAYER), true)
     .matching(hunting::within_four_blocks_height)];
+
+pub(in crate::entity) fn is_returned_fireball(
+    direct: Option<&dyn EntityBase>,
+    cause: Option<&dyn EntityBase>,
+) -> bool {
+    let Some(player) = cause.and_then(EntityBase::get_player) else {
+        return false;
+    };
+    direct
+        .and_then(|shot| shot.cast_any().downcast_ref::<FireballEntity>())
+        .is_some_and(|shot| shot.thrown.owner.uuid() == Some(player.gameprofile.id))
+}
 
 pub struct GhastEntity {
     pub mob_entity: MobEntity,
@@ -74,9 +89,17 @@ impl GhastEntity {
     }
 
     pub fn set_charging(&self, charging: bool) {
-        self.is_charging.store(charging, Ordering::Relaxed);
+        if self.is_charging.swap(charging, Ordering::Relaxed) == charging {
+            return;
+        }
         let entity = &self.mob_entity.living_entity.entity;
         entity.set_synced_data(tracked_data::ghast::DATA_IS_CHARGING, charging);
+        let mut data = SyncedActorDataList::new();
+        data.set(
+            entity_data_key::CHARGE_AMOUNT,
+            MetadataValue::Byte(i8::from(charging)),
+        );
+        entity.send_bedrock_actor_data(&data);
     }
 
     #[must_use]
@@ -145,12 +168,20 @@ impl Mob for GhastEntity {
         }
     }
 
-    fn modify_incoming_damage(&self, amount: f32, damage_type: DamageType) -> f32 {
-        if damage_type.id == DamageType::FIREBALL.id {
-            1000.0
-        } else {
-            amount
-        }
+    fn mob_metadata(&self) -> Option<MobMetadata> {
+        let charging = self.is_charging();
+        Some(
+            MobMetadata::new()
+                .no_ai(self.mob_entity.is_no_ai())
+                .with_java_entry(JavaMetadataEntry::Bool(
+                    tracked_data::ghast::DATA_IS_CHARGING,
+                    charging,
+                ))
+                .with_bedrock_data(
+                    entity_data_key::CHARGE_AMOUNT,
+                    MetadataValue::Byte(i8::from(charging)),
+                ),
+        )
     }
 
     fn xp_reward(&self) -> u32 {
@@ -277,11 +308,15 @@ impl Goal for GhastShootFireballGoal {
         let target_pos = target.get_entity().pos.load();
         let dist_sq = ghast_pos.squared_distance_to_vec(&target_pos);
 
-        if dist_sq < 4096.0 {
-            let world = entity.world.load();
+        if dist_sq < 4096.0 && entity.has_line_of_sight(target.get_entity()) {
+            let world = entity.world.load_full();
             self.charge_time += 1;
 
-            if self.charge_time == 10 {
+            if self.charge_time == 10
+                && !entity.is_silent()
+                && world.allows_entity(&EntityType::FIREBALL)
+            {
+                fireball::play_bedrock_volley(entity, "mob.ghast.charge", 5.0);
                 world.play_sound_fine(
                     Sound::EntityGhastWarn,
                     SoundCategory::Hostile,
@@ -292,14 +327,6 @@ impl Goal for GhastShootFireballGoal {
             }
 
             if self.charge_time == 20 {
-                world.play_sound_fine(
-                    Sound::EntityGhastShoot,
-                    SoundCategory::Hostile,
-                    &ghast_pos,
-                    5.0,
-                    1.0,
-                );
-
                 let yaw_rad = f64::from(entity.yaw.load()).to_radians();
                 let pitch_rad = f64::from(entity.pitch.load()).to_radians();
                 let view_x = -pitch_rad.cos() * yaw_rad.sin();
@@ -307,11 +334,11 @@ impl Goal for GhastShootFireballGoal {
 
                 let spawn_pos = Vector3::new(
                     ghast_pos.x + view_x * 4.0,
-                    ghast_pos.y + 2.5,
+                    entity.get_y(0.5) + 0.5,
                     ghast_pos.z + view_z * 4.0,
                 );
 
-                let target_y = target_pos.y + target.get_entity().get_eye_height() * 0.5;
+                let target_y = target.get_entity().get_y(0.5);
                 let dir_x = target_pos.x - spawn_pos.x;
                 let dir_y = target_y - spawn_pos.y;
                 let dir_z = target_pos.z - spawn_pos.z;
@@ -329,8 +356,19 @@ impl Goal for GhastShootFireballGoal {
                     .explosion_power
                     .store(f32::from(ghast.get_explosion_power()), Ordering::Relaxed);
 
-                world.spawn_entity_non_save(Arc::new(fireball));
                 self.charge_time = -40;
+                if fireball::launch(ghast.as_ref(), &target, Arc::new(fireball))
+                    && !entity.is_silent()
+                {
+                    fireball::play_bedrock_volley(entity, "mob.ghast.fireball", 0.7);
+                    world.play_sound_fine(
+                        Sound::EntityGhastShoot,
+                        SoundCategory::Hostile,
+                        &ghast_pos,
+                        5.0,
+                        1.0,
+                    );
+                }
             }
         } else if self.charge_time > 0 {
             self.charge_time -= 1;

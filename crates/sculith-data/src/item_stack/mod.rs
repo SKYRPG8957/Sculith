@@ -675,6 +675,24 @@ impl ItemStack {
         }
     }
 
+    /// Existing maps, Java crafting, and explorer trades use locator maps.
+    /// Only the non-locator variant needs extra data on disk.
+    #[must_use]
+    pub fn map_tracks_players(&self) -> bool {
+        self.custom_data_compound()
+            .and_then(|v| v.get_compound("sculith:map"))
+            .and_then(|v| v.get_bool("tracking"))
+            .unwrap_or(true)
+    }
+
+    pub fn set_map_tracking(&mut self, tracking: bool) {
+        if tracking {
+            self.remove_custom_data("sculith:map", "tracking");
+        } else {
+            self.set_custom_data("sculith:map", "tracking", NbtTag::Byte(0));
+        }
+    }
+
     #[must_use]
     pub fn custom_data_compound(&self) -> Option<&NbtCompound> {
         self.get_data_component::<CustomDataImpl>()

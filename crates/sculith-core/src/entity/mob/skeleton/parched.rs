@@ -1,4 +1,5 @@
 use sculith_data::BlockState;
+use sculith_data::effect::StatusEffect;
 use sculith_data::item_stack::ItemStack;
 use sculith_data::sound::Sound;
 use sculith_util::math::position::BlockPos;
@@ -7,6 +8,7 @@ use std::sync::Arc;
 use crate::entity::{
     Entity, EntityBase,
     mob::{Mob, MobEntity, skeleton::SkeletonEntityBase},
+    projectile::arrow::ArrowEntity,
 };
 
 pub struct ParchedSkeletonEntity {
@@ -21,8 +23,11 @@ impl ParchedSkeletonEntity {
     }
 }
 
-// TODO: arrows inflict Weakness for 600 ticks, immune to Weakness.
 impl Mob for ParchedSkeletonEntity {
+    fn get_arrow(&self, arrow: ArrowEntity) -> ArrowEntity {
+        arrow.with_effect(&StatusEffect::WEAKNESS, 600)
+    }
+
     fn wants_to_pick_up(&self, stack: &ItemStack) -> bool {
         super::wants_to_pick_up(self, stack)
     }

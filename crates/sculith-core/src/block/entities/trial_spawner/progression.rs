@@ -17,6 +17,8 @@ use sculith_data::{
 use sculith_world::world::BlockFlags;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod preview;
+
 type Check = Result<(), Box<dyn std::error::Error>>;
 const TRIAL: BlockPos = BlockPos::new(7, 100, 7);
 const VAULT: BlockPos = BlockPos::new(11, 100, 10);
@@ -551,7 +553,26 @@ async fn trial_chamber_spawn_hook_can_read_live_spawner_nbt() -> Check {
             EventPriority::Normal,
             true,
         );
+        // The second player joins this active wave. Their first detection
+        // defers spawning by 40 ticks, subsequent detection must not extend it.
         tick(world, actor.as_ref(), 42);
+        assert_eq!(read.0.load(Ordering::Relaxed), 0);
+        let deadline = 42 + TrialSpawner::DETECT_PLAYER_SPAWN_BUFFER;
+        let active = actor
+            .trial_spawner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(
+            active
+                .data
+                .registered_players
+                .contains(&players[1].gameprofile.id)
+        );
+        assert_eq!(active.data.next_mob_spawns_at, deadline);
+        std::mem::drop(active);
+        tick(world, actor.as_ref(), deadline - 1);
+        assert_eq!(read.0.load(Ordering::Relaxed), 0);
+        tick(world, actor.as_ref(), deadline);
         assert_eq!(read.0.load(Ordering::Relaxed), 1);
         let mut after = NbtCompound::new();
         actor.write_nbt(&mut after);

@@ -778,3 +778,107 @@ async fn disabled_axolotl_does_not_use_an_enabled_fish_bucket() -> Check {
     })
     .await
 }
+
+fn bedrock_click(player: &Arc<Player>, target: BlockPos, stack: &ItemStack, trigger: u8) -> Check {
+    use sculith_protocol::{
+        bedrock::{
+            network_item::NetworkItemDescriptor,
+            server::inventory_transaction::{
+                HandSlot, SInventoryTransaction, TransactionData, UseItemTransactionData,
+            },
+        },
+        codec::{var_int::VarInt, var_uint::VarUInt},
+    };
+    let client = player.client.bedrock().ok_or("Bedrock session")?;
+    let state = player.world().get_block_state_id(&target);
+    client.handle_inventory_action(
+        player,
+        SInventoryTransaction {
+            legacy_request_id: VarInt(0),
+            legacy_set_item_slots: vec![],
+            has_value: false,
+            actions: vec![],
+            transaction_type: VarUInt(2),
+            transaction_data: TransactionData::UseItem(UseItemTransactionData {
+                action_type: VarInt(0),
+                trigger_type: trigger,
+                block_position: target,
+                block_face: 1,
+                hot_bar_slot: VarInt(i32::from(player.inventory.get_selected_slot())),
+                hand: HandSlot::Mainhand,
+                item_in_hand: NetworkItemDescriptor::for_protocol(
+                    stack,
+                    client.protocol_version.load(Relaxed) == 2225,
+                ),
+                player_position: player.position().to_f32_lossy(),
+                click_position: Vector3::new(0.5, 1.0, 0.5),
+                block_runtime_id: VarUInt(BlockState::to_be_network_id(state)),
+                client_prediction: 1,
+                client_cooldown_state: 0,
+            }),
+        },
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn bedrock_block_click_empties_a_captured_bucket_once_then_can_pick_up_its_water() -> Check {
+    run("mob_axolotl", |_, world, [player, _]| {
+        let support = BlockPos::floored_v(player.position()).offset(Vector3::new(2, 0, 0));
+        let destination = support.up();
+        world.set_block_state(
+            &support,
+            Block::STONE.default_state.id,
+            BlockFlags::NOTIFY_ALL,
+        );
+        world.set_block_state(
+            &destination,
+            Block::AIR.default_state.id,
+            BlockFlags::NOTIFY_ALL,
+        );
+        let original = from_type(&EntityType::AXOLOTL, SOURCE, world, Uuid::new_v4());
+        original
+            .cast_any()
+            .downcast_ref::<AxolotlEntity>()
+            .ok_or("axolotl")?
+            .set_variant(AxolotlVariant::Blue);
+        assert!(world.spawn_entity(original.clone()));
+        player
+            .inventory
+            .set_held_item(ItemStack::new(1, &Item::WATER_BUCKET));
+        collect(original.as_ref(), player, Hand::Right);
+        let full = player.inventory.held_item();
+        assert_eq!(full.item.id, Item::AXOLOTL_BUCKET.id);
+
+        bedrock_click(player, support, &full, 2)?;
+        assert!(live(world, &EntityType::AXOLOTL).is_empty());
+        assert!(player.inventory.held_item().are_equal(&full));
+        bedrock_click(player, support, &full, 1)?;
+        let empty = player.inventory.held_item();
+        assert_eq!(empty.item.id, Item::BUCKET.id);
+        assert_eq!(
+            world.get_block_state_id(&destination),
+            Block::WATER.default_state.id
+        );
+        bedrock_click(player, support, &full, 1)?;
+        let spawned = live(world, &EntityType::AXOLOTL);
+        assert_eq!(spawned.len(), 1);
+        assert_eq!(
+            BlockPos::floored_v(spawned[0].get_entity().pos.load()),
+            destination
+        );
+        let axolotl = spawned[0]
+            .cast_any()
+            .downcast_ref::<AxolotlEntity>()
+            .ok_or("released mob")?;
+        assert_eq!(axolotl.get_variant(), AxolotlVariant::Blue);
+        bedrock_click(player, destination, &empty, 1)?;
+        assert_eq!(player.inventory.held_item().item.id, Item::WATER_BUCKET.id);
+        assert_ne!(
+            world.get_block_state_id(&destination),
+            Block::WATER.default_state.id
+        );
+        Ok(())
+    })
+    .await
+}

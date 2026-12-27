@@ -229,8 +229,12 @@ impl BedrockClient {
                 let mut result = 0u8; // 0 = Success, 1 = Error
 
                 // A table opened while a different request was being processed
-                // must never reach the generic grid fallback (slot 0 is a template).
-                if screen_handler.as_any().is::<SmithingTableScreenHandler>() {
+                // must never reach the generic grid fallback (slot 0 is an input).
+                if screen_handler.as_any().is::<SmithingTableScreenHandler>()
+                    || screen_handler
+                        .as_any()
+                        .is::<CartographyTableScreenHandler>()
+                {
                     responses.push(build_stack_response(request.request_id, 1, Vec::new()));
                     continue;
                 }

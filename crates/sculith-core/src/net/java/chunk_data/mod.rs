@@ -42,6 +42,28 @@ impl ClientPacket for CChunkData<'_> {
     }
 }
 
+/// A direct resend must project the same block actors as initial terrain.
+pub(crate) struct CWorldChunkData<'a>(
+    pub(crate) &'a ChunkData,
+    pub(crate) &'a crate::content::Content,
+);
+
+impl MultiVersionJavaPacket for CWorldChunkData<'_> {
+    fn to_id(version: JavaMinecraftVersion) -> i32 {
+        CChunkData::to_id(version)
+    }
+}
+
+impl ClientPacket for CWorldChunkData<'_> {
+    fn write_packet_data(
+        &self,
+        write: impl Write,
+        version: &JavaMinecraftVersion,
+    ) -> Result<(), WritingError> {
+        v1_18::write_chunk_data_with_content(self.0, write, *version, Some(self.1))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

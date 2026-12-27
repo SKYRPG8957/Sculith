@@ -256,41 +256,18 @@ pub static EQUIPMENT_REGISTRY: LazyLock<HashMap<&'static str, MobEquipmentDef>> 
 
         let mut m = HashMap::new();
 
-        // ─── Skeleton ───
-        m.insert(
-            "skeleton",
-            MobEquipmentDef {
-                entity_type: "skeleton",
-                weapon: WeaponConfig::Always(&Item::BOW),
-                armor: ArmorConfig::Vanilla,
-                enchanted: true,
-                can_pick_up_loot: true,
-            },
-        );
-
-        // ─── Stray ───
-        m.insert(
-            "stray",
-            MobEquipmentDef {
-                entity_type: "stray",
-                weapon: WeaponConfig::Always(&Item::BOW),
-                armor: ArmorConfig::Vanilla,
-                enchanted: true,
-                can_pick_up_loot: true,
-            },
-        );
-
-        // ─── Bogged ───
-        m.insert(
-            "bogged",
-            MobEquipmentDef {
-                entity_type: "bogged",
-                weapon: WeaponConfig::Always(&Item::BOW),
-                armor: ArmorConfig::Vanilla,
-                enchanted: true,
-                can_pick_up_loot: true,
-            },
-        );
+        for entity_type in ["skeleton", "stray", "bogged", "parched"] {
+            m.insert(
+                entity_type,
+                MobEquipmentDef {
+                    entity_type,
+                    weapon: WeaponConfig::Always(&Item::BOW),
+                    armor: ArmorConfig::Vanilla,
+                    enchanted: true,
+                    can_pick_up_loot: true,
+                },
+            );
+        }
 
         // ─── Wither Skeleton ───
         m.insert(
@@ -735,7 +712,12 @@ pub fn equip_mob_on_spawn(mob: &dyn EntityBase, world: &Arc<crate::world::World>
 
     let mut equipment_changes: Vec<(EquipmentSlot, ItemStack)> = Vec::new();
 
+    // A summon or spawn hook may already have equipped a skeleton before tracking.
+    let archer = matches!(def.weapon, WeaponConfig::Always(weapon) if weapon.id == Item::BOW.id);
     for (slot, stack, drop_chance) in changes_with_drops {
+        if archer && !equipment.get(&slot).is_empty() {
+            continue;
+        }
         equipment.put(&slot, stack.clone());
         drop_chances.insert(slot.clone(), drop_chance);
         equipment_changes.push((slot, stack));

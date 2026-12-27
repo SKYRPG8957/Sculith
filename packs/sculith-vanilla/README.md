@@ -53,6 +53,8 @@ For the full pack, install the matching file and leave `vanilla-modules=auto`.
 | Beekeeping | `mob_bee` | Bees, nests, hives, bottles, shears, campfires and honey products |
 | Automation | `redstone` | Pistons, slime and honey blocks, power sources, hoppers, crafters and storage |
 | Golems | `mob_copper_golem,mob_iron_golem,mob_snow_golem` | Each golem and its building materials. Copper golems also use copper chests and regular chests |
+| Maps | `cartography` | Empty and filled maps, paper, compasses, glass panes and the cartography table. Add `decorations` for item frames. |
+| Creepers | `mob_creeper` | Ignition tools, music discs and heads from charged explosions. Enable other mobs separately. |
 | Archaeology | `archaeology` | Brush, suspicious sand and gravel, pottery sherds and excavation loot |
 | Equipment upgrades | `smithing` | Smithing table, templates, trim materials, armour and netherite upgrades |
 | Fishing | `fishing` | Rod, bobber, fish, junk and open-water treasure |
@@ -133,6 +135,8 @@ The catalogue covers 163 entity types and 1,686 item IDs in the current engine, 
 | 양봉 | `mob_bee` | 벌, 벌집, 벌통, 유리병, 가위, 모닥불과 꿀 관련 아이템 |
 | 자동화 | `redstone` | 피스톤, 슬라임 블록, 꿀 블록, 전원, 호퍼, 자동 제작기와 보관함 |
 | 골렘 | `mob_copper_golem,mob_iron_golem,mob_snow_golem` | 각 골렘과 조립 재료. 구리 골렘을 고르면 구리 상자와 일반 상자도 함께 켜집니다 |
+| 지도 | `cartography` | 빈 지도와 채운 지도, 종이, 나침반, 유리판, 지도 제작대. 액자에 걸려면 `decorations`도 켜세요. |
+| 크리퍼 | `mob_creeper` | 점화 도구, 음반, 충전된 크리퍼의 폭발로 얻는 머리. 다른 몹은 별도로 선택합니다. |
 | 고고학 | `archaeology` | 솔, 수상한 모래와 자갈, 도자기 조각과 발굴 전리품 |
 | 장비 강화 | `smithing` | 대장장이 작업대, 형판, 장식 재료, 갑옷과 네더라이트 강화 |
 | 낚시 | `fishing` | 낚싯대, 찌, 물고기, 쓰레기와 탁 트인 물에서 낚는 보물 |

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
-use rustc_hash::FxHashMap;
+use crate::entity::projectile::fireball::FireballEntity;
+use rustc_hash::{FxHashMap, FxHashSet};
 use sculith_data::{
     Block, BlockState, BlockStateId,
     attributes::Attributes,
@@ -101,9 +102,7 @@ pub trait ExplosionDamageCalculator: Send + Sync {
         .sqrt()
             / radius;
         let damage_multiplier = (1.0 - distance) * exposure as f64;
-        (f64::midpoint(damage_multiplier * damage_multiplier, damage_multiplier)
-            * 7.0
-            * explosion.power as f64
+        (f64::midpoint(damage_multiplier * damage_multiplier, damage_multiplier) * 7.0 * radius
             + 1.0) as f32
     }
 }
@@ -356,6 +355,7 @@ impl<'a> Explosion<'a> {
     fn get_blocks_to_destroy(
         &self,
         world: &World,
+        mut reached_air: Option<&mut FxHashSet<BlockPos>>,
     ) -> FxHashMap<BlockPos, (&'static Block, &'static BlockState)> {
         let mut map = FxHashMap::default();
 
@@ -468,6 +468,12 @@ impl<'a> Explosion<'a> {
                             {
                                 map.insert(block_pos, (block, state));
                             }
+                        } else if let Some(air) = reached_air.as_deref_mut()
+                            && chunk_opt.is_some()
+                        {
+                            // Air reached by a large fireball can ignite after destruction.
+                            // It must never run block callbacks or count as destroyed.
+                            air.insert(block_pos);
                         }
 
                         pos_x += dir_x * 0.3;
@@ -682,7 +688,7 @@ impl<'a> Explosion<'a> {
         match self.block_interaction {
             BlockInteraction::Keep => 0,
             BlockInteraction::TriggerBlock => {
-                let blocks = self.get_blocks_to_destroy(world);
+                let blocks = self.get_blocks_to_destroy(world, None);
                 for (pos, (block, _state)) in &blocks {
                     let sculith_block = world.block_registry.block_behaviour(block.id);
                     if let Some(sculith_block) = sculith_block {
@@ -714,7 +720,14 @@ impl<'a> Explosion<'a> {
                     return 0;
                 }
 
-                let blocks = self.get_blocks_to_destroy(world);
+                let shot = self
+                    .source
+                    .and_then(|source| source.cast_any().downcast_ref::<FireballEntity>());
+                if shot.is_some_and(|shot| !shot.permits_terrain(world)) {
+                    return 0;
+                }
+                let mut air = shot.map(|_| FxHashSet::default());
+                let blocks = self.get_blocks_to_destroy(world, air.as_mut());
                 let decay_drops = self.block_interaction == BlockInteraction::DestroyWithDecay;
                 let explosion_radius = decay_drops.then_some(self.power);
 
@@ -752,7 +765,13 @@ impl<'a> Explosion<'a> {
                         });
                     }
                 }
-                // TODO: fire
+                if let (Some(shot), Some(air)) = (shot, air) {
+                    shot.ignite_explosion(
+                        world,
+                        air.into_iter().chain(blocks.keys().copied()),
+                        || rand::random_range(0..3) == 0,
+                    );
+                }
                 blocks.len() as u32
             }
         }
@@ -778,6 +797,35 @@ mod tests {
             assert!(Explosion::is_rail(rail));
         }
         assert!(!Explosion::is_rail(&Block::STONE));
+    }
+
+    #[tokio::test]
+    async fn large_fireball_rays_keep_reached_air_separate_from_block_damage()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use crate::entity::Entity;
+        use sculith_data::entity::EntityType;
+        use sculith_util::math::vector2::Vector2;
+        use sculith_world::chunk::ChunkData;
+
+        let folder = tempfile::tempdir()?;
+        let world = crate::entity::ai::test_support::world(&folder);
+        world
+            .level
+            .loaded_chunks
+            .entry(Vector2::new(0, 0))
+            .or_insert_with(|| ChunkData::empty_sync(0, 0));
+        let center = BlockPos::new(8, 80, 8);
+        let origin = center.to_centered_f64();
+        let shot =
+            super::FireballEntity::new(Entity::new(world.clone(), origin, &EntityType::FIREBALL));
+        let blast = Explosion::new(1.0, origin, BlockInteraction::Destroy).with_source(&shot);
+        let mut air = super::FxHashSet::default();
+        let damaged = blast.get_blocks_to_destroy(&world, Some(&mut air));
+        assert!(damaged.is_empty());
+        assert!(air.contains(&center));
+        assert!(!air.contains(&BlockPos::new(8, 80, 15)));
+        world.level.shutdown().await;
+        Ok(())
     }
 
     #[tokio::test]

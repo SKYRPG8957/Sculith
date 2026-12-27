@@ -1,9 +1,10 @@
 use rustc_hash::FxHashSet;
 use std::sync::{
-    Arc, Mutex,
+    Arc, Mutex, OnceLock, Weak,
     atomic::{AtomicU64, Ordering as AtomicOrdering},
 };
 
+mod preview;
 pub(super) mod reward;
 
 use rand::RngExt;
@@ -374,23 +375,42 @@ impl TrialSpawnerConfig {
         if self.spawn_potentials.is_empty() {
             return Some(SpawnData::default());
         }
+        self.pick_spawn_matching(|_| true)
+    }
+
+    fn pick_for_world(&self, world: &World) -> Option<SpawnData> {
+        let server = world.server.upgrade();
+        self.pick_spawn_matching(|entry| {
+            entry.data.entity_type.is_some_and(|kind| {
+                server
+                    .as_ref()
+                    .is_none_or(|server| server.content.entity(kind))
+            })
+        })
+    }
+
+    fn pick_spawn_matching(
+        &self,
+        enabled: impl Fn(&WeightedSpawnData) -> bool,
+    ) -> Option<SpawnData> {
         let total_weight: i64 = self
             .spawn_potentials
             .iter()
+            .filter(|p| enabled(p))
             .map(|p| i64::from(p.weight.max(1)))
             .sum();
-        if total_weight <= 0 {
-            return self.spawn_potentials.first().map(|p| p.data.clone());
+        if total_weight == 0 {
+            return None;
         }
         let mut roll = rand::rng().random_range(0..total_weight);
-        for potential in &self.spawn_potentials {
+        for potential in self.spawn_potentials.iter().filter(|p| enabled(p)) {
             let weight = i64::from(potential.weight.max(1));
             if roll < weight {
                 return Some(potential.data.clone());
             }
             roll -= weight;
         }
-        self.spawn_potentials.first().map(|p| p.data.clone())
+        None
     }
 
     #[must_use]
@@ -954,6 +974,7 @@ impl TrialSpawner {
         }
 
         self.data.reset_after_becoming_ominous(game_time);
+        self.prepare_preview(world);
         self.data.next_mob_spawns_at =
             game_time + i64::from(self.active_config().ticks_between_spawn);
     }
@@ -973,6 +994,47 @@ impl TrialSpawner {
                     .squared_distance_to_vec(&center)
                     <= radius_squared
         })
+    }
+
+    fn convert_bad_omen(
+        world: &Arc<World>,
+        position: BlockPos,
+        player: &crate::entity::player::Player,
+    ) -> bool {
+        let Some(omen) = player.get_effect(&StatusEffect::BAD_OMEN) else {
+            return false;
+        };
+        let ticket = TrialTicket::capture(world, position);
+        let duration = 18_000 * (i32::from(omen.amplifier) + 1);
+        // Adding the replacement runs a cancellable effect hook. Never consume
+        // Bad Omen if the hook vetoes it, replaces the room or transfers its player.
+        player.add_effect(Effect {
+            effect_type: &StatusEffect::TRIAL_OMEN,
+            duration,
+            amplifier: 0,
+            ambient: false,
+            show_particles: true,
+            show_icon: true,
+            blend: true,
+        });
+        if player
+            .get_effect(&StatusEffect::TRIAL_OMEN)
+            .is_none_or(|effect| effect.duration != duration || effect.amplifier != 0)
+        {
+            return false;
+        }
+        if !ticket.is_current(world)
+            || !Arc::ptr_eq(world, &player.world())
+            || player
+                .get_effect(&StatusEffect::BAD_OMEN)
+                .is_none_or(|current| {
+                    current.amplifier != omen.amplifier || current.duration != omen.duration
+                })
+        {
+            player.remove_effect(&StatusEffect::TRIAL_OMEN);
+            return false;
+        }
+        player.remove_effect(&StatusEffect::BAD_OMEN)
     }
 
     pub fn try_detect_players(&mut self, world: &Arc<World>, spawner_pos: BlockPos) -> bool {
@@ -1008,21 +1070,9 @@ impl TrialSpawner {
                 }
             }
 
-            if let Some((player, has_bad_omen)) = ominous_player {
-                if has_bad_omen && let Some(bad_omen) = player.get_effect(&StatusEffect::BAD_OMEN) {
-                    let amplifier = i32::from(bad_omen.amplifier) + 1;
-                    let duration = 18000 * amplifier;
-                    player.remove_effect(&StatusEffect::BAD_OMEN);
-                    player.add_effect(Effect {
-                        effect_type: &StatusEffect::TRIAL_OMEN,
-                        duration,
-                        amplifier: 0,
-                        ambient: false,
-                        show_particles: true,
-                        show_icon: true,
-                        blend: true,
-                    });
-                }
+            if let Some((player, has_bad_omen)) = ominous_player
+                && (!has_bad_omen || Self::convert_bad_omen(world, spawner_pos, &player))
+            {
                 let eye_pos = player.eye_position();
                 let eye_block_pos = BlockPos::floored(eye_pos.x, eye_pos.y, eye_pos.z);
                 world.sync_world_event(
@@ -1555,7 +1605,12 @@ impl TrialSpawner {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .query_gametime();
         let can_spawn = self.can_spawn_in_level(world);
-        let has_mob = self.data.has_mob_to_spawn(self.active_config());
+        let has_mob = matches!(
+            current_state,
+            TrialSpawnerState::Inactive
+                | TrialSpawnerState::WaitingForPlayers
+                | TrialSpawnerState::Active
+        ) && self.prepare_preview(world);
 
         match current_state {
             TrialSpawnerState::Inactive => {
@@ -1603,7 +1658,23 @@ impl TrialSpawner {
                     return TrialSpawnerState::Inactive;
                 }
 
-                self.try_detect_players(world, spawner_pos);
+                if self.try_detect_players(world, spawner_pos) {
+                    // Existing participants do not keep postponing the wave.
+                    self.data.next_mob_spawns_at = self
+                        .data
+                        .next_mob_spawns_at
+                        .max(game_time.saturating_add(Self::DETECT_PLAYER_SPAWN_BUFFER));
+                    let event = if self.is_ominous {
+                        WorldEvent::ParticlesTrialSpawnerDetectPlayerOminous
+                    } else {
+                        WorldEvent::ParticlesTrialSpawnerDetectPlayer
+                    };
+                    world.sync_world_event(
+                        event,
+                        spawner_pos,
+                        self.data.registered_players.len() as i32,
+                    );
+                }
                 if self.is_ominous {
                     self.spawn_ominous_item_spawner(world, spawner_pos, game_time);
                 }
@@ -1635,7 +1706,7 @@ impl TrialSpawner {
                         && let Some(uuid) = self.spawn_mob(world, spawner_pos)
                     {
                         self.data.current_mobs.insert(uuid);
-                        self.data.next_spawn_data = self.active_config().pick_spawn_data();
+                        self.data.next_spawn_data = self.active_config().pick_for_world(world);
                         self.data.total_mobs_spawned += 1;
                         self.data.next_mob_spawns_at = game_time + i64::from(ticks_between_spawn);
                     }
@@ -1785,9 +1856,22 @@ pub struct TrialSpawnerBlockEntity {
     pub trial_spawner: Mutex<TrialSpawner>,
     operation: reward::Operation,
     revision: AtomicU64,
+    world: OnceLock<Weak<World>>,
 }
 
 impl BlockEntity for TrialSpawnerBlockEntity {
+    fn set_world(&self, world: Weak<World>) {
+        let _ = self.world.set(world);
+    }
+
+    fn bedrock_block_actor_data(&self, state: sculith_data::BlockStateId) -> Option<NbtCompound> {
+        if state.to_block_id() == sculith_data::BlockId::TRIAL_SPAWNER {
+            self.bedrock_preview()
+        } else {
+            None
+        }
+    }
+
     fn resource_location(&self) -> &'static str {
         Self::ID
     }
@@ -1840,7 +1924,11 @@ impl BlockEntity for TrialSpawnerBlockEntity {
                     if spawner.player_detector == PlayerDetector::NoCreativePlayers
                         && spawner.data.registered_players.is_empty()
                         && spawner.can_spawn_in_level(world)
-                        && spawner.data.has_mob_to_spawn(spawner.active_config())
+                        && spawner
+                            .data
+                            .next_spawn_data
+                            .as_ref()
+                            .is_some_and(|spawn| self.visible_type(spawn).is_some())
                         && !spawner.has_nearby_player(world, self.position) =>
                 {
                     return;
@@ -1865,6 +1953,7 @@ impl BlockEntity for TrialSpawnerBlockEntity {
                 || next.data.registered_players.len() != live.data.registered_players.len()
                 || next.data.current_mobs.len() != live.data.current_mobs.len()
                 || next.data.next_mob_spawns_at != live.data.next_mob_spawns_at
+                || next.data.next_spawn_data.is_some() != live.data.next_spawn_data.is_some()
                 || next.is_ominous != live.is_ominous;
             *live = next;
             changed
@@ -1884,6 +1973,7 @@ impl BlockEntity for TrialSpawnerBlockEntity {
             position,
             operation: reward::Operation::default(),
             revision: AtomicU64::new(0),
+            world: OnceLock::new(),
             trial_spawner: Mutex::new(spawner),
         }
     }
@@ -1897,10 +1987,13 @@ impl BlockEntity for TrialSpawnerBlockEntity {
     fn chunk_data_nbt(&self) -> Option<NbtCompound> {
         self.trial_spawner.try_lock().ok().map(|spawner| {
             let mut nbt = NbtCompound::new();
-            if let Some(spawn) = &spawner.data.next_spawn_data {
-                let mut data = NbtCompound::new();
-                spawn.write_nbt(&mut data);
-                nbt.put_compound("spawn_data", data);
+            if let Some(spawn) = &spawner.data.next_spawn_data
+                && let Some(kind) = self.visible_type(spawn)
+            {
+                nbt.put_compound(
+                    "spawn_data",
+                    Self::display_spawn(kind, spawn.raw_entity_nbt.as_ref()),
+                );
             }
             nbt.put_long("next_mob_spawns_at", spawner.data.next_mob_spawns_at);
             nbt
@@ -1921,6 +2014,7 @@ impl TrialSpawnerBlockEntity {
             position,
             operation: reward::Operation::default(),
             revision: AtomicU64::new(0),
+            world: OnceLock::new(),
             trial_spawner: Mutex::new(TrialSpawner::default()),
         }
     }
@@ -1931,6 +2025,7 @@ impl TrialSpawnerBlockEntity {
             position,
             operation: reward::Operation::default(),
             revision: AtomicU64::new(0),
+            world: OnceLock::new(),
             trial_spawner: Mutex::new(TrialSpawner::new(config, PlayerDetector::default())),
         }
     }

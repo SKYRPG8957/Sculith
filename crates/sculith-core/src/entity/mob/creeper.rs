@@ -1,16 +1,18 @@
 use std::sync::{
     Arc, Weak,
-    atomic::{AtomicBool, AtomicI32, Ordering},
+    atomic::{AtomicBool, AtomicI32, AtomicU8, Ordering},
 };
 
 use sculith_data::item_stack::ItemStack;
 use sculith_data::{
     entity::EntityType,
-    item::Item,
     sound::{Sound, SoundCategory},
 };
 use sculith_nbt::compound::NbtCompound;
+use sculith_protocol::bedrock::client::set_actor_data::entity_data_flag;
 use sculith_protocol::codec::var_int::VarInt;
+
+use sculith_util::Hand;
 
 use crate::entity::ai::behavior::hunting::{self, Hunt};
 use crate::entity::{
@@ -22,9 +24,12 @@ use crate::entity::{
         swim::SwimGoal, wander_around::WanderAroundGoal,
     },
     ai::target_match::TargetMatch,
-    mob::{Mob, MobEntity},
+    mob::{Mob, MobEntity, MobMetadata},
     player::Player,
 };
+
+mod blast;
+mod ignition;
 
 const DEFAULT_FUSE_TIME: i32 = 30;
 const DEFAULT_EXPLOSION_RADIUS: i32 = 3;
@@ -45,6 +50,8 @@ pub struct CreeperEntity {
     pub explosion_radius: AtomicI32,
     pub ignited: AtomicBool,
     pub charged: AtomicBool,
+    // Transient only. Neither a plugin callback nor a loaded snapshot may replay a blast.
+    blast_state: AtomicU8,
 }
 
 impl CreeperEntity {
@@ -59,6 +66,7 @@ impl CreeperEntity {
             explosion_radius: AtomicI32::new(DEFAULT_EXPLOSION_RADIUS),
             ignited: AtomicBool::new(false),
             charged: AtomicBool::new(false),
+            blast_state: AtomicU8::new(blast::IDLE),
         };
         let mob_arc = Arc::new(entity);
         let mob_weak: Weak<dyn Mob> = {
@@ -93,35 +101,16 @@ impl CreeperEntity {
     }
 
     pub fn set_fuse_speed(&self, speed: i32) {
-        self.fuse_speed.store(speed, Ordering::Relaxed);
-        self.mob_entity
-            .living_entity
-            .entity
-            .set_synced_data(sculith_data::tracked_data::creeper::FUSE_ID, VarInt(speed));
-    }
-
-    pub fn explode(&self) {
-        let entity = &self.mob_entity.living_entity.entity;
-        let radius = self.explosion_radius.load(Ordering::Relaxed) as f32;
-        let multiplier = if self.charged.load(Ordering::Relaxed) {
-            2.0
-        } else {
-            1.0
-        };
-        self.mob_entity
-            .living_entity
-            .dead
-            .store(true, Ordering::Relaxed);
-        let world = entity.world.load();
-        let pos = entity.pos.load();
-        world.explode_from(
-            self,
-            pos,
-            radius * multiplier,
-            crate::world::ExplosionInteraction::Mob,
-        );
-        // TODO: spawn area effect cloud with potion effects
-        entity.remove();
+        // Losing sight of the target cannot disarm a manually ignited fuse.
+        if (speed < 0 && self.is_ignited())
+            || self.fuse_speed.swap(speed, Ordering::Relaxed) == speed
+        {
+            return;
+        }
+        let actor = self.get_entity();
+        actor.set_synced_data(sculith_data::tracked_data::creeper::FUSE_ID, VarInt(speed));
+        actor
+            .send_bedrock_actor_data(&MobMetadata::new().fuse_speed(speed).to_bedrock_actor_data());
     }
 }
 
@@ -155,7 +144,7 @@ impl Mob for CreeperEntity {
 
     fn mob_read_nbt(&self, nbt: &NbtCompound) {
         if let Some(powered) = nbt.get_bool("powered") {
-            self.charged.store(powered, Ordering::Relaxed);
+            self.set_charged(powered);
         }
         if let Some(fuse) = nbt.get_short("Fuse") {
             self.fuse_time.store(i32::from(fuse), Ordering::Relaxed);
@@ -165,7 +154,7 @@ impl Mob for CreeperEntity {
                 .store(i32::from(radius), Ordering::Relaxed);
         }
         if let Some(ignited) = nbt.get_bool("ignited") {
-            self.ignited.store(ignited, Ordering::Relaxed);
+            self.set_ignited(ignited);
         }
     }
 
@@ -173,8 +162,8 @@ impl Mob for CreeperEntity {
         &self.mob_entity
     }
 
-    fn mob_metadata(&self) -> Option<crate::entity::mob::MobMetadata> {
-        let mut meta = crate::entity::mob::MobMetadata::new();
+    fn mob_metadata(&self) -> Option<MobMetadata> {
+        let mut meta = MobMetadata::new();
         if self.is_charged() {
             meta = meta.charged(true);
         }
@@ -193,19 +182,24 @@ impl Mob for CreeperEntity {
         caller: &dyn EntityBase,
         lightning: &crate::entity::lightning::LightningBoltEntity,
     ) {
-        self.charged.store(true, Ordering::Relaxed);
-        self.mob_entity
-            .living_entity
-            .entity
-            .set_synced_data(sculith_data::tracked_data::creeper::CHARGED, true);
+        self.try_charge(lightning);
         self.mob_entity
             .living_entity
             .on_lightning_strike(caller, lightning);
     }
 
+    fn killed_entity(&self, killed: &dyn EntityBase) -> bool {
+        self.try_drop_head(killed);
+        // The head is extra loot. Preserve the victim's usual drops and experience.
+        true
+    }
+
     fn mob_tick(&self, _caller: &dyn EntityBase) {
         let entity = &self.mob_entity.living_entity.entity;
-        if !entity.is_alive() {
+        if !self.mob_entity.living_entity.is_alive()
+            || self.mob_entity.living_entity.dead.load(Ordering::Relaxed)
+            || self.blast_state.load(Ordering::Acquire) != blast::IDLE
+        {
             return;
         }
 
@@ -214,7 +208,7 @@ impl Mob for CreeperEntity {
             Ordering::Relaxed,
         );
 
-        if self.ignited.load(Ordering::Relaxed) {
+        if self.is_ignited() && self.fuse_speed.load(Ordering::Relaxed) != 1 {
             self.set_fuse_speed(1);
         }
 
@@ -233,7 +227,7 @@ impl Mob for CreeperEntity {
         }
 
         let fuse_time = self.fuse_time.load(Ordering::Relaxed);
-        let new_fuse = (current + fuse_speed).max(0);
+        let new_fuse = current.saturating_add(fuse_speed).max(0);
         self.current_fuse_time.store(new_fuse, Ordering::Relaxed);
 
         if new_fuse >= fuse_time {
@@ -242,33 +236,28 @@ impl Mob for CreeperEntity {
         }
     }
 
-    fn mob_interact(&self, player: &Arc<Player>, item_stack: &mut ItemStack) -> bool {
-        if item_stack.item.id != Item::FLINT_AND_STEEL.id {
-            return self
-                .mob_entity
-                .mob_interact(player, item_stack, self.can_be_leashed());
+    fn mob_interact_with_hand(
+        &self,
+        player: &Arc<Player>,
+        stack: &mut ItemStack,
+        hand: Hand,
+    ) -> Option<bool> {
+        if ignition::is_igniter(stack) {
+            return Some(self.use_igniter(player, stack, hand));
         }
-
-        let entity = &self.mob_entity.living_entity.entity;
-        let world = entity.world.load();
-        let pos = entity.pos.load();
-
-        world.play_sound_fine(
-            Sound::ItemFlintandsteelUse,
-            SoundCategory::Hostile,
-            &pos,
-            1.0,
-            rand::random::<f32>() * 0.4 + 0.8,
-        );
-
-        self.ignited.store(true, Ordering::Relaxed);
-        entity.set_synced_data(sculith_data::tracked_data::creeper::IS_IGNITED, true);
-
-        if player.gamemode.load() != sculith_util::GameMode::Creative {
-            let _ = item_stack.damage_item(1);
+        // A legacy main-hand retry must not light a fuse for an empty off-hand click.
+        if hand == Hand::Left && ignition::is_igniter(&player.inventory.held_item()) {
+            return Some(self.mob_interact(player, stack));
         }
+        None
+    }
 
-        true
+    fn mob_interact(&self, player: &Arc<Player>, stack: &mut ItemStack) -> bool {
+        if ignition::is_igniter(stack) {
+            return self.use_igniter(player, stack, Hand::Right);
+        }
+        self.mob_entity
+            .mob_interact(player, stack, self.can_be_leashed())
     }
 }
 
@@ -281,8 +270,9 @@ impl CreeperEntity {
         self.charged.store(charged, Ordering::Relaxed);
         let entity = &self.mob_entity.living_entity.entity;
         entity.set_synced_data(sculith_data::tracked_data::creeper::CHARGED, charged);
-        if let Some(meta) = self.mob_metadata() {
-            entity.send_bedrock_actor_data(&meta.to_bedrock_actor_data());
+        let flags = (1i64 << entity_data_flag::POWERED) | (1i64 << entity_data_flag::CHARGED);
+        if entity.update_bedrock_base_flags(flags, charged) {
+            entity.send_bedrock_flags_to_watchers();
         }
     }
 
@@ -294,8 +284,8 @@ impl CreeperEntity {
         self.ignited.store(ignited, Ordering::Relaxed);
         let entity = &self.mob_entity.living_entity.entity;
         entity.set_synced_data(sculith_data::tracked_data::creeper::IS_IGNITED, ignited);
-        if let Some(meta) = self.mob_metadata() {
-            entity.send_bedrock_actor_data(&meta.to_bedrock_actor_data());
+        if entity.update_bedrock_base_flags(1i64 << entity_data_flag::IGNITED, ignited) {
+            entity.send_bedrock_flags_to_watchers();
         }
     }
 
@@ -315,3 +305,6 @@ impl CreeperEntity {
         self.explosion_radius.store(radius, Ordering::Relaxed);
     }
 }
+
+#[cfg(test)]
+mod tests;

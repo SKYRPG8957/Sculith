@@ -587,24 +587,10 @@ impl VillagerEntity {
             &generator,
         )?;
         let server = world.server.upgrade()?;
-        let map_id = server.next_map_id();
-        let map = server.map_manager.create_map(
-            map_id,
-            world.dimension.clone(),
-            target.0.x,
-            target.0.z,
-            2,
-        );
-        map.lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .decorations
-            .push(crate::world::map::MapDecoration {
-                icon_type,
-                x: 0,
-                z: 0,
-                direction: 8,
-                display_name: None,
-            });
+        let map_id = server.try_next_map_id()?;
+        server
+            .map_manager
+            .create_explorer_map(map_id, &world, target.0.x, target.0.z, icon_type);
 
         // 26.3 trades hand out a dedicated map item that already carries its own
         // name; older data trades a plain filled map that has to be named here.

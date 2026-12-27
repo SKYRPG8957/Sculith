@@ -8,7 +8,7 @@ use crate::command::context::command_context::CommandContext;
 use crate::command::errors::error_types::CommandErrorType;
 use crate::command::node::dispatcher::CommandDispatcher;
 use crate::command::node::{CommandExecutor, CommandExecutorResult};
-use crate::net::java::chunk_data::CChunkData;
+use crate::net::java::chunk_data::CWorldChunkData;
 use rustc_hash::FxHashMap;
 use sculith_data::translation;
 use sculith_util::PermissionLvl;
@@ -121,7 +121,11 @@ impl CommandExecutor for FillBiomeExecutor {
 
             if let Some((count, Some(chunk))) = result {
                 changed_count += count;
-                world.broadcast_to_chunk_except(chunk_pos, &[], &CChunkData(&chunk));
+                world.broadcast_to_chunk_except(
+                    chunk_pos,
+                    &[],
+                    &CWorldChunkData(&chunk, context.server().content.as_ref()),
+                );
             }
         }
 

@@ -13,10 +13,14 @@ use crate::{
 };
 use bytes::BufMut;
 use sculith_data::damage::DamageType;
-use sculith_data::data_component_impl::PotionDurationScaleImpl;
+use sculith_data::data_component_impl::{
+    PotionContentsImpl, PotionDurationScaleImpl, StatusEffectInstance,
+};
+use sculith_data::effect::StatusEffect;
 use sculith_data::entity::EntityType;
 use sculith_data::item::Item;
 use sculith_data::item_stack::ItemStack;
+use sculith_data::potion::Potion;
 use sculith_data::sound::Sound;
 use sculith_protocol::java::client::play::{CGameEvent, GameEvent, Metadata};
 use sculith_util::math::position::BlockPos;
@@ -103,6 +107,15 @@ impl ArrowEntity {
         item_stack: &ItemStack,
         pickup: ArrowPickup,
     ) -> Self {
+        Self::launch(entity, shooter, item_stack, pickup).0
+    }
+
+    fn launch(
+        entity: Entity,
+        shooter: &Entity,
+        item_stack: &ItemStack,
+        pickup: ArrowPickup,
+    ) -> (Self, bool) {
         let mut owner_pos = shooter.pos.load();
         owner_pos.y = owner_pos.y + f64::from(shooter.entity_dimension.load().eye_height) - 0.1;
         entity.set_pos(owner_pos);
@@ -117,18 +130,25 @@ impl ArrowEntity {
                 .fire_blocking(&server, &mut launch_event);
         }
 
-        Self {
-            entity,
-            owner: ProjectileOwner::new(Some(shooter)),
-            item_stack: RwLock::new(item_stack.copy_with_count(1)),
-            base_damage: AtomicU64::new(Self::ARROW_BASE_DAMAGE.to_bits()),
-            pickup,
-            is_critical: AtomicBool::new(false),
-            pierce_level: AtomicU8::new(0),
-            punch_level: AtomicU8::new(0),
-            flight: ArrowFlight::new(),
-            weapon: RwLock::new(None),
+        (
+            Self::new_with_item(entity, Some(shooter), item_stack, pickup),
+            !launch_event.cancelled,
+        )
+    }
+
+    pub(crate) fn try_mob_bow_shot(
+        entity: Entity,
+        shooter: &Entity,
+        item_stack: &ItemStack,
+        weapon: &ItemStack,
+    ) -> Option<Self> {
+        let (mut arrow, accepted) =
+            Self::launch(entity, shooter, item_stack, ArrowPickup::Disallowed);
+        if !accepted {
+            return None;
         }
+        arrow.weapon = RwLock::new(Some(weapon.copy_with_count(1)));
+        Some(arrow)
     }
 
     pub fn new_shot_with_weapon(
@@ -205,11 +225,67 @@ impl ArrowEntity {
         }
     }
 
+    /// Skeletons add an effect to the projectile, keeping its original pickup item
+    /// and duration scale. A plain arrow uses the full effect duration.
+    #[must_use]
+    pub(crate) fn with_effect(mut self, effect: &'static StatusEffect, duration: i32) -> Self {
+        if self.entity.entity_type != &EntityType::ARROW {
+            return self;
+        }
+        let stack = self
+            .item_stack
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut contents = stack
+            .get_data_component::<PotionContentsImpl>()
+            .cloned()
+            .unwrap_or(PotionContentsImpl {
+                potion_id: None,
+                custom_color: None,
+                custom_effects: Vec::new(),
+                custom_name: None,
+            });
+        contents.custom_effects.push(StatusEffectInstance {
+            effect_id: effect.minecraft_name.into(),
+            amplifier: 0,
+            duration,
+            ambient: false,
+            show_particles: true,
+            show_icon: true,
+        });
+        stack.set_data_component(contents);
+        self
+    }
+
+    fn bedrock_arrow_aux(stack: &ItemStack) -> Option<i16> {
+        if stack.item == &Item::TIPPED_ARROW {
+            return crate::item::potion::PotionContents::bedrock_potion_aux(stack);
+        }
+        if stack.item != &Item::ARROW {
+            return None;
+        }
+        // Bedrock displays these single-effect arrows by their native potion variant.
+        // Do not replace the custom duration in the shared projectile.
+        let contents = stack.get_data_component::<PotionContentsImpl>()?;
+        if contents.potion_id.is_some() || contents.custom_color.is_some() {
+            return None;
+        }
+        let [effect] = contents.custom_effects.as_slice() else {
+            return None;
+        };
+        let potion = match effect.effect_id.as_ref() {
+            "minecraft:slowness" => Potion::SLOWNESS.id,
+            "minecraft:poison" => Potion::POISON.id,
+            "minecraft:weakness" => Potion::WEAKNESS.id,
+            _ => return None,
+        };
+        let aux = sculith_data::item_stack::bedrock::potion_aux(i32::from(potion))?;
+        i16::try_from(aux).ok()
+    }
+
     #[must_use]
     pub fn get_effect_color(item_stack: &ItemStack) -> i32 {
-        if let Some(pc) =
-            item_stack.get_data_component::<sculith_data::data_component_impl::PotionContentsImpl>()
-        {
+        if let Some(pc) = item_stack.get_data_component::<PotionContentsImpl>() {
             if let Some(color) = pc.custom_color {
                 return color;
             }
@@ -510,10 +586,7 @@ impl EntityBase for ArrowEntity {
             .item_stack
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if item_stack.item != &Item::TIPPED_ARROW {
-            return None;
-        }
-        let aux = crate::item::potion::PotionContents::bedrock_potion_aux(&item_stack)?;
+        let aux = Self::bedrock_arrow_aux(&item_stack)?;
         // Bedrock 화살은 효과 없는 기본 물약(0..=4)을 제외하고 aux + 1을 CUSTOM_DISPLAY에 기록한다.
         if aux <= 4 {
             return None;
@@ -539,7 +612,21 @@ impl EntityBase for ArrowEntity {
                 entity: target,
                 hit_pos,
                 ..
-            } => self.on_hit_entity(&target, hit_pos),
+            } => {
+                if self.entity.is_removed() {
+                    return;
+                }
+                let victim = target.get_entity();
+                if cancelled
+                    || victim.is_removed()
+                    || !Arc::ptr_eq(&victim.world.load(), &self.entity.world.load())
+                {
+                    // A piercing projectile must not re-enter the same collision forever.
+                    self.entity.remove();
+                    return;
+                }
+                self.on_hit_entity(&target, hit_pos);
+            }
         }
     }
 

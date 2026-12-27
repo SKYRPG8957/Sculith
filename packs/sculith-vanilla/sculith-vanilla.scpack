@@ -820,7 +820,10 @@ SCULITH-PACK/1
         "creeper"
       ],
       "items": [
+        "creeper_head",
         "creeper_spawn_egg",
+        "fire_charge",
+        "flint_and_steel",
         "gunpowder",
         "music_disc_11",
         "music_disc_13",
@@ -833,7 +836,11 @@ SCULITH-PACK/1
         "music_disc_stal",
         "music_disc_strad",
         "music_disc_wait",
-        "music_disc_ward"
+        "music_disc_ward",
+        "piglin_head",
+        "skeleton_skull",
+        "wither_skeleton_skull",
+        "zombie_head"
       ]
     },
     {
@@ -2065,6 +2072,36 @@ SCULITH-PACK/1
         "white_tulip",
         "wither_rose",
         "wooden_hoe"
+      ]
+    },
+    {
+      "id": "cartography",
+      "items": [
+        "abandoned_camp_map",
+        "buried_ancient_city_map",
+        "buried_mineshaft_map",
+        "buried_treasure_map",
+        "buried_trial_chambers_map",
+        "cartography_table",
+        "compass",
+        "desert_pyramid_map",
+        "desert_village_map",
+        "filled_map",
+        "glass_pane",
+        "iron_ingot",
+        "jungle_pyramid_map",
+        "map",
+        "ocean_monument_map",
+        "paper",
+        "plains_village_map",
+        "redstone",
+        "savanna_village_map",
+        "snowy_village_map",
+        "sugar_cane",
+        "swamp_hut_map",
+        "taiga_village_map",
+        "warm_ocean_ruins_map",
+        "woodland_mansion_map"
       ]
     },
     {

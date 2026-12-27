@@ -5217,14 +5217,23 @@ impl Entity {
         damage_type: &DamageType,
         cause: Option<&dyn EntityBase>,
     ) -> bool {
+        self.ignores_hit(damage_type, cause, false)
+    }
+
+    fn ignores_hit(
+        &self,
+        damage_type: &DamageType,
+        cause: Option<&dyn EntityBase>,
+        returned_fireball: bool,
+    ) -> bool {
         let bypasses = damage_type.has_tag(&tag::DamageType::MINECRAFT_BYPASSES_INVULNERABILITY);
         let creative_cause = cause
             .and_then(EntityBase::get_player)
             .is_some_and(Player::is_creative);
 
         self.removed.load(Ordering::SeqCst)
-            || (self.invulnerable.load(Ordering::Relaxed) && !bypasses && !creative_cause)
-            || (damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_FIRE) && self.is_fire_immune())
+            || (self.invulnerable.load(Ordering::Relaxed) && !bypasses && (!creative_cause || returned_fireball))
+            || (!returned_fireball && damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_FIRE) && self.is_fire_immune())
             || (damage_type.has_tag(&tag::DamageType::MINECRAFT_IS_FALL)
                 && self
                     .entity_type

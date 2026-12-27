@@ -1,7 +1,7 @@
 use sculith_data::{
     data_component_impl::{
         ChargedProjectilesImpl, DyedColorImpl, EnchantmentGlintOverrideImpl, EnchantmentsImpl,
-        InstrumentImpl, LoreImpl, PotionContentsImpl, StoredEnchantmentsImpl, TrimImpl,
+        InstrumentImpl, LoreImpl, MapIdImpl, PotionContentsImpl, StoredEnchantmentsImpl, TrimImpl,
     },
     instrument::Instrument,
     item::{Item, JavaToBedrockItemMapping},
@@ -35,6 +35,9 @@ pub fn goat_horn_from_aux(aux: u32) -> Option<InstrumentImpl> {
 }
 
 pub(super) fn item_aux(stack: &ItemStack, bedrock_id: i16, legacy: bool) -> Option<u32> {
+    if stack.item.id == Item::MAP.id {
+        return Some(if stack.map_tracks_players() { 2 } else { 0 });
+    }
     if stack.item.id == Item::GOAT_HORN.id {
         let component = stack.get_data_component::<InstrumentImpl>()?;
         let instrument = Instrument::from_name(&component.instrument)?;
@@ -61,6 +64,13 @@ fn potion_aux(stack: &ItemStack, bedrock_id: i16, legacy: bool) -> Option<u32> {
 pub(super) fn item_nbt(stack: &ItemStack, legacy: bool) -> Nbt {
     let mut data = NbtCompound::new();
     super::bucket::write_bucket(stack, &mut data);
+    if stack.item.registry_key.ends_with("_map")
+        && let Some(map) = stack.get_data_component::<MapIdImpl>()
+        && map.id >= 0
+    {
+        data.put_long("map_uuid", crate::bedrock::client::bedrock_map_uuid(map.id));
+        data.put_int("map_name_index", map.id.saturating_add(1));
+    }
     if let Some(projectile) = charged_item(stack, legacy) {
         data.put_compound("chargedItem", projectile);
     }
@@ -273,6 +283,41 @@ mod tests {
                 .and_then(|display| display.get_string("Name")),
             Some("Tipped projectile"),
         );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod map_wire_tests {
+    use super::*;
+    use crate::bedrock::network_item::{NetworkItemDescriptor, NetworkItemStackDescriptor};
+
+    #[test]
+    fn carried_maps_keep_the_same_nonzero_identifier_in_both_layouts() -> std::io::Result<()> {
+        let mut stack = ItemStack::new(1, &Item::FILLED_MAP);
+        for (id, uuid) in [(0, 1), (72, 73), (i32::MAX, i64::from(i32::MAX) + 1)] {
+            stack.set_data_component(MapIdImpl { id });
+            for legacy in [false, true] {
+                let equipment = NetworkItemDescriptor::for_protocol(&stack, legacy);
+                let inventory = NetworkItemStackDescriptor::for_protocol(&stack, legacy);
+                let (inventory_nbt, ..) =
+                    crate::bedrock::network_item::read_user_data(&inventory.extra_data, false)?;
+                for data in [&equipment.nbt_data, &inventory_nbt] {
+                    assert_eq!(data.get_long("map_uuid"), Some(uuid));
+                    assert_eq!(data.get_int("map_name_index"), Some(id.saturating_add(1)));
+                }
+            }
+        }
+        for (item, id) in [(&Item::FILLED_MAP, -1), (&Item::MAP, 9), (&Item::STONE, 7)] {
+            let mut other = ItemStack::new(1, item);
+            other.set_data_component(MapIdImpl { id });
+            assert!(
+                NetworkItemDescriptor::from(&other)
+                    .nbt_data
+                    .get_long("map_uuid")
+                    .is_none()
+            );
+        }
         Ok(())
     }
 }

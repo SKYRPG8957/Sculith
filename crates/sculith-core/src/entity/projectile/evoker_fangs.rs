@@ -40,7 +40,12 @@ impl EntityBase for EvokerFangsEntity {
 
     fn read_custom_nbt(&self, nbt: &sculith_nbt::compound::NbtCompound) {
         if let Some(warmup) = nbt.get_int("Warmup") {
+            // After opening, Warmup keeps counting below zero on each life tick.
+            // Reconstruct the remaining time without replaying the opening event.
+            let warmup = warmup.max(-22);
             self.warmup_delay_ticks.store(warmup, Ordering::Relaxed);
+            self.life_ticks.store(22 + warmup.min(0), Ordering::Relaxed);
+            self.sent_spike_event.store(warmup < 0, Ordering::Relaxed);
         }
         self.owner.read_nbt(nbt, "Owner");
     }
@@ -63,8 +68,18 @@ impl EntityBase for EvokerFangsEntity {
                 let candidates = world.get_all_at_box(&bb);
                 let owner = self
                     .owner
-                    .get(&world)
-                    .filter(|owner| owner.get_living_entity().is_some());
+                    .uuid()
+                    .and_then(|id| {
+                        world.get_entity_by_uuid(id).or_else(|| {
+                            world
+                                .get_player_by_uuid(id)
+                                .map(|player| player as std::sync::Arc<dyn EntityBase>)
+                        })
+                    })
+                    .filter(|owner| {
+                        owner.get_living_entity().is_some()
+                            && std::sync::Arc::ptr_eq(&world, &owner.get_entity().world.load())
+                    });
 
                 for cand in candidates {
                     let cand_ent = cand.get_entity();

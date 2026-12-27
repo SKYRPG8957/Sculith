@@ -1,13 +1,12 @@
 use crate::entity::projectile::owner::ProjectileOwner;
-use std::sync::atomic::Ordering;
+use sculith_protocol::bedrock::client::set_actor_data::SyncedActorDataList;
+use std::sync::{Arc, atomic::Ordering};
 
 use sculith_data::damage::DamageType;
 use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::vector3::Vector3;
-use sculith_world::world::BlockFlags;
 
 use crate::{
-    block::blocks::fire::{FireBlockBase, fire::FireBlock},
     entity::{
         Entity, EntityBase,
         projectile::{HurtingProjectile, ProjectileHit, ThrownItemEntity},
@@ -48,6 +47,10 @@ impl EntityBase for SmallFireballEntity {
         Some(&self.thrown.owner)
     }
 
+    fn entity_bedrock_spawn_metadata(&self) -> Option<SyncedActorDataList> {
+        super::fireball::owner_metadata(&self.thrown)
+    }
+
     fn on_deflection(&self, by_attack: bool) {
         self.thrown.on_deflection(by_attack);
     }
@@ -83,8 +86,10 @@ impl EntityBase for SmallFireballEntity {
     }
 
     fn on_hit(&self, hit: ProjectileHit) {
-        let world = self.get_entity().world.load();
-        let owner = self.thrown.owner.get(&world);
+        let world = self.get_entity().world.load_full();
+        if !world.allows_entity(self.get_entity().entity_type) {
+            return;
+        }
         match hit {
             ProjectileHit::Entity {
                 ref entity,
@@ -92,33 +97,44 @@ impl EntityBase for SmallFireballEntity {
                 ..
             } => {
                 let target = entity.get_entity();
-                let fire_ticks = target.fire_ticks.load(Ordering::Relaxed);
-                target.set_on_fire_for(5.0);
+                let shooter = self.thrown.owner.uuid();
+                let owner = self.thrown.owner.get(&world);
+                let ignition = self.ignite_victim(&world, entity.as_ref());
                 let damage_type = if owner.is_some() {
                     DamageType::FIREBALL
                 } else {
                     DamageType::UNATTRIBUTED_FIREBALL
                 };
-                if !entity.damage_with_context(
-                    entity.as_ref(),
-                    5.0,
-                    damage_type,
-                    Some(hit_pos),
-                    Some(self),
-                    owner.as_deref(),
-                ) {
-                    target.fire_ticks.store(fire_ticks, Ordering::Relaxed);
+                let applied = !self.get_entity().is_removed()
+                    && self.thrown.owner.uuid() == shooter
+                    && Arc::ptr_eq(&world, &self.get_entity().world.load())
+                    && entity.can_interact_with_level()
+                    && Arc::ptr_eq(&world, &target.world.load())
+                    && entity.damage_with_context(
+                        entity.as_ref(),
+                        5.0,
+                        damage_type,
+                        Some(hit_pos),
+                        Some(self),
+                        owner.as_deref(),
+                    );
+                if !applied && let Some((before, after)) = ignition {
+                    let _ = target.fire_ticks.compare_exchange(
+                        after,
+                        before,
+                        Ordering::Relaxed,
+                        Ordering::Relaxed,
+                    );
                 }
             }
-            ProjectileHit::Block { pos, face, .. } => {
-                let griefing = world.level_info.load().game_rules.mob_griefing;
-                if owner.as_ref().is_none_or(|owner| owner.get_mob().is_none()) || griefing {
-                    let fire_pos = pos.offset(face.to_offset());
-                    if world.get_block_state(&fire_pos).is_air() {
-                        let fire = FireBlockBase::get_fire_type(&world, &fire_pos);
-                        let state = FireBlock.get_state_for_position(&world, &fire, &fire_pos);
-                        world.set_block_state(&fire_pos, state, BlockFlags::NOTIFY_ALL);
-                    }
+            ProjectileHit::Block {
+                pos,
+                face,
+                world_border,
+                ..
+            } => {
+                if !world_border {
+                    self.ignite_contact(&world, pos.offset(face.to_offset()));
                 }
             }
         }

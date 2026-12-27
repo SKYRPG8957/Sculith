@@ -2,6 +2,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use sculith_data::BlockState;
+use sculith_data::effect::StatusEffect;
 use sculith_data::entity::EntityType;
 use sculith_data::game_event::GameEvent;
 use sculith_data::item::Item;
@@ -18,6 +19,7 @@ use crate::entity::{
     item::ItemEntity,
     mob::{Mob, MobEntity, equipment::RegionalDifficulty, skeleton::SkeletonEntityBase},
     player::Player,
+    projectile::arrow::ArrowEntity,
 };
 use crate::world::World;
 
@@ -94,6 +96,10 @@ impl CustomSound for BoggedSkeletonEntity {
 }
 
 impl Mob for BoggedSkeletonEntity {
+    fn get_arrow(&self, arrow: ArrowEntity) -> ArrowEntity {
+        arrow.with_effect(&StatusEffect::POISON, 100)
+    }
+
     fn wants_to_pick_up(&self, stack: &ItemStack) -> bool {
         super::wants_to_pick_up(self, stack)
     }

@@ -323,6 +323,17 @@ fn hit_target_or_deflect_with(
     if !accepts(&hit) {
         return HitOutcome::Ignored;
     }
+    let kind = projectile.get_entity().entity_type;
+    if ((kind == &sculith_data::entity::EntityType::FIREBALL
+        && projectile.cast_any().is::<fireball::FireballEntity>())
+        || (kind == &sculith_data::entity::EntityType::SMALL_FIREBALL
+            && projectile
+                .cast_any()
+                .is::<small_fireball::SmallFireballEntity>()))
+        && let Some(outcome) = fireball::intercept(projectile, &hit, &world)
+    {
+        return outcome;
+    }
     let land_pos = match &hit {
         ProjectileHit::Entity {
             entity, hit_pos, ..
@@ -352,8 +363,8 @@ fn hit_target_or_deflect_with(
         } => {
             let position = pos.to_centered_f64();
             let (block, state) = world.get_block_and_state(pos);
-            // Only these implementations expose ProjectileHitEvent. Keep custom
-            // entities and other projectiles on their own on_hit path.
+            // Arrow and trident land physically even when their block
+            // interaction is denied. Fireballs were handled before dispatch.
             let data = projectile as &dyn std::any::Any;
             let arrow = data.downcast_ref::<arrow::ArrowEntity>();
             let trident = data.downcast_ref::<trident::TridentEntity>();

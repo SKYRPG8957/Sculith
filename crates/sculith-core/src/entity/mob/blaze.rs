@@ -1,8 +1,10 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
+use super::{MobMetadata, metadata::JavaMetadataEntry};
 use sculith_data::damage::DamageType;
 use sculith_data::entity::EntityType;
+use sculith_protocol::bedrock::client::set_actor_data::entity_data_flag;
 use sculith_util::math::vector3::Vector3;
 
 use crate::entity::ai::behavior::hunting::{self, Hunt};
@@ -70,16 +72,33 @@ impl BlazeEntity {
     }
 
     pub fn set_charged(&self, charged: bool) {
-        self.is_charged.store(charged, Ordering::Relaxed);
-        let flags = i8::from(charged);
-        self.entity
-            .living_entity
-            .entity
-            .set_synced_data(sculith_data::tracked_data::blaze::DATA_FLAGS_ID, flags);
+        if self.is_charged.swap(charged, Ordering::Relaxed) == charged {
+            return;
+        }
+        let entity = self.get_entity();
+        entity.set_synced_data(
+            sculith_data::tracked_data::blaze::DATA_FLAGS_ID,
+            i8::from(charged),
+        );
+        // Blaze is fire-immune. This is a visual flag, not a damage timer.
+        if entity.update_bedrock_base_flags(1i64 << entity_data_flag::ON_FIRE, charged) {
+            entity.send_bedrock_flags_to_watchers();
+        }
     }
 }
 
 impl Mob for BlazeEntity {
+    fn mob_metadata(&self) -> Option<MobMetadata> {
+        Some(
+            MobMetadata::new()
+                .no_ai(self.entity.is_no_ai())
+                .with_java_entry(JavaMetadataEntry::Byte(
+                    sculith_data::tracked_data::blaze::DATA_FLAGS_ID,
+                    i8::from(self.is_charged()),
+                )),
+        )
+    }
+
     fn get_mob_entity(&self) -> &MobEntity {
         &self.entity
     }

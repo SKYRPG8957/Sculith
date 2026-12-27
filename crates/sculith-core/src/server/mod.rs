@@ -369,13 +369,15 @@ impl Server {
         let root = basic_config.get_world_path();
         let secure = player_links::authenticated(&advanced_config);
         let allow_links = advanced_config.player_data.allow_player_links;
-        let (content, sessions) = tokio::task::spawn_blocking(move || {
-            let content = crate::content::Content::load(&directory, &selection)?;
-            let sessions = player_links::Sessions::open(&root, secure, allow_links)?;
-            io::Result::Ok((content, sessions))
-        })
-        .await
-        .map_err(io::Error::other)??;
+        let (content, sessions, (map_manager, saved_map_id)) =
+            tokio::task::spawn_blocking(move || {
+                let maps = MapManager::read(&root)?;
+                let content = crate::content::Content::load(&directory, &selection)?;
+                let sessions = player_links::Sessions::open(&root, secure, allow_links)?;
+                io::Result::Ok((content, sessions, maps))
+            })
+            .await
+            .map_err(io::Error::other)??;
         let content = Arc::new(content);
         tracing::info!("Sculith content: {content}");
         crate::world::tick_phases::enable_from_env();
@@ -525,6 +527,8 @@ impl Server {
             };
 
         let mut level_info = level_info;
+        // Either file may be newer if the server stopped between atomic renames.
+        level_info.map_id = level_info.map_id.max(saved_map_id);
         if basic_config.hardcore {
             level_info.difficulty = Difficulty::Hard;
             level_info.difficulty_locked = true;
@@ -619,7 +623,7 @@ impl Server {
             listing,
             branding: CachedBranding::new(),
             bossbars: std::sync::Mutex::new(CustomBossbars::new()),
-            map_manager: MapManager::new(),
+            map_manager,
             defaultgamemode,
             player_data_storage,
             command_storage: std::sync::Mutex::new(std::collections::HashMap::new()),
@@ -1841,15 +1845,20 @@ impl Server {
         self.container_id.fetch_add(1, Ordering::SeqCst)
     }
 
-    /// Generates a new map id.
+    /// Legacy plugin entry point. A negative ID indicates exhaustion.
     pub fn next_map_id(&self) -> i32 {
-        let id = self.map_id.fetch_add(1, Ordering::SeqCst);
+        self.try_next_map_id().unwrap_or(-1)
+    }
+
+    /// Reserve a distinct map before consuming the player's blank map.
+    pub fn try_next_map_id(&self) -> Option<i32> {
+        let id = self.map_manager.reserve_id(&self.map_id)?;
         self.level_info.rcu(|level_info| {
             let mut new_level_info = (**level_info).clone();
             new_level_info.map_id = self.map_id.load(Ordering::SeqCst);
             new_level_info
         });
-        id
+        Some(id)
     }
 
     pub const fn get_branding(&self) -> CPluginMessage<'_> {

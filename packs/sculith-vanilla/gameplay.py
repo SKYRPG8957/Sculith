@@ -110,6 +110,8 @@ TOOLS = {
     "copper_golem": "copper_block copper_chest carved_pumpkin honeycomb",
     "cow": "bucket milk_bucket",
     "creaking": "creaking_heart pale_oak_log resin_clump",
+    "creeper": ("flint_and_steel fire_charge creeper_head zombie_head skeleton_skull "
+                "wither_skeleton_skull piglin_head"),
     "donkey": "saddle chest",
     "drowned": "trident nautilus_shell",
     "ender_dragon": "end_crystal dragon_egg glass_bottle dragon_breath",
@@ -285,6 +287,11 @@ def gameplay_modules(items):
                   "suspicious_sand", "suspicious_gravel", "brick", "decorated_pot"}
     for table in sorted((DATA / "loot_table" / "archaeology").glob("*.json")):
         excavation.update(drops("archaeology/" + table.stem))
+    maps = {item for item in items if item.endswith("_map")}
+    yield dict(id="cartography", items=sorted(maps | {
+        "map", "compass", "paper", "cartography_table", "glass_pane",
+        "sugar_cane", "redstone", "iron_ingot",
+    }))
     yield dict(id="smithing", items=smithing_items(items))
     yield dict(id="archaeology", items=sorted(excavation))
     yield dict(id="fishing", entities=["fishing_bobber"],

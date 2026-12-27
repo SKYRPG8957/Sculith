@@ -5,22 +5,30 @@ use rand::RngExt;
 use sculith_data::BlockState;
 use sculith_data::attributes::Attributes;
 use sculith_data::entity::EntityType;
+use sculith_data::item_stack::ItemStack;
 use sculith_data::sound::{Sound, SoundCategory};
+use sculith_data::statistic::StatisticCategory;
+use sculith_data::tag::{self, Taggable};
+use sculith_inventory::player::player_inventory::PlayerInventory;
 use sculith_nbt::compound::NbtCompound;
 use sculith_util::math::position::BlockPos;
 use sculith_util::math::vector3::Vector3;
+use sculith_util::{GameMode, Hand};
 
 use crate::entity::mob::spawn::SpawnGroupData;
 use crate::entity::{
     Entity, EntityBase,
     ageable::{AgeableData, AgeableMob},
     ai::goal::{
-        active_target::ActiveTargetGoal, look_around::RandomLookAroundGoal,
+        active_target::ActiveTargetGoal, breed::BreedGoal, look_around::RandomLookAroundGoal,
         look_at_entity::LookAtEntityGoal, melee_attack::MeleeAttackGoal, revenge::RevengeGoal,
         swim::SwimGoal, wander_around::WanderAroundGoal,
     },
     mob::{Mob, MobEntity},
+    passive::animal::{Animal, finish_love, grow_after_feeding},
+    player::{ItemUseSnapshot, Player},
 };
+use crate::plugin::api::events::entity::entity_transform::EntityTransformEvent;
 use crate::world::World;
 
 pub struct HoglinEntity {
@@ -84,6 +92,7 @@ impl HoglinEntity {
             let goal_selector = &mob_arc.mob_entity.goals_selector;
 
             goal_selector.add_goal(0, Box::new(SwimGoal::default()));
+            goal_selector.add_goal(2, BreedGoal::new(0.6));
             goal_selector.add_goal(4, Box::new(MeleeAttackGoal::new(1.0, true)));
             goal_selector.add_goal(5, Box::new(WanderAroundGoal::new(1.0)));
             goal_selector.add_goal(
@@ -122,26 +131,101 @@ impl HoglinEntity {
             && world.dimension.piglins_zombify
     }
 
-    fn convert_to_zoglin(&self) {
-        let entity = &self.mob_entity.living_entity.entity;
-        let world = entity.world.load();
-        let pos = entity.pos.load();
+    fn available_in(&self, world: &Arc<World>) -> bool {
+        let entity = self.get_entity();
+        self.mob_entity.living_entity.is_alive()
+            && Arc::ptr_eq(&entity.world.load_full(), world)
+            && world
+                .get_entity_by_id(entity.entity_id)
+                .is_some_and(|target| std::ptr::eq(target.get_entity(), entity))
+    }
 
-        if world.level_info.load().difficulty != sculith_util::Difficulty::Peaceful {
-            world.play_sound(
-                Sound::EntityHoglinConvertedToZombified,
-                SoundCategory::Hostile,
-                &pos,
+    fn may_feed(&self, player: &Arc<Player>, snapshot: &ItemUseSnapshot) -> bool {
+        let world = snapshot.world();
+        player.can_tick_in(world)
+            && player.has_stable_world_membership()
+            && player.living_entity.is_alive()
+            && !player.is_spectator()
+            && snapshot.unchanged(player)
+            && world
+                .get_player_by_uuid(player.gameprofile.id)
+                .is_some_and(|actor| Arc::ptr_eq(&actor, player))
+            && self.available_in(world)
+            && player.can_interact_with_entity(self, 1.0)
+    }
+
+    fn try_feed(&self, player: &Arc<Player>, hand: Hand, snapshot: &ItemUseSnapshot) -> bool {
+        let Some(server) = snapshot.world().server.upgrade() else {
+            return false;
+        };
+        if !server.content.entity(&EntityType::HOGLIN)
+            || !server.content.item(snapshot.stack.item)
+            || !self.may_feed(player, snapshot)
+        {
+            return false;
+        }
+        let ready = || self.mob_entity.is_breeding_ready() && self.can_fall_in_love();
+        let love = if ready() {
+            let Some(ticks) = self.approve_love(Some(player.entity_id()), 600) else {
+                return false;
+            };
+            if ticks <= 0 || !self.may_feed(player, snapshot) || !ready() {
+                return false;
+            }
+            Some(ticks)
+        } else if self.can_age_up() {
+            None
+        } else {
+            return false;
+        };
+
+        let mode = player.gamemode.load();
+        if mode != GameMode::Creative {
+            let slot = match hand {
+                Hand::Right => usize::from(player.inventory.get_selected_slot()),
+                Hand::Left => PlayerInventory::OFF_HAND_SLOT,
+            };
+            let mut remaining = snapshot.stack.clone();
+            remaining.decrement_unless_creative(mode, 1);
+            if !player
+                .inventory
+                .replace_slot_if_unchanged(slot, &snapshot.stack, remaining)
+            {
+                return false;
+            }
+        }
+        self.mob_entity.set_persistence_required();
+        if let Some(ticks) = love {
+            finish_love(&self.mob_entity, player, ticks);
+        } else {
+            grow_after_feeding(&self.mob_entity, self);
+        }
+        if mode != GameMode::Creative {
+            player.increment_stat(
+                StatisticCategory::Used,
+                i32::from(snapshot.stack.item.id),
+                1,
             );
         }
+        true
+    }
 
-        let zoglin = crate::entity::r#type::from_type(
-            &EntityType::ZOGLIN,
-            pos,
-            &world,
-            uuid::Uuid::new_v4(),
-        );
+    fn feed(&self, player: &Arc<Player>, stack: &mut ItemStack, hand: Hand) -> bool {
+        let snapshot = ItemUseSnapshot::new(player, hand);
+        let accepted = !stack.is_empty()
+            && stack.uid == snapshot.stack.uid
+            && stack.are_equal(&snapshot.stack)
+            && self.try_feed(player, hand, &snapshot);
+        if !accepted {
+            snapshot.correct(player);
+        }
+        // Hooks may change the selected item. Do not use a replacement a second time.
+        *stack = player.inventory.get_stack_in_hand(hand);
+        accepted || stack.uid != snapshot.stack.uid || !stack.are_equal(&snapshot.stack)
+    }
 
+    fn copy_zoglin_state(&self, zoglin: &dyn EntityBase) {
+        let entity = self.get_entity();
         let zoglin_base = zoglin.get_entity();
         zoglin_base.set_rotation(entity.yaw.load(), entity.pitch.load());
         zoglin_base.head_yaw.store(entity.head_yaw.load());
@@ -155,15 +239,75 @@ impl HoglinEntity {
             zoglin_base.set_custom_name(custom_name.clone());
         }
 
-        // Vanilla ConversionType.SINGLE keeps the baby state.
-        if self.is_baby()
-            && let Some(mob) = zoglin.get_mob()
+        // ConversionType.SINGLE carries the age class and persistence, not courtship.
+        if let Some(mob) = zoglin.get_mob() {
+            if self.is_baby() {
+                mob.spawn_as_baby();
+            }
+            if self.mob_entity.persistence_required.load(Ordering::Relaxed) {
+                mob.get_mob_entity().set_persistence_required();
+            }
+        }
+    }
+
+    fn convert_to_zoglin(&self, world: &Arc<World>) {
+        let entity = self.get_entity();
+        let pos = entity.pos.load();
+        if !world.allows_entity(&EntityType::HOGLIN)
+            || !world.allows_entity(&EntityType::ZOGLIN)
+            || !self.available_in(world)
         {
-            mob.spawn_as_baby();
+            return;
         }
 
-        world.spawn_entity(zoglin);
-        entity.remove();
+        let zoglin =
+            crate::entity::r#type::from_type(&EntityType::ZOGLIN, pos, world, uuid::Uuid::new_v4());
+
+        let zoglin_base = zoglin.get_entity();
+        if let Some(server) = world.server.upgrade()
+            && server
+                .plugin_manager
+                .fire_blocking_lazy(&server, || {
+                    EntityTransformEvent::new(
+                        entity.entity_id,
+                        zoglin_base.entity_id,
+                        "piglin_zombified".to_owned(),
+                    )
+                })
+                .is_some_and(|event| event.cancelled)
+        {
+            return;
+        }
+
+        let converted = world.spawn_entity_with_init(
+            zoglin,
+            || {
+                if !self.available_in(world) {
+                    return false;
+                }
+                world.remove_entity_into(self, |claim| {
+                    if self.mob_entity.living_entity.is_alive()
+                        && self.is_converting(world)
+                        && self.time_in_overworld.load(Ordering::Relaxed) >= Self::CONVERSION_TIME
+                        && entity.pos.load() == pos
+                        && std::ptr::eq(entity.world.load().as_ref(), world.as_ref())
+                    {
+                        claim();
+                    }
+                })
+            },
+            |actor| {
+                self.copy_zoglin_state(actor);
+                actor.init_data_tracker();
+            },
+        );
+        if converted && world.level_info.load().difficulty != sculith_util::Difficulty::Peaceful {
+            world.play_sound(
+                Sound::EntityHoglinConvertedToZombified,
+                SoundCategory::Hostile,
+                &pos,
+            );
+        }
     }
 }
 
@@ -180,7 +324,30 @@ impl AgeableMob for HoglinEntity {
     }
 }
 
-// TODO: vanilla hoglins are `Animal`s: crimson fungus breeds adults and grows babies.
+impl Animal for HoglinEntity {
+    fn is_food(&self, stack: &ItemStack) -> bool {
+        stack.item.has_tag(&tag::Item::MINECRAFT_HOGLIN_FOOD)
+    }
+
+    fn can_fall_in_love(&self) -> bool {
+        !self.mob_entity.is_in_love()
+            && !self
+                .mob_entity
+                .brain_has_memory_value(crate::entity::ai::brain::memory::types::PACIFIED.id())
+    }
+
+    fn get_breed_offspring(&self, _partner: &dyn EntityBase) -> Arc<dyn EntityBase> {
+        let entity = self.get_entity();
+        let child = Self::new(Entity::new(
+            entity.world.load_full(),
+            entity.pos.load(),
+            &EntityType::HOGLIN,
+        ));
+        child.mob_entity.set_persistence_required();
+        child
+    }
+}
+
 impl Mob for HoglinEntity {
     fn mob_play_step_sound(&self, _pos: &BlockPos, _state: &BlockState) {
         self.play_entity_sound(Sound::EntityHoglinStep, 0.15, 1.0);
@@ -192,6 +359,36 @@ impl Mob for HoglinEntity {
 
     fn as_ageable(&self) -> Option<&dyn AgeableMob> {
         Some(self)
+    }
+
+    fn as_animal(&self) -> Option<&dyn Animal> {
+        Some(self)
+    }
+
+    fn remove_when_far_away(&self, _distance_sq: f64) -> bool {
+        true
+    }
+
+    fn mob_interact_with_hand(
+        &self,
+        player: &Arc<Player>,
+        stack: &mut ItemStack,
+        hand: Hand,
+    ) -> Option<bool> {
+        if self.is_food(stack) {
+            return Some(self.feed(player, stack, hand));
+        }
+        if hand == Hand::Left && self.is_food(&player.inventory.held_item()) {
+            return Some(EntityBase::interact(self, player, stack));
+        }
+        None
+    }
+
+    fn mob_interact(&self, player: &Arc<Player>, stack: &mut ItemStack) -> bool {
+        if self.is_food(stack) {
+            return self.feed(player, stack, Hand::Right);
+        }
+        self.animal_interact(player, stack)
     }
 
     fn finalize_spawn(
@@ -236,7 +433,8 @@ impl Mob for HoglinEntity {
             self.set_immune_to_zombification(immune);
         }
         if let Some(time) = nbt.get_int("TimeInOverworld") {
-            self.time_in_overworld.store(time, Ordering::Relaxed);
+            self.time_in_overworld
+                .store(time.clamp(0, Self::CONVERSION_TIME), Ordering::Relaxed);
         }
         if let Some(cannot_hunt) = nbt.get_bool("CannotBeHunted") {
             self.cannot_be_hunted.store(cannot_hunt, Ordering::Relaxed);
@@ -251,9 +449,10 @@ impl Mob for HoglinEntity {
 
         let world = entity.world.load();
         if self.is_converting(&world) {
-            let time = self.time_in_overworld.fetch_add(1, Ordering::Relaxed) + 1;
-            if time > Self::CONVERSION_TIME {
-                self.convert_to_zoglin();
+            if self.time_in_overworld.load(Ordering::Relaxed) >= Self::CONVERSION_TIME {
+                self.convert_to_zoglin(&world);
+            } else {
+                self.time_in_overworld.fetch_add(1, Ordering::Relaxed);
             }
         } else {
             self.time_in_overworld.store(0, Ordering::Relaxed);
@@ -285,3 +484,6 @@ pub fn throw_target(attacker: &Entity, target: &dyn EntityBase) {
         vel.z + (dz / dist) * 0.5,
     ));
 }
+
+#[cfg(test)]
+mod tests;

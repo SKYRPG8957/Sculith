@@ -73,6 +73,38 @@ impl BreedGoal {
         })
     }
 
+    fn ready(mob: &dyn Mob, mate: &dyn EntityBase) -> bool {
+        mob.is_in_love() && mob.is_breeding_ready() && mate.is_in_love() && mate.is_breeding_ready()
+    }
+
+    fn parents_alive(mob: &dyn Mob, mate: &dyn EntityBase, world: &crate::world::World) -> bool {
+        let alive = |actor: &dyn EntityBase| {
+            actor
+                .get_living_entity()
+                .is_some_and(crate::entity::living::LivingEntity::is_alive)
+                && std::ptr::eq(actor.get_entity().world.load().as_ref(), world)
+        };
+        alive(mob) && alive(mate)
+    }
+
+    fn end_courtship(mob: &dyn Mob, mate: &dyn EntityBase) {
+        mob.reset_love();
+        mob.set_breeding_cooldown(6000);
+        mate.reset_love();
+        mate.set_breeding_cooldown(6000);
+    }
+
+    fn reward_breeder(player: &crate::entity::player::Player, entity: &crate::entity::Entity) {
+        player.increment_stat(
+            sculith_data::statistic::StatisticCategory::Custom,
+            sculith_data::statistic::CustomStatistic::AnimalsBred as i32,
+            1,
+        );
+        player.trigger_advancement(AdvancementTrigger::BredAnimal {
+            parent_type: format!("minecraft:{}", entity.entity_type.resource_name),
+        });
+    }
+
     /// `brain` is the breeding mob's brain while its own behavior runs this.
     pub(crate) fn breed(
         mob: &dyn Mob,
@@ -81,8 +113,15 @@ impl BreedGoal {
     ) {
         let mob_entity = mob.get_mob_entity();
         let entity = mob.get_entity();
-        let world = entity.world.load();
-        let world_full = entity.world.load_full();
+        let world = entity.world.load_full();
+        // A scheduled tick or a spawn hook can outlive a parent (e.g. zombification).
+        // Brain behaviors have their own species-specific partner checks.
+        let brain_behavior = brain.is_some();
+        let eligible =
+            || Self::parents_alive(mob, mate, &world) && (brain_behavior || Self::ready(mob, mate));
+        if !eligible() {
+            return;
+        }
         let parent_pos = entity.pos.load();
 
         let animal = mob.as_animal();
@@ -110,14 +149,13 @@ impl BreedGoal {
             experience,
         ) else {
             // Cancelled: end love mode with the usual cooldown, a plugin resets it if wanted.
-            mob_entity.reset_love_ticks();
-            mob_entity
-                .breeding_cooldown
-                .store(6000, std::sync::atomic::Ordering::Relaxed);
-            mate.reset_love();
-            mate.set_breeding_cooldown(6000);
+            Self::end_courtship(mob, mate);
             return;
         };
+
+        if !eligible() {
+            return;
+        }
 
         // Both parents' online breeders, vanilla's love causes.
         let online = |uuid: &Uuid| world.get_player_by_uuid(*uuid).is_some();
@@ -132,35 +170,40 @@ impl BreedGoal {
             }
         }
 
-        // Vanilla `getLoveCause`: this parent's breeder, else the mate's.
-        let love_cause = first.or(second);
-        if let Some(player) = love_cause.and_then(|uuid| world.get_player_by_uuid(uuid)) {
-            player.increment_stat(
-                sculith_data::statistic::StatisticCategory::Custom,
-                sculith_data::statistic::CustomStatistic::AnimalsBred as i32,
-                1,
-            );
-            player.trigger_advancement(AdvancementTrigger::BredAnimal {
-                parent_type: format!("minecraft:{}", entity.entity_type.resource_name),
-            });
+        // Check both parents again after EntitySpawnEvent. A veto has the same
+        // cooldown as cancelling the breed event, but earns no stats or XP.
+        let without_offspring = baby.is_none();
+        let commit = || {
+            if !eligible() {
+                return false;
+            }
+            Self::end_courtship(mob, mate);
+            true
+        };
+        if let Some(child) = baby
+            && !world.spawn_entity_with_init(child, commit, EntityBase::init_data_tracker)
+        {
+            if eligible() {
+                Self::end_courtship(mob, mate);
+            }
+            return;
         }
 
-        mob_entity.reset_love_ticks();
-        mob_entity
-            .breeding_cooldown
-            .store(6000, std::sync::atomic::Ordering::Relaxed);
+        // Vanilla `getLoveCause`: this parent's breeder, else the mate's.
+        if let Some(player) = first
+            .or(second)
+            .and_then(|uuid| world.get_player_by_uuid(uuid))
+        {
+            Self::reward_breeder(&player, entity);
+        }
 
-        mate.reset_love();
-        mate.set_breeding_cooldown(6000);
-
-        if let Some(baby) = baby {
-            world_full.spawn_entity(baby);
-        } else if let Some(animal) = animal {
+        if without_offspring && let Some(animal) = animal {
+            Self::end_courtship(mob, mate);
             animal.on_bred_without_offspring(brain);
         }
 
         if animal.is_none_or(Animal::shows_breeding_hearts) {
-            world_full.send_entity_status(
+            world.send_entity_status(
                 entity,
                 EntityStatus::InLoveHearts,
                 ActorEventID::InLoveHearts,
@@ -170,7 +213,7 @@ impl BreedGoal {
             && let Ok(experience) = u32::try_from(experience)
             && experience > 0
         {
-            ExperienceOrbEntity::spawn(&world_full, parent_pos, experience);
+            ExperienceOrbEntity::spawn(&world, parent_pos, experience);
         }
     }
 }
@@ -224,7 +267,7 @@ impl Goal for BreedGoal {
         self.mate.is_some()
     }
 
-    fn should_continue(&mut self, _mob: &dyn Mob) -> bool {
+    fn should_continue(&mut self, mob: &dyn Mob) -> bool {
         let Some(mate) = self.mate.as_ref().and_then(Weak::upgrade) else {
             return false;
         };
@@ -233,7 +276,7 @@ impl Goal for BreedGoal {
             return false;
         }
 
-        mate.is_in_love() && self.timer < 60
+        Self::ready(mob, mate.as_ref()) && self.timer < 60
     }
 
     fn start(&mut self, _mob: &dyn Mob) {

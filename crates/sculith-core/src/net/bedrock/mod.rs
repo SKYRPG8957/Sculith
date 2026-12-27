@@ -44,8 +44,9 @@ use sculith_protocol::{
             container_close::SContainerClose, cursor_item_drag::SCursorItemDrag, emote::SEmote,
             emote_list::SEmoteList, interact::SInteract,
             inventory_transaction::SInventoryTransaction, item_stack_request::SItemStackRequest,
-            loading_screen::SLoadingScreen, login::SLogin, matchmaking_cancel::SMatchmakingCancel,
-            mob_equipment::SMobEquipment, modal_form_response::SModalFormResponse,
+            loading_screen::SLoadingScreen, login::SLogin, map_info_request::SMapInfoRequest,
+            matchmaking_cancel::SMatchmakingCancel, mob_equipment::SMobEquipment,
+            modal_form_response::SModalFormResponse,
             packet_violation_warning::SPacketViolationWarning, player_action::SPlayerAction,
             player_auth_input::SPlayerAuthInput, player_hotbar::SPlayerHotbar,
             register_audio_content::SRegisterAudioContent, request_ability::SRequestAbility,
@@ -71,10 +72,14 @@ use tokio_util::task::TaskTracker;
 
 pub mod blob_cache;
 mod camera;
+#[cfg(test)]
+mod cartography_tests;
 pub(crate) mod chunk_delivery;
 mod compatibility;
 pub mod distant_terrain;
 mod experience_pickup;
+#[cfg(test)]
+mod fireball_wire;
 mod item_cooldown;
 mod item_use;
 pub mod level_chunk;
@@ -2670,6 +2675,14 @@ impl BedrockClient {
             SPlayerAuthInput::PACKET_ID => {
                 let packet = SPlayerAuthInput::read(reader)?;
                 self.apply_player_auth_input(player, packet, server, spin_attack_prediction, None);
+            }
+            SMapInfoRequest::PACKET_ID => {
+                let request = SMapInfoRequest::read(reader)?;
+                if reader.is_empty()
+                    && let Some(id) = request.map_id()
+                {
+                    player.request_bedrock_map(server, self, id);
+                }
             }
             SRequestChunkRadius::PACKET_ID => {
                 let packet = SRequestChunkRadius::read(reader)?;

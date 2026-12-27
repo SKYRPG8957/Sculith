@@ -749,3 +749,65 @@ fn warden_and_amphibian_inputs_stay_in_their_own_modules() -> io::Result<()> {
     assert!(!tadpole.entity(&EntityType::WARDEN));
     Ok(())
 }
+
+#[test]
+fn cartography_is_independent_from_frames_villagers_and_combat() -> io::Result<()> {
+    let maps = Content::parse(DISTRIBUTION, "cartography")?;
+    for item in [
+        &Item::MAP,
+        &Item::FILLED_MAP,
+        &Item::CARTOGRAPHY_TABLE,
+        &Item::GLASS_PANE,
+        &Item::PAPER,
+        &Item::COMPASS,
+        &Item::WOODLAND_MANSION_MAP,
+        &Item::BURIED_TRIAL_CHAMBERS_MAP,
+    ] {
+        assert!(maps.item(item), "{}", item.registry_key);
+    }
+    assert!(!maps.entity(&EntityType::ITEM_FRAME));
+    assert!(!maps.entity(&EntityType::VILLAGER));
+    assert!(!maps.villager_trading);
+    let group = Content::parse(DISTRIBUTION, "cartography,decorations")?;
+    assert!(group.entity(&EntityType::ITEM_FRAME));
+    assert!(group.item(&Item::GLOW_ITEM_FRAME));
+    assert!(!group.entity(&EntityType::EVOKER));
+    let raid = Content::parse(DISTRIBUTION, "raids")?;
+    for item in [&Item::IRON_SWORD, &Item::SPLASH_POTION, &Item::POTION] {
+        assert!(raid.item(item), "{}", item.registry_key);
+    }
+    for mob in [
+        &EntityType::EVOKER_FANGS,
+        &EntityType::VEX,
+        &EntityType::SPLASH_POTION,
+    ] {
+        assert!(raid.entity(mob));
+    }
+    assert!(Content::parse(DISTRIBUTION, "mob_vex")?.item(&Item::IRON_SWORD));
+    Ok(())
+}
+
+#[test]
+fn charged_creeper_drops_do_not_enable_the_victims() -> io::Result<()> {
+    let creeper = Content::parse(DISTRIBUTION, "mob_creeper")?;
+    assert!(creeper.entity(&EntityType::CREEPER));
+    assert!(creeper.entity(&EntityType::AREA_EFFECT_CLOUD));
+    for item in [
+        &Item::FLINT_AND_STEEL,
+        &Item::FIRE_CHARGE,
+        &Item::CREEPER_HEAD,
+        &Item::ZOMBIE_HEAD,
+        &Item::SKELETON_SKULL,
+        &Item::WITHER_SKELETON_SKULL,
+        &Item::PIGLIN_HEAD,
+        &Item::MUSIC_DISC_CAT,
+    ] {
+        assert!(creeper.item(item), "{}", item.registry_key);
+    }
+    assert!(!creeper.entity(&EntityType::PIGLIN));
+    assert!(!creeper.entity(&EntityType::WITHER_SKELETON));
+    let maps = Content::parse(DISTRIBUTION, "cartography")?;
+    assert!(!maps.item(&Item::CREEPER_HEAD));
+    assert!(!maps.item(&Item::PIGLIN_HEAD));
+    Ok(())
+}

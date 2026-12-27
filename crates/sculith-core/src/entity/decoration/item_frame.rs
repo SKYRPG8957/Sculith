@@ -1,7 +1,10 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::entity::player::Player;
+use crate::entity::player::{
+    Player,
+    maps::{MapImage, map_id},
+};
 use crate::entity::{Entity, EntityBase, living::LivingEntity};
 use sculith_data::BlockDirection;
 use sculith_data::damage::DamageType;
@@ -126,19 +129,36 @@ impl ItemFrameEntity {
         }
 
         let play_sound = !item_stack.is_empty();
-        *self
-            .item_stack
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = item_stack;
-
-        self.update_item(play_sound, update_neighbours);
+        let mapped = map_id(&item_stack).is_some();
+        let previous = {
+            let mut held = self
+                .item_stack
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            std::mem::replace(&mut *held, item_stack)
+        };
+        self.update_item(
+            play_sound,
+            update_neighbours,
+            mapped || map_id(&previous).is_some(),
+        );
     }
 
-    fn update_item(&self, play_sound: bool, update_neighbours: bool) {
+    fn map_image(&self) -> Option<MapImage> {
+        let stack = self.get_item();
+        map_id(&stack)?;
+        let server = self.entity.world.load().server.upgrade()?;
+        MapImage::for_frame(&server, &stack)
+    }
+
+    fn update_item(&self, play_sound: bool, update_neighbours: bool, map_changed: bool) {
         self.entity.set_synced_data(
             sculith_data::tracked_data::item_frame::ITEM,
             ItemStackSerializer::from(self.get_item()),
         );
+        if map_changed {
+            self.refresh_map();
+        }
         self.update_bedrock(if play_sound {
             bedrock::Change::Fill
         } else {
@@ -309,7 +329,7 @@ impl ItemFrameEntity {
             );
             player.sync_hand_slot(slot, held.clone());
         }
-        self.update_item(true, true);
+        self.update_item(true, true, map_id(&self.get_item()).is_some());
         true
     }
 
@@ -348,7 +368,7 @@ impl ItemFrameEntity {
             take()
         };
         if removed {
-            self.update_item(false, true);
+            self.update_item(false, true, map_id(&stack).is_some());
         }
         removed
     }
@@ -488,6 +508,9 @@ impl EntityBase for ItemFrameEntity {
             let meta_packet = CSetEntityMetadata::new(self.entity.entity_id.into(), data.into());
             if let Ok(meta_data) = client.serialize_packet(&meta_packet) {
                 client.try_enqueue_packet(meta_data);
+                if let Some(image) = self.map_image() {
+                    image.java(client);
+                }
             }
         }
     }

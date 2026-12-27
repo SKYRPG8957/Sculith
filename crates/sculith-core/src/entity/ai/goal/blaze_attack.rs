@@ -1,14 +1,15 @@
 use crate::entity::ai::util::RandomExt;
+use sculith_data::attributes::Attributes;
 use sculith_protocol::java::client::play::CWorldEvent;
 use sculith_util::math::vector3::Vector3;
 use std::sync::Arc;
 
 use crate::entity::{
-    Entity,
+    Entity, EntityBase,
     ai::goal::{Controls, Goal},
     mob::Mob,
     mob::blaze::BlazeEntity,
-    projectile::small_fireball::SmallFireballEntity,
+    projectile::{fireball, small_fireball::SmallFireballEntity},
 };
 
 pub struct BlazeShootFireballGoal {
@@ -27,11 +28,6 @@ impl BlazeShootFireballGoal {
             attack_time: 0,
             last_seen: 0,
         }
-    }
-
-    const fn get_follow_distance() -> f64 {
-        // TODO: use FOLLOW_RANGE
-        48.0
     }
 }
 
@@ -86,8 +82,6 @@ impl Goal for BlazeShootFireballGoal {
         let target_entity = target.get_entity();
         let target_pos = target_entity.pos.load();
 
-        let dx = target_pos.x - blaze_pos.x;
-        let dz = target_pos.z - blaze_pos.z;
         let distance_sq = blaze_pos.squared_distance_to_vec(&target_pos);
 
         if distance_sq < 4.0 {
@@ -109,10 +103,14 @@ impl Goal for BlazeShootFireballGoal {
                 target_pos.z,
                 1.0,
             );
-        } else if distance_sq < Self::get_follow_distance().powi(2) && has_line_of_sight {
-            let yd = (target_pos.y + f64::from(target_entity.entity_dimension.load().height) * 0.5)
-                - (blaze_pos.y + f64::from(entity.entity_dimension.load().height) * 0.5);
-
+        } else if distance_sq
+            < blaze
+                .entity
+                .living_entity
+                .get_attribute_value(&Attributes::FOLLOW_RANGE)
+                .powi(2)
+            && has_line_of_sight
+        {
             if self.attack_time <= 0 {
                 self.attack_step += 1;
                 if self.attack_step == 1 {
@@ -127,7 +125,7 @@ impl Goal for BlazeShootFireballGoal {
                 }
 
                 if self.attack_step > 1 {
-                    shoot_fireball(entity, dx, yd, dz, distance_sq);
+                    shoot_fireball(&blaze, &target, distance_sq);
                 }
             }
 
@@ -153,18 +151,21 @@ impl Goal for BlazeShootFireballGoal {
 }
 
 /// One fireball, aimed with a triangular spread that widens with the distance.
-fn shoot_fireball(blaze: &Entity, dx: f64, yd: f64, dz: f64, distance_sq: f64) {
+fn shoot_fireball(shooter: &BlazeEntity, target: &Arc<dyn EntityBase>, distance_sq: f64) {
+    let blaze = shooter.get_entity();
+    let victim = target.get_entity();
+    let delta = victim.pos.load() - blaze.pos.load();
+    let yd = victim.get_y(0.5) - blaze.get_y(0.5);
     let spread = 2.297 * distance_sq.sqrt().sqrt() * 0.5;
     let world = blaze.world.load_full();
 
-    world.broadcast_to_chunk(
-        blaze.chunk_pos.load(),
-        &CWorldEvent::new(1018, blaze.block_pos.load(), 0, false),
-    );
-
     let direction = {
         let mut rng = rand::rng();
-        Vector3::new(rng.triangle(dx, spread), yd, rng.triangle(dz, spread))
+        Vector3::new(
+            rng.triangle(delta.x, spread),
+            yd,
+            rng.triangle(delta.z, spread),
+        )
     };
 
     let blaze_pos = blaze.pos.load();
@@ -183,5 +184,11 @@ fn shoot_fireball(blaze: &Entity, dx: f64, yd: f64, dz: f64, distance_sq: f64) {
     let fireball = SmallFireballEntity::new_shot(base_entity, blaze, direction);
     // `ThrownItemEntity::new` puts the projectile at the shooter's eye, re-anchor it.
     fireball.thrown.entity.set_pos(spawn_pos);
-    world.spawn_entity(Arc::new(fireball));
+    if fireball::launch(shooter, target, Arc::new(fireball)) && !blaze.is_silent() {
+        fireball::play_bedrock_volley(blaze, "mob.blaze.shoot", 2.0);
+        world.broadcast_to_chunk(
+            blaze.chunk_pos.load(),
+            &CWorldEvent::new(1018, blaze.block_pos.load(), 0, false),
+        );
+    }
 }

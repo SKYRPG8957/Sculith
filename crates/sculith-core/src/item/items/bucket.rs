@@ -855,6 +855,119 @@ pub(crate) fn dispense_filled_bucket_at(
     outcome
 }
 
+pub(crate) const fn is_fluid_bucket(item: &Item) -> bool {
+    item.id == Item::BUCKET.id
+        || item.id == Item::WATER_BUCKET.id
+        || item.id == Item::LAVA_BUCKET.id
+        || item.id == Item::POWDER_SNOW_BUCKET.id
+        || is_mob_bucket(item)
+}
+
+/// Use the exact block and face accepted by the block interaction event.
+/// No second ray cast or stale copy of the held stack is written back.
+pub(crate) fn use_bucket_on_block(
+    player: &Arc<Player>,
+    snapshot: ItemUseSnapshot,
+    pos: BlockPos,
+    direction: BlockDirection,
+) {
+    let usage = BucketUse {
+        actor: player,
+        snapshot,
+        hand: Hand::Right,
+        slot: player.inventory.get_selected_slot(),
+        mode: player.gamemode.load(),
+    };
+    let stack = &usage.snapshot.stack;
+    let cooldown = stack.get_use_cooldown();
+    let group = cooldown
+        .and_then(|c| c.cooldown_group.as_deref())
+        .unwrap_or(stack.item.registry_key);
+    if !usage.current(usage.snapshot.world()) || player.is_on_cooldown(group) {
+        usage.correct(pos, direction);
+        return;
+    }
+    let start_cooldown = cooldown.map(|c| (group.to_owned(), (c.seconds * 20.0) as i32));
+    let changed = if stack.item.id == Item::BUCKET.id {
+        fill_from_source(usage, pos, direction)
+    } else {
+        pour_contents(usage, pos, direction)
+    };
+    if changed && let Some((group, ticks)) = start_cooldown {
+        player.start_cooldown(group, ticks);
+    }
+}
+
+fn fill_from_source(usage: BucketUse<'_>, block_pos: BlockPos, direction: BlockDirection) -> bool {
+    let player = usage.actor;
+    let hand = usage.hand;
+    let world = usage.snapshot.world();
+    let Some(filled_item) = try_pickup_fluid_at(world, block_pos, Some(&usage)) else {
+        usage.correct(block_pos, direction);
+        return false;
+    };
+    if !usage.current(world) {
+        usage.correct(block_pos, direction);
+        return false;
+    }
+
+    world.play_sound(
+        get_fill_sound(filled_item),
+        SoundCategory::Blocks,
+        &block_pos.to_f64(),
+    );
+    world.emit_game_event(GameEvent::FluidPickup.name(), block_pos.to_f64());
+    player.increment_stat(StatisticCategory::Used, i32::from(Item::BUCKET.id), 1);
+
+    let mut stack = usage.snapshot.stack;
+    fill_bucket_stack(&mut stack, player, filled_item);
+    player.inventory.set_stack_in_hand(hand, stack);
+    true
+}
+
+fn pour_contents(usage: BucketUse<'_>, pos: BlockPos, direction: BlockDirection) -> bool {
+    let player = usage.actor;
+    let hand = usage.hand;
+    let world = usage.snapshot.world();
+    let item = usage.snapshot.stack.item;
+    let is_sneaking = player.get_entity().is_sneaking();
+    let Some(place_pos) = try_place_liquid(world, item, pos, direction, is_sneaking, Some(&usage))
+    else {
+        usage.correct(pos, direction);
+        return false;
+    };
+    finish_empty_filled_bucket(world, &usage.snapshot.stack, place_pos);
+    if get_mob_for_bucket(item).is_some() {
+        // The checked water write already exchanged this exact hand.
+        player.increment_stat(StatisticCategory::Used, i32::from(item.id), 1);
+        if usage.mode != GameMode::Creative {
+            record_fill(player, &Item::BUCKET);
+            if usage.snapshot.stack.item_count > 1 {
+                player.sync_inventory_to_client();
+            }
+        }
+        return true;
+    }
+    if !usage.current(world) {
+        usage.correct(pos, direction);
+        return false;
+    }
+
+    player.increment_stat(StatisticCategory::Used, i32::from(item.id), 1);
+
+    if player.gamemode.load() != GameMode::Creative {
+        let mut updated_stack = usage.snapshot.stack;
+        give_filled_bucket_stack(
+            &mut updated_stack,
+            player,
+            ItemStack::new(1, &Item::BUCKET),
+            false,
+        );
+        player.inventory.set_stack_in_hand(hand, updated_stack);
+    }
+    true
+}
+
 impl ItemBehaviour for EmptyBucketItem {
     fn normal_use(&self, item: &Item, player: &Player) {
         let (yaw, pitch) = player.rotation();
@@ -888,26 +1001,7 @@ impl ItemBehaviour for EmptyBucketItem {
         if !std::ptr::eq(actor.as_ref(), player) || usage.snapshot.stack.item.id != item.id {
             return;
         }
-        let Some(filled_item) = try_pickup_fluid_at(&world, block_pos, Some(&usage)) else {
-            usage.correct(block_pos, hit.direction);
-            return;
-        };
-        if !usage.current(&world) {
-            usage.correct(block_pos, hit.direction);
-            return;
-        }
-
-        world.play_sound(
-            get_fill_sound(filled_item),
-            SoundCategory::Blocks,
-            &block_pos.to_f64(),
-        );
-        world.emit_game_event(GameEvent::FluidPickup.name(), block_pos.to_f64());
-        player.increment_stat(StatisticCategory::Used, i32::from(item.id), 1);
-
-        let mut stack = usage.snapshot.stack;
-        fill_bucket_stack(&mut stack, player, filled_item);
-        player.inventory.set_stack_in_hand(hand, stack);
+        fill_from_source(usage, block_pos, hit.direction);
     }
 
     fn use_on_entity(&self, item: &mut ItemStack, player: &Player, entity: Arc<dyn EntityBase>) {
@@ -957,8 +1051,6 @@ impl ItemBehaviour for FilledBucketItem {
 
         let pos = hit.block_pos;
         let direction = hit.direction;
-        let is_sneaking = player.get_entity().is_sneaking();
-
         let Some(actor) = world.get_player_by_uuid(player.gameprofile.id) else {
             return;
         };
@@ -966,41 +1058,7 @@ impl ItemBehaviour for FilledBucketItem {
         if !std::ptr::eq(actor.as_ref(), player) || usage.snapshot.stack.item.id != item.id {
             return;
         }
-        let Some(place_pos) =
-            try_place_liquid(&world, item, pos, direction, is_sneaking, Some(&usage))
-        else {
-            usage.correct(pos, direction);
-            return;
-        };
-        finish_empty_filled_bucket(&world, &usage.snapshot.stack, place_pos);
-        if get_mob_for_bucket(item).is_some() {
-            // The checked water write already exchanged this exact hand.
-            player.increment_stat(StatisticCategory::Used, i32::from(item.id), 1);
-            if usage.mode != GameMode::Creative {
-                record_fill(player, &Item::BUCKET);
-                if usage.snapshot.stack.item_count > 1 {
-                    player.sync_inventory_to_client();
-                }
-            }
-            return;
-        }
-        if !usage.current(&world) {
-            usage.correct(pos, direction);
-            return;
-        }
-
-        player.increment_stat(StatisticCategory::Used, i32::from(item.id), 1);
-
-        if player.gamemode.load() != GameMode::Creative {
-            let mut updated_stack = usage.snapshot.stack;
-            give_filled_bucket_stack(
-                &mut updated_stack,
-                player,
-                ItemStack::new(1, &Item::BUCKET),
-                false,
-            );
-            player.inventory.set_stack_in_hand(hand, updated_stack);
-        }
+        pour_contents(usage, pos, direction);
     }
 
     fn as_any(&self) -> &dyn std::any::Any {

@@ -1,6 +1,9 @@
 use super::util::write_compound_nbt;
-use crate::block::entities::brushable_block::BrushableBlockBlockEntity;
 use crate::block::entities::command_block::{PENDING_COMMANDS_TAG, REPEAT_COUNTDOWN_TAG};
+use crate::block::entities::{
+    brushable_block::BrushableBlockBlockEntity, trial_spawner::TrialSpawnerBlockEntity,
+    vault::VaultBlockEntity,
+};
 use crate::world::BLOCK_ENTITY_CUSTOM_DATA_TAG;
 use sculith_protocol::codec::bit_set::BitSet;
 use sculith_protocol::codec::var_int::VarInt;
@@ -14,11 +17,22 @@ use sculith_world::chunk::palette::NetworkPalette;
 use std::io::Write;
 
 /// Serializes chunk data for Minecraft 1.18+ through 26.2+.
-#[expect(clippy::too_many_lines)]
 pub fn write_chunk_data(
     chunk: &ChunkData,
-    mut write: impl Write,
+    write: impl Write,
     version: &JavaMinecraftVersion,
+) -> Result<(), WritingError> {
+    write_chunk_data_with_content(chunk, write, *version, None)
+}
+
+// Initial columns carry the same public previews as live block actor packets.
+// Worldless callers cannot assume any optional entity or item is installed.
+#[expect(clippy::too_many_lines)]
+pub(crate) fn write_chunk_data_with_content(
+    chunk: &ChunkData,
+    mut write: impl Write,
+    version: JavaMinecraftVersion,
+    content: Option<&crate::content::Content>,
 ) -> Result<(), WritingError> {
     write.write_i32_be(chunk.x)?;
     write.write_i32_be(chunk.z)?;
@@ -27,7 +41,7 @@ pub fn write_chunk_data(
         .heightmap
         .lock()
         .map_err(|_| WritingError::Message("heightmap lock poisoned".into()))?;
-    if version >= &JavaMinecraftVersion::V_1_21_5 {
+    if version >= JavaMinecraftVersion::V_1_21_5 {
         write.write_var_int(&VarInt(3))?; // Map size
 
         let mut write_heightmap = |index: i32, data: &[i64]| -> Result<(), WritingError> {
@@ -68,7 +82,7 @@ pub fn write_chunk_data(
                 sculith_nbt::tag::NbtTag::LongArray(mbnl.to_vec()),
             );
         }
-        write_compound_nbt(&mut write, &comp, *version)?;
+        write_compound_nbt(&mut write, &comp, version)?;
     }
     drop(heightmaps);
 
@@ -90,13 +104,13 @@ pub fn write_chunk_data(
         for (block_palette, biome_palette) in block_sections.iter().zip(biome_sections.iter()) {
             let non_empty_block_count = block_palette.non_air_block_count() as i16;
             blocks_and_biomes_buf.write_i16_be(non_empty_block_count)?;
-            if version >= &JavaMinecraftVersion::V_26_1 {
+            if version >= JavaMinecraftVersion::V_26_1 {
                 // New in 26.1, fluid count
                 let liquid_count = block_palette.liquid_block_count() as i16;
                 blocks_and_biomes_buf.write_i16_be(liquid_count)?;
             }
 
-            let block_network = block_palette.convert_java_network(*version);
+            let block_network = block_palette.convert_java_network(version);
             blocks_and_biomes_buf.write_u8(block_network.bits_per_entry)?;
 
             match block_network.palette {
@@ -119,7 +133,7 @@ pub fn write_chunk_data(
                 NetworkPalette::Direct => {}
             }
 
-            if version <= &JavaMinecraftVersion::V_1_21_4 {
+            if version <= JavaMinecraftVersion::V_1_21_4 {
                 blocks_and_biomes_buf.write_list(&block_network.packed_data, |buf, &packed| {
                     buf.write_i64_be(packed)
                 })?;
@@ -152,7 +166,7 @@ pub fn write_chunk_data(
                 NetworkPalette::Direct => {}
             }
 
-            if version <= &JavaMinecraftVersion::V_1_21_4 {
+            if version <= JavaMinecraftVersion::V_1_21_4 {
                 blocks_and_biomes_buf.write_list(&biome_network.packed_data, |buf, &packed| {
                     buf.write_i64_be(packed)
                 })?;
@@ -162,7 +176,7 @@ pub fn write_chunk_data(
                 }
             }
 
-            if version == &JavaMinecraftVersion::V_1_21_5 {
+            if version == JavaMinecraftVersion::V_1_21_5 {
                 let block_storage_len = block_network.packed_data.len() as i32;
                 let biome_storage_len = biome_network.packed_data.len() as i32;
                 zero_bytes_count += VarInt(block_storage_len).written_size()
@@ -170,7 +184,7 @@ pub fn write_chunk_data(
             }
         }
 
-        if version == &JavaMinecraftVersion::V_1_21_5 && zero_bytes_count > 0 {
+        if version == JavaMinecraftVersion::V_1_21_5 && zero_bytes_count > 0 {
             blocks_and_biomes_buf.resize(blocks_and_biomes_buf.len() + zero_bytes_count, 0);
         }
 
@@ -203,13 +217,15 @@ pub fn write_chunk_data(
         });
         write.write_var_int(&VarInt(id as i32))?;
 
-        let mut client_nbt = if matches!(
-            nbt.get_string("id"),
-            Some(BrushableBlockBlockEntity::ID | "brushable_block")
-        ) {
-            BrushableBlockBlockEntity::public_nbt(nbt)
-        } else {
-            nbt.clone()
+        let mut client_nbt = match nbt.get_string("id") {
+            Some(BrushableBlockBlockEntity::ID | "brushable_block") => {
+                BrushableBlockBlockEntity::public_nbt(nbt)
+            }
+            Some(TrialSpawnerBlockEntity::ID | "trial_spawner") => {
+                TrialSpawnerBlockEntity::public_nbt(nbt, content)
+            }
+            Some(VaultBlockEntity::ID | "vault") => VaultBlockEntity::public_nbt(nbt, content),
+            _ => nbt.clone(),
         };
         client_nbt.child_tags.remove("id");
         client_nbt.child_tags.remove("x");
@@ -222,7 +238,7 @@ pub fn write_chunk_data(
         client_nbt.child_tags.remove(BLOCK_ENTITY_CUSTOM_DATA_TAG);
         client_nbt.child_tags.remove("PumpkinCustomData");
         client_nbt.child_tags.remove("BukkitValues");
-        write_compound_nbt(&mut write, &client_nbt, *version)?;
+        write_compound_nbt(&mut write, &client_nbt, version)?;
     }
 
     {
@@ -265,7 +281,7 @@ pub fn write_chunk_data(
         block_light_empty_mask |= 1 << (num_sections + 1);
 
         // Trust edges (1.18 - 1.19.4; removed in 1.20)
-        if version < &JavaMinecraftVersion::V_1_20 {
+        if version < JavaMinecraftVersion::V_1_20 {
             write.write_bool(true)?;
         }
 
@@ -275,7 +291,7 @@ pub fn write_chunk_data(
             sky_light_empty_mask,
             block_light_empty_mask,
         ] {
-            BitSet::encode_word_with_version(mask, &mut write, version)?;
+            BitSet::encode_word_with_version(mask, &mut write, &version)?;
         }
 
         let light_data_size: VarInt = VarInt(LightContainer::ARRAY_SIZE as i32);
@@ -348,3 +364,6 @@ mod tests {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod chamber_actor;
